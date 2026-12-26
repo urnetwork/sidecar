@@ -1,6 +1,6 @@
 // Private names (bridge_zone.go): a name of the table owned and answering its address whatever its case or trailing
 // dot, under each zone, while the zone's apex, deeper names, other zones and published names pass; no zone before a
-// state; and a new state's names in force at once through the same LocalZone.
+// state; a new state's names in force at once through the same LocalZone; and the names that wait for a state.
 
 package device_test
 
@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/device"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -115,5 +117,83 @@ func TestBridgeLocalZoneFollowsTheState(t *testing.T) {
 	}
 	if status := bridgeBridge.Status(); status.NameCount != 2 {
 		t.Fatalf("status names %d", status.NameCount)
+	}
+}
+
+// Where the device knows the zones before a state, each name below one waits from the pending posture on, never owned; the
+// state's names then answer at once, one it doesn't name passes through again, a posture held pending has them wait
+// again, and a signed-out one has nothing wait. Other names, and the zone's own, pass all along.
+func TestBridgeLocalZoneWaitsForTheState(t *testing.T) {
+	log := device.NewBridgeLogFixtureForTest(t)
+	log.Base(true)
+	log.Tick()
+	zones := []string{}
+	settings := device.DefaultBridgeSettings()
+	settings.WaitingNameZones = func() []string { return zones }
+	bridgeBridge, err := device.NewBridge(context.Background(), log.EmptyStore(), nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bridgeBridge.Close)
+	const client, published, alias = "laptop.acme.ur.example", "blog.acme.ur.example", "laptop.team.ur.example"
+	check := func(when string, want ...string) {
+		t.Helper()
+		zone, ok := bridgeBridge.LocalZone().(connect.WaitingLocalZone)
+		if !ok {
+			t.Fatalf("%s: no zone that can wait", when)
+		}
+		for _, name := range []string{client, published, alias, "Laptop.Acme.UR.example.", "acme.ur.example", "notacme.ur.example", "ur.example", "elsewhere.example"} {
+			addrs, _, owned, waits := zone.AnswerOrWait(name, 1)
+			if waits != slices.Contains(want, name) || waits && (owned || len(addrs) != 0) {
+				t.Errorf("%s: %s answered %v, owned %v, waits %v", when, name, addrs, owned, waits)
+			}
+		}
+	}
+	waiting := []string{client, published, alias, "Laptop.Acme.UR.example."}
+	if err := bridgeBridge.SetPending(log.Pending()); err != nil {
+		t.Fatal(err)
+	}
+	check("pending with no zone known")
+	zones = []string{"acme.ur.example", "Team.ur.example."}
+	check("pending", waiting...)
+
+	state, stateLog := log.State((&sidecartest.BridgeRulesFixture{Block: "100.80.0.0/16"}).Bytes(), true)
+	state.Names = map[string]uint32{"laptop": zoneTestAddress("100.80.1.4")}
+	state.NameZones = []string{"acme.ur.example"}
+	if err := bridgeBridge.SetState(state, stateLog); err != nil {
+		t.Fatal(err)
+	}
+	check("with a state")
+	if _, _, owned := bridgeBridge.LocalZone().Answer(client, 1); !owned {
+		t.Error("the state's name is not owned")
+	}
+	if _, _, owned := bridgeBridge.LocalZone().Answer(published, 1); owned {
+		t.Error("a published name is owned")
+	}
+	if err := bridgeBridge.SetFork(true); err != nil {
+		t.Fatal(err)
+	}
+	check("held pending", waiting...)
+	if err := bridgeBridge.SetFork(false); err != nil {
+		t.Fatal(err)
+	}
+	check("let go")
+}
+
+// Zones known before any posture hold nothing back: a device of no network asks as it always did.
+func TestBridgeLocalZoneWaitsForNothingWhileLegacy(t *testing.T) {
+	settings := device.DefaultBridgeSettings()
+	settings.WaitingNameZones = func() []string { return []string{"acme.ur.example"} }
+	bridgeBridge, err := device.NewBridge(context.Background(), device.NewBridgeLogFixtureForTest(t).EmptyStore(), nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bridgeBridge.Close)
+	zone, ok := bridgeBridge.LocalZone().(connect.WaitingLocalZone)
+	if !ok {
+		t.Fatal("no zone that can wait")
+	}
+	if _, _, owned, waits := zone.AnswerOrWait("laptop.acme.ur.example", 1); owned || waits {
+		t.Fatalf("owned %v, waits %v", owned, waits)
 	}
 }
