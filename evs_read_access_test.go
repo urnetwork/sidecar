@@ -179,7 +179,8 @@ func TestEvsCachedReadEndsWithItsShare(t *testing.T) {
 	content := evsTestContent("a shared file", 4096)
 	for _, kind := range evsAccessTestKinds {
 		for _, end := range []string{"by its time", "by being taken back"} {
-			t.Run(kind.String()+" "+end, func(t *testing.T) {
+			func() {
+				t.Log(kind.String() + " " + end)
 				world := newEvsTestWorld(t)
 				repo := newEvsAccessTestRepo(world, kind)
 				world.push(&evsTestChange{path: "a.txt", content: content, segment: true})
@@ -217,7 +218,7 @@ func TestEvsCachedReadEndsWithItsShare(t *testing.T) {
 				for _, device := range others {
 					device.opens(t, "another's share over", "a.txt", content, true)
 				}
-			})
+			}()
 		}
 	}
 }
@@ -275,7 +276,8 @@ func TestEvsReadIsNeverJudgedBeforeItsState(t *testing.T) {
 func TestEvsCachedReadOfTheReposOtherOwnDevices(t *testing.T) {
 	content := evsTestContent("a file of the repo's own", 4096)
 	for _, kind := range evsAccessTestKinds {
-		t.Run(kind.String(), func(t *testing.T) {
+		func() {
+			t.Log(kind.String())
 			world := newEvsTestWorld(t)
 			repo := newEvsAccessTestRepo(world, kind)
 			world.push(&evsTestChange{path: "a.txt", content: content, segment: true})
@@ -311,7 +313,7 @@ func TestEvsCachedReadOfTheReposOtherOwnDevices(t *testing.T) {
 			readOnly.opens(t, "the holder away", "a.txt", content, true)
 			_, _, err := depositor.read(t, "a.txt")
 			evsReadOfflineTestRequireOffline(t, depositor.name, err, holder)
-		})
+		}()
 	}
 }
 
@@ -321,7 +323,8 @@ func TestEvsCachedReadOfTheReposOtherOwnDevices(t *testing.T) {
 func TestEvsCachedReadAfterTwoDaysOffline(t *testing.T) {
 	content := evsTestContent("a file read before the journey", 4096)
 	for _, kind := range evsAccessTestKinds {
-		t.Run(kind.String(), func(t *testing.T) {
+		func() {
+			t.Log(kind.String())
 			world := newEvsTestWorld(t)
 			repo := newEvsAccessTestRepo(world, kind)
 			world.push(&evsTestChange{path: "a.txt", content: content, segment: true})
@@ -343,6 +346,6 @@ func TestEvsCachedReadAfterTwoDaysOffline(t *testing.T) {
 				return
 			}
 			shared.opens(t, "two days later", "a.txt", content, true)
-		})
+		}()
 	}
 }

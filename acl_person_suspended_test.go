@@ -130,7 +130,8 @@ func (self *testPersonSuspended) want(what string, device testConfigDevice, all 
 // then on, as each of its readers does.
 func TestASuspendedPersonsDevicesHaveNothing(t *testing.T) {
 	for _, teamRoles := range []bool{false, true} {
-		t.Run(map[bool]string{false: "before team_roles", true: "from team_roles on"}[teamRoles], func(t *testing.T) {
+		func() {
+			t.Log(map[bool]string{false: "before team_roles", true: "from team_roles on"}[teamRoles])
 			world := newTestPersonSuspended(t)
 			net := world.net
 			suspends := &testOwnerRecovery{testConfigTeam: &testConfigTeam{testConfigNet: net}}
@@ -202,7 +203,7 @@ func TestASuspendedPersonsDevicesHaveNothing(t *testing.T) {
 				}
 			}
 			net.everyReaderAgrees()
-		})
+		}()
 	}
 }
 

@@ -188,7 +188,8 @@ func TestTheComputeBlockStopsHeldComputers(t *testing.T) {
 		{name: "ended since the page was read"},
 		{name: "in recovery", held: true, recovery: true},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		func() {
+			t.Log(c.name)
 			rooms, store, provider, created := newTestEnclaveHold(t)
 			rooms.store = &testEnclaveListedStore{testEnclaveHoldStore: store, refs: []EnclaveIncarnation{created.Ref}}
 			store.set(c.held, nil)
@@ -219,7 +220,7 @@ func TestTheComputeBlockStopsHeldComputers(t *testing.T) {
 			if provider.deleteCount != c.deletes {
 				t.Fatalf("%d rooms were stopped, want %d", provider.deleteCount, c.deletes)
 			}
-		})
+		}()
 	}
 }
 

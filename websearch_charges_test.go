@@ -396,14 +396,16 @@ func TestWebSearchChargeAwaitsItsDevice(t *testing.T) {
 		}
 	}
 
-	t.Run("silent", func(t *testing.T) {
+	func() {
+		t.Log("silent")
 		world, charge, _, check := newWorld()
 		checks(world, check, charge.StartTime.Add(time.Hour), 0, 1, "an hour after")
 		checks(world, check, charge.StartTime.Add(48*time.Hour-time.Minute), 0, 1, "just before two days")
 		checks(world, check, charge.StartTime.Add(48*time.Hour), 1, 0, "after two days")
 		checks(world, check, charge.StartTime.Add(49*time.Hour), 0, 0, "disputed already")
-	})
-	t.Run("its record comes", func(t *testing.T) {
+	}()
+	func() {
+		t.Log("its record comes")
 		world, charge, written, check := newWorld()
 		checks(world, check, charge.StartTime.Add(time.Hour), 0, 1, "an hour after")
 		world.records.searches = &WebSearchRecordedSearches{Authorizations: []*WebSearchRecordedAuthorization{{
@@ -411,14 +413,15 @@ func TestWebSearchChargeAwaitsItsDevice(t *testing.T) {
 		written[world.sidecarId] = charge.StartTime.Add(30 * time.Hour)
 		checks(world, check, charge.StartTime.Add(30*time.Hour), 0, 0, "the search is in the record")
 		checks(world, check, charge.StartTime.Add(60*time.Hour), 0, 0, "and stays there")
-	})
-	t.Run("it did not search", func(t *testing.T) {
+	}()
+	func() {
+		t.Log("it did not search")
 		world, charge, written, check := newWorld()
 		written[world.sidecarId] = charge.StartTime.Add(10*time.Minute - time.Second)
 		checks(world, check, charge.StartTime.Add(time.Hour), 0, 1, "its entry may still follow")
 		written[world.sidecarId] = charge.StartTime.Add(10 * time.Minute)
 		checks(world, check, charge.StartTime.Add(2*time.Hour), 1, 0, "the device wrote on without a search")
-	})
+	}()
 }
 
 // Nothing older than the reach is read: a charge past 72 hours is no part of the check, and the record is asked for the
