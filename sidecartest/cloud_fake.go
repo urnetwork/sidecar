@@ -325,6 +325,11 @@ func (self *fakeCloudAdapter) FindStack(ctx context.Context, stackId sidecar.Id)
 	return resources, err
 }
 
+// Nothing: the fake cloud's build names its client, templates and images.
+func (self *fakeCloudAdapter) MissingToMake(kind string) string {
+	return ""
+}
+
 // The serial console's first maxByteCount bytes.
 func (self *fakeCloudAdapter) ReadConsole(ctx context.Context, resources *sidecar.CloudStackResources, maxByteCount int64) ([]byte, error) {
 	var output []byte

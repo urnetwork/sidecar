@@ -180,6 +180,10 @@ type CloudEnclaveProviderArgs struct {
 	Admitter *EnclaveAdmitter
 	// The newest verified policy while current, the one Verifier reads (QD-1666). Required.
 	Policy func() (*ComputePolicy, error)
+	// What is still missing before the evidence of an enclave in cloud is judged against the release's signed image
+	// (VerifyCloudEnclaveEvidence), "" where it is. Nil is a provider whose verifier judges no such evidence, for which
+	// no enclave is offered or made (missingToMake).
+	ReleaseMissing func(cloud string) string
 	// An enrolled sidecar's identity record. Nil reads api's GET /sidecar/identity.
 	Identity func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error)
 	// The network's genesis anchor, whose genesis_sha256 a safety number takes. Nil reads Sidecar.Anchor.
@@ -546,6 +550,27 @@ func (self *CloudEnclaveProvider) DesignateIndexer(ctx context.Context, args *Cl
 		designation.ConfigKey = follower.CurrentConfigKey
 	}
 	return self.args.Sidecar.DesignateIndexerSidecar(ctx, designation, args.Origin, args.Check)
+}
+
+// What is missing before an enclave in cloud can be made and its evidence checked, "" for nothing: the check against the
+// release's signed image, and an image that the current policy pins there. The wizard's one rule asks it
+// (CloudWizard.canMake), so that nobody pays for a machine that is always refused at its evidence.
+func (self *CloudEnclaveProvider) missingToMake(cloud string) string {
+	if self.args.ReleaseMissing == nil {
+		return "nothing here checks an enclave against the release's image"
+	}
+	if missing := self.args.ReleaseMissing(cloud); missing != "" {
+		return missing
+	}
+	policy, err := self.args.Policy()
+	if err != nil {
+		return "no current policy names the enclaves' images"
+	}
+	rules, err := NewEnclaveProviderRules(policy, cloud, self.clock.Now())
+	if err != nil || len(rules.Images) == 0 {
+		return "the policy pins no enclave image there"
+	}
+	return ""
 }
 
 // What NewBootstrap makes B for.

@@ -207,6 +207,15 @@ type CloudGcpSettings struct {
 	Price *CloudGcpPriceSettings
 }
 
+// The image the release names for kind, refused where it names none.
+func (self *CloudGcpSettings) kindImage(kind string) (string, error) {
+	image := self.KindImages[kind]
+	if image == "" || !strings.HasPrefix(image, "projects/") {
+		return "", fmt.Errorf("%w: the release names no image for %s", errCloudGcpSettings, kind)
+	}
+	return image, nil
+}
+
 // A new instance on every call, so no caller shares another's maps or lists.
 func DefaultCloudGcpSettings() *CloudGcpSettings {
 	return &CloudGcpSettings{
@@ -1384,6 +1393,17 @@ func (self *CloudGcpAdapter) openSignInOf(start *CloudSignInStart) (*cloudGcpOpe
 		return nil, Id{}, cloudRefusal(CloudCodeSignIn, "no such Google sign-in is open")
 	}
 	return open, Id(key), nil
+}
+
+// The build's sign-in client and the kind's image.
+func (self *CloudGcpAdapter) MissingToMake(kind string) string {
+	if !self.SignsIn() {
+		return "no Google sign-in client is named"
+	}
+	if _, err := self.settings.kindImage(kind); err != nil {
+		return "no Google Cloud image is named for it"
+	}
+	return ""
 }
 
 // See CloudSignInNamed.

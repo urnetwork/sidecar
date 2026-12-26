@@ -25297,7 +25297,8 @@ func (self *SidecarCloudSetup) Regions(spec *SidecarCloudSpec, callback SidecarB
 	// than that answers unsupported. No change to Clouds, Plan, Create, the personal approvals or the release checks.
 func (self *SidecarCloudSetup) Plan(spec *SidecarCloudSpec, callback SidecarCloudPlanCallback) // what Create would
 	// make and the cloud's list-price estimate for its shape, disk and egress; CLOUD_NOT_OFFERED for a kind, size,
-	// region or confidential type the tier or the cloud lacks, CLOUD_SIGN_IN on gcp with no live sign-in
+	// region or confidential type the tier or the cloud lacks, CLOUD_NOT_RELEASED for one this version can't make yet,
+	// which Clouds leaves out by the same rule, CLOUD_SIGN_IN on gcp with no live sign-in
 func (self *SidecarCloudSetup) Create(planId *Id, listener SidecarCloudListener) // the person's act once the app
 	// showed the plan and its price, an indexer's or the indexer enclave's on an Owner's or Admin's device as §7.9's
 	// designation asks, an agents' enclave on its member's: creates the resources, on gcp with the sign-in's token and

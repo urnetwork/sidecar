@@ -60,7 +60,7 @@ func cloudConnectedAws(settings *CloudSettings, request CloudPlanArgs, machine s
 // repriced disk or a new SKU invalidates even an unchanged total.
 func (self *CloudWizard) connectedPrice(request CloudPlanArgs, account string) *cloudConnectedRate {
 	adapter, err := self.checkOffer(&request)
-	if err != nil || !cloudEnclaveKind(request.Kind) || account == "" {
+	if err != nil || !cloudEnclaveKind(request.Kind) || account == "" || self.canMake(adapter, request.Kind) != nil {
 		return nil
 	}
 	offer := self.settings.Clouds[request.Cloud]

@@ -96,6 +96,12 @@ func cloudAwsStackName(stackId Id) string {
 	return cloudAwsStackNamePrefix + stackId.String()
 }
 
+// Whether the settings name the release's template, by an https url with no fragment.
+func cloudAwsNamesTemplate(settings *cloudAwsConfig) bool {
+	templateUrl, err := url.Parse(settings.TemplateUrl)
+	return err == nil && templateUrl.Scheme == "https" && templateUrl.Host != "" && templateUrl.Fragment == ""
+}
+
 // The quick-create link for values, refused unless every value has the template's form and the settings offer it, so
 // a link for something AWS does not offer is never opened.
 func cloudAwsQuickCreateLink(settings *cloudAwsConfig, values *cloudAwsLinkValues) (string, error) {
@@ -103,8 +109,7 @@ func cloudAwsQuickCreateLink(settings *cloudAwsConfig, values *cloudAwsLinkValue
 	if err != nil || settings.offer == nil {
 		return "", errCloudAwsSettings
 	}
-	templateUrl, err := url.Parse(settings.TemplateUrl)
-	if err != nil || templateUrl.Scheme != "https" || templateUrl.Host == "" || templateUrl.Fragment != "" {
+	if !cloudAwsNamesTemplate(settings) {
 		return "", errCloudAwsSettings
 	}
 	if values.stackId == (Id{}) || !cloudAwsRegionPattern.MatchString(values.region) ||
