@@ -509,6 +509,8 @@ type jjConflictFile struct {
 	places []int
 	texts  []string
 	length int
+	// Where one is neither: the lines that say what each version is.
+	described []string
 	// The file.
 	written jjValue
 }
@@ -516,12 +518,11 @@ type jjConflictFile struct {
 // The text a conflict's file holds, called by labels.
 func (self *jjTrees) conflictFile(ctx context.Context, values []jjValue, labels []string) (*jjConflictFile, error) {
 	file := &jjConflictFile{values: values, places: jjSimplified(values), written: jjValue{mode: EvsGitModeFile}}
-	simplified := jjPicked(values, file.places)
 	text := ""
-	if slices.ContainsFunc(simplified, func(value jjValue) bool { return value.mode != 0 && !value.file() }) {
-		// the bases first, then the sides
+	if slices.ContainsFunc(values, func(value jjValue) bool { return value.mode != 0 && !value.file() }) {
+		// every version, those too that cancel, as stock jj tells them: the bases first, then the sides
 		removed, added := []string{}, []string{}
-		for i, value := range simplified {
+		for i, value := range values {
 			kind := "file"
 			switch value.mode {
 			case 0:
@@ -536,7 +537,7 @@ func (self *jjTrees) conflictFile(ctx context.Context, values []jjValue, labels 
 				kind = "executable file"
 			}
 			line := fmt.Sprintf("%s with id %s", kind, value.oid)
-			if label := labels[file.places[i]]; label != "" {
+			if label := labels[i]; label != "" {
 				line += " (" + label + ")"
 			}
 			if i%2 == 1 {
@@ -545,11 +546,11 @@ func (self *jjTrees) conflictFile(ctx context.Context, values []jjValue, labels 
 				added = append(added, "  Adding "+line)
 			}
 		}
-		file.places = nil
-		text = strings.Join(slices.Concat([]string{"Conflict:"}, removed, added), "\n") + "\n"
+		file.places, file.described = nil, append(removed, added...)
+		text = strings.Join(slices.Concat([]string{"Conflict:"}, file.described), "\n") + "\n"
 	} else {
 		executables := []bool{}
-		for _, value := range simplified {
+		for _, value := range jjPicked(values, file.places) {
 			held := ""
 			if value.mode != 0 {
 				var err error
@@ -574,6 +575,16 @@ func (self *jjTrees) conflictFile(ctx context.Context, values []jjValue, labels 
 	var err error
 	file.written.oid, err = self.writeText(text)
 	return file, err
+}
+
+// Whether text still says what the versions of a conflict are, which no edit beside that settles.
+func (self *jjConflictFile) describes(text string) bool {
+	for line := range strings.Lines(text) {
+		if slices.Contains(self.described, strings.TrimRight(line, "\r\n")) {
+			return true
+		}
+	}
+	return false
 }
 
 // The values of a conflict whose file now holds text: the same where it says what it said, each version with what was

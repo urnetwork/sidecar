@@ -269,6 +269,10 @@ func (self *jjRandomTest) edit() {
 	if ours := shown(self.dir); strings.Contains(ours, jjNoLineEnd) || ours != shown(self.stockDir) {
 		// one conflict, shown in two ways: see same
 		return
+	} else if kind < 10 && strings.HasPrefix(ours, "Conflict:\n") && strings.Contains(ours, " with id ") {
+		// ur jj settles such a conflict by what is written in the text's place, and stock jj by no edit
+		// (DESIGN-COMPUTE.md 52.4): TestJjRunConflictOfAFolder
+		return
 	}
 	self.history = append(self.history, fmt.Sprintf("(edit %s: %d %q at %d)", name, kind, line, at))
 	for _, directory := range []string{self.dir, self.stockDir} {

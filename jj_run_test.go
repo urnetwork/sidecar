@@ -349,6 +349,46 @@ func TestJjRunConflictWithAMissingVersion(t *testing.T) {
 	}
 }
 
+// A conflict that is not of files is a text that says what stands against what. An edit that leaves that standing is no
+// answer: it is named, stays out of the change and isn't written over. New content in the text's place settles it.
+func TestJjRunConflictOfAFolder(t *testing.T) {
+	repository := newJjRunTest(t)
+	repository.write("a.txt", "base\n")
+	repository.must("commit", "-m", "base")
+	base := repository.current().parents[0]
+	repository.write("both", "a file\n")
+	repository.must("commit", "-m", "left")
+	left := repository.commit(repository.current().parents[0])
+	repository.must("new", base.String(), "-m", "right")
+	repository.write("both/b.txt", "a folder\n")
+	repository.must("rebase", "-d", left.change[:12])
+	conflicted := repository.current()
+	text, _ := repository.read("both")
+	if !conflicted.tree.conflicted() || !strings.HasPrefix(text, "Conflict:\n") || !strings.Contains(text, "  Adding tree with id ") {
+		t.Fatalf("the conflict of a file and a folder shows %q", text)
+	}
+	edited := text + "a note\n"
+	repository.write("both", edited)
+	if answer := repository.must("status"); !strings.Contains(answer, "both: still says what is in conflict") {
+		t.Fatalf("the edited text isn't named: %s", answer)
+	}
+	if !repository.current().tree.same(conflicted.tree) {
+		t.Fatal("the edited text went into the change")
+	}
+	repository.refused("would be overwritten", "new", base.String())
+	if content, _ := repository.read("both"); content != edited {
+		t.Fatalf("the edited text was written over: %q", content)
+	}
+	repository.write("both", "one file for both\n")
+	repository.must("status")
+	if repository.current().tree.conflicted() {
+		t.Fatal("the settled change is still in conflict")
+	}
+	if shown := repository.must("file", "show", "both"); shown != "one file for both\n" {
+		t.Fatalf("the change has %q", shown)
+	}
+}
+
 // A commit whose every child is put elsewhere stays, where it stands or where it goes.
 func TestJjRunRebaseKeepsACommitWithoutChildren(t *testing.T) {
 	repository := newJjRunTest(t)

@@ -22504,6 +22504,9 @@ Being built, 2026-12-25 (D-JJ-4; CO-213). One tool, `jj(args: string[])`, and `u
 
 - **On disk.** Commits are git's, with jj's `change-id` header, so stock jj sees the same change ids. The operation log and workspaces are our own files under `.git/ur/jj/`, never a `.jj` directory, whose format changes between releases.
 - **Snapshots.** Taken before each `jj` command, not on each file write. A file the redaction detector flags (§37) is left out and named in the answer.
+- **Where it differs from stock jj.** Both leave the same commits, except:
+  - A conflict that isn't one of files, such as a link or a folder against a file. Its file is a text that says what stands against what. Stock jj takes no edit of that text and writes over it later without a word. `ur jj` takes new content in the text's place as the answer. While the text still stands, it keeps the conflict, names the file, and stops before it would write over the edit.
+  - `diff --name-only` leaves out a file whose conflict is the same one on both sides. Stock jj names it and shows no change in it.
 - **Undo and taint.** Undo never clears a run's taint.
 - **One front end per run.** A Harness agent gets `git` or `jj`, set per model by the bench, never both.
 
