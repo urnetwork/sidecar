@@ -106,11 +106,17 @@ func (self *ProgramStore) appendHealth(ctx context.Context, write *templateHealt
 
 // Reconstruct the one confirmed tap from its still-current sealed entry.
 // The output from the initial review is a comparison, never a replacement
-// supplied directly by the UI.
+// supplied directly by the UI. Another entry between the read and the write
+// has both made again, and the tap still holds for that sealed entry alone.
 func (self *ProgramStore) replaceTemplateHealth(ctx context.Context, request *ProgramTemplateCheckRequest, resume bool, reviewed []byte) error {
 	if self == nil || self.record == nil || request == nil || self.scheduleReader != (Id{}) || len(reviewed) == 0 {
 		return ErrProgramConfirmationRequired
 	}
+	return programScheduleSettle(ctx, func() error { return self.replaceTemplateHealthOnce(ctx, request, resume, reviewed) })
+}
+
+// One read and one write, errProgramScheduleMoved and nothing written where another entry came between.
+func (self *ProgramStore) replaceTemplateHealthOnce(ctx context.Context, request *ProgramTemplateCheckRequest, resume bool, reviewed []byte) error {
 	self.record.programWriteLock.Lock()
 	defer self.record.programWriteLock.Unlock()
 	write, err := self.healthWrite(ctx, request.ProgramId, request.EntryId)
