@@ -39,7 +39,15 @@ var daemonMethodStarts = map[string][]SidecarActionKind{
 // The kinds of single act that a method's call presses. The mark lets nothing more through for them: it says whose press it
 // is, which an earlier no doesn't hold back (person_start.go; owner decision 1482).
 var daemonMethodPresses = map[string][]SidecarActionKind{
-	"id.rm": {SidecarActionAliasDelete},
+	"burner.create":            {SidecarActionAliasCreate},
+	"burner.rotate":            {SidecarActionAliasCreate},
+	"id.group_create":          {SidecarActionAliasCreate},
+	"id.rm":                    {SidecarActionAliasDelete},
+	"mail.on_approval.address": {SidecarActionAliasCreate},
+	"mail.on_approval.send":    {SidecarActionMail},
+	"mail.send":                {SidecarActionMail},
+	"mail.tls.allow":           {SidecarActionMailTlsUnauthenticated},
+	"mail.unsubscribe":         {SidecarActionMailUnsubscribe},
 }
 
 // ctx for method's handler: with the mark of what the call starts or presses where the person made it.
