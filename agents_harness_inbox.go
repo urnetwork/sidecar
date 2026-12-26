@@ -16,10 +16,11 @@
 //	all       one to every agent starts none, so that a line to all doesn't put each agent to work at the person's
 //	          expense: each reads it in its next turn. A reply to one agent in such a thread names it
 //	stands    no turn starts of an agent that was stopped, is paused, has ended, or whose session another device has:
-//	          the message waits for the next prompt, and the agent's status says that it was stopped. Nor for a message
-//	          written longer ago than SkillSettings.OfflineAfter, when this device read as offline to who wrote it, so
-//	          a device that comes back starts nothing for what is old. A turn meets the run's budgets as a prompt's does,
-//	          and where they are used up it ends before its request, the run saying why
+//	          the message waits for the next prompt, and the agent's status says that it was stopped. A stop holds until
+//	          that prompt, over a restart of the app or daemon too (harness_cut_off.go). Nor for a message written
+//	          longer ago than SkillSettings.OfflineAfter, when this device read as offline to who wrote it, so a device
+//	          that comes back starts nothing for what is old. A turn meets the run's budgets as a prompt's does, and
+//	          where they are used up it ends before its request, the run saying why
 //	read      as agent_inbox reads it to a model: its header, and its text between untrusted-data markers with its
 //	          verified sender. Even the person's own is journaled as no prompt of theirs, so it answers no question,
 //	          approves nothing and stands for no request of theirs. A message that taints its reader taints the run

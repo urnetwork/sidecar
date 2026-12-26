@@ -3,9 +3,9 @@
 // The person's own message to an agent by its name starts a turn of it where it is idle, and nothing else does (owner
 // decision 1477): from this device and from another of theirs, several at once one turn, one that comes during a run no
 // second one where the run reads it. No message of the person to every agent starts any, and none of an agent, a tool, an
-// agent's shell, another member, a tagged sidecar or a push that only says it is the person's. An agent that was stopped
-// or has ended stays as it is, and so does one that hears of an old message. No message is tried twice. The daemon as ur
-// starts it is in cli/agents_inbox_daemon_test.go.
+// agent's shell, another member, a tagged sidecar or a push that only says it is the person's. An agent that was stopped,
+// after a restart too, is paused or has ended stays as it is, and so does one that hears of an old message. No message is
+// tried twice. The daemon as ur starts it is in cli/agents_inbox_daemon_test.go.
 
 package sidecar
 
@@ -26,7 +26,9 @@ type testPersonTurns struct {
 	laptop  *AgentsClient
 	phone   *AgentsClient
 	harness *testAgentsHarnessWorld
-	inbox   *agentsHarnessInbox
+	// what each start of the harness is made with
+	args  *HarnessArgs
+	inbox *agentsHarnessInbox
 	// the watch's passes that have ended, with what they started
 	passes atomic.Int64
 	watch  *AgentInboxWatch
@@ -39,12 +41,39 @@ func newTestPersonTurns(t *testing.T) *testPersonTurns {
 	turns := &testPersonTurns{t: t, env: env, clock: newHarnessTestClock()}
 	env.world.timers = turns.clock
 	turns.laptop, turns.phone = env.world.client(env.world.laptop), env.world.client(env.world.phone)
-	turns.inbox = newAgentsHarnessInbox(func() (*AgentsClient, error) { return turns.laptop, nil },
-		func() *Harness { return turns.harness.harness }, env.world.settings)
+	turns.inbox = turns.newInbox()
 	turns.harness = newTestAgentsHarness(t, turns.laptop, func(args *HarnessArgs) {
-		args.Clock, args.Untaken = turns.clock, turns.inbox
+		args.Clock, args.Untaken, args.OpenRuns = turns.clock, turns.inbox, newHarnessTestStoreOpenRuns(t)
+		args.RunReader = &harnessTestRunReader{journal: args.Journal.(*harnessTestJournal)}
+		turns.args = args
 	})
 	return turns
+}
+
+func (self *testPersonTurns) newInbox() *agentsHarnessInbox {
+	return newAgentsHarnessInbox(func() (*AgentsClient, error) { return self.laptop, nil },
+		func() *Harness { return self.harness.harness }, self.env.world.settings)
+}
+
+// The next start of the app or daemon on the same stores: its one agent, opened again.
+func (self *testPersonTurns) restart() HarnessAgent {
+	self.t.Helper()
+	self.deafen()
+	self.harness.harness.Close()
+	self.inbox = self.newInbox()
+	self.args.Untaken = self.inbox
+	harness, err := NewHarness(self.args)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.t.Cleanup(harness.Close)
+	self.harness.harness = harness
+	reopened, err := harness.Reopen(context.Background())
+	if err != nil || len(reopened) != 1 {
+		self.t.Fatalf("opened %d agents again: %v", len(reopened), err)
+	}
+	self.listen()
+	return reopened[0]
 }
 
 // Watches the inboxes as agentsUpkeep.runInbox does.
@@ -492,6 +521,63 @@ func TestThePersonsMessageWaitsWhereNoTurnMayStart(t *testing.T) {
 	})
 	if made := len(router.made()); made != 3 {
 		t.Fatalf("an agent that has ended made %d requests", made-3)
+	}
+}
+
+// A stop holds over a restart: the agent that is opened again starts no turn for what its person writes, reads it at its
+// next prompt, and answers them by itself from then on, after one more restart too.
+func TestAStoppedAgentStaysStoppedOverARestart(t *testing.T) {
+	turns := newTestPersonTurns(t)
+	router := turns.harness.router
+	agent := turns.agent("helper")
+	turns.listen()
+	agent.AbortAs(HarnessPersonOrigin())
+	agent = turns.restart()
+	turns.say(turns.phone, "helper", "are you there?")
+	turns.requests(agent, "a stopped agent after a restart", 1)
+	if !turns.holds(agent, "are you there?") {
+		t.Fatal("the message was not handed over")
+	}
+	router.script(harnessTextCall("Here."))
+	turns.harness.ask(t, agent, "Go on.")
+	turns.requests(agent, "its next prompt", 2)
+	if turns.heard("are you there?") != 1 {
+		t.Fatal("the prompt after a stop did not read what waited")
+	}
+	agent = turns.restart()
+	router.script(harnessTextCall("Five."))
+	turns.say(turns.phone, "helper", "how many are there?")
+	turns.requests(agent, "an agent that was prompted since", 3)
+	if turns.heard("how many are there?") != 1 {
+		t.Fatal("the turn did not read the message")
+	}
+}
+
+// An agent whose prompt waits for a phone's app to come back starts no turn for what its person writes: it reads that as
+// the app is back and the prompt goes on.
+func TestThePersonsMessageToAPausedAgentWaitsForItsReturn(t *testing.T) {
+	turns := newTestPersonTurns(t)
+	agent := turns.agent("helper")
+	turns.listen()
+	host := &harnessTestHost{directory: t.TempDir(), mobile: true}
+	turns.harness.harness.SetHost(host)
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(t.Context(), "Count the shirts.", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitHarnessTurnStop(t, agent, log, HarnessStopBackgrounded)
+	turns.say(turns.phone, "helper", "and the socks?")
+	turns.requests(agent, "a paused agent", 1)
+	if !turns.holds(agent, "and the socks?") {
+		t.Fatal("the message was not handed over")
+	}
+	turns.harness.router.script(harnessTextCall("Five and seven."))
+	host.setForeground(true)
+	turns.harness.harness.HostForegroundChanged(t.Context())
+	waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+	turns.requests(agent, "the prompt that went on", 2)
+	if turns.heard("Count the shirts.") != 1 || turns.heard("and the socks?") != 1 {
+		t.Fatal("the prompt that went on did not read the message")
 	}
 }
 

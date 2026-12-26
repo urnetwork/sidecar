@@ -394,6 +394,55 @@ func TestThePersonsMessageFromAnotherDeviceStartsATurn(t *testing.T) {
 	daemon.calls("a message that was answered", 2)
 }
 
+// A stop holds over a restart of the daemon: the list says so again from there, a message starts no turn and is read at the
+// next prompt, and that prompt ends it.
+func TestAStoppedAgentStaysStoppedOverARestartOfTheDaemon(t *testing.T) {
+	daemon := newTestAgentsDaemon(t)
+	ctx := daemon.world.ctx
+	agent, err := daemon.harness().NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: "helper", Model: computetest.ScriptedModelDefaultName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon.prompt(agent, "Count the shirts.")
+	// when the status was written that the list reads, "" for one that says nothing of a stop
+	stopped := func() string {
+		list, err := daemon.client().List(ctx, &sidecar.AgentListArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(list.Agents, func(entry *sidecar.AgentListEntry) bool { return entry.Name == "helper" && entry.Stopped })
+		if index < 0 {
+			return ""
+		}
+		return list.Agents[index].Updated
+	}
+	agent.AbortAs(sidecar.HarnessPersonOrigin())
+	before := ""
+	daemon.await("the list to say that the agent was stopped", func() bool {
+		before = stopped()
+		return before != ""
+	})
+	daemon.world.net.Clock().Advance(2 * time.Second)
+	agent = daemon.restart(agent.Id())
+	daemon.await("the daemon that started again to say so too", func() bool {
+		now := stopped()
+		return now != "" && now != before
+	})
+	const late = "and the red ones?"
+	sent, err := daemon.client().SendAsPerson(ctx, &sidecar.AgentPersonSendArgs{To: "helper", Body: late})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sent.RecipientStopped {
+		t.Fatalf("the person who writes to a stopped agent hears only that it is %q", sent.RecipientState)
+	}
+	daemon.calls("a message to a stopped agent", 1)
+	if read := daemon.prompt(agent, "Go on."); bytes.Count(read, []byte(late)) != 1 {
+		t.Fatal("the prompt after a stop did not read what waited")
+	}
+	daemon.says(daemon.running, agent, "and the blue ones?")
+}
+
 // The person ends an agent at work by the daemon's method, as ur agents revoke calls it once they said yes: its run
 // stops, its key is gone and it leaves the list.
 func TestThePersonEndsAnAgentAtWork(t *testing.T) {

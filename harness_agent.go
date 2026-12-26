@@ -257,7 +257,8 @@ type harnessAgent struct {
 	settled bool
 	// the running run was stopped: a person's text is refused until it has ended, and endRun starts nothing
 	stopping bool
-	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt
+	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt, after
+	// a restart of the process too (harness_cut_off.go)
 	stopped bool
 	// the process ended under its last prompt, and no other ran since (harness_cut_off.go)
 	cutOff bool
@@ -1527,9 +1528,14 @@ func (self *harnessAgent) stopLaunched() {
 	}
 }
 
-// Has the status say that an idle agent was stopped, since nothing starts it now but a prompt. A running one says so as
-// it settles.
+// Keeps that the agent was stopped, since nothing starts it now but a prompt, a restart of the process neither.
 func (self *harnessAgent) noteStopped() {
+	self.harness.openRunStopped(self)
+	self.noteIdle()
+}
+
+// Has the status say how an idle agent stands, one that was stopped as stopped. A running one says so as it settles.
+func (self *harnessAgent) noteIdle() {
 	if self.Running() {
 		return
 	}
