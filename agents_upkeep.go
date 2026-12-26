@@ -11,10 +11,11 @@
 //	          (agents_deliver.go, agents_harness_inbox.go). It starts again with each connection
 //	deposits  while the device is connected, what others in the network wrote to the agents it hosts, and to the
 //	          person's me, is read into their inboxes, as the network's rules allow each sender (agents_deposit.go). A
-//	          network whose only devices are the person's own has nobody to read from
+//	          network whose only devices are the person's own has nobody to read from. A watch that did not start is
+//	          tried again after the outbox's waits
 //
-// Nothing runs while the app is in the background, before the device has an identity and a client, or while nothing
-// waits: an idle device asks its clock for nothing here.
+// Nothing runs while the app is in the background, or before the device has an identity and a client. The outbox and the
+// inbox ask the clock for nothing while nothing waits.
 
 package sidecar
 
@@ -122,46 +123,73 @@ func (self *agentsUpkeep) work(item func(ctx context.Context)) bool {
 	return self.ctx.Err() == nil
 }
 
+// When a worker tries again what failed: after a wait that doubles from SkillSettings.WatchRetryWait up to
+// OutboxRetryMaxWait. One worker's.
+type agentsUpkeepRetry struct {
+	upkeep *agentsUpkeep
+	wait   time.Duration
+	// closes when the try is due; nil while none is set
+	due  chan struct{}
+	stop func() bool
+}
+
+// Sets the next try, where none is set.
+func (self *agentsUpkeepRetry) again() {
+	if self.due != nil {
+		return
+	}
+	settings := self.upkeep.settings
+	self.wait = min(max(2*self.wait, settings.WatchRetryWait), max(settings.OutboxRetryMaxWait, settings.WatchRetryWait))
+	due := make(chan struct{})
+	self.due = due
+	self.stop = self.upkeep.sidecar.clock.AfterFunc(self.wait, func() { close(due) })
+}
+
+// Takes back the try that is set. The next wait is still the longer one.
+func (self *agentsUpkeepRetry) clear() {
+	if self.due != nil {
+		self.stop()
+		self.due = nil
+	}
+}
+
+// The next wait is the shortest again: something changed, or nothing failed.
+func (self *agentsUpkeepRetry) reset() {
+	self.wait = 0
+}
+
 // The outbox's rounds: see the file header.
 func (self *agentsUpkeep) runOutbox() {
-	wait := time.Duration(0)
+	retry := &agentsUpkeepRetry{upkeep: self}
+	defer retry.clear()
 	for {
 		changes, left := self.changes(), false
 		if !self.work(func(ctx context.Context) { left = self.flushOutbox(ctx) }) {
 			return
 		}
-		var due chan struct{}
-		stopTimer := func() bool { return false }
-		again := func() {
-			wait = min(max(2*wait, self.settings.WatchRetryWait), max(self.settings.OutboxRetryMaxWait, self.settings.WatchRetryWait))
-			due = make(chan struct{})
-			timer := due
-			stopTimer = self.sidecar.clock.AfterFunc(wait, func() { close(timer) })
-		}
 		if left {
-			again()
+			retry.again()
 		} else {
-			wait = 0
+			retry.reset()
 		}
 		for isWaiting := true; isWaiting; {
 			select {
 			case <-self.ctx.Done():
-				stopTimer()
 				return
 			case <-changes.generation:
-				wait, isWaiting = 0, false
+				retry.reset()
+				isWaiting = false
 			case <-changes.replica:
-				wait, isWaiting = 0, false
-			case <-due:
+				retry.reset()
+				isWaiting = false
+			case <-retry.due:
 				isWaiting = false
 			case <-self.kept:
 				// its write was tried just now
-				if due == nil {
-					again()
-				}
+				retry.again()
 			}
 		}
-		stopTimer()
+		retry.clear()
 	}
 }
 
@@ -246,23 +274,32 @@ func (self *agentsUpkeep) runInbox() {
 
 // The deposits' rounds: see the file header.
 func (self *agentsUpkeep) runDeposits() {
+	retry := &agentsUpkeepRetry{upkeep: self}
+	defer retry.clear()
 	for {
 		changes := self.changes()
 		var client *AgentsClient
 		var watch *AgentDepositWatch
+		var watchErr error
 		if !self.work(func(ctx context.Context) {
-			var err error
-			if client, err = self.sidecar.AgentsClient(); err != nil || !client.takesDeposits() {
+			if client, watchErr = self.sidecar.AgentsClient(); watchErr != nil {
 				return
 			}
-			if watch, err = client.WatchDeposits(ctx, &AgentDepositWatchArgs{Ingest: &AgentIngestArgs{Own: true, Me: true}}); err != nil {
-				watch = nil
+			takes := false
+			if takes, watchErr = client.takesDeposits(); watchErr != nil || !takes {
+				return
 			}
+			watch, watchErr = client.WatchDeposits(ctx, &AgentDepositWatchArgs{Ingest: &AgentIngestArgs{Own: true, Me: true}})
 		}) {
 			if watch != nil {
 				watch.Close()
 			}
 			return
+		}
+		if watchErr != nil {
+			retry.again()
+		} else {
+			retry.reset()
 		}
 		watching, stop := self.sidecar.untilWorkPauses(self.ctx)
 		for isWaiting := true; isWaiting; {
@@ -270,18 +307,27 @@ func (self *agentsUpkeep) runDeposits() {
 			case <-watching.Done():
 				isWaiting = false
 			case <-changes.generation:
+				retry.reset()
 				isWaiting = false
 			case <-changes.replica:
+				retry.reset()
+				isWaiting = false
+			case <-retry.due:
 				isWaiting = false
 			case <-self.entries:
+				if client == nil {
+					continue
+				}
 				// somebody came or left, or the member's first agent did
-				isWaiting = client != nil && client.takesDeposits() == (watch != nil)
+				takes, err := client.takesDeposits()
+				isWaiting = err != nil || takes == (watch != nil)
 			}
 		}
 		if watch != nil {
 			watch.Close()
 		}
 		stop()
+		retry.clear()
 		if self.ctx.Err() != nil {
 			return
 		}

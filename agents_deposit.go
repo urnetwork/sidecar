@@ -229,13 +229,13 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 
 // Whether anybody could deposit into this member's agent repos: the member has agents, and the network a sidecar that is
 // no untagged device of theirs. Where there is none a watch would lease and read for nothing.
-func (self *AgentsClient) takesDeposits() bool {
+func (self *AgentsClient) takesDeposits() (bool, error) {
 	place, err := self.placeWithRepo()
 	if err != nil {
-		return false
+		return false, err
 	}
 	depositors, ok := place.authority.(agentsDepositorsAuthority)
-	return !ok || depositors.anyDepositor(place.memberId)
+	return !ok || depositors.anyDepositor(place.memberId), nil
 }
 
 // What a state says of a network's depositors at once. An authority without it is taken to have some.
