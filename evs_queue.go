@@ -2226,6 +2226,9 @@ func (self *EvsClient) QueueStatus() (*EvsQueueStatus, error) {
 		if status.HolderId == nil || *status.HolderId != holderId {
 			status.HolderId, status.Holder = &holderId, ""
 		}
+	} else if ownId, own := self.ownHolderOf(self.http.currentEndpoint()); own && self.queueApplies() {
+		// this device took the store over: what waits goes to its own store, and no more to the last holder
+		status.HolderId, status.Holder = &ownId, ""
 	}
 	if offline, _ := self.OfflineWaits(); offline != nil && status.HolderId != nil && offline.HolderId == *status.HolderId && offline.Holder != "" {
 		status.Holder = offline.Holder

@@ -368,8 +368,8 @@ type forwarderPageEntry struct {
 // Follows once and sets when the next follow is due: FollowInterval after one that read all api has, FollowRetryInterval
 // after one that left more of it, since a revocation may be in what it left, and FollowRetryInterval doubling to
 // FollowInterval after one that did not reach api, each from the follow's end, read before Status counts it
-// (wantCompileAt's reason). On run's goroutine.
-func (self *Forwarder) followNow() {
+// (wantCompileAt's reason). Returns the follow's error. On run's goroutine.
+func (self *Forwarder) followNow() error {
 	err := self.follow()
 	now := self.clock.Now()
 	func() {
@@ -389,12 +389,12 @@ func (self *Forwarder) followNow() {
 		self.endHeadConditions(forwarderConditionGenesis, nil)
 		self.endHeadConditions(forwarderConditionPage, nil)
 		if self.witnessPin != nil {
-			self.judgeWitness(self.witnessPin)
+			self.judgeWitness(self.witnessPin, false)
 		}
-		return
+		return nil
 	}
 	if self.ctx.Err() != nil {
-		return
+		return err
 	}
 	self.log.Warningf("[forward]%s the follow stopped: %v", self.args.NetworkId, err)
 	if self.args.ClientLapsed != nil && self.args.ClientLapsed() {
@@ -412,6 +412,7 @@ func (self *Forwarder) followNow() {
 	}
 	self.followRetryCount += 1
 	self.followAt = now.Add(min(timeout, self.settings.FollowInterval))
+	return err
 }
 
 // DESIGN-DETAILS 4.2.5's Follow (the file's comment). A compile a page wants is wanted from a reading taken before its
@@ -684,16 +685,17 @@ func forwarderEntriesRemove(entries [][]byte) bool {
 }
 
 // Judges a witnessed pin by what the store holds after a follow (witness), or keeps it for the next follow where this one
-// left entries unread. One answer that names more and brings none of it is read again, as one given while api dropped
-// old entries; a second in a row withholds the pin. On run's goroutine.
-func (self *Forwarder) judgeWitness(pin *bridge.AuthPin) {
+// left entries unread, or was unanswered, which says nothing of what api serves. One answer that names more and brings
+// none of it is read again, as one given while api dropped old entries; a second in a row withholds the pin. On run's
+// goroutine.
+func (self *Forwarder) judgeWitness(pin *bridge.AuthPin, unanswered bool) {
 	stalled := self.witnessStalled && self.followStalled
 	self.witnessPin, self.witnessStalled = nil, false
 	from, through, err := self.records.logRange()
 	switch {
 	case err != nil:
 		self.log.Warningf("[forward]%s the stored log did not read at a witness: %v", self.args.NetworkId, err)
-	case through < pin.GetVersion() && self.followMore && !stalled:
+	case through < pin.GetVersion() && (unanswered || self.followMore && !stalled):
 		self.witnessPin, self.witnessStalled = pin, self.followStalled
 	case through < pin.GetVersion():
 		tip, _ := self.records.tip()
@@ -718,14 +720,15 @@ func (self *Forwarder) judgeWitness(pin *bridge.AuthPin) {
 // (fork, with both pins) or past what api serves (withheld), and sets the sink's fork. Each is raised once while it
 // stands: the app's sidecar role witnessing again while api still serves less, or while its chain and this one still
 // disagree, raises nothing, and a witness at a pin the store holds on its own chain ends both. A pin before what the
-// store holds tells nothing either way, nor yet does one past it where the follow left entries unread: the app sends a
-// pin once, so the next follow judges it. On run's goroutine.
+// store holds tells nothing either way, nor yet does one past it where the follow left entries unread or did not reach
+// api: the app sends a pin once, so the next follow judges it. On run's goroutine.
 func (self *Forwarder) witness(pin *bridge.AuthPin, fork bool) {
 	// this pin takes the place of one still to be judged
 	self.witnessPin, self.witnessStalled = nil, false
-	self.followNow()
+	err := self.followNow()
 	if 0 < pin.GetVersion() {
-		self.judgeWitness(pin)
+		// a page api answered with and the follow refused is an answer
+		self.judgeWitness(pin, err != nil && !errors.Is(err, errForwarderPageRefused))
 	}
 	decision := self.readDecision()
 	if decision.Fork == fork {

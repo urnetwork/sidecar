@@ -668,8 +668,8 @@ type Forwarder struct {
 	followMore bool
 	// the last follow brought none of the entries its log's reader said it still had
 	followStalled bool
-	// the witnessed pin the follows have not come to while there is more to read, judged at the end of the next one, nil
-	// for none, and whether the follow it was last judged at stalled (judgeWitness)
+	// the witnessed pin the follows have not come to while there is more to read or api is not reached, judged at the end
+	// of the next one, nil for none, and whether the follow it was last judged at stalled (judgeWitness)
 	witnessPin        *bridge.AuthPin
 	witnessStalled    bool
 	compileWanted     bool
