@@ -316,6 +316,30 @@ func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, allowed 
 	return nil
 }
 
+// What a passkey signs so that the key origin's own sheet shows a person their secret in this browser (§18.8):
+// "urnetwork-sidecar-v1/key-origin-unlock" || 0x00 || nonce, the nonce being the asking Worker's and used once. No purpose,
+// no act and no statement begins this way, so the answer approves nothing anywhere.
+func KeyOriginUnlockBytes(nonce [sha256.Size]byte) []byte {
+	unlockBytes := make([]byte, 0, len(signedBytesPrefix)+len(keyOriginUnlockPurpose)+1+len(nonce))
+	unlockBytes = append(unlockBytes, signedBytesPrefix...)
+	unlockBytes = append(unlockBytes, keyOriginUnlockPurpose...)
+	unlockBytes = append(unlockBytes, 0x00)
+	return append(unlockBytes, nonce[:]...)
+}
+
+// Checks evidence as the answer of the presence key with publicKey over KeyOriginUnlockBytes of nonce: a countersignature's
+// checks, but from the key origin's own document alone (asKeyOrigin). ur.io's page runs its passkeys at its own origin, so
+// nothing it can ask the person for is one.
+func VerifyKeyOriginUnlock(evidence *WebAuthnEvidence, nonce [sha256.Size]byte, keyAlg SignedKeyAlg, publicKey []byte) error {
+	if keyAlg != SignedKeyAlgWebAuthnEs256 && keyAlg != SignedKeyAlgWebAuthnRs256 {
+		return fmt.Errorf("%w: algorithm %d is no passkey's", ErrSignedKey, int(keyAlg))
+	}
+	if err := checkWebAuthnAssertion(evidence, KeyOriginUnlockBytes(nonce), (*webAuthnClientData).asKeyOrigin); err != nil {
+		return err
+	}
+	return verifyWebAuthnSignature(evidence, evidence.GetSignature(), keyAlg, publicKey)
+}
+
 // §16.6's check of the client data a WebAuthn key's registration carries beside its attestation object (QD-730):
 // the create ceremony's, so its type is webauthn.create, and its origin equals one of this file's table, as an
 // assertion's does. The challenge is left unread: the credential key in the attestation's authenticator data, which the
