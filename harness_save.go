@@ -86,6 +86,8 @@ const (
 	HarnessSaveTeamChange HarnessSave = "team_change"
 	// An invite into the Team, by its address, role and days (MakeMemberInvite).
 	HarnessSaveTeamInvite HarnessSave = "team_invite"
+	// The deletion of an enclave that was never let into the network, which no request is filed for (dropUnplaced).
+	HarnessSaveEnclaveDelete HarnessSave = "enclave_delete"
 	// The deletion of the whole Team (ConfirmTeamDeletion).
 	HarnessSaveTeamDelete HarnessSave = "team_delete"
 	// A Team's own roles, turned on for good.
