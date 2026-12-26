@@ -11,9 +11,10 @@ import (
 )
 
 // DUE-9. A run its deadline stops leaves one open thread with its later items
-// in ranked order, however often it settles after that.
+// in ranked order, however often it settles after that. More than its step can
+// show are counted, and none is cut short.
 func TestHarnessLaterListBecomesOneThread(t *testing.T) {
-	const plan = `{"goal":"Plan the market","done":"Every part parses","first_pass":["stalls"],"estimate":3,"deadline":"20 minutes","later":[{"text":"Draw the map","kind":"do","why":"guests asked"},{"text":"Place the signs","kind":"do","why":"guests asked"}],"steps":[{"id":"stalls","title":"Place the stalls","state":"doing","makes":["stalls.json"],"estimate":3},{"id":"map","title":"Draw the map","state":"todo","pass":"later","makes":["map.json"],"estimate":2},{"id":"signs","title":"Place the signs","state":"todo","pass":"later","makes":["signs.json"],"estimate":30}]}`
+	const plan = `{"goal":"Plan the market","done":"Every part parses","first_pass":["stalls"],"estimate":3,"deadline":"20 minutes","later":[{"text":"Draw the map","kind":"do","why":"guests asked"},{"text":"Place the signs","kind":"do","why":"guests asked"},{"text":"Print the labels for the stalls","kind":"do","why":"guests asked"},{"text":"Collect the photos of last year","kind":"do","why":"guests asked"}],"steps":[{"id":"stalls","title":"Place the stalls","state":"doing","makes":["stalls.json"],"estimate":3},{"id":"map","title":"Draw the map","state":"todo","pass":"later","makes":["map.json"],"estimate":2},{"id":"signs","title":"Place the signs","state":"todo","pass":"later","makes":["signs.json"],"estimate":30},{"id":"labels","title":"Print the labels for the stalls","state":"todo","pass":"later","makes":["labels.json"],"estimate":30},{"id":"photos","title":"Collect the photos of last year","state":"todo","pass":"later","makes":["photos.json"],"estimate":30}]}`
 	store, _ := newThreadTestStore(nil)
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
 		"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
@@ -54,7 +55,8 @@ func TestHarnessLaterListBecomesOneThread(t *testing.T) {
 		}
 	}
 	open := later()
-	if len(open) != 1 || open[0].Title != "2 left for later" || open[0].Next != "Plan these next, in order: Draw the map; Place the signs" ||
+	if len(open) != 1 || open[0].Title != "4 left for later" ||
+		open[0].Next != "Plan these next, in order: Draw the map; Place the signs; Print the labels for the stalls; and 1 more on the run's card" ||
 		open[0].State != ThreadStateOpen || *open[0].Source.RunId != agent.run.Id() {
 		t.Fatalf("the stopped run left the later lists %+v", open)
 	}

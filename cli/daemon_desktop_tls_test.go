@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A device that joins its network's own store publishes on over the follower that stands then (REC-2 on a NAS's store).
@@ -127,5 +130,64 @@ func TestDesktopTlsRunsAgainOnlyWhatPanicked(t *testing.T) {
 	})
 	if len(log.warned) != 0 {
 		t.Fatalf("a serve that was ended says %q", <-log.warned)
+	}
+}
+
+// A panic in a custom domain's pass ends that pass alone: what this device publishes stands while its custom domains are
+// tried again.
+func TestDesktopTlsKeepsItsPublishesWhereACustomDomainsPassPanics(t *testing.T) {
+	var world *testUrFollowWorld
+	world = newTestUrFollowWorldWithSettings(t, 1, func() *sidecar.SidecarSettings {
+		settings := sidecar.DefaultSidecarSettings()
+		if world != nil {
+			api, err := world.net.Api()
+			if err != nil {
+				t.Error(err)
+				return settings
+			}
+			settings.Tls.CertsResource = api.ServiceOrigin("certs")
+		}
+		return settings
+	})
+	api, err := world.net.Api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := world.networks[0]
+	api.ServeService("dns", http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		json.NewEncoder(writer).Encode(&sidecar.DnsZone{NetworkId: network.NetworkId(), Root: "users.example", Label: "k7q2m9x4p1", Version: 1})
+	}))
+	t.Cleanup(func() { api.ServeService("dns", nil) })
+	// the pass asks for its service token first
+	api.SetExchangeScopeSource(func(_ context.Context, request *sidecartest.FakeApiScopeRequest) (*sidecartest.FakeApiScopeGrant, error) {
+		if request.Audience == "certs" {
+			panic("an answer nobody expects")
+		}
+		return &sidecartest.FakeApiScopeGrant{Scopes: request.Scopes}, nil
+	})
+	previousClient := urDaemonEvsClient
+	t.Cleanup(func() { urDaemonEvsClient = previousClient })
+	urDaemonEvsClient = func(*sidecar.Sidecar) (*sidecar.EvsClient, error) { return &sidecar.EvsClient{}, nil }
+
+	running := world.host(network, nil)
+	world.standing(running, network)
+	settings := sidecar.DefaultTlsCustomSettings()
+	settings.DirectoryUrl, settings.IdlePollInterval = "https://ca.example/directory", 10*time.Millisecond
+	log := &testDesktopTlsLog{Logger: sidecar.NewNoopLogger(), warned: make(chan string, 1024)}
+	if startUrDesktopTls(world.ctx, running, running.ConfigFollower(), "", &urDaemonNetwork{tlsSettings: settings}, log) == nil {
+		t.Fatal("the device runs no TLS service")
+	}
+	for range 3 {
+		select {
+		case warning := <-log.warned:
+			if !strings.Contains(warning, "custom domains are not served") {
+				t.Fatalf("a pass that panicked: %q", warning)
+			}
+		case <-world.ctx.Done():
+			t.Fatal("no custom domain's pass ran")
+		}
+		if _, err := running.PublishTls(world.ctx, &sidecar.TlsPublishSettings{Host: "app", Target: "127.0.0.1:9", Audience: sidecar.TlsPublishAudiencePublic}); errors.Is(err, sidecar.ErrTlsComponentAbsent) {
+			t.Fatalf("the device publishes nothing after it: %v", err)
+		}
 	}
 }

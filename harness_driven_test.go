@@ -576,6 +576,44 @@ func TestHarnessDrivenQueueOutlivesATurn(t *testing.T) {
 	}
 }
 
+// A message that the record could not take was not sent to the harness, so it waits at the queue's head again and goes
+// with the person's next prompt.
+func TestHarnessDrivenUnrecordedMessageWaits(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
+		if message == "first" {
+			return []*HarnessDrivenStepForTest{{Calls: []*HarnessDrivenCallForTest{harnessDrivenTestCommand(t, HarnessDrivenClaude, "ls")}}}
+		}
+		return []*HarnessDrivenStepForTest{{Say: "Heard: " + message}}
+	})
+	agent := world.driven.agent
+	world.say(t, "first")
+	_, card := world.card(t)
+	agent.Steer("second")
+	agent.Steer("third")
+	gate := func(gate func(node *HarnessJournalNode) error) {
+		world.journal.stateLock.Lock()
+		defer world.journal.stateLock.Unlock()
+		world.journal.gate = gate
+	}
+	gate(func(node *HarnessJournalNode) error {
+		if message := node.Entry.Message(); message != nil && strings.Contains(message.Text(), "second") {
+			return errors.New("the record took no message")
+		}
+		return nil
+	})
+	world.answer(t, card, "Allow once")
+	world.settled(t, HarnessStopError)
+	if steering, _ := agent.queues(); !slices.Equal(steering, []string{"second", "third"}) {
+		t.Fatalf("after the record refused a message %q wait", steering)
+	}
+	gate(nil)
+	world.say(t, "fourth")
+	world.settled(t, HarnessStopEnded)
+	if got := world.program.Messages(); !slices.Equal(got, []string{"first", "fourth", "second", "third"}) {
+		t.Errorf("the harness was sent %q", got)
+	}
+}
+
 // A turn Codex starts by itself is stopped, shows nothing, and is not taken for the turn of the person's next message.
 func TestHarnessDrivenStopsATurnNobodyStarted(t *testing.T) {
 	world := &harnessDrivenTestWorld{harnessTestWorld: newHarnessTestWorld(t, nil, nil, nil), program: NewHarnessDrivenProgramForTest(&HarnessDrivenProgramArgsForTest{Name: HarnessDrivenCodex, Own: true,

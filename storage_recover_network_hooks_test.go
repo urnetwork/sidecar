@@ -176,3 +176,9 @@ func (self *ReseedNetworkTestDevice) serveEvs(writer http.ResponseWriter, reques
 		writer.WriteHeader(http.StatusNotFound)
 	}
 }
+
+// The repo whose calls under ctx ask for the scope a restore grants, none where they ask for their own.
+func EvsRestoreScopeForTest(ctx context.Context) Id {
+	repoId, _ := ctx.Value(evsRestoreScopeKey{}).(Id)
+	return repoId
+}

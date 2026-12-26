@@ -666,3 +666,63 @@ func TestEvsFileVersionCacheKeepsTheNewestHead(t *testing.T) {
 		t.Errorf("another ref's answer found no room among %d", cache.count)
 	}
 }
+
+// A search that names the files without a match takes the index's word for a file it rules out. The same word about a link
+// names nothing: a link is no file of its own, and a search that opens each file passes over it too.
+func TestRgEvsIndexedLinkIsNoFileWithoutMatch(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	ctx, client := t.Context(), world.reader.client
+	world.write(t, "a.txt", "omega\n", false)
+	world.writer.server.know("link.txt")
+	if _, err := world.writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: "link.txt", Mode: EvsGitModeSymlink, Content: strings.NewReader("a.txt")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	listing, err := world.repo.List(ctx, &EvsReadArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, found, err := client.pins.Pin(world.repo.repoId, listing.RefId)
+	if err != nil || !found {
+		t.Fatalf("no pin: %v", err)
+	}
+	repoKey, err := client.args.Gkm.CurrentRepoKey(ctx, world.repo.repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refKey, err := indexRefKey(repoKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the index at this head as an earlier search left it: both without the word asked for
+	winners := indexNewMergeWinners()
+	for name, text := range map[string]string{"a.txt": "omega\n", "link.txt": "a.txt"} {
+		written, err := world.repo.ReadHead(ctx, &EvsReadArgs{Path: name}, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := indexDocKey(refKey, listing.RefId, []byte(name), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := indexTrigrams([]byte(text))
+		winners.consider(&indexMergeCandidate{kind: indexEntryFull, key: key, version: written.Version, keys: keys, row: &indexRow{
+			docKind: indexDocFile, locator: name, byteCount: uint64(len(text)), trigramCount: uint64(len(keys)),
+		}})
+	}
+	head := evsFileVersionHead{repoId: world.repo.repoId, refId: listing.RefId, version: listing.HeadVersion, chain: pin.Chain}
+	policy := world.repo.searchPolicy()
+	client.searchIndexes.get(ctx, evsIndexCacheKey{content: head, index: head, policy: policy}, client.settings.SearchIndexCacheByteCount,
+		client.settings.SearchIndexKeepTimeout, func() (any, int64) { return winners, winners.byteCount() })
+	if client.searchIndexes.held(head, policy) != any(winners) {
+		t.Fatal("the search has no index to ask")
+	}
+	out, err := world.access(false).Search(ctx, &RgArgs{Args: []string{"--files-without-match", "alpha", "ur://fixture/repo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "ur://fixture/repo/a.txt\n"; out.Text != want {
+		t.Errorf("the files without a match are %q, want %q", out.Text, want)
+	}
+}

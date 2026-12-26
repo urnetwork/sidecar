@@ -48,3 +48,28 @@ func TestTaintedSendIntoOwnEnclaveReadsTheDaemonsCredentials(t *testing.T) {
 		}
 	}
 }
+
+// A send that an agent under a harness makes through the daemon asks the member's own settings of the enclave it goes to.
+// Without them the person's card would name no enclave, and one that reaches nothing would ask.
+func TestDaemonSendIntoOwnEnclaveAsksItsSettings(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	asked := 0
+	store, err := NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{Self: func() (Id, error) {
+		asked += 1
+		return Id{}, ErrSidecarNoIdentity
+	}, Authority: func() (MemberHarnessConfigAuthority, error) { return nil, ErrSidecarNoIdentity }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := testComputeSidecar()
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(sidecarModelsComponentName, func(*Sidecar) (*sidecarModels, error) { return &sidecarModels{enclaves: store}, nil }, nil)}))
+	gate := &testAgentsGate{}
+	pending := &ApprovalPendingError{}
+	if _, err := daemonAgentsRunSend(env.world.ctx, env.laptop, core, "orchestrator", &AgentPersonSendArgs{To: "builder", Body: "run the tests"}, nil, gate.authorize); !errors.As(err, &pending) {
+		t.Fatalf("the send: %v", err)
+	}
+	if asked == 0 {
+		t.Fatal("the daemon's send asked no settings of the enclave it goes to")
+	}
+}

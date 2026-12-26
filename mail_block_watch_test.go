@@ -157,3 +157,55 @@ func TestMailBlockShareWakesTheReceiverItNames(t *testing.T) {
 		}
 	}
 }
+
+// A receiver whose log brings the first share of a set starts its next pass by it, and one of another device's share does
+// not. It leased the set, and heard of a block, only at the next look of its own.
+func TestMailBlockReceiverHearsOfANewShare(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	_, laptop := net.consentedMember("a member who blocks senders")
+	_, other := net.consentedMember("a member with another receiver")
+	repoId := testConfigId("the member's block set")
+	net.mustPost(laptop, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET,
+	})
+	world.publish()
+	follower := world.client(nil)
+	world.caughtUp(follower)
+	device := &Sidecar{}
+	device.authorities.authority = follower.Authority()
+	receiver := &MailClient{sidecar: device, sidecarId: net.owner.sidecarId, changed: make(chan struct{})}
+	run := &mailComponentRun{}
+	receiver.followMailBlockShares(run)
+	defer receiver.stopMailBlockWatches(run)
+
+	for _, share := range []struct {
+		subject testConfigDevice
+		wakes   bool
+	}{{subject: other}, {subject: net.owner, wakes: true}} {
+		changed := receiver.changed
+		net.mustPost(laptop, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{
+			Header: net.header(), RepoId: repoId.Bytes(), Subject: share.subject.sidecarId.Bytes(),
+		})
+		// the client answers a state once the entry's callbacks have heard of it
+		heard := make(chan struct{})
+		remove := follower.AddEntryCallback(func(entry *SidecarAuthorityEntry) { close(heard) })
+		world.publish()
+		follower.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+		select {
+		case <-heard:
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatal("the share's entry reached no callback")
+		}
+		remove()
+		woken := false
+		select {
+		case <-changed:
+			woken = true
+		default:
+		}
+		if woken != share.wakes {
+			t.Errorf("a share for %s wakes the receiver %s %t", share.subject.sidecarId, net.owner.sidecarId, woken)
+		}
+	}
+}

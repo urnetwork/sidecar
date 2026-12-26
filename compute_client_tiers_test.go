@@ -169,8 +169,18 @@ func (self *testComputeMonthHost) computeEnclaveName(ctx context.Context, enclav
 	return self.names[enclaveId], self.err
 }
 
+// The store of a device that has yet to be unlocked.
+type testComputeLockedStore struct {
+	SidecarStore
+}
+
+func (self *testComputeLockedStore) Directory(name string, class string) (SidecarStore, error) {
+	return nil, ErrSidecarStoreLocked
+}
+
 // A month the balance can't renew asks for compute once, on a device of the enclave's sponsor alone, through that
-// device's restarts too, and again only for the enclave's next month (TIER-10).
+// device's restarts too, and again only for the enclave's next month (TIER-10). A device that cannot open its store yet
+// does not know what it raised, so it raises nothing until it can.
 func TestComputeMonthDueRaisedOnceToItsSponsor(t *testing.T) {
 	own, others := NewId(), NewId()
 	month := func(enclaveId Id, periodEndMs int64) string {
@@ -185,14 +195,15 @@ func TestComputeMonthDueRaisedOnceToItsSponsor(t *testing.T) {
 			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 1, extra)
 		},
 	}))
-	host := &testComputeMonthHost{testComputeHost: scripted, names: map[Id]string{own: "mail-indexer"}, err: ErrEnclaveSettingsUnavailable,
-		store: newTestMemoryStore()}
+	store := newTestMemoryStore()
+	host := &testComputeMonthHost{testComputeHost: scripted, names: map[Id]string{own: "mail-indexer"}, err: ErrEnclaveSettingsUnavailable, store: store}
 	client := newTestComputeClient(t, host, nil)
 	for _, step := range []struct {
 		extra   string
 		err     error
 		raised  int
 		restart bool
+		locked  bool
 	}{
 		{},
 		// the vault does not read yet, so the read after it raises the prompt
@@ -202,9 +213,16 @@ func TestComputeMonthDueRaisedOnceToItsSponsor(t *testing.T) {
 		{},
 		{extra: first},
 		{extra: first, restart: true},
+		{extra: first, restart: true, locked: true},
+		{extra: first},
+		{extra: second, restart: true, locked: true},
 		{extra: second, raised: 1},
 		{extra: second, restart: true},
 	} {
+		host.store = store
+		if step.locked {
+			host.store = &testComputeLockedStore{SidecarStore: store}
+		}
 		if step.restart {
 			client.Close()
 			client = newTestComputeClient(t, host, nil)

@@ -91,6 +91,72 @@ func TestUrLocalGitTierOfEndedClientsIsServedNoMore(t *testing.T) {
 	}
 }
 
+// A mount whose hooks cannot be written takes no push until they can, and holds back no other's opening: the start that
+// follows opens a mount whose record was not read before, and git's http and ssh hear of it.
+func TestUrLocalGitTierOpensPastHooksItCannotWrite(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	newTestUrGit(t, world.ctx)
+	loaded := make(chan *sidecar.EvsMounts, 4)
+	urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) { loaded <- mounts }
+	engines := enginenet.NewEngines(t, world.net, nil)
+	network := world.networks[0]
+	engines.OpenNetwork(network.NetworkId())
+	running := world.host(network, nil)
+	world.standing(running, network)
+	client, err := urDaemonEvsClient(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients, err := urNetworkClientsOf(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gkm, err := urDaemonGkmClient(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := running.EvsClientArgs(gkm, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(repoId sidecar.Id) {
+		writer, err := args.Store.Create("mounts/" + repoId.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		if _, err := writer.Write([]byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mounts, err := client.Mounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// each has its record and no folder for its hooks
+	first, second := sidecar.NewId(), sidecar.NewId()
+	record(first)
+	if err := clients.startLocalTier(client, args); err == nil || !strings.Contains(err.Error(), first.String()) {
+		t.Fatalf("a mount with no folder for its hooks: %v", err)
+	}
+	if _, open := mounts.Get(first); !open {
+		t.Fatal("the first mount is not open")
+	}
+	record(second)
+	for range len(loaded) {
+		<-loaded
+	}
+	if err := clients.startLocalTier(client, args); err == nil || !strings.Contains(err.Error(), first.String()) {
+		t.Fatalf("the hooks that cannot be written: %v", err)
+	}
+	if _, open := mounts.Get(second); !open || len(loaded) != 1 {
+		t.Fatalf("the second mount is open: %t, told %d times", open, len(loaded))
+	}
+}
+
 // A clock whose waits of one length the test ends itself.
 type testUrRetryClock struct {
 	sidecar.RealClock
