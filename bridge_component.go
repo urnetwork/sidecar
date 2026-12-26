@@ -1495,7 +1495,12 @@ func (self *BridgeComponent) fetchBinding(api *SidecarApi, state *ConfigState, s
 	if err != nil {
 		return nil, err
 	}
-	networkId, identityKey := self.args.NetworkId, state.IdentityKey(sidecarId)
+	networkId := self.args.NetworkId
+	identityKey, err := state.findIdentityKey(sidecarId)
+	if err != nil {
+		// no source of the key answered, which says nothing of the binding: no answer, and never one that does not verify
+		return nil, err
+	}
 	if host, ok := shareHosts[sidecarId]; ok && len(identityKey) == 0 {
 		// a share link's host, a sidecar of the sharing network, under the key the alias pinned (QD-077)
 		networkId, identityKey = host.NetworkId, []byte(host.IdentityPublicKey)

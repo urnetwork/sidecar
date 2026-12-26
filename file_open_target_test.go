@@ -6,8 +6,11 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"slices"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // OPEN-1, OPEN-6. An address that names no ref opens and saves the file of the repo's main ref, as one that names it does.
@@ -33,5 +36,31 @@ func TestFileEvsTargetWithoutARefIsMain(t *testing.T) {
 		if err != nil || len(result.PathVersions) != 1 || result.PathVersions[0] != version+1 {
 			t.Fatalf("a save at the ref %q answers %+v, %v", target.ref, result, err)
 		}
+	}
+}
+
+// A save lands on the version the person was shown and on no other device's of its number, as a store brought back may
+// hold one: that is the file changed again, with nothing written, and the person is shown the other version.
+func TestFileEvsTargetSaveIsHeldToItsVersionsPush(t *testing.T) {
+	path := "notes/123.md"
+	writer, taken, other := newEvsTestNumberTaken(t, path)
+	target := &fileEvsTarget{repoId: writer.world.repoId}
+	sum := sha256.Sum256([]byte("the version read"))
+	link := &protocol.FileLink{Kind: 7, Who: 1, Where: 1, Path: path, FileId: evsTestId("the file").Bytes(), RepoId: target.repoId.Bytes(), Version: taken.PathVersion, Sha256: sum[:]}
+	save := func(pushId Id) error {
+		base := &fileEditorVersion{path: "ur://acme/app/" + path, link: link, token: fileVersionToken(link), pushId: pushId}
+		write, err := target.write(base, path, []byte("the person's"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, saves: true})
+		return err
+	}
+	if err := fileEvsEditError(save(taken.PushId)); err != ErrFileVersionChanged {
+		t.Fatalf("a save over another device's version: %v", err)
+	}
+	writer.requireOthers(t, path, other)
+	if err := save(other.PushId); err != nil {
+		t.Fatalf("a save over the version shown: %v", err)
 	}
 }

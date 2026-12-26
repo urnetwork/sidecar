@@ -1323,6 +1323,89 @@ func TestEvsImportLeavesAHeldWriteNoOtherVersionOfItsNumber(t *testing.T) {
 	}
 }
 
+// A writer whose version of path an import took: the store in use holds another device's version of it at the same number,
+// and the writer's client has settled the import, as before a person's or an agent's next act.
+func newEvsTestNumberTaken(t *testing.T, path string) (writer *evsTestWriter, taken *EvsWriteResult, other *EvsWriteResult) {
+	t.Helper()
+	writer = newEvsTestWriter(t)
+	writer.seed(t)
+	world, client := writer.world, writer.test.client
+	if _, err := writer.write(t, path, []byte("in the export")); err != nil {
+		t.Fatal(err)
+	}
+	export := world.snapshot()
+	version, chain := world.head()
+	taken, err := writer.write(t, path, []byte("the version read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.restore(export)
+	other, err = writer.otherWriter(t, "phone").write(t, path, []byte("another device's"))
+	if err != nil || other.PathVersion != taken.PathVersion || other.PushId == taken.PushId {
+		t.Fatalf("another device's version: %+v %v, not beside %+v", other, err, taken)
+	}
+	// as another call of the client settles the import (settleImport)
+	pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+	if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), writer.test.clock.Now(), 1); err != nil {
+		t.Fatal(err)
+	}
+	client.forgetRefHead(world.repoId, world.refId, version)
+	return writer, taken, other
+}
+
+// Requires path to stand as other wrote it, with nothing written after it and no alarm raised.
+func (self *evsTestWriter) requireOthers(t *testing.T, path string, other *EvsWriteResult) *EvsFileInfo {
+	t.Helper()
+	if head, _ := self.world.head(); head != other.Version {
+		t.Fatalf("the head is %d, not the other device's %d", head, other.Version)
+	}
+	got, info, err := self.read(t, path)
+	if err != nil || string(got) != "another device's" || info.Version != other.PathVersion || info.PushId != other.PushId {
+		t.Fatalf("the file read back: %q %+v %v", got, info, err)
+	}
+	if alarms := self.test.alarms(); len(alarms) != 0 {
+		t.Fatalf("alarms %v", alarms)
+	}
+	return info
+}
+
+// A write begun once an import that took the version its caller read is settled, where the store in use holds another
+// device's version of the file at the same number. A caller that names the push it read is answered a conflict, with
+// nothing written, and writes on the version there once it has read that. Held by the number alone, the write goes over
+// content its caller never read, which is what a caller that names no push still has.
+func TestEvsWriteHeldToThePushItsCallerRead(t *testing.T) {
+	path := "notes/own.txt"
+	writer, taken, other := newEvsTestNumberTaken(t, path)
+	ctx := t.Context()
+	content := []byte("on the version read")
+	hold := func(write *EvsPathWrite) error {
+		write.Path, write.Content = path, bytes.NewReader(content)
+		_, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+		return err
+	}
+	evsTestRequirePathConflict(t, hold(&EvsPathWrite{IfVersion: &taken.PathVersion, IfPushId: &taken.PushId}), path)
+	if err := hold(&EvsPathWrite{IfBaseVersion: &taken.PathVersion, IfPushId: &taken.PushId}); !errors.Is(err, ErrEvsPathMoved) {
+		t.Fatalf("a write on the version read: %v", err)
+	}
+	save := func(pushId *Id) (*EvsWriteResult, error) {
+		return writer.repo.Write(ctx, &EvsWriteArgs{
+			Path: path, Content: bytes.NewReader(content), Size: int64(len(content)), IfBaseVersion: &taken.PathVersion, IfPushId: pushId,
+		})
+	}
+	if result, err := save(&taken.PushId); !errors.Is(err, ErrEvsPathMoved) {
+		t.Fatalf("a save on the version read: %+v %v", result, err)
+	}
+	info := writer.requireOthers(t, path, other)
+	if result, err := save(&info.PushId); err != nil || result.PathVersion != other.PathVersion+1 {
+		t.Fatalf("a save on the version there: %+v %v", result, err)
+	}
+
+	writer, taken, other = newEvsTestNumberTaken(t, path)
+	if result, err := save(nil); err != nil || result.PathVersion != other.PathVersion+1 {
+		t.Fatalf("a save that names no push: %+v %v", result, err)
+	}
+}
+
 // A read whose answer is judged only once another read settled the import is read again: its head lies below the pin it
 // asked at, which fell meanwhile, and is no fork. It alarmed.
 func TestEvsImportSettledWhileAReadWasUnderWayRaisesNoAlarm(t *testing.T) {

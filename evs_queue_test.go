@@ -562,6 +562,38 @@ func TestEvsQueueBasesAWriteOnAQueuedChange(t *testing.T) {
 	}
 }
 
+// A queued write that names the push of the version it was made on is held to that push at delivery, whatever became of the
+// queue meanwhile: the store may have been brought back since and hold another device's version of the number, which ends the
+// change in a conflict with nothing written over it. One whose push is there lands.
+func TestEvsQueueHoldsAWriteToThePushItNames(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	first := writer.commit(t, "base/a.txt", []byte("one"))
+	second := writer.commit(t, "base/b.txt", []byte("one"))
+	on := func(version uint64, pushId Id) func(args *EvsWriteArgs) {
+		return func(args *EvsWriteArgs) { args.IfBaseVersion, args.IfPushId = &version, &pushId }
+	}
+	writer.holder.goAway()
+	landsId := writer.queue(t, "base/a.txt", []byte("two"), 1, on(first.PathVersion, first.PushId))
+	conflictId := writer.queue(t, "base/b.txt", []byte("two"), 2, on(second.PathVersion, first.PushId))
+	// a write that joins the change takes its place under the push it was made on
+	if _, err := writer.join(t, conflictId, "base/b.txt", []byte("three"), nil); err != nil {
+		t.Fatal(err)
+	}
+	writer.restart(t)
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, landsId)
+	if entry := writer.entry(t, conflictId); entry.State != EvsQueueConflict || entry.Code != "PATH_CONFLICT" || entry.PushId != nil {
+		t.Fatalf("the change on another push: %+v", entry)
+	}
+	writer.requireRead(t, "base/a.txt", []byte("two"))
+	if info := writer.requireRead(t, "base/b.txt", []byte("one")); info.PushId != second.PushId {
+		t.Fatalf("the file stands by the push %s, not %s", info.PushId, second.PushId)
+	}
+}
+
 // FS-130's conflict: D writes a path, the holder goes away, and D's next write of it queues held to the version D
 // wrote; another device P writes the path meanwhile. Delivered, D's change meets PATH_CONFLICT: kept against its
 // queue_id with the code, raising evs_conflict naming the path, the repo and the queue_id; a change D based on it ends

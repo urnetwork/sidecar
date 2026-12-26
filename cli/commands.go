@@ -273,7 +273,7 @@ type urCli struct {
 	// §16.7's hook bounds, which ur hook reads
 	ingest *sidecar.SidecarIngestSettings
 	// §16's offer to register a presence key after a login (cmd_keys_presence.go)
-	offerPresenceKey func(ctx context.Context, cli *urCli) error
+	offerPresenceKey func(ctx context.Context, cli *urCli, network string) error
 	// fills a daemon's service urls from §18.9's host table (cmd_daemon.go)
 	serviceUrls func(settings *sidecar.SidecarSettings) error
 	// §18.9's host table, which ur status probes (cmd_status_hosts.go)

@@ -218,7 +218,12 @@ func (self *BridgeComponent) fetchRefusedClient(api *SidecarApi, state *ConfigSt
 	if record.SidecarId != refused.sidecarId {
 		return nil, fmt.Errorf("%w: api names another", errBridgeClientNotBound)
 	}
-	binding, err := VerifyBridgeBinding(record.Binding, self.args.NetworkId, refused.sidecarId, state.IdentityKey(refused.sidecarId))
+	identityKey, err := state.findIdentityKey(refused.sidecarId)
+	if err != nil {
+		// no source of the key answered, which says nothing of the client
+		return nil, err
+	}
+	binding, err := VerifyBridgeBinding(record.Binding, self.args.NetworkId, refused.sidecarId, identityKey)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errBridgeClientNotBound, err)
 	}

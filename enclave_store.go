@@ -328,6 +328,8 @@ type EnclaveSettingsRead struct {
 	// the path's newest version, which a write is made on: 0 where evs shows nothing of the path
 	base    uint64
 	vaultId Id
+	// the push that made base's version, zero for none (EvsPathWrite.IfPushId)
+	basePushId Id
 	// The ref head at which History read the path. A name lookup must use one head throughout.
 	head uint64
 	// The config position the version's push was signed at, what its writer had read.
@@ -428,7 +430,7 @@ func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSett
 	}
 	read.head = history.HeadVersion
 	if 0 < len(history.Versions) {
-		read.base = history.Versions[0].Version
+		read.base, read.basePushId = history.Versions[0].Version, history.Versions[0].PushId
 	}
 	for i, version := range history.Versions {
 		if self.settings.SettingsReadVersionMaxCount <= i {
@@ -537,7 +539,7 @@ func (self *EnclaveSettingsStore) write(ctx context.Context, read *EnclaveSettin
 	if place.vaultId != read.vaultId {
 		return nil, fmt.Errorf("%w: a read of another vault", ErrEnclaveSettingsConflict)
 	}
-	write := &EvsPathWrite{Path: EnclaveSettingsPath(read.EnclaveId), IfBaseVersion: &read.base}
+	write := &EvsPathWrite{Path: EnclaveSettingsPath(read.EnclaveId), IfBaseVersion: &read.base, IfPushId: evsNamedPush(read.basePushId)}
 	var data []byte
 	if file != nil {
 		if file.EnclaveId != read.EnclaveId {
@@ -570,7 +572,7 @@ func (self *EnclaveSettingsStore) write(ctx context.Context, read *EnclaveSettin
 		}
 	}
 	if result != nil && 0 < len(result.PathVersions) {
-		written.Version, written.base = result.PathVersions[0], result.PathVersions[0]
+		written.Version, written.base, written.basePushId = result.PathVersions[0], result.PathVersions[0], result.PushId
 	}
 	return written, nil
 }

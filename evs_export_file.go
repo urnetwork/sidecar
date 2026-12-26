@@ -116,7 +116,8 @@ func (self *evsExportFolderSet) enter(dir string) (leave func(), err error) {
 // An export stopped part way must never pass for a whole one: git takes a folder with no HEAD for no repository, so HEAD
 // is written last, after every object and every ref. The refs go together into packed-refs, where two branches whose
 // names differ only in case stay two on a disk that tells no case apart. Before HEAD, everything else is on the disk to
-// stay: a person may delete the repo on an export's word, and a power failure must not leave a repository of empty files.
+// stay, and HEAD is before the export ends: a person may delete the repo on an export's word, and a power failure must
+// leave neither a repository of empty files nor, once it ended, a folder that git takes for none.
 type evsGitObjectWriter struct {
 	dir      string
 	refsOids map[string]EvsGitOid
@@ -204,7 +205,15 @@ func (self *evsGitObjectWriter) finish() error {
 	if err := evsExportWriteFile(unfinished, []byte("ref: refs/heads/main\n"), (*os.File).Sync); err != nil {
 		return err
 	}
-	return os.Rename(unfinished, filepath.Join(self.dir, "HEAD"))
+	head := filepath.Join(self.dir, "HEAD")
+	if err := os.Rename(unfinished, head); err != nil {
+		return err
+	}
+	// the new name too, or a power failure takes the repository back after the export was said to be done
+	if err := self.syncFolder(filepath.Join(self.dir, "objects")); err != nil {
+		return errors.Join(err, os.Rename(head, unfinished))
+	}
+	return nil
 }
 
 // Writes an object of kind whose content is in memory, answering its oid.

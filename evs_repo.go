@@ -333,6 +333,8 @@ type EvsWriteArgs struct {
 	// Community, while a change of the path waits in the write queue, a write naming a version is a conflict at once,
 	// D-MCP-36's any other base_version: it names the queued change instead (IfQueued; evs_queue.go).
 	IfBaseVersion *uint64
+	// The push that made IfBaseVersion's version, as the caller read it (EvsPathWrite.IfPushId), nil for none named.
+	IfPushId *Id
 	// The queued change the write is made on, `queued:<id>` (ParseEvsQueuedBase; §11.11's queue row, D-MCP-36): the
 	// write queues behind it and is delivered held to the version that change lands at. One that is not the path's
 	// newest queued change is a conflict at once. Nil for none.
