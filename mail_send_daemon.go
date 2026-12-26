@@ -223,6 +223,8 @@ type DaemonMailSendReply struct {
 	Recipients []*DaemonMailSendRecipient `json:"recipients,omitempty"`
 	// The sent copy was kept in this device's member's mailbox.
 	SentCopy bool `json:"sent_copy,omitempty"`
+	// When this same mail was sent, in unix milliseconds, where the gate answered from its record: nothing was sent now.
+	SentBeforeMillis int64 `json:"sent_before_ms,omitempty"`
 }
 
 // One recipient's outcome of a send.
@@ -542,10 +544,18 @@ func newDaemonMailWaitingSendsReply(sends []*MailWaitingSend) *DaemonMailWaiting
 	return reply
 }
 
+// When result's mail was sent before this call, as the daemon's replies carry it; 0 for one sent now.
+func mailSentBeforeMillis(result *MailSendResult) int64 {
+	if result.SentBefore.IsZero() {
+		return 0
+	}
+	return result.SentBefore.UnixMilli()
+}
+
 // result's reply: the send and each recipient's outcome.
 func newDaemonMailSendReply(result *MailSendResult) *DaemonMailSendReply {
 	sendId := result.SendId
-	reply := &DaemonMailSendReply{SendId: &sendId, SentCopy: result.SentCopy}
+	reply := &DaemonMailSendReply{SendId: &sendId, SentCopy: result.SentCopy, SentBeforeMillis: mailSentBeforeMillis(result)}
 	for _, recipient := range result.Recipients {
 		if recipient == nil {
 			continue

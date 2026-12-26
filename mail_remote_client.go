@@ -457,14 +457,15 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 			return result, nil
 		}
 		// a use done before: the receiver's record names the send, which send_result reads
+		sentBefore, _ := outcome.DoneBefore()
 		if len(outcome.EffectRef) == 0 {
-			return &MailSendResult{replayed: true}, nil
+			return &MailSendResult{SentBefore: sentBefore, replayed: true}, nil
 		}
 		sendId, err := IdFromBytes(outcome.EffectRef)
 		if err != nil {
 			return nil, fmt.Errorf("%w: the recorded outcome names no send", ErrMailSendUncertain)
 		}
-		return &MailSendResult{SendId: sendId, replayed: true}, nil
+		return &MailSendResult{SendId: sendId, SentBefore: sentBefore, replayed: true}, nil
 	case outcome.State == ApprovalOutcomeNotDone:
 		if outcome.Err != nil {
 			return nil, outcome.Err

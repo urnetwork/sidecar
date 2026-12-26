@@ -188,7 +188,7 @@ func (self *mailOnApprovalDaemon) send(ctx context.Context, call *DaemonCall) (a
 		if result == nil {
 			return nil, fmt.Errorf("%w: the send answered nothing", ErrMailSendUncertain)
 		}
-		made := &DaemonMailOnApprovalSendMade{SendId: result.SendId}
+		made := &DaemonMailOnApprovalSendMade{SendId: result.SendId, SentBeforeMillis: mailSentBeforeMillis(result)}
 		for _, recipient := range result.Recipients {
 			if recipient != nil {
 				made.Recipients = append(made.Recipients, &DaemonMailOnApprovalRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome)})

@@ -566,7 +566,8 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 		if err != nil {
 			return nil, err
 		}
-		fetched = effect != nil
+		_, before := call.Outcome().DoneBefore()
+		fetched = effect != nil && !before
 	default:
 		if cached, ok := self.cache.Get(runId, arguments.Url); ok {
 			page = cached
@@ -631,6 +632,10 @@ func (self *WebFetchTool) outwardPage(outcome *SidecarOutcome, effect *fetchUnli
 		}
 		if cached, ok := self.cache.Get(runId, rawUrl); ok {
 			return cached, nil
+		}
+		if at, before := outcome.DoneBefore(); before {
+			return nil, fmt.Errorf("web_fetch: this same fetch was already made at %s, and its page is no longer held; it is not fetched again",
+				approvalRecordedTimeText(at))
 		}
 		return nil, errors.New("web_fetch: the approved fetch was made, and its page is no longer held; it is not fetched again")
 	case ApprovalOutcomeNotDone:

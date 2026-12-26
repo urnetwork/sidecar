@@ -183,7 +183,8 @@ directory_requests(view: mine | incoming, state?, cursor?) -> requests and decis
                  lists the requests this member approves, read-only
 directory_request(target, access, reason?, expires?, subject?) -> request_id, state: pending, or
                  approval_pending:<id> while the member's decision is awaited
-run_restore(run_id, paths?, dry_run, preview_id?) -> diff, restored, conflicts (path, reason, copies), preview_id
+run_restore(run_id, paths?, dry_run, preview_id?) -> diff, restored, conflicts (path, reason, copies), preview_id;
+                 applied_before and applied_time where the apply was over before the call
 search(query, scope?, repos?, ref?, filters?, group_by?, sort?, latest?, more?, verify?, untrusted?, fuzzy?,
        limit?, wait_ms?, cursor?) -> hits, groups, coverage, counts, complete, next_cursor        (16.10)
 search_agents(task?, scope?, since?, active_only?, more?, limit?, cursor?) -> groups, coverage, next_cursor
@@ -693,7 +694,9 @@ retry       the same action, through a fresh MCP session too, returns the record
             it doesn't stand, or that isn't known, the use is passed over, the approval it was under is not
             taken for this action, and the action goes on as one never asked; an effect without the question
             answers as recorded. A not_done outcome is returned for ApprovalNotDoneAnswerTimeout (1 min), to
-            the callers that waited with it. Neither gives a use back, and the newest denial still refuses
+            the callers that waited with it. Neither gives a use back, and the newest denial still refuses. An
+            answer from a done outcome says that nothing was done now and when it was: the harness before the
+            tool's result, and each tool outside it in its own fields (sent_time, applied_time and the like)
 cancel      an approver signs ApprovalCancel{approval_id}, delivered like a decision; the daemon appends
             Cancel; for a server-gated decision, POST /approval/cancel {the cancel, the decision} inserts each
             use_index in 0 .. uses-1 that no row holds, state cancelled, effect_key and result NULL and the

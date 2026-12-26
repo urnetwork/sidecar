@@ -450,10 +450,14 @@ func (self *ServiceComponent) unauthorized(ctx context.Context, access *Connecti
 // A done use's result where its effect did not run in this call, marked as sent before: what this device kept of it under
 // its key, else the status its reference holds; nil for neither.
 func (self *ServiceComponent) keptResult(outcome *SidecarOutcome) *ServiceWriteResult {
+	sentTime := ""
+	if at, before := outcome.DoneBefore(); before {
+		sentTime = approvalRecordedTimeText(at)
+	}
 	if 0 < len(outcome.effectKey) {
 		if kept, err := self.entries.Find(outcome.effectKey); err == nil && kept != nil && kept.Result != nil {
 			result := *kept.Result
-			result.SentBefore = true
+			result.SentBefore, result.SentTime = true, sentTime
 			return &result
 		}
 	}
@@ -461,7 +465,7 @@ func (self *ServiceComponent) keptResult(outcome *SidecarOutcome) *ServiceWriteR
 	if err := json.Unmarshal(outcome.EffectRef, ref); err != nil || ref.Status == 0 {
 		return nil
 	}
-	return &ServiceWriteResult{Status: ref.Status, SentBefore: true}
+	return &ServiceWriteResult{Status: ref.Status, SentBefore: true, SentTime: sentTime}
 }
 
 // Kind 26's SidecarEffectLookup (see the file header's lookup row): done with the reference of the answer kept under

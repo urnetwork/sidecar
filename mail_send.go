@@ -235,6 +235,8 @@ type MailSendResult struct {
 	SentCopy bool
 	// The o/ entry's key, which names its or/ outcomes too; empty where nothing was queued.
 	EffectKey []byte
+	// When it was sent, where the approval's use was done before this call, which then sent nothing; zero for any other.
+	SentBefore time.Time
 	// A previous presentation supplied a committed delivery receipt, including a member-only send's.
 	replayed bool
 	// Only a comparison with the original message can verify a sent copy.

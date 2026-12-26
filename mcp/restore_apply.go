@@ -135,6 +135,8 @@ type RestoreApplyResult struct {
 	Paths []*RestorePathResult
 	// The journal held this apply as ended: its recorded result, nothing moved by this call.
 	Replayed bool
+	// When the apply ended, Unix milliseconds; 0 for one an earlier version ended.
+	EndMillis int64
 	// The apply's restore entry was appended (RestorePoint.NoteRecorded).
 	Recorded bool
 }
@@ -352,7 +354,7 @@ func (self *RestorePoint) Apply(ctx context.Context, previewId []byte) (*Restore
 	if err := apply.end(); err != nil {
 		return nil, err
 	}
-	if err := journal.append(&restoreJournalRecord{Op: restoreJournalEnd}); err != nil {
+	if err := journal.append(&restoreJournalRecord{Op: restoreJournalEnd, Millis: self.points.clock.Now().UnixMilli()}); err != nil {
 		return nil, err
 	}
 	return journal.result(self.runId), nil

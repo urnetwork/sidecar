@@ -152,6 +152,35 @@ func TestMailSubmitSendOutsideWaitsOnTheGate(t *testing.T) {
 	}
 }
 
+// The same draft once more, answered from the gate's record: the answer says when it was sent, and so does the daemon's
+// reply; the send itself says nothing of the kind.
+func TestMailSubmitSendSaysWhenItWasSentBefore(t *testing.T) {
+	ctx := t.Context()
+	world, parts, _ := newMailSendTestWorld(t)
+	draft := testMailSubmitDraft()
+	first, err := world.client.SubmitSend(ctx, draft)
+	if err != nil || first.SendId == (Id{}) || !first.SentBefore.IsZero() || newDaemonMailSendReply(first).SentBeforeMillis != 0 {
+		t.Fatalf("the send %+v: %v", first, err)
+	}
+	at := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	func() {
+		world.gate.stateLock.Lock()
+		defer world.gate.stateLock.Unlock()
+		canonical := string(world.gate.actions[len(world.gate.actions)-1].Canonical)
+		recorded := *world.gate.outcomes[canonical]
+		recorded.RecordedTime = at
+		world.gate.outcomes[canonical] = &recorded
+	}()
+	deposits := len(parts.snapshot())
+	again, err := world.client.SubmitSend(ctx, draft)
+	if err != nil || again.SendId != first.SendId || !again.SentBefore.Equal(at) || len(parts.snapshot()) != deposits {
+		t.Fatalf("the same draft again %+v, %d deposits: %v", again, len(parts.snapshot())-deposits, err)
+	}
+	if reply := newDaemonMailSendReply(again); reply.SentBeforeMillis != at.UnixMilli() {
+		t.Errorf("the daemon's reply %+v", reply)
+	}
+}
+
 // What may already have been done reaches the gate with the action, so that only a person who is told of it lets the send go.
 func TestMailSubmitSendHandsTheGateAnEarlierSend(t *testing.T) {
 	world, _, _ := newMailSendTestWorld(t)

@@ -263,6 +263,55 @@ func TestHarnessKeepFalseOnlyFromBuiltIns(t *testing.T) {
 	}
 }
 
+// A call whose action was done before it says so to the model before its answer, with the time, whether the loop asked
+// the gate or the tool did; the call that did it, and one that did another action beside, say nothing.
+func TestHarnessCallSaysWhenItsActionWasDoneBefore(t *testing.T) {
+	at := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	const note = "Not done again: this same action was already done at 2026-12-26T15:04:05Z, and nothing was done now. Its answer from then:\n"
+	for _, inExecute := range []bool{false, true} {
+		world := newHarnessApprovalWorld(t, nil)
+		world.approvals.decide(world.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+		base := &harnessTestTool{name: "act", tier: HarnessToolTierOutward,
+			outward: func(call *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) { return world.request(t), nil }}
+		var tool HarnessTool = &harnessTestOutwardTool{harnessTestTool: base}
+		if inExecute {
+			base.tier = HarnessToolTierWrite
+			base.execute = func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+				if _, err := world.run.Authorize(ctx, world.request(t)); err != nil {
+					return nil, err
+				}
+				return &HarnessToolResult{Text: "ok", Trust: HarnessToolTrusted}, nil
+			}
+			tool = base
+		}
+		text := func(recorded *SidecarOutcome) string {
+			t.Helper()
+			world.gate.stateLock.Lock()
+			world.gate.recorded = recorded
+			world.gate.stateLock.Unlock()
+			call := NewHarnessCall(&HarnessCallArgs{Run: world.run, Profile: HarnessProfileLocal, ToolCallId: "c", ToolName: "act"})
+			called, err := harnessRunToolCall(t.Context(), call, harnessTestSpec(tool, true, HarnessProfileLocal), tool, nil, nil)
+			if err != nil {
+				t.Fatalf("in Execute %t: %v", inExecute, err)
+			}
+			return called.result.Text
+		}
+		if got := text(nil); got != "ok" || world.effect.count() != 1 {
+			t.Errorf("in Execute %t: the call that did it says %q", inExecute, got)
+		}
+		done := &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: []byte("done"), RecordedTime: at}
+		if got := text(done); got != note+"ok" || world.effect.count() != 1 {
+			t.Errorf("in Execute %t: the same call again says %q", inExecute, got)
+		}
+	}
+	both := &HarnessCall{}
+	both.noteUse(&SidecarOutcome{State: ApprovalOutcomeDone, RecordedTime: at})
+	both.noteUse(&SidecarOutcome{State: ApprovalOutcomeDone})
+	if got := both.usedBeforeNote(); got != "" {
+		t.Errorf("a call that also did something says %q", got)
+	}
+}
+
 // An O tool runs only once Authorize passes in its before-hook: Execute waits while the gate waits for a person, then
 // runs with the gate's outcome; an O tool naming no action is refused; a tool W untainted and O tainted asks its run.
 func TestHarnessOutwardToolWaitsInBeforeHook(t *testing.T) {
