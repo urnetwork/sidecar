@@ -80,6 +80,8 @@ type readPush struct {
 	sealParts    []*sidecar.EvsSealPart
 	checkedParts map[int]*sidecar.EvsCheckedPart
 	recordRead   bool
+	// The trees of the parts proven from so far, by part index from 0, 0 for a one-part push.
+	changeTrees map[int]*sidecar.EvsChangeTree
 }
 
 // Whether the push's change list is under changes_root.
@@ -258,8 +260,12 @@ func (self *readPushes) changesOf(push *readPush, part int) ([]*sidecar.EvsCheck
 	return checked.Changes, nil
 }
 
-// The leaves of the push's change list in part (0 for a one-part push), read as needed.
-func (self *readPushes) leavesOf(push *readPush, part int) ([][]byte, error) {
+// The tree of the push's change list in part (0 for a one-part push), read as needed and made once: it parses and
+// hashes every change of the part, and a read may ask for the proofs of 64 paths of one push.
+func (self *readPushes) changeTree(push *readPush, part int) (*sidecar.EvsChangeTree, error) {
+	if tree, ok := push.changeTrees[part]; ok {
+		return tree, nil
+	}
 	changes, err := self.changesOf(push, part)
 	if err != nil {
 		return nil, err
@@ -268,7 +274,15 @@ func (self *readPushes) leavesOf(push *readPush, part int) ([][]byte, error) {
 	for i, change := range changes {
 		leaves[i] = change.Leaf
 	}
-	return leaves, nil
+	tree, err := sidecar.NewEvsChangeTree(leaves)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrEvsStatementMismatch, err)
+	}
+	if push.changeTrees == nil {
+		push.changeTrees = map[int]*sidecar.EvsChangeTree{}
+	}
+	push.changeTrees[part] = tree
+	return tree, nil
 }
 
 // Where tokenPath sits in the push's change list: the part and index of the first change at or after it, and
@@ -375,13 +389,9 @@ func (self *readPushes) inclusionProof(push *readPush, part int, index int) ([]*
 	if !push.rooted() {
 		return nil, nil
 	}
-	leaves, err := self.leavesOf(push, part)
+	tree, err := self.changeTree(push, part)
 	if err != nil {
 		return nil, err
-	}
-	tree, err := sidecar.NewEvsChangeTree(leaves)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEvsStatementMismatch, err)
 	}
 	proofs, err := tree.InclusionProof(0, index)
 	if err != nil {
@@ -434,11 +444,11 @@ func (self *readPushes) absenceProof(push *readPush, tokenPath sidecar.EvsTokenP
 	belowPart, belowIndex := part, index-1
 	for belowIndex < 0 && 0 < belowPart {
 		belowPart -= 1
-		leaves, err := self.leavesOf(push, belowPart)
+		changes, err := self.changesOf(push, belowPart)
 		if err != nil {
 			return nil, err
 		}
-		belowIndex = len(leaves) - 1
+		belowIndex = len(changes) - 1
 	}
 	if 0 <= belowIndex {
 		if absence.Below, err = self.inclusionProof(push, belowPart, belowIndex); err != nil {
@@ -447,11 +457,11 @@ func (self *readPushes) absenceProof(push *readPush, tokenPath sidecar.EvsTokenP
 	}
 	abovePart, aboveIndex := part, index
 	for abovePart < partCount {
-		leaves, err := self.leavesOf(push, abovePart)
+		changes, err := self.changesOf(push, abovePart)
 		if err != nil {
 			return nil, err
 		}
-		if aboveIndex < len(leaves) {
+		if aboveIndex < len(changes) {
 			break
 		}
 		abovePart, aboveIndex = abovePart+1, 0

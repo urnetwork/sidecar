@@ -156,3 +156,49 @@ func TestEvsLocalImportRunsOneAtATime(t *testing.T) {
 		t.Errorf("a second import meanwhile: %v", second)
 	}
 }
+
+// The same command right after a person stopped an import goes on with it, though the stopped one is still on its way out
+// on this device: the second waits for the first one's end, for as long as its own caller stays, and sends only the rest.
+func TestEvsLocalImportGoesOnRightAfterAStop(t *testing.T) {
+	publisher, _ := newEvsTestImporter(t)
+	tip := publisher.foreignLine(40, "lib.c", nil)
+	args := &EvsImportArgs{Dir: publisher.sourceRepository(tip)}
+	type outcome struct {
+		result *EvsImportResult
+		err    error
+	}
+	again := make(chan *outcome, 1)
+	waiting := newTestWaitedContext()
+	stoppedCtx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var left error
+	defer func() { evsImportKillHook = nil }()
+	evsImportKillHook = func(point string) error {
+		// the first push went, and the person stops the import here
+		evsImportKillHook = nil
+		stop()
+		leftCtx, leave := context.WithCancel(t.Context())
+		leave()
+		_, left = publisher.writer.repo.Import(leftCtx, args)
+		go func() {
+			result, err := publisher.writer.repo.Import(waiting, args)
+			again <- &outcome{result: result, err: err}
+		}()
+		select {
+		case <-waiting.waited:
+		case answered := <-again:
+			t.Errorf("the same import, before the stopped one had ended: %+v, %v", answered.result, answered.err)
+			again <- answered
+		}
+		return stoppedCtx.Err()
+	}
+	if _, err := publisher.writer.repo.Import(stoppedCtx, args); !errors.Is(err, context.Canceled) {
+		t.Errorf("the import a person stopped: %v", err)
+	}
+	if !errors.Is(left, context.Canceled) {
+		t.Errorf("an import whose caller left while it waited: %v", left)
+	}
+	if rerun := <-again; rerun.err != nil || len(rerun.result.PushIds) != 2 || rerun.result.Tip != tip {
+		t.Errorf("the same import again: %+v, %v", rerun.result, rerun.err)
+	}
+}

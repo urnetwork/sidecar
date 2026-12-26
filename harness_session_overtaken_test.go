@@ -206,6 +206,184 @@ func TestSessionClaimOvertakenAtAHolderKeepsItsTerm(t *testing.T) {
 	successor.release()
 }
 
+// Another device writes to the vault, and the writer's device learns of that head before the answer to the read it has
+// under way.
+func testSessionClaimOvertakeRead(t *testing.T, ctx context.Context, writer *evsTestWriter, others *harnessSessionClaims) {
+	t.Helper()
+	other, err := others.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.server.know("notes.txt")
+	if _, err := other.repo.Write(ctx, &EvsWriteArgs{Path: "notes.txt", Content: strings.NewReader("hours"), Size: 5}); err != nil {
+		t.Fatal(err)
+	}
+	world := writer.world
+	version, chain := world.head()
+	if err := writer.test.client.pins.Raise(&EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Waits until the store has the request that held takes.
+func awaitSessionClaimHeld(t *testing.T, ctx context.Context, held *evsTestHeld) {
+	t.Helper()
+	select {
+	case <-held.held:
+	case <-ctx.Done():
+		t.Fatal("the store was not asked")
+	}
+}
+
+// PROG-3, QD-2094. A claim whose device is gone lapses for one that waits for the session, though the vault's other
+// writers overtake a read of it: the store answered, so its holder could have renewed it. The wait began anew, and the
+// start that read again was refused for a full term more.
+func TestSessionClaimLapsesThroughAnOvertakenRead(t *testing.T) {
+	runId := NewId()
+	writer, claims, others := testSessionClaimPair(t, runId)
+	hold := &evsTestHold{handler: writer.server}
+	client := writer.test.client
+	client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: hold})
+	client.settings.ReadStaleRetryCount = 0
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	gone, err := others.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gone.release()
+	gone.cancel()
+	<-gone.done
+	if _, err := claims.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatal("the session was taken at once", err)
+	}
+	claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimDuration)
+
+	read := hold.arm(evsTestIsRead, false)
+	defer read.let()
+	observed := make(chan error, 1)
+	go func() {
+		_, err := claims.holder(ctx, runId)
+		observed <- err
+	}()
+	awaitSessionClaimHeld(t, ctx, read)
+	testSessionClaimOvertakeRead(t, ctx, writer, others)
+	read.let()
+	if err := <-observed; !errors.Is(err, errSessionClaimOvertaken) {
+		t.Fatal("nobody overtook the read", err)
+	}
+	successor, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal("a claim that lapsed still holds the session after a read that others overtook", err)
+	}
+	successor.release()
+}
+
+// PROG-3, QD-2094. A start at another device's store can run out of time as it reads the claim again. That device had
+// answered the read before, which others overtook, so nobody is told that it is away.
+func TestSessionClaimStartOvertakenAtAHolderIsNotAway(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	hold := &evsTestHold{handler: writer.server}
+	writer.holder.next = &evsTestTransport{handler: hold}
+	writer.test.client.settings.ReadStaleRetryCount = 0
+	runId := NewId()
+	claims, others := testSessionClaimPairOn(t, writer.evsTestWriter, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lease, err := others.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	if holder, err := claims.holder(ctx, runId); err != nil || holder != lease.claim.Holder {
+		t.Fatalf("the session is held by %s, not %s: %v", holder, lease.claim.Holder, err)
+	}
+
+	overtaken := hold.arm(evsTestIsRead, false)
+	defer overtaken.let()
+	started := make(chan error, 1)
+	go func() {
+		_, err := claims.acquire(ctx, runId)
+		started <- err
+	}()
+	awaitSessionClaimHeld(t, ctx, overtaken)
+	testSessionClaimOvertakeRead(t, ctx, writer.evsTestWriter, others)
+	late := hold.arm(evsTestIsRead, false)
+	defer late.let()
+	overtaken.let()
+	awaitSessionClaimHeld(t, ctx, late)
+	claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimTimeout)
+	late.let()
+	if err := <-started; errors.Is(err, errSessionClaimStoreAway) || !errors.Is(err, errSessionClaimOvertaken) {
+		t.Fatalf("a start whose read others overtook at a holder that answers: %v", err)
+	}
+}
+
+// PROG-3, QD-2094. A run sat out its store's holder, past its claim's term. The holder answers again, but the vault's
+// other writers overtake each renewal, while another device can see the claim lapse from then on. So the run has one
+// more term to renew it in. It went on without one.
+func TestSessionClaimOvertakenAsItsHolderReturnsHasATerm(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	runId := NewId()
+	claims, _ := testSessionClaimPairOn(t, writer.evsTestWriter, runId)
+	clock, settings := claims.clock.(*harnessTestClock), claims.settings
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// While others write, a renewal's first write is overtaken at each plan, and its time ends as the second is planned.
+	var others atomic.Bool
+	var plans atomic.Int64
+	planned := make(chan struct{})
+	writer.test.client.SetWritePlanHook(func(renewal context.Context, plan *EvsWritePlan) error {
+		if !others.Load() {
+			return nil
+		}
+		if plans.Add(1)%int64(writer.test.client.settings.PushRebuildCount+2) == 0 {
+			select {
+			case planned <- struct{}{}:
+			case <-renewal.Done():
+			}
+			<-renewal.Done()
+		}
+		return errEvsIndexMoved
+	})
+	defer writer.test.client.SetWritePlanHook(nil)
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	writer.holder.goAway()
+	testSessionClaimHolderAway(t, ctx, lease, 4)
+
+	others.Store(true)
+	defer others.Store(false)
+	writer.holder.comeBack()
+	returned := clock.Now().Add(settings.SessionClaimRenewAfter)
+	ends := returned.Add(settings.SessionClaimDuration)
+	for renewal := returned; renewal.Before(ends); renewal = renewal.Add(2 * settings.SessionClaimTimeout) {
+		awaitSessionExpiryTimer(t, ctx, clock, renewal)
+		if !lease.live() || lease.ctx.Err() != nil {
+			t.Fatal("a renewal that came to no write ended the lease within its term")
+		}
+		clock.Advance(renewal.Sub(clock.Now()))
+		select {
+		case <-planned:
+		case <-ctx.Done():
+			t.Fatal("the claim was not written again")
+		}
+		clock.Advance(settings.SessionClaimTimeout)
+	}
+	clock.Advance(ends.Sub(clock.Now()))
+	select {
+	case <-lease.done:
+	case <-ctx.Done():
+		t.Fatal("a lease nothing renewed outlived a term at a holder that answers")
+	}
+	if lease.live() {
+		t.Fatal("a lease nothing renewed still speaks for the session")
+	}
+}
+
 // PROG-3, QD-2227. An enclave run's companion is written beside its claim, among the same writers. The first writes that
 // they overtook refused the run's start. The companion's own path is still held to the version its writer read.
 func TestSessionClaimCompanionOutlastsTheVaultsOtherWriters(t *testing.T) {
