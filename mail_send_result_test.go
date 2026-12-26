@@ -521,6 +521,36 @@ func TestMailMemberDeviceKeyReadsAVerifiedLog(t *testing.T) {
 	}
 }
 
+// Leaves state's index as a verified log leaves it: each row's facts without the identity key, which the view alone has.
+func testMailIndexWithoutKeys(state *AclState) {
+	for index := range state.sidecars {
+		facts := *state.sidecars[index].facts
+		facts.IdentityKey = nil
+		state.sidecars[index].facts = &facts
+	}
+}
+
+// SendResult finds a send the device just queued over an index with no keys, as a verified log's is.
+func TestMailSendResultReadsAnEntryOverAVerifiedLog(t *testing.T) {
+	world := newMailSendResultTestWorld(t)
+	sent, err := world.client.Send(t.Context(), testMailSubmitDraft())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, state, err := world.client.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testMailIndexWithoutKeys(state)
+	result, err := world.client.SendResult(t.Context(), sent.SendId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if words := testMailSendResultWords(result); !slices.Equal(words, []string{"outside.example:queued", "elsewhere.example:queued"}) {
+		t.Errorf("the queued send reads %v", words)
+	}
+}
+
 // The send world's parts on a device that holds no key of the mailbox yet: every listing and subscription is refused
 // until the key comes.
 type mailSendWatchKeylessParts struct {

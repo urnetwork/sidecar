@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -328,5 +329,44 @@ func TestConnectionRequestSchemaAndProfile(t *testing.T) {
 	}
 	if enclave.UiEventWaiting() {
 		t.Fatal("an enclave's run showed a card")
+	}
+}
+
+// Another program's statement may move the network's head before any one of the policy reads an agent's tool makes: the
+// list, a call of a service and a request for a connection each wait that moment out at each of them, and answer.
+func TestServiceToolsWaitForTheHeadsPolicyAtEachRead(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	calls.api.answer(http.StatusOK, "application/json", `{"id":"1","title":"synthetic note"}`)
+	ctx := testConnectContext(t)
+	for _, tool := range []struct {
+		name string
+		run  func(world *sidecar.ServiceWorldForTest) error
+	}{
+		{name: "the list", run: func(world *sidecar.ServiceWorldForTest) error {
+			_, err := world.Call(ctx, sidecar.ServiceToolConnectionsList, `{}`)
+			return err
+		}},
+		{name: "a call", run: func(world *sidecar.ServiceWorldForTest) error {
+			_, err := world.Call(ctx, sidecar.ServiceToolCall, `{"connection":"work","method":"GET","path":"/v1.0/me/notes/1"}`)
+			return err
+		}},
+		{name: "a request", run: func(world *sidecar.ServiceWorldForTest) error {
+			_, err := world.Request(ctx, testConnectionRequestMail)
+			return err
+		}},
+	} {
+		for unread := 1; ; unread += 1 {
+			world := sidecar.NewServiceWorldForTest(t, calls.desktop, nil)
+			reads := world.MovePolicyAtRead(unread)
+			if err := tool.run(world); err != nil {
+				t.Errorf("%s whose policy read %d met a statement: %v", tool.name, unread, err)
+			}
+			if reads() < unread {
+				if unread == 1 {
+					t.Errorf("%s read no policy", tool.name)
+				}
+				break
+			}
+		}
 	}
 }

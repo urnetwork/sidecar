@@ -12,7 +12,8 @@
 // it, keeps that scope once admitted, and tries its later checks again only for a lock held, never for a scope moved.
 //
 // Here too the sent bundle's read (§28.7): a retained bundle of the selected network, read once, its descriptor and
-// attachment from the same keychain, released only once the scope still holds.
+// attachment from the same keychain, released only once the scope still holds. It tries a held lock again as a page
+// does, a bounded count of times with nothing held between them, and never reads past a change of the enrollment.
 
 package sidecar
 
@@ -56,7 +57,7 @@ func (self supportStoreScope) matches(other supportStoreScope) bool {
 		sameSupportScopeIdentity(self.identity, other.identity)
 }
 
-// Reads a retained bundle of the selected enrolled network through its already open keychain, in one attempt.
+// Reads a retained bundle of the selected enrolled network through its already open keychain, once.
 func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId Id, clientRef string) (*SupportLogBundleDocument, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -89,12 +90,18 @@ func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId 
 
 // Runs use on the scope of networkId's enrollment once: the scope captured, the keychain's identity record decoded and
 // held to it, use, and the scope checked again, whose change is errSupportScopeBusy. use's own error is answered only
-// once the scope still holds, so nothing it read leaves a scope that changed under it.
+// once the scope still holds, so nothing it read leaves a scope that changed under it. The scope is that of the
+// enrollment and store opening the call began under, though a held lock made its capture wait.
 func (self *Sidecar) supportInScopeOnce(ctx context.Context, networkId Id, use func(scope supportStoreScope) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	scope, encoded, err := self.supportStoreScope(networkId, nil)
+	if self.instance == nil {
+		return ErrSupportUnavailable
+	}
+	startingIdentity := self.Identity()
+	_, instanceChanged := self.instance.State()
+	scope, encoded, err := self.awaitSupportStoreScope(ctx, networkId, nil)
 	if err != nil {
 		return err
 	}
@@ -105,17 +112,40 @@ func (self *Sidecar) supportInScopeOnce(ctx context.Context, networkId Id, use f
 		return ErrSupportUnavailable
 	}
 	record.keys.erase()
-	if !sameSupportScopeIdentity(record.identity, scope.identity) {
+	if !sameSupportScopeIdentity(record.identity, scope.identity) ||
+		!sameSupportScopeIdentity(startingIdentity, scope.identity) || scope.instanceChanged != instanceChanged {
 		return ErrSupportUnavailable
 	}
 	useErr := use(scope)
-	if _, _, err := self.supportStoreScope(networkId, &scope); err != nil {
-		return errSupportScopeBusy
+	if _, _, err := self.awaitSupportStoreScope(ctx, networkId, &scope); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return useErr
+}
+
+// supportStoreScope, a lock another step holds tried again as a page's is: on the support client's clock,
+// ScopeAttemptCount times in all, with no lock held between two attempts. The device's own work holds one a moment at
+// any time, a status read or a keychain write; a step that outlasts the attempts, as an enrollment may, refuses. A
+// scope that moved since prior is answered at once.
+func (self *Sidecar) awaitSupportStoreScope(ctx context.Context, networkId Id, prior *supportStoreScope) (supportStoreScope, []byte, error) {
+	client, err := self.Support()
+	if err != nil {
+		return supportStoreScope{}, nil, ErrSupportUnavailable
+	}
+	for attempt := 1; ; attempt += 1 {
+		scope, encoded, err := self.supportStoreScope(networkId, prior)
+		if !errors.Is(err, errSupportScopeBusy) || errors.Is(err, errSupportScopeMoved) || client.settings.ScopeAttemptCount <= attempt {
+			return scope, encoded, err
+		}
+		select {
+		case <-ctx.Done():
+			return supportStoreScope{}, nil, ctx.Err()
+		case <-client.clock.After(client.settings.ScopeRetryInterval):
+		}
+	}
 }
 
 // Captures or rechecks the enrolled binding and already open keychain under the same locks. Only the initial

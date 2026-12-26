@@ -176,6 +176,10 @@ func TestLogoutOnCommunityRemovesTheClientOnce(t *testing.T) {
 				len(networkFiles(t, world.backend, identity.NetworkId)) == 0 {
 				t.Fatalf("%s: the first logout: %v, %d signed removals", c.name, err, len(world.api.signedRemovals))
 			}
+			// nor does the retry of kept removals, which runs without a logout, end the client the sign-out posts with
+			if left, err := world.sidecar.postPendingRemoves(context.Background()); left != 1 || !errors.Is(err, ErrSidecarActPending) || len(world.api.signedRemovals) != 0 {
+				t.Fatalf("%s: %d removals stay beside a sign-out not in the log: %v, %d signed removals", c.name, left, err, len(world.api.signedRemovals))
+			}
 		}
 		if err := world.sidecar.Logout(context.Background()); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
@@ -185,6 +189,15 @@ func TestLogoutOnCommunityRemovesTheClientOnce(t *testing.T) {
 		}
 		if len(world.api.removed) != c.removed || c.removed == 1 && world.api.removed[0] != identity.ClientId {
 			t.Errorf("%s: removed by id %v", c.name, world.api.removed)
+		}
+		asked := 0
+		for _, path := range world.api.requestedPaths() {
+			if path == "/network/remove-client" {
+				asked += 1
+			}
+		}
+		if asked != 1+c.removed {
+			t.Errorf("%s: %d removals asked for", c.name, asked)
 		}
 		if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 || world.sidecar.currentIdentity() != nil {
 			t.Errorf("%s: the logout left %d network files", c.name, len(files))

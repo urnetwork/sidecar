@@ -18,7 +18,9 @@
 //	         removes it. With no SpendState bound nothing is approved, the closed direction
 //	away     where another device holds the store, the device that wrote a record reads it once, which keeps it in this
 //	         device's cache, so the next message to that recipient goes while the holder is away. No look-up waits for
-//	         the holder: a record this device has not read is none, and the send asks its person at once (HOME-9)
+//	         the holder: a record this device has not read is none, and the send asks its person at once (HOME-9). A
+//	         holder that leaves while an approved send goes holds up neither its answer nor its records: they wait in the
+//	         write queue beside its mail, created at the holder where none stands, and approve here meanwhile
 //	remove   a person removes a record with `ur mail recipients rm` on /dev/tty or in an app (Remove). §15.10 has
 //	         MCP's evs tools refuse rcpt/, which mcp's guard does not do yet (question mail-m9-01-mcp-rcpt-guard): a
 //	         record an agent writes approves nothing, but until that row lands an agent that kept a removed record's
@@ -169,6 +171,7 @@ func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, re
 		self.client.log.Warningf("[mail]no approval records were written: %v", err)
 		return
 	}
+	store = mailOutboxStore(store)
 	for _, recipient := range recipients {
 		if !slices.Contains(stored.Action.GetRecipients(), recipient) {
 			continue
@@ -181,7 +184,8 @@ func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, re
 			if err != nil || held.GetAlias() != alias || held.GetRecipient() != recipient || previous.Action.GetKind() != uint32(SidecarActionMail) || !previous.Action.GetScope() {
 				continue
 			}
-		} else if !errors.Is(err, ErrEvsPathAbsent) {
+		} else if _, away := EvsHolderOfflineOf(err); !away && !errors.Is(err, ErrEvsPathAbsent) {
+			// one this device has not read while the holder is away is none: the write creates it, or loses to one there
 			self.client.log.Warningf("[mail]an approval record could not be read: %v", err)
 			continue
 		}
@@ -238,7 +242,8 @@ func (self *MailApprovedRecipients) Remove(ctx context.Context, alias string, re
 	settings := self.settings()
 	path := MailRecipientApprovalPath(alias, recipient)
 	for attempt := 0; ; attempt += 1 {
-		_, version, err := store.Read(ctx, path, settings.OutcomeRecordMaxByteCount)
+		// one that still waits for the holder is taken back behind it, or it would land after the person removed it
+		_, version, err := mailShownStore(store).Read(ctx, path, settings.OutcomeRecordMaxByteCount)
 		if errors.Is(err, ErrEvsPathAbsent) {
 			return false, nil
 		}
@@ -246,7 +251,7 @@ func (self *MailApprovedRecipients) Remove(ctx context.Context, alias string, re
 			return false, err
 		}
 		testHookBarrier("mail.approved.remove.before", "")
-		_, err = store.Write(ctx, []*mailStoreWrite{{Path: path, Remove: true, IfVersion: version}})
+		_, err = mailOutboxStore(store).Write(ctx, []*mailStoreWrite{{Path: path, Remove: true, IfVersion: version}})
 		testHookBarrier("mail.approved.remove.after", "")
 		if err == nil {
 			return true, nil
