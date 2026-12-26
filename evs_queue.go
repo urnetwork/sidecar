@@ -288,6 +288,8 @@ type evsQueueWrite struct {
 	IfVersion     *uint64 `json:"if_version,omitempty"`
 	IfBaseVersion *uint64 `json:"if_base_version,omitempty"`
 	After         *Id     `json:"after,omitempty"`
+	// the push that made IfBaseVersion's version, where the write named it (EvsPathWrite.IfPushId)
+	IfPushId *Id `json:"if_push_id,omitempty"`
 }
 
 // A queued content: its size, SHA-256 and each chunk's segment id in the cache.
@@ -1131,7 +1133,7 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 			write.After = &after
 		case args.IfBaseVersion != nil:
 			base := *args.IfBaseVersion
-			write.IfBaseVersion = &base
+			write.IfBaseVersion, write.IfPushId = &base, args.IfPushId
 		case input.base != nil:
 			write.IfVersion = input.base
 		default:
@@ -2049,6 +2051,7 @@ func (self *evsQueue) rebaseWithLock(store SidecarStore, record *evsQueueRecord)
 			}
 			earlier := record.Writes[index]
 			write.IfVersion, write.IfBaseVersion, write.After = earlier.IfVersion, earlier.IfBaseVersion, earlier.After
+			write.IfPushId = earlier.IfPushId
 			rebased = true
 		}
 		if rebased {
@@ -2079,6 +2082,7 @@ func (self *evsQueueRecord) noteClears(earlier *evsQueueRecord) bool {
 		self.Clears = slices.DeleteFunc(self.Clears, func(clear *evsQueueWrite) bool { return clear.Path == removal.Path })
 		self.Clears = append(self.Clears, &evsQueueWrite{
 			Path: removal.Path, Remove: true, IfVersion: removal.IfVersion, IfBaseVersion: removal.IfBaseVersion, After: removal.After,
+			IfPushId: removal.IfPushId,
 		})
 		noted = true
 	}

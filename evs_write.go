@@ -224,7 +224,7 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	}
 	if args.IfBaseVersion != nil {
 		baseVersion := *args.IfBaseVersion
-		write.IfBaseVersion = &baseVersion
+		write.IfBaseVersion, write.IfPushId = &baseVersion, args.IfPushId
 	}
 	writePathsArgs := &EvsWritePathsArgs{
 		RefName: args.RefName, Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted,

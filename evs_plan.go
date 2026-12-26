@@ -145,6 +145,11 @@ type EvsPathWrite struct {
 	// removal's version, as an agent's evs_write over a removal it read may (EVS1-M3-01); evs holds the push to the
 	// version the plan read all the same (5g).
 	IfBaseVersion *uint64
+	// The push that made the version IfVersion or IfBaseVersion names, as the caller read it (EvsFileInfo.PushId,
+	// EvsHistoryVersion.PushId): a path at that version by another push is refused as one at another version is. An
+	// import, or a site loss, may have taken the version before the write began, and the store in use may hold another
+	// device's at the same number. Nil for a caller that names none, which is held by the number alone.
+	IfPushId *Id
 	// The version's versioning, EvsVersioningFor's answer (evs_versioning.go): 0 keeps every version, 1 and 2 are
 	// versionless, format 2's (evs_plan_versionless.go). The planner never picks one of its own.
 	Versioning uint32
@@ -1173,7 +1178,7 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		if repairBase != nil {
 			newest = repairBase.version
 		}
-		if newest != *write.IfVersion || !plan.holdsPush(write.Path, newest, verified) {
+		if newest != *write.IfVersion || !plan.holdsPush(write, newest, verified) {
 			return nil, newEvsPlannedConflict([]string{write.Path}, []EvsTokenPath{readPath.current})
 		}
 	}
@@ -1188,7 +1193,7 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		if repairBase != nil {
 			newest = repairBase.version
 		}
-		if newest != *base || !plan.holdsPush(write.Path, newest, verified) {
+		if newest != *base || !plan.holdsPush(write, newest, verified) {
 			return nil, ErrEvsPathMoved
 		}
 	}
@@ -1317,23 +1322,37 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 	return planned, nil
 }
 
-// Whether a held write's version of path, which verified shows, is the push's that the write's first plan found it by,
-// which this notes at that plan (EvsPlanArgs.heldPushes). A version of 0 is no push's, a directory's newest is a
-// delta's, which two pushes may number alike (§11.7), and one under the repo's prefix rules is the effective version's,
-// whose push verified does not show.
-func (self *EvsWritePlan) holdsPush(path string, version uint64, verified *EvsVerifiedPath) bool {
+// Whether a held write's version of its path, which verified shows, is the push's that the write names
+// (EvsPathWrite.IfPushId), and the push's that the write's first plan found it by, which this notes at that plan
+// (EvsPlanArgs.heldPushes). A version of 0 is no push's, a directory's newest is a delta's, which two pushes may number
+// alike (§11.7), and one under the repo's prefix rules is the effective version's, whose push verified does not show.
+func (self *EvsWritePlan) holdsPush(write *EvsPathWrite, version uint64, verified *EvsVerifiedPath) bool {
 	switch {
-	case version == 0 || self.heldPushes == nil || self.prefixBases[path] != nil || verified.Statement == nil:
+	case version == 0 || self.prefixBases[write.Path] != nil || verified.Statement == nil:
 		return true
 	case verified.Entry != nil && verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE):
 		return true
 	}
 	pushId := verified.Statement.Push.GetPushId()
-	held, ok := self.heldPushes[path]
+	if write.IfPushId != nil && !bytes.Equal(write.IfPushId[:], pushId) {
+		return false
+	}
+	if self.heldPushes == nil {
+		return true
+	}
+	held, ok := self.heldPushes[write.Path]
 	if !ok {
-		self.heldPushes[path] = pushId
+		self.heldPushes[write.Path] = pushId
 	}
 	return !ok || bytes.Equal(held, pushId)
+}
+
+// The push a read's version names (EvsPathWrite.IfPushId), nil where the read showed none.
+func evsNamedPush(pushId Id) *Id {
+	if pushId == (Id{}) {
+		return nil
+	}
+	return &pushId
 }
 
 // A standing path's newest version: a file's, or a directory's newest delta's.
