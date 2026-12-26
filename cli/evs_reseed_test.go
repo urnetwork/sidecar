@@ -31,14 +31,14 @@ type testUrEvsReseedTarget struct {
 	incidentIds []sidecar.Id
 }
 
-func (self *testUrEvsReseedTarget) reseedNetwork(ctx context.Context, incidentId sidecar.Id, sign bool) (*sidecar.SidecarNetworkReseedResult, error) {
+func (self *testUrEvsReseedTarget) reseedNetwork(ctx context.Context, network string, incidentId sidecar.Id, sign bool) (*sidecar.SidecarNetworkReseedResult, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.incidentIds = append(self.incidentIds, incidentId)
 	return self.networks[len(self.incidentIds)-1], nil
 }
 
-func (self *testUrEvsReseedTarget) reseedPlaceRepo(ctx context.Context, repoId sidecar.Id) (*sidecar.EvsReseedPlaced, error) {
+func (self *testUrEvsReseedTarget) reseedPlaceRepo(ctx context.Context, network string, repoId sidecar.Id) (*sidecar.EvsReseedPlaced, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.placedRepoIds = append(self.placedRepoIds, repoId)
@@ -46,7 +46,7 @@ func (self *testUrEvsReseedTarget) reseedPlaceRepo(ctx context.Context, repoId s
 	return self.placed, self.placeErr
 }
 
-func (self *testUrEvsReseedTarget) reseedRepo(ctx context.Context, repoId sidecar.Id, args *sidecar.EvsReseedArgs) (*sidecar.EvsReseedResult, error) {
+func (self *testUrEvsReseedTarget) reseedRepo(ctx context.Context, network string, repoId sidecar.Id, args *sidecar.EvsReseedArgs) (*sidecar.EvsReseedResult, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.repoIds = append(self.repoIds, repoId)

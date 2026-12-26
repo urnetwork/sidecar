@@ -631,6 +631,10 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 		}
 		if ok && !source.Allowed(ctx) && ctx.Err() == nil {
 			pool.stateLock.Lock()
+			if request.holder == target.id {
+				// it waits on through a lost report, never for a host it may no longer go to
+				request.holder = Id{}
+			}
 			if current := pool.activeHostWithLock(source); current != nil && current.reachable {
 				current.reachable = false
 				pool.changedWithLock()

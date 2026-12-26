@@ -22,7 +22,7 @@ type testUrRecoverTarget struct {
 	err      error
 }
 
-func (self *testUrRecoverTarget) recoverWithCode(ctx context.Context, words []byte) (*sidecar.SidecarRecovery, error) {
+func (self *testUrRecoverTarget) recoverWithCode(ctx context.Context, network string, words []byte) (*sidecar.SidecarRecovery, error) {
 	self.words = append(self.words, string(words))
 	return self.recovery, self.err
 }

@@ -219,6 +219,77 @@ func TestRetryAfterKillAtEachStep(t *testing.T) {
 	}
 }
 
+// The world's effect, which takes a private input of the person's: without it nothing is done.
+type testGateAskingEffect struct {
+	*testGateEffect
+	// how often it was asked for, and whether the person gave it
+	askCount int
+	given    bool
+}
+
+// See SidecarAskingEffect.
+func (self *testGateAskingEffect) Asks(ctx context.Context, effectKey []byte) bool {
+	return !self.given
+}
+
+// See SidecarAskingEffect: the call waits until the person gave it.
+func (self *testGateAskingEffect) Ask(ctx context.Context) error {
+	self.askCount += 1
+	if !self.given {
+		return errors.New("the call waits for the person")
+	}
+	return nil
+}
+
+// See SidecarEffect.
+func (self *testGateAskingEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	if !self.given {
+		return nil, errors.Join(ErrSidecarEffectNotDone, errors.New("the private input was not given"))
+	}
+	return self.testGateEffect.Run(ctx, effectKey)
+}
+
+// A kill between the Reserve and the outcome loses what the person typed for the call: the retry asks for it again before
+// the effect runs, so the wait leaves the use open, and the call made with the input completes it. Past the completion
+// window, where no effect runs, nothing is asked for.
+func TestRetryAfterKillAsksForThePrivateInputFirst(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	stored, late := world.mailAction("someone@example.com"), world.mailAction("late@example.com")
+	request, lateRequest := world.approved(stored), world.approved(late)
+	world.reserveDirect(request, stored)
+	world.reserveDirect(lateRequest, late)
+	world.open()
+	if _, err := world.gate.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	effect := &testGateAskingEffect{testGateEffect: world.effect}
+	action := world.action(stored)
+	action.Effect = effect
+	if err := world.gate.Authorize(t.Context(), action, nil); !errors.Is(err, errApprovalInputOwed) || effect.askCount != 1 {
+		t.Fatalf("a retry without the input, asked for %d times: %v, %+v", effect.askCount, err, action.Outcome)
+	}
+	actionId := stored.ActionId(request.ApprovalId())
+	if outcome := world.state(request.ApprovalId()).Outcome(actionId[:]); outcome == nil || outcome.State != ApprovalOutcomeUncertain {
+		t.Fatalf("while the person is asked the use reads %+v", outcome)
+	}
+	effect.given = true
+	action = world.action(stored)
+	action.Effect = effect
+	testGateExpectOutcome(t, "the call with the input", world.gate.Authorize(t.Context(), action, nil), action, ApprovalOutcomeDone)
+	if _, effectCount := world.effect.counts(); effectCount != 1 || len(world.state(request.ApprovalId()).Reserves) != 1 {
+		t.Fatalf("%d effects under %d uses", effectCount, len(world.state(request.ApprovalId()).Reserves))
+	}
+
+	notAfter := time.UnixMilli(lateRequest.Request.GetNotAfterMillis())
+	world.clock.advance(notAfter.Add(11 * time.Minute).Sub(world.clock.Now()))
+	effect.askCount, effect.given = 0, false
+	action = world.action(late)
+	action.Effect = effect
+	if err := world.gate.Authorize(t.Context(), action, nil); err != nil || !errors.Is(action.Outcome.Err, ErrApprovalExpired) || effect.askCount != 0 {
+		t.Fatalf("past its window the input was asked for %d times: %v, %+v", effect.askCount, err, action.Outcome)
+	}
+}
+
 // AU3: a use whose outcome is uncertain stays consumed, so a further action takes none of it and the uncertain one
 // completes under its own key.
 func TestUncertainNeverSpentByAnotherAction(t *testing.T) {

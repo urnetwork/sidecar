@@ -419,21 +419,27 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 	}
 }
 
-// What ur login offers once the device is in, the member's recovery code and a presence key, acts on the network it has
-// just signed in to: a daemon that hosts another one too refuses a call that names none, and the offer was not made.
-func TestLoginOffersActOnTheNetworkSignedInTo(t *testing.T) {
-	target := &testUrNamedTarget{networkId: sidecar.NewId(), proposalId: bytes.Repeat([]byte{0xab}, 32), offersBind: true}
-	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+// A daemon over target whose newest sign-in was to networkId.
+func startTestUrSignedInDaemon(t *testing.T, target urDaemonTarget, networkId sidecar.Id) *testUrDaemon {
+	t.Helper()
+	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		noStores := func() []sidecar.SidecarHostCredentialStore { return nil }
 		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, noStores); err != nil {
 			t.Fatal(err)
 		}
 		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urMethodLoginAdmission, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
-			return &urLoginAdmissionReply{NetworkId: target.networkId, Admitted: true}, nil
+			return &urLoginAdmissionReply{NetworkId: networkId, Admitted: true}, nil
 		}}); err != nil {
 			t.Fatal(err)
 		}
 	})
+}
+
+// What ur login offers once the device is in, the member's recovery code and a presence key, acts on the network it has
+// just signed in to: a daemon that hosts another one too refuses a call that names none, and the offer was not made.
+func TestLoginOffersActOnTheNetworkSignedInTo(t *testing.T) {
+	target := &testUrNamedTarget{networkId: sidecar.NewId(), proposalId: bytes.Repeat([]byte{0xab}, 32), offersBind: true}
+	daemon := startTestUrSignedInDaemon(t, target, target.networkId)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 	cli.login = func(context.Context, *urCli, string) (string, func(), error) {
 		return "ur-authkey-synthetic", func() {}, nil
@@ -448,6 +454,54 @@ func TestLoginOffersActOnTheNetworkSignedInTo(t *testing.T) {
 	}
 	if calls := target.take(); code != urExitOk || !slices.Equal(calls, want) {
 		t.Errorf("ur login: exit %d after %q, want %q: %s%s", code, calls, want, stdout, stderr)
+	}
+}
+
+// A daemon target of several networks that a member recovers on by code.
+type testUrNamedRecoverTarget struct {
+	testUrNamedTarget
+}
+
+func (self *testUrNamedRecoverTarget) recoverWithCode(ctx context.Context, network string, words []byte) (*sidecar.SidecarRecovery, error) {
+	self.named("recover", network)
+	return &sidecar.SidecarRecovery{Phase: sidecar.SidecarRecoveryAnchored, OfferRotate: true}, nil
+}
+
+// ur login --recover hands the code to the network --network names or, once it has signed the device in, to that one, and
+// the new code it then offers is set there too: a daemon that hosts another network as well refuses a call that names none.
+func TestLoginRecoverActsOnOneNetwork(t *testing.T) {
+	for _, one := range []struct {
+		name    string
+		state   sidecar.SidecarState
+		options []string
+		// the network each call names, the one signed in to when empty
+		network string
+	}{
+		{name: "the network named", state: sidecar.SidecarStateOnline, options: []string{"--network=alpha"}, network: "alpha"},
+		{name: "the network just signed in to", state: sidecar.SidecarStateUnenrolled},
+	} {
+		target := &testUrNamedRecoverTarget{testUrNamedTarget: testUrNamedTarget{
+			testUrDaemonTarget: testUrDaemonTarget{statusValue: sidecar.SidecarStatus{State: one.state}},
+			networkId:          sidecar.NewId(), proposalId: bytes.Repeat([]byte{0xab}, 32),
+		}}
+		cli, stdout, stderr := newTestUrCli(startTestUrSignedInDaemon(t, target, target.networkId).socketPath)
+		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+			return "ur-authkey-synthetic", func() {}, nil
+		}
+		tty := &testTty{lines: []string{testUrRecoveryWords(t), "yes", "yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		code := cli.main(t.Context(), append([]string{"ur", "login", "--recover"}, one.options...))
+		network := one.network
+		if network == "" {
+			network = target.networkId.String()
+		}
+		want := []string{}
+		for _, call := range []string{"recover", "recovery anchor", "recovery offer", "recovery bind", "approvals"} {
+			want = append(want, call+" "+network)
+		}
+		if calls := target.take(); code != urExitOk || !slices.Equal(calls, want) {
+			t.Errorf("%s: exit %d after %q, want %q: %s%s", one.name, code, calls, want, stdout, stderr)
+		}
 	}
 }
 
@@ -486,6 +540,7 @@ func TestEveryNamedActIsRefusedUnnamedAmongSeveral(t *testing.T) {
 		"team record":     func(network string) error { _, err := target.fileNewTeamRecord(ctx, network); return err },
 		"team directory":  func(network string) error { _, err := target.fileNewTeamDirectory(ctx, network); return err },
 		"recovery anchor": func(network string) error { _, _, err := target.recoveryAnchor(network); return err },
+		"recovery code":   func(network string) error { _, err := target.recoverWithCode(ctx, network, nil); return err },
 		"recovery offer":  func(network string) error { _, err := target.islandRecoveryBindOffer(network); return err },
 		"recovery bind": func(network string) error {
 			_, err := target.bindRecovery(ctx, network, &sidecar.RecoveryBinding{}, false)

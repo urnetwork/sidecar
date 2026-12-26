@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -110,6 +111,40 @@ func TestAGivenIslandStaysTheNetworksStoreWhileAnotherDeviceUsesIt(t *testing.T)
 	give.net.mustPost(give.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, give.net.revocation(give.next, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 	if inUse, given := give.follow(); !storageCurrentTestIs(inUse, StorageModeNetwork, &ownerId) || !given {
 		t.Fatalf("with another device on it: %+v, given %t", inUse, given)
+	}
+}
+
+// A device that names itself in the place of the one it named gives its island no more: a device it names later and removes
+// before it joined leaves the store the network's, as on a device that named itself at first.
+func TestAnIslandItsHolderTookBackByNamingItselfIsGivenNoMore(t *testing.T) {
+	for _, gives := range []bool{true, false} {
+		give := newIslandGiveTest(t, false)
+		owner := give.net.owner
+		remove := func(device testConfigDevice) {
+			give.net.mustPost(owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, give.net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+		}
+		if gives {
+			give.name(give.next)
+			if inUse, given := give.follow(); !storageCurrentTestIs(inUse, StorageModeNetwork, &owner.sidecarId) || !given {
+				t.Fatalf("the island named to another device: %+v, given %t", inUse, given)
+			}
+		}
+		give.name(owner)
+		remove(give.next)
+		if inUse, given := give.follow(); !storageCurrentTestIs(inUse, StorageModeNetwork, &owner.sidecarId) || given {
+			t.Fatalf("gives %t: named to its holder: %+v, given %t", gives, inUse, given)
+		}
+		later := give.net.device("a later holder", give.net.ownerMemberId)
+		give.net.admitDevice(owner, later, 0)
+		give.name(later)
+		give.net.mustPost(owner, bridge.SignedType_SIGNED_INDEXER_SET, give.net.indexerSet(owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, true))
+		if inUse, given := give.follow(); !storageCurrentTestIs(inUse, StorageModeNetwork, &owner.sidecarId) || given {
+			t.Fatalf("gives %t: named to a later device: %+v, given %t", gives, inUse, given)
+		}
+		remove(later)
+		if inUse, given := give.follow(); !storageCurrentTestIs(inUse, StorageModeNetwork, &owner.sidecarId) || given {
+			t.Fatalf("gives %t: the later device removed: %+v, given %t", gives, inUse, given)
+		}
 	}
 }
 

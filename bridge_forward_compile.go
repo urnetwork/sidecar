@@ -32,8 +32,9 @@
 // CompileRetryInterval, doubling to CompileRetryMaxInterval. A generation that arrived in step 2 left its bodies
 // unjudged in this compile's judge, and a binding the compile waited for is fetched after it, off its memory: each
 // wants one more compile. At most BindingFetchMaxCount are, each compile going on from where the last one's fetch
-// stopped, so one that waits for more, api holding none for the first, still comes to them all. One whose fetch api did
-// not answer, or that no fetch has asked for yet, is read between compiles, below.
+// stopped, so one that waits for more, api holding none for the first, still comes to them all. A fetch ends at the first
+// read that does not reach api, as the rest would wait for their timeouts too. One whose fetch api did not answer, or that
+// no fetch has asked for yet, is read between compiles, below.
 //
 // Between compiles run reads the held bindings again (DESIGN-DETAILS 12.2.4's current row, as a daemon's component does
 // in bridge_component.go and bridge_refused_client.go), off any compile's memory, each verified under the identity key
@@ -495,7 +496,9 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	}
 	again := 0 < opened
 	bindingsAt := self.clock.Now()
-	changed, unanswered := self.fetchBindings(bindingWants, bindingsAt, false)
+	// up to the first that does not reach api, as after a restart before the network is up: the rest, each of which would
+	// hold the loop, and the app's Witness and SetNameZones with it, for FetchTimeout, are read at the retry
+	changed, unanswered := self.fetchBindings(bindingWants, bindingsAt, true)
 	if changed {
 		again = true
 	}
@@ -1151,7 +1154,8 @@ func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time
 	changed = self.bindings.Expire(now)
 	read := false
 	if self.args.Binding != nil {
-		for _, want := range wants[:min(len(wants), self.settings.BindingFetchMaxCount)] {
+		wants = wants[:min(len(wants), self.settings.BindingFetchMaxCount)]
+		for i, want := range wants {
 			if self.ctx.Err() != nil {
 				break
 			}
@@ -1171,13 +1175,19 @@ func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time
 			}
 			if err != nil && !forwarderBindingRefused(err) {
 				unanswered = append(unanswered, want.sidecarId)
-				for i := range self.bindingWaits {
-					if self.bindingWaits[i].sidecarId == want.sidecarId {
-						self.bindingWaits[i].unanswered = true
+				var refusal *SidecarApiError
+				unreached := untilUnreached && !errors.As(err, &refusal)
+				left := wants[i : i+1]
+				if unreached {
+					// the rest, asked for nothing, have no answer either
+					left = wants[i:]
+				}
+				for j := range self.bindingWaits {
+					if slices.ContainsFunc(left, func(want forwarderBindingWant) bool { return want.sidecarId == self.bindingWaits[j].sidecarId }) {
+						self.bindingWaits[j].unanswered = true
 					}
 				}
-				var refusal *SidecarApiError
-				if untilUnreached && !errors.As(err, &refusal) {
+				if unreached {
 					break
 				}
 				continue

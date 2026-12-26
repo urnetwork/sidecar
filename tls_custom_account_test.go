@@ -413,13 +413,14 @@ func TestTlsCustomKeyChangeIsLostOnlyWhenTheCaRefusesBothKeys(t *testing.T) {
 }
 
 // A file whose next key is not the one the row records, another change's, never moves the CA to it: the row would name
-// a key nobody holds. The recorded change is given up, and the next pass begins one anew.
+// a key nobody holds. The recorded change is given up. Where this run can begin no other, it says so, since the account is
+// still on its old key, and the next pass that can begins one.
 func TestTlsCustomKeyChangeNeverMovesToAKeyTheRowDoesNotRecord(t *testing.T) {
 	world := newTlsCustomKeyChangeWorld(t)
 	_, recorded := tlsCustomAccountTestKey(t)
 	world.api.row.NextKeyThumbprint = recorded
-	if err := world.orderer.RollAccount(context.Background(), world.api.row, &tlsCustomTestRepos{}); err != nil {
-		t.Fatal(err)
+	if err := world.orderer.RollAccount(context.Background(), world.api.row, &tlsCustomTestRepos{}); !errors.Is(err, ErrTlsCustomRollTarget) || world.api.held {
+		t.Fatalf("%v, the lock held %t", err, world.api.held)
 	}
 	if world.ca.keyChanges != 0 || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollAbort}) {
 		t.Errorf("%d key changes at the CA, account operations %q", world.ca.keyChanges, world.api.ops)
@@ -427,6 +428,43 @@ func TestTlsCustomKeyChangeNeverMovesToAKeyTheRowDoesNotRecord(t *testing.T) {
 	world.orderer.deps.Repos = tlsCustomOwnRepos{}
 	if report, err := world.orderer.RunOnce(context.Background()); err != nil || len(report.Rolled) != 1 || world.ca.keyChanges != 1 {
 		t.Errorf("the pass after it: %+v, %v, %d key changes at the CA", report, err, world.ca.keyChanges)
+	}
+}
+
+// A recorded change whose next key no file holds is given up, and the same run makes another: it reports the account as
+// changed only once its key is. Where the CA does not answer that one, the account's lock is kept, as in any change.
+func TestTlsCustomKeyChangeGivenUpGoesOnWithAnother(t *testing.T) {
+	ctx := context.Background()
+	for _, staged := range []bool{true, false} {
+		for _, noAnswer := range []error{nil, context.DeadlineExceeded} {
+			world := newTlsCustomKeyChangeWorld(t)
+			if !staged {
+				file := world.file(t)
+				file.Next = nil
+				world.put(t, file)
+			}
+			_, lost := tlsCustomAccountTestKey(t)
+			world.api.row.NextKeyThumbprint = lost
+			world.ca.keyChangeErr = noAnswer
+			if err := world.orderer.RollAccount(ctx, world.api.row, tlsCustomOwnRepos{}); !errors.Is(err, noAnswer) {
+				t.Fatalf("a next key staged %t, the CA answering %v: %v", staged, noAnswer, err)
+			}
+			row := world.api.row
+			ops := []string{TlsCustomAccountRollAbort, TlsCustomAccountRollBegin}
+			if noAnswer != nil {
+				if !world.api.held || row.KeySeq != 1 || len(row.NextKeyThumbprint) == 0 || bytes.Equal(row.NextKeyThumbprint, lost) || !slices.Equal(world.api.ops, ops) {
+					t.Errorf("a next key staged %t, no answer: the lock held %t, the row %+v, account operations %q", staged, world.api.held, row, world.api.ops)
+				}
+				continue
+			}
+			if row.KeySeq != 2 || world.ca.keyChanges != 1 || world.api.held || !slices.Equal(world.api.ops, append(ops, TlsCustomAccountRollEnd)) {
+				t.Errorf("a next key staged %t: the row at key sequence %d, %d changes at the CA, account operations %q", staged, row.KeySeq, world.ca.keyChanges, world.api.ops)
+			}
+			file := world.file(t)
+			if key, _ := file.KeyFor(row); key == nil || file.Next != nil {
+				t.Errorf("a next key staged %t: the file does not hold the account's key alone", staged)
+			}
+		}
 	}
 }
 

@@ -35,20 +35,42 @@ func TestLoginSaysWhetherTheDeviceWaits(t *testing.T) {
 	}
 }
 
+// An island's daemon that hosts the networks a test lists.
+type testUrIslandNetworksTarget struct {
+	*testUrIslandRecoveryTarget
+	networks []urNetworkStatus
+}
+
+func (self *testUrIslandNetworksTarget) networkStatuses() []urNetworkStatus { return self.networks }
+
+func (self *testUrIslandNetworksTarget) localListeners() []sidecar.DaemonLocalListenerStatus {
+	return nil
+}
+
 // A mistyped recovery code or a cancelled key prompt comes after the enrollment: ur login still ends by saying that the
-// device waits and which number to compare, and its error says that the sign-in stands and what to run for the rest.
+// device waits and which number to compare, and its error says that the sign-in stands and what to run for the rest, by
+// the network's id where the daemon hosts another one too, which would refuse that command without it.
 func TestLoginSaysTheWaitWhenAnOfferFails(t *testing.T) {
 	number := strings.Repeat("12345", 12)
 	for _, row := range []struct {
 		name     string
 		lines    []string
 		presence error
+		several  bool
 		want     string
 	}{
-		{name: "a mistyped code", lines: []string{"yes", "abandon abandon abandon"}, want: "ur keychain recovery-bind"},
+		{name: "a mistyped code", lines: []string{"yes", "abandon abandon abandon"}, want: "To try again, run ur keychain recovery-bind"},
+		{name: "a mistyped code beside another network", lines: []string{"yes", "abandon abandon abandon"}, several: true, want: "To try again, run ur keychain recovery-bind"},
 		{name: "a cancelled key prompt", lines: []string{"n"}, presence: errors.New("the prompt was cancelled"), want: "the prompt was cancelled. To try again, run ur keys add-presence"},
+		{name: "a cancelled key prompt beside another network", lines: []string{"n"}, presence: errors.New("the prompt was cancelled"), several: true, want: "the prompt was cancelled. To try again, run ur keys add-presence"},
 	} {
-		target := newTestIslandRecoveryTarget(true)
+		target := &testUrIslandNetworksTarget{testUrIslandRecoveryTarget: newTestIslandRecoveryTarget(true)}
+		target.networks = []urNetworkStatus{{NetworkId: target.networkId}}
+		option := ""
+		if row.several {
+			target.networks = append(target.networks, urNetworkStatus{NetworkId: sidecar.NewId()})
+			option = " --network=" + target.networkId.String()
+		}
 		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 			noStores := func() []sidecar.SidecarHostCredentialStore { return nil }
 			if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, noStores); err != nil {
@@ -74,7 +96,7 @@ func TestLoginSaysTheWaitWhenAnOfferFails(t *testing.T) {
 		if said := stdout.String(); !strings.Contains(said, "waits for approval") || !strings.Contains(said, sidecar.FormatSafetyNumber(number)) {
 			t.Errorf("%s: the login ended with %q", row.name, said)
 		}
-		if refused := stderr.String(); !strings.Contains(refused, "this device is signed in") || !strings.Contains(refused, row.want) {
+		if refused := stderr.String(); !strings.Contains(refused, "this device is signed in") || !strings.HasSuffix(refused, row.want+option+"\n") {
 			t.Errorf("%s: the error reads %q", row.name, refused)
 		}
 	}

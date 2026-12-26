@@ -1,13 +1,14 @@
 // ur mount (§11.11, owner decision 24; EVS1-M2-38) and git's credential helper for a mount's http front
 // (plan-EVS1-git-http-credential):
 //
-//	ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private]
+//	ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private] [--network=<network>]
 //	                                                        mounts the repo for stock git, the daemon serving it from a
 //	                                                        plain bare repository, its committer set in <dir>'s clone;
 //	                                                        without --repo the repo <dir> is mounted for already, or a
 //	                                                        new one named as <dir> is, after the person's yes on
 //	                                                        /dev/tty, --private keeping it out of a team's directory
-//	ur mount share <dir> <member_id> [--write]              after the person's yes, files a RepoGrant for reading, or
+//	ur mount share <dir> <member_id> [--write] [--network=<network>]
+//	                                                        after the person's yes, files a RepoGrant for reading, or
 //	                                                        with --write for writing too, or an EvsShare for an
 //	                                                        owner-bound kind
 //	ur git-credential <operation>                           git's credential helper: Basic's user and the mount's
@@ -28,6 +29,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -54,8 +56,8 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "mount",
 		usage: strings.Join([]string{
-			"  ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private]",
-			"  ur mount share <dir> <member_id> [--write]",
+			"  ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private] [--network=<network>]",
+			"  ur mount share <dir> <member_id> [--write] [--network=<network>]",
 		}, "\n"),
 		summary: "serve a repo to stock git from a local bare repository, which the daemon keeps in sync with evs",
 		run:     runUrMount,
@@ -69,9 +71,9 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMountMethods)
 }
 
-// What the evs methods act on: the only hosted network's evs client.
+// What the evs methods act on: the evs client of the network a call names, "" for the only one hosted.
 type urEvsTarget interface {
-	evsClient() (*sidecar.EvsClient, error)
+	evsClientOf(network string) (*sidecar.EvsClient, error)
 }
 
 // How long ur mount add's first call, and git in a mounted directory, wait for the network's log to stand on this
@@ -87,13 +89,13 @@ func defaultUrMountSettings() *urMountSettings {
 
 // A target whose network's log a mount call waits for.
 type urStandingTarget interface {
-	awaitStanding(ctx context.Context, timeout time.Duration) error
+	awaitStanding(ctx context.Context, network string, timeout time.Duration) error
 }
 
-// Waits until the only hosted network's follower stands or refuses, timeout at most. What it waits for, or why it will
-// not stand, is evsClient's to say. An error where the caller left meanwhile: the call then does nothing more.
-func (self *urDaemonNetwork) awaitStanding(ctx context.Context, timeout time.Duration) error {
-	running, err := self.onlySidecar()
+// Waits until the follower of the network a call names stands or refuses, timeout at most. What it waits for, or why it
+// will not stand, is evsClientOf's to say. An error where the caller left meanwhile: the call then does nothing more.
+func (self *urDaemonNetwork) awaitStanding(ctx context.Context, network string, timeout time.Duration) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil
 	}
@@ -122,7 +124,10 @@ func urSayWhyUnread(target urDaemonTarget, methods []*sidecar.DaemonMethod) []*s
 			}
 			running := call.Sidecar
 			if running == nil {
-				running, _ = network.onlySidecar()
+				params := &urNetworkParams{}
+				// the one param of the call that matters here, "" where it has none
+				json.Unmarshal(call.Params, params)
+				running, _ = network.namedSidecar(params.Network)
 			}
 			if running == nil {
 				return nil, err
@@ -160,13 +165,13 @@ func (self *urDaemonNetwork) standingRecordOf(ctx context.Context, network strin
 	return running, record, nil
 }
 
-// A target whose confirmed commands file statements: the poster of the person's yes, for the only hosted network.
+// A target whose confirmed commands file statements: the poster of the person's yes, for the network a call names.
 type urStatementTarget interface {
-	confirmedStatements() (sidecar.EvsFileStatementFunction, error)
+	confirmedStatements(network string) (sidecar.EvsFileStatementFunction, error)
 }
 
-func (self *urDaemonNetwork) confirmedStatements() (sidecar.EvsFileStatementFunction, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) confirmedStatements(network string) (sidecar.EvsFileStatementFunction, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -174,19 +179,14 @@ func (self *urDaemonNetwork) confirmedStatements() (sidecar.EvsFileStatementFunc
 }
 
 // The poster of a confirmed command over target, nil where the target has none, which leaves the client's own.
-func urConfirmedStatements(target any) (sidecar.EvsFileStatementFunction, error) {
+func urConfirmedStatements(target any, network string) (sidecar.EvsFileStatementFunction, error) {
 	if statements, ok := target.(urStatementTarget); ok {
-		return statements.confirmedStatements()
+		return statements.confirmedStatements(network)
 	}
 	return nil, nil
 }
 
-// The only hosted network's evs client, which the daemon's composition builds (urDaemonEvsClient).
-func (self *urDaemonNetwork) evsClient() (*sidecar.EvsClient, error) {
-	return self.evsClientOf("")
-}
-
-// evsClient for the network a command names.
+// The evs client of the network a command names, which the daemon's composition builds (urDaemonEvsClient).
 func (self *urDaemonNetwork) evsClientOf(network string) (*sidecar.EvsClient, error) {
 	if urDaemonEvsClient == nil {
 		return nil, errUrNoEvsClient
@@ -204,30 +204,31 @@ func (self *urDaemonNetwork) evsClientOf(network string) (*sidecar.EvsClient, er
 
 // A target whose daemon serves its network's mounts over git's http (Daemon.GitHttp).
 type urGitHttpTarget interface {
-	// Opens the listener for the only hosted network's mounts, or answers the one open.
-	serveGitHttp(mounts *sidecar.EvsMounts) (*sidecar.DaemonLocalListenerStatus, error)
+	// Opens the listener for the mounts of the network a call names, or answers the one open.
+	serveGitHttp(network string, mounts *sidecar.EvsMounts) (*sidecar.DaemonLocalListenerStatus, error)
 	// The pin of the certificate it serves off loopback.
 	gitHttpFingerprint() (string, error)
-	// Whether a url's host is this daemon's listener.
-	gitHttpAnswers(host string) bool
+	// Basic's user and a mount's secret for what git asks, of whichever hosted network has the mount: git names none, and
+	// the one listener serves them all. Nothing for a host that is not this daemon's listener.
+	gitHttpCredential(params *urGitCredentialParams) (*urGitCredentialReply, error)
 }
 
 // A target whose daemon serves its network's mounts over git's ssh (Daemon.GitSsh).
 type urGitSshTarget interface {
-	// Opens the listener for the only hosted network's mounts, or answers the one open.
-	serveGitSsh(mounts *sidecar.EvsMounts) (*sidecar.DaemonGitSshStatus, error)
+	// Opens the listener for the mounts of the network a call names, or answers the one open.
+	serveGitSsh(network string, mounts *sidecar.EvsMounts) (*sidecar.DaemonGitSshStatus, error)
 }
 
-func (self *urDaemonNetwork) serveGitSsh(mounts *sidecar.EvsMounts) (*sidecar.DaemonGitSshStatus, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) serveGitSsh(network string, mounts *sidecar.EvsMounts) (*sidecar.DaemonGitSshStatus, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
 	return self.daemon.GitSsh().Serve(running, mounts)
 }
 
-func (self *urDaemonNetwork) serveGitHttp(mounts *sidecar.EvsMounts) (*sidecar.DaemonLocalListenerStatus, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) serveGitHttp(network string, mounts *sidecar.EvsMounts) (*sidecar.DaemonLocalListenerStatus, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -241,6 +242,38 @@ func (self *urDaemonNetwork) gitHttpFingerprint() (string, error) {
 	return self.daemon.GitHttp().Fingerprint()
 }
 
+func (self *urDaemonNetwork) gitHttpCredential(params *urGitCredentialParams) (*urGitCredentialReply, error) {
+	networks := []string{}
+	for _, hosted := range self.hosted() {
+		networks = append(networks, hosted.NetworkId.String())
+	}
+	if len(networks) == 0 {
+		// which says why there is none
+		networks = append(networks, "")
+	}
+	var unread error
+	for _, network := range networks {
+		client, err := self.evsClientOf(network)
+		if err != nil {
+			unread = err
+			continue
+		}
+		mounts, err := client.Mounts()
+		if err != nil {
+			unread = err
+			continue
+		}
+		if !self.gitHttpAnswers(params.Host) {
+			continue
+		}
+		if reply := urGitCredentialOf(mounts, params); reply.Username != "" {
+			return reply, nil
+		}
+	}
+	return &urGitCredentialReply{}, unread
+}
+
+// Whether a url's host is this daemon's listener.
 func (self *urDaemonNetwork) gitHttpAnswers(host string) bool {
 	return self.daemon != nil && self.daemon.GitHttp().Answers(host)
 }
@@ -257,12 +290,12 @@ type urMountHttpReply struct {
 }
 
 // Opens git's http for mounts and says where it serves mount, whose clone then asks ur for the credential.
-func urMountHttp(ctx context.Context, target any, mounts *sidecar.EvsMounts, mount *sidecar.EvsLocalRepo) *urMountHttpReply {
+func urMountHttp(ctx context.Context, target any, network string, mounts *sidecar.EvsMounts, mount *sidecar.EvsLocalRepo) *urMountHttpReply {
 	front, ok := target.(urGitHttpTarget)
 	if !ok {
 		return nil
 	}
-	status, err := front.serveGitHttp(mounts)
+	status, err := front.serveGitHttp(network, mounts)
 	if err != nil {
 		return &urMountHttpReply{Problem: err.Error()}
 	}
@@ -316,12 +349,12 @@ type urMountSshReply struct {
 }
 
 // Opens git's ssh for mounts and says where it serves mount.
-func urMountSsh(target any, mounts *sidecar.EvsMounts, mount *sidecar.EvsLocalRepo) *urMountSshReply {
+func urMountSsh(target any, network string, mounts *sidecar.EvsMounts, mount *sidecar.EvsLocalRepo) *urMountSshReply {
 	front, ok := target.(urGitSshTarget)
 	if !ok {
 		return nil
 	}
-	status, err := front.serveGitSsh(mounts)
+	status, err := front.serveGitSsh(network, mounts)
 	switch {
 	case errors.Is(err, sidecar.ErrDaemonGitSshNoKey):
 		return &urMountSshReply{NoKey: true}
@@ -355,6 +388,8 @@ func (self *urMountSshReply) print(cli *urCli) {
 
 // evs.mount.share's params and reply: the directory's repo is given to a member, a device or a group by its id.
 type urMountShareParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network  string `json:"network,omitempty"`
 	Dir      string `json:"dir"`
 	MemberId string `json:"member_id"`
 	Write    bool   `json:"write,omitempty"`
@@ -368,9 +403,11 @@ type urMountShareReply struct {
 
 // evs.mount.add's params and reply.
 type urMountAddParams struct {
-	Dir    string `json:"dir"`
-	RepoId string `json:"repo_id"`
-	Agent  string `json:"agent,omitempty"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
+	Dir     string `json:"dir"`
+	RepoId  string `json:"repo_id"`
+	Agent   string `json:"agent,omitempty"`
 }
 
 type urMountAddReply struct {
@@ -382,6 +419,8 @@ type urMountAddReply struct {
 
 // evs.mount.find's and evs.mount.create's params and reply: the directory's repo, none for a directory no mount names.
 type urMountRepoParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
 	Dir     string `json:"dir"`
 	Private bool   `json:"private,omitempty"`
 }
@@ -437,7 +476,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if !filepath.IsAbs(params.Dir) {
 					return nil, errors.New("a mount names its directory by an absolute path")
 				}
-				client, err := evs.evsClient()
+				client, err := evs.evsClientOf(params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -454,7 +493,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				return &urMountAddReply{
 					RepoId: repoId.String(), BareDir: mount.BareDir,
-					Http: urMountHttp(ctx, target, mounts, mount), Ssh: urMountSsh(target, mounts, mount),
+					Http: urMountHttp(ctx, target, params.Network, mounts, mount), Ssh: urMountSsh(target, params.Network, mounts, mount),
 				}, nil
 			},
 		},
@@ -466,11 +505,11 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				if standing, ok := target.(urStandingTarget); ok {
-					if err := standing.awaitStanding(ctx, defaultUrMountSettings().StandTimeout); err != nil {
+					if err := standing.awaitStanding(ctx, params.Network, defaultUrMountSettings().StandTimeout); err != nil {
 						return nil, err
 					}
 				}
-				client, err := evs.evsClient()
+				client, err := evs.evsClientOf(params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -497,7 +536,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, errors.New("a share names its member by an id")
 				}
-				client, err := evs.evsClient()
+				client, err := evs.evsClientOf(params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -508,7 +547,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if mount == nil {
 					return nil, fmt.Errorf("no repo is mounted for %s: run ur mount add first", params.Dir)
 				}
-				statements, err := urConfirmedStatements(target)
+				statements, err := urConfirmedStatements(target, params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -521,7 +560,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				return &urMountShareReply{
 					RepoId: mount.RepoId.String(),
-					Http:   urMountHttp(ctx, target, mounts, mount), Ssh: urMountSsh(target, mounts, mount),
+					Http:   urMountHttp(ctx, target, params.Network, mounts, mount), Ssh: urMountSsh(target, params.Network, mounts, mount),
 				}, nil
 			},
 		},
@@ -537,11 +576,11 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if !filepath.IsAbs(params.Dir) || name == string(filepath.Separator) {
 					return nil, errors.New("a new repo takes its name from its directory, by an absolute path")
 				}
-				client, err := evs.evsClient()
+				client, err := evs.evsClientOf(params.Network)
 				if err != nil {
 					return nil, err
 				}
-				statements, err := urConfirmedStatements(target)
+				statements, err := urConfirmedStatements(target, params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -565,19 +604,11 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				client, err := evs.evsClient()
-				if err != nil {
-					return nil, err
-				}
-				mounts, err := client.Mounts()
-				if err != nil {
-					return nil, err
-				}
 				front, ok := target.(urGitHttpTarget)
-				if !ok || !front.gitHttpAnswers(params.Host) {
+				if !ok {
 					return &urGitCredentialReply{}, nil
 				}
-				return urGitCredentialOf(mounts, params), nil
+				return front.gitHttpCredential(params)
 			},
 		},
 	}
@@ -615,12 +646,13 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		repoId, _ := options.String("--repo")
 		agent, _ := options.String("--agent")
 		private := urOptionBool(options, "--private")
+		network := urOptionString(options, "--network")
 		if repoId != "" && private {
 			return errors.New("--private goes with a new repo: leave --repo out")
 		}
 		created := false
 		if repoId == "" {
-			if repoId, created, err = urMountRepo(ctx, cli, absolute, private); err != nil {
+			if repoId, created, err = urMountRepo(ctx, cli, network, absolute, private); err != nil {
 				return err
 			}
 			if repoId == "" {
@@ -629,7 +661,7 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			}
 		}
 		reply := &urMountAddReply{}
-		if err := cli.callDaemon(ctx, urMethodMountAdd, &urMountAddParams{Dir: absolute, RepoId: repoId, Agent: agent}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodMountAdd, &urMountAddParams{Network: network, Dir: absolute, RepoId: repoId, Agent: agent}, false, reply); err != nil {
 			if created {
 				return fmt.Errorf("repo %s was made and is not mounted, so run this again with --repo=%s: %w", repoId, repoId, err)
 			}
@@ -648,7 +680,9 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 // Gives the repo mounted for dir to the member once the person says yes on the terminal.
 func runUrMountShare(ctx context.Context, cli *urCli, dir string, options docopt.Opts) error {
 	memberId, _ := options.String("<member_id>")
-	params := &urMountShareParams{Dir: dir, MemberId: memberId, Write: urOptionBool(options, "--write")}
+	params := &urMountShareParams{
+		Network: urOptionString(options, "--network"), Dir: dir, MemberId: memberId, Write: urOptionBool(options, "--write"),
+	}
 	if _, err := sidecar.ParseId(memberId); err != nil {
 		return errors.New("ur mount share names its member by an id")
 	}
@@ -676,9 +710,9 @@ func runUrMountShare(ctx context.Context, cli *urCli, dir string, options docopt
 
 // The repo of a mount that names none: the directory's own, or a new one once the person says yes on the terminal, and
 // whether it is new. No id: they said no.
-func urMountRepo(ctx context.Context, cli *urCli, dir string, private bool) (repoId string, created bool, err error) {
+func urMountRepo(ctx context.Context, cli *urCli, network string, dir string, private bool) (repoId string, created bool, err error) {
 	reply := &urMountRepoReply{}
-	if err := cli.callDaemon(ctx, urMethodMountFind, &urMountRepoParams{Dir: dir}, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodMountFind, &urMountRepoParams{Network: network, Dir: dir}, false, reply); err != nil {
 		return "", false, err
 	}
 	if reply.RepoId != "" {
@@ -691,7 +725,7 @@ func urMountRepo(ctx context.Context, cli *urCli, dir string, private bool) (rep
 	if err != nil || !confirmed {
 		return "", false, err
 	}
-	if err := cli.callDaemon(ctx, urMethodMountCreate, &urMountRepoParams{Dir: dir, Private: private}, true, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodMountCreate, &urMountRepoParams{Network: network, Dir: dir, Private: private}, true, reply); err != nil {
 		return "", false, err
 	}
 	return reply.RepoId, true, nil

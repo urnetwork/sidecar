@@ -460,6 +460,10 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 			usage, _, _ = strings.Cut(display, "\n")
 		}
 	}
+	if command.name == "evs" && slices.Contains(args[1:], "--network") {
+		// the same of ur evs reseed's bare --network; a value after it is read by the whole usage below
+		usage = urEvsReseedOnlyUsage
+	}
 	if slices.Contains(args[1:], "-h") || slices.Contains(args[1:], "--help") {
 		fmt.Fprintf(self.stdout, "Usage:\n%s\n", display)
 		return urExitOk
