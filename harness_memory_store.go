@@ -205,7 +205,9 @@ func (self *harnessMemoryStore) read(read *MemberHarnessConfigRead) (*HarnessMem
 	return memory, nil
 }
 
-// Redact each text separately before any bytes can enter durable storage.
+// Redact each text separately before any bytes can enter durable storage. The memory keeps no credential: a value the
+// person has not answered for is its marker here at once, while the record holds it as written (DESIGN-COMPUTE §31.12,
+// §37.7).
 func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 	if self.redactor == nil {
 		return ErrHarnessConfigUnavailable
@@ -214,7 +216,7 @@ func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 		if *field == "" {
 			continue
 		}
-		clean, _ := self.redactor.Redact([]byte(*field))
+		clean, _ := self.redactor.RedactAt(&RedactWhere{Masked: true}, []byte(*field))
 		*field = string(clean)
 	}
 	return nil
