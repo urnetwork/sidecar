@@ -74,8 +74,9 @@ Tiers (16.6): **R** read, with `readOnlyHint`; **W** in-network write; **O** out
 | `search`, `search_agents`, `search_status` | R | none on evs but `more`'s fetches by sync position, debited (owner decision 10), and non-writers' read receipts in owner-bound repos (D-MCP-18); untrusted hits' text only on request, tainting the run first (16.10) |
 
 ```text
-every tool takes an optional network (16.4); results carry trust and source (16.6) and metered_bytes, and from a
-                 Community store this device does not hold, offline while its holder is unreachable (below)
+every tool takes an optional network (16.4); results carry trust and source (16.6) and metered_bytes, from a
+                 Community store this device does not hold, offline while its holder is unreachable (below), and
+                 done_before where the call's approved action was done before the call and not again (16.6)
 evs_repos() -> repos (url, ref_mode), store    evs_list(repo, path or prefix, cursor?) -> entries
 evs_history(repo, path, cursor?) -> versions   evs_read(repo, path or hit, version?) -> content or link
 evs_find(query?, pattern?, path?, limit?, everywhere?) -> files, each with why it matched (DESIGN-COMPUTE.md §39.12)
@@ -695,8 +696,9 @@ retry       the same action, through a fresh MCP session too, returns the record
             taken for this action, and the action goes on as one never asked; an effect without the question
             answers as recorded. A not_done outcome is returned for ApprovalNotDoneAnswerTimeout (1 min), to
             the callers that waited with it. Neither gives a use back, and the newest denial still refuses. An
-            answer from a done outcome says that nothing was done now and when it was: the harness before the
-            tool's result, and each tool outside it in its own fields (sent_time, applied_time and the like)
+            answer from a done outcome says that it was not done now and when it was: the harness before the
+            tool's result, MCP in the result's done_before, and ur mail in its text. A tool whose act leaves
+            something standing (an address, a served name, a bridge, a socket's grant) answers what stands
 cancel      an approver signs ApprovalCancel{approval_id}, delivered like a decision; the daemon appends
             Cancel; for a server-gated decision, POST /approval/cancel {the cancel, the decision} inserts each
             use_index in 0 .. uses-1 that no row holds, state cancelled, effect_key and result NULL and the

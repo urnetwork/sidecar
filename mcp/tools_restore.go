@@ -290,6 +290,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	if action.Outcome == nil {
 		return nil, errMcpRestoreUncertain
 	}
+	call.noteUse(action.Outcome)
 	switch action.Outcome.State {
 	case sidecar.ApprovalOutcomeNotDone:
 		return nil, errMcpRestoreNotDone

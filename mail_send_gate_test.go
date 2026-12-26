@@ -311,6 +311,25 @@ func TestMailSubmitSendKeepsNoSuccessRefForAFailedDelivery(t *testing.T) {
 	if _, err := world.client.SubmitSend(ctx, draft); !errors.Is(err, ErrMailSendUncertain) {
 		t.Fatalf("replayed unsuccessful send: %v", err)
 	}
+
+	// a mail program's own message that reached nobody is not told as sent either, or the program drops it
+	raw := []byte("From: " + testMailSendFrom + "\r\nTo: someone@outside.example\r\nMessage-ID: <client-2@laptop.example>\r\nSubject: Plans\r\n\r\nDinner at eight.\r\n")
+	submission := &MailSubmitArgs{Message: raw, Recipients: []string{"someone@outside.example"}}
+	if first, err := world.client.SubmitMessage(ctx, submission); err != nil || len(first.Recipients) != 1 || first.Recipients[0].Outcome != MailSendInternetRefused {
+		t.Fatalf("a submission with its recipient refused %+v: %v", first, err)
+	}
+	if again, err := world.client.SubmitMessage(ctx, submission); !errors.Is(err, ErrMailSendUncertain) {
+		t.Fatalf("the submission again %+v: %v", again, err)
+	}
+}
+
+// Gives every outcome gate recorded the time at, as the approval's ledger does.
+func testMailSendRecordTime(gate *mailConfigTestGate, at time.Time) {
+	gate.stateLock.Lock()
+	defer gate.stateLock.Unlock()
+	for _, outcome := range gate.outcomes {
+		outcome.RecordedTime = at
+	}
 }
 
 // A submission with a client's own Message-ID can queue successfully. The receipt carries no trackable send id,

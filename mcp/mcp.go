@@ -20,6 +20,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
@@ -98,6 +100,34 @@ type McpCall struct {
 	members []sidecar.Id
 	// Whether the verified mailcfg confirms a general repo is an ordinary file repo.
 	ordinaryFileRepo func(repoId sidecar.Id) bool
+	// When an approved action of this call was done, ms, where that was before the call; 0 for none (noteUse)
+	doneBeforeMillis atomic.Int64
+}
+
+// Keeps when an action the gate passed for this call was done, where that was before the call: the result's done_before.
+func (self *McpCall) noteUse(outcome *sidecar.SidecarOutcome) {
+	if at, before := outcome.DoneBefore(); before {
+		self.noteDoneBefore(at)
+	}
+}
+
+// See noteUse; at is zero for an action done in this call.
+func (self *McpCall) noteDoneBefore(at time.Time) {
+	if !at.IsZero() {
+		self.doneBeforeMillis.Store(at.UnixMilli())
+	}
+}
+
+// When noteUse's action was done, RFC 3339; "" for none.
+func (self *McpCall) doneBefore() string {
+	if self == nil {
+		return ""
+	}
+	millis := self.doneBeforeMillis.Load()
+	if millis == 0 {
+		return ""
+	}
+	return time.UnixMilli(millis).UTC().Format(time.RFC3339)
 }
 
 // The session a request came on, which the server's middleware puts in every request's context. Nil outside one.

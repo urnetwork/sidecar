@@ -327,14 +327,18 @@ func (self *HarnessCall) noteUse(outcome *SidecarOutcome) {
 	self.usedNow.Store(true)
 }
 
-// What the model reads before the result of a call whose action was done before it and not again; "" for every other.
+// What the model reads before the result of a call with an action that was done before it and not again; "" for every
+// other.
 func (self *HarnessCall) usedBeforeNote() string {
 	millis := self.usedBeforeMillis.Load()
-	if millis == 0 || self.usedNow.Load() {
+	if millis == 0 {
 		return ""
 	}
-	return "Not done again: this same action was already done at " + approvalRecordedTimeText(time.UnixMilli(millis)) +
-		", and nothing was done now. Its answer from then:\n"
+	at := approvalRecordedTimeText(time.UnixMilli(millis))
+	if self.usedNow.Load() {
+		return "Not all done now: one of this call's actions was already done at " + at + " and was not done again.\n"
+	}
+	return "Not done again: this same action was already done at " + at + ", and nothing was done now. Its answer from then:\n"
 }
 
 // What the gate's effect came to, for an O call; nil for the rest.

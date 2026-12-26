@@ -887,10 +887,16 @@ func (self *MailClient) priorSend(ctx context.Context, plan *mailSendPlan, conte
 	return content.replayedSend(queued.SendId, queued.EffectKey)
 }
 
-// The result known on replay. A raw submission may carry a client-chosen Message-ID, and an old outcome may
-// omit send_id. A draft needs its committed id for GetSendResult.
+// The result known on replay, uncertain where nothing says that the send went. A draft needs its committed id for
+// GetSendResult. A raw submission may carry a client-chosen Message-ID, and the gate takes one only for its internet
+// recipients, so it needs the key they are queued under: without one a mail program told to try later would hear on its
+// next try that the message was sent, and drop it.
 func (self *mailSendContent) replayedSend(sendId Id, effectKey []byte) (*MailSendResult, error) {
-	if sendId == (Id{}) && self.draft != nil {
+	known := sendId != (Id{})
+	if self.draft == nil {
+		known = len(effectKey) != 0
+	}
+	if !known {
 		return nil, fmt.Errorf("%w: the recorded outcome names no send", ErrMailSendUncertain)
 	}
 	return &MailSendResult{SendId: sendId, EffectKey: effectKey, replayed: true}, nil

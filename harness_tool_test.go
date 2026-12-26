@@ -307,7 +307,8 @@ func TestHarnessCallSaysWhenItsActionWasDoneBefore(t *testing.T) {
 	both := &HarnessCall{}
 	both.noteUse(&SidecarOutcome{State: ApprovalOutcomeDone, RecordedTime: at})
 	both.noteUse(&SidecarOutcome{State: ApprovalOutcomeDone})
-	if got := both.usedBeforeNote(); got != "" {
+	const bothNote = "Not all done now: one of this call's actions was already done at 2026-12-26T15:04:05Z and was not done again.\n"
+	if got := both.usedBeforeNote(); got != bothNote {
 		t.Errorf("a call that also did something says %q", got)
 	}
 }
