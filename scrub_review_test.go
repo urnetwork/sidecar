@@ -423,3 +423,36 @@ func TestScrubTeamFlags(t *testing.T) {
 		t.Fatal("altered a Team original")
 	}
 }
+
+// The same where the sync begins once the pass has its page: the pass stops as it looks again, and that sync's end wakes
+// it though it read nothing new.
+func TestScrubRuleReviewWakesAfterASyncThatBeganInItsPass(t *testing.T) {
+	world, _ := testScrubSearchWorld(t, &testRedactionListStore{})
+	record := world.source.record
+	record.writer.wake = make(chan struct{}, 1)
+	woken := func() bool {
+		select {
+		case <-record.writer.wake:
+			return true
+		default:
+			return false
+		}
+	}
+	synced := record.wakeHistory()
+	world.log.complete = true
+	synced(t.Context(), world.repo)
+	woken()
+	page := scrubReviewPage{}
+	if _, ready, _ := page.page(record.reader, world.repo, 1, nil); !ready || !page.current(record.reader, world.repo) {
+		t.Fatal("a page of a log at rest is not the pass's to read")
+	}
+	world.log.complete = false
+	if page.current(record.reader, world.repo) {
+		t.Fatal("the pass goes on over a sync under way")
+	}
+	world.log.complete = true
+	synced(t.Context(), world.repo)
+	if !woken() {
+		t.Fatal("the sync that stopped the pass ended and did not wake it")
+	}
+}

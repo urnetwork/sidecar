@@ -75,3 +75,28 @@ func TestRedactionsValueParamsAreSecret(t *testing.T) {
 		t.Fatal("a reply held the value")
 	}
 }
+
+// A person's confirmed rotate reaches the list of the Sidecar it was asked of: the next value gets another key's marker.
+func TestRedactionsDaemonRotateDrawsAnotherKey(t *testing.T) {
+	host, _, _ := testPinSession(t, evsTestId("vault"))
+	list, err := host.Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := list.Redact([]byte("violet key")); err != nil {
+		t.Fatal(err)
+	}
+	before := len(list.file.Epochs)
+	for _, method := range RedactionsDaemonMethods(func(ctx context.Context, call *DaemonCall) bool { return false }) {
+		if method.Name != RedactionsDaemonMethodRotate {
+			continue
+		}
+		call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 4242}, Confirmed: true, Sidecar: host}
+		if _, err := method.Handler(t.Context(), call); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if epochs := list.file.Epochs; len(epochs) != before+1 || !epochs[len(epochs)-1].Rotated {
+		t.Fatalf("after a rotate the list has %d keys, %d before it", len(epochs), before)
+	}
+}

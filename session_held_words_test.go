@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -405,5 +406,45 @@ func TestSessionHoldEndsACheckOfTheStoreThatWasLeft(t *testing.T) {
 	next.clock.next(t, "after the change", next.settings.HolderCheckDelay).fire()
 	if left := next.left(t); left != 1 {
 		t.Fatalf("%d bodies left once the new store is read", left)
+	}
+}
+
+// The component that a Sidecar builds hears of its own store's changes: the checks that had grown apart while no holder
+// answered begin again shortly after the change, and end with the component.
+func TestSessionHoldIsCheckedSoonOnceTheSidecarsStoreChanged(t *testing.T) {
+	host, _, _ := testPinSession(t, evsTestId("vault"))
+	clock := &testSessionTickClock{testRecordStillClock: testRecordStillClock{now: time.UnixMilli(1762387200000)}}
+	settings := DefaultSessionSettings()
+	host.settings.Clock, host.settings.Session = clock, settings
+	component := &sidecarSession{sidecar: host}
+	t.Cleanup(component.close)
+	func() {
+		component.stateLock.Lock()
+		defer component.stateLock.Unlock()
+		if err := component.buildWithLock(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	changed := func() {
+		tracker := host.storeTracker()
+		tracker.stateLock.Lock()
+		listeners := slices.Clone(tracker.listeners)
+		tracker.stateLock.Unlock()
+		for _, entry := range listeners {
+			entry.listener(nil)
+		}
+	}
+	clock.next(t, "at the start", settings.HolderCheckDelay).fire()
+	clock.next(t, "with the store unread", 2*settings.HolderCheckDelay).fire()
+	clock.next(t, "with the store unread again", 4*settings.HolderCheckDelay)
+	changed()
+	clock.next(t, "once the store changed", settings.HolderCheckDelay)
+
+	component.close()
+	changed()
+	for _, tick := range clock.ticks {
+		if !tick.stopped {
+			t.Fatalf("a closed component checks its caps in %s", tick.delay)
+		}
 	}
 }

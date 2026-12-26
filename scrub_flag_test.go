@@ -161,6 +161,8 @@ type testScrubFlagRoute struct {
 	notices map[Id]*scrubFlagTold
 	pending func(waits bool)
 	from    []*scrubFlagReceived
+	// how often it was asked what others flagged
+	asked int
 }
 
 func (self *testScrubFlagRoute) send(logId Id, notices map[Id]*scrubFlagTold, pending func(waits bool)) {
@@ -169,6 +171,7 @@ func (self *testScrubFlagRoute) send(logId Id, notices map[Id]*scrubFlagTold, pe
 }
 
 func (self *testScrubFlagRoute) received(ctx context.Context) []*scrubFlagReceived {
+	self.asked += 1
 	return self.from
 }
 
@@ -314,5 +317,34 @@ func TestScrubReviewTakesFlags(t *testing.T) {
 	world.log.complete = false
 	if count := shown(&world.repo); count != 1 {
 		t.Fatalf("%d flags while the record is still being read", count)
+	}
+}
+
+// The review that a Sidecar's own record is opened with has its route: what others flagged reaches the person's list at
+// the record's next pass.
+func TestAnOpenedRecordsReviewHasItsRoute(t *testing.T) {
+	routed := recordSidecarFlags
+	t.Cleanup(func() { recordSidecarFlags = routed })
+	routes := map[*SidecarRecord]*testScrubFlagRoute{}
+	recordSidecarFlags = func(owner *Sidecar, record *SidecarRecord) scrubFlagRoute {
+		if _, ok := routed(owner, record).(*scrubFlagDelivery); !ok {
+			t.Error("a record's flags have no way to another device")
+		}
+		routes[record] = &testScrubFlagRoute{}
+		return routes[record]
+	}
+	host, _, _ := testPinSession(t, evsTestId("vault"))
+	if _, err := host.Redactions(); err != nil {
+		t.Fatal(err)
+	}
+	record, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tend := range record.tendHooks {
+		tend(t.Context())
+	}
+	if route := routes[record]; route == nil || route.asked == 0 {
+		t.Fatal("the opened record's review asks nobody for what others flagged")
 	}
 }

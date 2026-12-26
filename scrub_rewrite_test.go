@@ -452,6 +452,14 @@ func TestRedactionRewriteOfAProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	written, err := store.Get(t.Context(), program.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := sidecar.ProgramExportCreatedForTest(t.Context(), store, world.vaultId, written)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := phone.list.JoinKeysForTest(laptop.list); err != nil {
 		t.Fatal(err)
 	}
@@ -473,6 +481,10 @@ func TestRedactionRewriteOfAProgram(t *testing.T) {
 		}
 		if after, err := sidecar.ProgramManifestSha256(shown); err != nil || after == before {
 			t.Fatalf("an approval of the old words covers the new ones: %v", err)
+		}
+		// an export of it still finds its first version, whose words went
+		if created, err := sidecar.ProgramExportCreatedForTest(t.Context(), reads, world.vaultId, version); err != nil || !created.Equal(made) {
+			t.Fatalf("the rewritten program was made at %s, want %s: %v", created, made, err)
 		}
 	}
 	version, err := other.Get(t.Context(), program.Id)

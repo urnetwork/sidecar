@@ -759,6 +759,22 @@ func TestMergeStreamsThatAreOwedLeaveNoBaseWaiting(t *testing.T) {
 		if owed, passed := client.movedAgain.owedSeen(state, repoId); owed != moved || passed {
 			t.Errorf("with a moved ref %v: a base asks again: %v, for an end that a base passed: %v", moved, owed, passed)
 		}
+		// nor does a look at it that fails have a base wait, where the last one found no ref that a merge moved
+		away := false
+		client.movedAgain.look = func(ctx context.Context, lookedId Id, leavingIds []Id) (*evsMovedLook, error) {
+			if away {
+				return nil, errTestMovedAgainAway
+			}
+			return &evsMovedLook{merged: moved, vault: true, signerIds: []Id{phone.sidecarId}}, nil
+		}
+		if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, time.UnixMilli(state.TimeMs()), false); err != nil || client.movedAgain.isOwing() {
+			t.Errorf("with a moved ref %v, after a look that found nothing owed: a base waits: %v, %v", moved, client.movedAgain.isOwing(), err)
+		}
+		away = true
+		_, err = client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, time.UnixMilli(state.TimeMs()), false)
+		if !errors.Is(err, errTestMovedAgainAway) || client.movedAgain.isOwing() != moved {
+			t.Errorf("with a moved ref %v, after a look that failed: a base waits: %v, %v", moved, client.movedAgain.isOwing(), err)
+		}
 	}
 }
 
@@ -811,7 +827,8 @@ func TestAHeldBaseIsSavedAgainAfterAWait(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		running.runHeldBase(ctx, client)
+		// the pass that a client's component runs, which follows no config here and has the held base saved beside it
+		running.runMovedAgain(ctx, client)
 	}()
 	client.movedAgain.swapHeld(true)
 	for save := range 3 {

@@ -359,3 +359,39 @@ func TestRecordPinSessionCallbackPanic(t *testing.T) {
 		}
 	}
 }
+
+// A program's run of another writer is judged against that writer's head in the index too: the pins held in memory name
+// this device's own stream alone, by which no other writer's run would ever open.
+func TestProgramRunsOtherWriterIsPinnedByTheIndex(t *testing.T) {
+	logId, canonical := coldPinDocument(t, 1027, 1025)
+	_, reader, _ := testPinSession(t, logId)
+	if err := reader.chain.writeFile(recordPinName(logId), canonical); err != nil {
+		t.Fatal(err)
+	}
+	want, err := readRecordPins(reader.chain, logId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Sync(t.Context(), logId); err != ErrRecordStreamsUnavailable {
+		t.Fatalf("cold Sync: %v", err)
+	}
+	log := reader.readLog(logId)
+	store, looked := &ProgramStore{record: &SidecarRecord{reader: reader}}, 0
+	for writer, head := range want.writerHeads {
+		if _, held := log.pins.writerHeads[writer]; held {
+			continue
+		}
+		if looked += 1; looked == 8 {
+			break
+		}
+		// nothing of the writer's record is read yet, so the view names how far it is pinned
+		log.writerChains[writer] = newRecordReadChain()
+		var behind *programRecordBehindError
+		if err := store.viewProgramWriterOnce(t.Context(), logId, writer, Id{}, nil); !errors.As(err, &behind) || behind.pinned != head.Seq || head.Seq == 0 {
+			t.Fatalf("another writer's run, pinned at %d: %v", head.Seq, err)
+		}
+	}
+	if looked == 0 {
+		t.Fatal("the pins in memory name every writer")
+	}
+}

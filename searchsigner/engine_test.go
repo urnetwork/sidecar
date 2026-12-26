@@ -250,6 +250,14 @@ func TestSearchSignerAlarmsAFaultAsWhatItCosts(t *testing.T) {
 	world.signer.tickets.redis = &testSearchSignerKeepingRedis{Redis: redis}
 	conclude("kept", searchSignerOutcomeLapsed)
 	require("an answered ticket that was not dropped", SearchSignerAlarmTicket)
+	// at the day's cap an authorization is refused, and so is the drop of its claim
+	dayMaxCount := world.signer.settings.DayMaxCount
+	world.signer.settings.DayMaxCount = 1
+	sealed, _ := world.seal(testSearchSignerAddress("payee"), testSearchSignerNonce("refused"), 10_000)
+	response, err := world.sign(testSearchSignerTicket("refused"), 10_000, sealed)
+	requireSearchSignRefusal(t, response, err, protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_DAY_CAP)
+	require("a refused ticket that was not dropped", SearchSignerAlarmTicket)
+	world.signer.settings.DayMaxCount = dayMaxCount
 	world.signer.tickets.redis = redis
 
 	world.redis.LoseEverything()

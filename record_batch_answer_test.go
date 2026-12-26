@@ -25,12 +25,14 @@ type testAnswerStreams struct {
 
 	down         bool
 	attemptCount int
+	// the attempt after which the way goes down, 0 for none
+	downAfter int
 }
 
 // Counts the attempt, which fails while the way is down.
 func (self *testAnswerStreams) Append(ctx context.Context, repoId Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
 	self.attemptCount += 1
-	if self.down {
+	if self.down || 0 < self.downAfter && self.downAfter < self.attemptCount {
 		return nil, errors.New("evs unreachable")
 	}
 	return self.testSessionPushStreams.Append(ctx, repoId, push)
