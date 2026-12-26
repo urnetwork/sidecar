@@ -1008,6 +1008,41 @@ func storageCurrentRemoteTestCloseIdle(handle *StorageStoreHandle) {
 	handle.Evs().Transport.(interface{ CloseIdleConnections() }).CloseIdleConnections()
 }
 
+// Waits until no reading of the holder's status runs or is owed: an answer after a silence has one made beside the test.
+func storageCurrentRemoteTestAwaitReport(t *testing.T, store *storageRemoteStore) {
+	t.Helper()
+	storageCurrentRemoteTestAwait(t, "the reading of the holder's status to end", func() bool {
+		store.stateLock.Lock()
+		defer store.stateLock.Unlock()
+		return !store.report.reading && !store.report.owed
+	})
+}
+
+// Waits until no dial of the holder in use runs and nothing reads its status. That reading dials, takes the idle streams
+// and has its time limit on the test's clock, so a test has it end before it takes the holder away, ends the idle streams,
+// counts the dials or moves the clock past the limit. The dial that brought the holder back comes first: it asks for the
+// reading at its end, when the storage event may have told the test already.
+func storageCurrentRemoteTestAwaitQuiet(t *testing.T, device *Sidecar) {
+	t.Helper()
+	store := device.storageRemoteInUse()
+	storageCurrentRemoteTestAwait(t, "the holder's dials to end", func() bool {
+		store.link.stateLock.Lock()
+		defer store.link.stateLock.Unlock()
+		return store.link.dialingCount == 0
+	})
+	storageCurrentRemoteTestAwaitReport(t, store)
+}
+
+// Waits until done, which nothing tells of.
+func storageCurrentRemoteTestAwait(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(testSocketAwaitTimeout); !done(); time.Sleep(time.Millisecond) {
+		if deadline.Before(time.Now()) {
+			t.Fatalf("waited in vain for %s", what)
+		}
+	}
+}
+
 // Member EVS reads over the peer-authenticated store use no bearer token.
 func TestStorageCurrentRemoteReadsOverEvsStoreWithNoToken(t *testing.T) {
 	world := newEvsTestWorld(t)
@@ -1559,6 +1594,59 @@ func TestStorageCurrentRemoteDeviceReconnected(t *testing.T) {
 		if err := read(); err != nil {
 			t.Fatalf("a read once the device is back: %v", err)
 		}
+	}
+}
+
+// A holder that is back reads reachable at the end of the redial that found it, whoever asks it meanwhile. Its answer has the
+// holder's status read beside the redial, and here that reading ends before the redial does. One that met the link while it
+// was offline still would leave the store offline over a link that is online, which redials no more: a person would read
+// that the holder is away until something else asked it.
+func TestStorageCurrentRemoteHolderBackIsReachableAsItsRedialEnds(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	device := newStorageCurrentRemoteTestDevice(t, holder, newTestArmedClock())
+	reader := world.reader(t, evsTestId("reader"))
+	handle := storageCurrentRemoteTestUse(t, reader, device)
+	store := device.storageRemoteInUse()
+	// the moment the holder's answer came and the link has not said so yet, before the first dial of any
+	answered := func() {}
+	dial := store.link.dial
+	store.link.dial = func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+		conn, err := dial(ctx, kind)
+		if err == nil && ctx == store.link.ctx {
+			answered()
+		}
+		return conn, err
+	}
+	read := func() error {
+		_, err := reader.client.Repo(world.repoId).ReadHead(t.Context(), &EvsReadArgs{Path: "a.txt", Fresh: true, NoWait: true}, &bytes.Buffer{})
+		return err
+	}
+	if err := read(); err != nil {
+		t.Fatal(err)
+	}
+	storageCurrentRemoteTestAwaitQuiet(t, device)
+	holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	if err := read(); !errors.Is(err, ErrEvsHolderOffline) {
+		t.Fatalf("a read while the holder is away: %v", err)
+	}
+	if device.StorageStatus().HolderReachable {
+		t.Fatal("a holder that is away reads reachable")
+	}
+	holder.comeBack()
+	redials := 0
+	answered = func() {
+		redials += 1
+		storageCurrentRemoteTestAwaitReport(t, store)
+	}
+	store.link.redial()
+	if redials != 1 || store.link.Offline() {
+		t.Fatalf("%d redials found the holder, and the link is offline: %t", redials, store.link.Offline())
+	}
+	if !device.StorageStatus().HolderReachable {
+		t.Fatal("a holder that is back reads away once its redial ended")
 	}
 }
 

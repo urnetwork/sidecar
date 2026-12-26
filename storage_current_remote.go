@@ -341,19 +341,19 @@ func newStorageRemoteStore(sidecar *Sidecar, holder *StorageHolder, name string,
 	}
 	self.report.init(sidecar.settings.Evs, settings)
 	// every dial the link makes, its background redials and the hints stream's among them, is read as the holder's
-	// answer or its failure; a dial its caller cancelled says nothing of the holder
+	// answer or its failure; a dial its caller cancelled says nothing of the holder. An answer is noted once the link is
+	// online: whoever asks the holder as it is noted would else meet the link that is offline still, and leave the store
+	// offline over a link that redials no more
 	link, err := NewStorageHolderLink(&StorageHolderLinkArgs{
 		Dial: func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
 			answers := self.answerCount()
 			conn, err := holderDial(ctx, kind)
-			switch {
-			case err == nil:
-				self.noteAnswered()
-			case ctx.Err() == nil:
+			if err != nil && ctx.Err() == nil {
 				self.noteFailedSince(answers, err)
 			}
 			return conn, err
 		},
+		Answered: self.noteAnswered,
 		Settings: settings,
 		Clock:    sidecar.clock,
 	})

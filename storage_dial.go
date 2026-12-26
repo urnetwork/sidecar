@@ -158,6 +158,9 @@ type StorageHolderLinkArgs struct {
 	Holder  *StorageHolder
 	// A test's or a host's own dial of the holder, in place of Sidecar's.
 	Dial StorageHolderDial
+	// Called as the holder answered a dial, once the link is online and before the dial's caller has its stream. nil for
+	// none.
+	Answered func()
 	// How long a dial waits for its listener's ACCEPT; 0 is SidecarSocketSettings.DialAcceptTimeout.
 	AcceptTimeout time.Duration
 	// HolderRetryInterval, HolderRetryMaxInterval, HolderWaitWindow, Device.ListenRetryInterval, StreamCount and
@@ -170,6 +173,7 @@ type StorageHolderLinkArgs struct {
 // A device's link to its holder: see the file header.
 type StorageHolderLink struct {
 	dial     StorageHolderDial
+	answered func()
 	settings *SidecarStorageSettings
 	clock    Clock
 
@@ -238,6 +242,7 @@ func NewStorageHolderLink(args *StorageHolderLinkArgs) (*StorageHolderLink, erro
 	ctx, cancel := context.WithCancel(context.Background())
 	self := &StorageHolderLink{
 		dial:     dial,
+		answered: args.Answered,
 		settings: settings,
 		clock:    clockOrReal(args.Clock),
 		ctx:      ctx,
@@ -282,6 +287,9 @@ func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.Store
 		switch {
 		case err == nil:
 			self.noteAnswer()
+			if self.answered != nil {
+				self.answered()
+			}
 			return conn, nil
 		case !storageHolderAway(err):
 			return nil, err
