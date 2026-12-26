@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/netip"
 	"testing"
 	"time"
@@ -286,6 +287,51 @@ func TestEnclaveIndexerBootPrivateReceiver(t *testing.T) {
 	socket.stateLock.Unlock()
 	if mail, _ := host.health(); mail {
 		t.Fatal("detached registrar still healthy")
+	}
+}
+
+// An incarnation that receives reads the block sets shared with it before its receiver starts, follows them for as long
+// as the receiver runs, and ends what it followed with it: the receiver alone would take a blocked sender's mail.
+func TestEnclaveIndexerReceivesUnderTheBlockSets(t *testing.T) {
+	world := newTestEnclaveIndexerBoot(t)
+	world.running.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusServiceUnavailable, `{}`))
+	host := world.host(t)
+	env, engine := host.attachment, &AclEngine{}
+	world.running.ConfigFollower().aclEngine = engine
+	world.leg.components = append(world.leg.components, &SocketComponent{generation: &socketGeneration{
+		ctx: host.ctx, subprotocol: env.Subprotocol, sidecarApi: env.SidecarApi, identity: env.Identity,
+	}, policy: NewSocketEnginePolicy(engine)})
+	binding := &MailBinding{Evs: world.running.EvsClient(), Gkm: newGkmRefusingClient(), Engine: engine, Config: host.admission, Api: env.SidecarApi,
+		IndexerServices: func(ConfigIndexer) ([]protocol.IndexerService, bool) { return nil, false }}
+	mail := newMailClientTestWorld(t)
+	mail.enable()
+	client := mail.client
+	client.settings.Receive.ResolverFactory = (&mailCompositionTestResolvers{}).factory
+	run := &mailComponentRun{env: env, ctx: host.ctx, cancel: host.cancel}
+	receiver := func() *MailReceiver {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		return run.receiver
+	}
+	loads := make(chan *MailReceiver, 1)
+	client.componentSeams = &mailComponentSeams{loadBlocks: func(ctx context.Context) { loads <- receiver() }}
+	leaseEnded := make(chan struct{})
+	run.blockWatches.leases = map[Id]func(){NewId(): func() { close(leaseEnded) }}
+
+	received := make(chan bool, 1)
+	go func() { received <- host.receive(client, run, binding) }()
+	if started := testAwait(t, loads, "read of the block sets"); started != nil {
+		t.Error("the receiver started before the block sets were read")
+	}
+	awaitTestState(t, "the receiver", func() bool { return receiver() != nil })
+	host.cancel()
+	if !testAwait(t, received, "end of the receive") {
+		t.Fatal("the incarnation did not receive")
+	}
+	select {
+	case <-leaseEnded:
+	default:
+		t.Fatal("the receive followed no block set")
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,6 +36,8 @@ var (
 	// The network's store is read-only until it is paid for, whichever device writes, so no device can take a session
 	// either. A lease outlives it as it does an absent holder, since local models run in every state of the balance.
 	errSessionClaimStoreReadOnly = fmt.Errorf("%w: your storage is read-only until it is paid for", ErrSessionClaimUnavailable)
+	// The session's claim is of another version than the write was made for. Whose that is only a read tells.
+	errSessionClaimMoved = fmt.Errorf("%w: it was written since it was read", ErrSessionClaimUnavailable)
 )
 
 // The holder's verified device identity. A claimant may show this error to
@@ -68,6 +71,15 @@ type sessionClaim struct {
 // One owner-only file per fixed session id on the main ref.
 func sessionClaimPath(runId Id) string {
 	return "session-claims/" + runId.String()
+}
+
+// One file per device, written as it begins to wait for a session that another claim holds. That the store took it is all
+// it says, and nothing reads it.
+const sessionTakerDirectory = "session-claims/takers"
+
+type sessionTaker struct {
+	Format int `json:"format"`
+	Device Id  `json:"device"`
 }
 
 // A current enrollment and one store selection. In particular, an island
@@ -232,13 +244,30 @@ func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *Har
 // Each attempt and each response belong to the selected store. A later
 // enrollment, a write refusal, and an ambiguous result grant no rights.
 func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, version uint64, settings *HarnessSettings) (uint64, error) {
-	ctx, endpoint := self.repo.Client().http.withQueueEndpoint(ctx)
 	data, err := json.Marshal(&claim)
 	if err != nil || len(data) > settings.SessionClaimByteCount || !self.current(true) ||
 		claim.Holder != self.device || !claim.Released && self.attached != nil && !self.attached(ctx) || ctx.Err() != nil {
 		return 0, ErrSessionClaimUnavailable
 	}
-	result, overtaken, err := self.writePath(ctx, self.path(claim.RunId), data, version)
+	return self.put(ctx, self.path(claim.RunId), data, &version)
+}
+
+// Shows that the store takes this device's writes now, with one that changes nothing of any claim. It is of a claim's own
+// kind and size, so a store that would refuse a claim refuses it too.
+func (self *sessionClaimVault) showWritable(ctx context.Context) error {
+	data, err := json.Marshal(&sessionTaker{Format: 1, Device: self.device})
+	if err != nil || !self.current(true) || self.attached != nil && !self.attached(ctx) || ctx.Err() != nil {
+		return ErrSessionClaimUnavailable
+	}
+	_, err = self.put(ctx, sessionTakerDirectory+"/"+self.device.String(), data, nil)
+	return err
+}
+
+// The version that one push of content at path landed at, held to version where one is given, or what the store's answer
+// says of a claim.
+func (self *sessionClaimVault) put(ctx context.Context, path string, content []byte, version *uint64) (uint64, error) {
+	ctx, endpoint := self.repo.Client().http.withQueueEndpoint(ctx)
+	result, overtaken, err := self.writePath(ctx, path, content, version)
 	if !self.current(true) {
 		return 0, ErrSessionClaimUnavailable
 	}
@@ -250,25 +279,30 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 		// absent holder's lease would go on past the term in which no other device can take the session
 		return 0, errSessionClaimUnanswered
 	}
+	var conflict *EvsPathConflictError
+	if ctx.Err() == nil && errors.As(err, &conflict) && 0 < len(conflict.Paths) {
+		return 0, errSessionClaimMoved
+	}
 	if ctx.Err() != nil || err != nil {
 		return 0, self.failure(ctx, endpoint, err)
 	}
-	if result == nil || len(result.PathVersions) != 1 || result.PathVersions[0] <= version {
+	if result == nil || len(result.PathVersions) != 1 || result.PathVersions[0] == 0 || version != nil && result.PathVersions[0] <= *version {
 		return 0, ErrSessionClaimUnavailable
 	}
 	return result.PathVersions[0], nil
 }
 
-// One push that writes content at path, held to version. Where many agents work in one vault at once, their writes can
-// overtake every plan one write makes: it is made again for as long as ctx lasts, and overtaken says that it was.
-func (self *sessionClaimVault) writePath(ctx context.Context, path string, content []byte, version uint64) (result *EvsWritePathsResult, overtaken bool, err error) {
+// One push that writes content at path, held to version where one is given. Where many agents work in one vault at once,
+// their writes can overtake every plan one write makes: it is made again for as long as ctx lasts, and overtaken says that
+// it was.
+func (self *sessionClaimVault) writePath(ctx context.Context, path string, content []byte, version *uint64) (result *EvsWritePathsResult, overtaken bool, err error) {
 	versioning := EvsVersioningKeepSetting
 	if self.repo.Client().Format2Admitted() {
 		versioning = EvsVersioningOff
 	}
 	for {
 		result, err = self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-			Path: path, Content: bytes.NewReader(content), IfVersion: &version,
+			Path: path, Content: bytes.NewReader(content), IfVersion: version,
 			Options: &EvsWriteOptions{Versioning: versioning},
 		}}})
 		if !evsWriteOvertaken(err) && !evsReadOvertaken(err) {
@@ -285,7 +319,9 @@ func (self *sessionClaimVault) writePath(ctx context.Context, path string, conte
 // Only successive fresh reads of an unchanged version for a full local term
 // can establish expiry. Forgetting an observation merely starts a new wait.
 // While the store's holder is away no harness can renew, so the time before
-// it came back counts for nothing.
+// it came back counts for nothing. Neither can one while the store is
+// read-only until the network pays, and no read tells that: the term counts
+// from a write of this device's own that the store took.
 type sessionClaimObservation struct {
 	attached   bool
 	enrollment *Id
@@ -295,6 +331,8 @@ type sessionClaimObservation struct {
 	version    uint64
 	claim      sessionClaim
 	since      time.Time
+	// when the store had taken a write of this device's since then, zero while none shows that it takes them
+	writable time.Time
 }
 
 // A single harness shares its observation history with its session views.
@@ -388,7 +426,7 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 		}
 		return Id{}, 0, err
 	}
-	now := self.clock.Now()
+	now, writes := self.clock.Now(), vault.current(true)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if claim == nil || claim.Released {
@@ -404,7 +442,12 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 	}
 	if ok && !interrupted && seen.attached == (vault.attached != nil) && seen.enrollment == vault.enrollment && seen.swapped == vault.swapped && seen.vaultId == vault.repo.RepoId() &&
 		seen.version == version && seen.claim == *claim && !now.Before(seen.since) {
-		if now.Sub(seen.since) >= time.Duration(claim.DurationMillis)*time.Millisecond {
+		since := seen.writable
+		if !writes {
+			// a device that may not write here can take no session, and only shows who holds this one
+			since = seen.since
+		}
+		if !since.IsZero() && now.Sub(since) >= seen.term() {
 			return Id{}, version, nil
 		}
 	} else if self.settings.SessionClaimObservationCount > 0 {
@@ -428,6 +471,68 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 	return claim.Holder, version, nil
 }
 
+// How long a device that waits must see the claim unchanged.
+func (self *sessionClaimObservation) term() time.Duration {
+	return time.Duration(self.claim.DurationMillis) * time.Millisecond
+}
+
+// Has this device's wait for each of these sessions count from now on, where none counts yet: one small write shows that
+// the store takes writes, in which a holder that runs on could renew. A store that was read-only refused the holder's
+// renewals, and leaves the run its term from the last of them, so what a device saw before a write of its own landed shows
+// no lapse (QD-2094). Later looks at the same claims write nothing.
+func (self *harnessSessionClaims) startWaits(ctx context.Context, vault *sessionClaimVault, runIds ...Id) error {
+	begin := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.ContainsFunc(runIds, func(runId Id) bool {
+			seen, ok := self.observations[runId]
+			return ok && seen.writable.IsZero()
+		})
+	}()
+	if !begin || !vault.current(true) {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := self.clock.AfterFunc(self.settings.SessionClaimTimeout, cancel)
+	defer stop()
+	err := vault.showWritable(ctx)
+	self.wrote(vault, err)
+	return err
+}
+
+// What a write of this device's to the vault, a claim's too, that ended with err says of every wait there: one that landed
+// has those count that did not yet, and one that a read-only store refused has them all begin anew.
+func (self *harnessSessionClaims) wrote(vault *sessionClaimVault, err error) {
+	readOnly := errors.Is(err, errSessionClaimStoreReadOnly)
+	if err != nil && !readOnly {
+		return
+	}
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for runId, seen := range self.observations {
+		if seen.enrollment != vault.enrollment || seen.swapped != vault.swapped || seen.vaultId != vault.repo.RepoId() {
+			continue
+		}
+		if readOnly {
+			seen.writable = time.Time{}
+		} else if seen.writable.IsZero() {
+			seen.writable = now
+		}
+		self.observations[runId] = seen
+	}
+}
+
+// Whether this device has seen the session's claim unchanged for its term, whatever the store took meanwhile.
+func (self *harnessSessionClaims) sawTerm(runId Id) bool {
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	seen, ok := self.observations[runId]
+	return ok && now.Sub(seen.since) >= seen.term()
+}
+
 // T9 and AN-18 get the existing device:<id> identifier, never a lease id
 // or an idle writer's name. A view can resolve display text against signed
 // device names. A local text search never issues per-match network reads.
@@ -443,6 +548,7 @@ func (self *harnessSessionClaims) project(ctx context.Context, sizes *SessionSiz
 	defer cancel()
 	stop := self.clock.AfterFunc(self.settings.SessionClaimTimeout, cancel)
 	defer stop()
+	held := []Id{}
 	for _, row := range sizes.Runs {
 		if ctx.Err() != nil {
 			break
@@ -452,9 +558,12 @@ func (self *harnessSessionClaims) project(ctx context.Context, sizes *SessionSiz
 			row.ClaimKnown = true
 			if holder != (Id{}) {
 				row.ClaimedBy = []string{"device:" + holder.String()}
+				held = append(held, row.RunId)
 			}
 		}
 	}
+	// one write for all the rows. Where it fails their holders still show, and a later look tries again
+	_ = self.startWaits(ctx, vault, held...)
 	if !vault.current(false) {
 		for _, row := range sizes.Runs {
 			row.ClaimKnown, row.ClaimedBy = false, nil
@@ -471,6 +580,10 @@ func (self *harnessSessionClaims) holder(ctx context.Context, runId Id) (Id, err
 		return Id{}, err
 	}
 	holder, _, err := self.observe(ctx, vault, runId)
+	if err == nil && holder != (Id{}) {
+		// where it fails the session is held all the same, and the next look tries again
+		_ = self.startWaits(ctx, vault, runId)
+	}
 	return holder, err
 }
 

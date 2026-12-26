@@ -46,6 +46,21 @@ func TestHarnessHomesShareTheirSessions(t *testing.T) {
 	second.at(second.find(entry), theirs, RedactionStoreRedacted, "")
 }
 
+// A bound that runs out exactly where a rewrite comes to wait for another network's: what asks for its end with the
+// network's own work token taken.
+type testStoreTurnContext struct {
+	context.Context
+	cancel context.CancelFunc
+	stores *redactionStores
+}
+
+func (self *testStoreTurnContext) Done() <-chan struct{} {
+	if len(self.stores.work) == 0 {
+		self.cancel()
+	}
+	return self.Context.Done()
+}
+
 // While one network rewrites, the other waits its turn, and the file then lacks both of their values.
 func TestHarnessHomesRewriteOneAtATime(t *testing.T) {
 	first, second := newTestStoreWorldPair(t)
@@ -64,7 +79,8 @@ func TestHarnessHomesRewriteOneAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	second.stores.bound = func(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
-		return context.WithTimeout(ctx, time.Millisecond)
+		bounded, cancel := context.WithCancel(ctx)
+		return &testStoreTurnContext{Context: bounded, cancel: cancel, stores: second.stores}, cancel
 	}
 	second.at(second.accept(otherEntry, store), file, RedactionStoreWaiting, RedactionStoreReasonOpen)
 	if second.read(file) != string(first.written[file]) {

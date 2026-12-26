@@ -336,6 +336,13 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 	if _, err := ended.ManageAgent(t.Context(), agentId, HarnessRpcPrompt, "Go on."); !errors.As(err, &unsent) {
 		t.Fatalf("an act on a link that had ended: %v", err)
 	}
+	// with its one slot taken by another act, the link's end is all that this one can meet
+	ended.busy <- struct{}{}
+	_, err = ended.ManageAgent(t.Context(), agentId, HarnessRpcPrompt, "Go on.")
+	<-ended.busy
+	if !errors.As(err, &unsent) || !errors.Is(err, ErrHarnessRpcClosed) || !errors.Is(view.unsent(t.Context(), err), ErrHarnessRemoteReconnecting) {
+		t.Fatalf("an act that waited for an ended link: %v", err)
+	}
 	if lost := errors.New("the link ended before its answer"); view.unsent(t.Context(), lost) != lost {
 		t.Fatal("an act that may have been sent reads as unsent")
 	}
@@ -392,6 +399,56 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 	}
 	if _, err := act("launch", launch); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 7 || len(host.harness.Agents()) != 1 {
 		t.Fatalf("a launch without the right to it: %v after %d dials", err, count.Load())
+	}
+}
+
+// DUE-24. A person who opens a host again just as its link breaks reads the
+// host's agents over a new link. The list or the models are only read, so
+// where the host can't be dialed the view is told so, not that it may not ask.
+func TestHarnessRemoteControlListsAgainAsItsLinkEnds(t *testing.T) {
+	core, devices, name, count, _ := testHarnessRemoteControl(t)
+	control := core.NewHarnessRemoteControl(t.Context())
+	defer control.Close()
+	opened, err := control.Call(t.Context(), &HarnessRemoteParams{Operation: "manage", Harness: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := harnessWatchId(opened.View)
+	host := control.views[id].link.host
+	act := func(operation, body string) (*HarnessRemoteReply, error) {
+		return control.Call(t.Context(), &HarnessRemoteParams{Operation: operation, Harness: name, View: opened.View, Body: json.RawMessage(body)})
+	}
+	// The view finds the link up, and it ends as the request is written to it.
+	cut := func() {
+		host.lock.Lock()
+		defer host.lock.Unlock()
+		codec := host.link.codec
+		codec.link.(*sshDeviceLink).transmit = &testRemoteControlCut{cut: codec.Close}
+	}
+	cut()
+	listed, err := act("manage", `{}`)
+	if err != nil || count.Load() != 2 || listed.View != opened.View || len(listed.Agents) != 1 || listed.Agents[0].Id != devices.agent.id {
+		t.Fatalf("a list whose link ended as it was asked for: %+v, %v after %d dials", listed, err, count.Load())
+	}
+
+	host.lock.Lock()
+	open := host.open
+	host.lock.Unlock()
+	dials := func(open func(context.Context, string) (*HarnessRemoteSession, error)) {
+		host.lock.Lock()
+		defer host.lock.Unlock()
+		host.open = open
+	}
+	for operation, body := range map[string]string{"manage": `{}`, "models": `{"task":"chat"}`} {
+		cut()
+		dials(func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") })
+		if _, err := act(operation, body); !errors.Is(err, ErrHarnessRemoteReconnecting) {
+			t.Fatalf("%s whose link ended as it was asked for, on a host that can't be dialed: %v", operation, err)
+		}
+		dials(open)
+		if _, err := act("manage", `{}`); err != nil {
+			t.Fatalf("a list once the host is back: %v", err)
+		}
 	}
 }
 

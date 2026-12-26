@@ -219,7 +219,8 @@ func (self *Sidecar) RetryStoreHolder(ctx context.Context) error {
 
 // This device's client connected. A holder that read away may never have been: the device itself was offline, and by then
 // the link's next redial can be HolderRetryMaxInterval off. One dial goes at once, and where the holder does not answer it
-// the redials go as for somebody who waits. A holder that answers is not asked.
+// the redials go as for somebody who waits, and the store is looked for where it may have gone meanwhile: the look before
+// this one had no network, and the next is as far off as the holder was silent. A holder that answers is not asked.
 func (self *Sidecar) redialStoreHolder() {
 	store := self.storageRemoteInUse()
 	if store == nil || !store.link.Offline() {
@@ -227,7 +228,14 @@ func (self *Sidecar) redialStoreHolder() {
 	}
 	store.link.Await()
 	// the dial's end is the link's state, and the link's close ends the dial
-	go store.retry(store.link.ctx)
+	go func() {
+		if err := store.retry(store.link.ctx); err == nil || store.link.ctx.Err() != nil {
+			return
+		}
+		if sidecar := store.sidecar.Value(); sidecar != nil {
+			sidecar.storageJoin().signal(false)
+		}
+	}()
 }
 
 // A peer of this network spoke on its verified session (SubprotocolEnv.PeerHeard). Where it is the holder of the store in

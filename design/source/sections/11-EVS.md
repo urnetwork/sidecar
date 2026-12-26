@@ -3762,10 +3762,11 @@ driver    the wizard runs on an Owner's consented, not read_only device (§8.5) 
           engine exposing the driver's signed steps, which the driver performs against the destination itself
           (QD-1557): a local source's holder pushes, and for the hosted source the destination's holder pulls; the
           mover moves only repos it holds admin on, in both stores, as re-seeding asks (11.8's Authorization), and
-          names the rest with a device that can (QD-1557), the driver being the mover at M2. A migration has one
-          driver for its life: where that device is lost for good in the middle, no other finishes the move or opens
-          the old store for writing again, everything stays readable at the source and the destination, and nothing
-          is deleted. When another Owner's device may take a move over is the owner's to say
+          names the rest with a device that can (QD-1557), the driver being the mover at M2. As built a migration
+          has one driver for its life: where that device is lost for good in the middle, no other finishes the move
+          or opens the old store for writing again. What the source still holds stays readable there and is not
+          deleted, while a repo it has freed is on the lost device alone and in other devices' mirrors and caches.
+          Another Owner's device goes on by the rule of a lost mover (D-EVS-83, below), which is not built
 inventory each repo, its size, its destination and the time it should take at the path's measured rate, a vault's
           history shown apart with DESIGN-COMPUTE.md §24.10's offer to expire old blobs before a move into a smaller
           store, against the destination's room: the hosted limit less the network's stored bytes, both read
@@ -4340,6 +4341,8 @@ left      each other device begins a new island, with a directory, a Genesis and
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
           it finds the island that lists the store's Genesis and believes only a log that continues its own pin.
+          It looks as the holder falls silent, again after as long as the silence lasted, 30 s to 10 min, and at
+          once as the device itself is back on the network and the holder does not answer it.
           While it goes over, a second or two, a call of the person's waits for the new island's first state
           (Storage.Device.StoreClientsTimeout, 20 s) and is then refused in a person's words; a join does the same
 frees     the device that held the store before opens it again beside its new island, for its own jobs alone, at every
@@ -4349,6 +4352,96 @@ back      by the ordinary pairing alone. An admission by an Admin gives a left d
 ```
 
 Not built, and refused as an incomplete migration: the first move of an island whole into the network's indexer enclave (§11.12), which pulls nothing and opens its volume only for a store that is the network's already.
+
+**A move whose mover is lost** (D-EVS-83; the owner, 2026-12-25; not built). The device that moves a store can be lost in the middle. Another Owner's device then finishes the move, or takes the old store into use again, after a wait and on that Owner's own confirmation there:
+
+```text
+moves     the two rules above, whose mover is the device the store goes to: a move down, and a store's move to another
+          device or back into one device's island. The old store outlives the mover there. In a move up or a merge the
+          mover holds the old store, so its loss is a lost holder's (D-EVS-81). Once the destination has the log, an
+          Owner's device ends the move there after the same wait and by the same confirmation (step end): the
+          destination goes on with what has arrived, a repo still arriving comes from devices' mirrors and caches,
+          and a merge's hidden copy is freed
+claim     the mover signs a StoreMove with the cut of the config repo: step claim, the network, the store's Genesis
+          hash, the move's id, the source, the destination. The store that is not the mover's, the old one in the two
+          rules above, keeps it beside the config repo's repo/ with the time it came, and gives it with each moving or
+          moved answer. Today a store keeps the move's id and the time of the cut, and no device's name
+alive     while its daemon or app runs, in a paused or waiting move too, the mover signs the claim again each
+          Migrate.MoverSignInterval, 1 h, under a count that only rises. The store keeps the newest, with its time
+log       the store that goes on writes the statement it goes on under as an entry of the log before any of its own. So
+          every later device reads there which device took the store on, that an Owner's standing device signed it,
+          from which tip, when, and by its hash the statement it ended. The silence before it nobody signs: that is
+          the old store's word
+who       another device of an Owner, consented, not read_only and not suspended by the log at its stop (the driver
+          row). On a person's own network, which has one Owner, that is any other device of theirs. Where several
+          Owners stand, as in a network that was a Team, it is any Owner's, the mover's own person's included. Never
+          an Admin's. It has to be able to hold what it takes: a network's store an Owner's own daemon, while a phone
+          or an app's host can bring a move down home as its island, the lost device's designation ending with it and
+          the others leaving as at a removal (its left row)
+alone     a person whose only device was the mover signs in on a new one, with the 12 words. The old store judges the
+          recovery's statement by the log at its stop and runs its 72 h and its veto (§7.9) beside the wait. The
+          statement and the take are then the first entries of the log that goes on
+wait      Migrate.TakeoverWait, 72 h, a setting of the store that keeps the claim, which tells devices the time it
+          ends. It counts from the mover's last sign of life there, a claim signed again or any call under the move's
+          id, and each sign starts it anew. Only time in which that store answered counts, kept over its restarts, so
+          neither a NAS that was off nor a clock set forward shortens it. The device that asks also looks for the
+          mover in the listeners list and dials it, and asks nobody to confirm while it finds it: that mover is
+          resumed instead (ST12). Nothing shortens the wait, since no store can tell a person who knows from a thief
+72 h      a computer shut on Friday evening is back by Monday, and a recovery takes as long (§7.9). Meanwhile what the
+          old store holds is read as before and changes wait in their queues. Both graces, 30 and 90 days, hold it
+confirm   on the device that will hold the store, by the person at it: `ur storage migrate --take-over` or `--return`
+          on /dev/tty, or the app's screen, never over MCP, for an agent or by a driver elsewhere. The review names
+          the lost device and when it was last heard, the store's new place, the repos another device has to move, and
+          that changes which only the lost device holds stay with it. One presence check covers it, and a device with
+          a presence key countersigns (§7.9's presence row then covers a take and a return)
+take      the device signs a StoreMove, step take: a new move's id, itself as the destination, and the SHA-256 of the
+          newest statement. The store checks the signer, the wait and that hash, and puts it in that one's place by
+          one If-Match, which signs of life take too. So of two devices that confirm at once one goes on, the other
+          answered with the statement that stands, and a sign that came first refuses both. From then on the old
+          store refuses each call under the ended id, 409 MOVE_TAKEN with the take, and api answers a release or a
+          hand-back of the log for that statement's signer alone. In the log a take also designates its signer the
+          store indexer, where the store is a network's, in the lost device's place. A take is a claim in its turn,
+          signed hourly, and its own mover's loss goes the same way
+over      the new mover uses no record of the lost one's, for only that device vouches for it. It lists the repos from
+          the log and holds them against its own room, asks the clashes again, copies every repo again from the old
+          store, its key objects included, and checks each object as any move does. Keys nobody hands it: it reads
+          what its own admission opens. For a repo the lost mover had cut the take stands for admin on the old
+          store's migration routes, which give sealed bytes alone, as an export gives any Owner's device; one not cut
+          asks admin as ever. Before it appends it takes the entries past the stop that devices retain, by site
+          loss's local row (§7.9), asking those online for Migrate.TakeoverEntriesWait, 10 min, in which each has
+          looked at the listeners list once. Then come the take and the statements that waited with their signers
+kept      for this a move of the two rules above frees nothing at the old store before it is over: a repo stays moved,
+          answers as it does now and keeps its objects until the mover's clients have switched, and a take turns it
+          back to moving. One in which the new store takes an ERASE is freed at once, since no erasure waits for a
+          move. What was freed comes by D-EVS-81, and what no device holds is lost
+queue     a change that waited since the cut goes to the store that goes on (11.11). A device that had gone over to
+          the lost mover's store puts back what it wrote there and the new store lacks, from its cache, by the same
+          queue and its version checks. Its pins on entries the log does not have end at the take, once and with no
+          alarm, where the old store gives it a take that ends the very statement it had followed; any other lower
+          head stays a rollback (§6.4)
+return    the destination is lost with its mover here, so the same confirmation may choose the old store instead: a
+          StoreMove, step return, after the same wait and with the same check, for it ends the same device's part and
+          leaves the same things behind. Any Owner's device signs it, a phone too, since the old holder has the
+          store. The old holder's log goes on past its stop with the entries devices retain and the return, which
+          designates that holder again, and its repos are active again. The hosted store opens so only while the plan
+          names it, by a hand-back (the move down's again row) that carries the return; else the choice says that a
+          plan brings it back. Where the old store is gone too there is nothing to wait for: D-EVS-81 alone
+grace     hosted copies whose claim stands are deleted no sooner than TakeoverGraceTime, 7 days, after its wait's end,
+          once a grace, so a mover lost on the last day costs no data
+back      a mover that comes back before a take signs again, and the wait starts anew. After one it learns of it from
+          the old store, or from the store the listeners list shows, and ends its part: its store takes no entry or
+          write, stops listening and is never taken up again, and it uses the store that stands as any device does.
+          What waited in its queue goes there. What only its store holds, pushes, entries and messages, is kept,
+          listed and exported as a left device's (`ur storage left`), and goes only at its person's word
+gain      an Admin gains nothing, as the old store and every reader refuse a StoreMove no Owner's device signed. A
+          stolen device of an Owner can become the holder, which §2.10 bounds, and while the log runs it could name a
+          store indexer with no wait at all: the wait is for a mover that sleeps. Its removal at api ends its calls
+          to the old store at once (§7.10), and the signed one is among the first entries of an honest taker's log.
+          An old store that lies about the silence can end a live mover's part, never take the store: that needs an
+          Owner's signature
+```
+
+A StoreMove is a `Signed` like any statement, Ed25519 and ML-DSA-65 both verified (owner decision 821), so nothing here rests on a classical signature alone. Its number, its fields, the code's number and the kept object's row in §2.8 land with the code.
 
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
@@ -5867,6 +5960,8 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-82 (proposed).** A merged repo's history keeps its statements, chains and signatures; the driver's EvsMoved per ref marks the boundary, at or below which readers check the chain and the rules no right excuses but judge no pin, a signer this store does not admit vouched for by the EvsMoved's repo admin, and above which every push is judged in the destination's log (11.6, 11.9, 11.13.1). Before its signer stops being a repo admin another one's device signs the same boundary again at a pin of its own (11.13.1's vouch row). *Why:* islands keep logs of their own (answer 1), so a merged history's pins name another log; re-signing would lose its signers, and carrying the source's log would keep a second log for the repo's life; and a history must outlive the device that moved it, without a reader taking the word of one that is gone.
 
+**D-EVS-83 (proposed; that another Owner's device may finish after a wait and that Owner's own confirmation decided by the owner, 2026-12-25; not built).** The mover of a store signs who it is at the store that outlives it, and again each hour. After 72 h without a sign another Owner's standing device may take the move over or take the old store into use again, by its person's confirmation on it, in one statement that names the one it ends; the old store puts one in the other's place, the log that goes on holds it as an entry, the new mover copies and checks everything again, the old store frees nothing before the move is over, and a mover that comes back ends its part and keeps what it alone holds (11.13.1). *Why:* a move that one device alone can end leaves a store that takes no change for good. One statement in the other's place lets no two devices continue one log. 72 h passes a weekend's sleep and stays far inside the graces. *Rejected:* no wait for a person who says the device is lost, whom no store can tell from a thief; a veto of the other devices, since an Owner's device names a store indexer with none; going on from the lost device's record, which nothing else vouches for; an Admin's confirmation.
+
 ### 11.18 Open questions
 
 **Q-EVS-1.** [X2] Which header values may evs see, and how do head reads and subpath subscriptions work without plaintext paths? **Decided by owner 2026-11-03 (owner decision 2):** keyed path tokens in an object index, token-prefix subscriptions, path-key rotation on member removal and all storage state as objects (11.5-11.8). *Residual:* Q-EVS-6, closed by peer review 2026-11-04.
@@ -6063,6 +6158,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 | A provider or the person's cloud rolls back a store's volume or disk, or loses it after a stop | Low | High | Devices' verified heads and pins refuse a lower head with an alarm, HeadCheck comparing them; write queues deliver again; a provider enclave's grace, countdown and the wizard's move; a cloud VM's stop an outage the storage screen explains; no provider enclave holds a store until its volume qualifies (11.13.1's enclave and cloud rows; owner decision 817) |
 | A holder serves different logs or heads to different devices | Low | High | Devices compare pins as witnesses (§6.4's HeadCheck), a fork shown once two compare; readers' pins refuse any rollback |
 | A merged repo's EvsMoved lets a repo admin vouch for history no destination rule judged | Low | Medium | Only a repo admin in the destination signs it; every later push is judged; `ur evs log` marks the boundary; that admin could write the same content anew anyway |
+| The device that moves a store is lost in the middle, and the old store takes no more changes | Low | High | Another Owner's device goes on, or uses the old store again, after 72 h and its person's confirmation, the old store freeing nothing until then (11.13.1's lost mover, not built); as built nobody can, and what was freed is in mirrors and caches alone |
 | The device that moved a repo in is lost, and nobody else can vouch for what it moved | Medium | High for that repo | Another repo admin's device signs each EvsMoved again before the removal, or at once after it, and bases wait for it (11.13.1's vouch row); a removal nobody can sign after says what is lost first |
 | An export kept on a disk outlives an erasure made after it | Medium | Medium | An import re-applies every ERASE a device holds; the storage screen says an export is a copy outside erasure's reach |
 | A holder's clock jumps, so GC or the purge deletes early | Low | High | Both delete nothing while the OS reports the clock unsynchronized (§19.6's clock row); evacuation's horizons and receipts read one clock |
