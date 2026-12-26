@@ -75,7 +75,7 @@ func TestSocketsAnswersAListedPageOnItsThreeRoutes(t *testing.T) {
 			preflight.Header().Get("Access-Control-Allow-Credentials") != "" {
 			t.Errorf("%s's preflight: %d %v", route.path, preflight.Code, preflight.Header())
 		}
-		for _, origin := range []string{"https://ur.io", "null", "http://sidecar.ur.io", "https://sidecar.ur.io.example"} {
+		for _, origin := range []string{"https://ur.io", "null", "http://sidecar.ur.io", "https://sidecar.ur.io.example", "https://sidecar.ur.io:443", "https://sidecar.ur.io:8443", "https://sidecar.ur.io."} {
 			if answer := ask(route.method, route.path, origin); testSocketsSaysCors(answer) || answer.Code != http.StatusUnauthorized {
 				t.Errorf("%s from %s: %d %v", route.path, origin, answer.Code, answer.Header())
 			}

@@ -14,7 +14,7 @@ func TestAnOriginIsExact(t *testing.T) {
 			t.Errorf("%q: %v", origin, err)
 		}
 	}
-	for _, origin := range []string{"", "*", "null", "https://*.ur.io", "http://sidecar.ur.io", "https://sidecar.ur.io/", "https://sidecar.ur.io:443", "https://Sidecar.ur.io",
+	for _, origin := range []string{"", "*", "null", "https://*.ur.io", "http://sidecar.ur.io", "https://sidecar.ur.io/", "https://sidecar.ur.io:443", "https://sidecar.ur.io.", "https://Sidecar.ur.io",
 		"https://localhost", "https://a.localhost", "https://127.0.0.1", "https://[::1]", "https://a@sidecar.ur.io", "https://sidecar.ur.io?x", "sidecar.ur.io"} {
 		if err := Check(origin); err == nil {
 			t.Errorf("%q can be listed", origin)
@@ -35,7 +35,7 @@ func TestAnAnswerNamesTheListedOriginAlone(t *testing.T) {
 		t.Errorf("the listed origin: %t %v", allowed, header)
 	}
 	for _, asked := range [][]string{nil, {""}, {"null"}, {"https://ur.io"}, {"https://sidecar.ur.io.example"}, {"https://a.sidecar.ur.io"}, {"http://sidecar.ur.io"},
-		{"https://SIDECAR.ur.io"}, {"https://sidecar.ur.io/"}, {testOrigin, testOrigin}, {testOrigin + ", https://ur.io"}} {
+		{"https://SIDECAR.ur.io"}, {"https://sidecar.ur.io:443"}, {"https://sidecar.ur.io:8443"}, {"https://sidecar.ur.io."}, {"https://sidecar.ur.io/"}, {testOrigin, testOrigin}, {testOrigin + ", https://ur.io"}} {
 		if allowed, header := ask([]string{testOrigin}, asked...); allowed || header.Get("Access-Control-Allow-Origin") != "" || header.Get("Vary") != "Origin" {
 			t.Errorf("%q: %t %v", asked, allowed, header)
 		}

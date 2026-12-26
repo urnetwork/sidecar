@@ -62,7 +62,7 @@ func TestDnsZoneRouteAnswersTheListedOriginAlone(t *testing.T) {
 			t.Errorf("the listed origin with token %q: %d %v", token, recorder.Code, recorder.Header())
 		}
 	}
-	for _, origin := range []string{"", "null", "https://ur.io", "https://sidecar.ur.io.example", "https://a.sidecar.ur.io", "http://sidecar.ur.io", "https://SIDECAR.ur.io"} {
+	for _, origin := range []string{"", "null", "https://ur.io", "https://sidecar.ur.io.example", "https://a.sidecar.ur.io", "http://sidecar.ur.io", "https://SIDECAR.ur.io", "https://sidecar.ur.io:443", "https://sidecar.ur.io:8443", "https://sidecar.ur.io."} {
 		if recorder := ask(http.MethodGet, sidecar.DnsZonePath, origin, api.token); len(testDnsCorsHeaders(recorder)) != 0 {
 			t.Errorf("origin %q reads the zone: %v", origin, recorder.Header())
 		}
@@ -88,9 +88,11 @@ func TestDnsZoneRouteAnswersTheListedOriginAlone(t *testing.T) {
 		preflight.Header().Get("Access-Control-Allow-Credentials") != "" {
 		t.Errorf("a key's preflight: %d %v", preflight.Code, preflight.Header())
 	}
-	for _, method := range []string{http.MethodPost, http.MethodOptions} {
-		if recorder := ask(method, sidecar.DnsKeyRecordPath, "https://ur.io", api.token); len(testDnsCorsHeaders(recorder)) != 0 {
-			t.Errorf("%s of a key from another origin: %d %v", method, recorder.Code, recorder.Header())
+	for _, origin := range []string{"https://ur.io", "http://sidecar.ur.io", "https://sidecar.ur.io:443", "https://sidecar.ur.io."} {
+		for _, method := range []string{http.MethodPost, http.MethodOptions} {
+			if recorder := ask(method, sidecar.DnsKeyRecordPath, origin, api.token); len(testDnsCorsHeaders(recorder)) != 0 {
+				t.Errorf("%s of a key from %s: %d %v", method, origin, recorder.Code, recorder.Header())
+			}
 		}
 	}
 	for _, other := range []struct{ method, path string }{

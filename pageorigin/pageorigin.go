@@ -40,7 +40,7 @@ func Check(origin string) error {
 	_, addressErr := netip.ParseAddr(host)
 	if origin != "https://"+parsed.Host || host == "" || host != strings.ToLower(host) || strings.Contains(host, "*") ||
 		parsed.User != nil || parsed.Port() == "443" || addressErr == nil ||
-		host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".") {
 		return ErrOrigin
 	}
 	return nil
