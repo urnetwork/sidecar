@@ -95,6 +95,9 @@ var (
 	errHarnessSearchCursor      = errors.New("the cursor is not one this run holds")
 	errHarnessSearchExpired     = errors.New("cursor_expired: the search ended (an erasure, a drop or a lost read in its scope, or idle past its time); search again")
 	errHarnessSearchLocked      = errors.New("the sidecar's store is locked")
+	errHarnessSearchUnanswered  = errors.New("this network's store does not answer now: search again later")
+	errHarnessSearchKeyWaits    = errors.New("this device has no key of the repo yet, and waits for another of the network's devices to give it one: search again once the repo has synced")
+	errHarnessSearchFailed      = errors.New("the search failed")
 	errHarnessSearchTooLong     = errors.New("a query is at most 512 bytes and 16 terms: send a shorter one")
 	errHarnessSearchPattern     = errors.New("the query does not parse as a regex: correct it, or leave regex out to search for its words")
 	errHarnessSearchLiteral     = errors.New("the index cannot narrow this regex: " + ErrSearchRegexLiteral.Error())
@@ -138,8 +141,12 @@ func harnessSearchError(err error) error {
 		return errHarnessSearchExpired
 	case errors.Is(err, errHarnessDesignTaint), errors.Is(err, errHarnessDesignNoRun):
 		return err
+	case StoreUnanswered(err):
+		return errHarnessSearchUnanswered
+	case EvsKeyWaits(err):
+		return errHarnessSearchKeyWaits
 	}
-	return errHarnessSearchUnavailable
+	return errHarnessSearchFailed
 }
 
 // The search session a call's run searches in: its run's id, so its cursors and hit ids are the run's own.
