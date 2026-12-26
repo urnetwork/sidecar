@@ -196,12 +196,14 @@ func newTestSupportPush(t *testing.T) *testSubprotocol {
 	return fixture
 }
 
-// The client's part of a generation holds the topic on the generation's push: the resident's hint reaches the client;
+// The client's part of a generation holds the topic on the generation's push once the client asks for events
+// (support_agreement_test.go): the resident's hint reaches the client;
 // a generation without push, or whose dispatcher no push client serves, holds nothing.
 func TestSupportHintComponentHoldsTheTopic(t *testing.T) {
 	world := newTestSupportWorld(t)
 	fixture := newTestSupportPush(t)
 	component := &supportHintComponent{client: world.client}
+	world.pass()
 	if err := checkSidecarComponentName(component.Name()); err != nil {
 		t.Errorf("name %q: %v", component.Name(), err)
 	}

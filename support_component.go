@@ -28,6 +28,7 @@ func init() {
 func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 	supportLog, _ := sidecar.settings.SupportLog.(*SupportLog)
 	policy := &computePolicySupportSource{sidecar: sidecar}
+	agreement := newSidecarSupportAgreement(sidecar)
 	client, err := NewSupportClient(&SupportClientArgs{
 		Host:     sidecar,
 		Settings: sidecar.settings.Support,
@@ -50,14 +51,15 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 					gate.want()
 				}
 			},
+			Agreed: agreement.stands,
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
 	// listed as AddComponent lists one, without its wake, as the compute client's is: the client constructs before the
-	// run loop's first pass, which attaches every listed component (compute_sidecar.go). With the release's switch off
-	// the topic stays dark with the rest of the skill, holding no subscription
+	// run loop's first pass, which attaches every listed component (compute_sidecar.go). It holds the topic once the
+	// client asks for events. With the release's switch off the topic stays dark with the rest of the skill
 	leg, ok := sidecar.leg.(*sidecarConnectLeg)
 	if !ok || !client.settings.ServiceEnabled {
 		// no client generations, so no push, or no skill: the loop's interval reads where anything does

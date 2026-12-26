@@ -93,7 +93,7 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 	if !self.settings.ServiceEnabled {
 		return nil, ErrSupportUnavailable
 	}
-	self.wantPolicy()
+	self.turnTo()
 	owner, err := self.captureSupportWriteOwner(ctx)
 	if err != nil {
 		return nil, err
