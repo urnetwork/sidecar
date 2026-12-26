@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The two local delivery checks share the worker's ceilings. Each check can
 // spend only its own reservation, once, through the ordinary budget gate.

@@ -1,9 +1,8 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The device's budgets as a search spends them, on the legs that run the budget ledger (DESIGN-COMPUTE §16.4, §21.9;
 // SRCH-M13-02; budget_ledger.go): a search's price held against the budgets a call from this sidecar naming its agent
-// spends, settled where its payment may have settled and released where nothing was paid. The js leg runs no ledger,
-// and websearch_budget_js.go refuses every hold there.
+// spends, settled where its payment may have settled and released where nothing was paid.
 
 package sidecar
 
