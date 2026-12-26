@@ -27,7 +27,8 @@
 // before its reader refuses a whole policy carrying it (QD-1794). It is on: the first release that reads a policy at all
 // reads the descriptor (lead's decision 1248). A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
-// CloudEndorsementSignable.
+// CloudEndorsementSignable. Both refuse a value that is missing or made up, whatever the settings
+// (attest_policy_build_values.go).
 //
 // The canonical form, the bytes a sitting signs: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -533,6 +534,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 		return nil, err
 	}
 	if err := self.checkOptional(parsed); err != nil {
+		return nil, err
+	}
+	if err := self.checkValues(parsed, signedAt); err != nil {
 		return nil, err
 	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
@@ -1303,6 +1307,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 	if lifetime <= 0 || !now.Before(policy.NotAfter()) || now.Add(lifetime).Before(policy.NotAfter()) {
 		return nil, computePolicyBuildError(errComputePolicyBuildNotAfter, "not_after %s is not after now, %s, and within %s of it",
 			policy.NotAfter().Format(time.RFC3339), now.UTC().Format(time.RFC3339), lifetime)
+	}
+	if err := self.checkValues(policy, now); err != nil {
+		return nil, err
 	}
 	return policy, nil
 }
