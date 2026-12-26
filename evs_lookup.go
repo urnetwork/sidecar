@@ -669,7 +669,7 @@ func (self *EvsWriteEffect) writePaths(ctx context.Context) ([]byte, error) {
 	}
 	result, err := self.Repo.WritePaths(ctx, &EvsWritePathsArgs{
 		RefName: self.RefName, Writes: []*EvsPathWrite{write}, AgentId: self.AgentId, Tainted: self.Tainted,
-		LimitedUse: self.LimitedUse,
+		LimitedUse: self.LimitedUse, insists: true,
 	})
 	if err != nil {
 		return nil, err
