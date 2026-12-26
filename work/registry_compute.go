@@ -315,6 +315,9 @@ type ComputeJobDeps struct {
 	// network_quota_state. nil where the process holds none: compute_storage is then bound and queued-only, and a run
 	// fails and waits.
 	StorageSampler controller.ComputeStorageSampler
+	// Whether this binary links MG-C2's tables, whose settled provider requests compute_rollup_day then deletes past
+	// their retention (§14.6).
+	ProviderTables bool
 	// Where a job logs what it found, never content; nil logs nothing.
 	Log sidecar.Logger
 }
@@ -368,6 +371,9 @@ func init() {
 		}
 		reached, err := ComputeRollupDayTask(ctx, computeJobSettings().Ledger, computeJobLog(), cursor)
 		if reached == nil || reached.Phase == controller.ComputeRollupPhaseDone {
+			if deps := computeJobDeps.Load(); err == nil && deps != nil && deps.ProviderTables {
+				err = ComputeUsdcRequestPruneTask(ctx, computeJobSettings().Ledger)
+			}
 			return nil, err
 		}
 		// stopped short of the day's end: its continuation resumes at the cursor it reached
