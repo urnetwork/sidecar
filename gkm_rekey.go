@@ -138,7 +138,7 @@ func (self *GkmRekeySettings) validate() error {
 		return err
 	}
 	if DefaultEvsFormatSettings().PartMaxEntryWriteCount < self.PushEntryWriteCount {
-		return fmt.Errorf("%w: GkmRekeySettings.PushEntryWriteCount past §10.16's 1,024", errInvalidSettings)
+		return fmt.Errorf("%w: GkmRekeySettings.PushEntryWriteCount past 1,024", errInvalidSettings)
 	}
 	return nil
 }

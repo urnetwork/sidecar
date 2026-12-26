@@ -149,6 +149,12 @@ func testCloudGcpCreateToAdmission(t *testing.T, page bool) {
 		world.MintCount() != 2 {
 		t.Fatalf("the create: %+v, %+v, %d minted", pending, record, world.MintCount())
 	}
+	if page {
+		// the browser's history has the sign-in's token, so it is ended at Google once the stack is made
+		testCloudGcpAwaitRevocations(t, fake, 1)
+	} else if fake.Revocations() != 0 {
+		t.Error("an app's sign-in was ended at Google")
+	}
 	instance := record.Resources.Names["instance"]
 	if metadata := fake.InstanceMetadata(instance); len(metadata) != 1 || !strings.HasPrefix(metadata["ur-invite"], "ur-authkey-") {
 		t.Fatalf("the VM's metadata holds more than its invite: %d items", len(metadata))

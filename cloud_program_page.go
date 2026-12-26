@@ -570,6 +570,14 @@ func (self *cloudProgramGcp) LeaveSignIn(start *CloudSignInStart) {
 	go self.do(self.host.sidecar.ctx, cloudProgramLeaveSignIn, &cloudProgramAsk{SignIn: signIn})
 }
 
+// See CloudSetupLeaver.
+func (self *cloudProgramGcp) LeaveSetup(stackId Id) {
+	// waited for, so that it can't take the next sign-in's setup
+	if self.host.asked.Load() {
+		self.do(self.host.sidecar.ctx, cloudProgramLeaveSetup, &cloudProgramAsk{StackId: stackId})
+	}
+}
+
 // Asked of the settings alone, which both programs have. See CloudAdapter.
 func (self *cloudProgramGcp) MissingToMake(kind string) string {
 	return self.host.settings.Gcp.missingToMake(kind, true)

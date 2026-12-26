@@ -16,7 +16,8 @@
 //	project    Resource Manager's get, search and the project's IAM policy (version 3, its etag checked); Service
 //	           Usage's batchEnable; Cloud Billing's billingInfo
 //	sign-in    Google's authorize step as Approve or Deny stand for the person, and its token endpoint checking the
-//	           code once, the PKCE S256 verifier, the redirect and the client
+//	           code once, the PKCE S256 verifier, the redirect and the client; a token revoked there ends every token
+//	           that the person's sign-ins gave, as Google does for all clients of a project
 //
 // The IAM half is cloud_fake_gcp_iam.go: service accounts, custom roles, the pool and its X.509 providers, the STS
 // exchange, impersonation, and the check that refuses every call a token's principal holds no permission for. Every
@@ -26,6 +27,7 @@ package sidecartest
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/rand"
@@ -92,6 +94,7 @@ type fakeGcpPrincipal struct {
 	pool      string
 	subject   string
 	expiresAt time.Time
+	revoked   bool
 }
 
 // The principal's name in a call record.
@@ -178,6 +181,9 @@ type FakeGcp struct {
 	changesLeft int
 	// whether Compute Engine and IAM answer only once they are enabled
 	needsServices bool
+	// the revocations answered 200, and closed at the next one
+	revocations int
+	revoked     chan struct{}
 }
 
 // A project per args, on its clock.
@@ -192,6 +198,7 @@ func NewFakeGcp(args *FakeGcpArgs) *FakeGcp {
 	return &FakeGcp{
 		args:         &copied,
 		tokens:       map[string]*fakeGcpPrincipal{},
+		revoked:      make(chan struct{}),
 		codes:        map[string]*fakeGcpCode{},
 		grantedScope: fakeGcpCloudPlatformScope,
 		services:     map[string]bool{},
@@ -664,7 +671,7 @@ func (self *FakeGcp) roundTrip(request *http.Request, chain [][]byte) (*http.Res
 	}
 	if bearer, ok := strings.CutPrefix(request.Header.Get("Authorization"), "Bearer "); ok {
 		principal = self.tokens[bearer]
-		if principal == nil || !self.args.Clock.Now().Before(principal.expiresAt) {
+		if principal == nil || principal.revoked || !self.args.Clock.Now().Before(principal.expiresAt) {
 			self.calls = append(self.calls, FakeGcpCall{Service: service, Method: request.Method, Path: request.URL.Path,
 				Principal: "unknown", Status: http.StatusUnauthorized})
 			return fakeGcpError(request, http.StatusUnauthorized, "UNAUTHENTICATED"), nil
@@ -1388,9 +1395,60 @@ func (self *FakeGcp) billingWithLock(call *fakeGcpRequest) *http.Response {
 	return fakeGcpError(request, http.StatusNotFound, "NOT_FOUND")
 }
 
+// Google's revocation: the one token ends all that the person's sign-ins gave.
+func (self *FakeGcp) revokeWithLock(call *fakeGcpRequest) *http.Response {
+	form, err := url.ParseQuery(string(call.body))
+	if err != nil || call.method != http.MethodPost || len(call.query) != 0 ||
+		call.request.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+		return fakeGcpAnswer(call.request, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+	}
+	principal := self.tokens[form.Get("token")]
+	if principal == nil || principal.revoked || !self.args.Clock.Now().Before(principal.expiresAt) {
+		return fakeGcpAnswer(call.request, http.StatusBadRequest, map[string]any{"error": "invalid_token"})
+	}
+	for _, other := range self.tokens {
+		if other.kind == principal.kind {
+			other.revoked = true
+		}
+	}
+	self.revocations += 1
+	close(self.revoked)
+	self.revoked = make(chan struct{})
+	return fakeGcpAnswer(call.request, http.StatusOK, map[string]any{})
+}
+
+// How many revocations ended a token that lived.
+func (self *FakeGcp) Revocations() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.revocations
+}
+
+// Waits until count revocations ended a token that lived.
+func (self *FakeGcp) AwaitRevocations(ctx context.Context, count int) error {
+	for {
+		revocations, revoked := func() (int, chan struct{}) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.revocations, self.revoked
+		}()
+		if count <= revocations {
+			return nil
+		}
+		select {
+		case <-revoked:
+		case <-ctx.Done():
+			return fmt.Errorf("%d of %d revocations: %w", revocations, count, ctx.Err())
+		}
+	}
+}
+
 // Google's token endpoint for the authorization code grant (the file's comment).
 func (self *FakeGcp) oauthTokenWithLock(call *fakeGcpRequest) *http.Response {
 	request := call.request
+	if call.path == "/revoke" {
+		return self.revokeWithLock(call)
+	}
 	if call.path != "/token" || call.method != http.MethodPost ||
 		request.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
 		return fakeGcpError(request, http.StatusNotFound, "NOT_FOUND")

@@ -12,7 +12,8 @@
 //	           devices itself (mail_remote_wake.go), and needs none
 //
 // Every other lease of a phone ends with its client (evs_subscribe.go's wakes row), and these two as the device signs out
-// of its network, before its client is removed (BeginLogout). What evs couldn't be asked to end by then wakes nobody: the
+// of its network, before its client is removed (BeginLogout), and each as its person turns those notifications off on this
+// phone, or, for mail, those of every address of theirs on any device. What evs couldn't be asked to end by then wakes nobody: the
 // server drops the phone's push token with the client. It reads and leases alone: it
 // decides, sends and starts nothing. Safe for concurrent use.
 
@@ -30,12 +31,20 @@ import (
 // This Sidecar has no evs client to lease through: it isn't enrolled, or its store isn't open.
 var ErrWakeLeasesNoEvs = errors.New("wake leases: no evs client")
 
+// What the person wants to be told of on this phone while its app is closed.
+type WakeLeasesArgs struct {
+	Approvals bool
+	Mail      bool
+}
+
 // What HoldWakeLeases holds.
 type WakeLeasesHeld struct {
-	// The approval logs' leases, and what the read of the approvals came to.
+	// The approval logs' leases, and what the read of the approvals came to; nil where approvals aren't wanted.
 	Approvals *ApprovalPhoneResynced
 	// The member's mailbox is leased.
 	Mailbox bool
+	// Mail is wanted here, and the member has the notifications of every address of theirs off, so the mailbox isn't leased.
+	MailOff bool
 }
 
 // The lease of the mailbox, by the client it was made through.
@@ -58,15 +67,19 @@ func (self *Sidecar) wakeLeasesState() *sidecarWakeLeases {
 	return self.wakeLeases.Load().(*sidecarWakeLeases)
 }
 
-// Takes or renews the leases that wake this device's closed app (the file's comment), reading its approvals on the
-// way. A part that fails leaves the other's lease, and its error is joined to the answer's.
-func (self *Sidecar) HoldWakeLeases(ctx context.Context) (*WakeLeasesHeld, error) {
+// Takes or renews the leases args wants, reading this device's approvals on the way, and ends the others that wake its
+// closed app, an earlier process's among them: with nothing wanted, all of them. A part that fails leaves the other's lease,
+// and its error is joined to the answer's. An end that evs can't be asked for now is asked for until the lease has lapsed.
+func (self *Sidecar) HoldWakeLeases(ctx context.Context, args *WakeLeasesArgs) (*WakeLeasesHeld, error) {
 	leases := self.wakeLeasesState()
 	leases.holdLock.Lock()
 	defer leases.holdLock.Unlock()
 	client := self.EvsClient()
 	if client == nil {
 		return nil, ErrWakeLeasesNoEvs
+	}
+	if err := client.subscriber.load(); err != nil {
+		return nil, err
 	}
 	if leases.client != client {
 		// a store that was joined has a client of its own
@@ -77,21 +90,55 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context) (*WakeLeasesHeld, error
 		leases.client, leases.leaser = client, newApprovalPhoneEvsLeaser(self.ctx, client)
 	}
 	held := &WakeLeasesHeld{}
-	phone, err := self.BindApprovalPhone(&ApprovalPhoneArgs{Leaser: leases.leaser})
-	if err == nil {
-		held.Approvals, err = phone.Resync(ctx)
+	var err, mailErr error
+	if args.Approvals {
+		var phone *ApprovalPhone
+		if phone, err = self.BindApprovalPhone(&ApprovalPhoneArgs{Leaser: leases.leaser}); err == nil {
+			held.Approvals, err = phone.Resync(ctx)
+		}
+	} else {
+		leases.endApprovals(self)
 	}
-	mailboxId, mailErr := self.ownMailbox()
-	if mailErr == nil {
+	mailboxId := Id{}
+	if args.Mail {
+		if mailboxId, mailErr = self.ownMailbox(); mailErr == nil && mailboxId != (Id{}) {
+			var notifies bool
+			notifies, mailErr = self.mail.Load().(*MailClient).notifies(ctx, mailboxId)
+			held.MailOff = mailErr == nil && !notifies
+		}
+	}
+	switch {
+	case mailErr != nil:
+		// nobody knows better, so what stands goes on
+	case mailboxId == (Id{}) || held.MailOff:
+		leases.endMailbox()
+	default:
 		mailErr = leases.holdMailbox(ctx, mailboxId)
 	}
 	held.Mailbox = leases.mailboxLease != nil
-	if err == nil && mailErr == nil && len(held.Approvals.Leased) == held.Approvals.LeasesWanted {
+	if err == nil && mailErr == nil && (held.Approvals == nil || len(held.Approvals.Leased) == held.Approvals.LeasesWanted) {
 		// all that this device is to be woken by is held: what else an earlier process left goes, as after its member may
 		// approve nothing here any more
 		client.subscriber.endKept()
 	}
 	return held, errors.Join(err, mailErr)
+}
+
+// Whether state is the lease of a mailbox's messages. No approval's is: theirs are of a/, or of a whole repo.
+func evsLeasesMailbox(state *evsSubscriptionState) bool {
+	return slices.Equal(state.paths, []string{mailMessageFamily})
+}
+
+func (self *sidecarWakeLeases) endApprovals(sidecar *Sidecar) {
+	if phone := sidecar.ApprovalPhone(); phone != nil {
+		phone.Close()
+	}
+	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && !evsLeasesMailbox(state) })
+}
+
+func (self *sidecarWakeLeases) endMailbox() {
+	self.mailboxId, self.mailboxLease = Id{}, nil
+	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && evsLeasesMailbox(state) })
 }
 
 // Forgets what this process holds, once no call takes any more. evs keeps the leases: they wake the closed app.
@@ -123,7 +170,7 @@ func (self *Sidecar) ownMailbox() (Id, error) {
 	return mailboxId, err
 }
 
-// Leases mailboxId's messages, ending the lease of another; zero ends it.
+// Leases mailboxId's messages, ending the lease of another.
 func (self *sidecarWakeLeases) holdMailbox(ctx context.Context, mailboxId Id) error {
 	if self.mailboxLease != nil && self.mailboxId == mailboxId {
 		// the client's rounds renew it
@@ -132,9 +179,6 @@ func (self *sidecarWakeLeases) holdMailbox(ctx context.Context, mailboxId Id) er
 	if self.mailboxLease != nil {
 		self.mailboxLease.Close()
 		self.mailboxId, self.mailboxLease = Id{}, nil
-	}
-	if mailboxId == (Id{}) {
-		return nil
 	}
 	lease, err := self.client.Repo(mailboxId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{mailMessageFamily}, Wakes: true})
 	if err != nil {

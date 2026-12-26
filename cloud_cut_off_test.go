@@ -327,3 +327,36 @@ func TestCloudStackRecordChecksItsPlan(t *testing.T) {
 		}
 	}
 }
+
+// The wizard's test cloud, which holds a person's sign-in for its setups.
+type testCloudSetupAdapter struct {
+	*testCloudAdapter
+	createErr error
+	left      []Id
+}
+
+func (self *testCloudSetupAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	if self.createErr != nil {
+		return nil, self.createErr
+	}
+	return self.testCloudAdapter.CreateStack(ctx, args)
+}
+
+func (self *testCloudSetupAdapter) LeaveSetup(stackId Id) {
+	self.left = append(self.left, stackId)
+}
+
+// A making that fails lets go of the person's sign-in, one that goes through or waits doesn't.
+func TestCloudFailedMakingLeavesItsSetup(t *testing.T) {
+	world := newTestCloudWizardWorld(t)
+	adapter := &testCloudSetupAdapter{testCloudAdapter: world.adapter, createErr: cloudRefusal(CloudCodeNotOffered, "synthetic quota")}
+	world.rebuild(t, adapter)
+	result, err := world.wizard.Create(t.Context(), testCloudCreateParams())
+	if CloudErrorCode(err) != CloudCodeNotOffered || len(adapter.left) != 1 || adapter.left[0] != result.Record.StackId {
+		t.Fatalf("a failed making: %v, left %v", err, adapter.left)
+	}
+	adapter.createErr = nil
+	if _, err := world.wizard.Create(t.Context(), &CloudCreateParams{StackId: &result.Record.StackId}); err != nil || len(adapter.left) != 1 {
+		t.Fatalf("a making that goes on: %v, left %v", err, adapter.left)
+	}
+}

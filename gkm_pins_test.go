@@ -303,6 +303,8 @@ func TestADeviceOfKeyDeliveryHoldsItsHeadsFromItsStart(t *testing.T) {
 	early := world.admitAgent("early", false)
 	late := world.admitAgent("late", false)
 	world.stateFor()
+	world.hold(early.gkmWorldDevice, world.gen1)
+	world.hold(late.gkmWorldDevice, world.gen1)
 	attach := func(device *gkmFlowDevice) *sidecar.GkmHints {
 		device.restart()
 		ctx, cancel := context.WithCancel(world.ctx)
@@ -315,18 +317,12 @@ func TestADeviceOfKeyDeliveryHoldsItsHeadsFromItsStart(t *testing.T) {
 		device.client.AttachHints(ctx, hints)
 		return hints
 	}
-	if _, err := early.client.CurrentRepoKey(world.ctx, world.repoId); err != nil {
-		t.Fatal(err)
-	}
 	attach(early)
 	if head, held := early.client.GenHead(world.groupId); !held || head.GetGeneration() != 1 {
 		t.Fatalf("a device that started: %v %v", head, held)
 	}
 
 	// what is in the keychain only once this device runs, as with one that was locked at the start
-	if _, err := late.client.CurrentRepoKey(world.ctx, world.repoId); err != nil {
-		t.Fatal(err)
-	}
 	name := hex.EncodeToString(world.repoId[:]) + "/pins"
 	pins, err := late.secrets.Get(name)
 	if err != nil {

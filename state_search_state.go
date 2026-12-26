@@ -556,7 +556,7 @@ func (self *SidecarSearchState) Policy(repoId Id) (string, error) {
 // own; a policy of "" restores the host's default there, for every repo clearing them all.
 func (self *SidecarSearchState) SetPolicy(repoId *Id, policy string) error {
 	if policy != "" && !isSearchPolicy(policy) {
-		return fmt.Errorf("%w: a policy is one of §18.4's", ErrSearchStateArgs)
+		return fmt.Errorf("%w: an unknown search policy", ErrSearchStateArgs)
 	}
 	return self.change(func(wire *searchStateWire) {
 		if repoId == nil {

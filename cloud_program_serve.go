@@ -292,6 +292,11 @@ func (self *CloudProgram) act(ctx context.Context, ask *cloudProgramAsk, tell *s
 			}
 			return nil
 		})
+	case cloudProgramLeaveSetup:
+		err = cloudProgramCan(adapter, func(can CloudSetupLeaver) error {
+			can.LeaveSetup(ask.StackId)
+			return nil
+		})
 	default:
 		err = cloudRefusal(CloudCodeInvalid, "no such act")
 	}

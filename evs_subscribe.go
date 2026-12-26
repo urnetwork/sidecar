@@ -940,18 +940,23 @@ func (self *evsSubscriber) takeOver(wanted *evsSubscriptionState) (id Id, renews
 
 // Ends the subscriptions that an earlier process left to wake the app and that nothing in this one has taken over.
 func (self *evsSubscriber) endKept() {
-	kept := func() []Id {
+	self.endEach(func(state *evsSubscriptionState) bool { return state.kept })
+}
+
+// Ends the subscriptions for which ends says so, whichever process made each. It is asked under stateLock.
+func (self *evsSubscriber) endEach(ends func(state *evsSubscriptionState) bool) {
+	ended := func() []Id {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		kept := []Id{}
+		ended := []Id{}
 		for id, state := range self.subscriptions {
-			if state.kept {
-				kept = append(kept, id)
+			if ends(state) {
+				ended = append(ended, id)
 			}
 		}
-		return kept
+		return ended
 	}()
-	for _, id := range kept {
+	for _, id := range ended {
 		self.unsubscribe(id)
 	}
 }

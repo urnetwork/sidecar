@@ -207,6 +207,12 @@ type CloudSignInLeaver interface {
 	LeaveSignIn(start *CloudSignInStart)
 }
 
+// An adapter that holds a person's sign-in for a setup, which stackId's, or a new stack's where it is zero, needs no more:
+// its making failed, or was left before it began.
+type CloudSetupLeaver interface {
+	LeaveSetup(stackId Id)
+}
+
 // An adapter whose sign-in needs a client that the release names: where it names none, the offer says that nobody can
 // sign in, and no page shows a button that is always refused.
 type CloudSignInNamed interface {

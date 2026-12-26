@@ -365,6 +365,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"cloud.stop":                        methodConfirm,
 	"compute.balance":                   methodAsksAncestry,
 	"compute.budget.raise":              methodPersonOnly,
+	"compute.budgets":                   methodPersonOnly,
 	"compute.charges":                   methodPlain,
 	"compute.checkout":                  methodPlain,
 	"compute.disclosure.ack":            methodAsksAncestry | methodConfirm,
