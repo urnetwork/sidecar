@@ -15,6 +15,8 @@
 //	             coverage"), never an error to the harness
 //	unknown      an event of a name the adapter's version does not read (HookEvent.Unknown): missed, so the run's
 //	             members are tainted with a missed_event gap; the event still binds
+//	untaken      an event no daemon took, by the note its hook left (hook_note.go): missed, so the run's members are
+//	             tainted with a missed_event gap before anything else runs in it
 //	drift        a payload naming a field its event's pinned schema does not (HookEvent.Drifted): what was read may not
 //	             be all it meant, so the members are tainted with a hook_failure gap; the event still binds (MCP-M3-28)
 //
@@ -47,7 +49,7 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 		}
 		return nil
 	}
-	if err := self.replaySpooledTaint(ctx, network); err != nil {
+	if err := self.applyWaiting(ctx, network); err != nil {
 		return err
 	}
 	runs, err := network.Runs()

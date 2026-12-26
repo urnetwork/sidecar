@@ -6,9 +6,10 @@
 // folder, within Ingest.HookContextTimeout. It fails open: with no daemon it starts one for the next event and exits
 // at once, and a daemon that does not answer in time is passed over, since a lapse taints the run (hook_coverage.go)
 // where a failed hook would stop the person's work. The event goes with the hello, in one write, so a daemon that is
-// passed over while it is busy still records it once it comes to it. After `ur update` it is the new release's hook that
-// calls the old daemon, until that restarts: the daemon takes the event all the same, and hands it no task
-// (daemon_hello.go).
+// passed over while it is busy still records it once it comes to it. An event that reached no daemon leaves a note in the
+// instance's state folder, from which the daemon counts a gap of the run (mcp's hook_note.go); where none can be left, the
+// hook says on stderr that the event is lost. After `ur update` it is the new release's hook that calls the old daemon,
+// until that restarts: the daemon takes the event all the same, and hands it no task (daemon_hello.go).
 //
 // Claude Code and Codex may print a verified save summary on UserPromptSubmit, one admitted task reply, or at
 // SessionStart the open threads of the session's folder as added context.
@@ -38,7 +39,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/docopt/docopt-go"
@@ -90,7 +93,7 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "--wait") {
 		return runUrHookWait(ctx, cli, harness, urOptionString(options, "--session"), urOptionBool(options, "--follow"), false)
 	}
-	var taskEvent *mcp.HookEvent
+	var event, taskEvent *mcp.HookEvent
 	payload, byteCount, oversize, err := readUrHookPayload(cli.stdin, ingest.PayloadByteCount, time.Until(start.Add(ingest.HookPathTimeout)))
 	if err != nil {
 		fmt.Fprintf(cli.stderr, "ur hook: the payload could not be read: %s\n", err)
@@ -100,7 +103,9 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	var reply *mcp.HookFileReply
 	if !oversize {
 		params.Payload = payload
-		if event, err := adapter.Parse(payload, ingest); err == nil {
+		if event, err = adapter.Parse(payload, ingest); err != nil {
+			event = nil
+		} else {
 			if mcp.HookAcceptsFileSaves(event) {
 				reply = &mcp.HookFileReply{}
 			}
@@ -141,19 +146,23 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	hello.Harness = harness
 	// the event goes with the hello: a daemon too busy to answer the hello within the hook's time has it all the same
 	hello.First = &sidecar.DaemonFirstCall{Method: mcp.McpHookMethod, Params: params}
+	missed := startUrHookNote(callCtx, cli, harness, event, params.Tui)
+	defer missed.drop()
 	client, err := cli.dialDaemon(callCtx, socketPath, hello)
 	if err != nil {
 		if errors.Is(err, sidecar.ErrDaemonFirstCallSent) {
 			// the daemon is there and takes the event once it comes to it, without the hook
 			return blocked("the daemon gave no answer in time")
 		}
+		// before a daemon starts, so that one counts it
+		noted := missed.leave()
 		var refusal *sidecar.DaemonHelloRefusal
 		if errors.As(err, &refusal) {
 			fmt.Fprintf(cli.stderr, "ur hook: the daemon refused the hook: %s\n", refusal.Code)
 			return blocked("the daemon refused the hook")
 		}
-		if callCtx.Err() != nil {
-			// the event is lost, which no record can say of a hook that did not reach the daemon
+		if callCtx.Err() != nil && !noted {
+			// the event is lost, and no record will say so
 			fmt.Fprintf(cli.stderr, "ur hook: the daemon did not take the event: %s\n", urHookCallError(callCtx.Err()))
 		}
 		// none answers: one starts for the next event, and this one fails open, or, required, stops the harness
@@ -169,6 +178,11 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		result = &raw
 	}
 	if err := client.Answer(callCtx, result); err != nil {
+		var refusal *sidecar.DaemonRpcError
+		if callCtx.Err() == nil && !errors.As(err, &refusal) {
+			// the daemon ended before it answered, so nobody knows whether it recorded the event: missed, the closed reading
+			missed.leave()
+		}
 		fmt.Fprintf(cli.stderr, "ur hook: the daemon did not take the event: %s\n", urHookCallError(err))
 		return blocked("the daemon did not take the event")
 	}
@@ -192,6 +206,120 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	}
 	return nil
+}
+
+// The note of a hook's event that reaches no daemon (mcp's hook_note.go). It is written beside the call and never waited
+// for past the hook's own end: Ingest.HookNoteTimeout before that end while the call is still under way, so a connect that
+// hangs keeps the hook's whole time, or at once where the call fails sooner. Leaving it is a rename.
+type urHookNote struct {
+	ctx   context.Context
+	write func() (*mcp.HookNoteDraft, error)
+	timer *time.Timer
+	// closed once write returned
+	written chan struct{}
+
+	stateLock sync.Mutex
+	started   bool
+	dropped   bool
+	draft     *mcp.HookNoteDraft
+}
+
+// The note of event, nil for a payload that did not read, for a call under ctx, whose deadline is the hook's end.
+func startUrHookNote(ctx context.Context, cli *urCli, harness string, event *mcp.HookEvent, tui bool) *urHookNote {
+	note := &urHookNote{ctx: ctx, written: make(chan struct{})}
+	note.write = func() (*mcp.HookNoteDraft, error) {
+		if cli.container {
+			// the daemon is outside, and so are its state and the pids it knows
+			return nil, errors.New("no state folder in a container")
+		}
+		stateDirectory, err := cli.stateDirectory(cli.instance)
+		if err != nil {
+			return nil, err
+		}
+		cwd, err := cli.cwd()
+		if err != nil {
+			return nil, err
+		}
+		home, _ := os.UserHomeDir()
+		return mcp.NewHookNotes(stateDirectory, cli.ingest, sidecar.SystemProcessTable()).Draft(&mcp.HookNoteArgs{
+			Harness:       harness,
+			Event:         event,
+			Pid:           cli.pid,
+			Cwd:           cwd,
+			Home:          home,
+			Tui:           tui,
+			GrokDirectory: urGrokDirectory(cli.getenv("GROK_HOME"), home),
+			Time:          time.Now(),
+		})
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		note.timer = time.AfterFunc(time.Until(deadline)-cli.ingest.HookNoteTimeout, note.start)
+	}
+	return note
+}
+
+// Writes the note, once.
+func (self *urHookNote) start() {
+	start := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		start := !self.started && !self.dropped
+		self.started = true
+		return start
+	}()
+	if !start {
+		return
+	}
+	defer close(self.written)
+	draft, err := self.write()
+	if err != nil {
+		return
+	}
+	dropped := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.dropped {
+			self.draft = draft
+		}
+		return self.dropped
+	}()
+	if dropped {
+		draft.Drop()
+	}
+	testHookBarrier("hook.note.written", "")
+}
+
+// The draft, the caller's from now on; nil for none.
+func (self *urHookNote) take() *mcp.HookNoteDraft {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	draft := self.draft
+	self.draft = nil
+	self.dropped = true
+	return draft
+}
+
+// Leaves the note for the daemon, and says whether it stands. One that is not written by the hook's end is lost.
+func (self *urHookNote) leave() bool {
+	if self.ctx.Err() == nil {
+		go self.start()
+		select {
+		case <-self.written:
+		case <-self.ctx.Done():
+		}
+	}
+	draft := self.take()
+	return draft != nil && draft.Leave() == nil
+}
+
+// Forgets a note that was not left: its event was handed over.
+func (self *urHookNote) drop() {
+	if self.timer != nil {
+		self.timer.Stop()
+	}
+	if draft := self.take(); draft != nil {
+		draft.Drop()
+	}
 }
 
 // Whether the daemon has a task for session, whose turn has ended. It asks on a connection of its own, so a daemon that

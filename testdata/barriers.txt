@@ -300,6 +300,7 @@ barrier daemon.presence.hold.after daemon_approvals.go
 barrier daemon.presence.hold.before daemon_approvals.go
 barrier daemon.presence.prompt.after daemon_approvals.go
 barrier daemon.presence.prompt.before daemon_approvals.go
+barrier daemon_lock.opened daemon_lock_unix.go
 barrier directory.announce.after directory_repo.go
 barrier directory.announce.before directory_repo.go
 barrier directory.cancel.entry.after directory_decide.go
@@ -332,6 +333,7 @@ barrier directory.revoke.filed directory_revoke.go
 barrier directory.revoke.journaled directory_revoke.go
 barrier directory.run.after directory_run.go
 barrier directory.run.before directory_run.go
+barrier directory.run.forget.before directory_run.go
 barrier directory.sync.after directory_sync.go
 barrier directory.sync.before directory_sync.go
 barrier directory.worker.after directory_worker.go
@@ -676,6 +678,9 @@ barrier harness_work.write.after harness_work.go
 barrier harness_work.write.before harness_work.go
 barrier hold.list.after host_hold.go
 barrier hold.list.before host_hold.go
+barrier hook.note.written cli/cmd_hook.go
+barrier hook.notes.counted mcp/hook_note.go
+barrier hook.notes.read mcp/hook_note.go
 barrier human_input.look.before harness_private_counts.go
 barrier identity.agent_label.register.after identity_agent.go
 barrier identity.agent_label.register.before identity_agent.go
