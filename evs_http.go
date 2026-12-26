@@ -767,7 +767,7 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	if err != nil {
 		return nil, err
 	}
-	if endpoint.repoRoute == nil {
+	if endpoint.repoRoute == nil || !endpoint.repoRoute.follows() {
 		return self.sendTo(ctx, call, endpoint)
 	}
 	response, err := sendByRepo(ctx, endpoint.repoRoute, call.repoId, func(hosted bool) (*evsHttpResponse, error) {

@@ -558,6 +558,8 @@ type evsReadPath struct {
 	dropReads int
 	// the head version of the parent listing used for this path, zero when none was needed
 	lookupVersion uint64
+	// asked for with the path's newest version, nil for nothing (evs_read_along.go)
+	along *evsAlong
 	// the reply as verified, or the absence a lookup settled with no token of the path sent
 	verified *EvsVerifiedPath
 	settled  *EvsVerifiedPath
@@ -664,6 +666,10 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 			readPath.CommitVersion = path.commitVersion
 		}
 		request.Paths = append(request.Paths, readPath)
+		if path.along != nil && len(request.Ranges)+len(path.along.ranges) <= EvsReadMaxRangeCount {
+			request.Ranges = append(request.Ranges, path.along.ranges...)
+			request.SlotIds = append(request.SlotIds, path.along.slotIds...)
+		}
 	}
 	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, ask, request, noticed, budget)
 	if err != nil {

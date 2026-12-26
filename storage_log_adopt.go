@@ -51,6 +51,11 @@ func (self ConfigSequencerCheckpoint) restoring() bool {
 	return self.Floor != nil || self.Writing != nil
 }
 
+// Whether the log stopped here because it went to the hosted store.
+func (self ConfigSequencerCheckpoint) atHosted() bool {
+	return self.Moved != nil && self.Moved.HolderId == (Id{})
+}
+
 // The control file that holds a network's checkpoint.
 func configSequencerControlName(id Id) string {
 	return "migrate/config-log-" + id.String()
@@ -119,7 +124,9 @@ func configSequencerRestoreRequired() error {
 }
 
 // Whether reads may be served: yes while a restore is only due, and no while
-// an adoption's objects are being written.
+// an adoption's objects are being written. A log that is with the hosted store
+// is read there meanwhile, so the refusal says that: the device that finishes
+// this copy verifies that log first, and has nowhere else to read it.
 func (self *ConfigSequencer) readable(ctx context.Context, network *configSequencerNetwork) error {
 	if err := self.checkpointRead(ctx, network); err != nil {
 		return configSequencerUnavailable(nil, err)
@@ -127,6 +134,9 @@ func (self *ConfigSequencer) readable(ctx context.Context, network *configSequen
 	// A rolled-back store may serve its old verified prefix to help devices
 	// find it. Adoption's partial durable writes must stay private.
 	if network.checkpoint.Writing != nil {
+		if network.checkpoint.atHosted() {
+			return &ConfigSequencerError{Status: http.StatusConflict, Code: "local_store_moved", Err: ErrConfigRestoreRequired}
+		}
 		return configSequencerRestoreRequired()
 	}
 	return nil
@@ -1093,7 +1103,11 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 			}
 		}()
 	}
-	checkpoint.Writing = tip
+	// What follows the end of a log that stopped here and is open is written entry by entry, each after its rows. A cut
+	// leaves that log, only shorter, which the next run goes on from: it stays open to reads.
+	if fresh || checkpoint.Writing != nil || !checkpoint.atHosted() {
+		checkpoint.Writing = tip
+	}
 	if mode == configAdoptArriving || checkpoint.Arriving != nil {
 		checkpoint.Arriving = tip
 	}

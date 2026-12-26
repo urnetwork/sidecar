@@ -111,7 +111,8 @@ func (self *Sidecar) OpenStorageMigrationStore(ctx context.Context, ref StorageS
 }
 
 // OpenStorageMigrationStore for the store a merge writes into, whose log is another. A commitment is public to a store,
-// so that log can state one of this device's own under other members: no key is taken from the keychain for it.
+// so that log can state one of this device's own under other members: no key is taken from the keychain for it, but for a
+// generation that this device made there itself (GkmGroupClientArgs.OwnKey).
 func (self *Sidecar) OpenStorageMergeDestination(ctx context.Context, ref StorageStoreRef) (*StorageMigrationStoreClients, error) {
 	return self.openStorageMigrationStore(ctx, ref, self.StoreHandle(ref), nil)
 }
@@ -301,6 +302,9 @@ func (self *Sidecar) storageMigrationGroupClient(
 	groupArgs.ReaderPrivateKey = reader.ReaderPrivateKey
 	// and a generation the device made has no wrap for it
 	groupArgs.HeldKey = heldKey
+	if heldKey == nil {
+		groupArgs.OwnKey = self.GkmHeldKey
+	}
 	// a scope's records are of its own store's log alone
 	groupArgs.EnrolledLog = nil
 	groupArgs.Sign = driver.sign
