@@ -226,15 +226,35 @@ func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error)
 		}
 		return nil, errors.Join(failure, self.end(record))
 	}
+	// only an attempt with no answer waits for the history: delivery plans the change again at once where evs refused its
+	// push and the write failed as it was built again, or answered each send that it applied nothing, as in failed
+	record.closeRefused()
+	if refused && !unapplied && refusal.RefusesNothing() && (refusal.PushId == nil || pushId != nil && *refusal.PushId == *pushId) {
+		record.Attempts = nil
+	}
 	queued, err := self.releaseOnline(record, offline)
 	if err != nil {
 		return nil, errors.Join(failure, err)
 	}
 	if 0 < len(record.Attempts) && !unapplied {
 		// the change may now wait for as long as its statement could still land
-		self.client.log.Infof("[evs]a queued change's push lost its answer; the history will show whether it landed")
+		self.client.log.Infof("[evs]a queued change's push lost its answer; the history will show whether it landed (%s)", evsQueueLostReason(failure))
 	}
 	return queued, nil
+}
+
+// Why a push has no answer, in evs's own code or a word of the transport's: never a path, an id or a holder's name.
+func evsQueueLostReason(err error) string {
+	var refusal *EvsError
+	switch {
+	case errors.As(err, &refusal):
+		return refusal.Error()
+	case errors.Is(err, ErrEvsHolderOffline):
+		return "the holder is away"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "the caller's time ran out"
+	}
+	return "no answer"
 }
 
 // Replaces the pending attempt only after the new exact wire requests are durable.
