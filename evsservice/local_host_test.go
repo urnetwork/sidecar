@@ -194,6 +194,38 @@ func TestLocalEvsWritesToTheHostsLog(t *testing.T) {
 	}
 }
 
+// A held store's gate judges its network's log as every follower does (§16.6): a grant an admin approved, here that of a
+// share, is in force there, so its callers get what the grant gives them.
+func TestLocalEvsGateHoldsAnApprovedGrant(t *testing.T) {
+	net := sidecartest.NewNet(t.Context(), nil)
+	defer net.Close()
+	share := sidecartest.NewBridgeShareNet(t, net, nil)
+	defer share.Close()
+	host := *net.Host()
+	var err error
+	host.Budget, err = NewLocalWriteOrder(net.Clock(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(t.Context(), &host, nil, localTestEvsDeps(&host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+	networkId := share.X.NetworkId()
+	// approved past the newest base, whose rows a gate takes as they are: the store's gate judges this one itself
+	grantId := share.ActivateGrant("store approver")
+	if err := evs.GateCache().AwaitVersion(t.Context(), networkId, share.X.Admission().Tip().GetVersion()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _ := evs.GateCache().State(networkId)
+	if snapshot == nil || !slices.ContainsFunc(snapshot.Acl.Rows().GetSpentGrants(), func(grant *protocol.AclSpentGrant) bool {
+		return bytes.Equal(grant.GetGrantId(), grantId)
+	}) {
+		t.Fatal("the store's gate does not hold the grant an admin approved")
+	}
+}
+
 // The errors a held store's engines log, some of them on goroutines of their own.
 type localEvsErrorLog struct {
 	sidecar.Logger
