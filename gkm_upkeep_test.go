@@ -706,6 +706,58 @@ func TestGkmUpkeepSendsItsKeysToANewStoreAtOnce(t *testing.T) {
 	}
 }
 
+// A move that comes while a pass is at the old store is not lost with that pass: another looks at the new one at once.
+func TestGkmUpkeepSendsItsKeysToAStoreItMovedToInAPass(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	api := &gkmTestMovingApi{gkmTestUpkeepApi: fixture.api, moves: NewMonitorValue(0), readRefusals: make(chan error, 1)}
+	fixture.upkeep.args.Api = api
+	entered, release := make(chan struct{}), make(chan struct{})
+	api.readerKeyEntered, api.readerKeyRelease = entered, release
+	start := fixture.clock.Now()
+	fixture.run()
+	<-entered
+	func() {
+		api.stateLock.Lock()
+		defer api.stateLock.Unlock()
+		api.readerKeyEntered, api.readerKeyRelease = nil, nil
+		api.servedSet, api.served = true, nil
+	}()
+	api.moves.Set(1)
+	close(release)
+	awaitGkmUpkeepPasses(fixture.upkeep, 1)
+	fixture.upkeep.Close()
+	if readerKeys, keyPackages := len(api.readerKeys), len(api.keyPackageUploads); readerKeys != 2 || keyPackages != 1 {
+		t.Errorf("%d ReaderKeys and %d KeyPackage uploads, not one ReaderKey at each store and the KeyPackages at the new one", readerKeys, keyPackages)
+	}
+	if now := fixture.clock.Now(); !now.Equal(start) {
+		t.Errorf("the clock moved to %s", now)
+	}
+}
+
+// A store that took the KeyPackages and refused the ReaderKey is left for another, which holds neither: both go there,
+// though the key is no longer marked as sent.
+func TestGkmUpkeepSendsItsKeyPackagesPastAStoreThatRefusedItsKey(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	api := &gkmTestMovingApi{gkmTestUpkeepApi: fixture.api, moves: NewMonitorValue(0), readRefusals: make(chan error, 1)}
+	fixture.upkeep.args.Api = api
+	requireSent := func(name string, wantReaderKeys int, wantKeyPackages int) {
+		t.Helper()
+		if readerKeys, keyPackages := len(api.readerKeys), len(api.keyPackageUploads); readerKeys != wantReaderKeys || keyPackages != wantKeyPackages {
+			t.Fatalf("%s: %d ReaderKeys and %d KeyPackage uploads, not %d and %d", name, readerKeys, keyPackages, wantReaderKeys, wantKeyPackages)
+		}
+	}
+	fixture.pass()
+	requireSent("the first store", 1, 1)
+	api.servedSet, api.served = true, nil
+	api.readerKeyRefusals = []error{&GkmError{Status: http.StatusServiceUnavailable}}
+	api.moves.Set(1)
+	fixture.pass()
+	requireSent("a store that refuses the key", 1, 2)
+	api.moves.Set(2)
+	fixture.pass()
+	requireSent("the store after it", 2, 3)
+}
+
 // A device joins the network's store with clients built for it, so its upkeep begins there and hears of no move (§7.9),
 // while its keychain says that its ReaderKey went up, to the store it left: the first check, which the new store does
 // not answer or which had no scope to ask with yet, is tried again as an upload is, a second later, and not at the next
@@ -794,6 +846,51 @@ func TestGkmUpkeepReadsAStoreAgainWhereItsKeychainFailed(t *testing.T) {
 	upkeep.retryReaderKey(t.Context())
 	if len(joined.readerKeys) != 1 || upkeep.CurrentReaderKeySha256() == nil {
 		t.Fatalf("%d ReaderKeys at the store it joined, or none named", len(joined.readerKeys))
+	}
+}
+
+// A late ask that named no key, as the store had yet to say what it holds, is made again once that store answered, by a
+// pass and by a try between passes alike, and not before.
+func TestGkmUpkeepAsksAgainOnceTheStoreAnswered(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		step func(upkeep *GkmUpkeep)
+	}{
+		{what: "a pass", step: func(upkeep *GkmUpkeep) { upkeep.pass(t.Context()) }},
+		{what: "a try between passes", step: func(upkeep *GkmUpkeep) { upkeep.retryReaderKey(t.Context()) }},
+	} {
+		fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+		fixture.pass()
+		hints, err := NewGkmHints(t.Context(), &GkmHintsArgs{Clock: fixture.clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// with its loop over, what is asked of it stays to be seen
+		hints.Close()
+		asked := func() bool {
+			hints.stateLock.Lock()
+			defer hints.stateLock.Unlock()
+			return hints.resyncAsked
+		}
+		joined := &gkmTestMovingApi{gkmTestUpkeepApi: &gkmTestUpkeepApi{}, moves: NewMonitorValue(0), readRefusals: make(chan error, 1)}
+		joined.readRefusals <- &GkmError{Status: http.StatusServiceUnavailable}
+		args := *fixture.upkeep.args
+		args.Api, args.Hints = joined, hints
+		upkeep, err := newGkmUpkeep(t.Context(), &args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if upkeep.CurrentReaderKeySha256() != nil {
+			t.Fatalf("%s: a key named before the store answered", c.what)
+		}
+		c.step(upkeep)
+		if asked() {
+			t.Fatalf("%s: asked again at a store that gave no answer", c.what)
+		}
+		c.step(upkeep)
+		if !asked() || upkeep.CurrentReaderKeySha256() == nil {
+			t.Fatalf("%s: the store answered, asked again %t, a key named %t", c.what, asked(), upkeep.CurrentReaderKeySha256() != nil)
+		}
 	}
 }
 
