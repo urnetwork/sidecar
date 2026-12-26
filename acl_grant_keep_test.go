@@ -142,13 +142,6 @@ func (self *testGrantGate) deny(t *testing.T, request *StoredApprovalRequest, si
 	}
 }
 
-// Moves the world's clock on by d, and the log's time with it, so a statement the sidecar signs then is within the
-// log's window at its entry.
-func (self *testBridgeFileWorld) advance(d time.Duration) {
-	self.clock.advance(d)
-	self.net.timeMs = max(self.net.timeMs, self.clock.Now().UnixMilli())
-}
-
 // A listen grant's action as a filer fills it: under ruleLabel's rule, expiring at expiresMs.
 func testGrantKeepAction(t *testing.T, ruleLabel string, expiresMs int64) *StoredCanonicalAction {
 	return buildTestAction(t, &protocol.CanonicalAction{
