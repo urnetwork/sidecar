@@ -895,6 +895,10 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.restore.status":                  methodPlain,
 	"storage.resume":                          methodConfirm,
 	"storage.status":                          methodPlain,
+	"storage.unsaved":                         methodPersonOnly, // the names of files that wait for the person's decision
+	"storage.unsaved.discard":                 methodConfirm,
+	"storage.unsaved.retry":                   methodConfirm,
+	"storage.unsaved.save":                    methodContent | methodConfirm,
 	"storage.unpair":                          methodConfirm,
 	"storage.unpair.begin":                    methodConfirm,
 	"storage.unpair.finish":                   methodConfirm,

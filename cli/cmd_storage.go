@@ -46,6 +46,9 @@ func init() {
 			"  ur storage restore (--cancel | --give-up | --start-new) [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
 			"  ur storage kept [delete <id>]",
+			"  ur storage unsaved [--network=<name>]",
+			"  ur storage unsaved save <id> <dir> [--network=<name>]",
+			"  ur storage unsaved (retry | discard) <id> [--network=<name>]",
 		}, "\n"),
 		summary: "show where the network's content lives, cap, export or restore the store this device holds, set this device's cache, or move the store",
 		run:     runUrStorage,
@@ -61,7 +64,8 @@ func urStorageMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	daemon := devices.devicesDaemon()
 	// the migration, export and import methods beside them (storage-daemon-migrate), and the restore's
-	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageRestoreMethods(daemon))
+	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageRestoreMethods(daemon),
+		sidecar.DaemonStorageUnsavedMethods())
 }
 
 // Runs the part of ur storage its first word names.
@@ -90,6 +94,8 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrStorageRestore(ctx, cli, options)
 	case urOptionBool(options, "import"):
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "unsaved"):
+		return runUrStorageUnsaved(ctx, cli, network, options)
 	case urOptionBool(options, "kept"):
 		return runUrStorageKept(ctx, cli, urOptionString(options, "<id>"))
 	default:
@@ -345,7 +351,21 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		lines = append(lines, cache)
 	}
 	if 0 < state.Queued {
-		lines = append(lines, fmt.Sprintf("queued:     %d changes waiting for %s", state.Queued, urStorageHolderText(state)))
+		queued := fmt.Sprintf("queued:     %d changes waiting for %s", state.Queued, urStorageHolderText(state))
+		switch sidecar.EvsQueueWaits(state.QueueWaits) {
+		case sidecar.EvsQueueWaitsFull:
+			queued += ", whose storage is full: they go on by themselves once there is room"
+		case sidecar.EvsQueueWaitsLocked:
+			queued += ": they go on once this device is unlocked"
+		}
+		lines = append(lines, queued)
+	}
+	if 0 < state.Unsaved {
+		unsaved := "unsaved:    1 change made here wasn't saved, and stays on this device until you decide: ur storage unsaved"
+		if 1 < state.Unsaved {
+			unsaved = fmt.Sprintf("unsaved:    %d changes made here weren't saved, and stay on this device until you decide: ur storage unsaved", state.Unsaved)
+		}
+		lines = append(lines, unsaved)
 	}
 	if state.Clearable {
 		lines = append(lines, "note:       this browser may clear this island with its site data")

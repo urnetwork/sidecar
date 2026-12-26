@@ -37,6 +37,11 @@ type SidecarUnsavedWork struct {
 	SessionCount int `json:"session_count"`
 	// The sessions whose folder couldn't be read to the end, so they may have such work. None is in SessionCount.
 	UnreadCount int `json:"unread_count"`
+	// Changes made here that the store doesn't have: those that wait for it, and those it didn't take, kept until the
+	// person decides (owner decision 1458). They go with this device's data.
+	ChangeCount int `json:"change_count,omitempty"`
+	// ChangeCount couldn't be read, as while the store is locked.
+	ChangesUnread bool `json:"changes_unread,omitempty"`
 }
 
 // The unsaved work of this Sidecar's network on this device. An error says that it couldn't be told.
@@ -56,7 +61,20 @@ func (self *Sidecar) UnsavedWork(ctx context.Context) (*SidecarUnsavedWork, erro
 	} else if reading.parent == "" && harnessLegHosted() {
 		return nil, errHarnessFoldersUnknown
 	}
-	return reading.read(ctx, self.instance, *networkId)
+	work, err := reading.read(ctx, self.instance, *networkId)
+	if err != nil {
+		return nil, err
+	}
+	if client := self.EvsClient(); client != nil {
+		status, err := client.QueueStatus()
+		if work.ChangesUnread = err != nil; err == nil {
+			work.ChangeCount = status.Count + status.Kept
+		}
+	} else {
+		// nil otherwise where no store of this network runs here, and then no change waits here
+		work.ChangesUnread = self.StorageJoinRebinding()
+	}
+	return work, nil
 }
 
 // Sidecar.UnsavedWork of the state behind args, where no Sidecar of networkId runs: a phone's, once the deletion signed

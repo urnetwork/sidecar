@@ -117,7 +117,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
 		"human.waiting", "id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
 		"mail.detach_file", "mail.drafts",
-		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
+		"mail.drop_draft", "mail.find", "storage.unsaved", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
 		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "mail.waiting_sends",
 		"members.invite.inviter", "members.invite.list", "members.joins.read", "members.joins.take",
 		"provider_key.list", "provider_key.members", "provider_key.recheck", "provider_key.text",
