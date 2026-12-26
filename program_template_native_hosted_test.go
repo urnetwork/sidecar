@@ -395,6 +395,38 @@ func TestProgramTemplateInstallKeepsSecrets(t *testing.T) {
 	}
 }
 
+// An install whose commit would take a secret to the host names the file and stops before it reaches the host at all.
+func TestProgramTemplateHostedInstallPushesNoSecret(t *testing.T) {
+	device := newTestComputeCustodySidecar(t)
+	if err := device.adoptIdentity(device.coreSecrets); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"go.mod": "module example\n"}
+	remote, settings := newTestTemplateHosted(), testTemplateNativeSettings(t)
+	place, base := programTemplatePlace{host: remote}, remote.commit(t, files)
+	repositories := newProgramTemplateRepositories(func() *EvsClient { return nil }, settings)
+	defer repositories.Close()
+	if _, err := repositories.tree(t.Context(), place, base.String()); err != nil {
+		t.Fatal(err)
+	}
+	host, reached := &testTemplateInstallHost{}, 0
+	native := &programTemplateNative{device: device, settings: settings, repositories: repositories,
+		publisher: func(args templatePullHostArgs) templatePublishHost {
+			reached++
+			return host
+		}}
+	claim := &programTemplateInstallClaim{entry: NewId(), approval: NewId(), program: NewId(), run: NewId(), due: time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC),
+		current: func(ctx context.Context) error { return ctx.Err() }}
+	install := &programTemplateNativeInstall{claim: claim, programTemplateNativeGuest: programTemplateNativeGuest{native: native, place: place,
+		sandbox: &programTemplateSandbox{}, texts: files,
+		checkout: ProgramTemplateCheckout{Template: "guardrails", Scope: ProgramTemplateRunScope{Base: base.String()}}}}
+	err := install.commitHosted(t.Context(), &ProgramTemplateDelivery{Title: "Install Guardrails", Branch: "ur/guardrails/install", Draft: true,
+		Files: map[string]string{".golangci.yml": "version: \"2\"\n", "deploy/key.pem": "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("A", 96) + "\n-----END PRIVATE KEY-----\n"}})
+	if err == nil || !strings.Contains(err.Error(), "deploy/key.pem holds a secret. Nothing was pushed.") || reached != 0 || host.covered != 0 || claim.delivered != nil {
+		t.Fatalf("the install ended with %v, reached the host %d times, sent %d and leaves %+v", err, reached, host.covered, claim.delivered)
+	}
+}
+
 // What is left of an install once its checkout is closed: a covered one is never asked about, a parked one always is,
 // and one the person didn't approve leaves no pull request and is no failure. Each record reads back as it was written.
 func TestProgramTemplateHostedInstallEnd(t *testing.T) {
