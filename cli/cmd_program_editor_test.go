@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,10 +126,11 @@ func TestUrProgramEditorExactSelection(t *testing.T) {
 }
 
 // The editor's model may work longer than any other call to the daemon takes: a proposal given up would have spent its
-// review and the model's charges.
+// review and the model's charges. The daemon answers once the connection's time has passed.
 func TestUrProgramEditorWaitsForItsModel(t *testing.T) {
 	original := sidecar.NewId()
-	proposed := make(chan struct{})
+	// the context of the newest connection, which ends as CallTimeout does
+	var connecting atomic.Pointer[context.Context]
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for name, handler := range map[string]func(ctx context.Context) (any, error){
 			sidecar.DaemonMethodProgramEditor: func(context.Context) (any, error) {
@@ -136,7 +138,7 @@ func TestUrProgramEditorWaitsForItsModel(t *testing.T) {
 			},
 			sidecar.DaemonMethodProgramPropose: func(ctx context.Context) (any, error) {
 				select {
-				case <-proposed:
+				case <-(*connecting.Load()).Done():
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				}
@@ -157,10 +159,13 @@ func TestUrProgramEditorWaitsForItsModel(t *testing.T) {
 	cli.settings.CallTimeout = 2 * time.Second
 	tty := &testTty{lines: []string{"no", "yes", ""}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
-	proposing := time.AfterFunc(3*time.Second, func() { close(proposed) })
-	defer proposing.Stop()
+	dial := cli.dialDaemon
+	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+		connecting.Store(&ctx)
+		return dial(ctx, socketPath, hello)
+	}
 	args := []string{"ur", "program", "export", original.String(), "-o", "report.agentx", "--goal=synthetic goal"}
 	if code := cli.main(t.Context(), args); code != urExitOk || !strings.Contains(tty.written.String(), "Proposed") {
-		t.Fatalf("a proposal the model took three seconds over ended with %d: %s%s", code, tty.written.String(), stderr.String())
+		t.Fatalf("a proposal the model took longer over than a call may take ended with %d: %s%s", code, tty.written.String(), stderr.String())
 	}
 }

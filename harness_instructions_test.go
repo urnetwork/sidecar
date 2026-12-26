@@ -951,20 +951,19 @@ func TestHarnessPromptOpensBeforeASlowStoreGivesItsMemory(t *testing.T) {
 		store.slow = true
 	}()
 	opened := make(chan struct{})
-	var held atomic.Bool
 	world.vault.beforeRead = func(*protocol.EvsReadRequest) {
 		select {
 		case <-opened:
 		case <-time.After(testScaled(30 * time.Second)):
-			held.Store(true)
+			t.Error("the prompt waited for the memory of a store that is slow")
 		}
 	}
 	agent := &harnessAgent{harness: &Harness{network: &harnessSidecarNetwork{sidecar: world.core}}, profile: HarnessProfileLocal}
 	messages := []*HarnessPiMessage{}
 	err = agent.recallMemory(t.Context(), &HarnessOrigin{Kind: HarnessOriginPerson}, "look at the build", &messages)
 	close(opened)
-	if err != nil || len(messages) != 0 || held.Load() {
-		t.Errorf("the prompt opened with %d messages of memory, %v, and waited for the store: %t", len(messages), err, held.Load())
+	if err != nil || len(messages) != 0 {
+		t.Errorf("the prompt opened with %d messages of memory, %v", len(messages), err)
 	}
 }
 
