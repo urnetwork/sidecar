@@ -201,6 +201,9 @@ type ConfigWriterSettings struct {
 	// evs) or gkm's wait: 2 s, the time a gate takes to load the revocation its hint names. Non-positive tries again at
 	// once.
 	BridgeBlockRetryWait time.Duration
+	// How long a revocation's answer waits for its own SaveBridgeBlock (Sidecar.saveBridgeBlockAfter), which goes on
+	// after that: 10 s, past the time a save takes with its gates a hint behind. Non-positive waits for none of it.
+	RevocationAnswerWait time.Duration
 	// The fold delay's randomness, a fraction in [0, 1). Nil is crypto/rand.
 	Random func() float64
 	// The first bridge block's draw (ConfigWriterArgs.BridgeBlock). Nil is crypto/rand's reader.
@@ -223,6 +226,7 @@ func DefaultConfigWriterSettings() *ConfigWriterSettings {
 		PublishTimeout:          60 * time.Second,
 		BridgeBlockAttemptCount: 4,
 		BridgeBlockRetryWait:    2 * time.Second,
+		RevocationAnswerWait:    10 * time.Second,
 	}
 }
 

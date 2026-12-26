@@ -211,9 +211,13 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 // writer it keeps for confirmed saves saves a head where the network's bridge block needs one, its record signed again
 // where the revocation left its signer no longer standing, so a reader holding none, a new device's, takes it from that
 // head on, and where its K_sock does, drawn again since who left held it (§9.4; config_socket_key.go). Nothing where no
-// ConfigClient is installed, no writer runs, this device writes no config head, or neither needs a head; a failure is
-// logged, and the next head of a device that may do either does it, whichever head that lands on. Each wait is bounded
-// by the writer's PublishTimeout.
+// ConfigClient is installed, no writer runs, this device writes no config head, or neither needs a head.
+//
+// The revocation stands whatever the save does. Its answer waits for the save RevocationAnswerWait at most, and no longer
+// than ctx: with the config repo's store out of reach the save goes on until the Sidecar ends or its tries are used up,
+// each of its waits bounded by the writer's PublishTimeout. A failure is logged and answers nothing. The log then still
+// says what is owed, so the next head of a device that may do either does it, whichever head that lands on; and a
+// removed device is refused by the log alone, with its old K_sock or without it.
 func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.AuthPin) {
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok || entry == nil {
@@ -224,11 +228,30 @@ func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.Aut
 	if writer == nil {
 		return
 	}
+	late := self.clock.After(writer.settings.RevocationAnswerWait)
+	saved := make(chan struct{})
+	go func() {
+		defer close(saved)
+		self.saveRevocationHead(self.ctx, client, writer, entry)
+	}()
+	select {
+	case <-saved:
+	case <-ctx.Done():
+	case <-late:
+		self.log.Infof("[identity]the revocation at %d answers before the head for the bridge block and K_sock is saved", entry.GetVersion())
+	}
+}
+
+// saveBridgeBlockAfter's save, on ctx, the Sidecar's own.
+func (self *Sidecar) saveRevocationHead(ctx context.Context, client *ConfigClient, writer *ConfigWriter, entry *bridge.AuthPin) {
 	state, err := func() (*ConfigState, error) {
 		waitCtx, cancel := context.WithTimeout(ctx, writer.settings.PublishTimeout)
 		defer cancel()
 		return client.WaitFor(waitCtx, entry.GetVersion())
 	}()
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		self.log.Warningf("[identity]the bridge block and K_sock were not looked at after the revocation at %d: %s", entry.GetVersion(), err)
 		return
@@ -238,6 +261,7 @@ func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.Aut
 	}
 	pin, err := writer.SaveBridgeBlock(ctx)
 	switch {
+	case ctx.Err() != nil:
 	case err != nil:
 		self.log.Warningf("[identity]the head for the bridge block and K_sock after the revocation at %d was not saved: %s", entry.GetVersion(), err)
 	case pin != nil:
