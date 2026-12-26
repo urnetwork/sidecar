@@ -72,12 +72,14 @@ func (self supportSentReadPlatform) ApiTransport() http.RoundTripper {
 // The enrolled Sidecar and the stores used to exercise its retained read.
 type supportSentReadFixture struct {
 	backend    *supportSentReadProbe
+	clock      *supportReadingClock
 	instance   *SidecarInstance
 	enrollment *testEnrollment
 	running    *Sidecar
 }
 
-// Opens an actual enrolled Sidecar on memory storage with an inert host credential scanner and transport.
+// Opens an actual enrolled Sidecar on memory storage with an inert host credential scanner and transport. Its clock
+// answers the scope's retries at once, as many as outlast a step of the Sidecar's own work.
 func newSupportSentReadFixture(t *testing.T) supportSentReadFixture {
 	t.Helper()
 	enrollment := &testEnrollment{networkId: NewId(), sidecarId: NewId()}
@@ -85,7 +87,10 @@ func newSupportSentReadFixture(t *testing.T) supportSentReadFixture {
 		SidecarStoreBackend: NewSidecarMemoryBackend(),
 		attachmentPath:      networkFilePath(enrollment.networkId, supportStoreName+"/"+supportOutboxName(supportSentReadClientRef, ".0")),
 	}
-	instance, running := newSupportEnrolledSidecar(t, enrollment, backend, fixedClock{at: time.Now()}, nil)
+	clock, settings := &supportReadingClock{at: time.Now()}, DefaultSupportSettings()
+	settings.ScopeRetryInterval = supportReadingRetryInterval
+	settings.ScopeAttemptCount = supportReadingAttemptCount
+	instance, running := newSupportEnrolledSidecar(t, enrollment, backend, clock, settings)
 	client, err := running.Support()
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +112,7 @@ func newSupportSentReadFixture(t *testing.T) supportSentReadFixture {
 	if err := client.storeOutboxItem(t.Context(), supportWriteOwner{store: store}, item, [][]byte{bundle.Bytes}, bundle); err != nil {
 		t.Fatal(err)
 	}
-	fixture := supportSentReadFixture{backend: backend, instance: instance, enrollment: enrollment, running: running}
+	fixture := supportSentReadFixture{backend: backend, clock: clock, instance: instance, enrollment: enrollment, running: running}
 	fixture.requireBundle(t)
 	return fixture
 }
@@ -195,6 +200,76 @@ func (self supportSentReadFixture) requireBundle(t *testing.T) {
 	if err != nil || document == nil || document.Header == nil || document.Header.Version != supportSentReadVersion {
 		t.Fatalf("the enrolled read returned %+v, %v", document, err)
 	}
+}
+
+// Takes lock as a step of the Sidecar's own work does, and ends the step when a read first waits for it, after ending;
+// the caller defers the step's end too, so a read that never waits leaves nothing held.
+func (self supportSentReadFixture) holdUntilWaited(lock sync.Locker, ending func()) (end func()) {
+	lock.Lock()
+	unlock := sync.OnceFunc(lock.Unlock)
+	waited := func() {
+		self.clock.onWait.Store(nil)
+		unlock()
+		if ending != nil {
+			ending()
+		}
+	}
+	self.clock.onWait.Store(&waited)
+	return unlock
+}
+
+// A step of the device's own work, a check of its enrollment or a keychain write, holds a lock of the scope a moment
+// at any time: the read tries again and answers the bundle, whether it met the step at its start or once it had read
+// the attachment. A step that holds the lock throughout refuses it after ScopeAttemptCount attempts.
+func TestSupportSentBundleTriesABusyScopeAgain(t *testing.T) {
+	fixture := newSupportSentReadFixture(t)
+	fixture.instance.stateLock.Lock()
+	opened := fixture.instance.networkIdKeychains[fixture.enrollment.networkId]
+	fixture.instance.stateLock.Unlock()
+	for _, lock := range []sync.Locker{&fixture.running.enrollCheckLock, &opened.persistLock} {
+		func() {
+			defer fixture.holdUntilWaited(lock, nil)()
+			fixture.requireBundle(t)
+		}()
+	}
+
+	end := func() {}
+	defer func() { end() }()
+	hold := func() { end = fixture.holdUntilWaited(&fixture.running.enrollCheckLock, nil) }
+	fixture.backend.afterOpen.Store(&hold)
+	fixture.requireBundle(t)
+	if fixture.backend.afterOpen.Load() != nil || fixture.clock.onWait.Load() != nil {
+		t.Fatal("the read did not wait for the step that began at its attachment")
+	}
+
+	fixture.running.enrollCheckLock.Lock()
+	waits := fixture.clock.waits.Load()
+	document, err := fixture.running.SupportSentBundleForNetwork(t.Context(), fixture.enrollment.networkId, supportSentReadClientRef)
+	fixture.running.enrollCheckLock.Unlock()
+	if document != nil || !errors.Is(err, ErrSupportUnavailable) || errors.Is(err, errSupportScopeBusy) {
+		t.Fatalf("a scope held throughout answered %+v, %v", document, err)
+	}
+	if waited := fixture.clock.waits.Load() - waits; waited != supportReadingAttemptCount-1 {
+		t.Fatalf("waited %d times for a read of %d attempts", waited, supportReadingAttemptCount)
+	}
+}
+
+// A read that waited for a held lock never answers from the enrollment that replaced its own meanwhile.
+func TestSupportSentBundleRefusesAnEnrollmentChangeWhileItWaits(t *testing.T) {
+	fixture := newSupportSentReadFixture(t)
+	defer fixture.holdUntilWaited(&fixture.running.enrollCheckLock, func() {
+		fixture.enrollment.bind(t, 2, fixture.enrollment.keys)
+		fixture.enrollment.commitReplacement(t, fixture.running)
+		awaitSupportSentReadGeneration(t, fixture.running, 2)
+	})()
+	document, err := fixture.running.SupportSentBundleForNetwork(t.Context(), fixture.enrollment.networkId, supportSentReadClientRef)
+	if document != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("the read that waited across enrollment replacement returned %+v, %v", document, err)
+	}
+	if fixture.clock.onWait.Load() != nil {
+		t.Fatal("the read did not wait for the held lock")
+	}
+	fixture.requireBundle(t)
 }
 
 // A retained read discards its document when enrollment changes during the read.
