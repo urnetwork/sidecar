@@ -53,15 +53,17 @@ func TestHarnessDeadlineHoldsAnEndedChildsRefusalAfterARestart(t *testing.T) {
 		if err := lead.WaitForIdle(t.Context()); err != nil {
 			t.Fatal(err)
 		}
+		const own = `{"goal":"Write the totals","done":"They parse","first_pass":["t"],"estimate":1,"deadline":"30 minutes","steps":[{"id":"t","title":"Totals","state":"doing","makes":["a.json"],"estimate":1}]}`
 		world.router.script(
-			// the child
+			// the child, which writes nothing before its own plan
+			harnessToolsCall([3]string{"own", AgentToolWorkPlan, own}),
 			harnessToolsCall([3]string{"broken", "write", `{"path":"a.json","content":"{\"totals\":"}`}),
 			harnessTextCall("The totals are there."),
 			// its answer wakes the lead
 			harnessTextCall("The totals are said to be there."),
 		)
 		child, err := world.harness.Launch(t.Context(), lead.Id(), &HarnessLaunchSpec{Name: "totals", Model: harnessTestModel,
-			Instructions: "Write the totals.", Workspace: each.workspace, Paths: []string{"a.json"}, Tools: []string{"write"}})
+			Instructions: "Write the totals.", Workspace: each.workspace, Paths: []string{"a.json"}, Tools: []string{"write", AgentToolWorkPlan}})
 		if err != nil {
 			t.Fatal(err)
 		}

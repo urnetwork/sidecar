@@ -806,11 +806,19 @@ func (self *AgentsClient) writeCard(ctx context.Context, place *agentsPlace, car
 	if err != nil {
 		return 0, err
 	}
-	result, err := place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-		Path:      AgentCardPath(card.Name),
-		Content:   bytes.NewReader(data),
-		IfVersion: &base,
-	}}})
+	var result *EvsWritePathsResult
+	for range max(self.settings.CardWriteAttemptCount, 1) {
+		result, err = place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
+			Path:      AgentCardPath(card.Name),
+			Content:   bytes.NewReader(data),
+			IfVersion: &base,
+		}}})
+		// The repo's other writers can move its index under every plan one write makes, as while many agents start at
+		// once. Nothing was sent then, and nothing says that the card moved.
+		if !errors.Is(err, errEvsIndexMoved) {
+			break
+		}
+	}
 	if err != nil {
 		return 0, err
 	}

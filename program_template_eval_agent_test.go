@@ -277,40 +277,43 @@ func TestProgramTemplateEvalStartsAgain(t *testing.T) {
 // The harness skill of a member whose other agents write cards faster than this one reads them.
 type templateEvalTestOvertakenSkill struct {
 	*harnessTestSkill
-	left  int
-	asked int
+	left      int
+	asked     int
+	overtaken error
 }
 
-// See harnessTestSkill. A read that was overtaken is answered as the store's client answers it.
+// See harnessTestSkill. What was overtaken is answered as the store's client answers it.
 func (self *templateEvalTestOvertakenSkill) Register(ctx context.Context, registration *HarnessAgentRegistration) (string, error) {
 	self.asked += 1
 	if self.asked <= self.left {
-		return "", ErrEvsReadStale
+		return "", self.overtaken
 	}
 	return self.harnessTestSkill.Register(ctx, registration)
 }
 
-// An agent whose start read what the batch's other agents were writing is started again, as often as one whose store is
-// behind. A start refused for any other reason is not made again.
+// An agent whose start read or wrote what the batch's other agents were writing is started again, as often as one whose
+// store is behind. A start refused for any other reason is not made again.
 func TestProgramTemplateEvalStartsAgainWhereOvertaken(t *testing.T) {
-	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("Nothing to do."))
-	if err := agents.open(ctx); err != nil {
-		t.Fatal(err)
-	}
-	overtaken := func(count int) *templateEvalTestOvertakenSkill {
-		skill := &templateEvalTestOvertakenSkill{harnessTestSkill: world.skill, left: count}
-		world.harness.skill = skill
-		return skill
-	}
-	skill := overtaken(2)
-	attempt, err := agents.Work(ctx, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error")
-	if err != nil || attempt.output != "Nothing to do." || skill.asked != 3 {
-		t.Fatalf("after %d registrations the attempt is %+v: %v", skill.asked, attempt, err)
-	}
-	most := agents.settings.templateEval().RunStartMaxCount
-	skill = overtaken(most + 1)
-	if attempt, err := agents.Work(ctx, templateEvalTestRoom(1), "AGENTS.md", "", "Handle the error"); attempt != nil || !errors.Is(err, ErrEvsReadStale) || skill.asked != most {
-		t.Fatalf("a read overtaken every time was made %d times: %+v, %v", skill.asked, attempt, err)
+	for _, overtakenErr := range []error{ErrEvsReadStale, errEvsIndexMoved} {
+		ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("Nothing to do."))
+		if err := agents.open(ctx); err != nil {
+			t.Fatal(err)
+		}
+		overtaken := func(count int) *templateEvalTestOvertakenSkill {
+			skill := &templateEvalTestOvertakenSkill{harnessTestSkill: world.skill, left: count, overtaken: overtakenErr}
+			world.harness.skill = skill
+			return skill
+		}
+		skill := overtaken(2)
+		attempt, err := agents.Work(ctx, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error")
+		if err != nil || attempt.output != "Nothing to do." || skill.asked != 3 {
+			t.Fatalf("%v: after %d registrations the attempt is %+v: %v", overtakenErr, skill.asked, attempt, err)
+		}
+		most := agents.settings.templateEval().RunStartMaxCount
+		skill = overtaken(most + 1)
+		if attempt, err := agents.Work(ctx, templateEvalTestRoom(1), "AGENTS.md", "", "Handle the error"); attempt != nil || !errors.Is(err, overtakenErr) || skill.asked != most {
+			t.Fatalf("%v every time was met %d times: %+v, %v", overtakenErr, skill.asked, attempt, err)
+		}
 	}
 }
 

@@ -1,0 +1,29 @@
+<style>
+/* Burner > Indexer (B11): the provider's mail and search enclave, standing and running.
+   The state stands large as the B11 mockup has it; the words are the built screen's (IndexerScreen.kt). */
+.ui-encl .ui-encl-status { padding: 16px 12px 10px; }
+.ui-encl .ui-encl-state { display: flex; align-items: center; gap: 9px; }
+.ui-encl .ui-encl-state .dot { width: 11px; height: 11px; }
+.ui-encl .ui-encl-status .row { min-height: 0; padding: 12px 0 13px; }
+.ui-encl .ui-encl-status .row svg.i { color: #989898; transform: rotate(90deg); margin-right: -4px; }
+.ui-encl .ui-encl-facts { border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 7px; }
+.ui-encl .ui-encl-note { color: #989898; font-size: 13.5px; line-height: 1.38; margin: 11px 2px 0; }
+</style>
+<div class="ui ui-encl">
+  <div class="bar"><svg class="i"><use href="#i-back"/></svg><b>Indexer</b><span></span></div>
+  <div class="card ui-encl-status">
+    <div class="ui-encl-state"><span class="dot"></span><span class="title">Running</span></div>
+    <div class="row"><div class="m"><div class="t">mail-indexer · cpu-1 · Hippius</div><div class="s">Receives mail for bitprecipice.ur.network</div></div><svg class="i"><use href="#i-more"/></svg></div>
+    <div class="ui-encl-facts">
+      <div class="kv"><span>Last mail</span><span>2 minutes ago</span></div>
+      <div class="kv"><span>Uptime</span><span>12 days</span></div>
+      <div class="kv"><span>Keeper</span><span>desktop</span></div>
+    </div>
+  </div>
+  <!-- The provider's own line for enclave:hippius, whole, as the built screen shows it with the machine. -->
+  <div class="ui-encl-note">A TEE on a machine a Hippius miner holds. Your own enclave is one of your devices and holds what they hold, so Hippius, a physical attack or a breach there could expose all of it.</div>
+  <div class="sec">Search indexers</div>
+  <div class="card">
+    <div class="row"><div class="m"><div class="t">mail-indexer</div><div class="s">Indexer online</div></div></div>
+  </div>
+</div>

@@ -614,13 +614,43 @@ and not that it passed. [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) keeps t
   cd ROOT/.tracks/<track>/server
   WARP_TEST_ENV_FAIL_FAST=1 ROOT/.stack/server-test.sh . -count=1 -timeout 90m \
     -tags sidecar_testhooks,sidecar_pending,sidecar_localstack -run '^TestScenario' ./sidecart3
-  (source ROOT/.stack/env.sh && GO=ROOT/.stack/tools/lowgo ./sidecar-t3.sh suites)
-  (source ROOT/.stack/env.sh && GO=ROOT/.stack/tools/lowgo TEST_TIMEOUT=90m ./sidecar-t3.sh nightly)
+  ../sidecar/local/stack.sh minio                 # MinIO alone, all the script asks of the local stack; pulls nothing
+  source ROOT/.stack/env.sh                       # in the shell that runs the script
+  export GO=ROOT/.stack/tools/lowgo SIDECAR_T3_STATE_DIR=<a folder that stays>
+  KEEP_GOING=1 ROWS_PARTS=55 ROWS_JOBS=6 CLAUSES_PARTS=44 CLAUSES_JOBS=4 ./sidecar-t3.sh suites
+  local/file-cluster-t3/t3.sh up                  # the 4-host layouts, for the phases from card_commits on
+  ./sidecar-t3.sh nightly packages                # that phase and every one after it
+  ./sidecar-t3.sh nightly rows clauses            # from one phase to another
   ```
 
-  `suites` runs every store suite on its real store and T3's own checks; `nightly` adds `TestT3Rows` (every
-  T3-registered row with the 100 nightly seeds), the gate's nightly clauses, the scenarios, CC3 and CC4's leaks, FS-86's
-  card commits, cluster faults, disruptions and FS-41's site loss. Nothing is retried.
+  The track needs a `connect` of its own at the landed commit (`lane new <track> server sidecar sdk connect`).
+
+  `suites` runs every store suite on its real store and T3's own checks, and, when `lock.yml`'s `connect` pin differs
+  from the one the rows and clauses last passed at in `SIDECAR_T3_STATE_DIR`, those two as well: in a new state folder,
+  always. `nightly` runs ten phases in this order: `suites`; `rows` (`TestT3Rows`, every T3-registered row with the 100
+  nightly seeds, and the three cases `./controller` runs); `clauses` (the gate's nightly clauses); `packages` (every
+  other test on MinIO, package by package: `gkm`, `api`, `evshost`, `model`, the server root and the rest);
+  `scenarios` (with CC3 and CC4's leaks); `card_commits` (FS-86's hour); `cluster_faults`; `disruptions`;
+  `cluster_suite`; and `site_loss` (FS-41), last, since it empties the layouts. `nightly <phase>` goes on from a phase
+  and `nightly <phase> <last phase>` ends after one. A test that needs one of the tags above and is in no step fails
+  `TestSidecarT3RunsEveryLocalStackTest`.
+
+  - *Failures.* Nothing is retried, and the first failure ends the run with its status. `KEEP_GOING=1` runs the
+    remaining steps, names every step that failed and still ends with the first one's status. Give it for the suites,
+    rows and clauses alone: after a failed cluster fault the layouts have to go down and up before the next phase.
+  - *Parts.* The rows took 10 to 11 hours one after another on 2026-12-22, FS-1 alone 2 h 40 min. `ROWS_PARTS` and
+    `CLAUSES_PARTS` split them, at most into as many parts as there are rows (55) or clauses (44), and `ROWS_JOBS` and
+    `CLAUSES_JOBS` run that many parts at once. Every part runs, whichever fails. `PARTS_RESUME=1` leaves out the
+    parts that passed before on the same build with the same number of parts.
+  - *Limits.* `TEST_TIMEOUT` (90m) bounds a step, `ROWS_TIMEOUT` (16h) the rows, `CLAUSE_TIMEOUT` (6h) each clause and
+    `CARD_COMMITS_TIMEOUT` (90m) the card commits past their hour.
+  - *The last line.* `[sidecar-t3.sh] cadence <suites|nightly>: every phase ok` is a pass of everything.
+    `cadence ...: passed what ran; not run: ...` also exits 0 and is no pass of what it names, so read the line and not
+    the exit code. On this Mac a good `suites` ends with the second line and names only `./cli/dns` tests: up to five
+    `TestDnsConformance...` (this Mac's delv has no crypto, the `sidecar-test-dns-*` images are not here, and
+    zonemaster runs at T6 alone) and `TestFs42DnsStepOnTheRestoreFrame`, which needs the restore frame of
+    `server/local/sidecar-restore-t3/run.sh`. `nightly <phase>` also names each phase it left out. Every step's whole
+    output is a file under `$SIDECAR_T3_STATE_DIR/logs`.
 - **What works.** On 2026-12-16 (track `server-t3-stock-minio-run`, server `1a553b33c`, sidecar `2ce476fbd`) the
   default-store scenarios passed on the stock MinIO: `./sidecart3` S1 four times, S3a, S3b, S4a, S4b and S10 twice,
   10 of 10 with hooks (30 of 30 at `-count=3`) and 8 of 8 untagged; `smtpedgehost`'s S6 4 of 4; `controller`'s S8.
@@ -729,9 +759,9 @@ and not that it passed. [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) keeps t
 |---|---|---|
 | Private Postgres | `sidecar-test-pg`, 127.0.0.1:55432 | up |
 | Private Redis | `sidecar-test-redis`, 127.0.0.1:56379 | up |
-| The local stack's MinIO | `sidecar-test-minio`, 127.0.0.1:59000, from `sidecar/local/docker-compose.yml` (stock `cgr.dev/chainguard/minio`, 8 drive directories, EC:4) | up. The owner allowed this one image pull (QD-1871). Start it alone with `docker compose -f sidecar/local/docker-compose.yml up -d --no-deps minio` |
+| The local stack's MinIO | `sidecar-test-minio`, 127.0.0.1:59000, from `sidecar/local/docker-compose.yml` (stock `cgr.dev/chainguard/minio`, 8 drive directories, EC:4) | up. The owner allowed this one image pull (QD-1871). Start it alone with `sidecar/local/stack.sh minio`, which pulls nothing. Not with `stack.sh up` or `stack.sh test`: they also want the Redis Cluster, and a `test` that started the stack takes it down again, MinIO and its drives included |
 | The local stack's Redis Cluster | `sidecar-test-redis-cluster-0..2`, 127.0.0.1:56401-56403 | not running, and its pinned image is not on the host; pulling it needs the owner. It serves sidecar's `redissuite` on the local stack and the Redis-restart case's ledger Redis |
-| T3's file-cluster layouts | `server/local/file-cluster-t3` (`t3.sh up` / `down`), image `sidecar-test-fc-minio:local` | not running. Only `sidecar-t3.sh nightly`'s FS-86 card commits, cluster faults and FS-41's site loss need them, and they report "not run" without them |
+| T3's file-cluster layouts | `server/local/file-cluster-t3` (`t3.sh up` / `down`), image `sidecar-test-fc-minio:local` | not running. Only `sidecar-t3.sh nightly`'s `card_commits`, `cluster_faults`, `cluster_suite` and `site_loss` (FS-86, the cluster faults, FS-114's suite and FS-41) need them, and each reports "not run" without them. `t3.sh down` and `up` again after a failed one of these |
 | Pebble | in process | n/a |
 
 Stock MinIO has none of the fork's settle rules: FS-114 waits for the minio fork's build, and
