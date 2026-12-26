@@ -3540,7 +3540,7 @@ commit first, and each row says what the code did when it was written down, on t
 | 184 | When is a store's holder away for a session's claim? | Taken: only where it answers nothing or its link says so. One that answered a part of a renewal is slow, and the lease ends with its term. A 429 is no answer for a claim that is held, and still refuses a new start. A run whose term its device slept past ends at the wake | `3268d8e59`, `99f8d74d9`, `20924c0ee`; QD-2094; [PROG-3](#prog-3) |
 | 185 | Is a schedule refused where the read of its reviewers got no answer? | Taken: no. It stays due and is tried again. Every other error there still counts as not covered | `d3ad3f0fc`, `26fb5e166`; [PROG-3](#prog-3) |
 | 186 | How often is a standing fork of a repo's key or of the configuration log alarmed? | Taken: once, as evs's heads are, and at most 16 different ones while the pin stands (`HeadForkAlarmCount` of `GkmSettings` and of `ConfigClientSettings`) | `26b95a4eb`, `beba9eab1`; DESIGN §6.4; [TEAM-5](#team-5) |
-| 187 | May two devices hold one session just after a store's read-only period? | Open, for the owner. Two orders were shown, of up to about 40 s. Recommended: a taker's wait counts only from a time the store is known to take writes | QD-2094 |
+| 187 | May two devices hold one session just after a store's read-only period? | "Close it tonight" (owner, 2026-12-25): a device's wait for a session counts only from a write of its own that the store took. One small write as the wait begins shows it, and an ordinary takeover still takes one term. A read-only period that begins and ends within one wait shows only where the device renews a session of its own meanwhile | `74ae925f9`; QD-2094, DESIGN-COMPUTE §7.10, §34.10 |
 
 ### 10.10 The tests
 
