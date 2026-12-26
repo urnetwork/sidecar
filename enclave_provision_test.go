@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -361,5 +362,70 @@ func TestEnclaveAdmissionLooksAtTheConfigKeyFirst(t *testing.T) {
 	}
 	if attempt.target != (EnclaveLifecycleTarget{}) || attempt.state.SidecarId != nil {
 		t.Fatalf("a launch that ended at the key named an incarnation: %+v", attempt.target)
+	}
+}
+
+// A direct ends with the incarnation its approval named (§11.8): the provisioner claims the next one from settings that
+// still say direct, by a start reviewed at auto, and the file it will write names neither the direct nor its key.
+func TestEnclaveProvisionStartEndsADirect(t *testing.T) {
+	gate := newTestAttestGateWorld(t, false)
+	ticket := testAttestTicketAt(t, gate.batch(t, testAttestSitting, 3, false), time.Date(2026, time.December, 3, 0, 0, 0, 0, time.UTC))
+	gate.clock.Set(ticket.ticket.NotBefore.Add(time.Hour))
+	gate.keep(t, ticket)
+
+	test := newTestEnclaveLaunch(t, true)
+	net, store, deviceId := test.net, test.launch.store, test.net.owner.sidecarId
+	device := newTestEnclaveDaemonSidecar(net.testConfigNet, net.owner)
+	t.Cleanup(device.InstallAuthority(&testEnclaveLogAuthority{testActAuthority: newTestActAuthority(), log: net.log}))
+	source := &testEnclaveImageSource{image: EnclaveRoomImage{Version: "current", PayloadRootSha256: sha256.Sum256([]byte("a room's image")),
+		ProfileExpiresMs: net.timeMs + time.Hour.Milliseconds()}}
+	admitter, err := NewEnclaveAdmitter(&EnclaveAdmitterArgs{Sidecar: device, State: test.launch.state, AdminCommands: source, Settings: store.settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &EnclaveProvisioner{
+		EnclaveProvisionSource: source, device: device, store: store, gate: gate.gate, admitter: admitter,
+		client: newTestEnclaveClient(t, testEnclaveClientBrokerUrl, &testComputeCredentials{tokens: []string{"synthetic-compute-token"}},
+			func(*http.Request) (*http.Response, error) { return nil, errors.New("a claim asks the broker nothing") }),
+	}
+	test.launch.device, test.launch.host = device, host
+	device.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
+		{registration: &sidecarComputeRegistration{name: enclaveClientComponentName}, component: &EnclaveClient{launch: test.launch}},
+	}})
+
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	key := sha256.Sum256([]byte("the direct's approval"))
+	file.Provider, file.Label = EnclaveProviderCathedral, ""
+	file.Egress, file.EgressOffEffectKey = string(EnclaveEgressDirect), hex.EncodeToString(key[:])
+	data, err := MarshalEnclaveSettingsFile(file, store.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.vault.save(t, deviceId, file.EnclaveId, file.Name)
+	test.vault.put(EnclaveSettingsPath(file.EnclaveId), deviceId, data)
+
+	memberId, _ := configRowMember(net.log.State().SidecarRow(deviceId))
+	attempt, err := host.prepare(t.Context(), EnclaveLaunchReview{EnclaveId: file.EnclaveId, NetworkId: net.networkId, MemberId: memberId, DeviceId: deviceId,
+		Name: file.Name, Role: file.Role, Provider: file.Provider, Shape: file.Shape, Egress: string(EnclaveEgressAuto),
+		Incarnation: file.Incarnations[0].Incarnation + 1, DisclosureVersion: 2})
+	if err != nil {
+		t.Fatalf("the next incarnation of a direct enclave is not claimed: %v", err)
+	}
+	if attempt.file.Egress != string(EnclaveEgressAuto) || attempt.file.EgressOffEffectKey != "" || len(attempt.file.Incarnations) != 2 {
+		t.Fatalf("the claim of the next incarnation says %s under %q, with %d incarnations", attempt.file.Egress, attempt.file.EgressOffEffectKey, len(attempt.file.Incarnations))
+	}
+}
+
+// A restart that ends before its first request for a room says so to the keeper, which then asks again at its next pass.
+// It reads as what ended it.
+func TestEnclaveProvisionRestartSaysItAskedNothing(t *testing.T) {
+	host := &EnclaveProvisioner{EnclaveProvisionSource: &testEnclaveImageSource{}}
+	target := EnclaveLifecycleTarget{EnclaveId: testConfigId("an enclave nobody may start"), Incarnation: 1}
+	started, err := host.restart(t.Context(), target, EnclaveStartKeeper)
+	if started != (EnclaveLifecycleTarget{}) || !errors.Is(err, ErrSidecarGateDenied) || err.Error() != ErrSidecarGateDenied.Error() {
+		t.Fatalf("a restart no authority approves: %+v, %v", started, err)
+	}
+	if !enclaveStartAskedNothing(err) {
+		t.Fatal("a restart that asked for no room is taken for one whose answer is not known")
 	}
 }

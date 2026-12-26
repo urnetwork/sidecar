@@ -565,6 +565,41 @@ func TestMailViewListsFullSegmentsAsOnePage(t *testing.T) {
 	}
 }
 
+// A page reads each row where its kept segment says that it is, and walks no record before it: with a walk for each row, a
+// whole folder cost the square of its months. The bytes that a walk begins with are broken between the two pages, and no
+// row's own are.
+func TestMailViewReadsARowWithoutWalkingItsSegment(t *testing.T) {
+	const month = MailYearMonth(202601)
+	store := newMailTestStore()
+	segment := []byte{}
+	for number := range uint64(6) {
+		segment = mailSegmentAppend(segment, testMailRecord(t, testMailIndexEntry(number, testMailDayMillis(month, 1)+number)))
+	}
+	store.put(MailIndexPath(month, 0), segment)
+	view := testMailView(store, nil, nil)
+	list := func(after *MailListCursor, limit int, want ...uint64) *MailListPage {
+		t.Helper()
+		page, err := view.List(t.Context(), &MailListArgs{Folder: MailFolderAll, After: after, Limit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if numbers := testMailEntryNumbers(page.Entries); page.Unreadable != 0 || !slices.Equal(numbers, want) {
+			t.Fatalf("listed %v and passed %d over, want %v", numbers, page.Unreadable, want)
+		}
+		return page
+	}
+	first := list(nil, 2, 5, 4)
+	if len(view.segments) != 1 {
+		t.Fatalf("%d segments kept", len(view.segments))
+	}
+	walked := view.segments[0].content
+	clear(walked[:1])
+	if err := mailSegmentRecords(walked, func(index int, record []byte) error { return nil }); !errors.Is(err, ErrMailSegmentInvalid) {
+		t.Fatalf("the segment is still walked: %v", err)
+	}
+	list(first.Next, 10, 3, 2, 1, 0)
+}
+
 // The live heap after a collection, in bytes.
 func testMailLiveHeap() uint64 {
 	runtime.GC()

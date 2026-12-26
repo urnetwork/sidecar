@@ -1075,6 +1075,8 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     origin's private file system, in the bucket that holds the network's keys (§18.8's Islands; D-SDK-36), and an indexer enclave holding the network store on its persistent
                     volume, outside the incarnation's dm-crypt key, reattached at each restart
                     (DESIGN-COMPUTE.md §11.10)
+  hook-notes/       plaintext, 0600: one small file for each hook event that reached no daemon, until the daemon has
+                    counted it as a gap of its run (§16.7), or for 30 days where no network here takes it
   lock, log/ (size-bounded: ur.log and three older files, 4 MiB each, 0600; what the daemon says to stderr, with the
              time, since nobody reads the stderr of one that ur, launchd or Windows started, and last why it ended, so
              a log without that is one of a daemon that crashed or was killed; opaque ids alone, I-13)

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +34,8 @@ type templateEvalTestRooms struct {
 	kept          map[string]string
 	// Whether every commit's suite reads the rule's file, as a repository's own check of its documents does.
 	readsRule bool
+	// What the enclave answers a suite it can't start.
+	unstarted error
 }
 
 var _ templateEvalRooms = (*templateEvalTestRooms)(nil)
@@ -49,6 +52,9 @@ func (self *templateEvalTestRooms) EvalCheck(ctx context.Context, modes template
 		self.t.Errorf("a check ran as %+v", check)
 	}
 	self.checks++
+	if self.unstarted != nil {
+		return nil, 0, self.unstarted
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -566,11 +572,34 @@ func TestProgramTemplateEvaluationDrafts(t *testing.T) {
 		t.Fatalf("the app shows %+v: %v", view, err)
 	}
 
+	// a report over the limit leaves out the draft's text, which the change itself has. Each run draws the tasks it drafts
+	// from, so two reports differ by some bytes: the limit is one that no report with its text keeps to
+	whole := proposal.report
+	evaluation, _, agents = drafting()
+	evaluation.settings.TemplateEval = DefaultProgramTemplateEvalSettings()
+	evaluation.settings.TemplateEval.QuoteMaxByteCount = len(whole) / 2
+	outcome, proposals, err = evaluation.runForTest(t)
+	if err != nil || len(proposals) != 1 || proposals[0].text != proposal.text || !strings.Contains(whole, "Best: run make all.") ||
+		strings.Contains(proposals[0].report, "Best: run make all.") || !strings.Contains(proposals[0].report, `"verdict": "helps"`) {
+		t.Fatalf("a report of about %d bytes, twice the limit, came to %+v with %+v: %v", len(whole), outcome, proposals, err)
+	}
+
 	evaluation, _, agents = drafting()
 	agents.private = true
 	outcome, proposals, err = evaluation.runForTest(t)
 	if err != nil || len(proposals) != 0 || len(agents.evidence) != 0 || len(outcome.Notes) != 1 || !strings.Contains(outcome.Notes[0].Text, "private") || len(outcome.Reports) != 1 {
 		t.Fatalf("private runs came to %+v with %d proposals: %v", outcome, len(proposals), err)
+	}
+}
+
+// A runner without the suite's command measures nothing, and the person reads which command it lacks.
+func TestProgramTemplateEvaluationMissingCommand(t *testing.T) {
+	evaluation, rooms, agents := newTemplateEvalTest(t, 9, map[string]string{"AGENTS.md": "Run make.\n"})
+	evaluation.run.approval.Schedule.RunnerName = "build1"
+	rooms.unstarted = &exec.Error{Name: "uv", Err: exec.ErrNotFound}
+	outcome, proposals, err := evaluation.runForTest(t)
+	if !errors.Is(err, exec.ErrNotFound) || !strings.HasSuffix(err.Error(), "Tests can't run: uv isn't installed in build1") || len(outcome.Reports) != 0 || len(proposals) != 0 || agents.works != 0 {
+		t.Fatalf("after %d agents: %+v, %v", agents.works, outcome, err)
 	}
 }
 

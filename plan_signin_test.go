@@ -324,6 +324,21 @@ func TestPlanSigninWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
 	}
 }
 
+// The company has answered while another device of the person's is making a repo for a login of its own: this device waits
+// for that repo to settle before it says whether a login stands, so the person's sign-in is not lost to it.
+func TestPlanSigninBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	flow := fixture.code("approve")
+	reads := fixture.deviceA.HalfMadeRepoForTest(1, fixture.clock)
+	result, err := flow.Wait(t.Context())
+	if err != nil || result == nil || result.How != sidecar.PlanSigninNew || fixture.world.Connection(result.Entry.RepoId).State != sidecar.ConnectionStateActive {
+		t.Fatalf("the sign-in beside a repo that settled answered %+v, %v", result, err)
+	}
+	if reads() < 2 {
+		t.Errorf("the other device's repo was read %d times", reads())
+	}
+}
+
 // A policy change after authorization stops the exchange on every device.
 func TestPlanSigninChecksPolicyOnEveryDevice(t *testing.T) {
 	fixture := newTestSigninWorld(t)

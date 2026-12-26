@@ -273,6 +273,7 @@ func NewIngest(args *IngestArgs) *Ingest {
 	server.threadSession = self.threadSession
 	server.stateLock.Unlock()
 	server.SetHookCapture(self.captureHook)
+	server.SetHookMissed(self.noteMissed)
 	if self.restore != nil {
 		server.SetHookHolds(self.restore.HookHolds())
 		// run_restore reads the same points (MCP-M3-22)

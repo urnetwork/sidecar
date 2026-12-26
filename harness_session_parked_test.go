@@ -139,6 +139,10 @@ func TestSessionClaimTurnsNeverWaitForStore(t *testing.T) {
 	case <-wall.Done():
 		t.Fatal("no turn had the claim read beside it")
 	}
+	world.router.script(harnessTextCall("Two notes were taken."))
+	if err := agent.Compact(wall, ""); errors.Is(err, ErrSessionClaimUnavailable) || wall.Err() != nil {
+		t.Fatal("a compaction waited for the store", err)
+	}
 
 	current := testParkedTakeover(t, agent, second)
 	close(store.released)

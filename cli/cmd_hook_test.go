@@ -68,6 +68,9 @@ func newTestHookCli(t *testing.T, socketPath string) (*urCli, *bytes.Buffer, *by
 	cli.ingest.HookTaskTimeout = 2 * exitTimeout
 	cli.ingest.HookTaskAskTimeout = exitTimeout
 	cli.ingest.HookContextTimeout = exitTimeout
+	// never the state folder of whoever runs the test, where a hook would leave its note
+	stateDirectory := t.TempDir()
+	cli.stateDirectory = func(instance string) (string, error) { return stateDirectory, nil }
 	return cli, stdout, stderr
 }
 
@@ -284,30 +287,39 @@ func (self *testHookDeadline) pass() {
 // The payload reaches the daemon whole, in hook mode with the harness named, and Claude Code's stdout stays empty,
 // since its SessionStart puts stdout into the model's context and this daemon gives none.
 func TestHookPassesPayloadWhole(t *testing.T) {
-	directory := shortTestDirectory(t)
-	hookDaemon := startTestHookDaemon(t, directory)
-	cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
-	// the folder of the Grok Build TUI that may run the hook, which the daemon looks for its entries in
-	grokHome := filepath.Join(directory, "grok-home")
-	cli.getenv = func(name string) string {
-		if name == "GROK_HOME" {
-			return grokHome
+	for _, row := range []struct {
+		args []string
+		tui  bool
+	}{
+		{args: []string{"claude"}},
+		// the entry the Grok Build TUI's own configuration runs names it, so the daemon tells it from grok's hooks
+		{args: []string{"grok", "--tui"}, tui: true},
+	} {
+		directory := shortTestDirectory(t)
+		hookDaemon := startTestHookDaemon(t, directory)
+		cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
+		// the folder of the Grok Build TUI that may run the hook, which the daemon looks for its entries in
+		grokHome := filepath.Join(directory, "grok-home")
+		cli.getenv = func(name string) string {
+			if name == "GROK_HOME" {
+				return grokHome
+			}
+			return ""
 		}
-		return ""
-	}
-	payload := `{"session_id":"s1","cwd":"/tmp/sidecartest/project","hook_event_name":"SessionStart","source":"startup"}`
-	finished := runTestHook(t.Context(), cli, payload, "claude")
-	call := hookDaemon.next(t, finished)
-	close(call.release)
-	if code := awaitTestHook(t, finished); code != urExitOk {
-		t.Fatalf("exit %d; stderr %q", code, stderr.String())
-	}
-	if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "claude" || string(call.params.Payload) != payload ||
-		call.params.ByteCount != int64(len(payload)) || call.params.Oversize || call.params.Tui || call.params.GrokHome != grokHome {
-		t.Errorf("the daemon took %+v %+v", call.hello, call.params)
-	}
-	if stdout.Len() != 0 || stderr.Len() != 0 {
-		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+		payload := `{"session_id":"s1","cwd":"/tmp/sidecartest/project","hook_event_name":"SessionStart","source":"startup"}`
+		finished := runTestHook(t.Context(), cli, payload, row.args...)
+		call := hookDaemon.next(t, finished)
+		close(call.release)
+		if code := awaitTestHook(t, finished); code != urExitOk {
+			t.Fatalf("%v: exit %d; stderr %q", row.args, code, stderr.String())
+		}
+		if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != row.args[0] || string(call.params.Payload) != payload ||
+			call.params.ByteCount != int64(len(payload)) || call.params.Oversize || call.params.Tui != row.tui || call.params.GrokHome != grokHome {
+			t.Errorf("%v: the daemon took %+v %+v", row.args, call.hello, call.params)
+		}
+		if stdout.Len() != 0 || stderr.Len() != 0 {
+			t.Errorf("%v: stdout %q, stderr %q", row.args, stdout.String(), stderr.String())
+		}
 	}
 }
 

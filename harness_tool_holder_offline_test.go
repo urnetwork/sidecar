@@ -141,7 +141,7 @@ func TestHarnessHolderOfflineNamesNobodyForARepoAnIslandBrings(t *testing.T) {
 	}
 	words := answer.Error()
 	if !strings.HasPrefix(words, EvsHolderOfflineCode+": ") || !strings.Contains(words, "still moving") || !strings.Contains(words, "send the same call again") ||
-		strings.Contains(words, "is offline") || strings.Contains(words, Id{}.String()) {
+		strings.Contains(words, "is offline") || strings.Contains(words, "its holder") || strings.Contains(words, Id{}.String()) {
 		t.Fatalf("reads as %q", words)
 	}
 }

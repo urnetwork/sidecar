@@ -68,9 +68,10 @@ func newTestPrivateCreator(t *testing.T, net *testConfigNet, device testConfigDe
 	}
 	test.client.args.PrivateCreate = func(ctx context.Context, client *EvsClient, args *EvsCreateRepoArgs) error {
 		return directoryReadyPrivateRepo(ctx, client, args.Kind, &directoryPrivateRepoArgs{
-			directory: func() (Id, bool) { return NewDirectoryAuthView(net.log.State()).Directory() },
-			state:     net.log.State,
-			catchUp:   func(ctx context.Context) error { return nil },
+			fileStatement: args.FileStatement,
+			directory:     func() (Id, bool) { return NewDirectoryAuthView(net.log.State()).Directory() },
+			state:         net.log.State,
+			catchUp:       func(ctx context.Context) error { return nil },
 			teamTier: func(ctx context.Context) (bool, error) {
 				creator.stateLock.Lock()
 				defer creator.stateLock.Unlock()
@@ -213,6 +214,24 @@ func TestPrivateCreateOnAnAdminDeviceFilesTheDirectoryFirst(t *testing.T) {
 	}
 	if len(member.created) != 1 || member.created[0].RepoId != later.RepoId() || !member.created[0].Private || !member.directoryStood[0] {
 		t.Errorf("RepoCreated %+v", member.created)
+	}
+}
+
+// A private create a person confirmed files the directory it needs through the person's poster, as it files the repo: a
+// daemon's own client has none.
+func TestPrivateCreateFilesTheDirectoryThroughItsOwnPoster(t *testing.T) {
+	team := newTestConfigTeam(t)
+	creator := newTestPrivateCreator(t, team.testConfigNet, team.adminB, true)
+	person := creator.client.args.FileStatement
+	creator.client.args.FileStatement = nil
+	if _, err := creator.client.CreateRepo(t.Context(), &EvsCreateRepoArgs{
+		Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: "design notes", Private: true, Confirmed: true, FileStatement: person,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantKinds := []protocol.RepoKind{protocol.RepoKind_REPO_KIND_DIRECTORY, protocol.RepoKind_REPO_KIND_GENERAL}
+	if !slices.Equal(creator.postedKinds(), wantKinds) {
+		t.Fatalf("the person's poster filed %v", creator.postedKinds())
 	}
 }
 

@@ -222,6 +222,66 @@ func TestSupportHintComponentHoldsTheTopic(t *testing.T) {
 	}
 }
 
+// A push client on a test dispatcher that applied its start's page of versions, which names topics, before any of the
+// generation's components subscribed. A page's versions are kept as applied, so no later page names them again.
+func newTestAppliedPush(t *testing.T, topics ...string) *testSubprotocol {
+	t.Helper()
+	fixture := newTestSubprotocol(t, nil)
+	page := &protocol.PushReset{Epoch: 1, Complete: true, Versions: []*protocol.TopicVersion{{Topic: PushTopicTeam, Version: 1}}}
+	for _, topic := range topics {
+		page.Versions = append(page.Versions, &protocol.TopicVersion{Topic: topic, Version: 7})
+	}
+	serve := make(chan struct{})
+	pushClient, err := newPushClient(t.Context(), &PushClientEnv{
+		Subprotocol: fixture.subprotocol,
+		Store:       newTestPushStore(),
+		Clock:       newTestEnvelopeClock(),
+		Log:         NewNoopLogger(),
+	}, func(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
+		select {
+		case <-serve:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return &protocol.PollResponse{Reset_: page}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pushClient.Close)
+	applied := make(chan PushNotice, 4)
+	remove, err := pushClient.Subscribe(PushTopicTeam, func(notice PushNotice) { applied <- notice })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	close(serve)
+	testAwait(t, applied, "the start's page of versions")
+	return fixture
+}
+
+// A generation's push may apply the page that says the conversation moved before the client's part attaches. The
+// client is told as it attaches, and reads what moved while the device was away.
+func TestSupportHintComponentHearsWhatMovedBeforeIt(t *testing.T) {
+	for _, moved := range []bool{true, false} {
+		world := newTestSupportWorld(t)
+		topics := []string{}
+		if moved {
+			topics = append(topics, PushTopicSupport)
+		}
+		fixture := newTestAppliedPush(t, topics...)
+		if testSupportWoke(world.client) {
+			t.Fatal("the client was woken before its part attached")
+		}
+		if err := (&supportHintComponent{client: world.client}).Attach(&SidecarEnv{Ctx: t.Context(), Subprotocol: fixture.subprotocol}); err != nil {
+			t.Fatal(err)
+		}
+		if woke := testSupportWoke(world.client); woke != moved {
+			t.Errorf("a page before the component that names the topic %t woke the client %t", moved, woke)
+		}
+	}
+}
+
 // The fake service's transport: it counts the member's event reads and holds the next one, once asked, after the
 // service has taken its view of the events and before the client reads the answer, until released.
 type testSupportReadTransport struct {

@@ -7,6 +7,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -225,6 +227,61 @@ func TestEnclaveLossReturnsAnUnkeptMonth(t *testing.T) {
 		if released := slices.Contains(test.effects, "release"); (first != nil) != released || second != nil || !slices.Equal(world.effects, test.effects) {
 			t.Fatalf("%+v: %v, then %v, %v", test, world.effects, first, second)
 		}
+	}
+}
+
+// A launch host that hands its device's lifecycle to the installation, and is asked nothing else.
+type testEnclaveLifecycleHost struct {
+	EnclaveLaunchHost
+	lifecycle *EnclaveLifecycle
+}
+
+// The lifecycle the installation takes.
+func (self *testEnclaveLifecycleHost) DeviceLifecycle() *EnclaveLifecycle { return self.lifecycle }
+
+// The device that installs its launch host gives its keeper the way to return a month: the loss of an enclave nobody
+// keeps sets its reserve off at the API, once.
+func TestEnclaveLaunchHostReturnsAnUnkeptMonth(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	store := world.keeper.Store
+	read, err := store.Read(t.Context(), world.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.File.Keeper = nil
+	if _, err := store.Write(t.Context(), read, read.File); err != nil {
+		t.Fatal(err)
+	}
+	asked := []string{}
+	compute := newTestComputeClient(t, newTestComputeHost(t, testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"POST /compute/reserve": func(request *http.Request, body []byte) (int, string) {
+			asked = append(asked, string(body))
+			return http.StatusOK, `{"reserve":null,"returned_nano_usd":2000000000}`
+		},
+	})), nil)
+	device := newSidecarBase(nil, cheapKeychainSettings())
+	device.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
+		testAreasEntry(sidecarModelsComponentName, &sidecarModels{enclaves: store}),
+		testAreasEntry(enclaveClientComponentName, &EnclaveClient{}),
+		testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{check: &ComputeDisclosureCheck{}}),
+		testAreasEntry(computeClientComponentName, compute),
+	}})
+	uninstall, err := device.InstallEnclaveLaunchHost(&testEnclaveLifecycleHost{
+		EnclaveLaunchHost: &testEnclaveLaunch{}, lifecycle: &EnclaveLifecycle{Sidecar: device, Store: store, Keeper: world.keeper},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uninstall()
+	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+	world.facts.ProviderLost = true
+	for range 3 {
+		if _, err := world.keeper.Housekeep(t.Context(), world.enclaveId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{fmt.Sprintf(`{"enclave_id":%q,"on":false}`, world.enclaveId)}; !slices.Equal(asked, want) {
+		t.Fatalf("the passes over the lost enclave asked %q of its month, want %q", asked, want)
 	}
 }
 

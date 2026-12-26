@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A daemon over a real socket hosting core as its one network, serving the connection methods.
@@ -199,5 +200,71 @@ func TestDaemonConnectionRefusalCodes(t *testing.T) {
 	}
 	if reply := NewDaemonConnectionRefusalReply(errors.New("a fault that is no refusal")); reply != nil {
 		t.Fatalf("a fault answered a refusal: %+v", reply)
+	}
+}
+
+// Every read a person's connections screen or ur asks of the daemon is made again where a change of the network's holds
+// the first: the list, one connection, the plan of its disconnect, the sign-in again that finds it by its label, and the
+// services to choose from with and without their disclosures.
+func TestDaemonConnectionReadsWaitOutAChange(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	began := errors.New("the sign-in began")
+	read.core.compute.Store(newSidecarComputeComponents(read.core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(connectionComponentName, func(*Sidecar) (*ConnectionStore, error) {
+			return read.device.store, nil
+		}, nil),
+		newSidecarComputeRegistration(connectComponentName, func(*Sidecar) (*connectComponent, error) {
+			return &connectComponent{connector: &Connector{store: func() (*ConnectionStore, error) { return nil, began }}}, nil
+		}, nil),
+	}))
+	catalogue := newTestConnectionServiceWorld(t)
+	catalogue.offer(1, testConnectionServiceDefinitions(),
+		testConnectionServiceDisclosure("connect:zeta", 1, "Zeta summary"), testConnectionServiceDisclosure("connect:alpha", 1, "Alpha summary"))
+	clock := &testConnectionWaitClock{Clock: RealClock{}, now: time.Now()}
+	read.core.clock, catalogue.core.clock = clock, clock
+	methods := map[string]*DaemonMethod{}
+	for _, method := range DaemonConnectionMethods() {
+		methods[method.Name] = method
+	}
+	for _, row := range []struct {
+		core    *Sidecar
+		method  string
+		params  any
+		refusal string
+		err     error
+	}{
+		{core: read.core, method: DaemonMethodConnectionsLs, params: &DaemonConnectionsParams{}},
+		{core: read.core, method: DaemonMethodConnectionsShow, params: &DaemonConnectionLabelParams{Label: "personal"}},
+		// the read found the connection, and this core has nothing that ends one
+		{core: read.core, method: DaemonMethodConnectionsDisconnectPlan, params: &DaemonConnectionLabelParams{Label: "personal"}, refusal: DaemonConnectionCodeUnavailable},
+		{core: read.core, method: DaemonMethodConnectionsConnect, params: &DaemonConnectionConnectParams{Purpose: ConnectPurposeUseHere, Label: "personal"}, err: began},
+		{core: catalogue.core, method: DaemonMethodConnectionsServices, params: &DaemonConnectionsParams{}},
+		{core: catalogue.core, method: DaemonMethodConnectionsDisclosures, params: &DaemonConnectionDisclosuresParams{}},
+	} {
+		params, err := json.Marshal(row.params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := true
+		release := func() {
+			if held {
+				held = false
+				row.core.enrollLock.Unlock()
+			}
+		}
+		row.core.enrollLock.Lock()
+		clock.waits, clock.change = 0, release
+		result, err := methods[row.method].Handler(t.Context(), &DaemonCall{
+			Hello: &DaemonHello{Mode: DaemonModeControl}, Params: params, Sidecar: row.core, Confirmed: true,
+			Notify: func(string, any) error { return nil },
+		})
+		release()
+		refusal := ""
+		if reply, ok := result.(*DaemonConnectionRefusalReply); ok && reply.Refusal != nil {
+			refusal = reply.Refusal.Code
+		}
+		if !errors.Is(err, row.err) || refusal != row.refusal || clock.waits != 1 {
+			t.Errorf("%s beside a change answered %+v, refusal %q, %v, after %d waits", row.method, result, refusal, err, clock.waits)
+		}
 	}
 }

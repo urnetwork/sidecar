@@ -190,6 +190,47 @@ func TestEvsGitBoundHearsTheWholeErrorOutput(t *testing.T) {
 	}
 }
 
+// Only git's own answer about its input says that the same input fails again. A git the system starved, that found no
+// room, or that its time bound ended, may do it the next time.
+func TestEvsGitRefusedIsItsAnswerAboutItsInput(t *testing.T) {
+	for _, c := range []struct {
+		exit EvsGitExitError
+		want bool
+	}{
+		{exit: EvsGitExitError{Command: "fetch", Code: 128}, want: true},
+		{exit: EvsGitExitError{Command: "rev-list", Code: 1}, want: true},
+		{exit: EvsGitExitError{Command: "fetch", Code: 128, Starved: true}},
+		{exit: EvsGitExitError{Command: "fetch", Code: 128, DiskFull: true}},
+		{exit: EvsGitExitError{Command: "fetch", Code: -1, TimedOut: true}},
+	} {
+		if refused := evsGitRefused(fmt.Errorf("main: %w", &c.exit)); refused != c.want {
+			t.Errorf("%+v is git's refusal: %t, want %t", c.exit, refused, c.want)
+		}
+	}
+}
+
+// git says that a file it streams does not match its name, and goes on to end as if it had read it: the branch that
+// reaches it does not read whole.
+func TestEvsGitReadsNoBranchWholeWhoseFileMismatchesItsName(t *testing.T) {
+	for _, c := range []struct {
+		says string
+		want bool
+	}{
+		{says: "Reading: 1", want: true},
+		{says: "error: hash mismatch 1234"},
+	} {
+		dir := t.TempDir()
+		git := filepath.Join(dir, "git")
+		if err := os.WriteFile(git, []byte("#!/bin/sh\necho '"+c.says+"' >&2\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mount := &EvsLocalRepo{BareDir: dir, git: &EvsGitRunner{gitPath: git, home: dir, clock: newTestEnvelopeClock(), settings: DefaultEvsSettings()}}
+		if whole, err := mount.readsWhole(t.Context(), EvsGitOid{1}); err != nil || whole != c.want {
+			t.Errorf("a git that says %q read the branch whole: %t, %v", c.says, whole, err)
+		}
+	}
+}
+
 // A command that says a word now and then ends all the same, or a disk that gives a byte an hour would hold it for good.
 func TestEvsGitBoundEndsACommandThatOnlyTrickles(t *testing.T) {
 	clock := newTestEnvelopeClock()

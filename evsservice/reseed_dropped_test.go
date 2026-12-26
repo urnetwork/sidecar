@@ -2,6 +2,7 @@ package evsservice
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -292,6 +293,77 @@ func TestReseedGoesPastDroppedSegments(t *testing.T) {
 	fromLate.checkKeptSegment(written)
 	if result.DroppedCount != len(written) {
 		t.Fatalf("%d of the dropped versions' %d segments left out, of a mirror made after the job", result.DroppedCount, len(written))
+	}
+}
+
+// A version written on one that a DROP took names content of it, and all that the new site holds of the base is its
+// stand-in, which names no content but still the base's hash. So nothing is asked of what such a version names, be its
+// base the path's newest version or a source it reuses; one written on a version the site does hold is held to it.
+func TestReseedTakesAVersionWrittenOverADroppedOne(t *testing.T) {
+	check := newCheckFixture(t)
+	marshal := func(entry *protocol.EvsEntryVersion) []byte {
+		t.Helper()
+		entryBytes, err := proto.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entryBytes
+	}
+	pushId := testId("the push of a dropped version")
+	baseSha256, segmentId := sha256.Sum256([]byte("the dropped version")), sha256.Sum256([]byte("its segment"))
+	entryOf := func(version uint64, locator *protocol.EvsLocator) *protocol.EvsEntryVersion {
+		return &protocol.EvsEntryVersion{Version: version, PushId: pushId.Bytes(), Chain: []*protocol.EvsLocator{locator}}
+	}
+	inline := uint32(protocol.EvsLocatorKind_EVS_LOCATOR_INLINE)
+	standIn := entryOf(1, &protocol.EvsLocator{Kind: inline, Id: baseSha256[:]})
+	held := entryOf(1, &protocol.EvsLocator{Kind: inline, Inline: []byte("content")})
+	written := marshal(entryOf(2, &protocol.EvsLocator{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: segmentId[:]}))
+	writtenSha256 := sha256.Sum256(written)
+	tokenPath := sidecar.EvsTokenPath{{1}}
+	attempt := &pushAttempt{needsFormat2: true, reseed: &reseedAttempt{}}
+	for _, c := range []struct {
+		name   string
+		newest *protocol.EvsEntryVersion
+		reuses []*ReuseRead
+		taken  bool
+	}{
+		{name: "on a dropped version", newest: standIn, taken: true},
+		{name: "reusing a dropped version", newest: held, taken: true, reuses: []*ReuseRead{{
+			Reuse: &sidecar.EvsReuse{RefId: check.refId, EntryVersion: 1}, EntryVersion: standIn,
+		}}},
+		{name: "on a version held", newest: held},
+	} {
+		view := &PushView{
+			RepoId:    check.repoId,
+			Statement: &sidecar.EvsStatement{Push: &protocol.EvsPush{RefId: check.refId.Bytes(), SignerSidecarId: check.signerId.Bytes()}},
+			Payload: &sidecar.EvsCheckedPayload{Changes: []*sidecar.EvsCheckedChange{{
+				Change: &protocol.EvsChange{BaseEntryVersion: 1, EntrySha256: writtenSha256[:]}, TokenPath: tokenPath, EntryVersion: written,
+			}}},
+			Paths: map[string]*PathRead{tokenPath.KeyString(): {Newest: &EvsNewest{
+				Exists: true, Version: 1, IndexVersion: &protocol.EvsIndexVersion{EntryVersion: marshal(c.newest)},
+			}}},
+			Reuses: c.reuses,
+		}
+		citations, _, refusal := evsCitationsWith(view, nil, nil)
+		requireCheckPass(t, c.name+", its citations", refusal)
+		if c.taken {
+			requireCheckPass(t, c.name, attempt.checkReseedObjects(view))
+			if len(citations) != 0 {
+				t.Errorf("%s: %d citations asked of the dropped version", c.name, len(citations))
+			}
+			continue
+		}
+		requireCheckRefusal(t, c.name, attempt.checkReseedObjects(view), EvsCheckReasonSegmentUnknown)
+		if len(citations) != 1 {
+			t.Errorf("%s: %d citations", c.name, len(citations))
+		}
+	}
+
+	view := &PushView{Paths: map[string]*PathRead{tokenPath.KeyString(): {Newest: &EvsNewest{
+		Exists: true, Version: 1, IndexVersion: &protocol.EvsIndexVersion{EntryVersion: marshal(standIn)},
+	}}}}
+	if entrySha256, refusal := evsPathNewestEntryHash(view, tokenPath); refusal != nil || !bytes.Equal(entrySha256, baseSha256[:]) {
+		t.Errorf("the hash of a dropped newest version: %x, %v", entrySha256, refusal)
 	}
 }
 
