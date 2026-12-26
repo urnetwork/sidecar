@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"slices"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -25,8 +26,11 @@ type urTlsKeyRotateParams struct {
 	Suspected bool `json:"suspected,omitempty"`
 }
 
-// tls.key.rotate's reply: the new key is set, and its certificate on order.
-type urTlsKeyRotateReply struct{}
+// tls.key.rotate's reply: the new key is set.
+type urTlsKeyRotateReply struct {
+	// A certificate on the old key serves now, and the new key's is on order. A device that never needed one orders none.
+	Serving bool `json:"serving,omitempty"`
+}
 
 func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urTlsKeyMethods)
@@ -50,7 +54,8 @@ func urTlsKeyMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := call.Sidecar.RotateTlsKey(ctx, params.Suspected); err != nil {
 					return nil, err
 				}
-				return &urTlsKeyRotateReply{}, nil
+				serving := slices.ContainsFunc(call.Sidecar.TlsCertificates(), func(info *sidecar.TlsCertificateInfo) bool { return info.Presented })
+				return &urTlsKeyRotateReply{Serving: serving}, nil
 			},
 		},
 	}
@@ -70,8 +75,13 @@ func runUrTlsKeyRotate(ctx context.Context, cli *urCli, network string, suspecte
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodTlsKeyRotate, &urTlsKeyRotateParams{Network: network, Suspected: suspected}, true, &urTlsKeyRotateReply{}); err != nil {
+	reply := &urTlsKeyRotateReply{}
+	if err := cli.callDaemon(ctx, urMethodTlsKeyRotate, &urTlsKeyRotateParams{Network: network, Suspected: suspected}, true, reply); err != nil {
 		return err
+	}
+	if !reply.Serving {
+		cli.printf("a new TLS key is set: this device serves no certificate now, and its next one is on the new key\n")
+		return nil
 	}
 	cli.printf("a new TLS key is set: the old one serves until the new one's certificate is installed\n")
 	if suspected {
