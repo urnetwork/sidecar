@@ -12,6 +12,7 @@ import (
 	"errors"
 	mathrand "math/rand/v2"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -407,4 +408,82 @@ func TestAShareIsAmongTheLastingApprovals(t *testing.T) {
 		t.Error("another grant is a share's")
 	}
 	_ = taken
+}
+
+// A share ends with the addresses it named: once the network draws another address block, a target inside the old one is
+// served only until that block has drained, since the address may be anybody's by then, a subnet of the same host's among
+// them. A target outside the block, on the host's own LAN, goes on. The list says of each target that it is gone, and of a
+// share with none left why it ended.
+func TestAShareEndsWithTheAddressBlockItNamed(t *testing.T) {
+	inside, outside := netip.MustParsePrefix("100.80.9.0/24"), netip.MustParsePrefix("192.168.7.0/24")
+	for name, prefixes := range map[string][]netip.Prefix{"one target in the block": {inside, outside}, "every target in the block": {inside}} {
+		ctx := context.Background()
+		world := newTestBridgeShareWorld(t, true)
+		world.withSharesRule()
+		request := &BridgeShareInviteRequest{}
+		aliases := []uint32{0x8100, 0x8200}[:len(prefixes)]
+		for _, prefix := range prefixes {
+			request.Targets = append(request.Targets, &BridgeShareTargetRequest{Host: world.hostId, Prefix: prefix})
+		}
+		invite, err := world.filer.Invite(ctx, world.confirmed(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.completed(invite, aliases...)
+		preview, err := world.filer.PreviewShare(ctx, world.confirmed(), invite.ShareId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := world.filer.ActivateShare(ctx, world.confirmed(), preview, 30*24*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		world.install()
+		served := func() (targets []netip.Prefix) {
+			_, rules := testBridgeCompile(t, world.compileView(), &BridgeCompileLocal{SidecarId: world.hostId, ShareTables: []*BridgeShareRow{world.server.row(invite.ShareId)}})
+			for _, share := range rules.GetShares() {
+				for _, target := range share.GetTargets() {
+					prefix, err := bridgePrefixOf(target.GetTarget())
+					if err != nil {
+						t.Fatal(err)
+					}
+					targets = append(targets, prefix.netip())
+				}
+			}
+			return
+		}
+		if got := served(); !slices.Equal(got, prefixes) {
+			t.Fatalf("%s: before the change the host serves %v", name, got)
+		}
+
+		drained := world.clock.Now().Add(24 * time.Hour)
+		next := world.net.sign(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_BLOCK, &bridge.BridgeBlock{
+			Ipv4Prefix: testBridgePrefix(100, 91, 0, 0, 16), PreviousPrefix: testBridgePrefix(100, 80, 0, 0, 16), DrainUntil: drained.UnixMilli(),
+		})
+		if _, err := world.heads.SaveHead(ctx, func(head *ConfigHead) (*ConfigHead, error) {
+			return head.WithFile(ConfigHeadBridgeBlockPath, next)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := served(); !slices.Equal(got, prefixes) {
+			t.Errorf("%s: while the old block drains the host serves %v", name, got)
+		}
+		if share := world.listed(world.filer, invite.ShareId); share == nil || share.State != BridgeShareStateOn {
+			t.Errorf("%s: while the old block drains the list says %+v", name, share)
+		}
+
+		// the log's time is what the host judges the drain by
+		world.advance(25 * time.Hour)
+		world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{Header: world.net.header(), Owners: [][]byte{world.net.ownerMemberId.Bytes()}})
+		world.install()
+		if got := served(); !slices.Equal(got, prefixes[1:]) {
+			t.Errorf("%s: after the old block drained the host serves %v", name, got)
+		}
+		share := world.listed(world.filer, invite.ShareId)
+		if share == nil || len(share.Targets) != len(prefixes) || !share.Targets[0].Gone || len(prefixes) == 2 && share.Targets[1].Gone {
+			t.Fatalf("%s: the list after the drain: %+v", name, share)
+		}
+		if ended := share.State == BridgeShareStateEnded && share.Reason == BridgeShareReasonAddressesChanged; ended != (len(prefixes) == 1) {
+			t.Errorf("%s: the list says %s, %s", name, share.State, share.Reason)
+		}
+	}
 }

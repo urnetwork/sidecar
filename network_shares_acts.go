@@ -24,9 +24,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A share with another network: what is given, taken, turned on or used.
-const HarnessSaveNetworkShare HarnessSave = "network_share"
-
 // How long a confirmed act may wait for its approval without the key being asked again.
 const networkShareConfirmedFor = 30 * time.Minute
 
