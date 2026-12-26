@@ -14,8 +14,9 @@ type ProgramSettings struct {
 	importStore programImportStore
 	// Takes why a page was read again, nil for nobody.
 	importReread func(error)
-	// How many times an installed import's page is read while the import changes under the read, as long as the first
-	// read began within ImportReadRetryWindow (§43.13). Zero reads it once.
+	// How many times an installed import's page is read while the import changes under the read (§43.13): a read that
+	// found it changed is made again where it began within ImportReadRetryWindow of the first, however long it took, so
+	// a slow device's gets its second. Zero of either reads it once.
 	ImportReadTryMaxCount int
 	ImportReadRetryWindow time.Duration
 	// The pause before the second of those reads, doubled before each later one, so that one change of the import, such
