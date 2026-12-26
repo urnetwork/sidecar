@@ -225,6 +225,15 @@ func (self *Sidecar) memberRevokeState() (*ConfigState, error) {
 	return nil, ErrMemberPlanNoState
 }
 
+// Has the person confirm a removal as it is signed: a browser's (config_member_remove_browser.go), whose key is asked
+// also where the log asks for no check. An error of either signs nothing.
+type memberRevokeAsking struct {
+	// Asks the person over the act's countersigned bytes, where no presence check covers them.
+	person func(ctx context.Context, countersigned []byte) error
+	// Runs after the person's yes and right before the signature.
+	confirmed func() error
+}
+
 // Signs and posts a MemberRevoke of memberId as the person confirmed it (origin), re-planned at the newest verified
 // state, where it must still be the plan of planId (MemberRevokePlan.PlanId), which they were shown; at k > 1 its AuthorityProposal, whose cosigns other admin devices give. Refused through MCP, a hook or an
 // unconfirmed call (D-CORE-13), and with the presence check the log asks run by check, nil for none: a covered act with
@@ -245,10 +254,9 @@ func (self *Sidecar) SignMemberRevoke(ctx context.Context, memberId Id, planId s
 }
 
 // The act of plan, just read at the newest state, on a confirmation the caller has established: a person's, or for the
-// indexer ServiceSettings.scim_signer names, that designation (config_scim_signer.go). confirmed, where it is given,
-// runs after the person's own yes and right before the signature, and its error signs nothing: a browser's removal
-// (config_member_remove_browser.go), whose key is asked also where the log asks for no check.
-func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePlan, check SidecarPresenceCheck, confirmed func() error) (*MemberRevocation, error) {
+// indexer ServiceSettings.scim_signer names, that designation (config_scim_signer.go), and asking is nil. asking is how
+// a caller that has no confirmation yet gets one here, over the bytes that are signed.
+func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePlan, check SidecarPresenceCheck, asking *memberRevokeAsking) (*MemberRevocation, error) {
 	memberId := plan.MemberId
 	authority := self.authority()
 	if authority == nil {
@@ -283,12 +291,14 @@ func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePla
 		return nil, err
 	case covered && check == nil:
 		return nil, ErrSidecarActPresence
-	case !covered && confirmed != nil:
-		if err := self.confirmTeamAct(ctx, countersigned); err != nil {
+	case !covered && asking != nil:
+		if err := asking.person(ctx, countersigned); err != nil {
 			return nil, err
 		}
 	}
-	act.ready = confirmed
+	if asking != nil {
+		act.ready = asking.confirmed
+	}
 	revocation := &MemberRevocation{Plan: plan}
 	if proposal {
 		revocation.ProposalId = act.proposalId(0)

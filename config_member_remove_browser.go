@@ -193,21 +193,24 @@ func (self *Sidecar) RemoveMember(ctx context.Context, shown *MemberRemoval, che
 		return nil, deny(ctx)
 	}
 	denied := false
-	revocation, err := self.signMemberRevoke(ctx, removal.Plan, check, func() error {
-		if _, err := still(); err != nil {
-			return err
-		}
-		if err := self.keepRemovalOwed(removal); err != nil {
-			return err
-		}
-		if err := deny(ctx); err != nil {
-			if !errors.Is(err, ErrMemberAnswerUnknown) {
-				return errors.Join(err, self.dropRemovalOwed(removal.MemberId))
+	revocation, err := self.signMemberRevoke(ctx, removal.Plan, check, &memberRevokeAsking{
+		person: self.confirmTeamAct,
+		confirmed: func() error {
+			if _, err := still(); err != nil {
+				return err
 			}
-			return err
-		}
-		denied = true
-		return nil
+			if err := self.keepRemovalOwed(removal); err != nil {
+				return err
+			}
+			if err := deny(ctx); err != nil {
+				if !errors.Is(err, ErrMemberAnswerUnknown) {
+					return errors.Join(err, self.dropRemovalOwed(removal.MemberId))
+				}
+				return err
+			}
+			denied = true
+			return nil
+		},
 	})
 	switch {
 	case !denied:
