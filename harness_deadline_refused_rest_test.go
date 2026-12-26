@@ -256,6 +256,13 @@ func TestHarnessDeadlineKeepsAStepWhoseEditWasRefused(t *testing.T) {
 		if meter := agent.deadlineMeter(world.clock.Now()).text(); meter != "0 of 60 min · first pass 0 of 2 · about 10 min for it" {
 			t.Fatalf("the clock reads %q", meter)
 		}
+		// the next check starts anew, and knows still which file the refusal left as it was
+		agent.startAmplifier()
+		steps, _ := agent.run.work.deadlinePlan()
+		agent.checkStepOutputs(steps.Steps)
+		if failed := agent.failedSteps(); !maps.Equal(failed, map[string]bool{"a": true}) {
+			t.Fatalf("once a new check started the steps still to make are %v, not a", failed)
+		}
 		if command {
 			if _, err := agent.workspace.WriteFile("a.json", []byte(`{"totals":[7]}`)); err != nil {
 				t.Fatal(err)
@@ -263,7 +270,7 @@ func TestHarnessDeadlineKeepsAStepWhoseEditWasRefused(t *testing.T) {
 		} else {
 			agent.recordOutcome(&harnessCallResult{writtenPath: "a.json"})
 		}
-		steps, _ := agent.run.work.deadlinePlan()
+		steps, _ = agent.run.work.deadlinePlan()
 		agent.checkStepOutputs(steps.Steps)
 		if failed := agent.failedSteps(); len(failed) != 0 {
 			t.Fatalf("command %t: once the file changed the steps still to make are %v", command, failed)
