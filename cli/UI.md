@@ -390,6 +390,10 @@ ur mail cancel <send_id> [--network=<net>]
                                     takes one of them back, asked on /dev/tty
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
+ur mail tls [--network=<net>]       the domains that mail goes to from this device although their mail server can't be
+                                    authenticated (§14.4), each with its end
+ur mail tls allow <domain> --until=<date> [--network=<net>]
+                                    allows one until then: asked on /dev/tty, then approved. The person's alone
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
 ur mail address add <name> [--json] [--network=<net>]
                                     <name>@<net>.<root>, with mail turned on first where it is off; the person then

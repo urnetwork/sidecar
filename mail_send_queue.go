@@ -22,11 +22,12 @@ func (self *MailClient) outboxSettings() *MailOutboxSettings {
 	return DefaultMailOutboxSettings()
 }
 
-// Registers kind mail's Lookup on gate, once a gate, in place of one on an earlier gate. §16.6's gate refuses a kind
-// with no registered Lookup before its Reserve, so a caller must never find gate marked before its Lookup stands there:
-// the mark is set only once the registration has returned, and outboxLookupLock is held from the read of the mark to
-// its setting, so a send racing a Bind's first registration on a gate waits for it rather than going to the gate
-// before it. A closed client registers nothing, and a registration the client closed under takes back what it added.
+// Registers kind mail's Lookup on gate, and mail_tls_unauthenticated's with it, once a gate, in place of those on an
+// earlier gate. §16.6's gate refuses a kind with no registered Lookup before its Reserve, so a caller must never find
+// gate marked before its Lookup stands there: the mark is set only once the registration has returned, and
+// outboxLookupLock is held from the read of the mark to its setting, so a send racing a Bind's first registration on a
+// gate waits for it rather than going to the gate before it. A closed client registers nothing, and a registration the
+// client closed under takes back what it added.
 func (self *MailClient) registerOutboxLookup(gate MailConfigGate) {
 	if gate == nil {
 		return
@@ -53,7 +54,12 @@ func (self *MailClient) registerOutboxLookup(gate MailConfigGate) {
 	if previous != nil {
 		previous()
 	}
-	remove := gate.RegisterEffectLookup(SidecarActionMail, self.outboxLookup)
+	removeTlsAllow := gate.RegisterEffectLookup(SidecarActionMailTlsUnauthenticated, self.tlsAllowanceLookup)
+	removeMail := gate.RegisterEffectLookup(SidecarActionMail, self.outboxLookup)
+	remove := func() {
+		removeMail()
+		removeTlsAllow()
+	}
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -212,6 +218,7 @@ func (self *mailSendOutboxQueue) queue(ctx context.Context, args *mailSendQueueA
 		Recipients:       args.recipients,
 		Source:           args.message,
 		Flags:            args.flags,
+		Tl4Domains:       self.outbox.client.allowedTlsDomains(args.recipients),
 		ApprovalNotAfter: args.notAfter,
 	}, true, self.sent)
 	switch {
