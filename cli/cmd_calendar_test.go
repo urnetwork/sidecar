@@ -139,7 +139,7 @@ func TestUrCalendarLinkSetRefusals(t *testing.T) {
 	harnessed.underHarness = true
 	cli, output, _ = testUrCalendarCli(t, harnessed, []string{testUrCalendarPassword, "yes"})
 	if code := cli.main(context.Background(), []string{"ur", "calendar", "link", "set", "personal", "--caldav=caldav.fastmail.example", "--user=bo"}); code != urExitFailed ||
-		!strings.Contains(output.stderr.String(), "harness") {
+		!strings.Contains(output.stderr.String(), errUrCalendarUnderHarness.Error()) {
 		t.Errorf("under a harness: exit %d: %s", code, output.stderr.String())
 	}
 	if calls, _, _ := harnessed.recorded(); len(calls) != 0 {
