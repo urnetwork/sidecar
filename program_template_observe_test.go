@@ -90,10 +90,6 @@ func TestProgramTemplateMarkPastEntriesSentBetween(t *testing.T) {
 	if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted {
 		t.Fatalf("the run ended %+v: %v", result, err)
 	}
-	mark, err := sidecar.MarkProgramTemplateFindingForTest(ctx, standing, installed.Program, observed)
-	if err != nil {
-		t.Fatal(err)
-	}
 	programs := func() int {
 		t.Helper()
 		if err := world.record.Flush(ctx); err != nil {
@@ -106,6 +102,10 @@ func TestProgramTemplateMarkPastEntriesSentBetween(t *testing.T) {
 		return len(entries)
 	}
 	before := programs()
+	mark, err := sidecar.MarkProgramTemplateFindingForTest(ctx, standing, installed.Program, observed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const met = 9
 	listings := &testScheduleListings{RecordStreams: world.device.tap.RecordStreams}
 	listings.between = func(listing int) {
