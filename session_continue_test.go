@@ -433,6 +433,42 @@ func TestSessionContinueOnSecondDevice(t *testing.T) {
 	}
 }
 
+// A run that ended here a moment ago is still in the record's next batch: taking it up again sends the batch first, so it
+// goes on from the run's last turn. While the vault takes no push, that run is unknown for the reason its batch did not
+// leave, and one the vault holds is planned all the same.
+func TestSessionContinueOfARunThatEndedHereAMomentAgo(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	source, _ := testSessionContinueSource(t, world, "Which venue fits forty people?", "The loft on Fifth Street.")
+	desktop := newTestSessionHarnessHost(t, world.world, false)
+	first, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := desktop.harness.Agent(first.AgentId)
+	desktop.prompt(agent, "Book it for Friday.")
+
+	desktop.device.tap.setRepoRefused(world.world.vaultId, true)
+	if _, err := desktop.continues.Plan(t.Context(), &sidecar.SessionContinueSpec{RunId: first.NewRunId}); !errors.Is(err, sidecar.ErrSessionRunUnknown) || !errors.Is(err, errTestRecordEvsDown) {
+		t.Fatalf("a run whose batch the vault refused: %v", err)
+	}
+	if _, err := desktop.continues.Plan(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId}); err != nil {
+		t.Fatalf("a run the vault holds, while it takes no push: %v", err)
+	}
+	desktop.device.tap.setRepoRefused(world.world.vaultId, false)
+
+	second, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: first.NewRunId})
+	if err != nil {
+		t.Fatalf("a run that ended a moment ago: %v", err)
+	}
+	agent, _ = desktop.harness.Agent(second.AgentId)
+	desktop.prompt(agent, "And the caterer.")
+	requests := desktop.router.made()
+	texts := testSessionContinueTexts(requests[len(requests)-1])
+	if !slices.Contains(texts, "Book it for Friday.") || !slices.Contains(texts, "done") || texts[len(texts)-1] != "And the caterer." {
+		t.Fatalf("the request after the run's last turn: %q", texts)
+	}
+}
+
 // A phone continues a desktop's run on a smaller model: the new run's model_change names the new model and the one it
 // replaced, changed by the person, and its first call goes to the smaller model through the router, which checks it.
 func TestSessionContinueOnPhoneHostSmallerModelRecordsModelChange(t *testing.T) {
