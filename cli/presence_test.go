@@ -611,21 +611,21 @@ func TestLoginOffersAPresenceKey(t *testing.T) {
 	target := &testUrPresenceKeysTarget{authenticator: true}
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, _, _ := newTestUrCli(daemon.socketPath)
-	if err := urOfferPresenceKey(context.Background(), cli); err != nil || target.added != 0 {
+	if err := urOfferPresenceKey(context.Background(), cli, ""); err != nil || target.added != 0 {
 		t.Fatalf("no terminal: %v, %d added", err, target.added)
 	}
 	tty := &testTty{lines: []string{"y"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
-	if err := urOfferPresenceKey(context.Background(), cli); err != nil || target.added != 1 {
+	if err := urOfferPresenceKey(context.Background(), cli, ""); err != nil || target.added != 1 {
 		t.Fatalf("a yes: %v, %d added", err, target.added)
 	}
 	tty = &testTty{lines: []string{"y"}}
-	if err := urOfferPresenceKey(context.Background(), cli); err != nil || target.added != 1 || tty.written.Len() != 0 {
+	if err := urOfferPresenceKey(context.Background(), cli, ""); err != nil || target.added != 1 || tty.written.Len() != 0 {
 		t.Errorf("offered again with a key held: %d added, %q", target.added, tty.written.String())
 	}
 	target.authenticator = false
 	target.keys = nil
-	if err := urOfferPresenceKey(context.Background(), cli); err != nil || target.added != 1 {
+	if err := urOfferPresenceKey(context.Background(), cli, ""); err != nil || target.added != 1 {
 		t.Errorf("offered with no authenticator: %v, %d added", err, target.added)
 	}
 }

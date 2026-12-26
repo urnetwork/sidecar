@@ -64,7 +64,7 @@ func TestLoginSaysTheWaitWhenAnOfferFails(t *testing.T) {
 		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
 			return "ur-authkey-synthetic", func() {}, nil
 		}
-		cli.offerPresenceKey = func(context.Context, *urCli) error { return row.presence }
+		cli.offerPresenceKey = func(context.Context, *urCli, string) error { return row.presence }
 		tty := &testTty{lines: row.lines}
 		cli.openTty = func() (urTty, error) { return tty, nil }
 		code := cli.main(t.Context(), []string{"ur", "login"})
