@@ -41,7 +41,7 @@ func TestPageUnlockTakesTheKeyOriginsPasskeyAlone(t *testing.T) {
 		}},
 		{name: "Safari's frame", unlocks: true, change: func() { browser.getOrigin, browser.crossOrigin = keyOrigin, true }},
 		{name: "a window of its own", unlocks: true, change: func() { browser.getOrigin = keyOrigin }},
-		{name: "ur.io's page", change: func() {}},
+		{name: "ur.io's page", change: func() { browser.getOrigin = testPresenceOrigin }},
 		{name: "a frame under another page", change: func() {
 			browser.getOrigin, browser.crossOrigin, browser.topOrigin = keyOrigin, true, "https://phish.example"
 		}},

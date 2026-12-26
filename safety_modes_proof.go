@@ -144,7 +144,7 @@ func (self *safetyApprovalStep) isProven(place *memberHarnessConfigPlace, replac
 	if key == nil {
 		return false, nil
 	}
-	if VerifyPresenceCountersignature(&bridge.Signed{
+	if VerifyBrowserPresenceCountersignature(&bridge.Signed{
 		Body:     proof.body(place.authority.NetworkId(), place.memberId, place.vaultId, sidecarId),
 		SignerId: sidecarId.Bytes(),
 		Type:     uint32(bridge.SignedType_SIGNED_HUMAN_INPUT),

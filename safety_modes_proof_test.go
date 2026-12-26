@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -66,7 +67,7 @@ func (self *testApprovalProofWorld) proven(base uint64, change func(made *testAp
 			Version: safetyApprovalProofVersion, Base: base, Disclosure: 2, TimeMillis: self.now.UnixMilli(), Nonce: slices.Repeat([]byte{7}, 16),
 		},
 		networkId: self.authority.networkId, memberId: self.member, vaultId: self.vaultId, sidecarId: self.browser,
-		key: self.passkey, assertion: testGoodPresenceAssertion(), purpose: safetyApprovalProofPurpose,
+		key: self.passkey, assertion: testKeyOriginAssertion(), purpose: safetyApprovalProofPurpose,
 	}
 	if change != nil {
 		change(made)
@@ -130,6 +131,10 @@ func TestThePasskeysProofTurnsApprovalsOn(t *testing.T) {
 	world.expect("the first settings", true)
 
 	world = newTestApprovalProofWorld(t, person)
+	world.vault.put(world.browser, world.proven(0, func(made *testApprovalProof) { made.assertion.topOrigin = "" }))
+	world.expect("in a window of the key origin's own", true)
+
+	world = newTestApprovalProofWorld(t, person)
 	world.vault.put(world.phone, []byte(testApprovalsAsk))
 	world.vault.put(world.phone, nil)
 	world.vault.put(world.browser, world.proven(2, nil))
@@ -176,6 +181,7 @@ func TestNothingButTheProofOfThisChangeTurnsApprovalsOn(t *testing.T) {
 			made.key = newTestPresenceKey(world.t, "another person", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 			world.authority.presenceKeys = append(world.authority.presenceKeys, world.keyRow(made.key, world.browser, testConfigId("another member")))
 		}),
+		// also a key that a script on ur.io's page made up, which the log refuses (TestTheNetworksLogSaysWhoseProofCounts)
 		"a passkey nobody registered": write(func(world *testApprovalProofWorld, made *testApprovalProof) {
 			made.key = newTestPresenceKey(world.t, "nobody", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 		}),
@@ -197,7 +203,17 @@ func TestNothingButTheProofOfThisChangeTurnsApprovalsOn(t *testing.T) {
 			world.authority.presenceKeys = []*bridge.KeyRow{world.keyRow(made.key, world.browser, world.member)}
 		}),
 		"another site's passkey window": write(func(world *testApprovalProofWorld, made *testApprovalProof) {
-			made.assertion.origin = "https://example.com"
+			made.assertion.origin, made.assertion.topOrigin = "https://example.com", ""
+		}),
+		// a script there can ask for this very proof, under words of its own
+		"a passkey asked for by ur.io's page": write(func(world *testApprovalProofWorld, made *testApprovalProof) {
+			made.assertion.origin, made.assertion.topOrigin = testPresenceOrigin, ""
+		}),
+		"a passkey asked for in an Android app": write(func(world *testApprovalProofWorld, made *testApprovalProof) {
+			made.assertion.origin, made.assertion.topOrigin = bridge.WebAuthnAndroidOrigins()[0], ""
+		}),
+		"the key origin's frame on another site": write(func(world *testApprovalProofWorld, made *testApprovalProof) {
+			made.assertion.topOrigin = "https://phish.example"
 		}),
 		"a passkey that asked nobody": write(func(world *testApprovalProofWorld, made *testApprovalProof) { made.assertion.flags = 0x01 }),
 		"another act":                 write(func(world *testApprovalProofWorld, made *testApprovalProof) { made.purpose = harnessSavePurpose }),
@@ -352,6 +368,12 @@ func TestTheNetworksLogSaysWhoseProofCounts(t *testing.T) {
 	browser := net.device("browser", member)
 	net.admitDevice(laptop, browser, configCapabilityBrowser)
 	passkey := newTestPresenceKey(t, "the browser's", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	// a key that a script on ur.io's page made up and proved there is none of the browser's
+	madeUp := newTestPresenceKey(t, "made up on the page", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	if verdict := net.pushSigned(testConfigActStatement(t, net.signRaw(browser, bridge.SignedType_SIGNED_KEY_REGISTER,
+		net.presenceRegisterBody(member, madeUp, madeUp, net.timeMs+testConfigHourMs))).signed); !errors.Is(verdict.Refusal, ErrConfigRule) {
+		t.Errorf("a key made on ur.io's page: %v", verdict.Refusal)
+	}
 	net.registerPresenceKey(browser, passkey)
 	authority, err := NewMemberHarnessConfigAuthority(net.log.State())
 	if err != nil {
@@ -369,6 +391,7 @@ func TestTheNetworksLogSaysWhoseProofCounts(t *testing.T) {
 		"another device":      authority.PresenceKey(passkey.keyId, laptop.sidecarId, member, now),
 		"another member":      authority.PresenceKey(passkey.keyId, browser.sidecarId, net.owner.memberId, now),
 		"another key":         authority.PresenceKey([]byte("another"), browser.sidecarId, member, now),
+		"a made-up key":       authority.PresenceKey(madeUp.keyId, browser.sidecarId, member, now),
 		"a time past its end": authority.PresenceKey(passkey.keyId, browser.sidecarId, member, time.UnixMilli(row.GetNotAfter())),
 	} {
 		if other != nil {
