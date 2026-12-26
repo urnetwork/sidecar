@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -180,6 +181,7 @@ func TestNothingButTheProofOfThisChangeTurnsApprovalsOn(t *testing.T) {
 			made.key = newTestPresenceKey(world.t, "another person", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 			world.authority.presenceKeys = append(world.authority.presenceKeys, world.keyRow(made.key, world.browser, testConfigId("another member")))
 		}),
+		// also a key that a script on ur.io's page made up, which the log refuses (TestTheNetworksLogSaysWhoseProofCounts)
 		"a passkey nobody registered": write(func(world *testApprovalProofWorld, made *testApprovalProof) {
 			made.key = newTestPresenceKey(world.t, "nobody", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 		}),
@@ -366,6 +368,12 @@ func TestTheNetworksLogSaysWhoseProofCounts(t *testing.T) {
 	browser := net.device("browser", member)
 	net.admitDevice(laptop, browser, configCapabilityBrowser)
 	passkey := newTestPresenceKey(t, "the browser's", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	// a key that a script on ur.io's page made up and proved there is none of the browser's
+	madeUp := newTestPresenceKey(t, "made up on the page", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	if verdict := net.pushSigned(testConfigActStatement(t, net.signRaw(browser, bridge.SignedType_SIGNED_KEY_REGISTER,
+		net.presenceRegisterBody(member, madeUp, madeUp, net.timeMs+testConfigHourMs))).signed); !errors.Is(verdict.Refusal, ErrConfigRule) {
+		t.Errorf("a key made on ur.io's page: %v", verdict.Refusal)
+	}
 	net.registerPresenceKey(browser, passkey)
 	authority, err := NewMemberHarnessConfigAuthority(net.log.State())
 	if err != nil {
@@ -383,6 +391,7 @@ func TestTheNetworksLogSaysWhoseProofCounts(t *testing.T) {
 		"another device":      authority.PresenceKey(passkey.keyId, laptop.sidecarId, member, now),
 		"another member":      authority.PresenceKey(passkey.keyId, browser.sidecarId, net.owner.memberId, now),
 		"another key":         authority.PresenceKey([]byte("another"), browser.sidecarId, member, now),
+		"a made-up key":       authority.PresenceKey(madeUp.keyId, browser.sidecarId, member, now),
 		"a time past its end": authority.PresenceKey(passkey.keyId, browser.sidecarId, member, time.UnixMilli(row.GetNotAfter())),
 	} {
 		if other != nil {
