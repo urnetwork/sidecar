@@ -607,8 +607,8 @@ func (self *jjTrees) readConflictFile(ctx context.Context, file *jjConflictFile,
 			continue
 		}
 		if held.mode == 0 {
-			// something was written where one side has no file, so that side is settled
-			return []jjValue{now}, nil
+			// something was written where one version has no file, which has one now
+			held.mode = EvsGitModeFile
 		}
 		if held.oid, err = self.writeText(texts[i]); err != nil {
 			return nil, err

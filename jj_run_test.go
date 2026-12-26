@@ -311,6 +311,44 @@ func TestJjRunSquashMovesWhatComesAfterOnce(t *testing.T) {
 	}
 }
 
+// What is written where one version of a conflict has no file gives it one: the conflict stays, and its markers are never
+// a settled file's lines.
+func TestJjRunConflictWithAMissingVersion(t *testing.T) {
+	repository := newJjRunTest(t)
+	repository.write("other.txt", "base\n")
+	repository.must("commit", "-m", "base")
+	base := repository.current().parents[0]
+	repository.write("a.txt", "left\n")
+	repository.must("commit", "-m", "left")
+	left := repository.commit(repository.current().parents[0])
+	repository.must("new", base.String(), "-m", "right")
+	repository.write("a.txt", "right\n")
+	repository.must("rebase", "-d", left.change[:12])
+	text, _ := repository.read("a.txt")
+	at := strings.Index(text, "=======\n")
+	if !repository.current().tree.conflicted() || at < 0 {
+		t.Fatalf("two new files of one name are %q", text)
+	}
+	edited := text[:at] + "in the base\n" + text[at:]
+	repository.write("a.txt", edited)
+	repository.must("status")
+	if !repository.current().tree.conflicted() {
+		t.Fatal("a line written for the missing version settled the conflict, its markers in the file")
+	}
+	if content, _ := repository.read("a.txt"); content != edited {
+		t.Fatalf("the edited conflict is %q", content)
+	}
+	repository.must("new")
+	if content, _ := repository.read("a.txt"); !strings.Contains(content, "in the base\n=======\n") {
+		t.Fatalf("the change after it shows %q", content)
+	}
+	repository.write("a.txt", "both\n")
+	repository.must("squash", "-u")
+	if repository.commit(repository.current().parents[0]).tree.conflicted() {
+		t.Fatal("the settled conflict still stands")
+	}
+}
+
 // A commit whose every child is put elsewhere stays, where it stands or where it goes.
 func TestJjRunRebaseKeepsACommitWithoutChildren(t *testing.T) {
 	repository := newJjRunTest(t)
