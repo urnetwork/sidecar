@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // web_search at the device's limits (websearch_tool.go's limits row; DESIGN-THIRD-PASS §53.6, R-MANY-4): what a search
 // refused there leaves of its run's and its agent's counts, and what a run tainted as its search waited is held to.

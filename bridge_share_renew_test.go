@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // Which share a device may renew with nobody at it, and until when (bridge_share_renew.go; decisions 1434, 1438), on
 // bridge_share_invite_test.go's world.
