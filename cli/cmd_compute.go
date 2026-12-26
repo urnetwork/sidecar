@@ -73,7 +73,7 @@ func defaultUrComputeSettings() *urComputeSettings {
 	}
 }
 
-// ur compute's settings, how it lets an interval pass and opens a url, and the device's budgets, each of which a test
+// ur compute's settings, and how it lets an interval pass and opens a url, each of which a test
 // replaces.
 var (
 	urComputeCommandSettings = defaultUrComputeSettings()
