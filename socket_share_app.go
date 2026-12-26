@@ -44,21 +44,40 @@ var (
 	ErrShareNotFile = errors.New("a regular file is what can be shared")
 )
 
+// Opens the regular file at path to read it, and answers what it is. It is looked at first, since the open of a named pipe
+// waits for the pipe's other end: ErrShareNotFile for a pipe, a folder or a device, and ErrShareFileChanged where the
+// file that opened is no longer the one that was looked at.
+func openShareFile(path string) (*os.File, os.FileInfo, error) {
+	looked, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !looked.Mode().IsRegular() {
+		return nil, nil, ErrShareNotFile
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	opened, err := file.Stat()
+	if err == nil && !os.SameFile(looked, opened) {
+		err = ErrShareFileChanged
+	}
+	if err != nil {
+		file.Close()
+		return nil, nil, err
+	}
+	return file, opened, nil
+}
+
 // A file's size, modification time in nanoseconds and SHA-256, refused with ErrShareFileChanged when it changed while
 // it was read.
 func HashShareFile(ctx context.Context, path string, chunkByteCount int) (int64, int64, []byte, error) {
-	file, err := os.Open(path)
+	file, before, err := openShareFile(path)
 	if err != nil {
 		return 0, 0, nil, err
 	}
 	defer file.Close()
-	before, err := file.Stat()
-	if err != nil {
-		return 0, 0, nil, err
-	}
-	if !before.Mode().IsRegular() {
-		return 0, 0, nil, ErrShareNotFile
-	}
 	hash := sha256.New()
 	if _, err := io.CopyBuffer(hash, &shareCtxReader{ctx: ctx, reader: file}, make([]byte, chunkByteCount)); err != nil {
 		return 0, 0, nil, err
@@ -380,18 +399,11 @@ func (self *socketShares) copyOwnFile(ctx context.Context, token string, path st
 	if name == "" {
 		name = filepath.Base(path)
 	}
-	source, err := os.Open(path)
+	source, before, err := openShareFile(path)
 	if err != nil {
 		return "", nil, nil, err
 	}
 	defer source.Close()
-	before, err := source.Stat()
-	if err != nil {
-		return "", nil, nil, err
-	}
-	if !before.Mode().IsRegular() {
-		return "", nil, nil, ErrShareNotFile
-	}
 	// a look leaves it alone from here on
 	func() {
 		self.stateLock.Lock()
