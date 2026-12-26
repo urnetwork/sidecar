@@ -278,6 +278,9 @@ type fs31Backend struct {
 	t *testing.T
 	// Runs every part's circuit, where only those the relation refuses would be: the honest controls'.
 	solveAll bool
+	// Whether a circuit is asked at all. The plain leg's rows ask them (testCircuitsRun); a test that is about the
+	// circuits' answer asks them in either leg.
+	circuits bool
 
 	stateLock sync.Mutex
 	witnesses map[string]*partWitness
@@ -289,7 +292,7 @@ type fs31Backend struct {
 }
 
 func newFs31Backend(t *testing.T, solveAll bool) *fs31Backend {
-	return &fs31Backend{t: t, solveAll: solveAll, witnesses: map[string]*partWitness{}}
+	return &fs31Backend{t: t, solveAll: solveAll, circuits: testCircuitsRun, witnesses: map[string]*partWitness{}}
 }
 
 // A witness copied deep enough that a change to it leaves the prover's own untouched.
@@ -349,7 +352,7 @@ func (self *fs31Backend) verifyPart(ctx context.Context, statement *partStatemen
 			verdict.checks = append(verdict.checks, failure.check)
 		}
 	}
-	if testCircuitsRun && (self.solveAll || 0 < len(failures)) {
+	if self.circuits && (self.solveAll || 0 < len(failures)) {
 		verdict.circuit = self.solve(statement, witness)
 	}
 	self.addVerdict(verdict)

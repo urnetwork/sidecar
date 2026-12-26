@@ -19,7 +19,7 @@ func TestProviderKeyInferErrors(t *testing.T) {
 	now := time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC)
 	ends := time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	answered := func(fault ProviderKeyFault) error {
-		return &ProviderKeyError{Fault: fault, Provider: ProviderKeyAnthropic, Status: 400, RetryAfter: 7 * time.Second, Text: "words of the provider"}
+		return &ProviderKeyError{Fault: fault, Provider: ProviderKeyAnthropic, Status: 400, RetryAfter: 7 * time.Second, Text: NewProviderWords("words of the provider")}
 	}
 	wait := now.Add(7 * time.Second).UnixMilli()
 	for _, test := range []struct {
@@ -63,7 +63,7 @@ func TestProviderKeyInferErrors(t *testing.T) {
 			}
 		}
 		var isAnswer *ProviderKeyError
-		if (got.ProviderText != "") != errors.As(test.err, &isAnswer) {
+		if (got.ProviderText.Shown() != "") != errors.As(test.err, &isAnswer) {
 			t.Errorf("%v: the provider's words %q", test.err, got.ProviderText)
 		}
 	}
