@@ -17,14 +17,17 @@
 //	    --invite <email>                      repeatable, under --audience invited: the endpoint's whole invite list
 //	ur bridge public-tls --rules <host>       sets the endpoint's routes or invites alone, publishing nothing: what
 //	                                          an admin's device runs for a name another device publishes
+//	ur bridge public-tls --new-link <host>    makes the link of a publish under --audience link anew: the one before
+//	                                          ends, with everyone who came by it
 //	ur bridge public-tls --stop <host>        ends the publish and revokes the grant its approval activated
 //	ur bridge public-tls --status             lists this device's publishes, each with its audience, routes, open
 //	                                          routes and visitors pay, its certificates and its CT watch
 //
 // Without an active approved grant the command prints the approval prompt and waits, asking the daemon again until the
 // decision lands or the wait runs out (§16.6), as expose and forward do. On a publish it prints the URL, for a raw
-// link the client-certificate file's path, the expiry, the audience and "passthrough: key on this device". --stop and
-// --status are a reading: §13.10 names no spelling for ending or listing a publish, and tls_unpublish is --stop's MCP
+// link the client-certificate file's path, the expiry, the audience and "passthrough: key on this device". Under
+// --audience link on http it prints the link too, once: it is a secret, so --status, which any program of the person's
+// may read, never shows it, and --new-link makes another. --stop and --status are a reading: §13.10 names no spelling for ending or listing a publish, and tls_unpublish is --stop's MCP
 // twin. --stop revokes the subject's own grant, which needs no confirmation (§8.8), as ur bridge close's does.
 //
 // Routes and invites are the network's config, which only the person's confirmation writes (D-CORE-13; the owner's
@@ -55,6 +58,7 @@ import (
 var urBridgePublicTlsUsage = []string{
 	"  ur bridge public-tls <publish> [--port=<port>] [--expires=<duration>] [--audience=<audience>] [--alpn=<ids>] [--tcp] [--proxy-protocol] [--sign-in] [--route=<route>]... [--visitors-pay=<mode>] [--invite=<email>]... [--network=<name>]",
 	"  ur bridge public-tls --rules <host> [--port=<port>] [--route=<route>]... [--invite=<email>]... [--network=<name>]",
+	"  ur bridge public-tls --new-link <host> [--port=<port>] [--network=<name>]",
 	"  ur bridge public-tls --stop <host> [--port=<port>] [--network=<name>]",
 	"  ur bridge public-tls --status [--network=<name>]",
 }
@@ -286,6 +290,14 @@ func runUrBridgePublicTls(ctx context.Context, cli *urCli, options docopt.Opts) 
 		}
 		return runUrBridgePublicTlsStop(ctx, cli, &sidecar.DaemonTlsUnpublishParams{Network: network, Host: host, Port: number})
 	}
+	if newLink, _ := options.Bool("--new-link"); newLink {
+		host, _ := options.String("<host>")
+		number, err := parseUrBridgePublicTlsPort(port)
+		if err != nil {
+			return err
+		}
+		return runUrBridgePublicTlsNewLink(ctx, cli, network, host, number)
+	}
 	if rules, _ := options.Bool("--rules"); rules {
 		host, _ := options.String("<host>")
 		number, err := parseUrBridgePublicTlsPort(port)
@@ -317,7 +329,7 @@ func runUrBridgePublicTls(ctx context.Context, cli *urCli, options docopt.Opts) 
 // wait on, prints the prompt once and asks again each ApprovalPollInterval until the decision lands or
 // ApprovalWaitTimeout has passed (§16.6). The gate answers a decided use from its record, so asking again files
 // nothing twice, and the rules saved once are unchanged after. What became of the rules is printed once.
-func callUrBridgePublicTls(ctx context.Context, cli *urCli, params *sidecar.DaemonTlsPublishParams, confirmed bool) (*sidecar.DaemonTlsPublishStatus, error) {
+func callUrBridgePublicTls(ctx context.Context, cli *urCli, params *sidecar.DaemonTlsPublishParams, confirmed bool) (*sidecar.DaemonTlsPublishReply, error) {
 	settings := urBridgeCommandSettings
 	waited := time.Duration(0)
 	prompted := false
@@ -335,7 +347,7 @@ func callUrBridgePublicTls(ctx context.Context, cli *urCli, params *sidecar.Daem
 			if reply.Publish == nil {
 				return nil, errors.New("the daemon answered no publish")
 			}
-			return reply.Publish, nil
+			return reply, nil
 		}
 		if !prompted {
 			cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", reply.ApprovalId)
@@ -419,12 +431,42 @@ func runUrBridgePublicTlsPublish(ctx context.Context, cli *urCli, params *sideca
 		}
 		confirmed = true
 	}
-	publish, err := callUrBridgePublicTls(ctx, cli, params, confirmed)
+	reply, err := callUrBridgePublicTls(ctx, cli, params, confirmed)
 	if err != nil {
 		return err
 	}
-	printUrBridgePublicTls(cli, publish)
+	printUrBridgePublicTls(cli, reply.Publish)
+	if reply.Link != "" {
+		printUrBridgePublicTlsLink(cli, reply.Link)
+	} else if reply.Publish.Audience == sidecar.TlsPublishAudienceLink && reply.Publish.AppMode == sidecar.TlsPublishAppModeHttp {
+		cli.printf("warning: no link could be made, so nobody gets in yet: ur bridge public-tls --new-link %s makes one\n", params.Host)
+	}
 	cli.printf("ur bridge public-tls --stop %s ends it\n", params.Host)
+	return nil
+}
+
+// The link of a publish for whoever has it.
+func printUrBridgePublicTlsLink(cli *urCli, link string) {
+	cli.printf("link       %s\n", link)
+	cli.printf("the link is a secret: whoever has it gets in. It isn't shown again\n")
+}
+
+// --new-link: another link for a publish under --audience link, which ends the one before.
+func runUrBridgePublicTlsNewLink(ctx context.Context, cli *urCli, network string, host string, port int) error {
+	if host == "" {
+		return &urExitError{code: urExitUsage, err: errUrBridgePublicTlsUsage}
+	}
+	reply := &sidecar.TlsNamePublished{}
+	params := &sidecar.TlsNameKeyParams{Network: network, Key: urBridgePublicTlsName(host, port)}
+	// it opens nothing that the person's yes to the publish didn't
+	if err := cli.callDaemon(ctx, sidecar.TlsMethodNameLink, params, false, reply); err != nil {
+		return err
+	}
+	if reply.Name == nil || reply.Name.Link == "" {
+		return errors.New("the daemon answered no link")
+	}
+	cli.printf("the link before it has ended\n")
+	printUrBridgePublicTlsLink(cli, reply.Name.Link)
 	return nil
 }
 
