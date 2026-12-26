@@ -140,7 +140,11 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 		task = string(PickerChat)
 	}
 	listing, err := member.sidecar.inferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
-	if err != nil || listing == nil || listing.Picker == nil {
+	if err != nil {
+		// with its cause: a read of the person's picks that got no answer refuses no reviewer (ProgramStanding.checkStart)
+		return nil, fmt.Errorf("%w: %w", ErrHarnessReviewUnavailable, err)
+	}
+	if listing == nil || listing.Picker == nil {
 		return nil, ErrHarnessReviewUnavailable
 	}
 	workers := []*InferCatalogResolution{}
