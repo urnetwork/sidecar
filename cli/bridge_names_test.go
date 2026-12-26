@@ -6,6 +6,7 @@ package cli
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -44,6 +45,13 @@ func TestUrDaemonAnswersTheNetworksPrivateNames(t *testing.T) {
 	if err := api.SetNetworkLabel(network.NetworkId(), &sidecartest.FakeApiNetworkLabel{Label: label, Alias: alias}); err != nil {
 		t.Fatal(err)
 	}
+	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("private names config group"), &sidecar.GkmGenerationArgs{
+		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: network.Clock().Now(), HoldersSha256: make([]byte, sha256.Size),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holdTestUrConfigKey(t, key)
 	running := world.host(network, nil)
 	sidecarId := running.Identity().SidecarId
 	world.saveBlock(network, 80)
@@ -54,13 +62,6 @@ func TestUrDaemonAnswersTheNetworksPrivateNames(t *testing.T) {
 	network.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
 		return head.WithFile(sidecar.ConfigHeadNamesPath, names)
 	})
-	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("private names config group"), &sidecar.GkmGenerationArgs{
-		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: network.Clock().Now(), HoldersSha256: make([]byte, sha256.Size),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
 	header := network.Header()
 	kind := bridge.SignedType_SIGNED_BRIDGE_ADDRESS
 	sealed, err := sidecar.SealConfigBody(key, sidecar.NewConfigSealContext(kind, header), &bridge.BridgeAddressBody{Ipv4: 0x6450010e}, nil)
@@ -148,6 +149,37 @@ func TestUrDaemonAnswersTheNetworksPrivateNames(t *testing.T) {
 	if _, err := egress.PrivateKeyPin(pinCtx, "www.service.example", 443); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeAddressRefused {
 		t.Fatalf("a public host over the overlay: %v", err)
 	}
+}
+
+// Has the key client of each device hosted from now on hold key, the config repo's, which the bridge opens the network's
+// sealed addresses with: a device is given it by another one, and a test's network has no other.
+func holdTestUrConfigKey(t *testing.T, key *sidecar.EvsRepoKey) {
+	t.Helper()
+	native := urDaemonGkmClient
+	t.Cleanup(func() { urDaemonGkmClient = native })
+	urDaemonGkmClient = func(running *sidecar.Sidecar) (sidecar.GkmClient, error) {
+		client, err := native(running)
+		if err != nil {
+			return nil, err
+		}
+		daemonClient, ok := client.(*urNetworkGkm)
+		if !ok {
+			return nil, fmt.Errorf("the daemon's key client is a %T", client)
+		}
+		return &testUrConfigKeyGkm{urNetworkGkm: daemonClient, key: key}, nil
+	}
+}
+
+type testUrConfigKeyGkm struct {
+	*urNetworkGkm
+	key *sidecar.EvsRepoKey
+}
+
+func (self *testUrConfigKeyGkm) RepoKey(ctx context.Context, repoId sidecar.Id, generation uint64) (*sidecar.EvsRepoKey, error) {
+	if repoId == self.key.RepoId() && generation == self.key.Generation() {
+		return self.key, nil
+	}
+	return self.urNetworkGkm.RepoKey(ctx, repoId, generation)
 }
 
 // A zone of one name for the overlay alone.
