@@ -33,6 +33,25 @@ func evsConfigHeadTestBlobChunks(t *testing.T, store SidecarStore) []string {
 	return names
 }
 
+// A network's settings read whole on a device that never read them, though every push of theirs was carried to this
+// store by a move: a device that joins after it, or one whose kept log is gone, has nothing else to start from.
+func TestEvsConfigHeadReadsPushesThatAMoveCarriedIn(t *testing.T) {
+	ctx := context.Background()
+	world := newEvsTestWorld(t)
+	names := []byte("names from before the move")
+	version, chain := evsConfigHeadTestPush(t, world, newTestConfigNet(t).signedGenesis, map[string][]byte{ConfigHeadNamesPath: names})
+	world.carried = true
+	_, reader := evsConfigHeadTestReader(t, world, newEvsReadWorkingSetReplies(t, world), newEvsTestStore(t))
+
+	head, err := reader.ReadConfigHead(ctx, version, chain[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := head.ReadFile(ConfigHeadNamesPath); err != nil || !bytes.Equal(data, names) {
+		t.Fatalf("the names read %q, %v", data, err)
+	}
+}
+
 func TestEvsConfigHeadKeepsEachFileInABlobOnDisk(t *testing.T) {
 	ctx := context.Background()
 	world := newEvsTestWorld(t)
