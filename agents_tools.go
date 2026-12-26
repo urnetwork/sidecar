@@ -607,6 +607,8 @@ type AgentSendToolResult struct {
 	RecipientState string `json:"recipient_state,omitempty"`
 	// A retry found the message already written.
 	Duplicate bool `json:"duplicate,omitempty"`
+	// When a duplicate was sent, RFC 3339, where the approval it was sent under says it.
+	SentTime string `json:"sent_time,omitempty"`
 }
 
 // The result of a send.
@@ -619,12 +621,22 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 	if message.To != nil {
 		result.To = string(message.To.Name)
 	}
+	if !sent.SentTime.IsZero() {
+		result.SentTime = approvalRecordedTimeText(sent.SentTime)
+	}
 	return result
 }
 
 // The text a model reads of a send.
 func (self *AgentSendToolResult) text() string {
 	text := fmt.Sprintf("Sent, %s %d of thread %s, to %s.", self.Kind, self.Seq, self.Thread, self.To)
+	if self.Duplicate {
+		at := ""
+		if self.SentTime != "" {
+			at = " at " + self.SentTime
+		}
+		text = fmt.Sprintf("Not sent again: this same message to %s was already sent%s, in thread %s.", self.To, at, self.Thread)
+	}
 	if self.RecipientState != "" {
 		text += fmt.Sprintf(" %s is %s.", self.To, self.RecipientState)
 	}

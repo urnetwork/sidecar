@@ -461,10 +461,12 @@ type testUrMailSends struct {
 	// ends a wait
 	approved chan struct{}
 	outcomes []string
+	// when this same message was sent, 0 for now
+	sentBefore int64
 }
 
 func (self *testUrMailSends) reply() *sidecar.DaemonMailOnApprovalReply {
-	made := &sidecar.DaemonMailOnApprovalSendMade{SendId: sidecar.Id{0x71}}
+	made := &sidecar.DaemonMailOnApprovalSendMade{SendId: sidecar.Id{0x71}, SentBeforeMillis: self.sentBefore}
 	for _, outcome := range self.outcomes {
 		made.Recipients = append(made.Recipients, &sidecar.DaemonMailOnApprovalRecipient{Address: outcome + "@sender.example", Outcome: outcome})
 	}
@@ -633,6 +635,23 @@ func TestUrMailSaysWhenTheInternetOpens(t *testing.T) {
 			if !strings.Contains(status, words) || !strings.Contains(stderr, words) {
 				t.Errorf("%s: no %q in the status %q or after the send %q", name, words, status, stderr)
 			}
+		}
+	}
+}
+
+// The same message once more, which the gate answers from its record: ur says that nothing was sent now, and when it was.
+func TestUrMailSendSaysWhenItWasSentBefore(t *testing.T) {
+	at := time.Date(2026, 12, 26, 15, 4, 0, 0, time.Local)
+	for _, test := range []struct {
+		sentBefore int64
+		says       string
+	}{{says: "sent\n"}, {sentBefore: at.UnixMilli(), says: "not sent again: this same message was already sent on 2026-12-26 15:04\n"}} {
+		sends := &testUrMailSends{sentBefore: test.sentBefore}
+		cli, terminal := startTestUrMailTerminal(t, newTestUrMailTerminalClient(), sends.methods(), "y")
+		cli.stdin = strings.NewReader("Hello")
+		code := testUrRun(cli, "mail", "send", "--to=bo@acme.root.example")
+		if stdout, stderr := terminal.output(); code != urExitOk || stdout != test.says {
+			t.Errorf("sent before %d: exit %d, %q %q", test.sentBefore, code, stdout, stderr)
 		}
 	}
 }

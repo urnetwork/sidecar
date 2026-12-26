@@ -684,3 +684,18 @@ func TestMailUnsubscribeStandaloneUsesTheMailboxClaimTimeout(t *testing.T) {
 		t.Fatal("no claim under this mailbox's schedule before opening egress")
 	}
 }
+
+// A use of the gate's record says when the list was asked; one that ran for this call does not.
+func TestMailUnsubscribeSaysWhenTheListWasAskedBefore(t *testing.T) {
+	at := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	for _, test := range []struct {
+		recorded time.Time
+		want     int64
+	}{{}, {recorded: at, want: at.UnixMilli()}} {
+		result, err := mailUnsubscribeOutcome(&SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: []byte(MailUnsubscribeStateSent + ":200"),
+			RecordedTime: test.recorded})
+		if err != nil || result.State != MailUnsubscribeStateSent || result.AskedBeforeMillis != test.want {
+			t.Errorf("recorded at %s: %+v, %v", test.recorded, result, err)
+		}
+	}
+}

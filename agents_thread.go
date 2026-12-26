@@ -105,6 +105,8 @@ type AgentSendResult struct {
 	DepositRepoId Id
 	// A retry found the message already landed.
 	Duplicate bool
+	// When it was sent, where the approval's use was done before this call; zero for any other.
+	SentTime time.Time
 	// The recipient's state from its status (§20.7: agent_send answers it), offline among them, so a sender can say when
 	// a reply may come; empty for a message to every agent.
 	RecipientState AgentState

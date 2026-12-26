@@ -395,6 +395,40 @@ func TestMailRemoteProverPairedProvesItsOwnSend(t *testing.T) {
 	}
 }
 
+// A send from E that reached nobody, the member's delivery failed and internet mail not open yet, asked again is as
+// uncertain as on R itself, and never told as sent before. One that reached somebody is, with when.
+func TestMailRemoteProverSendThatReachedNobodyIsNotToldAsSent(t *testing.T) {
+	ctx := t.Context()
+	at := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	for _, reached := range []bool{false, true} {
+		pair := newMailRemoteProverTestPair(t, true, true)
+		pair.parts.failing[pair.mailboxId] = !reached
+		testMailSendBindOutbox(pair.receiver, newTestMailOutboxSigner(pair.receiver.device), testMailOutboxStanding(AbuseStandingProbation, true))
+		first, err := pair.paired.client.Send(ctx, testMailRemoteProverSend())
+		if err != nil {
+			t.Fatal(err)
+		}
+		member := MailSendFailed
+		if reached {
+			member = MailSendDelivered
+		}
+		if outcomes := testMailRemoteProverOutcomes(first); outcomes[testMailIngestRecipient] != member ||
+			outcomes[testMailRemoteProverInternet] != MailSendInternetRefused || !first.SentBefore.IsZero() {
+			t.Fatalf("reached %t: the first send %+v: %v", reached, first, outcomes)
+		}
+		testMailSendRecordTime(pair.paired.gate, at)
+		again, err := pair.paired.client.Send(ctx, testMailRemoteProverSend())
+		switch {
+		case pair.paired.gate.runCount != 1:
+			t.Fatalf("reached %t: the same mail ran %d times", reached, pair.paired.gate.runCount)
+		case !reached && (again != nil || !errors.Is(err, ErrMailSendUncertain)):
+			t.Fatalf("the same mail after one that reached nobody: %+v, %v", again, err)
+		case reached && (err != nil || again.SendId != first.SendId || !again.SentBefore.Equal(at)):
+			t.Fatalf("the same mail after one that was delivered: %+v, %v", again, err)
+		}
+	}
+}
+
 // A paired send fails closed before anything leaves where it cannot go: neither end proving (only send_mode asked, no
 // use reserved), a template's uses, and the receiver away; R files nothing for a key no proved send stands under or
 // one its own outbox holds, takes no proved send once it proves itself, and no outward send no gate passed.

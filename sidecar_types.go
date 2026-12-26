@@ -436,6 +436,23 @@ type SidecarOutcome struct {
 	automatic *approvalAutoReceipt
 	// The effect's error in this call; nil on a retry that found a recorded outcome. Never stored.
 	Err error
+	// When the ledger recorded this outcome, where the call was answered from it: nothing was done now. Zero where the
+	// effect ran for this call.
+	RecordedTime time.Time
+}
+
+// When what a done outcome names was done, where that was before this call, which then did nothing: what a tool's
+// answer says, so nobody is told that it was done now.
+func (self *SidecarOutcome) DoneBefore() (time.Time, bool) {
+	if self == nil || self.State != ApprovalOutcomeDone || self.RecordedTime.IsZero() {
+		return time.Time{}, false
+	}
+	return self.RecordedTime, true
+}
+
+// A time as an answer to a model or a program names it.
+func approvalRecordedTimeText(at time.Time) string {
+	return at.UTC().Format(time.RFC3339)
 }
 
 // A kind's Lookup (§16.6's spend step 5): from the stored action and its effect key alone, so a restart reconciles a

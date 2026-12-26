@@ -146,6 +146,30 @@ func TestAFinishedUseAnswersAgainOnlyWhileItStands(t *testing.T) {
 	}
 }
 
+// A call that the gate answers from its record says when that was, before a restart and after it, and the call whose
+// effect ran says nothing of the kind.
+func TestAnAnswerFromTheRecordSaysWhenItWasDone(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	setting := &testStandingSetting{}
+	act := func() *SidecarAction { return world.settingAction(setting, "a@example.com") }
+	world.phoneApproves(world.asks("the action", act()))
+	at := world.clock.Now()
+	first := world.passes("the action approved", act(), 1)
+	if when, before := first.DoneBefore(); before {
+		t.Fatalf("the call that did it says it was done at %s", when)
+	}
+	world.clock.advance(time.Hour)
+	for _, name := range []string{"again", "after a restart"} {
+		if when, before := world.passes(name, act(), 0).DoneBefore(); !before || when.UnixMilli() != at.UnixMilli() {
+			t.Errorf("%s: before %t, at %s, want %s", name, before, when, at)
+		}
+		world.open()
+	}
+	if _, before := (&SidecarOutcome{State: ApprovalOutcomeNotDone, RecordedTime: at}).DoneBefore(); before {
+		t.Error("what did not happen was done before")
+	}
+}
+
 // Whether the use stands is not known: the call asks, which files one request however often it is asked, and the use
 // answers again once it is known to stand.
 func TestAUseThatNobodyKnowsToStandAsks(t *testing.T) {

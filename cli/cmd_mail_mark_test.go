@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -120,16 +121,19 @@ func TestUrMailUnsubscribeAsksFirst(t *testing.T) {
 		words   string
 		failed  bool
 		asked   int
+		before  int64
 	}{
 		{line: "n", words: "nothing changed"},
 		{line: "y", state: sidecar.MailUnsubscribeStateSent, words: "unsubscribed", asked: 1},
+		{line: "y", state: sidecar.MailUnsubscribeStateSent, words: "the list isn't asked again: it was asked on 2026-12-26 15:04\nunsubscribed\n", asked: 1,
+			before: time.Date(2026, 12, 26, 15, 4, 0, 0, time.Local).UnixMilli()},
 		{line: "y", state: sidecar.MailUnsubscribeStateQueued, words: "asks it again", asked: 1},
 		{line: "y", state: sidecar.MailUnsubscribeStateRefused, words: "refused to unsubscribe you", failed: true, asked: 1},
 		{line: "y", answers: []error{sidecar.ErrMailUnsubscribeSignature}, words: "nothing proves", failed: true, asked: 1},
 		{line: "y", answers: []error{&sidecar.ApprovalPendingError{ApprovalId: sidecar.Id{0x73}}}, words: "ur approve " + (sidecar.Id{0x73}).String(), failed: true, asked: 1},
 	} {
 		terminal.tty.lines, lists.asked = []string{testCase.line}, nil
-		lists.answers, lists.result = testCase.answers, &sidecar.MailUnsubscribeResult{State: testCase.state}
+		lists.answers, lists.result = testCase.answers, &sidecar.MailUnsubscribeResult{State: testCase.state, AskedBeforeMillis: testCase.before}
 		code := testUrRun(cli, "mail", "unsubscribe", id)
 		stdout, stderr := terminal.output()
 		if (code != urExitOk) != testCase.failed || !strings.Contains(stdout+stderr, testCase.words) || !slices.Equal(lists.asked, slices.Repeat([]string{id}, testCase.asked)) {

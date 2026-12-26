@@ -121,8 +121,9 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 		return nil, &ApprovalPendingError{ApprovalId: request.ApprovalId()}
 	}
 	if plan.outcome != nil && plan.outcome.State.final() {
-		// AU4: the original outcome, the effect not run again
-		return &SidecarOutcome{State: plan.outcome.State, EffectRef: bytes.Clone(plan.outcome.EffectRef)}, nil
+		// AU4: the original outcome, the effect not run again, and when it was recorded
+		return &SidecarOutcome{State: plan.outcome.State, EffectRef: bytes.Clone(plan.outcome.EffectRef),
+			RecordedTime: time.UnixMilli(plan.outcome.Millis)}, nil
 	}
 	completeBy := time.UnixMilli(plan.notAfterMillis).Add(self.args.Settings.ApprovalCompleteTimeout)
 	last := plan.retry && self.args.Clock.Now().After(completeBy)

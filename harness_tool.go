@@ -185,6 +185,10 @@ type HarnessCall struct {
 	tier string
 	// Whether the call presented an action to the gate: the O tier's before-hook, or the tool's own Authorize.
 	gated atomic.Bool
+	// Whether an approved action was done in this call, and when one it asked for was done before it, in Unix
+	// milliseconds, 0 for none (noteUse).
+	usedNow          atomic.Bool
+	usedBeforeMillis atomic.Int64
 }
 
 // What a call is built from.
@@ -309,6 +313,32 @@ func (self *HarnessCall) Attached() bool {
 // The agent's workspace, nil for a profile or a leg with none.
 func (self *HarnessCall) Workspace() *harnessWorkspace {
 	return self.workspace
+}
+
+// Keeps whether an action the gate passed for this call was done in it or before it.
+func (self *HarnessCall) noteUse(outcome *SidecarOutcome) {
+	if self == nil || outcome == nil || outcome.State != ApprovalOutcomeDone {
+		return
+	}
+	if at, before := outcome.DoneBefore(); before {
+		self.usedBeforeMillis.Store(at.UnixMilli())
+		return
+	}
+	self.usedNow.Store(true)
+}
+
+// What the model reads before the result of a call with an action that was done before it and not again; "" for every
+// other.
+func (self *HarnessCall) usedBeforeNote() string {
+	millis := self.usedBeforeMillis.Load()
+	if millis == 0 {
+		return ""
+	}
+	at := approvalRecordedTimeText(time.UnixMilli(millis))
+	if self.usedNow.Load() {
+		return "Not all done now: one of this call's actions was already done at " + at + " and was not done again.\n"
+	}
+	return "Not done again: this same action was already done at " + at + ", and nothing was done now. Its answer from then:\n"
 }
 
 // What the gate's effect came to, for an O call; nil for the rest.
@@ -542,6 +572,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	}
 	details, keep := harnessToolDetails(spec, result.Details)
 	result.Details = details
+	result.Text = call.usedBeforeNote() + result.Text
 	return &harnessToolCallResult{taintJob: taintJob, result: result, keep: keep, files: call.files.Swap(nil)}, nil
 }
 

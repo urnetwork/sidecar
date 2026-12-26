@@ -134,6 +134,8 @@ type harnessTestGate struct {
 	approvalId    Id
 	presentations int
 	reserves      int
+	// what the use's record answers in place of running its effect; nil runs it
+	recorded *SidecarOutcome
 	// signaled after each presentation, as the gate answers: the Harness has not acted on the answer yet, so a test
 	// that needs the Harness's wait recorded waits for that (testStatusSlowHook) rather than for this
 	presented chan struct{}
@@ -166,8 +168,16 @@ func (self *harnessTestGate) Authorize(ctx context.Context, action *SidecarActio
 	}
 	// the use is reserved before the effect runs
 	self.stateLock.Lock()
-	self.reserves += 1
+	recorded := self.recorded
+	if recorded == nil {
+		self.reserves += 1
+	}
 	self.stateLock.Unlock()
+	if recorded != nil {
+		answer := *recorded
+		action.Outcome = &answer
+		return nil
+	}
 	effectRef, err := action.Effect.Run(ctx, []byte("effect-key"))
 	if err != nil {
 		return err
