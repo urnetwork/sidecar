@@ -29,6 +29,8 @@ var (
 	// A store that no other device holds gave no answer in time, as on a device too busy to send the request, or the
 	// vault's other writers overtook the read of it. A lease asks it again, and its term is not extended.
 	errSessionClaimUnanswered = fmt.Errorf("%w: the store gave no answer", ErrSessionClaimUnavailable)
+	// The store answered, but the vault's other writers overtook each read or plan: asked again at once, it can answer.
+	errSessionClaimOvertaken = fmt.Errorf("%w that others had not overtaken", errSessionClaimUnanswered)
 	// The network's store is read-only until it is paid for, whichever device writes, so no device can take a session
 	// either. A lease outlives it as it does an absent holder, since local models run in every state of the balance.
 	errSessionClaimStoreReadOnly = fmt.Errorf("%w: your storage is read-only until it is paid for", ErrSessionClaimUnavailable)
@@ -171,8 +173,8 @@ func (self *sessionClaimVault) moved() <-chan struct{} {
 // silence can last, so a lease outlives it. A store URnetwork hosts and one this device holds are answerable at once, so
 // their silence is asked again within the lease's term and never past it.
 func (self *sessionClaimVault) failure(ctx context.Context, endpoint *evsHttpEndpoint, err error) error {
-	if evsWriteOvertaken(err) || ctx.Err() == nil && evsReadOvertaken(err) {
-		return errSessionClaimUnanswered
+	if evsWriteOvertaken(err) || evsReadOvertaken(err) {
+		return errSessionClaimOvertaken
 	}
 	if ctx.Err() == nil && !harnessStoreAway(err) {
 		// this can end a run, which would else close with no word in the log of why
@@ -230,27 +232,17 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 		claim.Holder != self.device || !claim.Released && self.attached != nil && !self.attached(ctx) || ctx.Err() != nil {
 		return 0, ErrSessionClaimUnavailable
 	}
-	versioning := EvsVersioningKeepSetting
-	if self.repo.Client().Format2Admitted() {
-		versioning = EvsVersioningOff
-	}
-	var result *EvsWritePathsResult
-	for {
-		result, err = self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-			Path: self.path(claim.RunId), Content: bytes.NewReader(data), IfVersion: &version,
-			Options: &EvsWriteOptions{Versioning: versioning},
-		}}})
-		// where many agents work in one vault at once, their writes can overtake every plan one write makes: the claim
-		// asks again for as long as it has
-		if !evsWriteOvertaken(err) || ctx.Err() != nil || !self.current(true) {
-			break
-		}
-	}
+	result, overtaken, err := self.writePath(ctx, self.path(claim.RunId), data, version)
 	if !self.current(true) {
 		return 0, ErrSessionClaimUnavailable
 	}
 	if ctx.Err() == nil && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT) {
 		return 0, errSessionClaimStoreReadOnly
+	}
+	if ctx.Err() != nil && overtaken {
+		// the time ended in a later try, but the store had answered: another device that holds it is not away, and an
+		// absent holder's lease would go on past the term in which no other device can take the session
+		return 0, errSessionClaimUnanswered
 	}
 	if ctx.Err() != nil || err != nil {
 		return 0, self.failure(ctx, endpoint, err)
@@ -259,6 +251,28 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 		return 0, ErrSessionClaimUnavailable
 	}
 	return result.PathVersions[0], nil
+}
+
+// One push that writes content at path, held to version. Where many agents work in one vault at once, their writes can
+// overtake every plan one write makes: it is made again for as long as ctx lasts, and overtaken says that it was.
+func (self *sessionClaimVault) writePath(ctx context.Context, path string, content []byte, version uint64) (result *EvsWritePathsResult, overtaken bool, err error) {
+	versioning := EvsVersioningKeepSetting
+	if self.repo.Client().Format2Admitted() {
+		versioning = EvsVersioningOff
+	}
+	for {
+		result, err = self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
+			Path: path, Content: bytes.NewReader(content), IfVersion: &version,
+			Options: &EvsWriteOptions{Versioning: versioning},
+		}}})
+		if !evsWriteOvertaken(err) && !evsReadOvertaken(err) {
+			return result, overtaken, err
+		}
+		overtaken = true
+		if ctx.Err() != nil || !self.current(true) {
+			return result, overtaken, err
+		}
+	}
 }
 
 // The taker never compares its wall clock to a different device's clock.
@@ -362,9 +376,10 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 	moved := vault.moved()
 	claim, version, err := vault.read(ctx, runId, self.settings)
 	if err != nil {
-		self.stateLock.Lock()
-		delete(self.observations, runId)
-		self.stateLock.Unlock()
+		// a store that answered took renewals too, so a read that others overtook leaves the wait as it was
+		if !errors.Is(err, errSessionClaimOvertaken) {
+			self.forget(runId)
+		}
 		return Id{}, 0, err
 	}
 	now := self.clock.Now()

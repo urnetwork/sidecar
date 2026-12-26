@@ -1053,6 +1053,10 @@ type GkmSettings struct {
 	// a claim gkm refused, or one a kill cut short, tried again later would be refused at every try: 5 min, so a device
 	// clock a few minutes off still lands the claim. Non-positive resumes no draft.
 	RotateDraftMaxAge time.Duration
+	// How long a key call waits for this device's authorization log to reach the entry a key was made at, before it ends
+	// with GkmLogBehindError (gkm_pin_wait.go; §10.9's judged row): one follow's bound, 60 s, as a reader's wait for a
+	// statement's pin has it (EvsSettings.AuthPinWaitTimeout). Non-positive waits for nothing.
+	AuthPinWaitTimeout time.Duration
 	// §8.12: the most leaves a committer seats in a data repo's tree: 1,000, never past MLS's bound
 	// (GkmSeatCount), which every member holds alike.
 	SeatCount int
@@ -1069,10 +1073,11 @@ type GkmSettings struct {
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
 	CreateGroupDrawCount int
-	// How often and how many times a device tries again to form the group of an agent repo its member's enclave just
-	// created (DESIGN-COMPUTE §16.6), which evs places just after its RepoCreate: every 3 s, 5 times; gkm's pending
-	// hint tries it again after that.
+	// When and how many times a device tries again to form the group of an agent repo its member's enclave just
+	// created (DESIGN-COMPUTE §16.6), which evs places moments after its RepoCreate: 200 ms after the first try, then
+	// twice as long after each, at most 3 s, 8 times over 12 s; gkm's pending hint tries it again after that.
 	AgentRepoFormWait     time.Duration
+	AgentRepoFormMaxWait  time.Duration
 	AgentRepoFormTryCount int
 	// QD-074's rule 4: the most Signed GenRotates one ladder call of a re-form carries: 64, the protocol's value,
 	// which gkm holds too. Below 1 sends one a call.
@@ -1146,13 +1151,15 @@ func DefaultGkmSettings() *GkmSettings {
 		RotateClaimSendCount:         3,
 		RotatePassCount:              4,
 		RotateDraftMaxAge:            5 * time.Minute,
+		AuthPinWaitTimeout:           DefaultConfigClientSettings().FollowTimeout,
 		SeatCount:                    1000,
 		PendingPassCount:             4,
 		CommitSendCount:              3,
 		ShedSendCount:                6,
 		CreateGroupDrawCount:         4,
-		AgentRepoFormWait:            3 * time.Second,
-		AgentRepoFormTryCount:        5,
+		AgentRepoFormWait:            200 * time.Millisecond,
+		AgentRepoFormMaxWait:         3 * time.Second,
+		AgentRepoFormTryCount:        8,
 		LadderBatchCount:             64,
 		MovedLadderReplyMaxByteCount: 1200 * 1024,
 		GroupReplyMaxByteCount:       4*1024*1024 + 5,

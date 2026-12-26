@@ -111,9 +111,24 @@ func (self *programScheduleCatalog) selectProgram(programId, device, vaultId Id)
 	return selection, chosen, nil
 }
 
+// The review of draft over the vault as it stands. The person's other devices, and the runs of this one, write to that
+// vault at any time, and an entry of theirs that lands between two reads refuses nothing the person asked for: all of it
+// is read again, and so is a read of the vault that they overtook. What moved the schedule or the program itself still is a
+// conflict with what the person saw.
+func (self *ProgramSchedules) prepare(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest, expected *programScheduleSelection) (*ProgramStandingReview, *ProgramPageDevices, error) {
+	var review *ProgramStandingReview
+	var devices *ProgramPageDevices
+	err := self.standing.settle(ctx, func() (err error) {
+		review, devices, err = self.prepareOnce(ctx, programId, draft, expected)
+		return err
+	})
+	return review, devices, err
+}
+
+// One such read, errProgramScheduleMoved where the vault changed under it.
 // Resolve the actual writable vault and membership together. The user
 // may pick an offline candidate, but only its own daemon can arm it.
-func (self *ProgramSchedules) prepare(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest, expected *programScheduleSelection) (*ProgramStandingReview, *ProgramPageDevices, error) {
+func (self *ProgramSchedules) prepareOnce(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest, expected *programScheduleSelection) (*ProgramStandingReview, *ProgramPageDevices, error) {
 	if draft == nil || programId == (Id{}) || self.devices == nil {
 		return nil, nil, ErrProgramStandingInvalid
 	}
@@ -225,6 +240,18 @@ func (self *ProgramSchedules) ReviewOwn(ctx context.Context, programId Id, draft
 	if draft == nil || programId == (Id{}) {
 		return nil, ErrProgramStandingInvalid
 	}
+	var own *ProgramPageScheduleRequest
+	if err := self.standing.settle(ctx, func() (err error) {
+		own, err = self.ownDraft(ctx, programId, draft)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return self.Review(ctx, programId, own)
+}
+
+// draft with the terms it leaves out, from one read of the program and its schedule.
+func (self *ProgramSchedules) ownDraft(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest) (*ProgramPageScheduleRequest, error) {
 	record, store, err := self.standing.open()
 	if err != nil {
 		return nil, err
@@ -272,7 +299,7 @@ func (self *ProgramSchedules) ReviewOwn(ctx context.Context, programId Id, draft
 			own.MonthBudgetNanoUsd = approved.MonthBudget.Amount
 		}
 	}
-	return self.Review(ctx, programId, &own)
+	return &own, nil
 }
 
 // Retain the canonical action and timing proof separately from every
@@ -388,6 +415,7 @@ func (self *ProgramSchedules) Schedule(ctx context.Context, id string) (*Program
 // A smaller scope or window retains the original approval and activation.
 // Compare with the latest effective terms, including any prior narrowing,
 // and bind the write to the same active predecessor seen at review.
+// Another entry between the read and the write has both made again.
 func (self *ProgramSchedules) narrow(ctx context.Context, review *ProgramStandingReview) (*ProgramPageScheduleFiled, error) {
 	chosen := review.Approval
 	narrowed, err := NewProgramStandingNarrowed(chosen.Tools, &chosen.Scope, chosen.RunBudget.Amount, chosen.MonthBudget.Amount, &self.standing.actions)
@@ -402,31 +430,34 @@ func (self *ProgramSchedules) narrow(ctx context.Context, review *ProgramStandin
 	if err != nil {
 		return nil, err
 	}
-	record.programWriteLock.Lock()
-	defer record.programWriteLock.Unlock()
-	view, err := readProgramScheduleView(ctx, record, store)
-	if err != nil {
-		return nil, err
-	}
-	vault, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
-	if !ok || vault != view.vaultId {
-		return nil, ErrProgramVaultUnavailable
-	}
-	selected, head, err := view.catalog.selectProgram(chosen.Schedule.ProgramId, record.writer.sidecarId, vault)
-	if err != nil {
-		return nil, err
-	}
-	if selected != *review.selection || head == nil || head.body.GetState() != programScheduleStateActive ||
-		chosen.Schedule.ScheduleId != recordIdOf(head.body.GetScheduleId()) || len(ProgramStandingWidens(review.previous, chosen)) != 0 {
-		return nil, ErrProgramVersionConflict
-	}
-	body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
-	body.Replaces = head.entryId.Bytes()
-	body.NarrowedScopeJson = canonical
-	body.CatchUpMinutes = chosen.Schedule.CatchUpMinutes
-	body.PauseLimitMinutes = chosen.Schedule.PauseLimitMinutes
-	entryId, err := view.appendVersion(ctx, body)
-	if err != nil {
+	var entryId Id
+	if err := self.standing.settle(ctx, func() error {
+		record.programWriteLock.Lock()
+		defer record.programWriteLock.Unlock()
+		view, err := readProgramScheduleView(ctx, record, store)
+		if err != nil {
+			return err
+		}
+		vault, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+		if !ok || vault != view.vaultId {
+			return ErrProgramVaultUnavailable
+		}
+		selected, head, err := view.catalog.selectProgram(chosen.Schedule.ProgramId, record.writer.sidecarId, vault)
+		if err != nil {
+			return err
+		}
+		if selected != *review.selection || head == nil || head.body.GetState() != programScheduleStateActive ||
+			chosen.Schedule.ScheduleId != recordIdOf(head.body.GetScheduleId()) || len(ProgramStandingWidens(review.previous, chosen)) != 0 {
+			return ErrProgramVersionConflict
+		}
+		body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
+		body.Replaces = head.entryId.Bytes()
+		body.NarrowedScopeJson = canonical
+		body.CatchUpMinutes = chosen.Schedule.CatchUpMinutes
+		body.PauseLimitMinutes = chosen.Schedule.PauseLimitMinutes
+		entryId, err = view.appendVersion(ctx, body)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	self.standing.changes.changed()
@@ -435,10 +466,21 @@ func (self *ProgramSchedules) narrow(ctx context.Context, review *ProgramStandin
 
 // Narrow by turning the exact current schedule off. Preserve its approval,
 // last run, scope and history. A subsequent edit cannot silently rearm it.
+// Another entry between the read and the write has both made again.
 func (self *ProgramSchedules) Unschedule(ctx context.Context, programId Id) (*ProgramUnscheduleResult, error) {
 	if programId == (Id{}) {
 		return nil, ErrProgramStandingInvalid
 	}
+	var result *ProgramUnscheduleResult
+	err := self.standing.settle(ctx, func() (err error) {
+		result, err = self.unscheduleOnce(ctx, programId)
+		return err
+	})
+	return result, err
+}
+
+// One read and one write, errProgramScheduleMoved and nothing written where another entry came between.
+func (self *ProgramSchedules) unscheduleOnce(ctx context.Context, programId Id) (*ProgramUnscheduleResult, error) {
 	record, store, err := self.standing.open()
 	if err != nil {
 		return nil, err

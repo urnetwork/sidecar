@@ -48,6 +48,8 @@ type gkmFlowDevice struct {
 	unconfirmed bool
 	// checks of gkm's copy of the ReaderKey its client asked for
 	readerKeyCheckCount int
+	// what its client asks its log with for a key made at a later entry, from its next restart: nil waits for none
+	awaitPin func(ctx context.Context, n uint64) error
 }
 
 type gkmFlowWorld struct {
@@ -180,6 +182,7 @@ func (self *gkmFlowDevice) restart() {
 			return self.sealAllowed(groupId)
 		},
 		ReportFork: func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
+		AwaitPin:   self.awaitPin,
 		HoldsState: func() bool { return !self.stateless },
 		Jitter:     func(max time.Duration) time.Duration { return min(world.jitter, max) },
 		Settings:   world.settings,

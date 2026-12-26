@@ -161,13 +161,6 @@ func (self *computeLowTracker) apply(balance *ComputeBalance, now time.Time) *Co
 	return self.notice.clone()
 }
 
-// A late response from before a top-up must not offer a deletion warning.
-func (self *computeLowTracker) currentSuspension(version uint64) bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.known && self.version == version && self.state == ComputeAccountStateSuspended
-}
-
 // The newest suspension the reads saw, or nil before any: what an enclave's stop is set against (§11.11).
 func (self *computeLowTracker) lastSuspension() *EnclaveAccountSuspension {
 	self.stateLock.Lock()

@@ -674,7 +674,7 @@ func (self *ConfigClient) judgedHead(configVersion uint64, configHeadSha256 []by
 	if held := self.heldHeadAt(configVersion, configHeadSha256); held != nil {
 		return held, nil
 	}
-	ctx, cancel := context.WithTimeout(self.ctx, self.settings.FollowTimeout)
+	ctx, cancel := context.WithTimeout(withoutGkmPinWait(self.ctx), self.settings.FollowTimeout)
 	defer cancel()
 	return self.args.Heads.ReadConfigHead(ctx, configVersion, configHeadSha256)
 }
@@ -1111,6 +1111,8 @@ func (self *ConfigClient) takeConfigKeyWait() <-chan struct{} {
 // refused an activation, past which each follow looks for its reversal (passRefused). errConfigFollowBusy where ctx ends
 // while another follow has the log.
 func (self *ConfigClient) follow(ctx context.Context) error {
+	// a key of a head read here may be made at an entry of the page under way, which only this follow can apply
+	ctx = withoutGkmPinWait(ctx)
 	if !self.followLock.TryLock() {
 		if err := recordLockContext(ctx, &self.followLock); err != nil {
 			return fmt.Errorf("%w: %w", errConfigFollowBusy, err)

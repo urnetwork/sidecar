@@ -744,7 +744,7 @@ func (self *searchEngineStream) Next() ([]SearchHit, SearchProgress, bool, error
 // The next page, waiting for admission until ctx ends and computing within ctx and Search.PageCpu: phase 1's ranked
 // hits, then phase 2's, a page never revised; done once no later page holds a hit. A page holding a hit answers
 // rather than wait on "search more"'s download, which goes on beside it (QD-999). ErrSearchCursorExpired once the
-// search's scope ended it.
+// search's scope ended it, before the page or while it was computed.
 func (self *searchEngineStream) NextContext(ctx context.Context) ([]SearchHit, SearchProgress, bool, error) {
 	return self.nextReporting(ctx, nil)
 }
@@ -773,6 +773,15 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 		return nil, self.progressNow(), false, err
 	}
 	defer release()
+	// An erasure, a drop or a lost read that comes while the page is computed takes the files and the keys it reads, so
+	// the page fails on one of them. That is the search's end, not a failure of it: the caller begins another.
+	failed := func(err error) ([]SearchHit, SearchProgress, bool, error) {
+		if self.isClosed() || self.ended() || errors.Is(err, ErrSearchCacheReadEnded) || searchFileGone(err) {
+			self.Close()
+			return nil, self.progressNow(), true, ErrSearchCursorExpired
+		}
+		return nil, self.progressNow(), false, err
+	}
 	pageCtx, stop := self.engine.limits.pageContext(ctx)
 	defer stop()
 
@@ -802,12 +811,12 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 		scan := self.scans[self.scanIndex]
 		result, err := scan.page(pageCtx, self, self.request.PageSize-len(page))
 		if err != nil {
-			return nil, self.progressNow(), false, err
+			return failed(err)
 		}
 		for _, hit := range result.hits {
 			kept, _, err := searchJoinMailHit(pageCtx, self.engine.args.Join, self.joinAsk, hit.repoId, hit.row)
 			if err != nil {
-				return nil, self.progressNow(), false, err
+				return failed(err)
 			}
 			if kept {
 				self.finished.Confirmed += 1
@@ -831,26 +840,26 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 		for _, ref := range self.refs {
 			refInputs, refNear, err := ref.phaseOne(pageCtx, self.query, &self.step)
 			if err != nil {
-				return nil, self.progressNow(), false, err
+				return failed(err)
 			}
 			inputs = append(inputs, refInputs...)
 			near = append(near, refNear...)
 		}
 		if err := self.beginWithNear(pageCtx, inputs, near); err != nil {
-			return nil, self.progressNow(), false, err
+			return failed(err)
 		}
 	}
 	for self.scanIndex == len(self.scans) && len(page) < self.request.PageSize && len(self.held) == 0 && pageCtx.Err() == nil && !self.done {
 		ranked, err := self.ranker.page(pageCtx, self.request.PageSize-len(page))
 		if err != nil {
-			return nil, self.progressNow(), false, err
+			return failed(err)
 		}
 		self.tooBroad = self.tooBroad || ranked.counts.tooBroad
 		for _, hit := range ranked.hits {
 			// mail's joins leave out spam and trash unless asked, on what the device already holds (I-19)
 			kept, _, err := searchJoinMailHit(pageCtx, self.engine.args.Join, self.joinAsk, hit.repoId, hit.row)
 			if err != nil {
-				return nil, self.progressNow(), false, err
+				return failed(err)
 			}
 			if kept {
 				give(searchHitOf(hit))
@@ -868,7 +877,7 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 		}
 		began, finished, err := self.beginNext(pageCtx, 0 < len(page))
 		if err != nil {
-			return nil, self.progressNow(), false, err
+			return failed(err)
 		}
 		if !began {
 			self.done = finished

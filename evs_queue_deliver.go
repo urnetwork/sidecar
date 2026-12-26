@@ -31,9 +31,12 @@
 //	outcomes  committed: the push, its version and the path versions kept, the content out of the cache; PATH_CONFLICT,
 //	          evs's or the planner's on a base a newer version passed, and a removal of a path gone: conflict, kept
 //	          against the queue_id and raising evs_conflict {RepoId, RefId, Path: the written path, RequestId: the
-//	          queue_id}, never rebased; the store full, at its cap or its disk's reserve: the change stays with its
-//	          content until the holder has room, uncounted, and the round goes on with the removals behind it that
-//	          touch no path a change before them names, since a full store takes those; an answer evs gave for good: refused with its code; the
+//	          queue_id}, never rebased; other writers moving an index file or a parent directory under each plan and
+//	          none of the change's own paths, or overtaking a plan's read (evsQueueOvertaken): the change stays,
+//	          uncounted, the round stops and the next plans it again, a path it was to create held absent; the store
+//	          full, at its cap or its disk's reserve: the change stays with its content until the holder has room,
+//	          uncounted, and the round goes on with the removals behind it that touch no path a change before them
+//	          names, since a full store takes those; an answer evs gave for good: refused with its code; the
 //	          holder away, the log not read since this device started or held (evsQueueLogHeld), or the generation's
 //	          end: the change stays and the round stops; any other failure the same, counted, and once past QueueFailureCount with no attempt
 //	          open, refused (EVS_QUEUE_FAILED)
@@ -433,10 +436,14 @@ func (self *evsQueue) deliverWrites(ctx context.Context, repo *EvsRepo, record *
 		}
 		writes = append(writes, pathWrite)
 	}
+	var firstPlan *EvsWritePlan
 	result, err := repo.writePaths(ctx, &EvsWritePathsArgs{
 		RefName: record.RefName, Writes: writes, AgentId: record.AgentId, Tainted: record.Tainted,
 		LimitedUse: record.LimitedUse, budget: budget,
 		sent: func(plan *EvsWritePlan, attempt *evsPushAttempt) error {
+			if firstPlan == nil {
+				firstPlan = plan
+			}
 			// every earlier attempt of this write evs answered, which is why it was built again: this one alone is open
 			if err := self.keepFileAttempt(record, plan, attempt, writes); err != nil {
 				return err
@@ -458,7 +465,26 @@ func (self *evsQueue) deliverWrites(ctx context.Context, repo *EvsRepo, record *
 	if 0 < len(record.Clears) && errors.Is(err, ErrEvsPathKind) {
 		return errEvsQueueClears
 	}
+	if evsQueueOvertaken(err) && firstPlan != nil {
+		record.holdCreations(firstPlan)
+	}
 	return self.failed(ctx, record, err)
+}
+
+// Holds each write with no base that plan, the first pushed, creates to its path's absence: planned again at a later
+// round, the change is a conflict where another writer created the path meanwhile, as it is within one write, and never
+// goes over theirs.
+func (self *evsQueueRecord) holdCreations(plan *EvsWritePlan) {
+	creates := map[string]bool{}
+	for _, planned := range plan.Paths {
+		creates[planned.Path] = planned.creates()
+	}
+	for _, write := range self.Writes {
+		if creates[write.Path] && write.IfVersion == nil && write.IfBaseVersion == nil && write.After == nil {
+			absent := uint64(0)
+			write.IfVersion = &absent
+		}
+	}
 }
 
 // Ends record committed by attempt at version, with the path versions the attempt wrote.
@@ -511,8 +537,8 @@ func evsQueueLogHeld(err error) bool {
 }
 
 // A change that met err with no conflict: it ends refused where evs answered for good or the write is refused on its
-// inputs; else it stays, the round stopping, counted where nothing says the failure is the holder's absence or that this
-// device has yet to read its log since it started or is held at it. The
+// inputs; else it stays, the round stopping, counted where nothing says the failure is the holder's absence, that other
+// writers overtook it, or that this device has yet to read its log or is held at it. The
 // attempts this delivery kept SENT stay open only where err leaves their outcome unknown: the holder or the link gone
 // mid-request, evs's unknown outcome, the round's ctx ending. An answer evs gave closes them (I-EVS-3: no push id a
 // refusal answered commits), and an error of the write's own inputs comes before anything is sent or after evs
@@ -522,7 +548,12 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 	if errors.As(err, &unsettled) {
 		return err
 	}
-	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil || errors.Is(err, ErrConfigStartUnread) ||
+	if evsQueueOvertaken(err) {
+		// evs answered each push of it, and nothing refused the change
+		record.Attempts = nil
+		return errors.Join(err, self.keep(record))
+	}
+	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil || evsQueueLogUnread(err) ||
 		evsQueueLogHeld(err) || errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
 		if evsQueueFileUnapplied(record, err) {
 			return errors.Join(err, self.keep(record))

@@ -1678,11 +1678,13 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			defer self.listeners.close()
 		}
 	}
-	waitingForKeys := false
-	var waitingForStore error
+	// the repos that wait for a key, and what the merges among them say
+	var waitingForKeys []*SidecarMigrationRepo
+	var waitingForStore, waitingToMerge error
 	advance := func(repo *SidecarMigrationRepo) error {
 		err := self.moveRepo(ctx, repo)
 		var reopened *storageMigrateReopenError
+		var mergeKey *storageMigrateMergeKeyError
 		switch {
 		case err == nil:
 		case ctx.Err() != nil:
@@ -1690,10 +1692,15 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		case errors.As(err, &reopened):
 			// A reopened clash waits for a new choice while the other repos continue.
 		case errors.Is(err, ErrStorageMigrateKeysWaits):
-			waitingForKeys = true
+			waitingForKeys = append(waitingForKeys, repo)
+		case errors.As(err, &mergeKey):
+			waitingForKeys = append(waitingForKeys, repo)
+			waitingToMerge = errors.Join(waitingToMerge, err)
 		case errors.Is(err, errStorageMigrateSourcePending), errors.Is(err, errStorageMigrateActivationChanged):
 			waitingForStore = errors.Join(waitingForStore, err)
-		case self.mergeAccess != nil && StoreUnanswered(err), self.whole != nil && storageMigrateWholeRetryable(err):
+		case self.mergeAccess != nil && StoreUnanswered(err), self.whole != nil && storageMigrateWholeRetryable(err),
+			evsWriteOvertaken(err), evsReadOvertaken(err):
+			// the last two: a store's other writers overtook every try of a merge's write or read, which refused nothing
 			waitingForStore = errors.Join(waitingForStore, errStorageMigrateRetryPending, err)
 		default:
 			var clash *storageMigrateClashError
@@ -1823,17 +1830,16 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			return err
 		}
 	}
-	if waitingForKeys && waitingForStore == nil && !migration.openClash() {
+	if 0 < len(waitingForKeys) && waitingForStore == nil && !migration.openClash() {
 		if err := self.retryKeys(ctx, func() (bool, error) {
-			waitingForKeys = false
-			for _, repo := range migration.Repos {
-				if repo.Step == SidecarMigrationStepDelivering {
-					if err := advance(repo); err != nil {
-						return false, err
-					}
+			waiting := waitingForKeys
+			waitingForKeys, waitingToMerge = nil, nil
+			for _, repo := range waiting {
+				if err := advance(repo); err != nil {
+					return false, err
 				}
 			}
-			return waitingForKeys && waitingForStore == nil && !migration.openClash(), nil
+			return 0 < len(waitingForKeys) && waitingForStore == nil && !migration.openClash(), nil
 		}); err != nil {
 			return err
 		}
@@ -1842,13 +1848,13 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		migration.State = SidecarMigrationClashed
 		return self.save()
 	}
-	if waitingForStore != nil {
-		return waitingForStore
+	if err := errors.Join(waitingForStore, waitingToMerge); err != nil {
+		return err
 	}
 	if self.whole != nil {
 		return self.switchStores(ctx)
 	}
-	if waitingForKeys {
+	if 0 < len(waitingForKeys) {
 		migration.State = SidecarMigrationPaused
 	} else {
 		migration.State = SidecarMigrationDone
@@ -1856,9 +1862,10 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 	return self.save()
 }
 
-// Has deliver make the deliveries that wait again, every KeysRetryInterval until none waits or KeysRetryTime passed, with
-// the time that the tries take themselves, which is long where many repos wait: a device's own first use of a moved repo
-// turns its key, and what waits for that rotation asks nothing of the person.
+// Has deliver make the deliveries and the merges that wait for a key again, every KeysRetryInterval until none waits or
+// KeysRetryTime passed, with the time that the tries take themselves, which is long where many repos wait: a device's own
+// first use of a moved repo turns its key, and a device that its network's store just admitted is handed the keys of that
+// store's repos a moment later. What waits for either asks nothing of the person.
 func (self *storageMigrationRun) retryKeys(ctx context.Context, deliver func() (waits bool, err error)) error {
 	settings, clock := self.engine.settings, self.engine.args.Clock
 	began := clock()

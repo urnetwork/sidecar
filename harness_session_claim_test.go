@@ -676,6 +676,45 @@ func TestSessionClaimFirstClaimWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// A first claim that got no answer can reach the store while the next renewal reads that there is none, and another device
+// counts its lapse from then. So where the next claim gets no answer either, the term runs from before that read, however
+// long it took (QD-2094).
+func TestSessionClaimUnansweredAgainCountsFromBeforeItsRead(t *testing.T) {
+	runId := NewId()
+	writer, claims, _ := testSessionClaimPair(t, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	clock, settings := claims.clock.(*harnessTestClock), claims.settings
+	silence, unanswered := testSessionClaimSilence(t, ctx, writer, claims)
+	testSessionClaimRefusals(writer, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	defer silence(nil)
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
+	silence(evsTestIsPush)
+	clock.Advance(settings.SessionClaimRenewAfter)
+	unanswered()
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimTimeout))
+
+	begun := clock.Now().Add(settings.SessionClaimTimeout)
+	var slow sync.Once
+	silence(func(request *http.Request) bool {
+		if evsTestIsRead(request) {
+			slow.Do(func() { clock.Advance(settings.SessionClaimTimeout / 2) })
+		}
+		return evsTestIsPush(request)
+	})
+	clock.Advance(settings.SessionClaimTimeout)
+	unanswered()
+	awaitSessionExpiryTimer(t, ctx, clock, begun.Add(settings.SessionClaimDuration))
+	if !lease.live() {
+		t.Fatal("a first claim without an answer ended the lease at once")
+	}
+}
+
 // Local models run in every state of the balance, so a session no device ever claimed starts in a read-only store, and is
 // claimed once the store takes writes. The claim decides as ever: a second holder of the same session then ends.
 func TestSessionClaimStartsInAReadOnlyStore(t *testing.T) {
@@ -736,6 +775,9 @@ func TestSessionClaimRefusalsThatStillStop(t *testing.T) {
 	}
 	lift()
 
+	// apart from the renewal of the lease given up, whose timer is still set
+	clock := claims.clock.(*harnessTestClock)
+	clock.Advance(time.Second)
 	held, err := claims.acquire(ctx, runId)
 	if err != nil {
 		t.Fatal(err)
@@ -745,7 +787,6 @@ func TestSessionClaimRefusalsThatStillStop(t *testing.T) {
 	if lease, err := claims.acquire(ctx, nextRunId); lease != nil || !errors.Is(err, ErrSessionClaimUnavailable) || errors.Is(err, errSessionClaimStoreReadOnly) {
 		t.Fatalf("a refused claim admitted a run: %v, %v", lease, err)
 	}
-	clock := claims.clock.(*harnessTestClock)
 	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(claims.settings.SessionClaimRenewAfter))
 	clock.Advance(claims.settings.SessionClaimRenewAfter)
 	select {
@@ -876,6 +917,7 @@ func TestSessionClaimAsksAgainForAnUnansweredRenewal(t *testing.T) {
 	// the store applies the renewal, and its answer comes too late
 	onPush(tooLate)
 	asksAgain := clock.Now().Add(settings.SessionClaimRenewAfter + 2*settings.SessionClaimTimeout)
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
 	clock.Advance(settings.SessionClaimRenewAfter)
 	awaitSessionExpiryTimer(t, ctx, clock, asksAgain)
 	if !lease.live() || !lease.admitsWork() {
@@ -890,6 +932,7 @@ func TestSessionClaimAsksAgainForAnUnansweredRenewal(t *testing.T) {
 	// no answer comes in time any more
 	onPush(tooLate)
 	asksAgain = clock.Now().Add(settings.SessionClaimRenewAfter + 2*settings.SessionClaimTimeout)
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
 	clock.Advance(settings.SessionClaimRenewAfter)
 	awaitSessionExpiryTimer(t, ctx, clock, asksAgain)
 	clock.Advance(settings.SessionClaimDuration)

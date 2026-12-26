@@ -32,6 +32,12 @@
 // conflict row). That plan, and every one after it, is an attempt like the first, rebuilt, retokened or waited out
 // alike and held to the same check; a second creation's 409 goes back.
 //
+// The ref's other writers can overtake every plan of a write: the index writer's files or a parent directory moved
+// under each, and none of the write's own paths. A write whose caller would end there (EvsWritePathsArgs.insists, which
+// Write's are) starts over PushOvertakenCount times, held to what its first plan found. That holds where it names no
+// version too, for each path and for each versionless file its removal of a directory lists: one with a newer version
+// than the first plan found is a conflict naming it, as evs answers where the version lands between a plan and its push.
+//
 // A write held to the version its caller read (EvsPathWrite.IfVersion; QD-721) is checked by every plan, the first
 // and each made again, so a rebuild or a creation's second plan never puts a caller's older bytes over a version
 // that landed meanwhile: the planner answers 409 PATH_CONFLICT itself, nothing sent. A 409 PATH_CONFLICT evs gives
@@ -119,6 +125,9 @@ type EvsWritePathsArgs struct {
 	// the pushes the write's first plan found its held writes' versions by, which each later attempt's plan is held to
 	// (EvsPlanArgs.heldPushes); nil for ones writePathsPlanned makes
 	heldPushes map[string][]byte
+	// what the first plan of a write that insists found at the paths it names no version of (EvsPlanArgs.heldVersions);
+	// nil for ones writePathsPlanned makes
+	heldVersions map[string]evsFoundVersion
 	// Keeps the planned change and its base durable before the first segment upload.
 	beforeUpload func(plan *EvsWritePlan) error
 	// the write queue's (evs_queue.go): called with each attempt built, before its statement's first POST, so the
@@ -132,6 +141,10 @@ type EvsWritePathsArgs struct {
 	// a person's or an agent's own change of the paths, which no change in the write queue tells of: the storage status
 	// says of them no more that they were not saved (evs_queue.go's noteSaved). Unset for what copies or re-keys content
 	saves bool
+	// a write whose caller ends where it does not land, as a person's act, an approved action and an agent's tool do:
+	// where the ref's other writers overtook every plan of it (evsWriteOvertaken) it starts over, PushOvertakenCount
+	// times. Unset for a write a later pass makes again
+	insists bool
 }
 
 // What a committed WritePaths did.
@@ -228,7 +241,7 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	}
 	writePathsArgs := &EvsWritePathsArgs{
 		RefName: args.RefName, Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted,
-		LimitedUse: args.LimitedUse, budget: budget, saves: queue == nil,
+		LimitedUse: args.LimitedUse, budget: budget, saves: queue == nil, insists: true,
 	}
 	var online evsQueueOnline
 	var joined *EvsWriteResult
@@ -287,7 +300,7 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 		}
 	}
 	offline, away := EvsHolderOfflineOf(err)
-	if queue != nil && ctx.Err() == nil && (away || evsQueueStoreCutover(err) || errors.Is(err, errEvsQueueFirst) || errors.Is(err, ErrConfigStartUnread)) {
+	if queue != nil && ctx.Err() == nil && (away || evsQueueStoreCutover(err) || errors.Is(err, errEvsQueueFirst) || evsQueueLogUnread(err)) {
 		return queue.enqueueWrite(ctx, self, &evsQueueWriteInput{
 			args: args, content: content, offline: offline, source: source,
 		})
@@ -402,6 +415,11 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 		held.heldPushes = map[string][]byte{}
 		args = &held
 	}
+	if args.insists && args.heldVersions == nil {
+		held := *args
+		held.heldVersions = map[string]evsFoundVersion{}
+		args = &held
+	}
 	refName := args.RefName
 	if refName == nil {
 		refName = EvsMainRefName
@@ -459,6 +477,20 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 	var creationPlan *EvsWritePlan
 	rebuilds := 0
 	dueWaits := 0
+	// whether the write, overtaken at each plan so far or at a read that one is made of (no plan, so nothing sent), starts
+	// over. It stays held to what its first plan found (heldPushes, heldVersions, creations), so it is never written over
+	// another's version that came meanwhile
+	overtaken := 0
+	startsOver := func(err error, plan *EvsWritePlan) bool {
+		if !args.insists || ctx.Err() != nil || self.client.settings.PushOvertakenCount <= overtaken ||
+			!(plan == nil && evsReadOvertaken(err)) && !evsWriteOvertaken(evsWrittenConflict(err, args.Writes, plan)) {
+			return false
+		}
+		overtaken += 1
+		rebuilds = 0
+		vaultSupport{log: self.client.args.SupportLog}.evsRetried()
+		return true
+	}
 	for attempt := 0; ; attempt += 1 {
 		result, plan, err := self.writeOnce(ctx, args, refName, refId, exact || 0 < attempt, &rebuilds, extras, creations)
 		switch {
@@ -513,15 +545,22 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 			for _, planned := range plan.Paths {
 				if written[planned.Path] && planned.creates() {
 					creations[planned.Path] = true
+					// held as a creation from here on, whose own 409 goes back
+					delete(args.heldVersions, planned.Path)
 				}
 			}
 			if len(creations) == 0 {
+				if startsOver(err, plan) {
+					continue
+				}
 				return nil, plan, err
 			}
 			// planned once more from a fresh read: the removal the first read did not show sets a creation's version,
 			// and a parent another writer created takes this push's delta
 			creationErr, creationPlan = err, plan
 			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
+		case startsOver(err, plan):
+			continue
 		default:
 			return nil, plan, err
 		}
@@ -562,7 +601,7 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	planArgs := &EvsPlanArgs{
 		RefName: refName, RefId: refId, Writes: planWrites, Generation: repoKey.Generation(), Fresh: fresh,
 		Tainted: args.Tainted, LimitedUse: args.LimitedUse, AgentId: args.AgentId, budget: args.budget,
-		heldPushes: args.heldPushes,
+		heldPushes: args.heldPushes, heldVersions: args.heldVersions,
 	}
 	if extras != nil {
 		// the prefix rules leave a CLOSURE's, an ERASE's and a CUT's push outside them (DESIGN-DETAILS 16.2.4's line 1)

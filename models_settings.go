@@ -31,8 +31,8 @@ type ModelsKeySettings struct {
 	ConfigWriteAttemptCount int
 	// How many times one read of the standing instructions tries, starting over each time the network's config moved on
 	// while it read: 4, past which ErrHarnessConfigUnavailable. An agents' enclave reads its sponsor's file as often,
-	// starting over each time the vault's other writers overtook it, past which the read's own error. A nonpositive
-	// count tries once.
+	// starting over each time the vault's other writers overtook it, past which the read's own error, and so does a
+	// person's own change of the file. A nonpositive count tries once.
 	ConfigReadAttemptCount int
 	// How long a person's own write of the file waits, starting over, while the network's config moves on under it
 	// (Sidecar.harnessConfigAct), and how often it looks: 20 s, as an act on mail and a mount wait for a first key, and

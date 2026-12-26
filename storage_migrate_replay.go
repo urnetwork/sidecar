@@ -18,7 +18,8 @@
 //	conflict  a version check that fails is a path the destination changed past the fork: a diverged repo's merge
 //	          (KeepBoth) writes the source's newest beside it under its name suffixed with the source's, "report
 //	          (Pixel).txt", and goes on; a repo that extended the destination at its detection stops,
-//	          ErrStorageMergeConflict, which reopens it as diverged
+//	          ErrStorageMergeConflict, which reopens it as diverged. A push that met only an index file or a directory
+//	          other writers moved is no such check: it starts over, and one that stays overtaken pauses the move
 //	resume    a rerun checks that the destination's versions after the fork match the start of the source's own
 //	          later versions in order, by content, mode or removal, and continues from the matching prefix
 //	versions  a version this device ignores under the repo's prefix rules, or one evs no longer serves, is passed
@@ -215,7 +216,7 @@ func storageMigrateReplayPath(ctx context.Context, args *StorageMergeArgs, ref *
 			content = blob
 			write.Content, write.Mode = blob, info.Mode
 		}
-		written, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: ref.name, Writes: []*EvsPathWrite{write}})
+		written, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: ref.name, Writes: []*EvsPathWrite{write}, insists: true})
 		if content != nil {
 			content.Close()
 		}
@@ -298,8 +299,14 @@ func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref
 	return replayed, newest.Version, false, nil
 }
 
-// Whether err is a version check's refusal: evs's 409 PATH_CONFLICT, or the planner's own moved path.
+// Whether err is a version check's refusal: evs's 409 PATH_CONFLICT, or the planner's own moved path. A write that the
+// destination's other writers overtook (evsWriteOvertaken) says nothing of its path: taken for a refusal, it gave a file
+// that only the source changed a copy beside it, let a deletion go, or reopened a clash nobody has. One that stays
+// overtaken though it starts over (insists) is the merge's error, on which the move pauses.
 func storageMergeConflicted(err error) bool {
+	if evsWriteOvertaken(err) {
+		return false
+	}
 	var conflict *EvsPathConflictError
 	return errors.As(err, &conflict) || errors.Is(err, ErrEvsPathMoved) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
 }
@@ -440,7 +447,7 @@ func storageMergeCreate(ctx context.Context, args *StorageMergeArgs, refName []b
 	absent, options := uint64(0), storageMergeWriteOptions(refName, filePath, versioning)
 	_, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: refName, Writes: []*EvsPathWrite{{
 		Path: filePath, Content: blob, Mode: info.Mode, IfVersion: &absent, Options: options,
-	}}})
+	}}, insists: true})
 	if err == nil {
 		return storageMergeCreated, nil
 	}

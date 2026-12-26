@@ -237,6 +237,9 @@ type EvsSettings struct {
 	// (SEGMENT_STALE, SEGMENT_GONE, SLOT_STALE, GATE_CLOSED, BASE_STALE, TIME_STALE), or re-tokenizes it after 412
 	// PATH_EPOCH, the two counted together: 8.
 	PushRebuildCount int
+	// How many times a write that insists (EvsWritePathsArgs.insists) starts over, with PushRebuildCount rebuilds anew,
+	// where the ref's other writers overtook every plan of it and nothing of it was taken or refused: 8.
+	PushOvertakenCount int
 	// A retoken keeps a segment's receipt while it is under this old, 22 h, and uploads the segment again past it,
 	// since evs adopts an upload only under 24 h old (DESIGN-DETAILS 9.2.5).
 	RetokenReceiptMaxAge time.Duration
@@ -591,7 +594,7 @@ type EvsSettings struct {
 	// QueueResolveWalkCount versions of the history a page, 64. A queued content goes to the cache in chunks of
 	// QueueChunkByteCount, 4 MiB, each within a segment's 8 MiB. A change that fails with no final answer, neither the
 	// holder away nor an answer evs gave for good, is sent again at most QueueFailureCount times, 8, then ends refused
-	// with that failure.
+	// with that failure; one that other writers overtook is planned again without a count.
 	QueueRetryInterval    time.Duration
 	QueueOutcomeKeep      time.Duration
 	QueueResolveWalkCount int
@@ -680,6 +683,7 @@ func DefaultEvsSettings() *EvsSettings {
 		PushRetryMaxWait:         60 * time.Second,
 		ExchangeScopeWaitTimeout: 5 * time.Second,
 		PushRebuildCount:         8,
+		PushOvertakenCount:       8,
 		RetokenReceiptMaxAge:     22 * time.Hour,
 		PathEpochDueWait:         10 * time.Second,
 		EpochFreshFor:            5 * time.Second,

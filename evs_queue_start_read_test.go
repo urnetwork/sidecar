@@ -1,12 +1,14 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
-// The write queue of a device that restarted and has not read its network's log since (config_client_start_read.go).
+// The write queue of a device whose network's log has yet to be read: not at all since a restart
+// (config_client_start_read.go), or not to the entry a new key was made at (gkm_pin_wait.go).
 
 package sidecar
 
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 )
 
@@ -87,4 +89,47 @@ func TestEvsQueueTakesChangesBeforeARestartReadsItsLog(t *testing.T) {
 		}
 		writer.requireCommittedOnceInOrder(t, queueIds...)
 	}
+}
+
+// A key client whose device's log does not reach the entry a key was made at while behind is set.
+type evsLogBehindTestGkm struct {
+	GkmClient
+	behind atomic.Bool
+}
+
+// The key client's answer past its wait.
+func (self *evsLogBehindTestGkm) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	if self.behind.Load() {
+		return nil, &GkmLogBehindError{Needs: 22, Read: 21, Cause: errors.New("api did not answer"), ahead: ErrGkmAuthAhead}
+	}
+	return self.GkmClient.EnsureWritable(ctx, repoId)
+}
+
+// What a person writes while this device cannot read the entry a new key was made at is kept, however many rounds end so,
+// and lands once the log is read.
+func TestEvsQueueKeepsAChangeWhileItsLogIsBehindAKey(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "out/seed.txt", []byte("seed"))
+	args := writer.test.client.args
+	keys := &evsLogBehindTestGkm{GkmClient: args.Gkm}
+	args.Gkm = keys
+	writer.restart(t)
+	keys.behind.Store(true)
+
+	queueId := writer.queue(t, "out/a.txt", []byte("a"), 1, nil)
+	evs := writer.test.client
+	for round := range evs.settings.QueueFailureCount + 1 {
+		if err := evs.DeliverQueue(t.Context()); !errors.Is(err, ErrGkmAuthAhead) {
+			t.Fatalf("round %d before the entry is read: %v", round, err)
+		}
+	}
+	if entry := writer.entry(t, queueId); entry.State != EvsQueueWaiting {
+		t.Fatalf("before the entry is read the change is %s %s", entry.State, entry.Code)
+	}
+
+	keys.behind.Store(false)
+	if err := evs.DeliverQueue(t.Context()); err != nil {
+		t.Fatalf("the round once the entry is read: %v", err)
+	}
+	writer.requireCommittedOnceInOrder(t, queueId)
 }

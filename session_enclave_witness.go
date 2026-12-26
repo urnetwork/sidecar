@@ -67,14 +67,7 @@ func (self *sessionClaimVault) putEnclaveRun(ctx context.Context, held *sessionE
 		return 0, ErrSessionClaimUnavailable
 	}
 	ctx, _ = self.repo.Client().http.withQueueEndpoint(ctx)
-	versioning := EvsVersioningKeepSetting
-	if self.repo.Client().Format2Admitted() {
-		versioning = EvsVersioningOff
-	}
-	result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-		Path: sessionEnclaveDirectory + "/" + held.Run.String(), Content: bytes.NewReader(data),
-		IfVersion: &expected, Options: &EvsWriteOptions{Versioning: versioning},
-	}}})
+	result, _, err := self.writePath(ctx, sessionEnclaveDirectory+"/"+held.Run.String(), data, expected)
 	if err != nil || result == nil || len(result.PathVersions) != 1 || result.PathVersions[0] <= expected ||
 		ctx.Err() != nil || !self.current(true) {
 		return 0, ErrSessionClaimUnavailable

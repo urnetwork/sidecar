@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -158,6 +159,33 @@ func TestSearchToolsValidateAtEveryVersion(t *testing.T) {
 	}
 	if env.network.runs.Tainted(env.runId) {
 		t.Fatal("a search of member data tainted the run")
+	}
+}
+
+// A query the search refuses says what to change, and an ended search that it is to be begun again, never "the tool
+// failed", and no answer holds the query.
+func TestSearchToolSaysWhatToChange(t *testing.T) {
+	search := &testMcpSearch{}
+	env := newTestSearchToolEnv(t, search)
+	conn := env.conn("2025-06-18")
+	for _, c := range []struct {
+		err  error
+		code int64
+		part string
+	}{
+		{err: sidecar.ErrSearchQueryTooLong, code: McpCodeInvalidArguments, part: "at most 512 bytes and 16 terms"},
+		{err: sidecar.ErrSearchRegexPattern, code: McpCodeInvalidArguments, part: "does not parse as a regex"},
+		{err: sidecar.ErrSearchRegexLiteral, code: McpCodeInvalidArguments, part: "a literal of 3 or more characters"},
+		{err: sidecar.ErrSearchCursorExpired, code: McpCodeFailedPrecondition, part: "cursor_expired"},
+	} {
+		search.answer = func(ctx context.Context, env *sidecar.SearchToolEnv, args *sidecar.SearchToolArgs) (*sidecar.SearchToolResult, error) {
+			return nil, fmt.Errorf("%q: %w", args.Query, c.err)
+		}
+		response := env.callTool(conn, "2025-06-18", "search", map[string]any{"query": "meridian"})
+		wantMcpError(t, response, c.code, c.part)
+		if _, retryable := mcpErrorCode(t, responseError(response)); retryable || strings.Contains(response.Error.Message, "meridian") {
+			t.Errorf("%v: retryable %t, %q", c.err, retryable, response.Error.Message)
+		}
 	}
 }
 

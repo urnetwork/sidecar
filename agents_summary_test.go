@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -253,5 +254,40 @@ func TestAgentsOwnSummaryEndsItsReminders(t *testing.T) {
 	write(AgentSummarySourceAgent)
 	if outcome := clock.TurnEnd(world.now()); outcome.Remind || outcome.Mechanical {
 		t.Fatalf("after the agent's own summary its next turn asked for %+v", outcome)
+	}
+}
+
+// A repo that tells of each write whether it insists.
+type testAgentsInsistingRepo struct {
+	AgentsRepoAccess
+	insisted func(path string, insists bool)
+}
+
+func (self *testAgentsInsistingRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
+	for _, write := range args.Writes {
+		self.insisted(write.Path, args.insists)
+	}
+	return self.AgentsRepoAccess.WritePaths(ctx, args)
+}
+
+// PROG-3. An agent writes its summary once, as it ends or is told to, among the writes of every other agent of the member,
+// so the write starts over where they overtook it (evs_write_overtaken_test.go). The agent was left with none.
+func TestSummaryOutlastsTheReposOtherWriters(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	client := world.client(world.laptop)
+	insisted := map[string]bool{}
+	repoOf := client.args.Repo
+	client.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAgentsInsistingRepo{AgentsRepoAccess: repoOf(repoId), insisted: func(path string, insists bool) { insisted[path] = insists }}
+	}
+	if _, err := client.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	own := &AgentSummary{Source: AgentSummarySourceAgent, Text: AgentSummaryMarkdown([]string{"the limiter's tests"}, nil, nil, nil)}
+	if err := client.WriteSummary(world.ctx, &AgentSummaryWrite{Name: "fix", Summary: own}); err != nil {
+		t.Fatal(err)
+	}
+	if insists, written := insisted[AgentSummaryPath("fix")]; !written || !insists {
+		t.Fatalf("the summary's write, made %t, insists %t", written, insists)
 	}
 }

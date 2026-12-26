@@ -172,6 +172,10 @@ type GkmGroupClientArgs struct {
 	// Waits, before EnsureWritable's flow, until this device has read the authorization log to its end since it started
 	// (config_client_start_read.go). Nil waits for nothing.
 	AwaitStartRead func(ctx context.Context) error
+	// Waits until this device's authorization log has applied entry n, asking for it, for a key made at an entry this
+	// client's state is still below (gkm_pin_wait.go); the state reaches this client by AuthAdvanced. The caller bounds
+	// it. Nil waits for nothing: such a key answers ErrGkmAuthAhead at once.
+	AwaitPin func(ctx context.Context, n uint64) error
 	// HeadStopState.ReportFork: a pin this client refuses stops sealing there as a fork HeadCheck finds does
 	// (§6.4). It must not block. Nil reports none.
 	ReportFork func(fork HeadFork)
@@ -208,6 +212,8 @@ type GkmGroupClient struct {
 	stateLock sync.Mutex
 	// the newest verified state the log applier gave
 	state GkmAuthView
+	// state's position, 0 before the first, for the calls that wait for it
+	statePosition *MonitorValue[uint64]
 	// the newest state the config follower verified rows-only before it stands, no config head checked, and the config
 	// repo its genesis names (AuthUnconfirmed; QD-817): what joining the config group and opening the config repo's keys
 	// run at while no verified state is held, nothing else; nil once one is
@@ -290,6 +296,7 @@ func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 		rebindWake:         make(chan struct{}, 1),
 		repoIdHeads:        map[Id]*gkmRepoHead{},
 		repoIdWantAskedAt:  map[Id]time.Time{},
+		statePosition:      NewMonitorValue(uint64(0)),
 	}, nil
 }
 
@@ -309,6 +316,7 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 		return
 	}
 	self.state = state
+	self.statePosition.Set(state.Pin().GetVersion())
 	// A verified state supersedes the unconfirmed one it reaches.
 	if self.unconfirmedState != nil && self.unconfirmedState.Pin().GetVersion() <= state.Pin().GetVersion() {
 		self.unconfirmedState, self.unconfirmedConfigRepoId = nil, Id{}
@@ -387,10 +395,11 @@ func (self *GkmGroupClient) syncNewReaderRepos(ctx context.Context, before GkmAu
 // The hint work kind of FormAgentRepos, one at a time for the whole client.
 const gkmHintWorkForm = "form"
 
-// FormAgentRepos for a repo whose RepoCreate just landed, tried again AgentRepoFormWait apart, at most
-// AgentRepoFormTryCount times, while it fails: evs places the repo, and gkm's gate reads its entry, just after this
-// device does.
+// FormAgentRepos for a repo whose RepoCreate just landed, tried again after AgentRepoFormWait and then twice as long
+// each time, up to AgentRepoFormMaxWait, at most AgentRepoFormTryCount times, while it fails: evs places the repo, and
+// gkm's gate reads its entry, just after this device does, and the enclave's agent waits for the group.
 func (self *GkmGroupClient) formNewAgentRepos(ctx context.Context) {
+	wait := self.settings.AgentRepoFormWait
 	for tryCount := 1; ; tryCount += 1 {
 		var err error
 		if !self.runHintItem(ctx, func() { err = self.FormAgentRepos(ctx) }) {
@@ -400,9 +409,10 @@ func (self *GkmGroupClient) formNewAgentRepos(ctx context.Context) {
 			self.logFlowError("form", err)
 			return
 		}
-		if self.waitUntil(ctx, self.clock.Now().Add(self.settings.AgentRepoFormWait)) != nil {
+		if self.waitUntil(ctx, self.clock.Now().Add(wait)) != nil {
 			return
 		}
+		wait = min(2*wait, self.settings.AgentRepoFormMaxWait)
 	}
 }
 
@@ -1755,10 +1765,12 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 		}
 		if !unfinished {
 			signed, err := self.serviceForm(ctx, repoId, Id{})
-			if err != nil {
+			if err != nil && !IsGkmStatus(err, http.StatusNotFound) {
 				errs = append(errs, err)
 				continue
 			}
+			// a 404 may be the one gkm cached for 5 s as this device asked ahead of the placement (§11.8's resolve row):
+			// the group's POST reads the placement anew, and is told of another's group by a 409
 			if signed != nil {
 				// formed already: this device joins by its Welcome
 				continue

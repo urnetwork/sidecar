@@ -119,8 +119,8 @@ type GkmRekeySettings struct {
 	// The most content one push holds before it is sent: 64 MiB, which bounds what the job keeps open at once
 	// whatever the files' sizes. A file past it goes in a push of its own.
 	PushByteCount int64
-	// How many times a push refused because its paths moved is read and built again before the job stops with
-	// ErrGkmRekeyMoved: 3. A stopped job resumes from its record.
+	// How many times a push refused because its paths moved, or that the repo's other writers overtook at every plan, is
+	// read and built again before the job stops with ErrGkmRekeyMoved: 3. A stopped job resumes from its record.
 	MovedRetryCount int
 }
 
@@ -1000,10 +1000,11 @@ func gkmRekeyLeftRefusal(err error, path string) bool {
 	return errors.As(err, &ruleErr) && ruleErr.Detail == EvsPrefixDetailRefused && ruleErr.Path != "" && ruleErr.Path == path
 }
 
-// Pushes the batch, every file a forced checkpoint held to the version it was read at, and only then moves the
-// record's position to its last path. A push refused because a path moved reads the batch again and pushes what
-// still needs it. A path the planner refuses under the repo's prefix rules, a set having come in force since the job
-// asked, is left and the rest pushed, with no read again: one file does not refuse the push.
+// Pushes the batch, every file a forced checkpoint held to the version it was read at, and only then moves the record's
+// position to its last path. A push refused because a path moved, or that the repo's other writers overtook at every
+// plan, reads the batch again and pushes what still needs it. A path the planner refuses under the repo's prefix rules,
+// a set having come in force since the job asked, is left and the rest pushed, with no read again: one file does not
+// refuse the push.
 func (self *gkmRekeyRun) pushBatch(ctx context.Context) error {
 	if len(self.batch) == 0 {
 		return nil
@@ -1032,7 +1033,8 @@ func (self *gkmRekeyRun) pushBatch(ctx context.Context) error {
 			self.counted(left.path, &self.leftCount)
 			continue
 		}
-		if !errors.Is(err, ErrEvsPathMoved) && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT) {
+		if !errors.Is(err, ErrEvsPathMoved) && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT) &&
+			!evsWriteOvertaken(err) && !evsReadOvertaken(err) {
 			return err
 		}
 		if self.rekey.settings.MovedRetryCount <= moved {

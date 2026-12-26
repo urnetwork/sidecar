@@ -95,6 +95,9 @@ var (
 	errHarnessSearchCursor      = errors.New("the cursor is not one this run holds")
 	errHarnessSearchExpired     = errors.New("cursor_expired: the search ended (an erasure, a drop or a lost read in its scope, or idle past its time); search again")
 	errHarnessSearchLocked      = errors.New("the sidecar's store is locked")
+	errHarnessSearchTooLong     = errors.New("a query is at most 512 bytes and 16 terms: send a shorter one")
+	errHarnessSearchPattern     = errors.New("the query does not parse as a regex: correct it, or leave regex out to search for its words")
+	errHarnessSearchLiteral     = errors.New("the index cannot narrow this regex: " + ErrSearchRegexLiteral.Error())
 
 	// A hit argument's refusals (§16.10's open row), MCP's meaning.
 	errHarnessHitUnknown = errors.New("the hit is none a live search of this run gave: search again")
@@ -121,6 +124,12 @@ func harnessSearchError(err error) error {
 		return errHarnessSearchUnbuilt
 	case errors.Is(err, ErrSearchToolArguments), errors.Is(err, ErrSearchRequest), errors.Is(err, ErrSearchToolInclude):
 		return errHarnessSearchArguments
+	case errors.Is(err, ErrSearchQueryTooLong):
+		return errHarnessSearchTooLong
+	case errors.Is(err, ErrSearchRegexPattern):
+		return errHarnessSearchPattern
+	case errors.Is(err, ErrSearchRegexLiteral):
+		return errHarnessSearchLiteral
 	case errors.Is(err, ErrSearchBusy):
 		return errHarnessSearchBusy
 	case errors.Is(err, ErrSearchCursorInvalid):

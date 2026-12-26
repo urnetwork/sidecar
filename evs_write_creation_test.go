@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -311,5 +312,79 @@ func TestEvsWriteCreationLeavesTheHooksFilesToTheHook(t *testing.T) {
 	}()
 	if versionCount != 2 || !bytes.Equal(newestPushId, written.PushId.Bytes()) {
 		t.Errorf("the hook's file holds %d versions, its newest not the write's push", versionCount)
+	}
+}
+
+// A write held to the version its caller read meets, as its push goes out, another push of the index writer's over the
+// slot both write to. The hook reads the slot's version anew at each plan and names it, so the write planned again puts
+// its entries on the slot that stands, and lands. While the slot was held to the push the first plan found it by, every
+// plan after the 409 was refused, and the write failed with nothing of its own moved: a session's claim that met it was
+// taken as lost, and its agent closed.
+func TestEvsWritePlannedAgainTakesTheIndexSlotThatStands(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.server.format2 = true
+	other := writer.otherWriter(t, "indexing writer")
+	// a head's path, one of §11.14's, which a reader takes at versioning 2
+	indexPath := indexFileModePrefix + "i1/b/20340/w/aa/" + strings.Repeat("aa", 16) + "/0"
+	writer.server.know(indexPath)
+	// the slot's newest version and the push that made it
+	standing := func() (uint64, []byte) {
+		writer.world.stateLock.Lock()
+		defer writer.world.stateLock.Unlock()
+		state := writer.world.paths[indexPath]
+		if state == nil || state.versions[state.newest] == nil {
+			return 0, nil
+		}
+		return state.newest, state.versions[state.newest].pushId
+	}
+	var plans atomic.Int64
+	for _, each := range []*evsTestWriter{writer, other} {
+		each.test.client.SetFormat2Source(func() bool { return true })
+		each.test.client.EnableFormat2Reader()
+	}
+	writer.seed(t)
+	for _, each := range []*evsTestWriter{writer, other} {
+		each.test.client.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {
+			// the index writer's stand-in: its slot in every push, over the version it reads for this plan
+			version, _ := standing()
+			plan.addIndexWrites(&EvsPathWrite{
+				Path: indexPath, Content: strings.NewReader(fmt.Sprintf("slot %d", plans.Add(1))), IfVersion: &version,
+				Options: &EvsWriteOptions{Reserved: EvsReservedIndex},
+			})
+			return nil
+		})
+	}
+	first, err := writer.write(t, "notes/mine.txt", []byte("first"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, pushId := standing()
+	if created == 0 || !bytes.Equal(pushId, first.PushId.Bytes()) {
+		t.Fatalf("the slot stands at %d after one write, not by that write", created)
+	}
+
+	writer.server.raceNextPush(func() {
+		if _, err := other.write(t, "notes/theirs.txt", []byte("theirs")); err != nil {
+			t.Error(err)
+		}
+	})
+	posted := writer.server.postCount()
+	written, err := writer.writeHeld("notes/mine.txt", first.PathVersion, "second")
+	if err != nil {
+		t.Fatalf("a write whose index slot another push replaced, after %d plans: %v", plans.Load(), err)
+	}
+	// the refused push, the racing write's and the one planned again
+	if got := writer.server.postCount() - posted; got != 3 {
+		t.Errorf("%d posts", got)
+	}
+	// the racing write's version, and the write's own over it
+	if version, pushId := standing(); version != created+2 || !bytes.Equal(pushId, written.PushId.Bytes()) {
+		t.Errorf("the slot stands at %d, not at the write's own over the racing one", version)
+	}
+	for path, want := range map[string]string{"notes/mine.txt": "second", "notes/theirs.txt": "theirs"} {
+		content := &strings.Builder{}
+		if _, err := writer.repo.ReadHead(context.Background(), &EvsReadArgs{Path: path, Fresh: true}, content); err != nil || content.String() != want {
+			t.Errorf("%s reads %q: %v", path, content.String(), err)
+		}
 	}
 }

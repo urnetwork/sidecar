@@ -79,6 +79,11 @@ func (self *rgPatternError) Error() string {
 	}
 }
 
+// ErrSearchRegexPattern, by which a caller that shows no pattern knows it (I-7): the text above quotes it.
+func (self *rgPatternError) Is(target error) bool {
+	return target == ErrSearchRegexPattern
+}
+
 // A pattern error is a command error.
 func (self *rgPatternError) ExitCode() int {
 	return 2

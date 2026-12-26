@@ -129,7 +129,7 @@ func gkmJudgedView(view GkmAuthView, pin *bridge.AuthPin) (GkmAuthView, GkmVerdi
 	case err == nil:
 		return at, GkmVerdict{}, nil
 	case errors.Is(err, ErrGkmAuthAhead):
-		return nil, GkmVerdict{}, fmt.Errorf("%w: pin %d above the state's %d", ErrGkmAuthAhead, pin.GetVersion(), view.Pin().GetVersion())
+		return nil, GkmVerdict{}, gkmPinAhead(pin.GetVersion(), "pin %d above the state's %d", pin.GetVersion(), view.Pin().GetVersion())
 	case errors.Is(err, ErrGkmAuthNotRetained):
 		return nil, GkmVerdict{NotJudged: true, Detail: fmt.Sprintf("pin %d before what is retained", pin.GetVersion())}, nil
 	}

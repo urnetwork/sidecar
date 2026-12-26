@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -242,6 +243,199 @@ func TestProgramScheduleLateWindow(t *testing.T) {
 	}
 	if _, err := scheduler.RunDue(t.Context(), filed.ScheduleId); err != nil || !ran {
 		t.Fatalf("ran %v, %v", ran, err)
+	}
+}
+
+// An entry of another kind that lands as one of the sheet's reads of the vault is under way, whichever read that is, says
+// nothing of the schedule: the person's review, approval, smaller terms and switching off go through, each once.
+func TestProgramScheduleSheetReadsPastAnEntrySentBetween(t *testing.T) {
+	type sheetAct func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (act func() (*sidecar.Id, error), versions int)
+	file := func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (sidecar.Id, func() (*sidecar.Id, error)) {
+		t.Helper()
+		preview, err := sheet.Review(t.Context(), w.program.Id, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.gate.approved = true
+		return preview.Approval.Schedule.ScheduleId, func() (*sidecar.Id, error) {
+			filed, err := sheet.Schedule(t.Context(), preview.ReviewId)
+			if err != nil {
+				return nil, err
+			}
+			return filed.ScheduleId, nil
+		}
+	}
+	stands := func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) {
+		t.Helper()
+		scheduleId, schedule := file(t, w, sheet, draft)
+		if _, err := schedule(); err != nil {
+			t.Fatal(err)
+		}
+		draft.ScheduleId = scheduleId.String()
+	}
+	for _, step := range []struct {
+		label string
+		act   sheetAct
+	}{
+		{label: "review", act: func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (*sidecar.Id, error), int) {
+			return func() (*sidecar.Id, error) {
+				preview, err := sheet.Review(t.Context(), w.program.Id, draft)
+				if err != nil {
+					return nil, err
+				}
+				return &preview.Approval.Schedule.ScheduleId, nil
+			}, 0
+		}},
+		{label: "schedule", act: func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (*sidecar.Id, error), int) {
+			_, schedule := file(t, w, sheet, draft)
+			return schedule, 1
+		}},
+		{label: "smaller terms", act: func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (*sidecar.Id, error), int) {
+			stands(t, w, sheet, draft)
+			draft.Tools = []string{"fetch"}
+			_, schedule := file(t, w, sheet, draft)
+			return schedule, 2
+		}},
+		{label: "off", act: func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (*sidecar.Id, error), int) {
+			stands(t, w, sheet, draft)
+			return func() (*sidecar.Id, error) {
+				off, err := sheet.Unschedule(t.Context(), w.program.Id)
+				if err != nil {
+					return nil, err
+				}
+				return &off.ScheduleId, nil
+			}, 2
+		}},
+	} {
+		// a world for each read an entry lands in, until the act ends before the read it would land in
+		reached := 0
+		for at := 1; reached == at-1; at++ {
+			w, sheet, draft, _ := newTestScheduleSheet(t)
+			act, versions := step.act(t, w, sheet, draft)
+			listings := &testScheduleListings{RecordStreams: w.device.tap.RecordStreams}
+			listings.between = func(listing int) {
+				if listing != at {
+					return
+				}
+				reached = at
+				ref := testRecordAppend(t, w.record, testRecordNote(nil, "sent between"))
+				if err := w.record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+					t.Error(err)
+				}
+			}
+			w.device.tap.RecordStreams = listings
+			scheduleId, err := act()
+			if err != nil || scheduleId == nil {
+				t.Errorf("%s with an entry in its read %d: %v, %v", step.label, at, scheduleId, err)
+				continue
+			}
+			if held := len(w.schedules(*scheduleId)); held != versions {
+				t.Errorf("%s with an entry in its read %d left %d versions of the schedule, not %d", step.label, at, held, versions)
+			}
+		}
+		if reached < 2 {
+			t.Errorf("%s read the vault %d times", step.label, reached)
+		}
+	}
+}
+
+// PROG-3. The vault's other writers overtake one read of a review, of the approval that files it, or of turning the
+// schedule off, whichever it is. evs refused nothing, so it is made again, and what the person did is done once. It ended
+// there, and an approval took the person's review with it.
+func TestProgramScheduleSheetReadsPastAnOvertakenRead(t *testing.T) {
+	// an act of the person's, and how many versions of the schedule stand after it
+	type sheetAct func(ctx context.Context, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (sidecar.Id, error), int, error)
+	files := func(ctx context.Context, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (sidecar.Id, error), int, error) {
+		preview, err := sheet.Review(ctx, w.program.Id, draft)
+		if err != nil {
+			return nil, 0, err
+		}
+		w.gate.approved = true
+		return func() (sidecar.Id, error) {
+			filed, err := sheet.Schedule(ctx, preview.ReviewId)
+			if err != nil {
+				return sidecar.Id{}, err
+			}
+			if filed.State != sidecar.ProgramPageStateFiled {
+				return sidecar.Id{}, fmt.Errorf("the schedule is %s", filed.State)
+			}
+			return *filed.ScheduleId, nil
+		}, 1, nil
+	}
+	stands := func(ctx context.Context, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) error {
+		file, _, err := files(ctx, w, sheet, draft)
+		if err != nil {
+			return err
+		}
+		scheduleId, err := file()
+		draft.ScheduleId = scheduleId.String()
+		return err
+	}
+	for label, step := range map[string]sheetAct{
+		"a review": func(ctx context.Context, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (sidecar.Id, error), int, error) {
+			return func() (sidecar.Id, error) {
+				preview, err := sheet.Review(ctx, w.program.Id, draft)
+				if err != nil {
+					return sidecar.Id{}, err
+				}
+				return preview.Approval.Schedule.ScheduleId, nil
+			}, 0, nil
+		},
+		"a review at a terminal": func(ctx context.Context, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (sidecar.Id, error), int, error) {
+			err := stands(ctx, w, sheet, draft)
+			return func() (sidecar.Id, error) {
+				preview, err := sheet.ReviewOwn(ctx, w.program.Id, draft)
+				if err != nil {
+					return sidecar.Id{}, err
+				}
+				return preview.Approval.Schedule.ScheduleId, nil
+			}, 1, err
+		},
+		"an approval": files,
+		"an approval of smaller terms": func(ctx context.Context, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (sidecar.Id, error), int, error) {
+			if err := stands(ctx, w, sheet, draft); err != nil {
+				return nil, 0, err
+			}
+			draft.Tools = []string{"fetch"}
+			file, _, err := files(ctx, w, sheet, draft)
+			return file, 2, err
+		},
+		"turning it off": func(ctx context.Context, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (sidecar.Id, error), int, error) {
+			err := stands(ctx, w, sheet, draft)
+			return func() (sidecar.Id, error) {
+				off, err := sheet.Unschedule(ctx, w.program.Id)
+				if err != nil {
+					return sidecar.Id{}, err
+				}
+				return off.ScheduleId, nil
+			}, 2, err
+		},
+	} {
+		// a world for each read overtaken, until the act ends before the read that would be
+		for at := 1; ; at++ {
+			w, sheet, draft, _ := newTestScheduleSheet(t)
+			act, versions, err := step(t.Context(), w, sheet, draft)
+			if err != nil {
+				t.Fatal(err)
+			}
+			overtaken := &testScheduleOvertaken{RecordStreams: w.device.tap.RecordStreams, at: at}
+			w.device.tap.RecordStreams = overtaken
+			scheduleId, err := act()
+			count := overtaken.count
+			// the test's own read of what stands is overtaken by nobody
+			w.device.tap.RecordStreams = overtaken.RecordStreams
+			if err != nil {
+				t.Errorf("%s, its read %d overtaken: %v", label, at, err)
+			} else if held := len(w.schedules(scheduleId)); held != versions {
+				t.Errorf("%s, its read %d overtaken, left %d versions of the schedule, not %d", label, at, held, versions)
+			}
+			if count < at {
+				if at < 2 {
+					t.Errorf("%s read nothing of the vault", label)
+				}
+				break
+			}
+		}
 	}
 }
 

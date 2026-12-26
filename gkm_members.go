@@ -596,8 +596,8 @@ func (self *gkmGroupManager) commitHeader(state GkmAuthView, previousHeader *pro
 		// nothing is sealed to a poisoned generation: the rotation past it comes first
 		return nil, nil, fmt.Errorf("%w: generation %d is poisoned or unopened", ErrGkmWait, top.generation.Rotate.GetGeneration())
 	}
-	if state.Pin().GetVersion() < previousHeader.GetAuth().GetVersion() || state.Pin().GetVersion() < top.generation.Rotate.GetAuth().GetVersion() {
-		return nil, nil, fmt.Errorf("%w: this state is below the epoch's or the generation's pin", ErrGkmAuthAhead)
+	if floor := max(previousHeader.GetAuth().GetVersion(), top.generation.Rotate.GetAuth().GetVersion()); state.Pin().GetVersion() < floor {
+		return nil, nil, gkmPinAhead(floor, "this state is below the epoch's or the generation's pin")
 	}
 	header := &protocol.GkmCommitHeader{Generation: top.generation.Rotate.GetGeneration(), Auth: state.Pin()}
 	headerBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(header)

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -334,5 +335,87 @@ func TestRegisterFilesAgentRepoLabel(t *testing.T) {
 	world.stateLock.Unlock()
 	if _, err := laptop.AgentRepoLabeled(world.ctx, world.member, scout.Name, scout.Card.AgentRepo); !errors.Is(err, ErrAgentReposOff) {
 		t.Fatalf("a check while agent_repos is off: %v", err)
+	}
+}
+
+// PROG-3. Many agents that start at once write their cards beside each other, and one's writes can move the repo's index
+// under every plan of another's. Nothing was refused then, and nothing stands at the name, so the card is written again.
+// It ended the start. A repo that stays so answers what was met, and leaves no card and no other name.
+func TestRegisterOutlastsTheReposOtherWriters(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop := world.client(world.laptop)
+	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "setup", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	overtake := func(writeCount int) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.nextWriteErrs = slices.Repeat([]error{errEvsIndexMoved}, writeCount)
+	}
+	most := world.settings.CardWriteAttemptCount
+
+	overtake(most - 1)
+	registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"})
+	if err != nil || registration.Name != "fix" || !registration.Created {
+		t.Fatalf("a card whose first %d writes were overtaken: %+v, %v", most-1, registration, err)
+	}
+	if view, err := laptop.Card(world.ctx, "fix"); err != nil || view.Card.AgentId != registration.AgentId {
+		t.Fatalf("its card: %+v, %v", view, err)
+	}
+
+	overtake(most)
+	if registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "late", Harness: "ur 1.0"}); !errors.Is(err, errEvsIndexMoved) {
+		t.Fatalf("a card overtaken at each of its %d writes: %+v, %v", most, registration, err)
+	}
+	for _, name := range []AgentName{"late", "late-2"} {
+		if view, err := laptop.Card(world.ctx, name); !errors.Is(err, ErrAgentCardAbsent) {
+			t.Fatalf("%s's card after a refused start: %+v, %v", name, view, err)
+		}
+	}
+}
+
+// A repo whose reads of name's card the member's other agents overtake, the next left of them, with err.
+type testAgentsOvertakenReads struct {
+	AgentsRepoAccess
+	path string
+	err  error
+	left *atomic.Int64
+}
+
+func (self *testAgentsOvertakenReads) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if args.Path == self.path && 0 <= self.left.Add(-1) {
+		return nil, self.err
+	}
+	return self.AgentsRepoAccess.History(ctx, args)
+}
+
+// PROG-3. The other agents' writes overtake an agent's read of its name as well as its write of the card. evs refused
+// nothing, so the name is read again and the start goes on. It ended there. A repo that stays so answers what was met, and
+// leaves no card.
+func TestRegisterOutlastsAnOvertakenRead(t *testing.T) {
+	for _, overtakenErr := range []error{ErrEvsReadStale, errEvsReadRounds} {
+		world := newTestAgentCardsWorld(t)
+		laptop, phone := world.client(world.laptop), world.client(world.phone)
+		if _, err := phone.Register(world.ctx, &AgentRegisterArgs{Name: "setup", Harness: "ur 1.0"}); err != nil {
+			t.Fatal(err)
+		}
+		var left atomic.Int64
+		repoOf := laptop.args.Repo
+		laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+			return &testAgentsOvertakenReads{AgentsRepoAccess: repoOf(repoId), path: AgentCardPath("fix"), err: overtakenErr, left: &left}
+		}
+
+		left.Store(1 << 40)
+		if registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"}); !errors.Is(err, overtakenErr) {
+			t.Fatalf("a name overtaken at each read: %+v, %v", registration, err)
+		}
+		if view, err := phone.Card(world.ctx, "fix"); !errors.Is(err, ErrAgentCardAbsent) {
+			t.Fatalf("the card of a refused start: %+v, %v", view, err)
+		}
+		left.Store(int64(world.settings.CardReadAttemptCount - 1))
+		registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"})
+		if err != nil || registration.Name != "fix" || !registration.Created {
+			t.Fatalf("a name whose first reads were overtaken by %v: %+v, %v", overtakenErr, registration, err)
+		}
 	}
 }

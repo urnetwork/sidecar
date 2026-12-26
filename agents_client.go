@@ -439,9 +439,12 @@ func (self *AgentsClient) alarm(repoId Id, version *EvsHistoryVersion) {
 	self.args.Alarm(&RecordAlarm{Reason: SidecarRecordAlarmPathRule, LogId: repoId, SidecarId: &signerId})
 }
 
-// A card as a reader takes it, at place.
+// A card as a reader takes it, at place. Agents that start at once write their cards beside each other, and a read they
+// overtook would end the start of the one that made it, so it is made again (evsReadAgain).
 func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	return self.readCardFrom(ctx, place, evsLooked(ctx, place.agentsRepo), name)
+	return evsReadAgain(ctx, self.settings.CardReadAttemptCount, func() (*AgentCardRead, error) {
+		return self.readCardFrom(ctx, place, evsLooked(ctx, place.agentsRepo), name)
+	})
 }
 
 // readCard, of place's agents repo as repo reads it.
@@ -806,11 +809,19 @@ func (self *AgentsClient) writeCard(ctx context.Context, place *agentsPlace, car
 	if err != nil {
 		return 0, err
 	}
-	result, err := place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-		Path:      AgentCardPath(card.Name),
-		Content:   bytes.NewReader(data),
-		IfVersion: &base,
-	}}})
+	var result *EvsWritePathsResult
+	for range max(self.settings.CardWriteAttemptCount, 1) {
+		result, err = place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
+			Path:      AgentCardPath(card.Name),
+			Content:   bytes.NewReader(data),
+			IfVersion: &base,
+		}}})
+		// The repo's other writers can move its index under every plan one write makes, as while many agents start at
+		// once. Nothing was sent then, and nothing says that the card moved.
+		if !errors.Is(err, errEvsIndexMoved) {
+			break
+		}
+	}
 	if err != nil {
 		return 0, err
 	}

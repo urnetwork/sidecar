@@ -36,6 +36,15 @@ func programScheduleSettle(ctx context.Context, step func() error) error {
 	}
 }
 
+// programScheduleSettle for what a person does with a schedule, which would end on a read of the vault that its other
+// writers overtook as well: such a read refused nothing, so it is made again (evsReadAgain).
+func (self *ProgramStanding) settle(ctx context.Context, step func() error) error {
+	_, err := evsReadAgain(ctx, self.program.ScheduleReadAttemptCount, func() (struct{}, error) {
+		return struct{}{}, programScheduleSettle(ctx, step)
+	})
+	return err
+}
+
 // Only a runner host with verified local enrollment, access to the signed
 // decision and an installed scheduled-run gate can supply these callbacks.
 // The terminal callback runs outside the writer lock. A refusal or error
@@ -381,7 +390,16 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 // Revalidate the claimed head and its original signed activation. Return
 // only the scope obtained by checking the signed decision, never a caller's
 // edited scope, and never launch on a narrowed or changed head unseen here.
+// A read of the vault that its other writers overtook is made again (evsReadAgain): the claim is written by then, so an
+// occurrence that gave up here would be used up with nothing run, and a run at work would end as refused.
 func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result *ProgramScheduleResult, activation *programScheduleVersion) (*ProgramScheduledStart, error) {
+	return evsReadAgain(ctx, self.Standing.program.ScheduleReadAttemptCount, func() (*ProgramScheduledStart, error) {
+		return self.checkedOnce(ctx, scheduleId, result, activation)
+	})
+}
+
+// One such check.
+func (self *ProgramScheduler) checkedOnce(ctx context.Context, scheduleId Id, result *ProgramScheduleResult, activation *programScheduleVersion) (*ProgramScheduledStart, error) {
 	if err := self.Eligible(ctx, self.RunnerId); err != nil {
 		return nil, err
 	}

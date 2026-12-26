@@ -398,13 +398,16 @@ func (self *EnclaveSettingsStore) place() (*enclaveSettingsPlace, error) {
 
 // The enclave's file as this sidecar reads it now: the newest version a member's device that is no enclave wrote, each
 // one above it passed over and alarmed. A file nothing took reads as no file. ErrEnclaveSettingsUnreadable where the
-// version taken does not read, or no version among the newest SettingsReadVersionMaxCount is one the store takes.
+// version taken does not read, or no version among the newest SettingsReadVersionMaxCount is one the store takes. A read
+// that the vault's other writers overtook is made again (evsReadAgain): a step of the enclave's would end on it.
 func (self *EnclaveSettingsStore) Read(ctx context.Context, enclaveId Id) (*EnclaveSettingsRead, error) {
-	place, err := self.place()
-	if err != nil {
-		return nil, err
-	}
-	return self.readAt(ctx, place, enclaveId)
+	return evsReadAgain(ctx, self.settings.SettingsReadAttemptCount, func() (*EnclaveSettingsRead, error) {
+		place, err := self.place()
+		if err != nil {
+			return nil, err
+		}
+		return self.readAt(ctx, place, enclaveId)
+	})
 }
 
 // The file in the place's vault.
@@ -555,7 +558,7 @@ func (self *EnclaveSettingsStore) write(ctx context.Context, read *EnclaveSettin
 	}
 	key := hex.EncodeToString(read.EnclaveId[:])
 	testHookBarrier("enclave.settings.write.before", key)
-	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, insists: true})
 	testHookBarrier("enclave.settings.write.after", key)
 	var conflict *EvsPathConflictError
 	if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {
