@@ -96,7 +96,7 @@ var (
 	// An act with no statement, or one run twice.
 	ErrSidecarActState = errors.New("the act has no statement, or has run")
 	// The act signed and kept its statements, and a post's answer was lost or api was unavailable: they stay pending
-	// and go again with the same bytes (PostPendingStatements). The decision is made; nothing is to be signed again.
+	// and go again on their own with the same bytes (retryPendingStatements). The decision is made; nothing is to be signed again.
 	ErrSidecarActPending = errors.New("the statements are signed and pending: their post goes again")
 )
 
@@ -696,6 +696,8 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 			if errors.Is(err, ErrSidecarActRefused) {
 				return pins, err
 			}
+			// the person is told that it goes again, so it does, whether or not anybody asks
+			self.sidecar.retryPendingStatements()
 			return pins, fmt.Errorf("%w: %w", ErrSidecarActPending, err)
 		}
 		// nil for a stale revocation dropped unposted, its Worker holding a leaf again

@@ -47,6 +47,11 @@ type MailPairedSendWorldSettings struct {
 	ReceiverProves bool
 	// The DATA cap of every prover's FakeSmtpProver, D's and each proving device's. Zero takes M9's default.
 	DataProofByteCount uint64
+	// The network's label; empty is M8Label.
+	Label string
+	// The Redis the router and the world's services run on, server's on T3 (mailIslandStores); nil keeps the fake
+	// host's.
+	Redis sidecar.Redis
 }
 
 // The world (see the file header). Its exported fields are set once, by NewMailPairedSendWorld.
@@ -96,7 +101,8 @@ func NewMailPairedSendWorld(t testing.TB, net *sidecartest.Net, settings *MailPa
 		m9Settings.DataProofByteCount = settings.DataProofByteCount
 	}
 	// D's island store under the mailbox, as NewMailPairedWorld's, and members sending as every alias
-	m9Settings.M8 = &M8WorldSettings{Host: newMailPairedHost(t, net), Policy: M9PolicySend}
+	host := newMailPairedHost(t, net)
+	m9Settings.M8 = &M8WorldSettings{Host: host, Policy: M9PolicySend, Label: settings.Label, Stores: mailIslandStores(host, settings.Redis)}
 	m9Settings.ClientProves = settings.ReceiverProves
 	m9 := NewM9World(t, net, m9Settings)
 	return &MailPairedSendWorld{
