@@ -4169,7 +4169,7 @@ INDEX += [
     (1356, 'When does ur.io ask for the sign-in again?', 'A person stays signed in, and a fresh sign-in comes before a device, a key, a change of sign-in, a deletion or money going out. The owner: “Stay signed in, ask when it matters”.'),
     (1357, 'Must somebody confirm on the second device before its storage moves into the Team?', 'Yes, on that device itself, before anything of it is entered. Taken by the lead.'),
     (1358, 'Which program does ur.io’s page load where the browser has a storage of its own?', 'The program without the storage engine; the engine beside it if it is 40 MB or less, else the whole program instead. Taken by the lead.'),
-    (1359, 'Does what a person erases for good also leave the read cache of their other devices?', 'Yes, but never a write that still waits. Taken by the lead; it doesn’t hold the release.'),
+    (1359, 'Does what a person erases for good also leave the read cache of their other devices?', 'Yes, but never a write that still waits, except on the device that deletes a deleted file’s old versions for good (1469). Taken by the lead; it doesn’t hold the release.'),
     (1360, 'Which points that the last readings of the code left hold the first release?', 'Those on marking an agent’s runs across networks and those on the privacy tiers. Taken by the lead.'),
     (1361, 'Do our Harness’s agents learn of a repository’s own skills?', 'Yes, named under its AGENTS.md and trusted by the same rule. Taken by the lead; it holds nothing.'),
     (1362, 'What does an approval that another device asks for say on an iPhone where Go apps are hidden?', 'Its whole text, the words “Go app” included. Taken by the lead.'),

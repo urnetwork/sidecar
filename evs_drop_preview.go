@@ -110,7 +110,10 @@ type EvsDropPreview struct {
 	// What a device that keeps full copies of the network's repos does with the content, for a person before they agree:
 	// one of EvsDropFullCopies and EvsDropFullCopiesUnread, or "" where no designation names such a device for the repo.
 	FullCopies string
-	repoId     Id
+	// How many changes that this device made to the deleted files among them, and never stored, go too once the drop is
+	// carried out (evs_queue_drop.go): nobody else has them.
+	UnsentCount int
+	repoId      Id
 }
 
 // What a dry run says that a drop leaves.
@@ -301,6 +304,11 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	}
 	preview.PreviewId = preview.Batches[0].PreviewId
 	preview.FullCopies = self.dropFullCopies(ctx)
+	unsent, err := self.client.writeQueue().changesOfDeleted(self, refName, preview.Lineages)
+	if err != nil {
+		return nil, err
+	}
+	preview.UnsentCount = len(unsent)
 	if !args.Detach {
 		self.client.keepDropPreview(preview)
 		kept = true

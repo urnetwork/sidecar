@@ -45,7 +45,9 @@
 //	         waiting change still depends on it; its content leaves the cache as it ends
 //	kept     a file change that ended in a conflict or was refused for good, in a repo where people keep files, holds the
 //	         only copy of what was written here, so its record and its content stay, whatever QueueOutcomeKeep, until the
-//	         person has decided (evs_queue_conflict.go; owner decision 1466)
+//	         person has decided (evs_queue_conflict.go; owner decision 1466), or has deleted the file's old versions for
+//	         good on this device where the file itself is deleted, a write that waits going with them (evs_queue_drop.go;
+//	         owner decision 1469)
 //	status   QueueStatus: the changes waiting and the holder, "N changes waiting for <holder>", the quiet sync status
 //	         the storage status's Queued carries and never the migration bar; QueueLookup: a change by its effect key
 //
@@ -158,6 +160,7 @@ const (
 	evsQueueEndedPrefix   = "d/"
 	evsQueuePathPrefix    = "p/"
 	evsQueueEffectPrefix  = "k/"
+	evsQueueDropPrefix    = "e/"
 	evsQueueRecordVersion = 1
 	// a record's chunk list and writes are small, a 2 GiB file's 512 chunk ids among them
 	evsQueueRecordMaxByteCount = 1024 * 1024
@@ -414,6 +417,8 @@ type evsQueue struct {
 	wake chan struct{}
 	// one delivery round at a time, across a generation's end and the next one's start
 	deliverLock sync.Mutex
+	// when the drops this device made are looked at next, in unix ms, 0 at the next round (evs_queue_drop.go)
+	dropLookMs atomic.Int64
 	// both the file/deposit and git journals run the same pending-statement check
 	revocationLock sync.Mutex
 
@@ -1541,7 +1546,9 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		case EvsQueueConflict:
 			self.conflicts += 1
 		case EvsQueueRefused:
-			self.refused += 1
+			if !record.Settled {
+				self.refused += 1
+			}
 		}
 		if record.Kept {
 			self.unsettled[record.QueueId] = record.Writes[0].After

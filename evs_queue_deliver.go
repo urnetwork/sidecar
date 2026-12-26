@@ -32,6 +32,8 @@
 //	loop      a round at each change queued, the holder link's change of state, an endpoint swap and every
 //	          QueueRetryInterval while a change waits, until the generation's ctx ends (EvsComponent.Attach);
 //	          DeliverQueue runs one round now
+//	drops     beside each round, what a person's deletion of a file's old versions takes from this queue, unless the
+//	          holder is away (evs_queue_drop.go)
 //
 // The legs that reach a store another device holds: every leg but the forwarding role's and the page's, as
 // storage_current_remote.go. Safe for concurrent use: one round at a time.
@@ -54,7 +56,8 @@ import (
 func init() {
 	evsQueueRunLoop = runEvsQueueDelivery
 	evsQueueDeliverOnce = func(ctx context.Context, client *EvsClient) error {
-		return client.writeQueue().deliverRound(ctx)
+		_, err := client.writeQueue().roundAndDrops(ctx)
+		return err
 	}
 }
 
@@ -93,16 +96,19 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 	for ctx.Err() == nil {
 		// before the round, so a change of state meanwhile is not missed
 		changed, swapped := client.holderChanged(), client.http.endpointSwapped()
-		err := queue.deliverRound(ctx)
+		look, err := queue.roundAndDrops(ctx)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil && client.log.V(1).Enabled() {
 			client.log.Infof("[evs]the write queue's round: %v", err)
 		}
-		var retry <-chan time.Time
+		var retry, drops <-chan time.Time
 		if err != nil || 0 < queue.waitingCount.Load() {
 			retry = client.clock.After(client.settings.QueueRetryInterval)
+		}
+		if !look.IsZero() {
+			drops = client.clock.After(max(0, look.Sub(client.clock.Now())))
 		}
 		select {
 		case <-ctx.Done():
@@ -110,8 +116,23 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 		case <-changed:
 		case <-swapped:
 		case <-retry:
+		case <-drops:
 		}
 	}
+}
+
+// One round, and a look at the drops this device made, which a round that failed doesn't stop unless the holder is away.
+// Answers when to look at them again, zero where none waits.
+func (self *evsQueue) roundAndDrops(ctx context.Context) (time.Time, error) {
+	err := self.deliverRound(ctx)
+	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil {
+		return time.Time{}, err
+	}
+	look, dropErr := self.applyDrops(ctx)
+	if err == nil {
+		err = dropErr
+	}
+	return look, err
 }
 
 // One round (the file header): each waiting change in the order made, checking QueueFirst before each delivery.
@@ -439,13 +460,13 @@ func (self *evsQueue) landedVersion(successor *evsQueueRecord, queueId Id, path 
 }
 
 // Why the change a queued one was based on was refused for good, its own base's reason where it had one; "" where it wasn't,
-// or where only its content here was lost, which says nothing of the later one's.
+// or where only its content here was lost or a deletion took it, which says nothing of the later one's.
 func (self *evsQueue) refusalOf(queueId Id) (string, error) {
 	record, err := self.endedRecord(queueId)
 	switch {
 	case err != nil || record == nil:
 		return "", err
-	case record.State == EvsQueueRefused && record.Code != EvsQueueCodeContent:
+	case record.State == EvsQueueRefused && record.Code != EvsQueueCodeContent && record.Code != EvsQueueCodeDropped:
 		return record.Code, nil
 	}
 	return record.BaseRefused, nil
