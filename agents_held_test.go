@@ -9,6 +9,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"slices"
@@ -154,5 +155,37 @@ func TestAgentsToolsKeepHeldTextFromAnEnclavesModel(t *testing.T) {
 	end()
 	if _, err := env.phone.List(ended, &AgentListArgs{ForModel: true}); !errors.Is(err, context.Canceled) {
 		t.Errorf("a list cut off while it read the hold: %v", err)
+	}
+}
+
+// The record of an agent_summary call says where the summary landed: the person's release finds by it the run that wrote
+// it. The model reads only that it is written.
+func TestAgentSummaryCallRecordsWhereItLanded(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	client := func() (*AgentsClient, error) { return env.a, nil }
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := &harnessAgentsTool{tools: tools, skill: NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: client, Tools: tools, Harness: "ur test"})}
+	for _, spec := range AgentToolSpecs() {
+		if spec.Name == AgentToolSummary {
+			tool.spec = spec
+		}
+	}
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	call := NewHarnessCall(&HarnessCallArgs{Run: newHarnessTestRun(t, runs, &HarnessRunArgs{}), AgentName: "alice", Profile: HarnessProfileLocal,
+		ToolCallId: "call_1", ToolName: AgentToolSummary})
+	result, err := tool.Execute(harnessCallContext(env.world.ctx, call), "call_1", []byte(`{"text":"The login test passes."}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record agentSummaryRecord
+	if err := json.Unmarshal(result.Details, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.PushId == "" || record.Name != "alice" || record.Version == 0 ||
+		record.RepoId != env.alice.AgentsRepoId.String() || record.CardId != env.alice.AgentId.String() || result.Text != agentSummaryWrittenText {
+		t.Fatalf("the call reads %q and is recorded as %s", result.Text, result.Details)
 	}
 }

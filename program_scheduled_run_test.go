@@ -573,7 +573,7 @@ func TestSchedulerRecordsNoSecretOfARun(t *testing.T) {
 	r.world.record.RedactForTest(redactor)
 	run := r.scheduler.Run
 	r.scheduler.Run = func(ctx context.Context, start *sidecar.ProgramScheduledStart) error {
-		sidecar.EndProgramRunForTest(start, &sidecar.ProgramTemplateRunResult{State: sidecar.ProgramTemplateRunFailed,
+		sidecar.SetProgramScheduledResultForTest(start, &sidecar.ProgramTemplateRunResult{State: sidecar.ProgramTemplateRunFailed,
 			Words: "Digest: found ur_sk_" + strings.Repeat("ab", 16) + " here"})
 		return run(ctx, start)
 	}

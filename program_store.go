@@ -230,15 +230,16 @@ func (self *ProgramStore) putAtHead(ctx context.Context, args *ProgramPutArgs, r
 		return nil, err
 	}
 	// Take the journal snapshot first. A push that acknowledges one of those entries can now only move it into
-	// the reader's view. A disconnected writer can still use its journal and the entries it already verified.
-	reader := self.record.Reader()
-	syncErr := reader.Sync(ctx, vaultId)
+	// the reader's view. The history is of what this very sync read: another's, cut off in between, would leave a
+	// push unread. A disconnected writer can still use its journal and the entries it already verified.
+	history, complete, syncErr := self.syncProgramHistory(ctx, vaultId, pending, nil)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	history, complete, err := self.readProgramHistory(ctx, vaultId, pending, nil)
-	if err != nil {
-		return nil, err
+	if syncErr != nil {
+		if history, complete, err = self.readProgramHistory(ctx, vaultId, pending, nil); err != nil {
+			return nil, err
+		}
 	}
 	if history.unavailable[program.Id] {
 		return nil, ErrProgramStandingHistoryUnproved
@@ -507,6 +508,17 @@ func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefin
 		return nil, err
 	}
 	return snapshot, nil
+}
+
+// DefinitionSnapshot for a person's act or page. A read that another sync crossed found nothing wrong with their
+// programs, so it is made again, tryMaxCount reads in all: its own sync waits that one out.
+func (self *ProgramStore) definitions(ctx context.Context, tryMaxCount int) (*ProgramDefinitionSnapshot, error) {
+	for try := 1; ; try++ {
+		view, err := self.DefinitionSnapshot(ctx)
+		if err == nil || !errors.As(err, new(*programReadCrossed)) || tryMaxCount <= try {
+			return view, err
+		}
+	}
 }
 
 // Orders the selected versions as the native definition list exposes them.

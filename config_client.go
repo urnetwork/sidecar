@@ -441,6 +441,8 @@ type ConfigClient struct {
 	rollbackSince time.Time
 	// since when a device's store has ended below a hinted position, zero for none (checkWithheld)
 	behindSince time.Time
+	// the last look at such a log came before its RollbackConfirmInterval was over, until confirmWait takes it
+	confirmEarly bool
 	// the lowest tip the rollback head_alarm was raised for since then, nil before it is
 	rollbackTip *bridge.AuthPin
 	// the heads this device verified, by config_head_sha256, with the settings each held: a restart from authlog/
@@ -977,7 +979,7 @@ func (self *ConfigClient) run() {
 		} else {
 			retry = 0
 		}
-		if confirm := self.confirmWait(); 0 < confirm {
+		if confirm, asks := self.confirmWait(); asks {
 			wait = min(wait, confirm)
 		}
 		if keyCame := self.awaitFollow(wait); keyCame {
@@ -1737,6 +1739,7 @@ func (self *ConfigClient) checkWithheld(projection *ConfigProjection) {
 				self.requestFollow()
 			}
 			if now.Sub(self.behindSince) < self.settings.RollbackConfirmInterval {
+				self.confirmEarly = true
 				return
 			}
 		}
@@ -1779,8 +1782,11 @@ func (self *ConfigClient) checkRollback(served *bridge.AuthPin) {
 			// a CatchUp's follow found it: the follower, waiting out its hour, takes confirmWait's instead
 			self.requestFollow()
 		}
-		if now.Sub(self.rollbackSince) < self.settings.RollbackConfirmInterval ||
-			(self.rollbackTip != nil && self.rollbackTip.GetVersion() <= served.GetVersion()) {
+		if now.Sub(self.rollbackSince) < self.settings.RollbackConfirmInterval {
+			self.confirmEarly = true
+			return nil, false
+		}
+		if self.rollbackTip != nil && self.rollbackTip.GetVersion() <= served.GetVersion() {
 			return nil, false
 		}
 		self.rollbackTip = served
@@ -1794,11 +1800,14 @@ func (self *ConfigClient) checkRollback(served *bridge.AuthPin) {
 	}
 }
 
-// How long until the follower asks a holder that named a tip below the pin, or below a hint, again, zero or less when none
-// waits on it.
-func (self *ConfigClient) confirmWait() time.Duration {
+// How long until the follower asks a holder that named a tip below the pin, or below a hint, again, and whether one waits
+// on it. An interval that ended after the last look, which came short of it, leaves no wait: the follower asks at once,
+// not at its next FollowInterval.
+func (self *ConfigClient) confirmWait() (time.Duration, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	early := self.confirmEarly
+	self.confirmEarly = false
 	since := time.Time{}
 	if self.rollbackTip == nil {
 		since = self.rollbackSince
@@ -1807,9 +1816,10 @@ func (self *ConfigClient) confirmWait() time.Duration {
 		since = self.behindSince
 	}
 	if since.IsZero() {
-		return 0
+		return 0, false
 	}
-	return since.Add(self.settings.RollbackConfirmInterval).Sub(self.clock.Now())
+	wait := since.Add(self.settings.RollbackConfirmInterval).Sub(self.clock.Now())
+	return max(wait, 0), 0 < wait || early
 }
 
 // Applies one page: the first one starts the log at genesis or at the newest base it holds; a page that starts past

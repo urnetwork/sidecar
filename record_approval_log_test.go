@@ -881,3 +881,52 @@ func TestRecordApprovalsAnswerInAnothersNameClosesNothing(t *testing.T) {
 		}
 	}
 }
+
+// A request that an earlier process spooled for want of a vault asks for one again as the next process takes it from the
+// spool: nobody files it a second time.
+func TestRecordMakesTheVaultARequestSpooledBeforeARestartWaitsFor(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	delete(world.fixture.Vaults, world.memberId)
+	world.publish()
+	stored, err := sidecar.ParseStoredApprovalRequest(world.approvalRequest(device, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref, err := device.open().Approvals().FileRequest(stored); err != nil || !ref.Spooled {
+		t.Fatalf("a request with no vault: %+v, %v", ref, err)
+	}
+	record := device.open()
+	filings := make(chan struct{}, 8)
+	record.SetVaultFiler(func(context.Context) error {
+		world.fixture.Vaults[world.memberId] = world.vaultId
+		world.publish()
+		filings <- struct{}{}
+		return nil
+	})
+	commits := make(chan struct{}, 8)
+	defer world.streams.For(world.readerId).Subscribe(world.vaultId, func(sidecar.Id) { commits <- struct{}{} })()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		record.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	world.awaitLoop()
+	world.clock.Advance(device.settings.PushCoalesce)
+	select {
+	case <-filings:
+	case <-time.After(testRecordWaitTimeout):
+		t.Fatal("the vault a request waits for since before the restart was never filed")
+	}
+	world.awaitLoop()
+	world.clock.Advance(device.settings.PushCoalesce)
+	testRecordAwaitCommit(t, commits)
+	if pending, err := record.Approvals().Pending(t.Context()); err != nil || len(pending) != 1 {
+		t.Fatalf("the device lists %d requests: %v", len(pending), err)
+	}
+}

@@ -7,6 +7,9 @@ package sidecar
 import (
 	"context"
 	"crypto/ed25519"
+	"errors"
+	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -293,6 +296,79 @@ func TestSshEnclaveSettingsBindSelectedIncarnation(t *testing.T) {
 	file.Label = host.result.GetLabel()
 	if _, err := sshEnclaveFromSettings(file, target, world.verifier.formats); err == nil {
 		t.Fatal("a labelled room without its attestation authorized a connection")
+	}
+}
+
+// A device that holds no compute policy, as one that does no remote work of its own, fetches it before it dials an
+// enclave: the handshake that follows is timed and judges the enclave's evidence by that policy.
+func TestSshEnclaveAttachFetchesThePolicyBeforeItDials(t *testing.T) {
+	devices, world, host := testSshIncarnation(t)
+	core, _, _ := testPageHarnessClient(t, devices)
+	device, member := core.Identity().SidecarId, devices.net.member
+	saved := newTestEnclaveStoreWorld()
+	saved.authority = &testMemberConfigAuthority{
+		members: map[Id]Id{device: member, host.device: member}, consented: map[Id]bool{device: true, host.device: true},
+		approvalCapable: map[Id]bool{device: true}, enclaves: map[Id]bool{host.device: true}, vaults: map[Id]Id{member: saved.vaultId},
+	}
+	saved.vault.writer = device
+	store, directory := testEnclaveDirectoryStore(t, saved, device)
+	keys, err := proto.Marshal(host.keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := proto.Marshal(host.result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := store.Read(t.Context(), host.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Write(t.Context(), read, &EnclaveSettingsFile{
+		Version: 1, EnclaveId: host.id, Name: "build", Shape: "cpu-4", Role: "agents", Egress: "auto",
+		Provider: host.result.GetProvider(), Label: host.result.GetLabel(), Incarnations: []*EnclaveProvisionState{{
+			Step: EnclaveStepRunning, Tries: 1, SidecarId: &host.device, Incarnation: host.incarnation, Keys: keys, Attestation: result, Bootstrap: host.bootstrap,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	directory.listing.Entries = append(directory.listing.Entries, &EvsListEntry{
+		Name: []byte(strings.TrimPrefix(EnclaveSettingsPath(host.id), enclaveSettingsDirectory)), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE,
+	})
+	policies := newTestAttestStoreWorld(t)
+	fetches := 0
+	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{Store: policies.open(t, 0), Verifier: policies.verifier, Settings: DefaultAttestSettings(),
+		Refresh: func(context.Context) error {
+			fetches += 1
+			return errors.New("no route to the service")
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testAddComputeEntries(core, testAreasEntry(sidecarModelsComponentName, &sidecarModels{enclaves: store}),
+		testAreasEntry(computeAttestComponentName, &ComputeAttest{gate: gate}), testAreasEntry(enclaveVerifierComponentName, world.verifier))
+	// the running replica the member's scope stands on
+	core.ctx = t.Context()
+	core.memberReplica = &MemberReplica{
+		running: core, identity: *core.Identity(), ctx: core.ctx, cancel: func() {},
+		evs: &EvsClient{subscriber: &evsSubscriber{}}, follower: core.ConfigFollower(),
+	}
+	scope, err := core.CaptureMemberTeamScope(t.Context(), member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := RemoteHarnessTarget{
+		Name: "enclave:build", NetworkId: devices.net.networkId, MemberId: member, CallerId: device,
+		EnclaveId: host.id, Incarnation: host.incarnation, writer: host.device, scope: scope,
+	}
+	dialed := errors.New("dialed")
+	atDial := -1
+	_, err = core.openSshEnclaveHarness(t.Context(), target, Id{}, HarnessPersonOrigin(), false, func(context.Context, Id, Id) (net.Conn, error) {
+		atDial = fetches
+		return nil, dialed
+	})
+	if !errors.Is(err, dialed) || atDial != 1 {
+		t.Fatalf("the attach ended with %v after %d policy fetches at its dial", err, atDial)
 	}
 }
 

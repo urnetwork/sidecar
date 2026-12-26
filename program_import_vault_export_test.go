@@ -87,6 +87,17 @@ const (
 // The caller calls the function it answers when it is done.
 func moveImportVault(t *testing.T, owner *programImportOwner, at int, moves func() bool, write func()) func() {
 	t.Helper()
+	return besideImportVault(t, owner, at, moves, func() {
+		write()
+		if err := owner.store.record.Reader().Sync(t.Context(), owner.scope.vaultId); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// Calls beside at that point of each read for which moves says so, as moveImportVault does.
+func besideImportVault(t *testing.T, owner *programImportOwner, at int, moves func() bool, beside func()) func() {
+	t.Helper()
 	reader, writer := owner.store.record.Reader(), owner.store.record.writer
 	log := reader.readLog(owner.scope.vaultId)
 	readSync := func() uint64 {
@@ -111,10 +122,7 @@ func moveImportVault(t *testing.T, owner *programImportOwner, at int, moves func
 			synced, asks = number, 0
 		}
 		if asks++; asks == at && moves() {
-			write()
-			if err := reader.Sync(t.Context(), owner.scope.vaultId); err != nil {
-				t.Error(err)
-			}
+			beside()
 			synced = readSync()
 		}
 		return auth()
@@ -147,6 +155,34 @@ func CrossImportReadsFixture(t *testing.T, store *ProgramStore, ref *ProgramImpo
 	}
 	rows, err := owner.settings.InstalledPacks(t.Context(), "")
 	return len(rows), reads, err
+}
+
+// CrossProgramReadsFixture answers how many reads of the person's programs act made on store's own device, where write
+// crosses each read that crossed says, by its number from 1.
+func CrossProgramReadsFixture(t *testing.T, store *ProgramStore, crossed func(read int) bool, write func(), act func()) int {
+	t.Helper()
+	scope, err := store.readableVaultScope()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, reads := &programImportOwner{store: store, scope: scope}, 0
+	defer moveImportVault(t, owner, importVaultCrossed, func() bool { reads++; return crossed(reads) }, write)()
+	act()
+	return reads
+}
+
+// CutProgramReadFixture calls cut, a read of the vault that ends unfinished, as soon as act's first sync of it on store's
+// own device is over, and answers whether it did.
+func CutProgramReadFixture(t *testing.T, store *ProgramStore, cut func(), act func()) bool {
+	t.Helper()
+	scope, err := store.readableVaultScope()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, done := &programImportOwner{store: store, scope: scope}, false
+	defer besideImportVault(t, owner, importVaultCrossed, func() bool { return !done }, func() { done = true; cut() })()
+	act()
+	return done
 }
 
 // CheckImportRecoveryFixture takes up what was left on store's own device, where one room's record does not read.

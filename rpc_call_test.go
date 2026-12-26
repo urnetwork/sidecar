@@ -313,6 +313,13 @@ func TestCallEndsWithItsContextWhileConnectWaitsForASession(t *testing.T) {
 		if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_CANCELLED {
 			t.Errorf("a call of %d bytes ended with %v, want CANCELLED", bodyByteCount, err)
 		}
+		// of a body in several envelopes the peer may hold the first: it is told so before the call ends, by a send that
+		// waits for no session
+		if cancels, want := len(session.sends), min(bodyByteCount/(64*1024), 1); cancels != want {
+			t.Errorf("a call of %d bytes sent %d cancels, want %d", bodyByteCount, cancels, want)
+		} else if 0 < want && testAwait(t, session.sends, "the cancel") != 0 {
+			t.Errorf("a call of %d bytes waits to say that it ended", bodyByteCount)
+		}
 	}
 }
 

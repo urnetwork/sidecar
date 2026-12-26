@@ -481,3 +481,14 @@ func TestRepoIndexKeepsAGitPushsDocumentsForLocalSearches(t *testing.T) {
 		t.Fatalf("past version 3: %v", held)
 	}
 }
+
+// The host that a Sidecar binds to its own client hands each push it commits to that Sidecar's searches.
+func TestASidecarsSearchesHoldTheGitPushesItMakes(t *testing.T) {
+	_, _, index, push := newRepoIndexWorld(t, false)
+	local := index.KeepLocalOfASidecar(t)
+	text := "Pour the darker roast second.\n"
+	push(map[string]*string{"pour.md": &text})
+	if held := local(t, sidecar.EvsMainRefName, 0, "README.md", "pour.md"); !slices.Equal(held, []string{"pour.md"}) {
+		t.Fatalf("the Sidecar's searches hold %v of its own push", held)
+	}
+}

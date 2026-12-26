@@ -1056,3 +1056,30 @@ func TestAgentsMeasuredStateNamesAnIdleAgent(t *testing.T) {
 		t.Fatalf("an idle agent reads %s, %q", state, activity)
 	}
 }
+
+// A child's change of work writes its waiting parent's status in the words every other status of an idle agent has.
+func TestAgentsWorkNoteNamesAnIdleAgent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	env := newTestAgentStatusEnv(t)
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	world.harness.skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
+		Client:       func() (*AgentsClient, error) { return env.laptop, nil },
+		StatusWriter: func() (*AgentStatusWriter, error) { return env.writer, nil },
+		Harness:      "ur test",
+	})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"}).(*harnessAgent)
+	agentsHarnessTurnHook.noteWork(agent)
+	select {
+	case written := <-env.written:
+		if written.err != nil || written.name != "planner" {
+			t.Fatalf("the status write: %+v", written)
+		}
+	case <-ctx.Done():
+		t.Fatal("no status was written")
+	}
+	read, err := env.phone.Status(ctx, "planner")
+	if err != nil || read.Status == nil || read.Status.State != AgentStateIdle || read.Status.Activity != "idle" {
+		t.Fatalf("the other device reads %+v: %v", read, err)
+	}
+}

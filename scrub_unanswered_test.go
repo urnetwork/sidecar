@@ -17,11 +17,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Has record read its entries by redactor, as a device's spool gives its own.
-func (self *SidecarRecord) RedactForTest(redactor *Redactor) {
-	self.writer.spool = &testScrubDisclosureSpool{RecordSpool: self.writer.spool, redactor: redactor}
-}
-
 // A session's threads as a tool of an attached harness answers them, over store.
 func SessionThreadsForTest(ctx context.Context, store *ThreadStore, source ThreadSource) ([]string, error) {
 	harness := &Harness{clock: store.clock}

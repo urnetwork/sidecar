@@ -8,6 +8,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -122,6 +124,25 @@ func testConfigRollbackAlarms(t *testing.T, world *testConfigClientWorld, held u
 	}
 }
 
+// Moves the clock by each wait the follower arms within the minute, until it raised an alarm. One wait may not do: the
+// follower reads the clock before it arms its wait, so a wait armed as the clock moves begins after the move.
+func testConfigAskedAgain(t *testing.T, world *testConfigClientWorld, client *ConfigClient, raised <-chan struct{}) {
+	t.Helper()
+	bound := time.After(testScaled(30 * time.Second))
+	for {
+		select {
+		case <-raised:
+			return
+		case armed := <-world.clock.armed:
+			if 0 < armed && armed <= client.settings.RollbackConfirmInterval {
+				world.clock.Advance(armed)
+			}
+		case <-bound:
+			t.Fatal("the follower did not ask the holder again within the minute")
+		}
+	}
+}
+
 // A holder rolled back below the pin of a device that stands on its log: the device keeps its state, asks again a
 // minute on by itself, and alarms once with both pins, whatever it reads after, until the holder falls lower still or
 // reaches the pin and is rolled back again. Nothing stops: the holder's word is no fork.
@@ -142,17 +163,7 @@ func TestConfigClientAlarmsOnceForAHolderRolledBack(t *testing.T) {
 	testConfigRollbackFollow(t, client, nil)
 	testConfigRollbackAlarms(t, world, tip)
 	// the follower waits the minute, not its hour
-	for armed := range world.clock.armed {
-		if 0 < armed && armed <= client.settings.RollbackConfirmInterval {
-			break
-		}
-	}
-	world.clock.Advance(client.settings.RollbackConfirmInterval)
-	select {
-	case <-raised:
-	case <-time.After(testScaled(30 * time.Second)):
-		t.Fatal("the follower did not ask the holder again")
-	}
+	testConfigAskedAgain(t, world, client, raised)
 	testConfigRollbackAlarms(t, world, tip, tip-1)
 	if client.Pin().GetVersion() != tip || client.Fork() != nil || !client.WithheldSince().IsZero() {
 		t.Fatalf("the device stands at %d, fork %v, withheld since %v", client.Pin().GetVersion(), client.Fork(), client.WithheldSince())
@@ -242,32 +253,54 @@ func TestConfigClientRaisesNothingForAHolderCutOff(t *testing.T) {
 	testConfigRollbackAlarms(t, world, tip)
 }
 
+// A holder's pages, which while bare hold none of the entries up to the tip they name.
+type testConfigBareProjection struct {
+	reader ConfigProjectionReader
+	bare   atomic.Bool
+}
+
+func (self *testConfigBareProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	projection, err := self.reader.ReadConfigProjection(ctx, after)
+	if projection != nil && self.bare.Load() {
+		projection.Entries, projection.Rows, projection.More = nil, nil, false
+	}
+	return projection, err
+}
+
 // A device that kept its pin and no log to stand on starts on the holder's log, which ends below the pin: the start is
-// refused each time, the device stands nowhere, and the entries served are the evidence.
+// refused each time, the device stands nowhere, and the tip served is the evidence, with the entries up to it or without.
 func TestConfigClientAlarmsForARollbackAStartMeets(t *testing.T) {
-	world := newTestConfigRollbackWorld(t)
-	tip := world.net.n
-	pinAlone := DefaultConfigClientSettings()
-	pinAlone.RetainedEntryByteCount = 1
-	before := world.client(pinAlone)
-	world.caughtUp(before)
-	before.Close()
-	world.projection.endBefore(tip)
-	client := world.client(pinAlone)
-	testConfigRollbackFollow(t, client, ErrConfigBelowPin)
-	world.clock.Advance(client.settings.RollbackConfirmInterval)
-	testConfigRollbackFollow(t, client, ErrConfigBelowPin)
-	testConfigRollbackFollow(t, client, ErrConfigBelowPin)
-	testConfigRollbackAlarms(t, world, tip, tip-1)
-	if client.State() != nil || client.Fork() != nil {
-		t.Fatalf("the device stands at %d, fork %v", client.Pin().GetVersion(), client.Fork())
+	for _, bare := range []bool{false, true} {
+		world := newTestConfigRollbackWorld(t)
+		tip := world.net.n
+		pinAlone := DefaultConfigClientSettings()
+		pinAlone.RetainedEntryByteCount = 1
+		before := world.client(pinAlone)
+		world.caughtUp(before)
+		before.Close()
+		world.projection.endBefore(tip)
+		holder := &testConfigBareProjection{}
+		holder.bare.Store(bare)
+		client := world.clientWith(pinAlone, func(args *ConfigClientArgs) {
+			holder.reader = args.Projection
+			args.Projection = holder
+		})
+		testConfigRollbackFollow(t, client, ErrConfigBelowPin)
+		world.clock.Advance(client.settings.RollbackConfirmInterval)
+		testConfigRollbackFollow(t, client, ErrConfigBelowPin)
+		testConfigRollbackFollow(t, client, ErrConfigBelowPin)
+		testConfigRollbackAlarms(t, world, tip, tip-1)
+		if client.State() != nil || client.Fork() != nil {
+			t.Fatalf("the device stands at %d, fork %v", client.Pin().GetVersion(), client.Fork())
+		}
+		holder.bare.Store(false)
+		world.projection.endBefore(0)
+		testConfigRollbackFollow(t, client, nil)
+		if client.Pin().GetVersion() != tip {
+			t.Fatalf("the device stands at %d once the log is whole", client.Pin().GetVersion())
+		}
+		testConfigRollbackAlarms(t, world, tip, tip-1)
 	}
-	world.projection.endBefore(0)
-	testConfigRollbackFollow(t, client, nil)
-	if client.Pin().GetVersion() != tip {
-		t.Fatalf("the device stands at %d once the log is whole", client.Pin().GetVersion())
-	}
-	testConfigRollbackAlarms(t, world, tip, tip-1)
 }
 
 // A device's store that moved ends its log below a hint from a peer that went over first. The device counts the hint
@@ -320,17 +353,7 @@ func TestConfigClientAsksAHolderAgainBeforeAHintAlarms(t *testing.T) {
 	hint(client, world.net.n+1)
 	testConfigRollbackFollow(t, client, nil)
 	stands("another hint past the log's end", 0, false)
-	for armed := range world.clock.armed {
-		if 0 < armed && armed <= client.settings.RollbackConfirmInterval {
-			break
-		}
-	}
-	world.clock.Advance(client.settings.RollbackConfirmInterval)
-	select {
-	case <-raised:
-	case <-time.After(testScaled(30 * time.Second)):
-		t.Fatal("the follower did not ask the holder again")
-	}
+	testConfigAskedAgain(t, world, client, raised)
 	stands("a hint the holder never reaches", 1, true)
 	testConfigRollbackFollow(t, client, nil)
 	stands("the same hint read again", 1, true)
@@ -445,5 +468,63 @@ func TestConfigClientNewestStateIsTheLogsEnd(t *testing.T) {
 	newest("a store below a hint", ErrConfigClientWithheld)
 	if !client.WithheldSince().IsZero() {
 		t.Error("the hint alarmed at once")
+	}
+}
+
+// The test's clock, which moves on by the minute right after check's second reading of it, where check is the method that
+// looks at the holder's log.
+type testConfigPassingClock struct {
+	*testConfigClock
+	check string
+	// the readings of check still to come before the clock moves, none before the test sets them
+	left atomic.Int64
+}
+
+// The time, before the move it may start.
+func (self *testConfigPassingClock) Now() time.Time {
+	now := self.testConfigClock.Now()
+	stack := make([]byte, 64*1024)
+	if strings.Contains(string(stack[:runtime.Stack(stack, false)]), "."+self.check+".") && self.left.Add(-1) == 0 {
+		self.Advance(DefaultConfigClientSettings().RollbackConfirmInterval)
+	}
+	return now
+}
+
+// The minute a holder's log has ends just after the follower looked at it, short of the minute, and before the follower
+// sets its next wait: it asks the holder again at once and alarms, where it waited out its hour.
+func TestConfigClientAsksAHolderAgainWhoseMinuteEndsAsItLooks(t *testing.T) {
+	for _, check := range []string{"checkWithheld", "checkRollback"} {
+		world := newTestConfigRollbackWorld(t)
+		tip := world.net.n
+		raised := make(chan struct{}, 8)
+		clock := &testConfigPassingClock{testConfigClock: world.clock, check: check}
+		client := world.clientWith(nil, func(args *ConfigClientArgs) {
+			args.Clock = clock
+			args.Projection = &testConfigHolderProjection{reader: args.Projection}
+			emit := args.Emit
+			args.Emit = func(event SidecarEvent) {
+				emit(event)
+				raised <- struct{}{}
+			}
+		})
+		world.caughtUp(client)
+		// the first look begins the minute, and the second, which the first asks for, is the one it ends after
+		clock.left.Store(2)
+		if check == "checkRollback" {
+			world.projection.endBefore(tip)
+			client.requestFollow()
+		} else {
+			client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: tip + 1})
+		}
+		select {
+		case <-raised:
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("%s: the follower did not ask the holder again at once", check)
+		}
+		if check == "checkRollback" {
+			testConfigRollbackAlarms(t, world, tip, tip-1)
+		} else if alarms := world.headAlarms(SidecarHeadAlarmWithheld); alarms != 1 {
+			t.Fatalf("%d withheld alarms, want 1", alarms)
+		}
 	}
 }

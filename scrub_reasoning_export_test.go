@@ -174,15 +174,6 @@ func TestScrubHistoryReasoningPieces(t *testing.T) {
 
 }
 
-// A spool with the redactor of a person's device.
-type testScrubDisclosureSpool struct {
-	RecordSpool
-	redactor *Redactor
-}
-
-// See SidecarRecord.exportRedactor.
-func (self *testScrubDisclosureSpool) Redactor() *Redactor { return self.redactor }
-
 // An opening is the exact original, so a body with a value the person
 // redacted is refused rather than masked (SCRUB-15, QD-2050). The entry
 // itself stays, and goes as a header once it is erased.

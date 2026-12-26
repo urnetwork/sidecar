@@ -279,6 +279,55 @@ func TestDoctorNarrowsModesOnly(t *testing.T) {
 	}
 }
 
+// A path may hold a credential's text. Doctor covers it where it names the problem, and again where it says how each fix
+// went, one that worked and one that did not.
+func TestDoctorCoversACredentialInEachFixItTells(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	key := newTestUrcliAuthKey(t)
+	_, invite, _ := newTestUrTeamInvite(t)
+	narrowed, gone := filepath.Join(doctor.state, "net", key), filepath.Join(doctor.state, "net", invite)
+	for _, path := range []string{narrowed, gone} {
+		testInstallFile(t, path, "private", 0644)
+	}
+	checks := []urDoctorCheck{
+		{name: "state", read: doctor.permissions},
+		// the second file goes once its fix is planned, so that one fails
+		{name: "gone", read: func(context.Context) []urDoctorFinding {
+			if err := os.Remove(gone); err != nil {
+				t.Error(err)
+			}
+			return nil
+		}},
+	}
+	if err := doctor.report(t.Context(), checks, false, true); err == nil {
+		t.Fatal("a fix that failed is no pass")
+	}
+	for _, test := range []struct {
+		mark       string
+		credential string
+		path       string
+	}{
+		{mark: "  ✗ ", credential: key, path: strings.Replace(narrowed, key, "ur-authkey-[redacted]", 1)},
+		{mark: "  ✗ ", credential: invite, path: strings.Replace(gone, invite, "ur-invite-[redacted]", 1)},
+		{mark: "  ✓ Fixed ", credential: key, path: strings.Replace(narrowed, key, "ur-authkey-[redacted]", 1)},
+		{mark: ". Fix failed. open ", credential: invite, path: strings.Replace(gone, invite, "ur-invite-[redacted]", 1)},
+	} {
+		told := false
+		for line := range strings.Lines(output.String()) {
+			if !strings.Contains(line, test.mark) {
+				continue
+			}
+			told = told || strings.Contains(line, test.mark+test.path)
+			if strings.Contains(line, test.credential) {
+				t.Errorf("a line with %q holds the credential: %s", test.mark, line)
+			}
+		}
+		if !told {
+			t.Errorf("no line tells %q of %s\n%s", test.mark, test.path, output)
+		}
+	}
+}
+
 // A stale launcher, missing manifest and stopped unit are all presented before an action. A changed file blocks the repair.
 func TestDoctorServiceTemplates(t *testing.T) {
 	doctor, output, calls := testUrDoctor(t)
@@ -392,6 +441,48 @@ func TestDoctorAsksAnOlderDaemon(t *testing.T) {
 		if len(findings) != 1 || !strings.HasPrefix(findings[0].message, "The daemon runs ") || findings[0].apply == nil || !strings.HasSuffix(findings[0].preview, test.ends) {
 			t.Errorf("want the preview to end %q, got %+v", test.ends, findings)
 		}
+	}
+}
+
+// A daemon of ur's own release is no older one: its build carries the version yyyy.m.d+code, which its release, and so
+// ur here, spells yyyy.m.d-code.
+func TestDoctorTakesADaemonOfItsOwnRelease(t *testing.T) {
+	version := sidecar.Version
+	t.Cleanup(func() { sidecar.Version = version })
+	doctor, _, _ := testUrDoctor(t)
+	sidecar.Version = "2026.1.8+100000002"
+	doctor.updater.host.version = "2026.1.8-100000002"
+	daemon := startTestControlDaemon(t, &testUrDaemonTarget{}, nil)
+	doctor.cli.socketPath = func(string) (string, error) { return daemon.socketPath, nil }
+	doctor.cli.dialDaemon = sidecar.DialDaemon
+	status := &urStatusReply{}
+	if err := doctor.query(t.Context(), urMethodStatus, status); err != nil || status.Version != sidecar.Version {
+		t.Fatalf("the daemon's status names %q: %v", status.Version, err)
+	}
+	for _, finding := range doctor.daemon(t.Context()) {
+		if strings.HasPrefix(finding.message, "The daemon runs ") {
+			t.Errorf("a daemon of ur's own release: %s", finding.message)
+		}
+	}
+}
+
+// What a check found and why a fix failed reach the terminal without the Team invite they name.
+func TestDoctorPrintsNoInvite(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	_, bearer, _ := newTestUrTeamInvite(t)
+	err := doctor.report(t.Context(), []urDoctorCheck{{name: "synthetic", read: func(context.Context) []urDoctorFinding {
+		return []urDoctorFinding{
+			urDoctorFailure("A host refused " + bearer + " here."),
+			{message: "A synthetic fix", failure: true, preview: "Fix it", apply: func(context.Context) error {
+				return errors.New("a host refused " + bearer + " again")
+			}},
+		}
+	}}}, false, true)
+	if err == nil || !strings.Contains(output.String(), "A host refused ") || !strings.Contains(output.String(), "a host refused ") {
+		t.Fatalf("%v:\n%s", err, output.String())
+	}
+	if strings.Contains(output.String(), bearer) {
+		t.Errorf("ur doctor printed an invite:\n%s", output.String())
 	}
 }
 
