@@ -196,7 +196,9 @@ func (self *harnessSessionJournal) questionSession() (*SessionJournal, *SidecarR
 }
 
 // A result has to be durable before a later sequential call can start. Require
-// a stable, complete view proving there is no later local session entry.
+// a stable, complete view proving there is no later local session entry. A child
+// that goes on while the question waits may put its refused files on this run's
+// record (harness_deadline_refused_kept.go), which is no call's result.
 func (self *harnessSessionJournal) questionContinuationClear(ctx context.Context, tail *HarnessJournalNode, stop *harnessQuestionStopProof) (bool, error) {
 	if tail.recordSequence == 0 || tail.recorded == nil || tail.untrustedAccounting {
 		return false, nil
@@ -211,6 +213,9 @@ func (self *harnessSessionJournal) questionContinuationClear(ctx context.Context
 				return false, nil
 			}
 			entry := sessionContinueEntryOf(body.GetItem())
+			if harnessRefusalRecorded(entry) {
+				return false, nil
+			}
 			return stop == nil || !harnessQuestionStopControl(entry) ||
 				stop.matchesControl(header, record.writer.sidecarId, entry, body), nil
 		}, func(view *SessionRunView, writerId Id) (bool, error) {
@@ -227,6 +232,9 @@ func (self *harnessSessionJournal) questionContinuationClear(ctx context.Context
 						return false, ErrHarnessWorkHistory
 					}
 					entry := sessionContinueEntryOf(node.Body.GetItem())
+					if harnessRefusalRecorded(entry) {
+						continue
+					}
 					if stop == nil || !harnessQuestionStopControl(entry) {
 						return true, nil
 					}

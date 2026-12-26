@@ -143,7 +143,7 @@ func TestEvsEraseMethodsConfirm(t *testing.T) {
 	if methods := urEvsEraseMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Fatal("a target with no sidecar serves the erase methods")
 	}
-	if err := (&urDaemonNetwork{noSidecar: "signed out"}).evsEraseCaller(t.Context(), 1); err == nil || errors.Is(err, errUrEvsEraseHarness) {
+	if err := (&urDaemonNetwork{noSidecar: "signed out"}).evsEraseCaller(t.Context(), "", 1); err == nil || errors.Is(err, errUrEvsEraseHarness) {
 		t.Fatalf("a daemon with no sidecar judges a caller: %v", err)
 	}
 }

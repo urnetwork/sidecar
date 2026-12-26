@@ -1066,6 +1066,57 @@ func TestAWitnessPastUnreadEntriesIsJudgedAsTheyAreRead(t *testing.T) {
 	}
 }
 
+// A witness whose follow did not reach api has not learned what api serves, so it raises nothing: the pin waits for the
+// follow that does reach api, which raises withheld once where api's log ends below it, and nothing where the log goes
+// through it.
+func TestAWitnessWhileApiIsAwayIsJudgedOnceApiAnswers(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// how far past the network's newest entry the pin is
+		ahead  uint64
+		alarms []string
+	}{
+		{name: "the log ends below the pin", ahead: 40, alarms: []string{"head_alarm " + string(SidecarHeadAlarmWithheld)}},
+		{name: "the log goes through the pin", alarms: []string{}},
+	} {
+		world := newTestForwarderWorld(t)
+		forwarder := world.forwarder()
+		net := world.net
+		before := net.n
+		net.consentedMember("other")
+		world.publish()
+		alarms := func() []string {
+			return slices.DeleteFunc(world.events.list(), func(event string) bool { return !strings.HasPrefix(event, "head_alarm") })
+		}
+		pin := net.log.State().Pin()
+		if 0 < test.ahead {
+			pin = &bridge.AuthPin{Version: net.n + test.ahead, Chain: bytes.Repeat([]byte{4}, sha256.Size)}
+		}
+		world.api.fail.Store(true)
+		if err := forwarder.Witness(pin, false); err != nil {
+			t.Fatal(err)
+		}
+		world.settle(forwarder)
+		if raised, tip := alarms(), forwarder.Status().Tip.GetVersion(); len(raised) != 0 || tip != before {
+			t.Fatalf("%s: while api is away: %v at %d, want none at %d", test.name, raised, tip, before)
+		}
+		// the retry that does not reach api either
+		world.advance(forwarder, world.settings.FollowRetryInterval)
+		if raised := alarms(); len(raised) != 0 {
+			t.Fatalf("%s: after a retry api did not answer: %v", test.name, raised)
+		}
+		world.api.fail.Store(false)
+		world.advance(forwarder, 2*world.settings.FollowRetryInterval)
+		if raised, tip := alarms(), forwarder.Status().Tip.GetVersion(); !slices.Equal(raised, test.alarms) || tip != net.n {
+			t.Fatalf("%s: once api answers: %v at %d, want %v at %d", test.name, raised, tip, test.alarms, net.n)
+		}
+		world.advance(forwarder, world.settings.FollowInterval)
+		if raised := alarms(); !slices.Equal(raised, test.alarms) {
+			t.Fatalf("%s: a follow later: %v, want %v", test.name, raised, test.alarms)
+		}
+	}
+}
+
 // A projection reader that cuts each page to entryCount entries and says there is more: 0 cuts none, and -1 answers no
 // entry of those there are.
 type testForwarderPagedProjection struct {

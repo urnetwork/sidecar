@@ -21,11 +21,11 @@ type testUrEvsNameTarget struct {
 	acts  int
 }
 
-func (self *testUrEvsNameTarget) repoNames() (map[sidecar.Id]string, error) {
+func (self *testUrEvsNameTarget) repoNames(network string) (map[sidecar.Id]string, error) {
 	return self.names, nil
 }
 
-func (self *testUrEvsNameTarget) setRepoName(ctx context.Context, repoId sidecar.Id, name string) error {
+func (self *testUrEvsNameTarget) setRepoName(ctx context.Context, network string, repoId sidecar.Id, name string) error {
 	self.acts += 1
 	if name == "" {
 		delete(self.names, repoId)

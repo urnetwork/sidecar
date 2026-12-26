@@ -6776,6 +6776,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "base_push_id": {
+            "type": "string",
+            "description": "the push_id read with base_version, which tells that version from another device's of the same number"
+          },
           "base_queue_id": {
             "type": "string"
           },
@@ -7529,6 +7533,9 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "push_id": {
+                "type": "string"
+              },
               "signer_id": {
                 "type": "string"
               },
@@ -7954,6 +7961,10 @@
           "base_version": {
             "type": "integer",
             "minimum": 0
+          },
+          "base_push_id": {
+            "type": "string",
+            "description": "the push_id read with base_version, which tells that version from another device's of the same number"
           },
           "base_queue_id": {
             "type": "string"

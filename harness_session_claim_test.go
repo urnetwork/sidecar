@@ -584,6 +584,117 @@ func TestSessionClaimReadOnlyStoreGoneSilent(t *testing.T) {
 	}
 }
 
+// The first claim of a session that started in a read-only store may get no answer. The store can have it all the same,
+// where another device sees it lapse, so silence then ends the run a term after that write. A store that shows no claim
+// and refuses the next one leaves the session one that no other device can know of, and its run goes on (QD-2094).
+func TestSessionClaimFirstClaimWithoutAnAnswer(t *testing.T) {
+	for _, applied := range []bool{true, false} {
+		runId := NewId()
+		writer, claims, second := testSessionClaimPair(t, runId)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		clock, settings := claims.clock.(*harnessTestClock), claims.settings
+
+		// the requests whose answer comes too late, nil for none, and the two steps of each such request
+		var stateLock sync.Mutex
+		var silent func(*http.Request) bool
+		silence := func(takes func(*http.Request) bool) {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			silent = takes
+		}
+		asked, given := make(chan struct{}), make(chan struct{})
+		writer.test.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: http.HandlerFunc(func(answer http.ResponseWriter, request *http.Request) {
+			stateLock.Lock()
+			takes := silent
+			stateLock.Unlock()
+			if takes != nil && takes(request) {
+				for _, step := range []chan struct{}{asked, given} {
+					select {
+					case step <- struct{}{}:
+					case <-ctx.Done():
+					}
+				}
+			}
+			writer.server.ServeHTTP(answer, request)
+		})})
+		unanswered := func() {
+			t.Helper()
+			for _, step := range []chan struct{}{asked, given} {
+				if step == given {
+					clock.Advance(settings.SessionClaimTimeout)
+				}
+				select {
+				case <-step:
+				case <-ctx.Done():
+					t.Fatal("the store was not asked again")
+				}
+			}
+		}
+
+		lift := testSessionClaimRefusals(writer, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+		lease, err := claims.acquire(ctx, runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.release()
+		defer silence(nil)
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
+		if applied {
+			lift()
+		}
+		silence(evsTestIsPush)
+		clock.Advance(settings.SessionClaimRenewAfter)
+		ends := clock.Now().Add(settings.SessionClaimDuration)
+		unanswered()
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimTimeout))
+		if !lease.live() {
+			t.Fatal("a first claim without an answer ended the lease at once")
+		}
+
+		wait := settings.SessionClaimTimeout
+		if !applied {
+			// the store answers once: it has no claim, and refuses this one
+			silence(nil)
+			clock.Advance(wait)
+			wait = settings.SessionClaimRenewAfter
+			awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(wait))
+			ends = clock.Now().Add(2 * settings.SessionClaimDuration)
+		}
+		silence(evsTestIsRead)
+		for clock.Now().Add(wait + settings.SessionClaimTimeout).Before(ends) {
+			clock.Advance(wait)
+			unanswered()
+			wait = settings.SessionClaimTimeout
+			awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(wait))
+			if !lease.live() {
+				t.Fatal("silence ended the lease within its term")
+			}
+		}
+		if applied {
+			clock.Advance(wait)
+			unanswered()
+			silence(nil)
+			select {
+			case <-lease.done:
+			case <-ctx.Done():
+				t.Fatal("a lease whose claim another device can see lapse went on in a store that gave no answer")
+			}
+			if holder, err := second.holder(ctx, runId); err != nil || holder != writer.world.signer.sidecarId {
+				t.Fatalf("the claim whose answer was lost names %s: %v", holder, err)
+			}
+			continue
+		}
+		silence(nil)
+		lift()
+		clock.Advance(wait)
+		awaitSessionClaimRenewal(t, ctx, lease, 0)
+		if !lease.verify(ctx) {
+			t.Fatal("a session no other device could know of ended while its store was silent")
+		}
+	}
+}
+
 // Local models run in every state of the balance, so a session no device ever claimed starts in a read-only store, and is
 // claimed once the store takes writes. The claim decides as ever: a second holder of the same session then ends.
 func TestSessionClaimStartsInAReadOnlyStore(t *testing.T) {

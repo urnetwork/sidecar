@@ -10,6 +10,8 @@
 //	join      the device named finds this one in the listeners list, joins its store as any device joins the network's,
 //	          and takes it over by its own person's word (offerStoreTake). It alone takes a holder that the log does
 //	          not name (storageGivesStoreTo): every other device sees the store indexer offline until the move is over
+//	taken     where this device names itself in that one's place, the island is given no more, and the store it holds is
+//	          the network's as if it had named itself at first
 //	app       an app or a browser holds no network store, but for its own island while it gives it away, or what is
 //	          left of it (givesIsland). It takes no hold on the instance: the store pauses with its app, as an island does
 //	back      the island is one again, in place, once the log names no store indexer and no device of a member's uses
@@ -28,23 +30,25 @@ import (
 )
 
 // Tells the store tracker whether the island in use, which becomes the network's store in place now, does so for another
-// device to take over (StorageStateRecord.IslandGiven): its log does not name this device.
+// device to take over (StorageStateRecord.IslandGiven): its log does not name this device. taken is whether it is recorded
+// as given still though its log names this device since (the file header's taken row).
 func init() {
-	storageIslandGiven = func(sidecar *Sidecar) bool {
+	storageIslandGiven = func(sidecar *Sidecar) (given bool, taken bool) {
 		if sidecar == nil {
-			return false
+			return false, false
 		}
 		identity := sidecar.currentIdentity()
 		record, err := sidecar.storageStateRecord()
 		if identity == nil || err != nil {
-			return false
+			return false, false
 		}
 		state, err := sidecar.verifiedConfigState()
 		if err != nil || !storageJoinStateOf(state, sidecar.storageKeptInUse(record)) {
-			return false
+			return false, false
 		}
 		indexer, named := state.StoreIndexer()
-		return !named || indexer.SidecarId != identity.SidecarId
+		given = !named || indexer.SidecarId != identity.SidecarId
+		return given, !given && record.IslandGiven
 	}
 }
 

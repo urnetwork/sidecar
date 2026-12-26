@@ -329,6 +329,40 @@ func TestHarnessHostsCommandWaitOutlastsItsHostsLostReport(t *testing.T) {
 	}
 }
 
+// A build that waits for the full enclave with its data does not wait on for one
+// it may no longer go to: once that access ends it goes to the next one at once.
+func TestHarnessHostsCommandLeavesAHostWhoseAccessEnded(t *testing.T) {
+	clock := newHarnessTestClock()
+	holder, other := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2})
+	holder.Load = 1
+	h := testHarnessHostPool(t, clock, &holder, &other)
+	pool := h.hosts
+	allowed := true
+	source := pool.sources[holder.SidecarId]
+	source.Allowed = func(context.Context) bool { return allowed }
+	pool.sources[holder.SidecarId], pool.hosts[holder.SidecarId].source = source, source
+	work := testHarnessHostWork(holder.SidecarId, "build")
+	work.shell = true
+	work.targets = append(work.targets, harnessHostTarget{id: other.SidecarId, transfer: 1})
+	request := &harnessHostRequest{work: work, asked: clock.Now(), until: clock.Now().Add(pool.settings.LocalityWait)}
+	answer, err := h.tryHost(t.Context(), pool, request)
+	if err != nil || answer.lease != nil || !answer.locality {
+		t.Fatalf("the build does not wait for its data's full host: %+v, %v", answer, err)
+	}
+	allowed = false
+	answer, err = h.tryHost(t.Context(), pool, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.lease == nil {
+		t.Fatalf("the build still waits on %q, whose access ended", answer.on)
+	}
+	defer answer.lease.close()
+	if placed := answer.lease.host.source.SidecarId; placed != other.SidecarId {
+		t.Fatalf("the build went to %s, wanted %s", placed, other.SidecarId)
+	}
+}
+
 // An enclave whose report never comes holds a command up no longer than the
 // time between two reports.
 func TestHarnessHostsCommandLeavesOutSilentHosts(t *testing.T) {

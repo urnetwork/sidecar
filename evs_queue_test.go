@@ -507,6 +507,34 @@ func TestEvsQueueDeliversToItsOwnStoreWhatWaitedForTheLastHolder(t *testing.T) {
 	writer.commit(t, "order/b.txt", []byte("b"))
 }
 
+// Once this device took the store over itself, the quiet status names the last holder no more: what waits goes to this
+// device's own store. What waits for a store with another Genesis than this device's still waits for its last holder.
+func TestEvsQueueStatusAfterThisDeviceTookTheStoreOver(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	writer.holder.goAway()
+	writer.queue(t, "status/a.txt", []byte("a"), 1, nil)
+	writer.queue(t, "status/b.txt", []byte("b"), 2, nil)
+	check := func(label string, holderId Id, holder string, text string) {
+		t.Helper()
+		status, err := client.QueueStatus()
+		if err != nil || status.Count != 2 || status.HolderId == nil || *status.HolderId != holderId || status.Holder != holder || status.Text != text {
+			t.Errorf("%s: %+v, %v, want %q", label, status, err, text)
+		}
+	}
+	check("the holder away", writer.holder.holderId, "desk", "2 changes waiting for desk")
+	writer.takeOver(t, [32]byte{2})
+	check("a store with another Genesis", writer.holder.holderId, "desk", "2 changes waiting for desk")
+	writer.takeOver(t, writer.holder.genesis)
+	check("taken over", client.args.Identity().SidecarId, "", "2 changes waiting for the store's holder")
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Count != 0 || status.Text != "" {
+		t.Errorf("delivered: %+v, %v", status, err)
+	}
+}
+
 // The base row: a write naming the path's newest queued change (`queued:<id>`) waits behind it and is held to the
 // version that one lands at; naming an older one, or naming a version while a change of the path waits, is a conflict
 // at once, sending nothing; naming both is refused; a write naming none waits behind the path's newest change. Off

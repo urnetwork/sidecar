@@ -50,7 +50,8 @@
 //	           where writes nothing, a claim or handoff is refused (ErrDirectoryRunModerated), a withdrawal has nothing
 //	           left to withdraw, and its end forgets the item, though not that the run is announced no more
 //
-// Barriers: directory.run.before and .after around each append, keyed by the announcement's id. Safe for concurrent
+// Barriers: directory.run.before and .after around each append, keyed by the announcement's id, and
+// directory.run.forget.before between an end's entry and its run's forgetting, keyed by the run's id. Safe for concurrent
 // use. Locks: writeLock, then stateLock. writeLock is held across a write's whole build, its RepoItem call to the
 // directory client included, which calls nothing of these runs back; stateLock is never held across a call out, an
 // append or a store write.
@@ -266,6 +267,8 @@ type directoryRun struct {
 	// Kept in memory only: a start under prompt or auto made while the last item's end was still owed, which waits for it
 	// (startAgain).
 	again *DirectoryRunStart
+	// Kept in memory only: its session ended and none started since, so the run is to be forgotten (end).
+	ended bool
 }
 
 // The store's document of a run.
@@ -591,8 +594,8 @@ func (self *DirectoryRuns) started(start *DirectoryRunStart, waited bool) error 
 				Withdrawn: self.silencedRunIds[start.RunId]}
 			self.runIdRuns[start.RunId] = run
 		}
-		// this start is the newer one
-		run.again = nil
+		// this start is the newer one, and the run is not over with the session that ended before it
+		run.again, run.ended = nil, false
 		if run.Withdrawn {
 			run.Claims = DirectoryRunClaimsOff
 			run.movedMillis = nowMillis
@@ -767,6 +770,7 @@ func (self *DirectoryRuns) Ended(runId Id) error {
 // Ended, for a run whose end a sync writes too: one that started again since goes on.
 func (self *DirectoryRuns) end(runId Id) error {
 	_, err := self.update(runId, RecordSourceHook, func(run *directoryRun) (bool, error) {
+		run.ended = true
 		if !run.open() {
 			return false, nil
 		}
@@ -780,16 +784,29 @@ func (self *DirectoryRuns) end(runId Id) error {
 	if err != nil && !errors.Is(err, ErrDirectoryRunUnknown) {
 		return err
 	}
-	if run, ok := self.runOf(runId); ok && (run.Withdrawn || run.Moderated) {
-		if err := self.silence(runId); err != nil {
-			// the item stays held, which says the same
-			return err
+	testHookBarrier("directory.run.forget.before", recordChainIdText(runId))
+	again, err := func() (*DirectoryRunStart, error) {
+		// with started's lock: a session that started since the entry keeps its run
+		self.writeLock.Lock()
+		defer self.writeLock.Unlock()
+		run, ok := self.runOf(runId)
+		if ok && (run.Withdrawn || run.Moderated) {
+			if err := self.silence(runId); err != nil {
+				// the item stays held, which says the same
+				return nil, err
+			}
+		} else if ok && run.again != nil {
+			return run.again, nil
+		} else if !ok || !run.ended {
+			return nil, nil
 		}
-	} else if ok && run.again != nil {
-		return self.startAgain(run.again)
+		self.forget(runId)
+		return nil, nil
+	}()
+	if err != nil || again == nil {
+		return err
 	}
-	self.forget(runId)
-	return nil
+	return self.startAgain(again)
 }
 
 // Keeps that a run is announced no more, in the store first, once its item is forgotten.
