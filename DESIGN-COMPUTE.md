@@ -21309,7 +21309,7 @@ Pro bought in another store keeps renewing there. Once the tier's payment is cre
 
 ### 48.9 Pay as you go
 
-**A metered Stripe subscription** (D-TIER-9; CO-122, CO-124). Every plan, no tier, any tier or a Team, may turn on pay as you go: on ur.io's compute page, in an app that isn't a store's build, or with `ur compute paygo on`, signed in as an Owner or Billing admin, or a personal network's person (amended, OWNER-ANSWER-PENDING). Each shows the limits and takes a yes, and the mandate is made on Stripe's own page. The service takes the change from a person's own full sign-in alone, and from ur.io's page or a caller that names no site: another site's page, an API key, a device's sign-in, a guest's and a limited one are refused. Its rules (D-TIER-19; Q-TIER-14):
+**A metered Stripe subscription** (D-TIER-9; CO-122, CO-124). Every plan, no tier, any tier or a Team, may turn on pay as you go: on ur.io's compute page, in an app that isn't a store's build, or with `ur compute paygo on`, signed in as an Owner or Billing admin, or a personal network's person (amended by owner decision 1478). An app from the App Store or Google Play never turns it on, by how it was built and by no setting: it has no button, link, address, price or words that lead to turning it on, or to paying outside the store. It may show the state and what was added this month, and turn it off; each store has one switch that takes these away too. Each of the others shows the limits and takes a yes, and the mandate is made on Stripe's own page. The service takes the change from a person's own full sign-in alone, and from ur.io's page or a caller that names no site: another site's page, an API key, a device's sign-in, a guest's and a limited one are refused. Its rules (D-TIER-19; Q-TIER-14):
 
 - **Blocks.** When the balance, holds left out (§9.7), falls below the threshold T, default $5, the broker adds a $5 block: a purchase lot, credited at once, and the same $5 recorded as metered usage on the subscription. One block is added at a time, each fall below T adding one.
 - **Billing.** Stripe invoices the period's blocks monthly in arrears, or earlier once the period's usage reaches the billing threshold, default $50, whichever comes first, by Stripe's billing thresholds.
@@ -21672,7 +21672,7 @@ A charge’s kinds gain 7, `storage` (48.11), and 8, `x402_topup` (§9.6, QD-190
 
 **D-TIER-8 (decided by the owner).** A Team's members share one compute balance, and a Team may bill compute by usage (48.10). *Why:* CO-122.
 
-**D-TIER-9 (decided by the owner).** Every plan may add credit as it is used through pay as you go, a metered Stripe subscription set up on Stripe's page, from ur.io, an app that isn't a store's build or `ur` (48.9; amended, OWNER-ANSWER-PENDING: before, from ur.io alone). *Why:* CO-122, CO-124.
+**D-TIER-9 (decided by the owner).** Every plan may add credit as it is used through pay as you go, a metered Stripe subscription set up on Stripe's page, from ur.io, an app that isn't a store's build or `ur`; the App Store's and Google Play's apps never turn it on and never lead to it (48.9; amended by owner decision 1478: before, from ur.io alone). *Why:* CO-122, CO-124.
 
 **D-TIER-10 (decided by the owner).** Six plans, listed everywhere in one order: Community, Pro, Compute Mini, Compute Pro, Compute Ultra, Team (48.4). *Why:* CO-123, UI-55.
 
@@ -25288,7 +25288,7 @@ Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-TIER-6 | §48 | Starting an enclave may reserve its month ahead, and an early stop refunds the rest, prorated. *(decided; CO-119)* |
 | D-TIER-7 | §48 | The mail and indexing enclave runs on the smallest enclave. *(decided; CO-120)* |
 | D-TIER-8 | §48 | A Team's members share one compute balance, and a Team may bill compute by usage. *(decided; CO-122)* |
-| D-TIER-9 | §48 | Every plan may add credit as it is used through pay as you go, a metered Stripe subscription set up on Stripe's page, from ur.io, an app that isn't a store's build or `ur`. *(decided; CO-122, CO-124; amended, OWNER-ANSWER-PENDING)* |
+| D-TIER-9 | §48 | Every plan may add credit as it is used through pay as you go, a metered Stripe subscription set up on Stripe's page, from ur.io, an app that isn't a store's build or `ur`; the App Store's and Google Play's apps never turn it on and never lead to it. *(decided; CO-122, CO-124; amended by owner decision 1478)* |
 | D-TIER-10 | §48 | Six plans in one order everywhere: Community, Pro, Compute Mini, Compute Pro, Compute Ultra, Team. *(decided; CO-123)* |
 | D-TIER-11 | §48 | Community and Pro get the mail and indexing enclave in a self-service cloud or on credits, which every plan may buy; local models and self-hosting on every plan; local islands; the compute plans and Team get hosted storage on the compute balance at 0.05 credits a GB-month; web search is charged on every plan. *(decided; CO-125, CO-126, CO-129)* |
 | D-TIER-12 | §48 | A tier's renewal grants the mail enclave's month on `cpu-1` at the cheapest verified seller plus 5, 15 or 70 compute credits, reserves the enclave's month from it and leaves the rest to spend; without a mail enclave, all of it is credit. *(decided; CO-129)* |
