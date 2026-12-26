@@ -300,7 +300,7 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 		}
 	}
 	offline, away := EvsHolderOfflineOf(err)
-	if queue != nil && ctx.Err() == nil && (away || evsQueueStoreCutover(err) || errors.Is(err, errEvsQueueFirst) || errors.Is(err, ErrConfigStartUnread)) {
+	if queue != nil && ctx.Err() == nil && (away || evsQueueStoreCutover(err) || errors.Is(err, errEvsQueueFirst) || evsQueueLogUnread(err)) {
 		return queue.enqueueWrite(ctx, self, &evsQueueWriteInput{
 			args: args, content: content, offline: offline, source: source,
 		})
