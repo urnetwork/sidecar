@@ -225,10 +225,10 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 			// another sidecar's request for this member, signed by this device's identity
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 			// this sidecar's own request takes a live presence key of this device held in this browser (§16.6's host
-			// table, CO-48), never device: until one is held the card shows why and decides nothing
+			// table, CO-48), never device: until one is held the card shows why and takes the person's no alone
 			view.Presence = presenceState
 			if presenceState != PagePresenceReady {
-				view.Decisions = []string{}
+				view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision != SidecarDecisionDeny })
 			}
 		default:
 			continue
@@ -493,7 +493,8 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 				}
 				return nil
 			}
-			presence = item.Presence != ""
+			// a no to its own request opens nothing (ApprovalApprover.refuseOwn)
+			presence = item.Presence != "" && decision.Decision != SidecarDecisionDeny
 		} else {
 			if decision.Decision == SidecarDecisionApprove && (item.SafetyNumber == "" || decision.SafetyNumber != item.SafetyNumber) {
 				return nil, ErrBrowserAdmissionConfirmation

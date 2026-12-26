@@ -54,6 +54,7 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		{name: "PromoNetworkCodeCharacterCount", got: settings.PromoNetworkCodeCharacterCount, want: 16},
 		// §9.12
 		{name: "RefundWindow", got: settings.RefundWindow, want: 30 * day},
+		{name: "RefundSendDelay", got: settings.RefundSendDelay, want: 5 * time.Minute},
 		{name: "ClosureRefundWindow", got: settings.ClosureRefundWindow, want: 90 * day},
 		// readings: a month's period and the App Store's 60 days of billing retry; three months of eight subscriptions
 		{name: "ClosureStoreWindow", got: settings.ClosureStoreWindow, want: 92 * day},
@@ -120,6 +121,7 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		{name: "SpendDayCount", got: settings.SpendDayCount, want: 7},
 		{name: "SpendRequestMaxDayCount", got: settings.SpendRequestMaxDayCount(), want: 30},
 		{name: "ChargesPageRowCount", got: settings.ChargesPageRowCount, want: 100},
+		{name: "LotsPageRowCount", got: settings.LotsPageRowCount, want: 20},
 	} {
 		if f.got != f.want {
 			t.Errorf("%s defaults to %v, want %v", f.name, f.got, f.want)

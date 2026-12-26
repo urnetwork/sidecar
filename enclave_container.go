@@ -109,6 +109,8 @@ var (
 	ErrEnclaveContainerStartTimeout = errors.New("the enclave container did not start in time")
 	// The container's runtime exited.
 	ErrEnclaveContainerExited = errors.New("the enclave container's runtime exited")
+	// The runtime hasn't yet moved into its own part of the scope.
+	errEnclaveContainerSettling = errors.New("the enclave container's scope is not divided yet")
 	// This build runs no containers: only the enclave's (linux && ur_enclave) has a system for them.
 	ErrEnclaveContainerUnsupported = errors.New("this build runs no enclave containers")
 	// A call the container refuses: an Exec with no program or a malformed environment, a listener off loopback.
@@ -165,6 +167,8 @@ type EnclaveContainerSettings struct {
 	NspawnPath string
 	// util-linux's nsenter, which an Exec runs to enter a running container's namespaces.
 	NsenterPath string
+	// choom, from util-linux too, which gives the container its OOM score from outside.
+	ChoomPath string
 	// gVisor's runsc, built from ROOT/gvisor into the image; read only when Runtime is runsc.
 	RunscPath string
 	// runsc's state directory, its --root; read only when Runtime is runsc.
@@ -219,6 +223,7 @@ func DefaultEnclaveContainerSettings() *EnclaveContainerSettings {
 		SystemdRunPath:            "/usr/bin/systemd-run",
 		NspawnPath:                "/usr/bin/systemd-nspawn",
 		NsenterPath:               "/usr/bin/nsenter",
+		ChoomPath:                 "/usr/bin/choom",
 		RunscPath:                 "/usr/lib/ur/runsc",
 		RunscStatePath:            "/run/ur/runsc",
 		UrPath:                    "/usr/bin/ur",
@@ -358,7 +363,7 @@ func (self *EnclaveContainerSettings) check() error {
 	if self.Runtime != EnclaveContainerRuntimeNspawn && self.Runtime != EnclaveContainerRuntimeRunsc {
 		return fail("the runtime %q", self.Runtime)
 	}
-	paths := []string{self.SystemdRunPath, self.NspawnPath, self.NsenterPath, self.UrPath, self.UrMountPath,
+	paths := []string{self.SystemdRunPath, self.NspawnPath, self.NsenterPath, self.ChoomPath, self.UrPath, self.UrMountPath,
 		self.SeccompShimMountPath, self.InitPath, self.RootFsPath, self.ScratchPath, self.CgroupPath}
 	if self.Runtime == EnclaveContainerRuntimeRunsc {
 		paths = append(paths, self.RunscPath, self.RunscStatePath)
@@ -744,7 +749,7 @@ type EnclaveContainerSystem interface {
 	// The container's first process, its pid as the daemon sees it, once it runs; 0 with no error until then.
 	Leader(plan *EnclaveContainerPlan) (int, error)
 	// Makes the Exec cgroup beside the runtime's, under the scope's limits, once the scope exists, and readies it for
-	// each command's own (ExecLimits).
+	// each command's own (ExecLimits). errEnclaveContainerSettling while the scope still holds the runtime itself.
 	PrepareExecCgroup(plan *EnclaveContainerPlan) error
 	// Configures the veth's two ends once the first process runs: the host end's address and its reverse-path
 	// filter, the container end's address and its default route through the host end, both up.
@@ -957,12 +962,15 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 	}
 	leaderPid, err := self.waitLeader(ctx, supervisorDone)
 	if err != nil {
+		if runtime, ok := supervisor.(interface{ lastWords() string }); ok && errors.Is(err, ErrEnclaveContainerExited) {
+			err = fmt.Errorf("%w: %s", err, runtime.lastWords())
+		}
 		return fail(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if err := self.system.PrepareExecCgroup(self.plan); err != nil {
+	if err := self.prepareExecCgroup(ctx, supervisorDone); err != nil {
 		return fail(err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -1015,6 +1023,27 @@ func (self *EnclaveContainer) waitLeader(ctx context.Context, supervisorDone <-c
 			return 0, ErrEnclaveContainerExited
 		case <-deadline:
 			return 0, ErrEnclaveContainerStartTimeout
+		case <-self.clock.After(self.settings.StartPollInterval):
+		}
+	}
+}
+
+// Readies the Exec cgroup once the runtime has put itself and the container into cgroups of their own beneath the
+// scope's, a moment after the first process appears: until then the scope can limit nothing beneath it.
+func (self *EnclaveContainer) prepareExecCgroup(ctx context.Context, supervisorDone <-chan struct{}) error {
+	deadline := self.clock.After(self.settings.StartTimeout)
+	for {
+		err := self.system.PrepareExecCgroup(self.plan)
+		if !errors.Is(err, errEnclaveContainerSettling) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-supervisorDone:
+			return ErrEnclaveContainerExited
+		case <-deadline:
+			return fmt.Errorf("%w: %w", ErrEnclaveContainerStartTimeout, err)
 		case <-self.clock.After(self.settings.StartPollInterval):
 		}
 	}

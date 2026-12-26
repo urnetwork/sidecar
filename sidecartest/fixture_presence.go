@@ -52,6 +52,9 @@ const (
 // The origin a fixture assertion reports by default: QD-073's for iOS, macOS, Windows and every CTAP client.
 const FixturePresenceOrigin = "https://ur.io"
 
+// ur.io's key origin, where alone a browser's passkey counts (owner decision 1437): what a key's Origin is set to for one.
+const FixturePresenceKeyOrigin = "https://sidecar.ur.io"
+
 // One presence key of one profile, and what its next webauthn-es256 assertion reports.
 type FixturePresenceKey struct {
 	// The seed it derives from.

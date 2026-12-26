@@ -86,6 +86,10 @@ type MailReceiverCommunity struct {
 	Store func(ctx context.Context) (*MailCommunityStore, error)
 	// Raises mail_receiver_alarm for one other device listed; nil only logs.
 	Alarm func(reason SidecarMailReceiverAlarm, sidecarId Id)
+	// Whether a device of the network runs in a browser, which YieldsToReceivers alone asks. Nil takes none for one.
+	InBrowser func(sidecarId Id) bool
+	// Whether this device's listen is granted already, which YieldsToReceivers alone asks. Nil takes it for granted.
+	Granted func() bool
 	// Nil takes DefaultMailCommunitySettings.
 	Settings *MailCommunitySettings
 }
@@ -348,7 +352,7 @@ func (self *MailReceiver) communityMayServe(ctx context.Context, listener MailRe
 		return false
 	}
 	if store == nil {
-		return true
+		return !self.args.YieldsToReceivers || self.yieldMayServe(ctx, listener)
 	}
 	others, err := self.communityListed(ctx)
 	if err != nil {

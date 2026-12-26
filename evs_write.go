@@ -602,6 +602,9 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	if err != nil {
 		return nil, plan, err
 	}
+	for _, path := range sealed.Paths {
+		self.client.epochs.noteAlong(self.repoId, refId, path.Planned.Path, path.Chain, path.SlotIds)
+	}
 	result := &EvsWritePathsResult{PushId: pushId, Version: reply.GetVersion()}
 	pathVersions := map[string]uint64{}
 	for _, planned := range plan.Paths {

@@ -7,8 +7,9 @@
 //	sources    the standing follower's: its engine's standing grants, ApprovalStates over its client, and this device's
 //	           safety component for a taint-driven request
 //	installed  only where no gate stands, so a host's own is kept
-//	lookups    those of the grants a person approves here that no component of its own registers: a forward and the
-//	           request to manage a device's agents. Each other kind's component registers its own as it opens
+//	lookups    those of the kinds that no component of its own registers: a forward and the request to manage a
+//	           device's agents, by the network's grants, and a write to its zone, by its DnsClient. Each other kind's
+//	           component registers its own as it opens
 //	serve      the uses an earlier run of the process left open reconciled once, then the inbox's poll, which takes the
 //	           decisions that came while the process slept or was gone
 //	removed    with the authority it judges by: as the follower closes, refuses its log or gives way to the next
@@ -60,7 +61,7 @@ func (self *SidecarConfigFollower) installHostedApprovals(ctx context.Context, e
 	}
 	hosted := &hostedApprovals{log: loggerOrDefault(self.log)}
 	hosted.ctx, hosted.cancel = context.WithCancel(ctx)
-	hosted.removeLookups = NewAclGrantFiler(self.sidecar, engine).registerRequested()
+	hosted.removeLookups = self.registerHostedLookups(engine)
 	gate, removeGate, err := self.sidecar.InstallApprovalGateIfAbsent(&ApprovalGateSources{
 		Grants: engine,
 		States: func() (ApprovalStates, error) {
@@ -75,6 +76,22 @@ func (self *SidecarConfigFollower) installHostedApprovals(ctx context.Context, e
 	}
 	hosted.gate, hosted.removeGate = gate, removeGate
 	return hosted, nil
+}
+
+// The lookups that come with the gate, whatever else this device opens: without its kind's a person's yes could be spent
+// by nothing (ErrApprovalNoLookup). A device that has no client of its network's zone writes nothing there either.
+func (self *SidecarConfigFollower) registerHostedLookups(engine *AclEngine) func() {
+	removeGrants := NewAclGrantFiler(self.sidecar, engine).registerRequested()
+	zone, err := self.sidecar.Dns()
+	if err != nil {
+		loggerOrDefault(self.log).Infof("[approval]no write to the network's zone can be approved here: %s", err)
+		return removeGrants
+	}
+	removeZone := RegisterDnsEffectLookups(self.sidecar, zone)
+	return func() {
+		removeGrants()
+		removeZone()
+	}
 }
 
 // The network's automatic decisions for its gate (DESIGN-COMPUTE §27.9; SAFE-M13-09): the running sidecar's

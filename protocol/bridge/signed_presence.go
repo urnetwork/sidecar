@@ -87,13 +87,18 @@ const (
 	// What iOS and macOS passkeys, Windows Hello through the platform WebAuthn API and a FIDO key over CTAP2, whose
 	// client data ur writes, report.
 	webAuthnWebOrigin = "https://ur.io"
+	// What a browser reports for ur.io's key origin, whose own document asks beside the words of what is approved
+	// (owner decision 1437). It isn't in webAuthnOrigins: what may be asked for there says so (asKeyOrigin), a
+	// countersignature and a browser's new key, and for a browser nothing else counts (the KeyOrigin checks here).
+	webAuthnKeyOrigin = "https://sidecar.ur.io"
 	// What Android reports before the unpadded base64url SHA-256 of the app's current signing certificate.
 	webAuthnAndroidOriginPrefix = "android:apk-key-hash:"
 )
 
 // §16.6's "profile's per-platform list" (QD-073): the client data's origin of every WebAuthn assertion, a
 // KeyRegister's own proof or a countersignature, equals one of these byte for byte, with no subdomain, prefix or
-// wildcard. A debug-signed Android build is always refused, since the origin is what tells it from a release.
+// wildcard, and no page of another origin was above the one that asked. A countersignature may also come from
+// webAuthnKeyOrigin. A debug-signed Android build is always refused, since the origin is what tells it from a release.
 //
 // A release changes these values, so tests verify against testdata/signed/origins.json's fixture origins instead.
 var webAuthnOrigins = webAuthnOriginsOf(androidReleaseCertificates)
@@ -190,6 +195,25 @@ func VerifyPresenceCountersign(signed *Signed, purpose string, keyAlg SignedKeyA
 	return verifyPresenceCountersign(signed, purpose, keyAlg, publicKey, webAuthnOrigins)
 }
 
+// VerifyPresenceCountersign for a passkey that ur.io's key origin asked for itself, and nobody else (asKeyOrigin). A
+// script on ur.io's page can have the person touch their passkey for a challenge of its own, under words of its own;
+// what comes of it names ur.io's origin, or the frame's under another page, and is refused here. A platform key's
+// countersignature names no origin and is refused too.
+func VerifyKeyOriginCountersign(signed *Signed, purpose string, keyAlg SignedKeyAlg, publicKey []byte) error {
+	if err := checkKeyOriginAlg(keyAlg); err != nil {
+		return err
+	}
+	return verifyPresenceCountersignFrom(signed, purpose, keyAlg, publicKey, (*webAuthnClientData).asKeyOrigin)
+}
+
+// Whether a key of keyAlg says in what it signs where it was asked.
+func checkKeyOriginAlg(keyAlg SignedKeyAlg) error {
+	if keyAlg != SignedKeyAlgWebAuthnEs256 && keyAlg != SignedKeyAlgWebAuthnRs256 {
+		return fmt.Errorf("%w: algorithm %d is no passkey's", ErrSignedKey, int(keyAlg))
+	}
+	return nil
+}
+
 // VerifyPresenceCountersign's checks with origins in place of webAuthnOrigins. Only tests pass another list, the
 // fixture origins in testdata/, so no test needs a release's value (QD-073).
 func verifyPresenceCountersign(
@@ -198,6 +222,19 @@ func verifyPresenceCountersign(
 	keyAlg SignedKeyAlg,
 	publicKey []byte,
 	origins []string,
+) error {
+	return verifyPresenceCountersignFrom(signed, purpose, keyAlg, publicKey, func(clientData *webAuthnClientData) bool {
+		return clientData.asTopDocument(origins) || clientData.asKeyOrigin()
+	})
+}
+
+// The checks of a countersignature that was asked for where allowed takes.
+func verifyPresenceCountersignFrom(
+	signed *Signed,
+	purpose string,
+	keyAlg SignedKeyAlg,
+	publicKey []byte,
+	allowed func(clientData *webAuthnClientData) bool,
 ) error {
 	if signed == nil {
 		return ErrSignedMissing
@@ -242,7 +279,7 @@ func verifyPresenceCountersign(
 		return verifyP256Signature(publicKey, digest[:], evidence.GetSignature())
 
 	case SignedKeyAlgWebAuthnEs256, SignedKeyAlgWebAuthnRs256:
-		if err := checkWebAuthnAssertion(evidence, countersignedBytes, origins); err != nil {
+		if err := checkWebAuthnAssertion(evidence, countersignedBytes, allowed); err != nil {
 			return err
 		}
 		return verifyWebAuthnSignature(evidence, evidence.GetSignature(), keyAlg, publicKey)
@@ -252,10 +289,32 @@ func verifyPresenceCountersign(
 	}
 }
 
+// The fields of an assertion's client data that are checked. crossOrigin says that a page of another origin was above
+// the document that asked, and topOrigin which one, where the browser says it.
+type webAuthnClientData struct {
+	Type        string `json:"type"`
+	Challenge   string `json:"challenge"`
+	Origin      string `json:"origin"`
+	CrossOrigin bool   `json:"crossOrigin"`
+	TopOrigin   string `json:"topOrigin"`
+}
+
+// An app or a page of one of origins, with no page of another origin above it.
+func (self *webAuthnClientData) asTopDocument(origins []string) bool {
+	return slices.Contains(origins, self.Origin) && !self.CrossOrigin && self.TopOrigin == ""
+}
+
+// ur.io's key origin, in ur.io's page or in a window of its own (owner decision 1437). Safari names no topOrigin: there
+// the key origin's own policy, which lets ur.io alone frame it, is what stands.
+func (self *webAuthnClientData) asKeyOrigin() bool {
+	return self.Origin == webAuthnKeyOrigin &&
+		(self.TopOrigin == "" || self.CrossOrigin && self.TopOrigin == webAuthnWebOrigin)
+}
+
 // §16.6's WebAuthn checks that come before the signature, over message, a statement's signed bytes or an act's
 // countersigned bytes: the rp id hash, UP and UV, the client data's type, a challenge that is message's SHA-256, and an
-// origin equal to one of origins. Both checks call this, so neither can leave the origin to its caller.
-func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, origins []string) error {
+// origin that allowed takes. Both checks call this, so neither can leave the origin to its caller.
+func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, allowed func(clientData *webAuthnClientData) bool) error {
 	authenticatorData := evidence.GetAuthenticatorData()
 	if len(authenticatorData) < webAuthnAuthenticatorDataMinSize {
 		return fmt.Errorf("%w: authenticator data of %d bytes", ErrSignedEvidence, len(authenticatorData))
@@ -269,12 +328,8 @@ func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, origins 
 		return fmt.Errorf("%w: UP or UV unset", ErrSignedEvidence)
 	}
 
-	var clientData struct {
-		Type      string `json:"type"`
-		Challenge string `json:"challenge"`
-		Origin    string `json:"origin"`
-	}
-	if err := json.Unmarshal(evidence.GetClientDataJson(), &clientData); err != nil {
+	clientData := &webAuthnClientData{}
+	if err := json.Unmarshal(evidence.GetClientDataJson(), clientData); err != nil {
 		return fmt.Errorf("%w: client data: %w", ErrSignedEvidence, err)
 	}
 	if clientData.Type != webAuthnClientDataTypeGet {
@@ -284,10 +339,35 @@ func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, origins 
 	if clientData.Challenge != base64.RawURLEncoding.EncodeToString(challenge[:]) {
 		return fmt.Errorf("%w: challenge", ErrSignedEvidence)
 	}
-	if !slices.Contains(origins, clientData.Origin) {
-		return fmt.Errorf("%w: origin %q", ErrSignedEvidence, clientData.Origin)
+	if !allowed(clientData) {
+		return fmt.Errorf("%w: origin %q, cross-origin %t, top origin %q",
+			ErrSignedEvidence, clientData.Origin, clientData.CrossOrigin, clientData.TopOrigin)
 	}
 	return nil
+}
+
+// What a passkey signs so that the key origin's own sheet shows a person their secret in this browser (§18.8):
+// "urnetwork-sidecar-v1/key-origin-unlock" || 0x00 || nonce, the nonce being the asking Worker's and used once. No purpose,
+// no act and no statement begins this way, so the answer approves nothing anywhere.
+func KeyOriginUnlockBytes(nonce [sha256.Size]byte) []byte {
+	unlockBytes := make([]byte, 0, len(signedBytesPrefix)+len(keyOriginUnlockPurpose)+1+len(nonce))
+	unlockBytes = append(unlockBytes, signedBytesPrefix...)
+	unlockBytes = append(unlockBytes, keyOriginUnlockPurpose...)
+	unlockBytes = append(unlockBytes, 0x00)
+	return append(unlockBytes, nonce[:]...)
+}
+
+// Checks evidence as the answer of the presence key with publicKey over KeyOriginUnlockBytes of nonce: a countersignature's
+// checks, but from the key origin's own document alone (asKeyOrigin). ur.io's page runs its passkeys at its own origin, so
+// nothing it can ask the person for is one.
+func VerifyKeyOriginUnlock(evidence *WebAuthnEvidence, nonce [sha256.Size]byte, keyAlg SignedKeyAlg, publicKey []byte) error {
+	if err := checkKeyOriginAlg(keyAlg); err != nil {
+		return err
+	}
+	if err := checkWebAuthnAssertion(evidence, KeyOriginUnlockBytes(nonce), (*webAuthnClientData).asKeyOrigin); err != nil {
+		return err
+	}
+	return verifyWebAuthnSignature(evidence, evidence.GetSignature(), keyAlg, publicKey)
 }
 
 // §16.6's check of the client data a WebAuthn key's registration carries beside its attestation object (QD-730):
@@ -297,6 +377,34 @@ func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, origins 
 // VerifyPresenceAttestation calls this, so the origin table stays here, with one reader.
 func CheckWebAuthnRegistrationClientData(clientDataJson []byte) error {
 	return checkWebAuthnRegistrationClientData(clientDataJson, webAuthnOrigins)
+}
+
+// The same check of a passkey that ur.io's key origin made itself, and nobody else (asKeyOrigin). Nothing signs these
+// bytes, so they say where a browser that is honest made the key; what holds a script off is that the page Worker takes
+// them from the key origin's document alone.
+func CheckKeyOriginRegistrationClientData(clientDataJson []byte) error {
+	return checkKeyOriginClientData(clientDataJson, webAuthnClientDataTypeCreate)
+}
+
+// Where the key origin asked for an assertion, of the client data alone: what the page Worker looks at before it takes an
+// answer. The signature over it is the verifiers' above.
+func CheckKeyOriginAssertionClientData(clientDataJson []byte) error {
+	return checkKeyOriginClientData(clientDataJson, webAuthnClientDataTypeGet)
+}
+
+func checkKeyOriginClientData(clientDataJson []byte, clientDataType string) error {
+	clientData := &webAuthnClientData{}
+	if err := json.Unmarshal(clientDataJson, clientData); err != nil {
+		return fmt.Errorf("%w: client data: %w", ErrSignedEvidence, err)
+	}
+	if clientData.Type != clientDataType {
+		return fmt.Errorf("%w: client data type", ErrSignedEvidence)
+	}
+	if !clientData.asKeyOrigin() {
+		return fmt.Errorf("%w: origin %q, cross-origin %t, top origin %q",
+			ErrSignedEvidence, clientData.Origin, clientData.CrossOrigin, clientData.TopOrigin)
+	}
+	return nil
 }
 
 // CheckWebAuthnRegistrationClientData's checks with origins in place of webAuthnOrigins. Only tests pass another list,

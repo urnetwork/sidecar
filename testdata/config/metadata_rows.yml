@@ -28,6 +28,9 @@ ProjectionHeader.rows_sha256: {number: 7, type: bytes, row: api-7, sees: "rows h
 ProjectionHeader.threshold: {number: 9, type: uint32, row: api-7, sees: "threshold"}
 ProjectionHeader.shrunk_repo_ids: {number: 11, type: repeated bytes, row: api-7, sees: "the repos whose key holders the base's own config head change shrinks"}
 ProjectionHeader.auth_features: {number: 12, type: uint32, row: api-7, sees: "the authorization features from the base that turns a Team's own roles on"}
+ProjectionHeader.share_renewal: {number: 13, type: ConfigShareRenewal, row: api-7, sees: "the share with another network whose signer a base renews with nobody at the device"}
+ConfigShareRenewal.share_id: {number: 1, type: bytes, row: api-7, sees: "the share with another network whose signer a base renews with nobody at the device"}
+ConfigShareRenewal.replaced_file_sha256: {number: 2, type: bytes, row: api-7, sees: "the hash of the signer file it replaces"}
 
 ProjectionRows.members: {number: 1, type: repeated MemberRow, row: api-7, sees: "members with roles"}
 ProjectionRows.sidecars: {number: 2, type: repeated SidecarRow, row: api-7, sees: "sidecar admissions with identity keys"}
@@ -158,7 +161,7 @@ IndexerSet.scope: {number: 3, type: IndexerScope, row: api-7, sees: "indexer des
 IndexerSet.retire: {number: 4, type: bool, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
 IndexerSet.sealed_services: {number: 5, type: bytes, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
 IndexerSet.store: {number: 6, type: bool, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
-IndexerSet.merge: {number: 8, type: HostedMerge, row: api-7, sees: "one that gives a device's own store over with that store, the move and the sidecars that wrote there as in its row"}
+IndexerSet.merge: {number: 8, type: HostedMerge, row: api-7, sees: "one that gives a device's own store over with that store, the move, the sidecars that wrote there and the repos that came as in its row"}
 
 RecoveryBind.header: {number: 1, type: StatementHeader, row: api-7, sees: "headers (signer's pin, nonce, expiry)"}
 RecoveryBind.member_id: {number: 2, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery signing keys' hashes)"}
@@ -273,9 +276,10 @@ RoleRightsRow.signers: {number: 5, type: repeated bytes, row: api-7, sees: "the 
 # A device's own store given over to the hosted store (owner decision 1339): the statement that gives it, and its row, which
 # stays for the network's life. No repo's name or id is among it.
 ProjectionRows.hosted_merges: {number: 13, type: repeated HostedMergeRow, row: api-7, sees: "each device's own store given over to the hosted store, for the network's life"}
-HostedMerge.source_genesis_sha256: {number: 1, type: bytes, row: api-7, sees: "one that gives a device's own store over with that store, the move and the sidecars that wrote there as in its row"}
-HostedMerge.migration_id: {number: 2, type: bytes, row: api-7, sees: "one that gives a device's own store over with that store, the move and the sidecars that wrote there as in its row"}
-HostedMerge.writers: {number: 3, type: repeated HostedMergeWriter, row: api-7, sees: "one that gives a device's own store over with that store, the move and the sidecars that wrote there as in its row"}
+HostedMerge.source_genesis_sha256: {number: 1, type: bytes, row: api-7, sees: "one that gives a device's own store over with that store, the move, the sidecars that wrote there and the repos that came as in its row"}
+HostedMerge.migration_id: {number: 2, type: bytes, row: api-7, sees: "one that gives a device's own store over with that store, the move, the sidecars that wrote there and the repos that came as in its row"}
+HostedMerge.writers: {number: 3, type: repeated HostedMergeWriter, row: api-7, sees: "one that gives a device's own store over with that store, the move, the sidecars that wrote there and the repos that came as in its row"}
+HostedMerge.repos: {number: 4, type: repeated HostedMergeRepo, row: api-7, sees: "one that gives a device's own store over with that store, the move, the sidecars that wrote there and the repos that came as in its row"}
 HostedMergeRow.source_genesis_sha256: {number: 1, type: bytes, row: api-7, sees: "the SHA-256 of that store's Signed Genesis, the device, the move's 16 random bytes, the entry, the entry that ended it and who signed that"}
 HostedMergeRow.sidecar_id: {number: 2, type: bytes, row: api-7, sees: "the SHA-256 of that store's Signed Genesis, the device, the move's 16 random bytes, the entry, the entry that ended it and who signed that"}
 HostedMergeRow.migration_id: {number: 3, type: bytes, row: api-7, sees: "the SHA-256 of that store's Signed Genesis, the device, the move's 16 random bytes, the entry, the entry that ended it and who signed that"}
@@ -283,7 +287,14 @@ HostedMergeRow.at: {number: 4, type: uint64, row: api-7, sees: "the SHA-256 of t
 HostedMergeRow.writers: {number: 5, type: repeated HostedMergeWriterRow, row: api-7, sees: "the sidecar ids and identity key hashes of up to 256 sidecars that wrote sessions there and that this log never admitted"}
 HostedMergeRow.ended_at: {number: 6, type: uint64, row: api-7, sees: "the SHA-256 of that store's Signed Genesis, the device, the move's 16 random bytes, the entry, the entry that ended it and who signed that"}
 HostedMergeRow.ended_by: {number: 7, type: bytes, row: api-7, sees: "the SHA-256 of that store's Signed Genesis, the device, the move's 16 random bytes, the entry, the entry that ended it and who signed that"}
+HostedMergeRow.repos: {number: 8, type: repeated HostedMergeRepoRow, row: api-7, sees: "per repo that came, up to 2,048, its id, a digest over its refs' moved heads and the SHA-256 of the signed form that carries its keys"}
 HostedMergeWriter.sidecar_id: {number: 1, type: bytes, row: api-7, sees: "the sidecar ids and identity key hashes of up to 256 sidecars that wrote sessions there and that this log never admitted"}
 HostedMergeWriter.identity_key_sha256: {number: 2, type: bytes, row: api-7, sees: "the sidecar ids and identity key hashes of up to 256 sidecars that wrote sessions there and that this log never admitted"}
 HostedMergeWriterRow.sidecar_id: {number: 1, type: bytes, row: api-7, sees: "the sidecar ids and identity key hashes of up to 256 sidecars that wrote sessions there and that this log never admitted"}
 HostedMergeWriterRow.identity_key_sha256: {number: 2, type: bytes, row: api-7, sees: "the sidecar ids and identity key hashes of up to 256 sidecars that wrote sessions there and that this log never admitted"}
+HostedMergeRepo.repo_id: {number: 1, type: bytes, row: api-7, sees: "per repo that came, up to 2,048, its id, a digest over its refs' moved heads and the SHA-256 of the signed form that carries its keys"}
+HostedMergeRepo.refs_sha256: {number: 2, type: bytes, row: api-7, sees: "per repo that came, up to 2,048, its id, a digest over its refs' moved heads and the SHA-256 of the signed form that carries its keys"}
+HostedMergeRepo.group_form_sha256: {number: 3, type: bytes, row: api-7, sees: "per repo that came, up to 2,048, its id, a digest over its refs' moved heads and the SHA-256 of the signed form that carries its keys"}
+HostedMergeRepoRow.repo_id: {number: 1, type: bytes, row: api-7, sees: "per repo that came, up to 2,048, its id, a digest over its refs' moved heads and the SHA-256 of the signed form that carries its keys"}
+HostedMergeRepoRow.refs_sha256: {number: 2, type: bytes, row: api-7, sees: "per repo that came, up to 2,048, its id, a digest over its refs' moved heads and the SHA-256 of the signed form that carries its keys"}
+HostedMergeRepoRow.group_form_sha256: {number: 3, type: bytes, row: api-7, sees: "per repo that came, up to 2,048, its id, a digest over its refs' moved heads and the SHA-256 of the signed form that carries its keys"}

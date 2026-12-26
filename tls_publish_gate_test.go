@@ -124,6 +124,10 @@ func (self *tlsPublishGateBackend) priorGrant(action *StoredCanonicalAction, det
 	return self.sidecar.priorGrant(action, detail, runId, agentId, now)
 }
 
+func (self *tlsPublishGateBackend) withdraw(ctx context.Context, approvalId Id) error {
+	return self.sidecar.withdraw(ctx, approvalId)
+}
+
 func (self *tlsPublishGateBackend) authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	return self.world.sidecar.Authorize(ctx, action, decision)
 }

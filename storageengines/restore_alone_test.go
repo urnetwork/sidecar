@@ -9,6 +9,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ type testIsland struct {
 	instance  *sidecartest.TestInstance
 	running   *sidecar.Sidecar
 	replica   *sidecar.MemberReplica
+	// what the engines of its open store were given
+	host atomic.Pointer[sidecar.ServiceHost]
 	// what the last look of a wait answered
 	lastErr error
 }
@@ -60,7 +63,11 @@ func newTestIslandOn(t *testing.T, ctx context.Context, net *sidecartest.Net, ne
 				sidecar.ApplyMobileEvsSettings(settings.Evs)
 			}
 			settings.Connect.StorageFs = disk
-			settings.Connect.StorageEngines = New(settings.Storage)
+			engines := New(settings.Storage)
+			settings.Connect.StorageEngines = func(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
+				island.host.Store(host)
+				return engines(host)
+			}
 			return settings
 		},
 	})
@@ -103,7 +110,13 @@ func (self *testIsland) evs() *sidecar.EvsClient {
 
 func (self *testIsland) until(what string, is func() bool) {
 	self.t.Helper()
+	said := ""
 	for !is() {
+		// a wait can be minutes long, and a run that is cut in it should have said why it waits
+		if self.lastErr != nil && self.lastErr.Error() != said {
+			said = self.lastErr.Error()
+			self.t.Logf("waits until %s: %s", what, said)
+		}
 		select {
 		case <-self.ctx.Done():
 			config := any("reads no log")
@@ -114,6 +127,38 @@ func (self *testIsland) until(what string, is func() bool) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+// Closed once this device heard a storage event at which the restore reads as over, as the app's host reads it.
+func (self *testIsland) restoreOver() <-chan struct{} {
+	over := make(chan struct{})
+	events := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(self.ctx)
+	self.t.Cleanup(cancel)
+	context.AfterFunc(ctx, self.running.AddEventCallback(func(event sidecar.SidecarEvent) {
+		if event.Kind != sidecar.SidecarEventStorage {
+			return
+		}
+		select {
+		case events <- struct{}{}:
+		default:
+		}
+	}))
+	running := self.running
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-events:
+			}
+			if phase, _, err := running.StorageRestoreAloneStatus(ctx); err == nil && phase == sidecar.StorageRestoreAloneNone {
+				close(over)
+				return
+			}
+		}
+	}()
+	return over
 }
 
 func (self *testIsland) untilPhase(phase sidecar.StorageRestoreAlonePhase) *sidecar.StorageAloneStatus {
@@ -182,6 +227,7 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 	noClient := func(context.Context) (*sidecar.SidecarAuthClientResult, error) {
 		return nil, errors.New("a store's holder starts the network on the client it has")
 	}
+	startAsked := net.Clock().Now().Truncate(time.Millisecond)
 	if err := lost.running.StartNetwork(ctx, sidecar.SidecarActConfirmed, noClient); err != nil {
 		t.Fatalf("the network's start: %v", err)
 	}
@@ -239,6 +285,8 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 	}
 	if summary := offer.AloneSummary(); summary.MemberCount != 1 || !summary.HasCode || len(summary.Devices) != 1 || summary.Devices[0].SidecarId != lostId {
 		t.Fatalf("what the person is shown: %+v", summary)
+	} else if admitted := summary.Devices[0].AdmittedTime; admitted.Before(startAsked) || summary.Time.Before(admitted) {
+		t.Fatalf("the first device was let in at %s, the network started at %s and the export made at %s", admitted, startAsked, summary.Time)
 	}
 	if _, err := alone.running.StorageRestoreAlone(ctx, offer, enter(newWords()), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrStorageRecoverCodeUnknown) {
 		t.Fatalf("another person's words: %v", err)
@@ -275,11 +323,17 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 		_, status, err := alone.running.StorageRestoreAloneStatus(ctx)
 		return err == nil && status != nil && status.Admitted
 	})
+	over := alone.restoreOver()
 	done, err := alone.running.StorageRestoreAloneGoOn(ctx, enter(words), sidecar.SidecarActConfirmed, nil)
 	if err != nil || done.Phase != sidecar.SidecarRecoveryAnchored {
 		t.Fatalf("the words after the wait: %+v %v", done, err)
 	}
 	alone.untilPhase(sidecar.StorageRestoreAloneNone)
+	select {
+	case <-over:
+	case <-ctx.Done():
+		t.Fatal("no event says that the restore is over, so the app goes on showing its wait")
+	}
 	client, err := alone.running.ConfigFollower().WaitStanding(ctx)
 	if err != nil {
 		t.Fatalf("the restored network: %v (%+v)", err, alone.running.ConfigFollower().Status())
@@ -295,6 +349,21 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 	if !bytes.Equal(held.Bytes(), content) {
 		t.Fatalf("the note reads %q", held.Bytes())
 	}
+	// what a person does next: they go on writing, and may want new words for the ones that were lying about
+	later := []byte("written on the new device")
+	alone.until("the new device writes", func() bool {
+		writing, written := context.WithTimeout(ctx, time.Minute)
+		defer written()
+		_, alone.lastErr = alone.evs().Repo(created.RepoId()).Write(writing, &sidecar.EvsWriteArgs{Path: "later.txt", Content: bytes.NewReader(later), Size: int64(len(later))})
+		return alone.lastErr == nil
+	})
+	alone.until("the new device makes a new code", func() bool {
+		_, alone.lastErr = alone.running.BindRecoveryCode(ctx, enter(newWords()), false, sidecar.SidecarActConfirmed, nil)
+		if alone.lastErr != nil && !errors.Is(alone.lastErr, sidecar.ErrRecoveryBindingNotReady) {
+			t.Fatalf("a new code on the new device: %v", alone.lastErr)
+		}
+		return alone.lastErr == nil
+	})
 
 	// a restore pressed after a set-up writes nothing
 	started := newTestIsland(t, ctx, net, networkId, "started")

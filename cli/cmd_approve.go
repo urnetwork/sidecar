@@ -680,7 +680,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 			cli.printf("authority_pending: revoked once another admin's device runs\n  ur approve %s\n", proposalId)
 		}
 		if reply.Pending {
-			cli.printf("signed: the network's answer was lost, so the same statements are sent again until they land\n")
+			cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 		}
 		return nil
 	}
@@ -764,7 +764,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 	case reply.Unknown:
 		return errors.New("the proposal closed or expired before this device signed")
 	case reply.Pending:
-		cli.printf("signed: the network's answer was lost, so the same statement is sent again until it lands\n")
+		cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 	default:
 		cli.printf("proposal %s: approved at entry %d\n", proposalIdText, reply.Position)
 	}

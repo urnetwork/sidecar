@@ -374,10 +374,12 @@ type MailClient struct {
 	networkId Id
 	sidecarId Id
 	store     SidecarStore
-	secrets   SidecarSecrets
-	settings  *MailSettings
-	clock     Clock
-	log       Logger
+	// the files of messages that are being written (mail_draft_file.go)
+	draftFiles SidecarStore
+	secrets    SidecarSecrets
+	settings   *MailSettings
+	clock      Clock
+	log        Logger
 	// the Sidecar the component binds from, nil for a client a host binds itself
 	sidecar *Sidecar
 	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)
@@ -564,6 +566,10 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		receiverAsks:   newMailReceiverAsks(args.Store),
 		receivingHints: NewMonitorValue(uint64(0)),
 	}
+	client.draftFiles = args.Store
+	if client.draftSettings().FilesInMemory {
+		client.draftFiles = newSearchMemoryStore()
+	}
 	client.receiverAsks.once = func() bool { return client.Profile() == MailHostProfilePage }
 	return client, nil
 }
@@ -627,6 +633,7 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 	}
 	copied := *binding
 	var closeConfig *MailConfig
+	bound := false
 	testHookBarrier("mail.client.bind.before", self.sidecarId.String())
 	applied := func() bool {
 		self.stateLock.Lock()
@@ -641,6 +648,7 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 			return true
 		}
 		self.binding = &copied
+		bound = copied.Evs != nil && copied.Engine != nil
 		self.repos = nil
 		closeConfig = self.config
 		self.config = nil
@@ -658,6 +666,10 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 	testHookBarrier("mail.client.bind.after", self.sidecarId.String())
 	if closeConfig != nil {
 		closeConfig.Close()
+	}
+	if bound && self.sidecar != nil {
+		// a screen that waits for the mail reads again at once (sidecar_starting.go)
+		self.sidecar.memberReplicaChanged()
 	}
 	if applied && copied.Gate != nil {
 		// so a restart reconciles a reserved send with no caller alive

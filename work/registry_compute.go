@@ -21,6 +21,7 @@
 //	compute_promo_lapse       BAL    MG-C1  hourly
 //	compute_storage           BAL    MG-C1  hourly once installed (DESIGN-SECOND-PASS.md §48.11, tier-storage-charge)
 //	compute_credit_expiry     BAL    MG-C1  daily (DESIGN-SECOND-PASS.md §48.7; tier-credit-expiry)
+//	compute_refund_send       BAL    MG-C1  queued by each self-serve refund, its args the lot (§9.12)
 //
 // Three old chains may have pending, argument-free requests when CA-152 takes effect. The table keeps
 // their names bound as queued-only retirements. The old watch was a process loop with no queued runs.
@@ -76,6 +77,7 @@ const (
 	ComputeJobPromoLapse      = "compute_promo_lapse"
 	ComputeJobStorage         = "compute_storage"
 	ComputeJobCreditExpiry    = "compute_credit_expiry"
+	ComputeJobRefundSend      = "compute_refund_send"
 	computeJobTaskNamePrefix  = "compute."
 	computeJobNamePrefix      = "compute_"
 	computeJobOwnerBal        = "BAL"
@@ -248,6 +250,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobPromoLapse, computeJobOwnerBal, ComputeJobGroupLedger, ledger.PromoLapseInterval),
 		storage,
 		every(ComputeJobCreditExpiry, computeJobOwnerBal, ComputeJobGroupLedger, ledger.CreditExpiryInterval),
+		{Name: ComputeJobRefundSend, Owner: computeJobOwnerBal, Group: ComputeJobGroupLedger, Cadence: ComputeJobCadenceQueued},
 		// A retirement touches no table, so every binary can acknowledge an old request.
 		{Name: ComputeJobCanary, Owner: computeJobOwnerProv, Cadence: ComputeJobCadenceQueued},
 		{Name: ComputeJobGammaMint, Owner: computeJobOwnerGamma, Cadence: ComputeJobCadenceQueued},

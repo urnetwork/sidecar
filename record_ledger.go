@@ -172,6 +172,9 @@ type ApprovalCancelRow struct {
 	// the requester took its own request back (record_approval_withdraw.go), and whether that was a person's act
 	Withdrawn bool `json:"withdrawn,omitempty"`
 	Person    bool `json:"person,omitempty"`
+	// the person's no on this very sidecar, which refuses the same act from then on, as an approver's denial does. A
+	// build that doesn't know the word reads a cancel, which nothing spends on either
+	Refused bool `json:"refused,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.

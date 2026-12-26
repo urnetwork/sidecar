@@ -338,8 +338,20 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, balance)
 	}
+	if storage := balance.Storage; storage != nil {
+		// the plan's own, used before any of the balance is
+		cli.printf("storage    %s of %s included, used before the balance\n", urStorageGbText(storage.HeldByteCount), urStorageGbText(storage.IncludedByteCount))
+	}
 	cli.printf("balance    %s, holds left out (%s held, %s available)\n", sidecar.ComputeMoneyText(balance.BalanceNanoUsd),
 		sidecar.ComputeMoneyText(balance.HeldNanoUsd), sidecar.ComputeMoneyText(balance.AvailableNanoUsd))
+	if period := balance.Period; period != nil {
+		since := "in the last 30 days, since"
+		if period.Plan {
+			since = "since the plan renewed on"
+		}
+		cli.printf("used       %s %s %s, with %s set aside now\n", sidecar.ComputeMoneyText(period.UsedNanoUsd), since,
+			period.StartTime.UTC().Format("Jan 2"), sidecar.ComputeMoneyText(period.SetAsideNanoUsd))
+	}
 	if 0 < balance.PromoNanoUsd {
 		cli.printf("promotion  %s of it, which pays no web search\n", sidecar.ComputeMoneyText(balance.PromoNanoUsd))
 	}
@@ -551,6 +563,12 @@ func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts)
 		line := fmt.Sprintf("lot %s  %s through %s, %s, %s left", lot.LotId, urComputeLotKindText(lot.Kind), lot.Market, sidecar.ComputeMoneyText(lot.AmountNanoUsd), sidecar.ComputeMoneyText(lot.RemainingNanoUsd))
 		if lot.LapsedNanoUsd != nil && 0 < *lot.LapsedNanoUsd {
 			line += fmt.Sprintf(", %s lapsed", sidecar.ComputeMoneyText(*lot.LapsedNanoUsd))
+		}
+		if 0 < lot.RefundedNanoUsd {
+			line += fmt.Sprintf(", %s refunded", sidecar.ComputeMoneyText(lot.RefundedNanoUsd))
+		}
+		if 0 < lot.RefundableNanoUsd && lot.RefundUntil != nil {
+			line += fmt.Sprintf(", %s refundable until %s", sidecar.ComputeMoneyText(lot.RefundableNanoUsd), lot.RefundUntil.UTC().Format("2006-01-02 15:04 UTC"))
 		}
 		cli.printf("%s\n", line)
 	}

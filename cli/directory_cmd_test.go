@@ -125,6 +125,14 @@ func (self *testUrDirectoryStand) methods(t *testing.T) []*sidecar.DaemonMethod 
 		answer(sidecar.DaemonMethodDirectoryApprove, true, ok),
 		answer(sidecar.DaemonMethodDirectoryDeny, true, ok),
 		answer(sidecar.DaemonMethodDirectoryErase, true, ok),
+		answer(urMethodDirectoryEnd, true, ok),
+		answer(urMethodDirectoryAccess, false, func(call *sidecar.DaemonCall) (any, error) {
+			params := &urDirectoryAccessParams{}
+			json.Unmarshal(call.Params, params)
+			return &sidecar.RepoAccess{RepoId: params.RepoId, Admin: true, Rows: []*sidecar.RepoAccessRow{
+				{Subject: testUrDirectoryMember, SubjectIsMember: true, MemberId: testUrDirectoryMember, Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER, ExpiresMillis: 1893456000000},
+			}}, nil
+		}),
 		answer(urMethodDirectoryRequest, true, func(call *sidecar.DaemonCall) (any, error) {
 			return &sidecar.DirectoryRequestFiled{RequestId: sidecar.NewId(), NoticeWritten: true}, nil
 		}),
@@ -208,6 +216,7 @@ func TestUrDirectorySigningCommandsNeedTheTerminal(t *testing.T) {
 		sidecar.DaemonMethodDirectoryApprove:  {"directory", "approve", requestId, "--for=30d"},
 		sidecar.DaemonMethodDirectoryDeny:     {"directory", "deny", requestId, "--note=not this quarter"},
 		sidecar.DaemonMethodDirectoryErase:    {"directory", "erase", entryId},
+		urMethodDirectoryEnd:                  {"directory", "access", repoId, "--end=" + testUrDirectoryMember.String()},
 		urMethodDirectoryRequest:              {"directory", "request", "repo:" + repoId, "--role=writer"},
 		urMethodAdminDirectory:                {"admin", "directory", "--runs=prompt", "--keep=400"},
 	}
@@ -232,6 +241,21 @@ func TestUrDirectorySigningCommandsNeedTheTerminal(t *testing.T) {
 		if len(calls) != 1 || calls[0] != method || !confirmed[0] {
 			t.Fatalf("%s on a yes sent %v %v", method, calls, confirmed)
 		}
+	}
+}
+
+// The member whom the stand's repo gives access.
+var testUrDirectoryMember = sidecar.NewId()
+
+// ur directory access lists each one with access by name, what they may do and until when, and asks nobody anything.
+func TestUrDirectoryAccessLists(t *testing.T) {
+	stand := &testUrDirectoryStand{}
+	cli, stdout := testUrDirectoryCli(t, stand, false)
+	if code := cli.main(context.Background(), []string{"ur", "directory", "access", sidecar.NewId().String()}); code != urExitOk {
+		t.Fatalf("exited %d", code)
+	}
+	if want := "member " + testUrDirectoryMember.String() + ", reader, until 2030-01-01T00:00:00Z\n"; stdout.String() != want {
+		t.Fatalf("printed %q, want %q", stdout, want)
 	}
 }
 

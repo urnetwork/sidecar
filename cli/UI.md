@@ -112,6 +112,8 @@ ur share rm <token> [--network=<name>]
   resumes where it stopped and spends no second use. `<out>` must not exist. It refuses a sharer whose verified
   identity is not the link's.
 - `rm` ends a share at once: its live streams reset and its link redeems nothing more.
+- The apps make and open the same links (§9.9). A daemon's links are listed and ended here and in the app beside it
+  alike; the links of an app that is its own core, as a phone's, are on that device alone.
 
 ## ur tun (§17.11)
 
@@ -162,8 +164,11 @@ ur bridge close <id> [--reset]                     end a forward, withdraw a rul
 ur bridge egress auto|<exit>[,<exit>]|tag:<t>|none set this device's default route
 ur bridge block [cycle|<cidr>]                     show the network's block, or re-roll or choose it (admins)
 ur bridge invite <target>...                       share targets of this network with one other network (admins)
-ur bridge accept-invite <code>                     accept another network's invite, aliasing its targets (admins)
-ur bridge activate <share_id>                      show an accepted share, then activate it on a yes (admins)
+ur bridge accept-invite <code>                     show another network's invite, then accept it on a yes (admins)
+ur bridge activate <share_id> [--for 1h|1d|7d|30d] show an accepted share, then activate it on a yes (admins)
+ur bridge shares                                   the shares and open invites of both sides, and why one is paused
+ur bridge use <share_id>                           let this device use a share its network accepted
+ur bridge end <share_id>                           end a share from either side, or withdraw an invite (admins)
 ```
 
 - The listing shows pinned and unpinned counts, what the bridge waits on, a block another network on this host
@@ -173,20 +178,31 @@ ur bridge activate <share_id>                      show an accepted share, then 
 - A forward listens on every interface unless a local ip or `--listen` narrows it, and then serves every host that
   reaches the listener: it is listed LAN-exposed, here and in `ur status`, and the command warns. It carries its
   user's own protocol, so no TLS rule applies. It stops at its grant's expiry and when the grant is revoked.
+- A port's label and its hiding, the Bridge page's in the apps, are `ur listeners label`, `hide` and `unhide`.
 - `egress` and `block` ask for a yes on the terminal first, and never run from MCP or a hook.
-- A share takes three admins' acts (§17.9, v1), each asking on the terminal first and never run from MCP or a hook.
+- A share's acts (§17.9, v1) are a person's: each asks on the terminal first, and none is run from MCP or a hook.
   `invite`'s target is `<host>=<cidr>[,tcp:<port>[-<port>]|,udp:<port>[-<port>]]`, the host by its id, private name
-  or overlay address; it prints the share's id and the invite's code, shown once. `accept-invite <code>` prints each
-  target's alias in this network's block and the ShareKey's fingerprint, or why there was no room.
+  or overlay address; it prints the share's id and the invite's code, shown once.
+- `accept-invite <code>` needs a terminal before it looks at the code. It shows what the invite offers, which claims
+  nothing: the other network's name as the server gives it, always with its id beside it, and each target with its
+  protocol and ports. An invite there is no room for is shown and not asked about. On a yes it accepts what was shown,
+  or nothing if the invite changed, and prints each target's alias in this network's block and the ShareKey's
+  fingerprint.
 - `activate <share_id>` is the inviting network's approving admin's, on a device that made the invite, and stays
   apart from the invite, since another admin may approve. It needs a terminal before it reads the share, and shows
   the share there, not on stdout: the network that accepted, each target with its host and its alias in that
   network's block, the ShareKey's fingerprint (its public key's SHA-256 in groups of four hex digits, which
   `accept-invite` printed on the other side, to compare) and both tables' SHA-256 and versions. Only on a yes does it
   activate, and only what was shown: a share that changed in between is refused, and the command shows it again when
-  run again. A share not yet accepted, or refused, is shown and not asked about. The activation files the share's
+  run again. A share not yet accepted, or refused, is shown and not asked about. `--for` is how long
+  the share lasts, 7 days unless given: there is none for good. The activation files the share's
   grant through the approval gate, so it may print `ur approve <id>` and wait as `expose` does. The owner named the
   command (QD-831); §17.11's table names only `invite` and `accept-invite` until the design carries it.
+- `shares` lists what is given and taken, each with the other network's id beside its name: until when it lasts, on
+  which day it pauses unless a device comes online, and why one is paused or has ended. A share whose maker is no
+  admin now is paused and goes on by itself once they are one again. `use` asks for this device's own grant, which an
+  admin of this network approves. `end` shows the share, and on a yes ends it here at once, whether the other network
+  or the server can be reached or not; what didn't reach the server is said, and the same command finishes it.
 - `close` is this file's spelling; §17.11 names none. Closing a forward leaves its grant; `close <grant id>` revokes
   it. `<client>` is a sidecar's id until the daemon follows the network's config, then a private name or an overlay
   address too.
@@ -204,6 +220,8 @@ ur approve login <code> [--network=<name>]      on another terminal of the perso
 
 - ur prints a page to open on another device, the code to enter there, and a consent code. Approve only if the page
   shows that consent code: an agent can drive a browser, so consent stays code-matched.
+- The page is ur.io/authorize/device (§7.8). The code is typed there: the address ur prints never holds it, and the
+  page takes none from its address, so a link that somebody sends starts nothing.
 - `ur approve login` is that page for a person who has only ur, and answers `ur admin --device` too. It signs in on the
   terminal first, which no agent can, shows the command, the network and the consent code, and asks. A no ends the other
   terminal's wait.
@@ -578,6 +596,17 @@ ur harness settings [--when-busy=<choice>] [--hedge=<choice>] [--deadline-minute
 - A change is shown as before and after and asked on /dev/tty. A setting that changed on another device meanwhile is
   refused, and what was already saved is said.
 
+## ur harness plan (DESIGN-UI.md T25)
+
+```text
+ur harness plan <agent>                               the goal, and the steps under First pass and Later, numbered
+ur harness plan <agent> move <step> [--before=<step>] change the order of what comes later; alone, to the end
+ur harness plan <agent> back <step>                   move a step that was cut back into the first pass
+```
+
+- A step goes by the number shown or by its id. The change is asked on /dev/tty after the plan is shown, and names the
+  revision that was shown, so a plan that changed meanwhile isn't touched. Without a terminal it shows nothing.
+
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 
 What `ur install` wrote into a harness, taken out again (owner decision 819), each harness named by its executable
@@ -863,6 +892,10 @@ things were read and none is there: open threads, folders of sessions with unsav
 run would send and that wait for the person's yes. Otherwise a line names what there is, or what couldn't be read, with the
 command that shows it: `ur threads unsaved` or `ur approve`. An agent's shell is told of neither, and never that nothing is
 left. `ur status` names unsaved work under each network and never says that there is none.
+
+- The weekly summary that `ur harness settings --digest` turns on is one line above the list, here and in the full screen:
+  "Since the last weekly summary: 2 new, 1 waiting for over a week". It counts what is still open, names nothing,
+  and is settled once a person saw it.
 
 ## Programs that finished (DESIGN-UI.md Q-UI-99; owner decision 1430)
 

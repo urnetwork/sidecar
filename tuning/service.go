@@ -1,11 +1,9 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 package tuning
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,7 +13,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/bench"
 )
 
 // ModelView.Pays for a person's own key.
@@ -28,11 +25,12 @@ type ServiceArgs struct {
 	Version        string
 	// How long tune.status waits for a change.
 	WatchWait time.Duration
+	// In ur.io's page alone: opens the program that has the tunings (program_page.go).
+	Program func(ctx context.Context) (ProgramPort, error)
 }
 
 var (
 	errPersonOnly = errors.New("only a person at this computer can do that")
-	errParams     = errors.New("invalid tuning request")
 	errShownFile  = errors.New("the file is another one than was shown. Look at it again")
 )
 
@@ -48,7 +46,17 @@ type Service struct {
 	fits func(target *sidecar.Sidecar, ctx context.Context, model string, row *sidecar.HarnessTunedRow) error
 
 	stateLock sync.Mutex
-	tuners    map[*sidecar.Sidecar]*Tuner
+	tuners    map[*sidecar.Sidecar]tunings
+}
+
+// One Sidecar's tunings: its Tuner, or in ur.io's page the program that has it (program_page.go).
+type tunings interface {
+	// One of the methods that need the tunings alone and nothing of the person's (Tuner.answer).
+	answer(ctx context.Context, method string, params *Params, done <-chan struct{}) (any, error)
+	Cancel()
+	Close()
+	Leave()
+	Return()
 }
 
 // What tune.send needs of the Support client.
@@ -59,7 +67,7 @@ type support interface {
 
 // A tuning over args.
 func NewService(args *ServiceArgs) *Service {
-	return &Service{args: args, support: func(target *sidecar.Sidecar) (support, error) { return target.Support() }, fits: (*sidecar.Sidecar).HarnessTunedFits, tuners: map[*sidecar.Sidecar]*Tuner{}}
+	return &Service{args: args, support: func(target *sidecar.Sidecar) (support, error) { return target.Support() }, fits: (*sidecar.Sidecar).HarnessTunedFits, tuners: map[*sidecar.Sidecar]tunings{}}
 }
 
 // Whether a tuning runs, so a daemon that ends by itself when it has nothing to do stays. False for a nil Service.
@@ -92,10 +100,16 @@ func (self *Service) Release(target *sidecar.Sidecar) {
 	target.SetHarnessTune(nil)
 	self.stateLock.Lock()
 	tuner := self.tuners[target]
-	delete(self.tuners, target)
 	self.stateLock.Unlock()
-	if tuner != nil {
-		tuner.Close()
+	if tuner == nil {
+		return
+	}
+	tuner.Close()
+	// only now, so no second one opens the ledgers that this one still writes
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.tuners[target] == tuner {
+		delete(self.tuners, target)
 	}
 }
 
@@ -113,35 +127,28 @@ func (self *Service) Return() {
 	}
 }
 
-func (self *Service) all() []*Tuner {
+func (self *Service) all() []tunings {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Collect(maps.Values(self.tuners))
 }
 
-// The tuner of a Sidecar, made at its first call.
-func (self *Service) tuner(target *sidecar.Sidecar) (*Tuner, error) {
+// The tunings of a Sidecar, opened at its first call.
+func (self *Service) tuner(target *sidecar.Sidecar) (tunings, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if tuner := self.tuners[target]; tuner != nil {
 		return tuner, nil
 	}
-	tasks, err := bench.Tuning()
-	if err != nil {
-		return nil, err
-	}
 	networkId := target.NetworkId()
 	if self.args.StateDirectory == "" || networkId == nil {
 		return nil, errors.New("tuning needs an enrolled computer")
 	}
-	tuner, err := NewTuner(&TunerArgs{Models: target, Store: target.LocalStore(), Folder: filepath.Join(self.args.StateDirectory, "tuning", networkId.String()),
-		Tasks: tasks, Version: self.args.Version, Slot: &self.slot})
+	tuner, err := self.open(target, filepath.Join(self.args.StateDirectory, "tuning", networkId.String()))
 	if err != nil {
 		return nil, err
 	}
 	self.tuners[target] = tuner
-	// a daemon's never pause so
-	go tuner.goOnAway()
 	return tuner, nil
 }
 
@@ -160,54 +167,43 @@ func (self *Service) answer(ctx context.Context, target *sidecar.Sidecar, method
 	switch method {
 	case MethodModels:
 		return modelViews(ctx, target)
-	case MethodEstimate:
-		subject, estimate, err := tuner.Estimate(ctx, params.Model)
+	case MethodUse:
+		confirmed := &sidecar.MemberHarnessConfigUpdateArgs{Origin: sidecar.SidecarActConfirmed}
+		if params.Row != nil {
+			return nil, target.SetHarnessTunedElsewhere(ctx, params.Model, params.Row, confirmed)
+		}
+		found, err := answerOf[RowView](ctx, tuner, MethodRow, params)
 		if err != nil {
 			return nil, err
 		}
-		return &EstimateView{Subject: subject, Estimate: estimate}, nil
-	case MethodStart:
-		if params.Limit == nil {
-			return nil, ErrLimitNeeded
-		}
-		return tuner.Start(ctx, params.Model, *params.Limit)
-	case MethodStatus:
-		return self.status(ctx, tuner, params, done)
-	case MethodUse:
-		if params.Row != nil {
-			return nil, target.SetHarnessTunedElsewhere(ctx, params.Model, params.Row, &sidecar.MemberHarnessConfigUpdateArgs{Origin: sidecar.SidecarActConfirmed})
-		}
+		return nil, target.SetHarnessTuned(ctx, found.Model, found.Row, confirmed)
 	case MethodBack:
 		return nil, target.SetHarnessTuned(ctx, params.Model, nil, &sidecar.MemberHarnessConfigUpdateArgs{Origin: sidecar.SidecarActConfirmed})
-	}
-	id, err := sidecar.ParseId(params.Id)
-	if err != nil {
-		return nil, ErrUnknown
-	}
-	switch method {
-	case MethodStop:
-		return tuner.Stop(ctx, id)
-	case MethodGo:
-		return tuner.Go(ctx, id, params.Limit)
-	case MethodUse:
-		model, row, err := tuner.Row(id)
-		if err != nil {
-			return nil, err
-		}
-		return nil, target.SetHarnessTuned(ctx, model, row, &sidecar.MemberHarnessConfigUpdateArgs{Origin: sidecar.SidecarActConfirmed})
-	case MethodFile:
-		return fileView(ctx, tuner, id, params.WithName)
 	case MethodSend:
-		return self.send(ctx, target, tuner, id, params)
-	case MethodForget:
-		return nil, tuner.Forget(id)
+		return self.send(ctx, target, tuner, params)
+	case MethodRow, methodSent:
+		// a caller has use and send
+		return nil, errParams
 	}
-	return nil, errParams
+	return tuner.answer(ctx, method, params, done)
+}
+
+// One method's answer from the tunings alone.
+func answerOf[T any](ctx context.Context, tuner tunings, method string, params *Params) (*T, error) {
+	answer, err := tuner.answer(ctx, method, params, nil)
+	if err != nil {
+		return nil, err
+	}
+	view, ok := answer.(*T)
+	if !ok {
+		return nil, errParams
+	}
+	return view, nil
 }
 
 // Sends a result's file, which is the one that was shown, as the person's own message.
-func (self *Service) send(ctx context.Context, target *sidecar.Sidecar, tuner *Tuner, id sidecar.Id, params *Params) (*sidecar.SupportSendAnswer, error) {
-	file, err := fileView(ctx, tuner, id, params.WithName)
+func (self *Service) send(ctx context.Context, target *sidecar.Sidecar, tuner tunings, params *Params) (*sidecar.SupportSendAnswer, error) {
+	file, err := answerOf[FileView](ctx, tuner, MethodFile, params)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +227,7 @@ func (self *Service) send(ctx context.Context, target *sidecar.Sidecar, tuner *T
 	}
 	if answer.Result != nil {
 		// the message is on its way, whether or not its day can be kept: an error here would read as not sent
-		_ = tuner.Sent(id)
+		_, _ = tuner.answer(context.WithoutCancel(ctx), methodSent, params, nil)
 	}
 	return answer, nil
 }
@@ -291,56 +287,6 @@ func modelView(entry *sidecar.InferCatalogEntry) *ModelView {
 		view.WhyId, view.Why = WhyPrice, "its price isn't known"
 	}
 	return view
-}
-
-// The tunings, or one, at once or after a change.
-func (self *Service) status(ctx context.Context, tuner *Tuner, params *Params, done <-chan struct{}) (*StatusView, error) {
-	revision, changed := tuner.Changes()
-	if params.After != nil && *params.After == revision && 0 < self.args.WatchWait {
-		timer := time.NewTimer(self.args.WatchWait)
-		defer timer.Stop()
-		select {
-		case <-changed:
-		case <-timer.C:
-		case <-done:
-		case <-ctx.Done():
-		}
-		revision, _ = tuner.Changes()
-	}
-	view := &StatusView{Revision: revision, Tunings: []*View{}, Summaries: map[string]string{}}
-	if params.Id == "" {
-		tunings, err := tuner.List()
-		if err != nil {
-			return nil, err
-		}
-		view.Tunings = tunings
-	} else {
-		id, err := sidecar.ParseId(params.Id)
-		if err != nil {
-			return nil, ErrUnknown
-		}
-		shown, err := tuner.Show(id)
-		if err != nil {
-			return nil, err
-		}
-		view.Tunings = append(view.Tunings, shown)
-	}
-	for _, shown := range view.Tunings {
-		if shown.Result != nil {
-			view.Summaries[shown.Id.String()] = Summary(shown.Subject, shown.Result)
-		}
-	}
-	return view, nil
-}
-
-// A tuning's file as it is shown.
-func fileView(ctx context.Context, tuner *Tuner, id sidecar.Id, withName bool) (*FileView, error) {
-	file, err := tuner.File(ctx, id, withName)
-	if err != nil {
-		return nil, err
-	}
-	digest := sha256.Sum256(file.Data)
-	return &FileView{Name: file.Name, Text: string(file.Data), Sha256: hex.EncodeToString(digest[:]), Summary: file.Claim.Summary(), OwnName: file.OwnName}, nil
 }
 
 // The words of a limit.

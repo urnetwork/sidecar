@@ -690,17 +690,13 @@ func (self *EvsConfigHeadReader) readPayloads(ctx context.Context, head *EvsVeri
 		if record == nil {
 			return nil, fmt.Errorf("%w: the push record at version %d, which evs did not serve", ErrEvsObjectMissing, statement.Version)
 		}
-		// the batch record as its place holds it: its header, then the push's statement and payload
-		batchRecord, err := ParseEvsBatchRecord(record)
-		if err != nil || batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH {
-			return nil, fmt.Errorf("%w: a push record that is not one push's", ErrEvsEntryRefused)
+		// the batch record as its place holds it: its header, then the push's statement and payload, as the push left it
+		// or as a move or a restore carried it in, with no slot body (QD-806)
+		batchRecord, tail, err := repo.parseReadBatchRecord(record)
+		if err != nil {
+			return nil, fmt.Errorf("%w: a push record that does not parse", ErrEvsEntryRefused)
 		}
-		statementBytes, payloadBytes, err := ParseEvsPushRecordBody(batchRecord.Body)
-		if err != nil || !bytes.Equal(statementBytes, statement.Statement.Bytes) {
-			return nil, fmt.Errorf("%w: a push record of another statement", ErrEvsEntryRefused)
-		}
-		// as evs keeps it, with no slot body (QD-806)
-		payload, err := EvsCheckRecordPayload(statement.Statement, payloadBytes)
+		payload, err := repo.checkReadPushPayload(statement.Statement, batchRecord, tail, false)
 		if err != nil {
 			return nil, err
 		}

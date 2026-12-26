@@ -45,28 +45,6 @@ import (
 // A forward's opaque id: 8 random bytes, hex. A format value.
 const daemonBridgeForwardIdByteCount = 8
 
-// One forward as bridge.status lists it. Nothing secret: this host's own listener and the grant's opaque id.
-type DaemonBridgeForwardStatus struct {
-	// The forward's opaque id, which bridge.close takes.
-	ForwardId string `json:"forward_id"`
-	NetworkId Id     `json:"network_id"`
-	// The sidecar it dials, and the protocol and port there.
-	Target   Id     `json:"target"`
-	Protocol string `json:"protocol"`
-	Port     uint32 `json:"port"`
-	// The listener: its port and host:port of each bound address.
-	LocalPort      int      `json:"local_port"`
-	LocalAddresses []string `json:"local_addresses"`
-	// A host on the LAN can reach the listener, and so the target's port (D-BRIDGE-10).
-	LanExposed bool `json:"lan_exposed"`
-	// Its grant's id, hex; empty under a standing grant.
-	GrantId string `json:"grant_id,omitempty"`
-	// When its grant ends, in ms; 0 for one that does not.
-	ExpiresMs int64 `json:"expires_ms,omitempty"`
-	// The TCP connections or UDP sources it carries now.
-	ConnCount int `json:"conn_count"`
-}
-
 // A UDP source a forward relays: its conn to the target and when a datagram last moved either way.
 type daemonBridgeUdpFlow struct {
 	remote       net.Conn

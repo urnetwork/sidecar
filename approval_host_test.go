@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Every line a Sidecar logs, joined.
@@ -110,6 +111,73 @@ func TestAFollowersHostHasTheGateWithItsAuthority(t *testing.T) {
 			t.Fatalf("the authority went %d times", gone)
 		}
 		refused("after")
+	}
+}
+
+// With the gate come the lookups of the network's zone, from its own client, so a write there that a person approved can
+// be spent; with it they go. A device with no such client asks for none.
+func TestAFollowersHostLooksUpWritesToItsZone(t *testing.T) {
+	kinds := []SidecarActionKind{SidecarActionDnsSet, SidecarActionDnsDelete}
+	owner, follower, engine, config := newTestApprovalHost(t)
+	remove, _ := follower.hostApprovals(engine, config, func() {})
+	for _, kind := range kinds {
+		if err := owner.OutwardActionReady(kind); !errors.Is(err, ErrApprovalNoLookup) {
+			t.Fatalf("with no client, kind %d: %v", kind, err)
+		}
+	}
+	remove()
+	owner.sidecarApi = newTestSidecarApi(t, answerWith(503, `{}`))
+	remove, _ = follower.hostApprovals(engine, config, func() {})
+	for _, kind := range kinds {
+		if err := owner.OutwardActionReady(kind); err != nil {
+			t.Fatalf("kind %d: %v", kind, err)
+		}
+	}
+	remove()
+	for _, kind := range kinds {
+		if owner.effectLookup(kind) != nil {
+			t.Fatalf("kind %d is still looked up", kind)
+		}
+	}
+}
+
+// A host that starts before its network is known, as with a locked store, has neither the gate nor the zone's lookups:
+// the gate's own next try brings both, with no new start.
+func TestAFollowersHostLooksUpItsZoneOnceItsNetworkIsKnown(t *testing.T) {
+	owner, follower, engine, config := newTestApprovalHost(t)
+	owner.sidecarApi = newTestSidecarApi(t, answerWith(503, `{}`))
+	owner.settings.Mcp.ApprovalPollInterval = 10 * time.Millisecond
+	networkId := owner.networkId
+	owner.networkId = nil
+	remove, serve := follower.hostApprovals(engine, config, func() {})
+	defer remove()
+	if err := owner.OutwardActionReady(SidecarActionDnsSet); !errors.Is(err, ErrSidecarGateDenied) {
+		t.Fatalf("with its network unknown: %v", err)
+	}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		serve()
+	}()
+	defer func() {
+		follower.cancel()
+		<-served
+	}()
+	func() {
+		owner.stateLock.Lock()
+		defer owner.stateLock.Unlock()
+		owner.networkId = networkId
+	}()
+	for _, kind := range []SidecarActionKind{SidecarActionDnsSet, SidecarActionDnsDelete, SidecarActionForward} {
+		for end := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			err := owner.OutwardActionReady(kind)
+			if err == nil {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatalf("kind %d, its network known: %v", kind, err)
+			}
+		}
 	}
 }
 

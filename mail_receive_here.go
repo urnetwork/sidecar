@@ -36,6 +36,8 @@ type MailReceiving struct {
 	// Whether another device of the network receives now, and its name where one is known to.
 	Others    MailOtherReceivers
 	OtherName string
+	// This device receives only while no other that stays on does (mail_receiver_yield.go): a page of a hosted network.
+	TakesTurns bool
 }
 
 // Reads where receiving stands. A list of the other devices that can't be read leaves Others unknown.
@@ -64,6 +66,7 @@ func (self *MailClient) Receiving(ctx context.Context) (*MailReceiving, error) {
 		return self.receiverStatus
 	}()
 	receiving.CanReceive = self.canReceiveHere(binding)
+	receiving.TakesTurns = self.Profile().YieldsToReceivers() && !mailCommunityStorage(self.storageState())
 	others, other, _ := self.otherReceiver(ctx)
 	receiving.Others = others
 	if other != nil && self.sidecar != nil {

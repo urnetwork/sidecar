@@ -71,6 +71,9 @@ const (
 	DirectoryDecideSuperseded = "superseded"
 	// The notice was gone: cancelled, closed or past its life.
 	DirectoryDecideGone = "gone"
+	// Nothing was signed and nothing left this device: the person's check failed or was put away, or this device gives
+	// no such access. The journal counts as none, so the request can be decided again, either way.
+	DirectoryDecideWithdrawn = "withdrawn"
 )
 
 var (
@@ -85,6 +88,8 @@ var (
 	// An approval for a worker that names a service the worker does not announce, or whose sealed detail does not
 	// open to the ports the request names.
 	ErrDirectoryDecideServices = errors.New("the request names a service its worker does not announce")
+	// An access that this device never gives by a request, whatever was asked: nothing was signed.
+	ErrDirectoryAccessNotGiven = errors.New("this access is not given by a request")
 	// A cancel that a decision beat: the request shows that decision.
 	ErrDirectoryCancelBeaten = errors.New("the request was decided before its cancel")
 )
@@ -101,6 +106,18 @@ type DirectoryDecideArgs struct {
 	Role uint32
 	// Prose, at most 512 B.
 	Note string
+	// The person's presence check, where the log covers the statement an approval signs. Nil brings none, so such an
+	// approval signs nothing. Never kept: a later run of the journal has none.
+	Check SidecarPresenceCheck
+}
+
+// The person's presence check, in the context a DirectoryStatements signs with.
+type directoryDecideCheckKey struct{}
+
+// The check of the person who decides now, nil for none.
+func directoryDecideCheckOf(ctx context.Context) SidecarPresenceCheck {
+	check, _ := ctx.Value(directoryDecideCheckKey{}).(SidecarPresenceCheck)
+	return check
 }
 
 // A repo's access as approved, which its statement grants.
@@ -256,6 +273,10 @@ func (self *DirectoryDecideJournal) state(requestId Id) (*directoryDecideState, 
 			if err := json.Unmarshal(row.Payload, &ended); err != nil || ended == "" {
 				return nil, fmt.Errorf("%w: a decide notice row that does not read", ErrSidecarStoreFailed)
 			}
+			if ended == DirectoryDecideWithdrawn {
+				state = nil
+				continue
+			}
 			state.ended = ended
 		}
 	}
@@ -393,22 +414,39 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	if args == nil {
 		return nil, directoryRefusal("no decision")
 	}
+	if person := self.bound().Person; person != nil {
+		// before anything is journaled: a later run of the journal signs as the person who decided
+		if err := person(ctx); err != nil {
+			return nil, err
+		}
+	}
+	ctx = context.WithValue(ctx, directoryDecideCheckKey{}, args.Check)
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	journal := self.journal()
 	if journal == nil {
 		return nil, ErrDirectoryJournalUnbound
 	}
-	// a decision this device already journaled is taken up, never made again
+	// a decision this device already journaled is taken up, never made again, but for an approval of which nothing is signed
 	state, err := journal.state(args.RequestId)
 	if err != nil {
 		return nil, err
 	}
 	if state != nil {
-		if (DirectoryOutcome(state.intent.Outcome) == DirectoryOutcomeApproved) != args.Approve {
+		unsigned := state.ended == "" && state.statement == nil && state.entry == nil
+		if approved := DirectoryOutcome(state.intent.Outcome) == DirectoryOutcomeApproved; approved && unsigned {
+			// an approval cut short before anything was signed: the person denies it now, or approves it as they choose now,
+			// which can be for less time
+			if err := self.withdrawDecision(journal, state); err != nil {
+				return nil, err
+			}
+			state = nil
+		} else if approved != args.Approve {
 			return nil, fmt.Errorf("%w: this device decided it otherwise", ErrDirectoryRequestDecided)
 		}
-		return self.advance(ctx, journal, state)
+	}
+	if state != nil {
+		return self.decideNow(ctx, journal, state)
 	}
 
 	fold, err := self.fold(ctx)
@@ -513,7 +551,26 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	if err != nil {
 		return nil, err
 	}
-	return self.advance(ctx, journal, &directoryDecideState{requestId: args.RequestId, intent: intent, noticePushId: noticePushId})
+	return self.decideNow(ctx, journal, &directoryDecideState{requestId: args.RequestId, intent: intent, noticePushId: noticePushId})
+}
+
+// advance for the person who decides now, and for a sync that takes their decision up. A check they put away or that a
+// sync cannot ask them, or an access this device never gives, ends the journal with nothing signed, so no later sync
+// signs what they turned away from and they can still decide.
+func (self *DirectoryAccessRequests) decideNow(ctx context.Context, journal *DirectoryDecideJournal, state *directoryDecideState) (*DirectoryDecided, error) {
+	decided, err := self.advance(ctx, journal, state)
+	if err == nil || state.statement != nil || !(errors.Is(err, ErrSidecarActPresence) || errors.Is(err, ErrDirectoryAccessNotGiven)) {
+		return decided, err
+	}
+	if withdrawErr := self.withdrawDecision(journal, state); withdrawErr != nil {
+		return nil, errors.Join(err, withdrawErr)
+	}
+	return nil, err
+}
+
+// Ends a journal that signed nothing.
+func (self *DirectoryAccessRequests) withdrawDecision(journal *DirectoryDecideJournal, state *directoryDecideState) error {
+	return journal.append(state.requestId, DirectoryDecideStepNotice, DirectoryDecideWithdrawn, Id{}, self.client.clock.Now().UnixMilli())
 }
 
 // Takes one journal up from its last row: the statement signed and filed, the entry appended, the notice rewritten,
@@ -797,7 +854,7 @@ func (self *DirectoryAccessRequests) resumeDecisionsWithLock(ctx context.Context
 		if state.ended != "" || state.intent.NotAfterMillis+grace < nowMillis {
 			continue
 		}
-		decided, err := self.advance(ctx, journal, state)
+		decided, err := self.decideNow(ctx, journal, state)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("directory decide: resume: %w", err)
@@ -819,6 +876,11 @@ func (self *DirectoryAccessRequests) Cancel(ctx context.Context, requestId Id) e
 	}
 	if client.writer == nil {
 		return ErrDirectoryNoWriter
+	}
+	if person := self.bound().Person; person != nil {
+		if err := person(ctx); err != nil {
+			return err
+		}
 	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()

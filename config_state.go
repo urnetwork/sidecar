@@ -611,6 +611,9 @@ func (self *Sidecar) OwnMemberId() (Id, bool) {
 // The session of the sign-in that this device works by, which the person's own list of sessions names: false for a token
 // that names none.
 func (self *Sidecar) OwnSessionId() (Id, bool) {
+	if self.sidecarApi == nil {
+		return Id{}, false
+	}
 	sessionId, err := ParseId(parseSidecarJwt(self.sidecarApi.currentByJwt()).stringClaim("session_id"))
 	if err != nil || sessionId == (Id{}) {
 		return Id{}, false

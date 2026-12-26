@@ -192,6 +192,10 @@ type SidecarSettings struct {
 	// kill or a lost answer leaves it pending, retried with the same bytes (§5.6's sign row, §5.9). 7 days, §7.9's
 	// most, a reading: §5.6 sets none shorter, and a cosign at k > 1 needs the whole of it.
 	StatementTimeout time.Duration
+	// How long what an act signed waits before it is posted again, after a post whose answer was lost or a log this
+	// device did not reach (identity_pending.go): 30 s, doubled after each round that leaves one, to at most ten times
+	// it. Non-positive is the default.
+	StatementRetryInterval time.Duration
 	// How long a change of the admins' roles waits for their signatures (identity_role_change.go), at most
 	// StatementTimeout: 3 days.
 	RoleChangeTimeout time.Duration
@@ -630,6 +634,14 @@ type SidecarDirectorySettings struct {
 	// network's session takes its text. False, the default until M10's rollout reaches a deployment, keeps M6's texts,
 	// whose tool is directory_list.
 	SearchInstructions bool
+	// Whether a device announces to its team what nobody chose to show there: each agent run as it starts (§16.11's start
+	// row, `claims` auto) and each repo made before the directory (its default row). False, the default until the owner
+	// turns it on: a run stays off, whatever its session's claims value, and a repo is announced by a person's act alone.
+	AnnounceUnasked bool
+	// Whether members ask each other for access through the directory (§16.11's requests). It is the one switch over
+	// asking, answering and the unattended filing of a team's first directory. False, the default until the owner turns
+	// it on: no full core starts the directory, no request is bound, and a new repo is offered to no team that has none.
+	AccessRequests bool
 }
 
 // §13.8's device key and the self-signed leaf a device presents until §13 issues it (§15.5, §11.11). The
@@ -1166,6 +1178,17 @@ type SidecarSocketSettings struct {
 	Share *SidecarShareSettings
 	// The listeners list (§9.6, D-SOCK-22; socket_listeners.go). nil takes DefaultSidecarSocketListenersSettings.
 	Listeners *SidecarSocketListenersSettings
+	// The names this device keeps to, whatever the network's policy would allow it (socket_names_held.go): ur.io's
+	// page's. nil has a meaning, it holds the device to none, and a page's Worker is refused with it (validate).
+	Names *SidecarSocketNamesSettings `settings:"zero"`
+}
+
+// The names a device keeps to on §9's sockets, each canonical and in its own network, or the platform's.
+type SidecarSocketNamesSettings struct {
+	// What it listens on.
+	Listen []string
+	// What it dials.
+	Dial []string
 }
 
 // The daemon's socket forwards (§9.9; daemon_socket.go): a listen forward's local target, which sets serving, and the
@@ -1229,7 +1252,7 @@ type SidecarShareSettings struct {
 
 // The desktop daemon's registrar settings, the only source of their defaults.
 func DefaultSidecarSocketSettings() *SidecarSocketSettings {
-	return &SidecarSocketSettings{
+	settings := &SidecarSocketSettings{
 		HeartbeatInterval:       15 * time.Second,
 		Jitter:                  0.2,
 		EagerReportInterval:     2 * time.Second,
@@ -1265,6 +1288,14 @@ func DefaultSidecarSocketSettings() *SidecarSocketSettings {
 		},
 		Listeners: DefaultSidecarSocketListenersSettings(),
 	}
+	if sidecarSettingsLeg == sidecarLegWorker {
+		// a browser has the sockets for its mail and its network's store (owner decisions 1150 and 1440)
+		settings.Names = &SidecarSocketNamesSettings{
+			Listen: []string{"smtp/25/mx"},
+			Dial:   []string{"ur/smtpedge", "evs/store"},
+		}
+	}
+	return settings
 }
 
 // What the walk of numbers cannot hold: a jitter that never takes a wait to zero, a move fraction no larger than the
@@ -1281,6 +1312,9 @@ func (self *SidecarSocketSettings) validate() error {
 		return fmt.Errorf("%w: Sockets.DialBusyBackoff is past DialBusyBackoffMax", errInvalidSettings)
 	case self.Share != nil && self.Share.ExpiresMax < self.Share.ExpiresDefault:
 		return fmt.Errorf("%w: Sockets.Share.ExpiresDefault is past ExpiresMax", errInvalidSettings)
+	case sidecarSettingsLeg == sidecarLegWorker && self.Names == nil:
+		// a page never runs held to no names, whoever made its settings
+		return fmt.Errorf("%w: Sockets.Names is nil in a page's Worker", errInvalidSettings)
 	}
 	return nil
 }
@@ -1512,6 +1546,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockMaxRoundTrip:       30 * time.Second,
 		ApiClockRetryShift:         5 * time.Second,
 		StatementTimeout:           7 * 24 * time.Hour,
+		StatementRetryInterval:     30 * time.Second,
 		RoleChangeTimeout:          3 * 24 * time.Hour,
 		PendingRemoveRetryInterval: 30 * time.Second,
 		MemberJoinInterval:         6 * time.Hour,
