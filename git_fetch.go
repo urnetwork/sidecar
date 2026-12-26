@@ -11,6 +11,7 @@
 //	         twice. A head below what the worktree passed (a reseed) is refused, never replayed into the same objects,
 //	         and so is one past it where an import or a site loss took what the worktree passed (EvsRepo.baseLost), of a
 //	         ref fetched or of one a push names as its source: ErrGitFetchBehind, every ref and file left as it is.
+//	         One that takes only versions the fetch itself has read since is ErrEvsReadStale, and a second fetch works.
 //	         Versions that do not follow what it passed alarm where the ref's pin never fell
 //	defer    a sparse worktree defers every blob, its locator kept in the promisor table (git_promisor.go), so trees and
 //	         commits are built from the changes' modes and oids and only the paths checked out are fetched; a full one

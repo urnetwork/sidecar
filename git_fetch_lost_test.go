@@ -10,6 +10,7 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -261,6 +262,60 @@ func TestGitFetchWhileAnImportTakesItsVersion(t *testing.T) {
 	}
 	history.checkKept("settled in the fetch")
 	history.checkQuiet("settled in the fetch")
+}
+
+// An import that settles between two pages of a fetch, and takes versions of the first page but none that an earlier fetch
+// kept, does not send the person to a new clone: the fetch says to run it again, nothing alarms, what the worktree holds
+// stays, and a second fetch reads the store in use from there. The loss was judged by what the fetch itself had read.
+func TestGitFetchAgainWhereAnImportTookOnlyWhatThisFetchRead(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	world := publisher.writer.world
+	one := evsLocalReseededTestPublish(t, publisher, "plan one\n")
+	history := &gitTestLostHistory{t: t, publisher: publisher, fetched: one}
+	history.exportVersion, history.exportChain = world.head()
+	history.fetchVersion, history.fetchChain = history.exportVersion, history.exportChain
+	export := world.snapshot()
+	history.connect()
+	history.repository = gitTestEvsRepository(t, world.repoId, history.device.writer.test, "")
+	history.fetchTo(history.fetchVersion)
+	two := evsLocalReseededTestPublish(t, publisher, "plan two\n", one)
+	evsLocalReseededTestPublish(t, publisher, "plan three\n", two)
+	history.before = world.snapshot()
+	// as another read of the worktree's client, whose pin the import lowers
+	if _, err := history.device.writer.repo.readHeadAlone(t.Context(), world.refId, true); err != nil {
+		t.Fatal(err)
+	}
+	evsLocalReseededTestLose(t, publisher, export, one)
+	other := evsLocalReseededTestPublish(t, publisher, "another device's first push\n", one)
+	tip := evsLocalReseededTestPublish(t, publisher, "another device's second push\n", other)
+	history.inUse = world.snapshot()
+	world.restore(history.before)
+
+	// a page is one version: the import settles before the fetch reads the second, version 3
+	client, server, settled := history.device.writer.test.client, history.device.writer.server, false
+	client.settings.HistoryVersionCount = 1
+	client.http.transport = wrapSidecarApiTransport(&evsTestTransport{
+		handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if evsTestIsLog(request) && request.URL.Query().Get("since") == "3" && !settled {
+				settled = true
+				world.restore(history.inUse)
+				history.settle()
+			}
+			server.ServeHTTP(writer, request)
+		}),
+	})
+	if _, err := history.repository.Fetch(t.Context(), nil); !errors.Is(err, ErrEvsReadStale) || errors.Is(err, ErrGitFetchBehind) || !settled {
+		t.Errorf("the fetch the import came into: %v, the import settled %t", err, settled)
+	}
+	history.checkKept("settled between two pages")
+	history.checkQuiet("settled between two pages")
+
+	history.fetchTo(3)
+	tracked, err := history.repository.Refs().Read(GitRemotePrefix + "main")
+	if err != nil || tracked == nil || *tracked != tip {
+		t.Errorf("the second fetch left origin/main at %v, want %s: %v", tracked, tip, err)
+	}
+	history.checkQuiet("the second fetch")
 }
 
 // An import whose export holds the version the worktree passed took nothing from it: the fetch goes on from there, though
