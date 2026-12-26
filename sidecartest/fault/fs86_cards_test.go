@@ -34,10 +34,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/evsservice"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -256,5 +258,87 @@ func TestFs86CardsEvsCommitsFailPastTheirCeiling(t *testing.T) {
 	result := Run(ctx, schedule, net)
 	if result.Err == nil || !strings.Contains(result.Err.Error(), "peak: the cards ref's commits' p99") {
 		t.Fatalf("a p99 ceiling of 1 ns: %v", result.Err)
+	}
+}
+
+// The card commits' schedule at a size whose peak ends past the 96th version, which starts a fold of the oldest 64
+// (§11.7's when row (1)), and short of the 128th, whose push pages the window out (row (3)), so that push comes in the
+// burst: one page-out and no second, with nothing timed between the two.
+func fs86CardsEvsFoldTestSettings() *Fs86CardsEvsSettings {
+	settings := fs86CardsEvsTestSettings()
+	settings.PeakDuration = 2600 * time.Millisecond
+	return settings
+}
+
+// Runs the card commits at that size, with between run after the peak, and answers what the peak and the burst
+// counted together.
+func runFs86CardsEvsFolds(t *testing.T, settings *Fs86CardsEvsSettings, between func(ctx context.Context, engine *evsservice.EvsEngine) error) *Fs86CardsEvsPhase {
+	t.Helper()
+	ctx := context.Background()
+	net := fs86CardsEvsTestNet(ctx)
+	defer net.Close()
+	schedule, state := Fs86CardsEvsCommitsOf(net, settings)
+	peakIndex := slices.IndexFunc(schedule.Steps, func(step *Step) bool { return step.Actor == fs86CardsEvsReader }) - 2
+	schedule.Steps = slices.Insert(schedule.Steps, peakIndex+1, &Step{Actor: "check", Action: func(ctx context.Context, net *Net) error {
+		version := 0
+		for _, phase := range state.Phases() {
+			version += len(phase.Latencies)
+		}
+		if version < 96 || 126 < version {
+			return fmt.Errorf("the peak ended at version %d", version)
+		}
+		engine, err := state.world.Engine(fs86CardsEvsInstance)
+		if err != nil {
+			return err
+		}
+		return between(ctx, engine)
+	}})
+	result := Run(ctx, schedule, net)
+	total := &Fs86CardsEvsPhase{Name: "peak and burst"}
+	for _, phase := range state.Phases() {
+		t.Log(phase)
+		total.PageOutLatencies = append(total.PageOutLatencies, phase.PageOutLatencies...)
+		total.PushFoldWriteCount += phase.PushFoldWriteCount
+		total.BackgroundFoldWriteCount += phase.BackgroundFoldWriteCount
+	}
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if len(total.PageOutLatencies) != 1 {
+		t.Fatalf("%d pushes paged the window out", len(total.PageOutLatencies))
+	}
+	return total
+}
+
+// The card commits fold the index as production does, off the reply path: the Net's clock follows real time, so the
+// peak's 96th version starts a fold, and the push that pages the window out finds its 64 versions folded and waits for
+// no index entry.
+func TestFs86CardsEvsFoldsOffThePushesPath(t *testing.T) {
+	total := runFs86CardsEvsFolds(t, fs86CardsEvsFoldTestSettings(), func(ctx context.Context, engine *evsservice.EvsEngine) error {
+		for {
+			folds, changed := engine.Folder().BackgroundFolds()
+			if 0 < folds {
+				return nil
+			}
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
+	if total.PushFoldWriteCount != 0 || total.BackgroundFoldWriteCount == 0 {
+		t.Fatalf("folds wrote %d index entries on a push's path and %d off it", total.PushFoldWriteCount, total.BackgroundFoldWriteCount)
+	}
+}
+
+// Its twin on a clock that stands still, as the schedule ran before: no fold runs off the reply path, and the push that
+// pages the window out writes every index entry of its 64 versions while its writer waits.
+func TestFs86CardsEvsFoldOnAPushesPathWhileTheClockStands(t *testing.T) {
+	settings := fs86CardsEvsFoldTestSettings()
+	settings.ClockFollowInterval = 0
+	total := runFs86CardsEvsFolds(t, settings, func(ctx context.Context, engine *evsservice.EvsEngine) error { return nil })
+	if total.PushFoldWriteCount == 0 || total.BackgroundFoldWriteCount != 0 {
+		t.Fatalf("folds wrote %d index entries on a push's path and %d off it", total.PushFoldWriteCount, total.BackgroundFoldWriteCount)
 	}
 }
