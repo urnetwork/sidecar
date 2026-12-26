@@ -7,10 +7,12 @@
 //	                     keeps the amount (refunded_nano_usd, compute-plan-money-schema-gaps, QD-1252), its remaining
 //	                     falls by it and so does settled; then the host's partial refund on the lot's PaymentIntent,
 //	                     idempotent by the lot, so a retry answers its first result and refunds nothing twice. Whole
-//	                     cents go back; a part of a cent stays in the lot to spend. A store's lot, a promotion, an
-//	                     operator's credit, a pay-as-you-go block, whose invoice may not be paid yet, a reversed lot
-//	                     and one past 30 days are refused not_refundable: a store's refunds are the store's, which
-//	                     reverse the lot (§9.12)
+//	                     cents go back; a part of a cent stays in the lot to spend. Never more goes back than is
+//	                     available: what open calls hold, charges not booked yet and the months and storage set aside
+//	                     stay, since a month's money returns to the balance and never to a card (§9.12). A store's lot,
+//	                     a promotion, an operator's credit, a pay-as-you-go block, whose invoice may not be paid yet, a
+//	                     reversed lot and one past 30 days are refused not_refundable: a store's refunds are the
+//	                     store's, which reverse the lot (§9.12)
 //	ComputeRefundCharge  a charge's credit back (§9.6): `sidecarctl compute adjust --refund` and an upheld dispute write
 //	                     a negative charge of the refunded kind, its subject the refunded charge, carrying its member,
 //	                     agent, model, provider and enclave, under the refunded charge's UUIDv5 key and its first
@@ -35,6 +37,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	operator "github.com/urnetwork/operator-core"
 
@@ -115,6 +118,27 @@ func computeLotStripePaid(lot *model.ComputeLot) bool {
 	return lot.Market == model.ComputeMarketStripe && lot.Kind.Paid() && lot.Kind != model.ComputeLotKindPaygoBlock && lot.ReversedTime == nil
 }
 
+// What of a lot can go back to its card.
+type ComputeLotRefundable struct {
+	// Whole cents, in nano-USD.
+	AmountNanoUsd int64
+	// Until when it can be asked for.
+	UntilTime time.Time
+}
+
+// What of lot can go back to its card at now, of a network with availableNanoUsd to spend; nil for nothing.
+func computeLotRefundableOf(settings *model.ComputeLedgerSettings, lot *model.ComputeLot, availableNanoUsd int64, now time.Time) *ComputeLotRefundable {
+	until := lot.CreateTime.Add(settings.RefundWindow)
+	if !computeLotStripePaid(lot) || lot.RefundedNanoUsd != nil || !now.Before(until) {
+		return nil
+	}
+	amount := computeWholeCents(min(lot.RemainingNanoUsd, availableNanoUsd)) * (model.ComputeCreditNanoUsd / 100)
+	if amount <= 0 {
+		return nil
+	}
+	return &ComputeLotRefundable{AmountNanoUsd: amount, UntilTime: until}
+}
+
 // One self-serve refund (POST api/compute/refund), as the route reads it.
 type ComputeRefundLotRequest struct {
 	NetworkId operator.Id
@@ -171,14 +195,19 @@ func ComputeRefundLot(env operator.Env, ctx context.Context, settings *model.Com
 			answer.RefundedNanoUsd = *lot.RefundedNanoUsd
 			return nil
 		}
-		amount := computeWholeCents(lot.RemainingNanoUsd) * (model.ComputeCreditNanoUsd / 100)
-		if amount <= 0 || !now.Before(lot.CreateTime.Add(settings.RefundWindow)) {
-			answer.Refusal = ComputeRefundRefusalNotRefundable
-			return nil
-		}
 		if _, err := model.ComputeAccountForUpdateInTx(env, ctx, tx, request.NetworkId, now); err != nil {
 			return err
 		}
+		available, err := computeAvailableInTx(env, ctx, tx, settings, request.NetworkId)
+		if err != nil {
+			return err
+		}
+		refundable := computeLotRefundableOf(settings, lot, available, now)
+		if refundable == nil {
+			answer.Refusal = ComputeRefundRefusalNotRefundable
+			return nil
+		}
+		amount := refundable.AmountNanoUsd
 		refunded, moved, err := model.ComputeLotRefundInTx(env, ctx, tx, lot.LotId, amount)
 		if err != nil {
 			return err

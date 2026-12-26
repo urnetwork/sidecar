@@ -183,3 +183,59 @@ func TestComputeStoreSubscriptionsNameTheOtherPlans(t *testing.T) {
 		t.Fatal("a closure covered Google Play's other plan without asking it")
 	}
 }
+
+// What of a lot can go back to its card: a Stripe purchase's or plan grant's whole cents within 30 days, never past
+// what the network can spend, once a lot; nothing of a store's, a promotion, a support credit, a pay-as-you-go block
+// or a reversed one.
+func TestComputeLotRefundable(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	bought := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+	until := bought.Add(settings.RefundWindow)
+	lotOf := func(change func(lot *model.ComputeLot)) *model.ComputeLot {
+		lot := &model.ComputeLot{LotId: sidecar.NewId(), Kind: model.ComputeLotKindPurchase, Market: model.ComputeMarketStripe,
+			AmountNanoUsd: 25 * model.ComputeCreditNanoUsd, RemainingNanoUsd: 20_005_000_000, CreateTime: bought}
+		if change != nil {
+			change(lot)
+		}
+		return lot
+	}
+	none := int64(0)
+	for name, step := range map[string]struct {
+		lot       *model.ComputeLot
+		available int64
+		now       time.Time
+		want      int64
+	}{
+		"its whole cents":           {lotOf(nil), 100 * model.ComputeCreditNanoUsd, bought, 20_000_000_000},
+		"a plan's grant":            {lotOf(func(lot *model.ComputeLot) { lot.Kind = model.ComputeLotKindSubscription }), 100 * model.ComputeCreditNanoUsd, bought, 20_000_000_000},
+		"no more than is available": {lotOf(nil), 7_349_999_999, bought, 7_340_000_000},
+		"nothing available":         {lotOf(nil), 0, bought, 0},
+		"below zero":                {lotOf(nil), -model.ComputeCreditNanoUsd, bought, 0},
+		"its last moment":           {lotOf(nil), 100 * model.ComputeCreditNanoUsd, until.Add(-time.Nanosecond), 20_000_000_000},
+		"past its 30 days":          {lotOf(nil), 100 * model.ComputeCreditNanoUsd, until, 0},
+		"spent but for a part of a cent": {lotOf(func(lot *model.ComputeLot) { lot.RemainingNanoUsd = 9_999_999 }),
+			100 * model.ComputeCreditNanoUsd, bought, 0},
+		"refunded before": {lotOf(func(lot *model.ComputeLot) { lot.RefundedNanoUsd = &none }), 100 * model.ComputeCreditNanoUsd, bought, 0},
+		"reversed":        {lotOf(func(lot *model.ComputeLot) { lot.ReversedTime = &bought }), 100 * model.ComputeCreditNanoUsd, bought, 0},
+		"a store's":       {lotOf(func(lot *model.ComputeLot) { lot.Market = model.ComputeMarketAppStore }), 100 * model.ComputeCreditNanoUsd, bought, 0},
+		"a coin's":        {lotOf(func(lot *model.ComputeLot) { lot.Market = model.ComputeMarketCrypto }), 100 * model.ComputeCreditNanoUsd, bought, 0},
+		"a promotion": {lotOf(func(lot *model.ComputeLot) {
+			lot.Kind, lot.Market = model.ComputeLotKindPromotion, model.ComputeMarketPromotion
+		}), 100 * model.ComputeCreditNanoUsd, bought, 0},
+		"a support credit": {lotOf(func(lot *model.ComputeLot) {
+			lot.Kind, lot.Market = model.ComputeLotKindAdjustment, model.ComputeMarketManual
+		}), 100 * model.ComputeCreditNanoUsd, bought, 0},
+		"a pay-as-you-go block": {lotOf(func(lot *model.ComputeLot) { lot.Kind = model.ComputeLotKindPaygoBlock }), 100 * model.ComputeCreditNanoUsd, bought, 0},
+	} {
+		back := computeLotRefundableOf(settings, step.lot, step.available, step.now)
+		if step.want == 0 {
+			if back != nil {
+				t.Errorf("%s: %+v can go back", name, back)
+			}
+			continue
+		}
+		if back == nil || back.AmountNanoUsd != step.want || !back.UntilTime.Equal(until) {
+			t.Errorf("%s: %+v, want %d until %v", name, back, step.want, until)
+		}
+	}
+}
