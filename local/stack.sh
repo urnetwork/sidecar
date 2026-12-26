@@ -2,6 +2,7 @@
 # The local stack of §22.4, shared by every track on this machine.
 #
 # usage: local/stack.sh up       starts the stores and forms the cluster, returning once both answer
+#        local/stack.sh minio    starts MinIO alone, all that server/sidecar-t3.sh asks of the stack, and pulls nothing
 #        local/stack.sh down     stops them and drops what they held, refused while a test holds them
 #        local/stack.sh status   says what is up
 #        local/stack.sh test     runs the store suites on them, starting the stack if it is down, and
@@ -80,6 +81,13 @@ up() {
   wait_for "MinIO" minio_answers
 }
 
+# No Redis node starts, so this needs none of their image, and an image that is not here fails rather than downloads.
+minio_up() {
+  minio_answers && return 0
+  "${compose[@]}" up -d --wait --no-deps --pull never minio || return 1
+  wait_for "MinIO" minio_answers
+}
+
 hold() {
   (exec -a "$holder_name" sleep "$holder_seconds") &
   holder=$!
@@ -146,8 +154,9 @@ test_stack() {
 
 case "${1:-}" in
   up) up ;;
+  minio) minio_up ;;
   down) down ;;
   status) status ;;
   test) test_stack ;;
-  *) echo "usage: local/stack.sh up|down|status|test" >&2; exit 64 ;;
+  *) echo "usage: local/stack.sh up|minio|down|status|test" >&2; exit 64 ;;
 esac
