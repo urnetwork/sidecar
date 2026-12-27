@@ -201,6 +201,11 @@ func (self *MailClient) askSpamModel(ctx context.Context, judge mailSpamJudge, m
 			readErr = err
 			continue
 		}
+		// no model reads a code or a link that signs somebody in (harness_mail_signin.go), whatever the switch for agents says
+		if signIn := MailSignInClassify(read.Entry.GetFrom(), read.Entry.GetSubject(), read.Text, read.Entry.GetOneTimeCode()); signIn.Class != MailSignInNone {
+			self.spam.limit(ref.Id)
+			continue
+		}
 		spam, name, err := judge.spam(ctx, model, mailSpamQuestion(settings, read))
 		if err != nil {
 			return err
@@ -242,7 +247,9 @@ func mailSpamOpen(entry *MailViewEntry) bool {
 
 // The messages that the fixed limits leave to the model, the newest first: one more than a look takes where there are
 // more. Never one with a sign-in code, a category's, a member's, a returned mail, or one from somebody that the person
-// wrote to, has in their contacts or keeps.
+// wrote to or keeps, or has in contacts that this device reads (MailBinding.ContactAddresses, which nothing binds, so no
+// page says it of contacts). One whose sender check failed counts as nobody's. A sign-in link in the text ends it later,
+// once the message is read (askSpamModel).
 func (self *MailClient) spamCandidates(ctx context.Context, vault *MailVault, choice *mailSpamChoice, settings *MailSpamChoiceSettings) ([]*MailViewEntry, error) {
 	if self.sidecar != nil {
 		release, err := self.sidecar.awaitWorkItem(ctx)
