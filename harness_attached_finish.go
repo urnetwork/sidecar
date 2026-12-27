@@ -79,6 +79,10 @@ func (self *AttachedHarnessHost) finishBinding(ctx context.Context, target attac
 	if ctx.Err() != nil || self.finishObserver == nil || target.Thread == (Id{}) || target.Version == (Id{}) || target.Repository == "" {
 		return nil, empty, errAttachedSession
 	}
+	// The row is compared with the file, which may still wait for a change.
+	if err := self.publishWaiting(ctx); err != nil {
+		return nil, empty, err
+	}
 	// A scanned folder lacks an originating session. Accept it only when
 	// exactly one registration names the same checkout, without aliases.
 	session, harness := target.Session, target.Harness

@@ -20,6 +20,18 @@ type AttachedHarnessSettings struct {
 	OfferStale time.Duration
 	// Positive age at which a grey offer leaves the picker.
 	OfferExpiry time.Duration
+	// While each write of the file is kept for good (attachedOfferPace): the positive time after which a file that says
+	// nothing new is written again, within OfferStale by more than an OfferRefresh's retries.
+	OfferKeptRefresh time.Duration
+	// Positive number of writes at once in 24 hours for sessions that opened, closed or changed, and the positive time
+	// between two after that.
+	OfferKeptDayCount int
+	OfferKeptInterval time.Duration
+	// The same for a session that began or ended its work or whose queue changed, with the positive time between the
+	// first ones too.
+	OfferKeptWorkMinInterval time.Duration
+	OfferKeptWorkDayCount    int
+	OfferKeptWorkInterval    time.Duration
 	// Positive upper bound in bytes for a device's complete vault file.
 	OfferMaxByteCount int
 	// Positive maximum number of waiting requests per session.
@@ -38,6 +50,8 @@ type AttachedHarnessSettings struct {
 func DefaultAttachedHarnessSettings() *AttachedHarnessSettings {
 	return &AttachedHarnessSettings{
 		OfferRefresh: 30 * time.Minute, OfferStale: 75 * time.Minute, OfferExpiry: 24 * time.Hour,
+		OfferKeptRefresh: time.Hour, OfferKeptDayCount: 60, OfferKeptInterval: 10 * time.Minute,
+		OfferKeptWorkMinInterval: time.Minute, OfferKeptWorkDayCount: 20, OfferKeptWorkInterval: 15 * time.Minute,
 		OfferMaxByteCount: 1 << 20, QueueMaxCount: 8, WorkingInterval: 5 * time.Minute, ProgressMaxCount: 20,
 		PromptRelayTimeout: 70 * time.Second, WatchTimeout: time.Minute,
 	}

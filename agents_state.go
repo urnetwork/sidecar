@@ -63,8 +63,9 @@ func (self *AgentsClient) observeState(ctx context.Context, place *agentsPlace, 
 		return nil, errAgentsStateIncomplete
 	}
 	now := self.clock.Now()
-	// Q-UI-12 uses the fixed 15-minute rule across readers. A host can tune its offline display separately.
-	maxStatusAge := DefaultSkillSettings().OfflineAfter
+	// Q-UI-12 uses the fixed 15-minute rule across readers, 75 for a kept status, which its writer writes seldom. A
+	// host can tune its offline display separately.
+	ages := DefaultSkillSettings()
 	observation := &agentsStateObservation{state: AgentsState{Version: 1}}
 	alarm := func(version *EvsHistoryVersion) { self.alarm(place.agentsRepoId, version) }
 	for _, name := range names {
@@ -95,7 +96,7 @@ func (self *AgentsClient) observeState(ctx context.Context, place *agentsPlace, 
 				name: name, agentId: card.Card.AgentId, pushId: version.PushId,
 			})
 		}
-		if status.Age < maxStatusAge {
+		if maxStatusAge := ages.statusAgeLimit(ages.OfflineAfter, status.Kept); status.Age < maxStatusAge {
 			observation.state.ActiveCount += 1
 			expiresAt := status.Time.Add(maxStatusAge)
 			if observation.expiresAt.IsZero() || expiresAt.Before(observation.expiresAt) {

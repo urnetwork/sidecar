@@ -467,6 +467,12 @@ type agentsMergeAtHolder struct {
 	AgentsRepoAccess
 }
 
+// See agentsLatestVersioning.
+func (self *agentsMergeAtHolder) KeepsVersions() bool {
+	_, kept := agentsLatestVersioning(self.AgentsRepoAccess)
+	return kept
+}
+
 // The same read, asked of the holder and not of what this device has cached.
 func (self *agentsMergeAtHolder) fresh(args *EvsReadArgs) *EvsReadArgs {
 	fresh := *args
@@ -1488,7 +1494,11 @@ type agentsMergeContent struct {
 // false where the destination holds the path, whose content stays.
 func (self *agentsMergeRun) write(ctx context.Context, file *agentsMergeCopy, content *agentsMergeContent) (bool, error) {
 	absent := uint64(0)
-	write := &EvsPathWrite{Path: file.path, IfVersion: &absent, Options: &EvsWriteOptions{Versioning: file.versioning}}
+	versioning := file.versioning
+	if versioning == EvsVersioningOff {
+		versioning, _ = agentsLatestVersioning(self.destination)
+	}
+	write := &EvsPathWrite{Path: file.path, IfVersion: &absent, Options: &EvsWriteOptions{Versioning: versioning}}
 	if self.merge.LeaveBehind {
 		// where the path never stood, no removal's either: what was taken away in the destination stays away
 		write.IfBaseVersion = &absent

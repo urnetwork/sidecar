@@ -9,7 +9,8 @@
 //	a run sent to a session that is      from its start there to its end (harness_attached_card.go)
 //	open in another harness
 //
-// What nobody wrote again for ProgramSettings.StatusStaleAfter is at work no more.
+// What nobody wrote again for ProgramSettings.StatusStaleAfter is at work no more, for SkillSettings.KeptOfflineAfter
+// where the network keeps every version of a status.
 //
 // It says too whether one of those agents waits for the person, which is the dot on Bot's icon (Q-UI-12): this device's
 // Harness says so of its own agents, and every other agent's last status does by its count of waits (QD-1862), for as
@@ -263,7 +264,7 @@ func (self *agentsWorkingWatch) nextAt(now time.Time) time.Time {
 		if agent.State != AgentStateWorking && agent.WorkWaits == nil && agent.Work.statusWaits() == nil || agent.StatusTime.IsZero() {
 			continue
 		}
-		if endsAt := agent.StatusTime.Add(self.args.program.StatusStaleAfter); now.Before(endsAt) {
+		if endsAt := agent.StatusTime.Add(self.args.program.statusStaleAfter(agent.StatusKept)); now.Before(endsAt) {
 			sooner(endsAt)
 		}
 	}
@@ -521,7 +522,7 @@ func (self *agentsWorkingWatch) answer(now time.Time) AgentsWorking {
 		if agent.measured != nil {
 			answer.NeedsYou = answer.NeedsYou || 0 < len(member.Attention)
 		} else {
-			answer.NeedsYou = answer.NeedsYou || now.Sub(agent.statusTime) < self.args.program.StatusStaleAfter && agent.remoteWaits() != nil
+			answer.NeedsYou = answer.NeedsYou || now.Sub(agent.statusTime) < self.args.program.statusStaleAfter(agent.statusKept) && agent.remoteWaits() != nil
 		}
 	}
 	return answer

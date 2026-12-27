@@ -15,8 +15,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A model available to this login, with efforts ordered from low to high.
@@ -41,7 +39,8 @@ type attachedSession struct {
 	Models      []*attachedModel `json:"models"`
 }
 
-// The entire versionless file replaced by the device at each refresh.
+// The entire file, replaced by the device at each refresh: versionless, or with
+// its old versions kept where the network can't hold a versionless file yet.
 type attachedOffersFile struct {
 	V        int                `json:"v"`
 	Device   string             `json:"device"`
@@ -138,16 +137,19 @@ func attachedFilePath(hostId Id) string {
 	return "offers/" + agentCardIdText(hostId) + ".json"
 }
 
-// Refuse a format downgrade before the write. Empty sessions replace the
-// device's file when its last relay closes.
+// Whether each write of the file stays for good (agentsLatestVersioning).
+func (self *attachedVault) keepsVersions() bool {
+	_, kept := agentsLatestVersioning(self.repo)
+	return kept
+}
+
+// Empty sessions replace the device's file when its last relay closes. How
+// often it is written is the host's (attachedOfferPace).
 func (self *attachedVault) publish(ctx context.Context, device string, sessions []*attachedSession) error {
 	settings := self.agents.settings
 	if !self.place.attachedWriter(self.place.sidecarId, false) || device == "" ||
 		checkAgentMessageSubject(device, settings.SubjectCharCount) != nil {
 		return errAttachedSession
-	}
-	if repo, ok := self.repo.(*EvsRepo); ok && !repo.client.Format2Admitted() {
-		return ErrEvsFormatUnsupported
 	}
 	seenSessions := map[string]bool{}
 	for _, session := range sessions {
@@ -167,9 +169,10 @@ func (self *attachedVault) publish(ctx context.Context, device string, sessions 
 	if err != nil || len(data) > settings.Attached.OfferMaxByteCount {
 		return errAttachedSession
 	}
+	versioning, _ := agentsLatestVersioning(self.repo)
 	_, err = self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
 		Path: attachedFilePath(self.place.sidecarId), Content: bytes.NewReader(data),
-		Options: &EvsWriteOptions{Versioning: EvsVersioningOff},
+		Options: &EvsWriteOptions{Versioning: versioning},
 	}}})
 	return err
 }
@@ -216,7 +219,7 @@ func (self *attachedVault) offers(ctx context.Context) ([]*attachedOffer, error)
 // Tie the signed push to its filename and validate the sessions independently of display text.
 func (self *attachedVault) readOffers(ctx context.Context, hostId Id, info *EvsFileInfo, data []byte) []*attachedOffer {
 	if info == nil || info.SignerSidecarId != hostId || info.Path != attachedFilePath(hostId) ||
-		info.Versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) || info.Provenance == nil ||
+		!agentsLatestVersioned(info.Versioning) || info.Provenance == nil ||
 		info.Provenance.State != EvsProvenanceUnattributed || info.Provenance.AgentId != nil || info.Provenance.Tainted ||
 		info.Provenance.Imported || info.Provenance.LimitedUse || info.Provenance.Refused || !self.place.attachedWriter(hostId, false) {
 		return nil

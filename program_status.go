@@ -280,7 +280,7 @@ func (self *ProgramList) statusMember(agent *programLiveAgent, scope Id, now tim
 	case AgentStateOffline:
 		member.Reachable = false
 	case AgentStateWorking, AgentStateWaiting, AgentStateBlocked:
-		if self.settings.StatusStaleAfter <= now.Sub(agent.statusTime) {
+		if self.settings.statusStaleAfter(agent.statusKept) <= now.Sub(agent.statusTime) {
 			member.Reachable, member.Busy = false, AgentStateOffline
 		}
 	}

@@ -2,7 +2,7 @@
 
 // A daemon publishes one member's open sessions on this device. Only the
 // daemon's hook and relay adapters supply facts here. No tool takes them.
-// One writer per network replaces the whole versionless file on a change.
+// One writer per network replaces the whole file on a change.
 
 package sidecar
 
@@ -94,6 +94,7 @@ type AttachedHarnessHost struct {
 	eligible       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error
 	next           time.Time
 	stop           func() bool
+	offers         attachedOfferPace
 }
 
 // No gateway grant or active run handle may offer models as the person's
@@ -359,6 +360,20 @@ func (self *AttachedHarnessHost) CloseRelay(ctx context.Context, relay *Attached
 // Recheck ownership and path conformance while preparing every refresh.
 // Retry only the advertisement. A refresh never resubmits a task.
 func (self *AttachedHarnessHost) publish(ctx context.Context) error {
+	return self.publishOffers(ctx, false)
+}
+
+// Writes what waits for its time (attachedOfferPace) now, for a caller that
+// goes by what the file says.
+func (self *AttachedHarnessHost) publishWaiting(ctx context.Context) error {
+	if !self.offers.waiting {
+		return nil
+	}
+	return self.publishOffers(ctx, true)
+}
+
+// See publish. hurry writes a change at once, whatever the pace.
+func (self *AttachedHarnessHost) publishOffers(ctx context.Context, hurry bool) error {
 	if self.stop != nil {
 		self.stop()
 		self.stop = nil
@@ -390,9 +405,8 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			device = name
 		}
 	}
-	err = vault.publish(ctx, device, sessions)
-	if len(sessions) > 0 || err != nil {
-		wait := vault.agents.settings.Attached.OfferRefresh
+	wait, err := self.offers.publish(ctx, vault, device, sessions, self.clock, hurry)
+	if len(sessions) > 0 || err != nil || self.offers.waiting {
 		if err != nil {
 			wait = vault.agents.settings.WatchRetryWait
 		}

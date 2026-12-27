@@ -150,6 +150,8 @@ type ProgramListAgent struct {
 	// The status's state, "" where none was written, its push time, and the run it is of.
 	State      AgentState
 	StatusTime time.Time
+	// The status is a kept one, written seldom (AgentStatusRead.Kept).
+	StatusKept bool
 	RunId      Id
 	// The status's line of what the agent does, and its plan, nil for none (§20.6; UI-27).
 	Activity string
@@ -615,6 +617,7 @@ type programLiveAgent struct {
 	// The status's line, push time and plan; this device's Harness's measure and agent, nil for another's.
 	activity   string
 	statusTime time.Time
+	statusKept bool
 	work       *AgentWorkSnapshot
 	workWaits  *AgentStatusWaits
 	measured   *AgentWorkMember
@@ -633,7 +636,7 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 			name: card.Name, agentId: card.AgentId, program: card.Program, parent: card.Parent, model: card.Model,
 			harness: card.Harness, state: card.State, runId: card.RunId, started: card.Started, retired: card.Retired,
 			running: self.statusRunning(card, read.now), place: self.placeOf(card.SidecarId, card.Host, card.Enclave),
-			activity: card.Activity, statusTime: card.StatusTime, work: card.Work, workWaits: card.WorkWaits,
+			activity: card.Activity, statusTime: card.StatusTime, statusKept: card.StatusKept, work: card.Work, workWaits: card.WorkWaits,
 		}
 		agents = append(agents, agent)
 		if card.AgentId != (Id{}) {
@@ -671,7 +674,12 @@ func (self *ProgramList) statusRunning(card *ProgramListAgent, now time.Time) bo
 	default:
 		return false
 	}
-	return now.Sub(card.StatusTime) < self.settings.StatusStaleAfter
+	return now.Sub(card.StatusTime) < self.settings.statusStaleAfter(card.StatusKept)
+}
+
+// StatusStaleAfter, or as long as a kept status holds.
+func (self *ProgramSettings) statusStaleAfter(kept bool) time.Duration {
+	return DefaultSkillSettings().statusAgeLimit(self.StatusStaleAfter, kept)
 }
 
 // Where sidecarId is: this device, an enclave, or another device by the config's name.
@@ -1388,7 +1396,7 @@ func programListAgentOf(agent *AgentRead) *ProgramListAgent {
 		Retired: card.IsRetired(),
 	}
 	if status := agent.Status; status != nil && status.Status != nil {
-		row.State, row.StatusTime, row.RunId = status.State, status.Time, status.Status.RunId
+		row.State, row.StatusTime, row.StatusKept, row.RunId = status.State, status.Time, status.Kept, status.Status.RunId
 		row.Activity, row.Work = status.Status.Activity, status.Status.Work
 		row.WorkWaits = status.Status.WorkWaits.copy()
 	}

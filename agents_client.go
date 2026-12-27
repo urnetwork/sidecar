@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The component's name, and its directory and seal class in the device's sealed store.
@@ -311,6 +313,27 @@ func (self *AgentsClient) AgentRepoLabeled(ctx context.Context, memberId Id, nam
 		return false, err
 	}
 	return place.authority.MemberAgentRepoLabeled(memberId, repoId, labelMac), nil
+}
+
+// How a file of which only the newest version matters is written to repo: versionless, or as its path is while the
+// network can't hold versionless files yet (DESIGN §19.11's format2 gate), which keeps every version for good. kept
+// says which, and a writer of a kept file writes seldom.
+func agentsLatestVersioning(repo AgentsRepoAccess) (versioning string, kept bool) {
+	if gated, ok := repo.(interface{ KeepsVersions() bool }); ok && gated.KeepsVersions() {
+		return EvsVersioningKeepSetting, true
+	}
+	return EvsVersioningOff, false
+}
+
+// The times of the last 24 hours, for a limit by the day on what is kept for good.
+func keptDayTimes(times []time.Time, now time.Time) []time.Time {
+	return slices.DeleteFunc(times, func(at time.Time) bool { return 24*time.Hour <= now.Sub(at) })
+}
+
+// Whether a file read with this versioning is one agentsLatestVersioning wrote, in either form.
+func agentsLatestVersioned(versioning uint32) bool {
+	return versioning == uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) ||
+		versioning == uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
 }
 
 // The place, its agents repo required.

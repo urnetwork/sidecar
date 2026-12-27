@@ -95,6 +95,16 @@ type SkillSettings struct {
 	// How old a status reads offline (§20.6): 15 minutes, the clearly intended reading of "whose sidecar holds no live
 	// client", since no reader sees another sidecar's clients. Positive.
 	OfflineAfter time.Duration
+	// While the network keeps every version of a status for good (agentsLatestVersioning), one is written where it tells
+	// another device something, and reads offline later. How often an open run's status is written with nothing but what
+	// it does right now new: an hour. Positive.
+	StatusKeptRefreshInterval time.Duration
+	// How old such a status reads offline: 75 minutes, past StatusKeptRefreshInterval by its retries. Positive.
+	KeptOfflineAfter time.Duration
+	// How many changes of an agent's state are written in 24 hours at most a StatusMinInterval apart, 20, and how far
+	// apart the ones after them are: 15 minutes. Positive.
+	StatusKeptDayCount int
+	StatusKeptInterval time.Duration
 	// The longest activity a status carries, in characters (§20.6): 200. A format limit. Positive.
 	StatusActivityCharCount int
 	// The longest task a status carries, in characters (§20.6): 120. A format limit. Positive.
@@ -287,20 +297,24 @@ func DefaultSkillSettings() *SkillSettings {
 
 		InstalledRefreshInterval: 10 * time.Minute,
 
-		StatusMinInterval:       time.Minute,
-		StatusRefreshInterval:   5 * time.Minute,
-		OfflineAfter:            15 * time.Minute,
-		StatusActivityCharCount: 200,
-		StatusTaskCharCount:     120,
-		StatusMaxByteCount:      2 * 1024,
-		SummaryByteCount:        8 * 1024,
-		SummaryMinutes:          15,
-		SummaryMinutesMin:       5,
-		SummaryMinutesMax:       60,
-		SummaryReminderCount:    2,
-		SummaryFactCount:        16,
-		SummaryHistoryMaxCount:  256,
-		StubByteCount:           4 * 1024,
+		StatusMinInterval:         time.Minute,
+		StatusRefreshInterval:     5 * time.Minute,
+		OfflineAfter:              15 * time.Minute,
+		StatusKeptRefreshInterval: time.Hour,
+		KeptOfflineAfter:          75 * time.Minute,
+		StatusKeptDayCount:        20,
+		StatusKeptInterval:        15 * time.Minute,
+		StatusActivityCharCount:   200,
+		StatusTaskCharCount:       120,
+		StatusMaxByteCount:        2 * 1024,
+		SummaryByteCount:          8 * 1024,
+		SummaryMinutes:            15,
+		SummaryMinutesMin:         5,
+		SummaryMinutesMax:         60,
+		SummaryReminderCount:      2,
+		SummaryFactCount:          16,
+		SummaryHistoryMaxCount:    256,
+		StubByteCount:             4 * 1024,
 
 		WorkPlanReminderTurnCount: 5,
 		WorkPlanReminderMaxCount:  2,

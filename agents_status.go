@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // An agent's live status (DESIGN-COMPUTE §20.6, R-SKILL-6, D-SKILL-2; SKILL-M11-03): status/<name>.json in its
-// member's agents repo, versionless (DESIGN §11.7), so only the newest stands, written mechanically with no model call:
+// member's agents repo, versionless (DESIGN §11.7), so only the newest stands, or with every version kept while the
+// network can't hold versionless files yet (agentsLatestVersioning), written mechanically with no model call:
 //
 //	{"state": "working|waiting|idle|blocked|offline", "activity": "<= 200 chars", "task": "<= 120 chars",
 //	 "updated": "<RFC 3339, UTC>", "run_id": "<32 hex>" | "", "stopped": true, "work": <optional bounded plan>}
@@ -13,8 +14,7 @@
 // appear in work_waits. Both use the same sealed file, writer and minute gate (QD-1862, QD-2082).
 //
 //	write     AgentsClient.WriteStatus, by the card's own sidecar alone (agentsReaderCheck's writer), its push sealing
-//	          the agent's id and the run's tainted bit; EvsWriteOptions{Versioning: off}, which format 2's gate makes
-//	          versionless and which outside the gate keeps every version. A write that loses a versionless race
+//	          the agent's id and the run's tainted bit. A write that loses a versionless race
 //	          (ErrEvsVersionlessConflict) is never written again over the winner: the next note writes anew
 //	when      AgentStatusWriter, one a network, whose goroutine writes a noted status at most once a
 //	          SkillSettings.StatusMinInterval, the newest note winning, and while a run stays open writes its last
@@ -22,6 +22,11 @@
 //	          from the Harness's turn hooks (a turn's start and end, ordinary settlement, and tool execution including approval waits)
 //	          and from ur hook (mcp/hook.go: SessionStart, PreToolUse, Stop), and return at once: no hook waits on a
 //	          write
+//	kept      a kept version stays for good, so while they are kept a status is written for a new run, for a changed
+//	          state, 20 times in 24 hours at most a minute apart and then once a StatusKeptInterval, and else once a
+//	          StatusKeptRefreshInterval, which takes along what the agent does. Its reader holds it for
+//	          KeptOfflineAfter, and a run that ended is written offline (keptDueWithLock). Every list gives a status's
+//	          age beside it
 //	read      held to the card's own sidecar as cards are (agentsReaderCheck): the newest version that sidecar
 //	          pushed, every other passed over and alarmed once a push; a status older than SkillSettings.OfflineAfter
 //	          reads offline, the clearly intended reading of "whose sidecar holds no live client", since no reader sees
@@ -50,6 +55,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // What a status says an agent is doing (§20.6).
@@ -486,12 +493,13 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 	}
 	agentId := read.Card.AgentId
 	key := place.agentsRepoId.String()
+	versioning, _ := agentsLatestVersioning(place.agentsRepo)
 	testHookBarrier(agentsStatusWriteBefore, key)
 	_, err = place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{
 		Writes: []*EvsPathWrite{{
 			Path:    agentStatusPath(write.Name),
 			Content: bytes.NewReader(data),
-			Options: &EvsWriteOptions{Versioning: EvsVersioningOff},
+			Options: &EvsWriteOptions{Versioning: versioning},
 		}},
 		AgentId: &agentId,
 		Tainted: write.Tainted,
@@ -508,8 +516,11 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 type AgentStatusRead struct {
 	// The status as written, nil where no version its writer pushed stands.
 	Status *AgentStatus
-	// What a reader shows: the written state, or offline once the push is older than SkillSettings.OfflineAfter.
+	// What a reader shows: the written state, or offline once the push is older than SkillSettings.OfflineAfter, or
+	// KeptOfflineAfter for a Kept one.
 	State AgentState
+	// The network kept every version when it was written, so its writer wrote seldom.
+	Kept bool
 	// The push's time and how long ago it was.
 	Time time.Time
 	Age  time.Duration
@@ -583,16 +594,26 @@ func agentsReadStatus(ctx context.Context, repo AgentsRepoAccess, authority Agen
 		read.Status, read.State, read.Version, read.WriterSidecarId, read.Time = status, status.State, version.Version, version.SignerSidecarId, version.Time
 		if info != nil {
 			read.Provenance = info.Provenance
+			read.Kept = info.Versioning == uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
 		}
 		status.checkWaitWriter(card, read.Provenance)
 		read.Age = max(now.Sub(version.Time), 0)
-		if settings.OfflineAfter <= read.Age {
+		if settings.statusAgeLimit(settings.OfflineAfter, read.Kept) <= read.Age {
 			read.State = AgentStateOffline
 		}
 		read.Trusted = agentsTextTrusted(authority, memberId, version.SignerSidecarId, read.Provenance)
 		return read, nil
 	}
 	return read, nil
+}
+
+// How old a status may be for a reader that holds one to limit: a kept one is written seldom, and holds for
+// KeptOfflineAfter.
+func (self *SkillSettings) statusAgeLimit(limit time.Duration, kept bool) time.Duration {
+	if kept && 0 < limit {
+		return max(limit, self.KeptOfflineAfter)
+	}
+	return limit
 }
 
 // The status of the agent at name, held to its writer: no status where none stands.
@@ -651,6 +672,8 @@ type agentStatusLine struct {
 	lastTainted bool
 	lastAt      time.Time
 	written     bool
+	// the last 24 hours' writes of a changed state while versions are kept, oldest first
+	keptTimes []time.Time
 	// The latest status is also available while that note's job is in flight.
 	latest *AgentStatus
 	work   *agentStatusWork
@@ -677,17 +700,63 @@ func (self *agentStatusLine) dueWithLock(settings *SkillSettings) (time.Time, bo
 		}
 		return self.lastAt.Add(settings.StatusMinInterval), true
 	}
-	if self.done != nil {
-		select {
-		case <-self.done:
-			self.open = false
-			self.work = nil
-			return time.Time{}, false
-		default:
-		}
+	if self.endedWithLock() {
+		return time.Time{}, false
 	}
 	if self.open && self.last != nil {
 		return self.lastAt.Add(settings.StatusRefreshInterval), true
+	}
+	return time.Time{}, false
+}
+
+// Whether the run's end was heard, which closes the line.
+func (self *agentStatusLine) endedWithLock() bool {
+	if self.done == nil {
+		return false
+	}
+	select {
+	case <-self.done:
+		self.open = false
+		self.work = nil
+		return true
+	default:
+		return false
+	}
+}
+
+// Whether the pending note says another state than the last status written, and not only what the agent does right now.
+func (self *agentStatusLine) stateChangedWithLock() bool {
+	return self.pending != nil && (self.last == nil || self.pending.State != self.last.State ||
+		self.pending.Stopped != self.last.Stopped || self.pending.RunId != self.last.RunId)
+}
+
+// As dueWithLock, for a network that keeps every version for good: a status is written where it tells another device
+// something. A new run, or a summary, comes a StatusMinInterval after the last write. So does a changed state, and past
+// StatusKeptDayCount of them in 24 hours a StatusKeptInterval after it. What the agent does right now goes with the
+// next of these, or with an open line's refresh. A line that closed says offline when its last status would read so in
+// a network that keeps none, so a run that ended isn't shown as working until KeptOfflineAfter.
+func (self *agentStatusLine) keptDueWithLock(settings *SkillSettings, now time.Time) (time.Time, bool) {
+	if self.foreign {
+		return time.Time{}, false
+	}
+	if self.pending == nil && self.last == nil {
+		return time.Time{}, false
+	}
+	if !self.written {
+		return time.Time{}, true
+	}
+	self.endedWithLock()
+	self.keptTimes = keptDayTimes(self.keptTimes, now)
+	switch {
+	case self.pendingSummary != nil || self.stateChangedWithLock() &&
+		(self.last == nil || self.pending.RunId != self.last.RunId || len(self.keptTimes) < settings.StatusKeptDayCount):
+		return self.lastAt.Add(settings.StatusMinInterval), true
+	case self.stateChangedWithLock():
+		return self.lastAt.Add(settings.StatusKeptInterval), true
+	case self.open:
+		return self.lastAt.Add(settings.StatusKeptRefreshInterval), true
+	case self.last.State != AgentStateOffline:
+		return self.lastAt.Add(settings.OfflineAfter), true
 	}
 	return time.Time{}, false
 }
@@ -715,6 +784,8 @@ type AgentStatusWriter struct {
 
 	stateLock sync.Mutex
 	lines     map[AgentName]*agentStatusLine
+	// each status written stays for good (agentsLatestVersioning), as of the round's start
+	kept bool
 }
 
 // The status writer's compute component's name.
@@ -896,9 +967,30 @@ type agentStatusJob struct {
 	summary          *AgentSummary
 	register         *AgentRegisterArgs
 	refresh          bool
+	changed          bool
 	statusReturnedAt time.Time
 	statusPublished  bool
 	work             *agentStatusWork
+}
+
+// Looks whether the network keeps every version by now: false where there is nothing to write, or nowhere.
+func (self *AgentStatusWriter) checkKept() {
+	idle := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return len(self.lines) == 0
+	}()
+	kept := false
+	if !idle {
+		if client, err := self.client(); err == nil {
+			if place, err := client.placeWithRepo(); err == nil {
+				_, kept = agentsLatestVersioning(place.agentsRepo)
+			}
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.kept = kept
 }
 
 // The jobs due at now, and how long until the next one; 0 waits for a note.
@@ -909,6 +1001,13 @@ func (self *AgentStatusWriter) takeDue(now time.Time) ([]*agentStatusJob, time.T
 	next := time.Time{}
 	for _, line := range self.lines {
 		at, due := line.dueWithLock(self.settings)
+		if self.kept {
+			at, due = line.keptDueWithLock(self.settings, now)
+			if look := now.Add(self.settings.StatusRefreshInterval); line.open && (next.IsZero() || look.Before(next)) {
+				// nothing wakes the writer where a run closes, so an open line is looked at meanwhile
+				next = look
+			}
+		}
 		if !due {
 			continue
 		}
@@ -918,7 +1017,11 @@ func (self *AgentStatusWriter) takeDue(now time.Time) ([]*agentStatusJob, time.T
 			}
 			continue
 		}
-		job := &agentStatusJob{name: line.name, register: line.register, work: line.work}
+		job := &agentStatusJob{name: line.name, register: line.register, work: line.work, changed: line.stateChangedWithLock()}
+		if self.kept && !line.open && !job.changed {
+			// closed, and nothing else to say
+			line.pending = nil
+		}
 		switch {
 		case line.pending != nil:
 			job.status, job.tainted, job.toolRun = line.pending, line.pendingTainted, line.pendingToolRun
@@ -927,6 +1030,9 @@ func (self *AgentStatusWriter) takeDue(now time.Time) ([]*agentStatusJob, time.T
 		case line.pendingSummary == nil:
 			refreshed := *line.last
 			refreshed.Updated = now
+			if self.kept && !line.open {
+				refreshed.State = AgentStateOffline
+			}
 			job.status, job.tainted, job.refresh = &refreshed, line.lastTainted, true
 		default:
 			// a summary with no status written yet: noted with its status, so wait for one
@@ -960,7 +1066,14 @@ func (self *AgentStatusWriter) settle(job *agentStatusJob, err error) {
 	}
 	if job.statusPublished {
 		line.last, line.lastTainted = job.status, job.tainted
+		if self.kept && job.changed {
+			line.keptTimes = append(line.keptTimes, line.lastAt)
+		}
 		return
+	}
+	if self.kept && job.changed && line.open && line.pending == nil && !errors.Is(err, ErrEvsVersionlessConflict) {
+		// the next refresh is far, and would say the state before this one
+		line.pending, line.pendingTainted, line.pendingToolRun = job.status, job.tainted, job.toolRun
 	}
 	switch {
 	case errors.Is(err, ErrAgentCardAbsent), errors.Is(err, ErrAgentsNotWriter):
@@ -1051,6 +1164,7 @@ func (self *AgentStatusWriter) run() {
 	// select takes either of its ready cases at random: a note's or a due time's signal taken as the writer closed reads
 	// as the end
 	for self.ctx.Err() == nil {
+		self.checkKept()
 		jobs, next := self.takeDue(self.clock.Now())
 		for _, job := range jobs {
 			err := self.write(job)

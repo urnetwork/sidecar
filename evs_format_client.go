@@ -61,6 +61,12 @@ func (self *EvsClient) Format2Admitted() bool {
 	return known && admitted
 }
 
+// Whether every version this device writes to the repo is kept for good: outside the format2 gate, and while nobody
+// has said. A file of which only the newest version matters is written seldom then.
+func (self *EvsRepo) KeepsVersions() bool {
+	return !self.client.Format2Admitted()
+}
+
 // Installs the verifying reader and binds rollout to this enrolled host's current, signed membership. The first
 // matching host binding also owns the attached client's approval lookups, and applies the executed drops the client
 // reads (evs_drop_apply.go). The server enforces each format-2 write.

@@ -16,6 +16,13 @@ import (
 type testAttachedVaultRepo struct {
 	AgentsRepoAccess
 	t *testing.T
+	// the network can't hold versionless files yet
+	kept bool
+}
+
+// See agentsLatestVersioning.
+func (self *testAttachedVaultRepo) KeepsVersions() bool {
+	return self.kept
 }
 
 // Inspect the actual write options before giving the test repo the change.
@@ -25,8 +32,8 @@ func (self *testAttachedVaultRepo) WritePaths(ctx context.Context, args *EvsWrit
 		self.t.Fatal("unexpected writer")
 	}
 	options, ok := args.Writes[0].Options.(*EvsWriteOptions)
-	if !ok || options.Versioning != EvsVersioningOff {
-		self.t.Fatal("device file retained old versions")
+	if want, _ := agentsLatestVersioning(self); !ok || options.Versioning != want {
+		self.t.Fatal("the device file isn't written as the network holds it")
 	}
 	return self.AgentsRepoAccess.WritePaths(ctx, args)
 }
@@ -40,6 +47,9 @@ func (self *testAttachedVaultRepo) ReadHead(ctx context.Context, args *EvsReadAr
 	info, err := self.AgentsRepoAccess.ReadHead(ctx, args, out)
 	if err == nil {
 		info.Versioning = uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
+		if self.kept {
+			info.Versioning = uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
+		}
 	}
 	return info, err
 }

@@ -29,7 +29,9 @@ type testAgentsVersion struct {
 	time    time.Time
 	removed bool
 	created bool
-	data    []byte
+	// written while the network kept every version
+	kept bool
+	data []byte
 	// what a read of its content answers instead, nil for the content
 	readErr error
 	// the authorization pin its push was signed at
@@ -136,6 +138,9 @@ func (self *testAgentsRepoAs) ReadHead(ctx context.Context, args *EvsReadArgs, o
 	}
 	info := &EvsFileInfo{Path: args.Path, Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer,
 		Time: version.time, Size: uint64(len(version.data)), GitOid: sha1.Sum(version.data)}
+	if strings.HasPrefix(args.Path, agentStatusDirectory+"/") && !version.kept {
+		info.Versioning = uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
+	}
 	if !version.noProvenance {
 		info.Provenance = &EvsPushProvenance{State: EvsProvenanceUnattributed, Tainted: version.tainted, Imported: version.imported, LimitedUse: version.limitedUse}
 		if version.agentId != nil {
@@ -144,6 +149,13 @@ func (self *testAgentsRepoAs) ReadHead(ctx context.Context, args *EvsReadArgs, o
 		}
 	}
 	return info, nil
+}
+
+// The network can't hold versionless files yet.
+func (self *testAgentsRepoAs) KeepsVersions() bool {
+	self.repo.world.stateLock.Lock()
+	defer self.repo.world.stateLock.Unlock()
+	return self.repo.world.keepsVersions
 }
 
 func (self *testAgentsRepoAs) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
@@ -157,6 +169,9 @@ func (self *testAgentsRepoAs) WritePaths(ctx context.Context, args *EvsWritePath
 	}
 	result := &EvsWritePathsResult{}
 	for _, write := range args.Writes {
+		if options, ok := write.Options.(*EvsWriteOptions); ok && options.Versioning == EvsVersioningOff && self.repo.world.keepsVersions {
+			return nil, ErrEvsFormatUnsupported
+		}
 		newest := self.repo.newest(write.Path)
 		standing := uint64(0)
 		if newest != nil && !newest.removed {
@@ -184,6 +199,7 @@ func (self *testAgentsRepoAs) WritePaths(ctx context.Context, args *EvsWritePath
 			}
 		}
 		result.PathVersions = append(result.PathVersions, self.repo.putAs(self.signer, write.Path, data, args.Tainted, args.AgentId))
+		self.repo.newest(write.Path).kept = self.repo.world.keepsVersions
 	}
 	self.repo.world.writeCount += 1
 	if 0 < self.repo.world.loseAnswers {
@@ -345,6 +361,8 @@ type testAgentCardsWorld struct {
 	labelKey        *AgentRepoLabelKey
 	writeRefused    map[Id]bool
 	writeCount      int
+	// the network can't hold versionless files yet, and refuses one
+	keepsVersions bool
 	// the versions listed and the contents read by every device so far, and the pin the next version is signed at
 	versionReadCount int
 	byteReadCount    int
