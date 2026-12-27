@@ -60,6 +60,23 @@ func TestABrowserIsStaleOnceItSignedNoKeyFor90Days(t *testing.T) {
 	}
 }
 
+// A network that set fewer days than a browser that runs may be from its next key calls none closed that runs: it takes 14.
+func TestNoNetworkCallsABrowserThatRunsClosed(t *testing.T) {
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	reader := world.flow(world.a)
+	world.flow(world.p)
+	gkmWorkerUseState(world, reader, 1)
+	for _, each := range []struct {
+		advance time.Duration
+		stale   bool
+	}{{7 * 24 * time.Hour, false}, {7*24*time.Hour - time.Second, false}, {time.Second, true}} {
+		world.advance(each.advance)
+		if use := gkmWorkerUseOf(t, world, reader, world.p); use == nil || use.Stale != each.stale || use.StaleDays != 14 {
+			t.Fatalf("after %s more: %+v", each.advance, use)
+		}
+	}
+}
+
 // What gkm doesn't hold or can't prove is no answer, so that nobody is removed for it, and a network whose state gives
 // no stale_leaf_days calls nobody stale.
 func TestABrowserIsNotStaleWithoutProof(t *testing.T) {

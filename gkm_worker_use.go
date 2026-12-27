@@ -4,8 +4,9 @@
 // has been closed, give or take those 7 days.
 //
 //	last use   the key's not_after less its 7 days, or when the log let the browser in where that is later
-//	stale      stale_leaf_days (90 unless the network set another number) past that, for a browser that stands and that
-//	           nothing holds back: a parked one can't sign a key
+//	stale      stale_leaf_days (90 unless the network set another number, and never under 14, since a browser that runs
+//	           may be 7 days from its next key) past that, for a browser that stands and that nothing holds back: a
+//	           parked one can't sign a key
 //	unknown    a browser that gkm has no key of, or one that doesn't verify under the identity key the log admits: it
 //	           has none in the answer, and so is never revoked for it
 //
@@ -28,6 +29,9 @@ import (
 
 var _ SidecarWorkerUseView = (*GkmGroupClient)(nil)
 
+// The fewest days after which a browser counts as closed, whatever the network set: twice what a key that runs lasts.
+const gkmWorkerStaleDaysMin = 14
+
 // When each of workerIds last ran. See the file header.
 func (self *GkmGroupClient) WorkerUses(ctx context.Context, workerIds []Id) ([]*SidecarWorkerUse, error) {
 	state, err := self.currentState()
@@ -36,8 +40,8 @@ func (self *GkmGroupClient) WorkerUses(ctx context.Context, workerIds []Id) ([]*
 	}
 	staleDays := uint32(0)
 	if settings, ok := state.(interface{ StaleLeafDays() (uint32, bool) }); ok {
-		if days, known := settings.StaleLeafDays(); known {
-			staleDays = days
+		if days, known := settings.StaleLeafDays(); known && days != 0 {
+			staleDays = max(days, gkmWorkerStaleDaysMin)
 		}
 	}
 	now := self.clock.Now()
@@ -62,6 +66,7 @@ func (self *GkmGroupClient) WorkerUses(ctx context.Context, workerIds []Id) ([]*
 			uses = append(uses, &SidecarWorkerUse{
 				WorkerId:   workerId,
 				LastChange: lastChange,
+				StaleDays:  int64(staleDays),
 				Stale: staleDays != 0 && gkmRowStanding(row) &&
 					!now.Before(lastChange.Add(time.Duration(staleDays)*24*time.Hour)),
 			})
