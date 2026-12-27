@@ -240,11 +240,14 @@ type TlsListenFacts struct {
 	// reads it (model.CheckGrantActivationLimits): what Community's live tls/ names are counted against (D-TLS-16).
 	// Negative for no limit, which api answers while the limits ship dark and for Pro and Team, which count theirs at
 	// grant activation and never read it here; 0, as facts from a source that does not read it hold, takes no new
-	// endpoint.
+	// endpoint. Of the network's own hosts, those that a standing's cap counts by themselves are taken off already.
 	TlsEndpoints int64 `json:"tls_endpoints"`
+	// Under a standing's cap alone, the names that the network's own hosts lead to, tls/443/<owner>, each once: a page
+	// and its own host take one endpoint together, whether the page is live or not (owner decision 1544).
+	TlsEndpointHostNames []string `json:"tls_endpoint_host_names,omitempty"`
 	// What a new endpoint past TlsEndpoints is refused with: the limit as its person reads it, whose Used is what counts
-	// toward it beside the live names, a host on an own domain in the network's first days. nil from a source that does
-	// not say it, and then the refusal is the limit and the names alone.
+	// toward it beside the live names and TlsEndpointHostNames, a further own host of one page in the network's first
+	// days. nil from a source that does not say it, and then the refusal is the limit and those names alone.
 	TlsEndpointsRefusal *sidecar.QuotaRefusal `json:"tls_endpoints_refusal,omitempty"`
 	// Whether the network has a mail_network row (§15.15), which §13.9's system publish needs.
 	MailNetwork bool `json:"mail_network"`
@@ -951,7 +954,8 @@ func tlsCommunityTicketGrant(listener *SocketStoreListener) *socketTicketGrant {
 // negative for none. A name that holds a live lease is a renewal and passes whatever the limit became. A new name is refused once
 // the network's other endpoints are at or past limit: its other live tls/ names in the listing, the system publish's
 // never counted, and the names this process passed as new within LiveNamesAdmitHold, whose page may not be written
-// yet; one that passes is held in turn. A count that does not read is a plan's, so it lets the name in, held as any
+// yet; one that passes is held in turn. A name that an own host of the network leads to (facts.TlsEndpointHostNames)
+// takes its endpoint live or not, so it is counted as the held ones are. A count that does not read is a plan's, so it lets the name in, held as any
 // other; for a standing's cap, which guards against abuse, it answers unavailable.
 func (self *TlsNamespaceHooks) countEndpoints(ctx context.Context, networkId connect.Id, name string, facts *TlsListenFacts, now time.Time) error {
 	limit := facts.TlsEndpoints
@@ -987,6 +991,11 @@ func (self *TlsNamespaceHooks) countEndpoints(ctx context.Context, networkId con
 	}
 	if 0 < len(listeners) {
 		return nil
+	}
+	for _, hostName := range facts.TlsEndpointHostNames {
+		if hostName != name && !slices.Contains(heldNames, hostName) {
+			heldNames = append(heldNames, hostName)
+		}
 	}
 	// the held names are counted from memory, whether the listing holds them yet or not
 	exclude := append([]string{name, sidecar.SocketSystemPublishName}, heldNames...)

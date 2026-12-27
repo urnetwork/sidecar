@@ -228,7 +228,9 @@ ur login --separate     signs in to ur on its own, and asks nothing about the ap
   1231). The line on the terminal says so there, and nothing is offered. The Flatpak on Linux is a device of its own too.
 - Where this computer's keys are lost, `ur login` offers no app, and says what brings them back.
 - What ur goes by is that the app asked this daemon. It reads no app's sign-in and compares nothing of the machine.
-- `--invite` and `--replace` ask nothing about the app.
+- `--replace` asks nothing about the app, and neither does `--invite`, which joins a Team. Where the app has set this
+  computer up, `ur login --invite` says before the sign-in that the app keeps its own network and that ur joins the Team
+  beside it. A link for the app's own network is refused there, and the invitation isn't used: ur works in it already.
 
 ## ur login --device (§5.6, §7.8; RFC 8628)
 

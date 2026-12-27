@@ -206,6 +206,38 @@ func TestTlsCommunityRefusalNamesTheLimit(t *testing.T) {
 	}
 }
 
+// Under a standing's cap a page takes one endpoint together with the network's own host that leads to it, live or not,
+// and another page beside them is a second (owner decision 1544).
+func TestTlsCommunityAPageAndItsOwnHostAreOneEndpoint(t *testing.T) {
+	liveNames := &testTlsLiveNames{}
+	scene := newTestTlsCommunityScene(t, liveNames)
+	scene.facts.TlsEndpointHostNames = []string{"tls/443/blog"}
+	scene.setName("tls/443/shop")
+	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+		t.Fatalf("a page beside another name's host answered %v", err)
+	}
+	scene.setName("tls/443/blog")
+	if err := scene.validate(); err != nil {
+		t.Fatalf("the page that the host leads to: %v", err)
+	}
+	// live, held or both, it is never counted twice
+	liveNames.setNames("tls/443/blog")
+	scene.setName("tls/443/shop")
+	for _, past := range []bool{false, true} {
+		if past {
+			testTlsCommunityPastHolds(scene)
+		}
+		scene.facts.TlsEndpoints = 1
+		if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+			t.Fatalf("a second page beside a page with its host answered %v", err)
+		}
+	}
+	scene.facts.TlsEndpoints = 2
+	if err := scene.validate(); err != nil {
+		t.Fatalf("a second page where two endpoints are allowed: %v", err)
+	}
+}
+
 // One page's entries are judged before any is written: a new name that passed holds its endpoint against the next,
 // for LiveNamesAdmitHold, whether or not the listing shows it yet, and is never counted twice once it does.
 func TestTlsCommunityNewNamesHoldTheirEndpoint(t *testing.T) {

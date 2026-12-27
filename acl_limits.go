@@ -125,7 +125,11 @@ func AclGrantActivateAsk(activate *protocol.GrantActivate) (*AclGrantAsk, error)
 // QuotaRefusal whose Used is the endpoints active. A grant that publishes nothing, or only endpoints already active,
 // takes no unit. A negative limit has none, and zero refuses any new endpoint. Only the activation is judged: a grant
 // already active keeps running through a downgrade until it expires, and an expired one frees its unit.
-func AclCheckTlsEndpoints(state *AclState, ask *AclGrantAsk, timeMs int64, limit int64, upgrade bool) *QuotaRefusal {
+//
+// hostNames are the endpoints that hosts on the network's own domains lead to, where they count beside its names, under
+// its standing's cap alone (owner decisions 1509, 1544): each takes one unit whether or not a grant publishes it, so a
+// page and its own host are one.
+func AclCheckTlsEndpoints(state *AclState, ask *AclGrantAsk, timeMs int64, limit int64, upgrade bool, hostNames ...string) *QuotaRefusal {
 	if !slices.Contains(ask.Allow, protocol.AclAction_ACL_ACTION_PUBLISH) {
 		return nil
 	}
@@ -136,7 +140,14 @@ func AclCheckTlsEndpoints(state *AclState, ask *AclGrantAsk, timeMs int64, limit
 			added[name] = true
 		}
 	}
-	if len(added) == 0 || limit < 0 || int64(len(active)+len(added)) <= limit {
+	if len(added) == 0 || limit < 0 {
+		return nil
+	}
+	for _, name := range hostNames {
+		active[name] = true
+		delete(added, name)
+	}
+	if int64(len(active)+len(added)) <= limit {
 		return nil
 	}
 	return &QuotaRefusal{
