@@ -82,13 +82,14 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 		}
 		held, err := mirror.Store().Has(object)
 		return err == nil && !held, err
-	})
+	}, func(*protocol.EvsListedObject) {})
 }
 
 // The first key whose copy differs. A fresh cross-log arrival must match in both directions. The destination
 // admin files a new boundary for each copied ref, which replaces its old source reseed marker. unnamed says whether no
-// version of the source names an object that the destination lacks.
-func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, merge bool, unnamed func(key string) (bool, error)) (string, error) {
+// version of the source names an object that the destination lacks; matched gets each object that both hold, as the
+// destination listed it.
+func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, merge bool, unnamed func(key string) (bool, error), matched func(object *protocol.EvsListedObject)) (string, error) {
 	// the destination's list streams beside the source's: a goroutine walks it, handing each object over one at a time
 	type listed struct {
 		object *protocol.EvsListedObject
@@ -160,6 +161,7 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 			mismatch = object.GetKey()
 			return errStorageMigrateStop
 		}
+		matched(held)
 		return next()
 	})
 	if err != nil && !errors.Is(err, errStorageMigrateStop) {

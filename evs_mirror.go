@@ -109,6 +109,9 @@ type EvsMirror struct {
 	store    *EvsMirrorStore
 	settings *EvsMirrorSettings
 
+	// told of each object newly held, by its bytes; nil for nobody (storage_home_engine.go)
+	copied func(byteCount int64) error
+
 	// one sync or check at a time, so two never race a ref's raise or the state file
 	runLock sync.Mutex
 }
