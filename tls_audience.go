@@ -501,6 +501,11 @@ func (self *TlsFront) pathGrant(grant *TlsPublishGrant, path string) (*TlsPublis
 func (self *tlsAudienceCheck) checkRaw(conn *TlsFrontConn) *tlsAudiencePass {
 	testHookBarrier("tls.front_audience.before", conn.barrierKey)
 	defer testHookBarrier("tls.front_audience.after", conn.barrierKey)
+	return self.rawPass(conn)
+}
+
+// checkRaw's own reading, which a connection that goes on is held to again (TlsFrontConn.recheck).
+func (self *tlsAudienceCheck) rawPass(conn *TlsFrontConn) *tlsAudiencePass {
 	grant := self.grant(protocol.AclAppMode_ACL_APP_MODE_RAW, self.front.clock.Now())
 	if grant == nil {
 		return nil
@@ -521,6 +526,22 @@ func (self *tlsAudienceCheck) checkRaw(conn *TlsFrontConn) *tlsAudiencePass {
 func (self *tlsAudienceCheck) checkHttp(r *http.Request, conn *TlsFrontConn, view *tlsHttpSessionView) *tlsAudienceVerdict {
 	testHookBarrier("tls.front_audience.before", conn.barrierKey)
 	defer testHookBarrier("tls.front_audience.after", conn.barrierKey)
+	return self.httpVerdict(r, conn, view)
+}
+
+// Whether the request that pass let through would pass now, as the visitor it passed as: a WebSocket or a long answer
+// goes on no longer than a new request could begin. A visitor who signed in and no longer counts ends on an optional
+// route too, where the service still takes them for who they were. A public route or endpoint takes anyone.
+func (self *tlsAudienceCheck) stillPasses(r *http.Request, conn *TlsFrontConn, view *tlsHttpSessionView, pass *tlsAudiencePass) bool {
+	verdict := self.httpVerdict(r, conn, view)
+	if verdict.outcome != tlsAudiencePassed {
+		return false
+	}
+	return pass.session == nil || verdict.pass.session != nil || verdict.pass.route != AclTlsRouteModeOptional
+}
+
+// checkHttp's own reading of a request.
+func (self *tlsAudienceCheck) httpVerdict(r *http.Request, conn *TlsFrontConn, view *tlsHttpSessionView) *tlsAudienceVerdict {
 	now := self.front.clock.Now()
 	grant := self.grant(protocol.AclAppMode_ACL_APP_MODE_HTTP, now)
 	if grant == nil {
