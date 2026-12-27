@@ -83,7 +83,7 @@ func (self *RecordEraser) RunEntries(ctx context.Context, logId Id, runId Id, sc
 		return entryIds, nil
 	}
 	for _, entry := range log.shownWithLock() {
-		if !bytes.Equal(entry.Header.Header.GetRunId(), runId[:]) || entry.State.KeyGone() && entry.State != RecordEntryRedacted || entry.Kind().Class() == RecordClassLog {
+		if !bytes.Equal(entry.Header.Header.GetRunId(), runId[:]) || recordEraseGone(entry.State) || entry.Kind().Class() == RecordClassLog {
 			continue
 		}
 		kind := entry.Kind()
@@ -327,15 +327,23 @@ func (self *RecordEraser) eraseInRoom(ctx context.Context, args *RecordEraseArgs
 	return results, nil
 }
 
-// What a prune of context history asks (`ur record erase --run`, the sdk's Prune): a run's entries by scope, or entries
-// by id, each session entry's blobs with it.
+// What a prune asks (`ur record erase`, the apps' page Erase, the sdk's Prune): a run's entries by scope, or entries by
+// id, each session entry's blobs with it. Its runs, its log and what is left of it are record_erase_session.go's.
 type SessionPruneSpec struct {
 	RunId *Id                 `json:"run,omitempty"`
 	Scope RecordEraseRunScope `json:"scope,omitempty"`
+	// With RunId, the runs that it goes on from as well, which the apps show with it as one session.
+	Session bool `json:"session,omitempty"`
+	// With RunId, the runs of the helpers that worked for what is taken, and theirs.
+	Helpers bool `json:"helpers,omitempty"`
 	// Entries by id; a session entry among them takes its parts' blobs.
 	EntryIds []Id `json:"entries,omitempty"`
-	// The log; nil takes the author's vault.
+	// The log; nil takes the one LogName names.
 	LogId *Id `json:"log,omitempty"`
+	// RecordLogNameTeam or RecordLogNameVault, which an empty one is: the author's own.
+	LogName string `json:"log_name,omitempty"`
+	// person, which an empty one is, or moderation: ParseRecordErasureReason's.
+	Reason string `json:"reason,omitempty"`
 }
 
 // One entry a prune takes, as listed before the person confirms.
@@ -346,6 +354,10 @@ type SessionPruneItem struct {
 	CopyCount        int    `json:"copy_count"`
 	Erased           bool   `json:"erased,omitempty"`
 	KeptContextCount int    `json:"kept_context_count,omitempty"`
+	// This device began to erase it and has steps left, which the record's loop goes on with by itself.
+	Pending bool `json:"pending,omitempty"`
+	// In the Team's record, an entry that another member's device wrote.
+	Other bool `json:"other,omitempty"`
 }
 
 // What a prune would take and cut: its entries, those the log does not hold, and the session history it cuts.
@@ -354,6 +366,14 @@ type SessionPrunePlan struct {
 	Items   []*SessionPruneItem       `json:"items"`
 	Missing []Id                      `json:"missing,omitempty"`
 	Impact  *RecordEraseSessionImpact `json:"impact"`
+	// The runs it takes, the one asked for first.
+	RunIds []Id `json:"runs,omitempty"`
+	// The log is the Team's record.
+	Team bool `json:"team,omitempty"`
+	// The log is the author's vault, and the network has a Team's record, whose own entries of these sessions stay.
+	TeamKeeps bool `json:"team_keeps,omitempty"`
+	// This device holds entries that it couldn't send now, so the newest of the runs may not be among the items.
+	Unsent bool `json:"unsent,omitempty"`
 }
 
 // What a prune erased.
@@ -363,6 +383,8 @@ type SessionPruned struct {
 	Erased     []Id `json:"erased"`
 	Missing    []Id `json:"missing,omitempty"`
 	KeyCount   int  `json:"key_count"`
+	// How many of the entries named have steps left, as SessionPruneItem.Pending.
+	PendingCount int `json:"pending_count,omitempty"`
 }
 
 // spec's log and entries: a run's by scope, all where none is named, or the entries named, each session entry's blobs
@@ -371,15 +393,9 @@ func (self *SidecarRecord) SessionPruneEntries(ctx context.Context, spec *Sessio
 	if spec == nil || (spec.RunId == nil && len(spec.EntryIds) == 0) {
 		return Id{}, nil, fmt.Errorf("%w: a prune names a run or entries", ErrRecordEraseInvalid)
 	}
-	var logId Id
-	if spec.LogId != nil {
-		logId = *spec.LogId
-	} else {
-		vaultId, err := self.SessionReader().VaultId()
-		if err != nil {
-			return Id{}, nil, err
-		}
-		logId = vaultId
+	logId, err := self.sessionPruneLog(spec)
+	if err != nil {
+		return Id{}, nil, err
 	}
 	eraser := self.Eraser()
 	entryIds := slices.Clone(spec.EntryIds)
@@ -388,21 +404,31 @@ func (self *SidecarRecord) SessionPruneEntries(ctx context.Context, spec *Sessio
 		if scope == "" {
 			scope = RecordEraseRunAll
 		}
-		runEntryIds, err := eraser.RunEntries(ctx, logId, *spec.RunId, scope)
+		runIds, err := eraser.sessionPruneRuns(ctx, logId, spec)
 		if err != nil {
 			return Id{}, nil, err
 		}
-		for _, entryId := range runEntryIds {
-			if !slices.Contains(entryIds, entryId) {
-				entryIds = append(entryIds, entryId)
+		named := map[Id]bool{}
+		for _, entryId := range entryIds {
+			named[entryId] = true
+		}
+		for _, runId := range runIds {
+			runEntryIds, err := eraser.RunEntries(ctx, logId, runId, scope)
+			if err != nil {
+				return Id{}, nil, err
+			}
+			for _, entryId := range runEntryIds {
+				if !named[entryId] {
+					named[entryId] = true
+					entryIds = append(entryIds, entryId)
+				}
 			}
 		}
 	}
 	if len(entryIds) == 0 {
 		return logId, entryIds, nil
 	}
-	entryIds, err := eraser.WithSessionBlobs(ctx, logId, entryIds)
-	if err != nil {
+	if entryIds, err = eraser.WithSessionBlobs(ctx, logId, entryIds); err != nil {
 		return Id{}, nil, err
 	}
 	return logId, entryIds, nil
@@ -418,23 +444,48 @@ func (self *SidecarRecord) SessionPrunePlan(ctx context.Context, spec *SessionPr
 // statements: the plan says no to a device that could not erase, and files nothing.
 func (self *SidecarRecord) SessionPrunePlanWithStatements(ctx context.Context, spec *SessionPruneSpec, harnessAncestor bool,
 	statements EvsFileStatementFunction) (*SessionPrunePlan, error) {
+	if harnessAncestor {
+		// before anything of the log is read, or sent
+		return nil, ErrRecordEraseUnconfirmed
+	}
+	reason, err := self.sessionPruneAllowed(spec, statements)
+	if err != nil {
+		return nil, err
+	}
+	// what this device wrote and hasn't sent is in no list yet. Where it can't go now, as at the storage limit, the person
+	// may erase the rest all the same: that is what makes room
+	unsent := spec.RunId != nil && self.Flush(ctx) != nil
 	logId, entryIds, err := self.SessionPruneEntries(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
-	plan := &SessionPrunePlan{LogId: logId, Items: []*SessionPruneItem{}, Impact: &RecordEraseSessionImpact{}}
+	plan := &SessionPrunePlan{LogId: logId, Items: []*SessionPruneItem{}, Impact: &RecordEraseSessionImpact{}, Unsent: unsent}
+	eraser := self.Eraser()
+	if spec.RunId != nil {
+		if plan.RunIds, err = eraser.sessionPruneRuns(ctx, logId, spec); err != nil {
+			return nil, err
+		}
+	}
+	auth := self.writer.auth()
+	teamRecordId, _ := recordTeamLogs(auth)
+	plan.Team = teamRecordId != nil && *teamRecordId == logId
+	plan.TeamKeeps = teamRecordId != nil && !recordIsTeamLog(auth, logId)
 	if len(entryIds) == 0 {
 		return plan, nil
 	}
-	eraser := self.Eraser()
-	planned, err := eraser.PlanAll(ctx, &RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: RecordErasureReasonPerson, HarnessAncestor: harnessAncestor,
+	planned, err := eraser.PlanAll(ctx, &RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: reason, HarnessAncestor: harnessAncestor,
 		Statements: statements})
+	if err != nil {
+		return nil, err
+	}
+	unfinished, err := eraser.Unfinished(logId)
 	if err != nil {
 		return nil, err
 	}
 	for _, item := range planned.Items {
 		plan.Items = append(plan.Items, &SessionPruneItem{EntryId: item.EntryId, Kind: item.Kind.String(), TimeMillis: item.TimeMillis,
-			CopyCount: item.CopyCount, Erased: item.Erased, KeptContextCount: item.KeptContextCount})
+			CopyCount: item.CopyCount, Erased: item.Erased, KeptContextCount: item.KeptContextCount, Pending: unfinished[item.EntryId],
+			Other: plan.Team && !recordSameAuthor(auth, item.WriterSidecarId, self.writer.sidecarId)})
 	}
 	plan.Missing = planned.Missing
 	if plan.Impact, err = eraser.SessionImpact(ctx, logId, entryIds); err != nil {
@@ -453,6 +504,13 @@ func (self *SidecarRecord) SessionPrune(ctx context.Context, spec *SessionPruneS
 // whose EVS client holds no poster of the person's own.
 func (self *SidecarRecord) SessionPruneWithStatements(ctx context.Context, spec *SessionPruneSpec, confirmed bool, harnessAncestor bool,
 	statements EvsFileStatementFunction) (*SessionPruned, error) {
+	if !confirmed || harnessAncestor {
+		return nil, ErrRecordEraseUnconfirmed
+	}
+	reason, err := self.sessionPruneAllowed(spec, statements)
+	if err != nil {
+		return nil, err
+	}
 	logId, entryIds, err := self.SessionPruneEntries(ctx, spec)
 	if err != nil {
 		return nil, err
@@ -461,13 +519,21 @@ func (self *SidecarRecord) SessionPruneWithStatements(ctx context.Context, spec 
 	if len(entryIds) == 0 {
 		return pruned, nil
 	}
-	results, err := self.Eraser().EraseAll(ctx, &RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: RecordErasureReasonPerson,
+	eraser := self.Eraser()
+	results, err := eraser.EraseAll(ctx, &RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: reason,
 		Confirmed: confirmed, HarnessAncestor: harnessAncestor, Statements: statements})
 	for _, result := range results {
 		pruned.ErasureIds = append(pruned.ErasureIds, result.ErasureId)
 		pruned.Erased = append(pruned.Erased, result.Erased...)
 		pruned.Missing = append(pruned.Missing, result.Missing...)
 		pruned.KeyCount += len(result.Keys)
+	}
+	// what was erased is, whether or not the journals can be read
+	unfinished, _ := eraser.Unfinished(logId)
+	for _, entryId := range entryIds {
+		if unfinished[entryId] {
+			pruned.PendingCount += 1
+		}
 	}
 	return pruned, err
 }
