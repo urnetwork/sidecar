@@ -154,8 +154,6 @@ type EnclaveSettingsFile struct {
 	// "agents" or "indexer" (§11.10).
 	Role     string `json:"role"`
 	Provider string `json:"provider"`
-	// QD-1769. Only a person can enable copies for this Cathedral agents' enclave.
-	CathedralPlanLogins bool `json:"cathedral_plan_logins,omitempty"`
 	// Whether this agents' enclave may use the person's own provider keys (provider_key_enclave.go), on their word alone.
 	ProviderKeys bool   `json:"provider_keys,omitempty"`
 	Label        string `json:"label"`
@@ -216,8 +214,6 @@ func (self *EnclaveSettingsFile) check(enclaveId Id, settings *EnclaveSettings) 
 		return fmt.Errorf("%w: another enclave's", ErrEnclaveSettingsInvalid)
 	case !known:
 		return fmt.Errorf("%w: role", ErrEnclaveSettingsInvalid)
-	case self.CathedralPlanLogins && (self.Provider != "cathedral" || self.Role != "agents"):
-		return fmt.Errorf("%w: plan login copy", ErrEnclaveSettingsInvalid)
 	case self.ProviderKeys && self.Role != "agents":
 		return fmt.Errorf("%w: provider key copy", ErrEnclaveSettingsInvalid)
 	case settings.SettingsIncarnationMaxCount < len(self.Incarnations):

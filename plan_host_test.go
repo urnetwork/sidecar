@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// What a plan takes from the Sidecar that hosts it: its limits, whether sign-in is on, and the roots its company's
+// What a plan takes from the Sidecar that hosts it: its limits, and the roots its company's
 // certificate must chain to. The certificate and its name are the test's own.
 package sidecar
 
@@ -22,15 +22,12 @@ import (
 	"time"
 )
 
-// One settings object reaches the calls, the exits and the second account's wait. Sign-in stays off until a host turns
-// it on, and a host that sets no plan settings takes the defaults.
+// One settings object reaches the calls, the exits and the second account's wait, and a host that sets no plan settings
+// takes the defaults.
 func TestPlanSettingsComeFromTheHost(t *testing.T) {
-	if DefaultSidecarSettings().Plan == nil || DefaultSidecarSettings().Plan.SignInOn {
-		t.Fatal("a build signs in to no plan until its host says so")
-	}
 	settings := validSidecarSettings()
 	settings.Log = NewNoopLogger()
-	settings.Plan.SignInOn, settings.Plan.EgressWaitMax = true, 3*time.Second
+	settings.Plan.EgressWaitMax = 3 * time.Second
 	host := newSidecarBase(nil, settings)
 	plans, err := newSidecarPlans(host)
 	if err != nil {

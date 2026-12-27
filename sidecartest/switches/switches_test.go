@@ -45,7 +45,6 @@ var closedInTheCore = map[string]string{
 	// it waits for somebody outside
 	". ComputePolicyEnclaveAuditPassed":                         "the outside audit; until then each enclave's text says that it is pending",
 	". ComputePolicyExternalAuditPassed":                        "the outside audit; until then each text says that it is pending",
-	". googlePlanReleaseEnabled":                                "Google, whose terms let no other app use a person's plan",
 	"cli urInstallSettings.grokTui":                             "a passing run with a pinned release of Grok's own terminal program; Grok itself is on",
 	"computeservice ComputeBrokerSettings.BeaconEnabled":        "a passing look at a seller that answers through beacons; a nonce for each device serves until then",
 	"computeservice ComputeChutesProviderSettings.UsdcFallback": "nobody: Chutes is paid through its deposit, and the two ways exclude each other",
@@ -54,7 +53,6 @@ var closedInTheCore = map[string]string{
 	// another change turns it on or takes it out before the release
 	". AclPrefixSettings.Enabled":                  "rights folder by folder",
 	". BridgeComponentSettings.AutoAddressEnabled": "the check of what an open web page can read of the address (§22.9)",
-	". PlanSettings.SignInOn":                      "a person's own ChatGPT or Grok plan",
 	"gkmservice GkmServiceSettings.DraftMls":       "nothing: the code goes, since key deliveries are the one standard",
 }
 

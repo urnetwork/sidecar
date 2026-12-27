@@ -171,10 +171,8 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		paths[InferCatalogKindDirect] = args.DirectPath
 	}
 	// as the registered path is, so a plan's calls take the device's own store, renewal, exit and checks
-	if plans := device.planSettings(); plans.SignInOn {
-		paths[InferCatalogKindPlan] = &planPath{settings: plans, infer: settings, clock: clock, store: device.PlanStore,
-			tokens: device.PlanTokenSource, http: device.planHttpClient, page: device.modelEgressPage}
-	}
+	paths[InferCatalogKindPlan] = &planPath{settings: device.planSettings(), infer: settings, clock: clock, store: device.PlanStore,
+		tokens: device.PlanTokenSource, http: device.planHttpClient, page: device.modelEgressPage, life: device.ctx}
 	// the device's own book of cached shares, as the shipped router keeps it
 	shares := newInferCacheShareBook(settings.CacheShare, device.clock, func() (SidecarStore, error) {
 		return device.LocalStore().Directory(inferCacheShareDirectory, inferCacheShareClass)

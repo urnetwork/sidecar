@@ -409,7 +409,7 @@ func programEditorNeedsPlan(agent *ProgramAgent) bool {
 		return supports.programEditorPlan()
 	}
 	provider, model, ok := strings.Cut(agent.Spec.Model, "-")
-	return ok && model != "" && (provider == "chatgpt" || provider == "google" || provider == "grok")
+	return ok && model != "" && (provider == "chatgpt" || provider == "grok")
 }
 
 // Require one affirmative choice for each reviewed personal model. A general acceptance, a changed
