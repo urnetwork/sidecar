@@ -93,13 +93,19 @@ const (
 	InferDisclosureReasonDeclined = "declined"
 )
 
+// What a question at a plan's limit needs beside the error: when the company says the limit ends, 0 where it says
+// nothing, and what asks it again now for the person.
+type inferPlanLimit struct {
+	resetAtMs int64
+	retry     func(context.Context) error
+}
+
 // One error of the router or of a call (§6.4).
 type InferError struct {
 	// Only the checked device's plan path can supply a standing wait.
 	planWait bool
-	// When the plan's company says its limit ends, 0 where it says nothing; and what asks it again now for the person.
-	planResetAtMs int64
-	planRetry     func(context.Context) error
+	// A plan's limit alone; nil for any other. By pointer, so that errors stay comparable.
+	planLimit *inferPlanLimit
 	// The call cost nothing: its path sent nothing, or was refused unpaid. Only a provider key's path says so.
 	unspent bool
 	// The broker or the provider had taken the request and did not refuse it, so the call may have been charged though no

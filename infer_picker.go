@@ -75,15 +75,9 @@ func (self *InferPicker) Entry(id string) *InferPickerRow {
 	return nil
 }
 
-// A managed Google plan takes a whole task on the selected host (§46.15).
-// Its model names do not grant direct inference or mentor rights.
-func (self *InferModelsEntry) wholeTaskPlan() bool {
-	return self.Kind == "plan" && self.Provider == "google"
-}
-
 // An attached session or an unsigned alias cannot inherit a measured model's score.
 func (self *InferModelsEntry) pickerBenchMember() bool {
-	if !self.Signed || self.wholeTaskPlan() {
+	if !self.Signed {
 		return false
 	}
 	switch self.Kind {
@@ -111,8 +105,6 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 		switch entry.Provider {
 		case "chatgpt":
 			name, company = "ChatGPT", "OpenAI"
-		case "google":
-			name, company = "Google AI", "Google"
 		case "grok":
 			name, company = "Grok", "xAI"
 		}
@@ -191,10 +183,6 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 	local := worker.Kind == InferCatalogKindLocal
 	row := &InferPickerRow{Id: pair.Id(), Name: pair.Worker, Group: group, Privacy: privacy, Price: price, Worker: worker, Mentor: mentor, Role: pair.Role,
 		Tier: inferPickerTier(worker, mentor), Local: local, Free: local && mentor == nil, Own: local && mentor == nil && pair.Worker == own, Disabled: worker.Unavailable, Tag: tag}
-	if worker.wholeTaskPlan() {
-		row.WholeTask = true
-		row.Disabled = cmp.Or(row.Disabled, "Run a whole task with Antigravity on a connected machine.")
-	}
 	if worker.Label == ComputeLabelNone && worker.DisclosureId != "" && !worker.onPage {
 		row.Acknowledge = true
 	}
@@ -267,27 +255,6 @@ func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
 	}
 }
 
-// The managed plan adapter supplies a canonical machine id and a display-only host name.
-type inferManagedDestination interface {
-	managedPlanDestination() (string, string)
-}
-
-// The same managed model can be offered by multiple computers. Keep its canonical
-// name on the worker while distinguishing the offers without creating model aliases.
-func (self *InferPicker) addWholeTask(entry *InferModelsEntry, machineId string, host string, all bool) {
-	pair := PickerCombination{Worker: entry.Name}
-	row := inferPickerRow(pair, entry, nil, "", PickerTag{Task: self.Task, Status: "No tag yet"})
-	if machineId != "" && host != "" {
-		row.Id += "@" + machineId
-		row.Name += " on " + host
-	}
-	if (!all && row.Id != self.Pick) || self.Entry(row.Id) != nil {
-		return
-	}
-	row.Tag.Combination = row.Id
-	self.Rows = append(self.Rows, row)
-}
-
 // Share this view between native clients and offline fixtures. Unavailable rows never
 // enter recommendations. The host's own model remains listed even when a floor refuses it.
 func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task PickerTask, all bool, selected string) (*InferPicker, error) {
@@ -314,14 +281,6 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 			if entry.Attached != nil && offers[entry.Attached.Id] == 1 {
 				view.addAttached(entry, all)
 			}
-			continue
-		}
-		if entry.wholeTaskPlan() {
-			var machineId, host string
-			if route, ok := any(entry).(inferManagedDestination); ok {
-				machineId, host = route.managedPlanDestination()
-			}
-			view.addWholeTask(entry, machineId, host, all)
 			continue
 		}
 		entries[entry.Name] = entry

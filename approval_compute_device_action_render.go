@@ -672,7 +672,7 @@ func programActionJoin(values []string) string {
 // when the account is disconnected. This check also runs on the HTTP card renderer.
 func ProgramPlanModel(model string) bool {
 	provider, modelId, ok := strings.Cut(model, "-")
-	return ok && modelId != "" && (provider == "chatgpt" || provider == "grok" || provider == "google" || ProviderKeySlug(provider))
+	return ok && modelId != "" && (provider == "chatgpt" || provider == "grok" || ProviderKeySlug(provider))
 }
 
 // Whether model is on one of the person's provider keys, which costs them money at its provider.

@@ -8,7 +8,7 @@
 //	         inference, enclave and connect taking any slug of lowercase ASCII letters, digits and inner hyphens
 //	         within IdSlugMaxByteCount. Listeners, approvals and support each have one id (listeners:publish,
 //	         approvals:auto, support:urnetwork), harness has the six attached harnesses' binary names (§7.12), and plan
-//	         has plan:chatgpt, plan:grok and plan:google (§30.13, §46.14).
+//	         has plan:chatgpt and plan:grok (§30.13, §46.14).
 //	         §5.4's id list omits approvals:auto and inference:local, which §2.8 names, so the registry takes every
 //	         family §2.8 names
 //	text     the newest verified policy's disclosures line alone (§5.4, D-ATTEST-7), read through ComputeDisclosureSource,

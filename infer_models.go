@@ -65,10 +65,6 @@ type InferModelsEntry struct {
 
 	// Present only for a task on a particular session.
 	Attached *AttachedModelChoice `json:"attached,omitempty"`
-	// A managed task's destination, never a route for a model turn.
-	ManagedHost      string `json:"managed_host,omitempty"`
-	ManagedMachineId string `json:"managed_machine_id,omitempty"`
-	ManagedNotice    string `json:"managed_notice,omitempty"`
 	// A conservative catalog description. A completed call uses its own receipt.
 	HolderLine string `json:"holder_line,omitempty"`
 	// Offer the switch only for several sellers pinned to the same weights.
