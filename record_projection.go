@@ -19,8 +19,9 @@
 //	            §24.6, §24.7, D-CTXH-9; CTXH-M11-04)
 //	stubs       an untrusted row is a stub unless untrusted: include, which calls Taint once before any untrusted
 //	            text is put in a row and fails the query when Taint fails (D-MCP-16), so a stub leaves the run as it
-//	            was; a raw kind (48-53) carries its body only when entry names it; copy entries are always stubs; an
-//	            erased or invalid entry has no body to show
+//	            was; a raw kind (48-55) carries its body only when entry names it, or to the device's own check of its
+//	            charges, which shows no row (websearch_charges.go); copy entries are always stubs; an erased or invalid
+//	            entry has no body to show
 //	pages       PageRowCount rows a call, in the log's read order; the cursor names the log and the next index
 //	hits        a search hit names an entry by its copy, a stream's ref and the copy's stream path there (§16.10's
 //	            open row; MCP-M10-02): Copy keeps the one entry holding it, named as an entry is
@@ -55,7 +56,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The names a query gives its log (RECORD.md section 5.6's log row); any other is an R log's id.
@@ -234,9 +234,13 @@ type RecordProjectionLog struct {
 }
 
 // The log name names for this sidecar, "" taking the vault: refused with ErrRecordProjectionLog for a form section 5.6
-// does not hold, a log the network has none of, and one this sidecar does not read.
+// does not hold, a log the network has none of, and one this sidecar does not read. ErrRecordLogUnread before the
+// config is read, which says neither which logs there are nor who reads them.
 func (self *RecordProjection) ResolveLog(name string) (*RecordProjectionLog, error) {
 	auth := self.record.writer.auth()
+	if _, unread := auth.(RecordAuthUnavailable); unread && recordProjectionLogForm(name) {
+		return nil, ErrRecordLogUnread
+	}
 	sidecarId := self.record.writer.sidecarId
 	teamRecordId, directoryId := recordTeamLogs(auth)
 	log := &RecordProjectionLog{Name: name}
@@ -267,11 +271,8 @@ func (self *RecordProjection) ResolveLog(name string) (*RecordProjectionLog, err
 		log.LogId = *directoryId
 		log.Directory = true
 	default:
-		if len(name) != 2*recordIdByteCount {
-			return nil, fmt.Errorf("%w: a log is vault, team, directory or an id in 32 lowercase hex", ErrRecordProjectionLog)
-		}
-		logId, err := ParseId(name)
-		if err != nil || recordChainIdText(logId) != name {
+		logId, ok := recordProjectionLogId(name)
+		if !ok {
 			return nil, fmt.Errorf("%w: a log is vault, team, directory or an id in 32 lowercase hex", ErrRecordProjectionLog)
 		}
 		log.LogId = logId
@@ -287,6 +288,25 @@ func (self *RecordProjection) ResolveLog(name string) (*RecordProjectionLog, err
 		return nil, fmt.Errorf("%w: this sidecar does not read that log", ErrRecordProjectionLog)
 	}
 	return log, nil
+}
+
+// The id a log's name is, in 32 lowercase hex; false for any other text.
+func recordProjectionLogId(name string) (Id, bool) {
+	if len(name) != 2*recordIdByteCount {
+		return Id{}, false
+	}
+	logId, err := ParseId(name)
+	return logId, err == nil && recordChainIdText(logId) == name
+}
+
+// Whether name has one of section 5.6's forms, "" among them.
+func recordProjectionLogForm(name string) bool {
+	switch name {
+	case "", RecordProjectionLogVault, RecordProjectionLogTeam, RecordProjectionLogDirectory:
+		return true
+	}
+	_, ok := recordProjectionLogId(name)
+	return ok
 }
 
 // The entries log holds now, in read order, after asking for a sync: the record's reader's for a vault, team record or
@@ -398,6 +418,9 @@ type RecordQueryArgs struct {
 	// A native tool may verify the marks on the exact session node
 	// before projecting any of its fields. A stub has no body to mark.
 	sessionRead func(kind RecordKind, body []byte) error
+	// A device's own check, which puts no row before a model, reads the raw kinds' bodies of every row it asks for
+	// (websearch_charges.go, which takes ids, minutes and counts alone). The tools name one entry instead.
+	rawBodies bool
 	// vault (the default), team, directory, or an R log's id.
 	Log   string
 	RunId *Id
@@ -447,6 +470,9 @@ type RecordQueryRow struct {
 	Tainted    bool
 	Trust      RecordTrust
 	State      RecordEntryState
+	// Who redacted the entry and when, its Body left out; nil in every state but redacted, whose Fields are the
+	// replacement's.
+	Redacted *RecordRedactedView
 	// The body by proto field name; nil for a stub, and for a body this build cannot parse.
 	Fields map[string]any
 	Stub   bool
@@ -607,12 +633,21 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 			row.RunId = &id
 			row.AgentLabel = labels[id]
 		}
+		if redacted := entry.Redacted; redacted != nil {
+			row.Redacted = &RecordRedactedView{
+				EntryId: redacted.EntryId, WriterSidecarId: redacted.WriterSidecarId, TimeMillis: redacted.TimeMillis, Source: redacted.Source,
+			}
+			if entry.Body == nil && redacted.Body != nil {
+				// this page's own copy of the entry: a view of it alone
+				entry.Body, row.BodyByteCount = redacted.Body, len(redacted.Body)
+			}
+		}
 		switch {
 		case entry.Body == nil || entry.BodyInvalid || entry.State == RecordEntryErased:
 			row.Stub, row.StubReason = true, RecordStubNoBody
 		case row.Kind == RecordKindCopy:
 			row.Stub, row.StubReason = true, RecordStubCopy
-		case recordKindRaw(row.Kind) && args.EntryId == nil && args.Copy == nil:
+		case recordKindRaw(row.Kind) && args.EntryId == nil && args.Copy == nil && !args.rawBodies:
 			row.Stub, row.StubReason = true, RecordStubRaw
 		case row.Trust == RecordTrustUntrusted && !args.Untrusted:
 			row.Stub, row.StubReason = true, RecordStubUntrusted
@@ -654,7 +689,9 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 		}
 	}
 	pieces := sessionExportPieces(auth, log.LogId, requested, entries)
-	var history scrubHistory
+	// An agent reads these rows in a result that is refused whole for one token in it. A value the person has not
+	// answered for, which the entry holds as written, is its marker here.
+	history := scrubHistory{keptOnly: true}
 	if redactor := self.record.exportRedactor(nil); redactor != nil {
 		history.RedactionList = redactor.activeList()
 	}
@@ -671,9 +708,14 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 				delete(fields, "links")
 				row.Fields = fields
 			}
+		} else if _, sealed := recordRedactedKind(row.Kind); sealed && !row.Stub && history.RedactionList != nil {
+			if fields, count, err := history.projectHistoryFields(row.Kind, pick.entry.Body); err == nil && count > 0 {
+				recordQueryLeaveOut(fields)
+				row.Fields = fields
+			}
 		}
 		if !row.Stub && row.Fields == nil {
-			row.Fields = recordExportBodyFields(row.Kind, pick.entry.Body)
+			row.Fields = recordQueryBodyFields(row.Kind, pick.entry.Body)
 		}
 		page.Rows = append(page.Rows, row)
 	}
@@ -701,12 +743,18 @@ type RecordCoverageRow struct {
 	LogId Id
 	Log   string
 	// The harness and its version, as the coverage entry names them; withheld from an untrusted row without include.
-	Harness  string
-	Version  string
-	Sources  []string
-	Gaps     []string
-	FirstSeq uint64
-	LastSeq  uint64
+	Harness string
+	Version string
+	Sources []string
+	Gaps    []string
+	// The run's finds and the files opened from it, counted; nil for none.
+	Files *RunFileCounts
+	// What it met of the person's secrets and asked them for, counted; nil for none, and in a team record's row.
+	Private *RunPrivateCounts
+	// The version of the redaction rules it was sealed under (§37.5), 0 where its writer named none.
+	RulesVersion uint32
+	FirstSeq     uint64
+	LastSeq      uint64
 	// The newest coverage entry is no older than the run's last event (RECORD.md section 4.3's re-open row).
 	Ended bool
 	// No coverage entry yet: the run is open.
@@ -714,6 +762,8 @@ type RecordCoverageRow struct {
 	// The coverage entry's time, or an open run's last event's.
 	TimeMillis int64
 	Trust      RecordTrust
+	// This sidecar wrote the coverage entry, or an open run's last event, tainted or not.
+	Local bool
 	// The harness and version are withheld.
 	Stub bool
 }
@@ -726,23 +776,57 @@ type RecordCoveragePage struct {
 	Tainted    bool
 }
 
+// The public ids and hashes record_query leaves out of a body. Beside such a name the result's check (I-7) takes their
+// hex for a credential and refuses the whole page: a team's log that was turned on, whose log_settings names its keys,
+// could not be read at all (TEAM-8). The export and the log's own checks still hold them.
+var recordQueryLeftOut = []string{"credential_ref", "effect_key", "key_sha256", "note_mldsa_public_key", "note_public_key", "socket_token"}
+
+// An entry's body as record_query shows it: the export's fields, but recordQueryLeftOut's.
+func recordQueryBodyFields(kind RecordKind, body []byte) map[string]any {
+	fields := recordExportBodyFields(kind, body)
+	recordQueryLeaveOut(fields)
+	return fields
+}
+
+// Takes recordQueryLeftOut's fields out of value and what it holds.
+func recordQueryLeaveOut(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		for _, name := range recordQueryLeftOut {
+			delete(typed, name)
+		}
+		for _, held := range typed {
+			recordQueryLeaveOut(held)
+		}
+	case []any:
+		for _, held := range typed {
+			recordQueryLeaveOut(held)
+		}
+	}
+}
+
 // The logs run_coverage and approval_status read: the vault and the team record, those of names when any are named,
-// each where this sidecar reads it.
-func (self *RecordProjection) coverageLogs(names []string) []*RecordProjectionLog {
+// each where this sidecar reads it. ErrRecordLogUnread before the config is read, when none of them is known.
+func (self *RecordProjection) coverageLogs(names []string) ([]*RecordProjectionLog, error) {
 	logs := []*RecordProjectionLog{}
 	for _, name := range []string{RecordProjectionLogVault, RecordProjectionLogTeam} {
 		if 0 < len(names) && !slices.Contains(names, name) {
 			continue
 		}
-		if log, err := self.ResolveLog(name); err == nil {
+		log, err := self.ResolveLog(name)
+		if errors.Is(err, ErrRecordLogUnread) {
+			return nil, err
+		}
+		if err == nil {
 			logs = append(logs, log)
 		}
 	}
-	return logs
+	return logs, nil
 }
 
 // run_coverage: the newest coverage entry of each run in the logs this sidecar reads, with its log; a run with none
-// shows open. Rows sort by log, then by run id; the cursor is the index past the last row of the page.
+// shows open. Rows sort by log, then by run id; the cursor is the index past the last row of the page. ErrRecordLogUnread
+// before the config is read, never a page with no run, which would say that none is open.
 func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverageArgs) (*RecordCoveragePage, error) {
 	if args == nil {
 		args = &RecordCoverageArgs{}
@@ -755,8 +839,14 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 		coverage      *RecordReadEntry
 		lastEvent     int64
 		lastEventSeen bool
+		// the writer of the last event
+		lastWriterId Id
 	}
-	for _, log := range self.coverageLogs(args.Logs) {
+	logs, err := self.coverageLogs(args.Logs)
+	if err != nil {
+		return nil, err
+	}
+	for _, log := range logs {
 		entries, stale, err := self.entries(ctx, log)
 		if err != nil {
 			return nil, err
@@ -785,6 +875,7 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 			}
 			if !state.lastEventSeen || state.lastEvent < timeMillis {
 				state.lastEvent, state.lastEventSeen = timeMillis, true
+				state.lastWriterId = recordIdOf(entry.Header.Header.GetWriterSidecarId())
 			}
 		}
 		slices.SortFunc(runIds, func(a Id, b Id) int { return a.Cmp(b) })
@@ -798,8 +889,10 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 				row.Open = true
 				row.TimeMillis = state.lastEvent
 				row.Trust = RecordTrustOwn
+				row.Local = state.lastWriterId == sidecarId
 			} else {
 				entry := state.coverage
+				row.Local = recordIdOf(entry.Header.Header.GetWriterSidecarId()) == sidecarId
 				row.TimeMillis = entry.Header.Header.GetTimeMillis()
 				row.Trust = recordProjectionTrust(auth, sidecarId, entry, log)
 				row.Ended = !state.lastEventSeen || state.lastEvent <= row.TimeMillis
@@ -809,12 +902,15 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 					row.Version = coverage.GetVersion()
 					row.Sources = slices.Clone(coverage.GetSources())
 					row.Gaps = slices.Clone(coverage.GetGaps())
+					row.Files = runFileCountsOf(coverage.GetFiles())
+					row.Private = runPrivateCountsOf(coverage.GetPrivate())
+					row.RulesVersion = coverage.GetRulesVersion()
 					row.FirstSeq = coverage.GetFirstSeq()
 					row.LastSeq = coverage.GetLastSeq()
 				}
 				if row.Trust == RecordTrustUntrusted && !args.Untrusted {
 					// the harness's own words: withheld from an untrusted row, its codes and numbers kept
-					row.Harness, row.Version, row.Stub = "", "", true
+					row.Harness, row.Version, row.Private, row.Stub = "", "", nil, true
 				}
 			}
 			switch {
@@ -914,11 +1010,15 @@ func (self *RecordProjection) ledgerApprovalRow(ctx context.Context, approvalId 
 	}
 	state, err := self.inbox.args.Ledger.State(approvalId)
 	if err == nil && state.Request != nil {
-		if request, err := ParseStoredApprovalRequest(state.Request); err == nil && len(request.Request.GetRunId()) != 0 {
-			runId := recordIdOf(request.Request.GetRunId())
-			row.RunId = &runId
-		}
 		approves, _ := approvalKeptDecisions(state)
+		if request, err := ParseStoredApprovalRequest(state.Request); err == nil {
+			if len(request.Request.GetRunId()) != 0 {
+				runId := recordIdOf(request.Request.GetRunId())
+				row.RunId = &runId
+			}
+			// the approvals its status counts, beside whose channels they are shown
+			approves, _ = self.inbox.standingDecisions(state, request)
+		}
 		for _, kept := range approves {
 			row.ApproverMemberIds = append(row.ApproverMemberIds, recordIdOf(kept.decision.Decision.GetApproverMemberId()))
 		}
@@ -928,11 +1028,32 @@ func (self *RecordProjection) ledgerApprovalRow(ctx context.Context, approvalId 
 
 // One approval as the approval family in the logs shows it.
 type recordProjectionLogApproval struct {
-	request     *protocol.ApprovalRequest
-	approves    []*protocol.ApprovalDecision
+	request  *protocol.ApprovalRequest
+	approves []*protocol.ApprovalDecision
+	// its denials and cancels, whoever filed them, and whether one is there that its request takes (recordAnswerCloses)
+	closings    []*RecordReadEntry
 	denied      bool
 	cancelled   bool
 	usedIndexes map[uint32]bool
+	// request's entry, as stored
+	stored []byte
+}
+
+// Says which answers close the approval, by auth: a log holds whatever its writers file, and approval_status says what the
+// approvers' lists and the requester do. One whose request no log here holds, or which this build cannot read, as a newer
+// build's, shows its answers as they are.
+func (self *recordProjectionLogApproval) close(auth RecordAuthView) {
+	request, err := ParseStoredApprovalRequest(self.stored)
+	for _, answer := range self.closings {
+		if err == nil && !recordAnswerCloses(auth, request, answer) {
+			continue
+		}
+		if answer.Kind() == RecordKindApprovalCancel {
+			self.cancelled = true
+		} else {
+			self.denied = true
+		}
+	}
 }
 
 // Each approval the vault and the team record hold the family of, by its id, for the ones no ledger here holds.
@@ -946,7 +1067,9 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 		}
 		return approval
 	}
-	for _, log := range self.coverageLogs(names) {
+	// an unread config leaves the ledger's own, as a log that cannot be read does
+	logs, _ := self.coverageLogs(names)
+	for _, log := range logs {
 		entries, _, err := self.entries(ctx, log)
 		if err != nil {
 			continue
@@ -961,7 +1084,7 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 				if proto.Unmarshal(entry.Body, request) == nil && len(request.GetApprovalId()) == recordIdByteCount {
 					approval := of(recordIdOf(request.GetApprovalId()))
 					if approval.request == nil {
-						approval.request = request
+						approval.request, approval.stored = request, entry.Body
 					}
 				}
 			case RecordKindApprovalDecision:
@@ -971,16 +1094,14 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 				}
 				approval := of(recordIdOf(decision.Decision.GetApprovalId()))
 				if protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY {
-					approval.denied = true
+					approval.closings = append(approval.closings, entry)
 				} else {
 					approval.approves = append(approval.approves, decision.Decision)
 				}
 			case RecordKindApprovalCancel:
-				signed := &bridge.Signed{}
-				cancel := &protocol.ApprovalCancel{}
-				if proto.Unmarshal(entry.Body, signed) == nil && proto.Unmarshal(signed.GetBody(), cancel) == nil &&
-					len(cancel.GetApprovalId()) == recordIdByteCount {
-					of(recordIdOf(cancel.GetApprovalId())).cancelled = true
+				if approvalId, ok := recordAnswerApprovalId(entry); ok {
+					approval := of(approvalId)
+					approval.closings = append(approval.closings, entry)
 				}
 			case RecordKindApprovalUse:
 				use := &protocol.ApprovalUseBody{}
@@ -989,6 +1110,10 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 				}
 			}
 		}
+	}
+	auth := self.record.writer.auth()
+	for _, approval := range approvals {
+		approval.close(auth)
 	}
 	return approvals
 }
@@ -1365,6 +1490,9 @@ func (self *RecordProjection) AppendLog(kind RecordKind) (*RecordProjectionLog, 
 		return &RecordProjectionLog{LogId: *directoryId, Name: RecordProjectionLogDirectory, Directory: true}, false, nil
 	}
 	route, err := recordVaultRoute(auth, sidecarId)
+	if errors.Is(err, ErrRecordLogUnread) {
+		return nil, false, ErrRecordLogUnread
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: no vault takes this sidecar's entries now", ErrRecordProjectionLog)
 	}

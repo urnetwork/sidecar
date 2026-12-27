@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -30,9 +31,6 @@ type evsTestLfsStore struct {
 
 func newEvsTestLfsStore(t *testing.T) *evsTestLfsStore {
 	writer := newEvsTestWriter(t)
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	world := writer.world.otherRef(EvsLfsRefName)
 	return &evsTestLfsStore{writer: writer, world: world, store: NewEvsLfsStore(writer.repo)}
 }
@@ -148,8 +146,6 @@ func TestEvsLfsStoreFindsAnObjectAnotherDeviceStored(t *testing.T) {
 	content, oid := evsTestLfsObject("another device's object", 600)
 	lfs.writer.server.know(EvsLfsPath(oid))
 	reader := lfs.writer.world.reader(t, evsTestId("second device"))
-	reader.client.SetFormat2Source(func() bool { return true })
-	reader.client.EnableFormat2Reader()
 	// the read requests each call sends, by whether each asked for no cached head: a call's first request carries
 	// its freshness, and its later rounds build on the head that request pinned
 	var firstFresh atomic.Pointer[bool]
@@ -185,8 +181,6 @@ func TestEvsLfsStoreFindsAnObjectAnotherDeviceStored(t *testing.T) {
 	}
 	// a second device that never read the object: its Get finds it at once
 	other := lfs.writer.world.reader(t, evsTestId("third device"))
-	other.client.SetFormat2Source(func() bool { return true })
-	other.client.EnableFormat2Reader()
 	out := &bytes.Buffer{}
 	if _, err := NewEvsLfsStore(other.client.Repo(lfs.world.repoId)).Get(ctx, oid, out); err != nil || !bytes.Equal(out.Bytes(), content) {
 		t.Fatalf("another device's get: %v", err)
@@ -260,6 +254,45 @@ func TestEvsLfsStoreLockedRepoWritesVersioningZero(t *testing.T) {
 	}
 	if entry := lfs.entry(t, oid); entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT) {
 		t.Fatalf("a locked repo's creation wrote versioning %d", entry.GetVersioning())
+	}
+}
+
+// In a build that writes format 1 an object is refused with its reason and nothing is sent: written versioned, every
+// reader ignores it, so the person's file would look saved and open nowhere. A locked repo's objects are versioned, so
+// one stored there reads. At format 2 the same push stores the object, which reads back.
+func TestEvsLfsStoreRefusesAtFormat1(t *testing.T) {
+	lfs := newEvsTestLfsStore(t)
+	lfs.writer.test.client.settings.MaxFormat = EvsRepoFormat1
+	content, oid := evsTestLfsObject("a photo", 600)
+	if _, err := lfs.put(t, oid, content); !errors.Is(err, ErrEvsFormatUnsupported) || !strings.Contains(err.Error(), "git-lfs files need storage format 2") {
+		t.Fatalf("an object put at format 1: %v", err)
+	}
+	if posted := len(lfs.writer.server.postedStatements); posted != 0 {
+		t.Fatalf("a refused object sent %d statements", posted)
+	}
+
+	lfs.writer.test.client.settings.MaxFormat = EvsRepoFormat2
+	if _, err := lfs.put(t, oid, content); err != nil {
+		t.Fatalf("the object once the gate opened: %v", err)
+	}
+	read := bytes.Buffer{}
+	if _, err := lfs.store.Get(t.Context(), oid, &read); err != nil || !bytes.Equal(read.Bytes(), content) {
+		t.Fatalf("the object read back as %d bytes: %v", read.Len(), err)
+	}
+
+	locked := newEvsTestLfsStore(t)
+	locked.writer.test.client.settings.MaxFormat = EvsRepoFormat1
+	locked.writer.world.config.stateLock.Lock()
+	repo := proto.Clone(locked.writer.world.config.repo).(*protocol.AclRepo)
+	repo.Lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED
+	locked.writer.world.config.repo = repo
+	locked.writer.world.config.stateLock.Unlock()
+	if _, err := locked.put(t, oid, content); err != nil {
+		t.Fatalf("an object put in a locked repo at format 1: %v", err)
+	}
+	read.Reset()
+	if _, err := locked.store.Get(t.Context(), oid, &read); err != nil || !bytes.Equal(read.Bytes(), content) {
+		t.Fatalf("a locked repo's object read back as %d bytes: %v", read.Len(), err)
 	}
 }
 

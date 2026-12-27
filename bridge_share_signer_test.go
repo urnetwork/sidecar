@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,8 @@ type testBridgeShareHolder struct {
 	covers     uint64
 	// run inside a SaveHead before the gate judges it: where a removal's rotation lands
 	beforeWrite func()
+	// how many of the next SaveHeads find that another writer's head landed since they read theirs
+	beaten int
 	// the generation each SaveHead was sealed at, and the files it refused
 	refused [][]byte
 	// how often the newest log was read, and what a renewal is told of the log and of the share
@@ -58,9 +61,16 @@ func (self testBridgeShareHolderWriter) RenewShareSigner(ctx context.Context, sh
 	sealedAt := holder.generation
 	beforeWrite := holder.beforeWrite
 	holder.beforeWrite = nil
+	beaten := 0 < holder.beaten
+	if beaten {
+		holder.beaten -= 1
+	}
 	holder.stateLock.Unlock()
 	if beforeWrite != nil {
 		beforeWrite()
+	}
+	if beaten {
+		return nil, fmt.Errorf("%w: another writer's head landed first", ErrConfigHeadConflict)
 	}
 	holder.stateLock.Lock()
 	covers := holder.covers
@@ -269,6 +279,76 @@ func TestRenewalEndsWithItsShare(t *testing.T) {
 	holder.renew(true)
 }
 
+// A key store that panics as it reads the key named so.
+type testBridgeSharePanickingStore struct {
+	BridgeShareKeyStore
+	panicsAt string
+}
+
+func (self *testBridgeSharePanickingStore) ReadShareKey(ctx context.Context, name string) ([]byte, error) {
+	if name == self.panicsAt {
+		panic("a share key that did not expect it")
+	}
+	return self.BridgeShareKeyStore.ReadShareKey(ctx, name)
+}
+
+// A share whose renewal panics is one that did not land: the shares after it are renewed in the same pass, and it is
+// renewed too once its renewal runs, so one share never ends another.
+func TestAShareWhoseRenewalPanicsLeavesTheOthersRenewed(t *testing.T) {
+	holder := newTestBridgeShareHolder(t)
+	ctx := t.Context()
+	keyStore, err := NewBridgeShareKeyLocalStore(holder.keys.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &testBridgeSharePanickingStore{BridgeShareKeyStore: keyStore}
+	keyring, err := NewBridgeShareKeyring(&BridgeShareKeyringArgs{Store: store, Clock: holder.world.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a second share this device took, with the signer its accept wrote
+	beside := testConfigId("holder share beside")
+	if _, err := keyring.Create(ctx, beside); err != nil {
+		t.Fatal(err)
+	}
+	first, err := keyring.Certify(ctx, beside, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstBytes, err := proto.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.world.heads.SaveHead(ctx, func(head *ConfigHead) (*ConfigHead, error) {
+		return head.WithFile(ConfigHeadBridgeSharePath(beside), firstBytes)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	shareIds, err := keyring.Shares(ctx)
+	if err != nil || len(shareIds) != 2 {
+		t.Fatalf("the shares held: %v, %v", shareIds, err)
+	}
+	renewer, err := NewBridgeShareSignerRenewer(&BridgeShareSignerRenewerArgs{
+		Keyring: keyring, Config: testBridgeFileConfig{net: holder.world.net}, Heads: holder.world.heads,
+		Writer:  func() BridgeShareSignerWriter { return testBridgeShareHolderWriter{holder: holder} },
+		CatchUp: holder.catchUp, Renewable: holder.renewable,
+		// both signers are of the generation before
+		Generation: func(ctx context.Context) (uint64, error) { return 8, nil },
+		Clock:      holder.world.clock, Log: NewNoopLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.panicsAt = bridgeShareKeyName(shareIds[0])
+	if renewed, err := renewer.RenewAll(ctx); !errors.Is(err, ErrBridgeShareSignerRenew) || !slices.Equal(renewed, shareIds[1:]) {
+		t.Fatalf("with the first share's renewal panicking the pass renewed %v of %v: %v", renewed, shareIds, err)
+	}
+	store.panicsAt = ""
+	if renewed, err := renewer.RenewAll(ctx); err != nil || !slices.Equal(renewed, shareIds[:1]) {
+		t.Fatalf("the next pass renewed %v of %v: %v", renewed, shareIds, err)
+	}
+}
+
 // FS-38's stale holder (§17.9's renew row; §10.6's write gate): a holder that read generation 7 and certified it writes
 // after the network rotated to 8 for a removal. evs refuses the head sealed at 7, the signer it carried is dropped,
 // and the holder starts over at 8 with a new seed, so the removed sidecar, which holds 7's key, reads no seed of a new
@@ -310,6 +390,92 @@ func TestAStaleHoldersRenewalIsRefusedAndRemade(t *testing.T) {
 	if len(holder.refused) != 2 || !bytes.Equal(holder.file().GetSignerSeed(), after.GetSignerSeed()) {
 		t.Fatalf("the gate refused %d heads, or the file changed", len(holder.refused))
 	}
+}
+
+// A clock whose timers fire only where the test says so, each wait told on waits first.
+type testRenewClock struct {
+	*identityTestClock
+	waits chan time.Duration
+	fire  chan time.Time
+}
+
+// Tells of the wait, which the test ends.
+func (self *testRenewClock) After(timeout time.Duration) <-chan time.Time {
+	self.waits <- timeout
+	return self.fire
+}
+
+// A renewal that met another writer's head, as the save that takes a removed device's name out lands while the holder
+// renews for the same rotation, starts over on that head in the same pass. Beaten at every start, it leaves the signer
+// to the next pass.
+func TestARenewalAnotherWriterBeatStartsOverAtOnce(t *testing.T) {
+	holder := newTestBridgeShareHolder(t)
+	holder.renew(true)
+	before := holder.file()
+	holder.rotate(8, true)
+	holder.stateLock.Lock()
+	holder.beaten = 2
+	holder.stateLock.Unlock()
+	holder.renew(true)
+	after := holder.file()
+	if after.GetConfigGeneration() != 8 || bytes.Equal(after.GetSignerSeed(), before.GetSignerSeed()) {
+		t.Fatalf("the signer after another writer's heads is of generation %d", after.GetConfigGeneration())
+	}
+	holder.rotate(9, true)
+	holder.stateLock.Lock()
+	holder.beaten = DefaultBridgeShareSignerSettings().RenewAttemptCount
+	holder.stateLock.Unlock()
+	if _, err := holder.renewer.Renew(t.Context(), holder.shareId); !errors.Is(err, ErrConfigHeadConflict) || !errors.Is(err, ErrBridgeShareSignerRenew) {
+		t.Fatalf("a renewal beaten at every start: %v", err)
+	}
+	if holder.beaten != 0 || holder.file().GetConfigGeneration() != 8 {
+		t.Fatalf("a renewal beaten at every start left %d starts and a signer of generation %d", holder.beaten, holder.file().GetConfigGeneration())
+	}
+}
+
+// A pass that left a due signer unwritten is followed by another within seconds, each further one after twice as long up
+// to five minutes, and the hourly pass is back once the signer landed: a removed device holds the old signer until then.
+func TestAFailedRenewalIsTriedAgainSoon(t *testing.T) {
+	holder := newTestBridgeShareHolder(t)
+	clock := &testRenewClock{identityTestClock: newIdentityTestClock(), waits: make(chan time.Duration), fire: make(chan time.Time)}
+	holder.renewer.clock = clock
+	// evs refuses every head: it holds a removal whose generation this device was not given yet
+	holder.stateLock.Lock()
+	holder.covers = 8
+	holder.stateLock.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		holder.renewer.Run(ctx, nil)
+	}()
+	for i, want := range []time.Duration{
+		5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second, 5 * time.Minute, 5 * time.Minute,
+	} {
+		if wait := <-clock.waits; wait != want {
+			t.Errorf("after %d failed passes the next waits %s, expected %s", i+1, wait, want)
+		}
+		if i == 7 {
+			holder.rotate(8, true)
+		}
+		clock.fire <- time.Time{}
+	}
+	if wait := <-clock.waits; wait != time.Hour {
+		t.Errorf("after the signer landed the next pass waits %s", wait)
+	}
+	if file := holder.file(); file == nil || file.GetConfigGeneration() != 8 {
+		t.Errorf("the signer that landed: generation %d", file.GetConfigGeneration())
+	}
+	// a failure after that starts again from the shortest wait
+	holder.stateLock.Lock()
+	holder.generation, holder.covers = 9, 10
+	holder.stateLock.Unlock()
+	clock.fire <- time.Time{}
+	if wait := <-clock.waits; wait != 5*time.Second {
+		t.Errorf("the first failed pass after one that landed waits %s", wait)
+	}
+	cancel()
+	<-done
 }
 
 // §17.9's use row: a sidecar signs with a share's file only when it is its path's share, its cert is a ShareCert of

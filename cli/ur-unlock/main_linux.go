@@ -13,7 +13,10 @@
 //	             which takes neither, or recovery_code, whose name is the network's, or device_admit, another device let
 //	             into the network, whose detail is how the number that the person compared begins, two groups of five
 //	             digits, or the device's short id, or key_add, this computer's first approval key there, whose name is
-//	             the network's, or takeout or takeout_logins, whose name is the network's and detail the folder's path.
+//	             the network's, or takeout or takeout_logins, whose name is the network's and detail the folder's path,
+//	             or a web page's: fill_password, fill_code, fill_passkey, fill_passkey_new or fill_address, whose name is
+//	             the site and detail the browser, a bar and the account or nothing, or browser_pair, whose name is the
+//	             network's and detail the number that the browser shows, a space and the browser.
 //	             The caller is who the bus says it is, never who the message says, and polkit asks that
 //	             caller's own user for that user's own password (auth_self, kept for no later ask)
 //	the text     name and detail alone, cleaned and cut (clean), and a short id or a code only as one: the words around
@@ -95,6 +98,7 @@ const (
 	purposeKeyAdd             = "key_add"
 	purposeNetworkStart       = "network_start"
 	purposeStorageMove        = "storage_move"
+	purposeStorageHome        = "storage_home"
 	purposeStorageMoveWithout = "storage_move_without"
 	purposeStorageMoveLeave   = "storage_move_leave"
 	// The logins and the mail that a removed device had deleted, deleted for good.
@@ -102,6 +106,13 @@ const (
 	// A readable copy of everything into a folder, and one with the saved logins.
 	purposeTakeout       = "takeout"
 	purposeTakeoutLogins = "takeout_logins"
+	// One use of a login in a web page, and a browser that may ask for those.
+	purposeFillPassword   = "fill_password"
+	purposeFillCode       = "fill_code"
+	purposeFillPasskey    = "fill_passkey"
+	purposeFillPasskeyNew = "fill_passkey_new"
+	purposeFillAddress    = "fill_address"
+	purposeBrowserPair    = "browser_pair"
 )
 
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
@@ -132,12 +143,20 @@ var actions = map[string]string{
 	purposeNetworkStart: "network.ur.unlock.network-start",
 
 	purposeStorageMove:        "network.ur.unlock.storage-move",
+	purposeStorageHome:        "network.ur.unlock.storage-home",
 	purposeStorageMoveWithout: "network.ur.unlock.storage-move-without",
 	purposeStorageMoveLeave:   "network.ur.unlock.storage-move-leave",
 	purposeRemovedDelete:      "network.ur.unlock.removed-delete",
 
 	purposeTakeout:       "network.ur.unlock.takeout",
 	purposeTakeoutLogins: "network.ur.unlock.takeout-logins",
+
+	purposeFillPassword:   "network.ur.unlock.fill-password",
+	purposeFillCode:       "network.ur.unlock.fill-code",
+	purposeFillPasskey:    "network.ur.unlock.fill-passkey",
+	purposeFillPasskeyNew: "network.ur.unlock.fill-passkey-new",
+	purposeFillAddress:    "network.ur.unlock.fill-address",
+	purposeBrowserPair:    "network.ur.unlock.browser-pair",
 }
 
 // The purposes that are a request's.
@@ -194,7 +213,7 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{}
-	case purposeRecoveryCode, purposeNetworkStart, purposeStorageMove, purposeKeyAdd:
+	case purposeRecoveryCode, purposeNetworkStart, purposeStorageMove, purposeStorageHome, purposeKeyAdd:
 		if !says(name) || detail != "" {
 			return answerFailed, nil
 		}
@@ -221,6 +240,18 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{"network": quoted(name), "folder": quotedTo(detail, actMaxCount)}
+	case purposeFillPassword, purposeFillCode, purposeFillPasskey, purposeFillPasskeyNew, purposeFillAddress:
+		browser, account, _ := strings.Cut(detail, "|")
+		if !says(name) || !says(browser) {
+			return answerFailed, nil
+		}
+		details = map[string]string{"login": login(name, account), "browser": clean(browser)}
+	case purposeBrowserPair:
+		number, browser := detail[:min(browserNumberByteCount, len(detail))], detail[min(browserNumberByteCount+1, len(detail)):]
+		if !says(name) || !isBrowserNumber(number) || !says(browser) {
+			return answerFailed, nil
+		}
+		details = map[string]string{"network": quoted(name), "browser": clean(browser), "code": number}
 	case purposeStorageMoveLeave:
 		if !says(name) || !says(detail) {
 			return answerFailed, nil
@@ -338,6 +369,15 @@ func asker(agent string) string {
 // Whether text is a request's code: six of the capital letters and digits.
 func isCode(text string) bool {
 	return len(text) == 6 && strings.Trim(text, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == ""
+}
+
+// The number that a browser shows: two groups of three digits.
+const browserNumberByteCount = 7
+
+// Whether text is such a number.
+func isBrowserNumber(text string) bool {
+	first, second, _ := strings.Cut(text, " ")
+	return len(first) == 3 && len(second) == 3 && strings.Trim(first+second, "0123456789") == ""
 }
 
 // Whether text is a short id: eight lowercase hexadecimal digits.

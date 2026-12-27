@@ -158,9 +158,6 @@ func TestEvsLfsMissingLinesNameAtMostTwenty(t *testing.T) {
 func TestEvsLocalReceiveLfsTipCheck(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
 	writer := publisher.writer
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	// ur/lfs, a file-mode ref beside the git-mode main
 	writer.world.otherRef(EvsLfsRefName).mode = protocol.EvsRefMode_EVS_REF_FILE
 	receiver := newEvsTestReceiver(t, publisher)
@@ -210,9 +207,6 @@ func TestEvsLocalReceiveLfsTipCheck(t *testing.T) {
 func TestEvsLocalReceiveLfsHoldNamesObjectsWhileItStands(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
 	writer := publisher.writer
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	writer.world.otherRef(EvsLfsRefName).mode = protocol.EvsRefMode_EVS_REF_FILE
 	receiver := newEvsTestReceiver(t, publisher)
 	owned := string(EvsOwnedRefName(writer.test.client.args.Identity().SidecarId, "lfs"))

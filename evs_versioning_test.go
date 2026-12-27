@@ -5,12 +5,14 @@ package sidecar
 // EVS2-M10-14: a path's versioning on the client, FS-68's writer clauses as a table over a real config state: 65 MiB
 // versionless and 63 MiB versioned with no record; a present record matching nothing leaving 65 MiB versioned; a repo's
 // own rules replacing the network's; an edit moving no existing path; git-mode, creates-only, config and mailcfg always
-// 0; a lock turning 1 into 0, never the index's 2; reserved writers beating the rules; a network outside the gate
-// writing 0; and the gate read from core's answer, false with no source.
+// 0; a lock turning 1 into 0, never the index's 2; reserved writers beating the rules; a client held to format 1
+// writing 0; and a client that takes format 2 with no answer of core's about it.
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -36,7 +38,7 @@ func TestEvsVersioningForFollowsFs68sWriterRules(t *testing.T) {
 	base := func() *EvsVersioningArgs {
 		return &EvsVersioningArgs{
 			RepoId: repoId, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, RefName: []byte("main"),
-			RefMode: protocol.EvsRefMode_EVS_REF_FILE, Format2Admitted: true,
+			RefMode: protocol.EvsRefMode_EVS_REF_FILE, WritesFormat2: true,
 			Rules: EvsConfigVersioningRules(noRecord, nil),
 		}
 	}
@@ -118,11 +120,11 @@ func TestEvsVersioningForFollowsFs68sWriterRules(t *testing.T) {
 		{name: "no rule on ur/lfs without its writer", mutate: func(args *EvsVersioningArgs) {
 			args.RefName, args.Path, args.Size = []byte("ur/lfs"), "x", 65*mib
 		}, want: 0},
-		{name: "a network outside the gate writes 0", mutate: func(args *EvsVersioningArgs) {
-			args.Path, args.Size, args.Format2Admitted, args.Options = "big.iso", 65*mib, false, &EvsWriteOptions{Versioning: EvsVersioningOff}
+		{name: "a client held to format 1 writes 0", mutate: func(args *EvsVersioningArgs) {
+			args.Path, args.Size, args.WritesFormat2, args.Options = "big.iso", 65*mib, false, &EvsWriteOptions{Versioning: EvsVersioningOff}
 		}, want: 0},
-		{name: "outside the gate a versionless path's next version is 0", mutate: func(args *EvsVersioningArgs) {
-			args.Path, args.Format2Admitted, args.Newest = "a.txt", false, versionless
+		{name: "in a client held to format 1 a versionless path's next version is 0", mutate: func(args *EvsVersioningArgs) {
+			args.Path, args.WritesFormat2, args.Newest = "a.txt", false, versionless
 		}, want: 0},
 		{name: "no rules given: versioned", mutate: func(args *EvsVersioningArgs) { args.Path, args.Size, args.Rules = "big.iso", 65*mib, nil }, want: 0},
 	} {
@@ -139,7 +141,7 @@ func TestEvsVersioningForFollowsFs68sWriterRules(t *testing.T) {
 // is no setting, and an unknown reserved writer, are refused.
 func TestEvsVersioningForRefusesNoSettingAndKeepsWhatItCannotRead(t *testing.T) {
 	args := &EvsVersioningArgs{
-		RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, RefMode: protocol.EvsRefMode_EVS_REF_FILE, Format2Admitted: true,
+		RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, RefMode: protocol.EvsRefMode_EVS_REF_FILE, WritesFormat2: true,
 		Path: "big.iso", Size: 65 * 1024 * 1024,
 	}
 	for _, err := range []error{ErrConfigVersioningUnknown, ErrConfigVersioningNotCovered} {
@@ -164,28 +166,19 @@ func TestEvsVersioningForRefusesNoSettingAndKeepsWhatItCannotRead(t *testing.T) 
 	}
 }
 
-// Format2Admitted reads core's gates through the composition's source: false with none, true only while the gates
-// list format2.
-func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
-	client := &EvsClient{}
-	if client.Format2Admitted() {
-		t.Error("admitted with no source")
-	}
-	var core *SidecarSyncCore
-	client.SetFormat2Source(func() bool { return EvsFormat2AdmittedBy(core) })
-	if client.Format2Admitted() {
-		t.Error("admitted with no core answer")
-	}
-	core = &SidecarSyncCore{Version: 1, Gates: []string{"evs", "gkm"}}
-	if client.Format2Admitted() {
-		t.Error("admitted while the gates leave format2 out")
-	}
-	core = &SidecarSyncCore{Version: 2, Gates: []string{"evs", EvsFormat2GateName, "gkm"}}
-	if !client.Format2Admitted() {
-		t.Error("not admitted while the gates list format2")
-	}
-	client.SetFormat2Source(nil)
-	if client.Format2Admitted() {
-		t.Error("admitted once the source was removed")
+// A client writes format 2 to every store it reaches, the hosted one and one a device holds, with nobody asked first.
+func TestEvsClientWritesFormat2ToEveryStore(t *testing.T) {
+	client := newEvsTestWriter(t).test.client
+	token := func(ctx context.Context, resource string, scopes []string) (string, error) { return "", nil }
+	for name, endpoint := range map[string]StorageEndpoint{
+		"hosted": {Url: "https://evs.example", Transport: http.DefaultTransport, Token: token},
+		"held":   {Url: "https://holder.example", Transport: http.DefaultTransport, PeerAuthenticated: true},
+	} {
+		if err := client.SetStoreEndpoint(endpoint); err != nil {
+			t.Fatal(err)
+		}
+		if !client.WritesFormat2() || client.format2Reader() == nil {
+			t.Errorf("a client of the %s store writes format 2 %t", name, client.WritesFormat2())
+		}
 	}
 }

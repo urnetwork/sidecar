@@ -70,10 +70,66 @@ func TestThreadFinishOrderedApproval(t *testing.T) {
 		edit(&bad)
 		refuse(&ThreadFinishPlan{Items: []ThreadFinishStep{first, bad}})
 	}
+	// two branches of one run, which the person's device merges with no session
+	alone, next := first, second
+	alone.Session, next.Session, next.Run = "", "", alone.Run
+	if _, err := NewThreadFinishAction(&ThreadFinishPlan{Items: []ThreadFinishStep{alone, next}}); err != nil {
+		t.Fatal("no link without a session", err)
+	}
+	next.Where = "the agents' container of another"
+	refuse(&ThreadFinishPlan{Items: []ThreadFinishStep{alone, next}})
+	checkThreadFinishOrderedEvs(t, alone, next)
 	grant := testStandingApproval()
 	grant.Scope.FinishThreads = []ProgramStandingFinish{{Repository: second.Repository, Branch: second.Branch,
 		Target: second.Target, Remote: second.Remote, Destination: second.Destination, Practice: second.Practice}}
 	if grant.IncludesThreadFinish(second) {
 		t.Fatal("scheduled scope supplied a personal predecessor")
+	}
+}
+
+// What goes to one repository in EVS is one sequence, whoever of the person's holds it: two enclaves, a saved run whose
+// address names the network by its label, and a branch with its own uncommitted files after its commits. A branch that is
+// taken up again any other way, or another repository, breaks the link.
+func checkThreadFinishOrderedEvs(t *testing.T, first ThreadFinishStep, next ThreadFinishStep) {
+	t.Helper()
+	repoId, networkId := NewId(), NewId()
+	first.Repository, first.Destination, first.Where = "/workspace", "ur://"+networkId.String()+"/id:"+repoId.String(), "the agents' container of build1"
+	first.Commit, first.Content = nil, ""
+	next.Repository, next.Destination, next.Where = first.Repository, first.Destination, first.Where
+	files := next
+	files.Branch, files.Tip = first.Branch, first.Tip
+	for name, test := range map[string]struct {
+		step   ThreadFinishStep
+		edit   func(*ThreadFinishStep)
+		linked bool
+	}{
+		"another branch":             {step: next, linked: true},
+		"another enclave's":          {step: next, linked: true, edit: func(x *ThreadFinishStep) { x.Where = "the agents' container of build2" }},
+		"another enclave's namesake": {step: files, linked: true, edit: func(x *ThreadFinishStep) { x.Where, x.Commit, x.Content = "the agents' container of build2", nil, "" }},
+		"a saved run's": {step: next, linked: true, edit: func(x *ThreadFinishStep) {
+			x.Repository = "ur://acme/id:" + threadReviewId(repoId)
+			x.Destination = x.Repository
+		}},
+		"its own files":                {step: files, linked: true},
+		"its own commits again":        {step: files, edit: func(x *ThreadFinishStep) { x.Commit, x.Content = nil, "" }},
+		"files of another tip":         {step: files, edit: func(x *ThreadFinishStep) { x.Tip = strings.Repeat("9", 40) }},
+		"another repository":           {step: next, edit: func(x *ThreadFinishStep) { x.Destination = "ur://acme/id:" + NewId().String() }},
+		"another target":               {step: next, edit: func(x *ThreadFinishStep) { x.Target = "other" }},
+		"another reviewed base":        {step: next, edit: func(x *ThreadFinishStep) { x.Base = strings.Repeat("7", 40) }},
+		"a session's":                  {step: next, edit: func(x *ThreadFinishStep) { x.Session = "attached-1" }},
+		"a repository outside of EVS":  {step: next, edit: func(x *ThreadFinishStep) { x.Destination = "https://git.example/app" }},
+		"an update that is not listed": {step: next, edit: func(x *ThreadFinishStep) { x.Update = false }},
+	} {
+		if test.edit != nil {
+			test.edit(&test.step)
+		}
+		if _, err := NewThreadFinishAction(&ThreadFinishPlan{Items: []ThreadFinishStep{first, test.step}}); (err == nil) != test.linked {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// the files first, then the commits they were made on
+	files.After, first.After = "", files.Thread
+	if _, err := NewThreadFinishAction(&ThreadFinishPlan{Items: []ThreadFinishStep{files, first}}); err == nil {
+		t.Error("commits were linked after the files made on them")
 	}
 }

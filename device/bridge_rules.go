@@ -303,6 +303,16 @@ func checkBridgeRulesAddresses(rules *bridge.BridgeRules, blocks *bridgeRulesBlo
 		}
 		seen[address] = true
 	}
+	if address := rules.GetPairedSshAddress(); address != 0 {
+		parsed := bridgeRuleAddr(address)
+		block, ok := blocks.blockOf(netip.PrefixFrom(parsed, 32))
+		if !ok || bridgeServicePrefix(block).Contains(parsed) || byte(address) == 0 || byte(address) == 255 {
+			return bridgeRulesFault("paired_ssh_address", "no host address of a block")
+		}
+		if len(seen) != 0 {
+			return bridgeRulesFault("paired_ssh_address", "beside an address of the host's own")
+		}
+	}
 	return nil
 }
 
@@ -361,6 +371,8 @@ func checkBridgeRuleLink(row string, link *bridge.BridgeRuleLink) error {
 			return bridgeRulesFault(row, "a share link naming no share or no network")
 		case 0 < len(link.GetTargetClientPublicKey()) || 0 < len(link.GetTargetMemberId()):
 			return bridgeRulesFault(row, "a share link to an app host or to a member of this network")
+		case link.GetDirect():
+			return bridgeRulesFault(row, "a share link that goes direct")
 		}
 	}
 	if link.GetWeight() == 0 {

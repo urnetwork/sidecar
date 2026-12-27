@@ -9,7 +9,7 @@ package sidecar_test
 
 import (
 	"fmt"
-	"math/rand"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,7 +171,8 @@ func TestDiffParityCorpus(t *testing.T) {
 // lines, where the indent heuristic places the hunks: every form the same as stock git's.
 func TestDiffParityRandomEdits(t *testing.T) {
 	repository, dir := gitDiffRepository(t)
-	random := rand.New(rand.NewSource(1767225600))
+	// one seed, so a draw that fails is drawn again
+	random := rand.New(rand.NewPCG(1767225600, 0))
 	alphabets := [][]string{
 		{"a\n", "b\n", "c\n", "d\n", "\n", "}\n", "{\n"},
 		{"func f() {\n", "\tx := 1\n", "\treturn x\n", "}\n", "\n", "\tif x {\n", "\t\ty()\n", "\t}\n", "// note\n"},
@@ -180,23 +181,23 @@ func TestDiffParityRandomEdits(t *testing.T) {
 	for round := 0; round < 60; round += 1 {
 		alphabet := alphabets[round%len(alphabets)]
 		lines := []string{}
-		for count := random.Intn(120); 0 < count; count -= 1 {
-			lines = append(lines, alphabet[random.Intn(len(alphabet))])
+		for count := random.IntN(120); 0 < count; count -= 1 {
+			lines = append(lines, alphabet[random.IntN(len(alphabet))])
 		}
 		edited := []string{}
 		for _, line := range lines {
-			switch random.Intn(10) {
+			switch random.IntN(10) {
 			case 0:
 			case 1:
-				edited = append(edited, alphabet[random.Intn(len(alphabet))], line)
+				edited = append(edited, alphabet[random.IntN(len(alphabet))], line)
 			case 2:
-				edited = append(edited, alphabet[random.Intn(len(alphabet))])
+				edited = append(edited, alphabet[random.IntN(len(alphabet))])
 			default:
 				edited = append(edited, line)
 			}
 		}
 		before, after := strings.Join(lines, ""), strings.Join(edited, "")
-		if random.Intn(4) == 0 {
+		if random.IntN(4) == 0 {
 			after = strings.TrimSuffix(after, "\n")
 		}
 		a := gitDiffCommit(t, repository, map[string]gitDiffCorpusFile{"file.txt": {content: before}}, nil)
@@ -415,26 +416,27 @@ func TestDiffStatParityFits(t *testing.T) {
 // stock git's.
 func TestDiffParityLargeEdits(t *testing.T) {
 	repository, dir := gitDiffRepository(t)
-	random := rand.New(rand.NewSource(1767312000))
+	// one seed, so a draw that fails is drawn again
+	random := rand.New(rand.NewPCG(1767312000, 0))
 	for round := 0; round < 6; round += 1 {
-		vocabulary := 3 + random.Intn(300)
+		vocabulary := 3 + random.IntN(300)
 		lines := []string{}
-		for count := 1500 + random.Intn(3000); 0 < count; count -= 1 {
-			lines = append(lines, fmt.Sprintf("line %d\n", random.Intn(vocabulary)))
+		for count := 1500 + random.IntN(3000); 0 < count; count -= 1 {
+			lines = append(lines, fmt.Sprintf("line %d\n", random.IntN(vocabulary)))
 		}
 		edited := []string{}
 		for at := 0; at < len(lines); {
-			switch pick := random.Intn(100); {
+			switch pick := random.IntN(100); {
 			case pick < 70:
-				for run := 1 + random.Intn(30); 0 < run && at < len(lines); run -= 1 {
+				for run := 1 + random.IntN(30); 0 < run && at < len(lines); run -= 1 {
 					edited = append(edited, lines[at])
 					at += 1
 				}
 			case pick < 85:
-				at += 1 + random.Intn(8)
+				at += 1 + random.IntN(8)
 			default:
-				for run := 1 + random.Intn(8); 0 < run; run -= 1 {
-					edited = append(edited, fmt.Sprintf("line %d\n", random.Intn(2*vocabulary)))
+				for run := 1 + random.IntN(8); 0 < run; run -= 1 {
+					edited = append(edited, fmt.Sprintf("line %d\n", random.IntN(2*vocabulary)))
 				}
 			}
 		}

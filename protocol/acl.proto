@@ -12,8 +12,9 @@
 // words); and the repo kinds agents and agent (§20.4) and listeners (§26.6) and the inbox marker team (§20.4). Each is
 // declared alone here: their parse, compile and readers are their areas' (CACL-M12-03, CACL-M12-04, SKILL, LSTN), and
 // every reader refuses each before the base that turns its authorization feature on (§16.6), until then refusing them
-// as a reader that predates them does. An ssh grant's users and check period, a compute:enclave rule's shapes and a
-// listener grant's ports never enter rows: they stay in AclLocalPolicy, as ports and prefixes do.
+// as a reader that predates them does. An ssh grant's users and check period and a listener grant's ports never enter
+// rows: they stay in AclLocalPolicy, as ports and prefixes do. A compute:enclave rule's shapes are in both, since the
+// broker, which makes the enclave, reads the rows alone (§16.6's enclave reader audit, QD-2124).
 //
 // Sign-in at the TLS edge (owner decisions 811 to 813; tls-signin-grants), whose numbers the design does not write and
 // the owner's answer to tls-signin-plan-wire-numbers (QD-1510) gives, each the next free: AclAudience's accounts and
@@ -24,7 +25,10 @@
 // A Team's programs.share (DESIGN-COMPUTE §29.12; QD-1521, PROG-M13-14): AclComputeRows' programs_share, the next free
 // field, and ProgramsShareMode, under compute_policy as the block's other fields are. It joins that feature before the
 // feature's first release (prog-m13-14-field8-rollout): an older full reader refuses the block's programs key and stops
-// at the base, and an older rows-only reader keeps the field unread with no share path to widen.
+// at the base, and an older rows-only reader keeps the field unread with no share path to widen. own_device_attach_off
+// (QD-2006) joins before that release too: an older device refuses the attach under any document, switch or none.
+// AclRule's enclave_shapes joins with them, with no bit of its own: a rule carries it only where its document names
+// shapes, so every other document compiles the rows it did.
 
 syntax = "proto3";
 package urnetwork.sidecar;
@@ -76,9 +80,12 @@ message AclComputeRows {
   ProgramsShareMode programs_share = 8;
   repeated string direct_stopped = 9;      // direct providers stopped by network policy (§44.6)
   string residency = 10;                  // canonical JSON, absent for anywhere
+  // The block's harness.own_devices written as false (DESIGN-COMPUTE §7.10, QD-2006): a member's own devices open no
+  // agents on one another by default. Absent leaves the default on, with a document or without
+  bool own_device_attach_off = 11;
   // The privacy tiers the network's members may use (DESIGN-COMPUTE §59.5): enterprise, light, not_private, in this
   // order; absent for all three. A value a reader doesn't name allows nothing
-  repeated string tiers = 11;
+  repeated string tiers = 12;
 }
 
 // One subject's budget: per 1 subject, 2 agent, 3 member, 4 network; each amount a cap on what its subjects are
@@ -232,13 +239,15 @@ message AclRule {
   bool open_routes = 13;                  // a publish's: some route of its endpoint's table is optional or public,
                                           // so §21's checks read the name as reachable by anyone (§13.7)
   AclVisitorPays visitor_pays = 14;       // a publish's (§13.7)
-  bytes maker_sidecar_id = 15;            // a share grant's (§8.11): the sidecar that asked for it. Its member's
-                                          // leaving ends the grant, which waits while that member is no admin
+  repeated string enclave_shapes = 15;    // a compute:enclave rule's shapes, sorted, which its create reaches alone;
+                                          // none for every shape (DESIGN-COMPUTE.md §16.2, §16.6)
   // An activated version-10 access_request's, and no other rule's: the action's fields 126 to 128, for the device that
   // holds the agent to enforce once the statement is compacted. Only under the agent_requests feature
   bytes agent_id = 16;                    // the one agent, 16 B
   AclAgentLevel agent_level = 17;
   uint64 spend_limit_nano_usd = 18;
+  bytes maker_sidecar_id = 19;            // a share grant's (§8.11): the sidecar that asked for it. Its member's
+                                          // leaving ends the grant, which waits while that member is no admin
 }
 
 enum AclAgentLevel {
@@ -515,9 +524,9 @@ message RepoVersioning {
                                           // sealed to its own generation, others' to the config's
 }
 
-// v1, Q-EVS-3 (a) (QD-212; DESIGN-DETAILS 16.2.2): a repo admin or a config writer, only in a general repo that is not
-// deleted. From M2 every verifier checks its id-level rule, reading sealed_rules' length alone, and folds {signer, at}
-// into AclRepo.prefix_rules; readers enforce the rules from M6 (D-PHASE-9).
+// v1, Q-EVS-3 (a) (QD-212; owner decision 1593; DESIGN-DETAILS 16.2.2): a repo admin or a config writer, only in a
+// general repo that is not deleted. Every verifier checks its id-level rule, reading sealed_rules' length alone, and folds
+// {signer, at} into AclRepo.prefix_rules; readers enforce the rules.
 message RepoPrefixRules {
   StatementHeader header = 1;
   bytes repo_id = 2;
@@ -525,10 +534,13 @@ message RepoPrefixRules {
                                           // 48 B and a positive multiple of 256 B
 }
 
-// The plaintext of RepoPrefixRules.sealed_rules, which no server ever holds. A set with no rule names nobody, so
-// nobody may write; the one rule {autogroup:sidecar, no path} restricts nobody.
+// The plaintext of RepoPrefixRules.sealed_rules, which no server ever holds. A signer whom rules or roles name writes
+// under their paths alone. One whom nothing names writes everywhere where others_write is set, and nowhere where it isn't:
+// a set with no rule, no role and others_write unset lets nobody write.
 message PrefixRuleSet {
   repeated PrefixRule rules = 1;          // ascending by (subject, path), no rule twice
+  bool others_write = 2;                  // whoever nothing in the set names writes every path
+  repeated PrefixRole roles = 3;          // ascending by role, none twice
 }
 
 message PrefixRule {
@@ -538,9 +550,33 @@ message PrefixRule {
   PrefixAction action = 3;
 }
 
+// A role's folders. A reader judges by member_ids alone, each as a PrefixRule {member_id, path} for each of paths, since
+// it holds no state at a push's pin that could say who was in the role. role says whose people they are, which is what
+// a repo admin's device files the set again by when they change.
+message PrefixRole {
+  bytes role = 1;                         // 16 B: a group's atom, or the autogroup atom of owner, admin or auditor
+  repeated bytes member_ids = 2;          // 16 B each, ascending, none twice: the role's people as the filer's state had them
+  repeated PrefixRolePath paths = 3;      // ascending, none twice, at least one
+}
+
+message PrefixRolePath {
+  repeated bytes path = 1;                // as PrefixRule.path
+}
+
 enum PrefixAction {
   PREFIX_ACTION_UNSPECIFIED = 0;
   PREFIX_ACTION_WRITE = 1;                // the only action
+}
+
+// §16.8 (owner decision 447): an approver's answer, or its cancel, where no log its requester reads carries it back.
+// The approver's device that signed the answer files it. It folds no row and authorizes nothing: the requester still
+// runs §16.6's spend check.
+message ApprovalDelivery {
+  StatementHeader header = 1;
+  bytes requester_sidecar_id = 2;         // the sidecar whose request the sealed answer is to, which alone opens it
+  bytes sealed = 3;                       // the Signed ApprovalDecision or ApprovalCancel as stored, then 0x80 and zeros
+                                          // to a multiple of 1,024 B, HPKE-XWing to the requester's current ReaderKey
+                                          // (§10.5): enc (1,120 B) || ct, whose tag is 16 B
 }
 
 // Authority statements, purpose authority, k of n (§7.9).

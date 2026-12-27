@@ -36,7 +36,6 @@ import (
 	"context"
 	"crypto/hpke"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -794,7 +793,7 @@ func (self *BridgeNet) signedBinding(ctx context.Context, sidecarId sidecar.Id) 
 			return bytes.Clone(device.Binding), nil
 		}
 	}
-	return nil, errors.New("api holds no binding for the sidecar")
+	return nil, fmt.Errorf("%w: api holds no binding for the sidecar", sidecar.ErrSidecarBindingInvalid)
 }
 
 // Whether the host is an app host, fed by its own Forwarder.

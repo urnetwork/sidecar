@@ -102,6 +102,9 @@ type GitPushArgs struct {
 	// false and nil for a person's own push, which no run binds.
 	RunTainted bool
 	AgentId    *Id
+	// The branch's own work put in its place, a push evs keeps as a FORCE: its caller has proved whose the branch is
+	// and read the tip it replaces.
+	rewrites bool
 }
 
 // What a push did.
@@ -216,7 +219,8 @@ func (self *GitRepository) push(ctx context.Context, args *GitPushArgs, refetch 
 		}
 		coreArgs.BaseVersion, coreArgs.BaseChain, coreArgs.Old = kept.Passed, kept.Chain, kept.Tip
 		coreArgs.Deleted = !kept.Exists && kept.Passed != 0
-		coreArgs.LastTip = kept.LastTip
+		// a branch that is made again after a stop writes what the refused versions changed (evs_git_reset.go)
+		coreArgs.LastTip, coreArgs.Tainted = kept.LastTip, kept.Tainted
 	}
 	result.OldTip = coreArgs.Old
 	result.Created = coreArgs.Old == nil
@@ -230,7 +234,7 @@ func (self *GitRepository) push(ctx context.Context, args *GitPushArgs, refetch 
 		if err != nil {
 			return nil, err
 		}
-		if !descends {
+		if !descends && !args.rewrites {
 			return nil, &GitPushRejectedError{Branch: branch, RemoteBranch: remoteBranch, Reason: GitPushNonFastForward}
 		}
 	}

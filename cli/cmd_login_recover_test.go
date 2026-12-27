@@ -6,6 +6,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -24,6 +25,26 @@ type testUrRecoverTarget struct {
 
 func (self *testUrRecoverTarget) recoveryMethods() []*sidecar.DaemonMethod {
 	return testUrRecoveryMethods(self)
+}
+
+// The recovery methods over target, each telling named which network a call names before it runs.
+func testUrNamedRecoveryMethods(target sidecar.DaemonRecoveryTarget, named func(call string, network string)) []*sidecar.DaemonMethod {
+	calls := map[string]string{
+		sidecar.DaemonMethodRecoveryAnchor: "recovery anchor", sidecar.DaemonMethodRecoveryBind: "recovery bind", sidecar.DaemonMethodRecoveryRecover: "recover",
+	}
+	methods := testUrRecoveryMethods(target)
+	for _, method := range methods {
+		handler := method.Handler
+		method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			params := &urNetworkParams{}
+			if err := json.Unmarshal(call.Params, params); err != nil {
+				return nil, err
+			}
+			named(calls[method.Name], params.Network)
+			return handler(ctx, call)
+		}
+	}
+	return methods
 }
 
 func (self *testUrRecoverTarget) Enrollment() sidecar.SidecarEnrollment {

@@ -58,23 +58,29 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 	return menu, nil
 }
 
-// What stands in place of a review while nobody provides the enclave that an import
-// runs in, or the daemon can't run a template.
-const urNotYet = "This isn't available yet."
+// What stands in place of a template's review while the daemon can't run one.
+const urNoCloudComputer = "No cloud computer is on offer for this right now. Try again later."
+
+// What a card says of its price, with every digit, as its preview says it. A device with no enclave provider has none to
+// show.
+func urSkillPrice(card sidecar.ProgramImportCard) string {
+	if card.PricePerHour == 0 {
+		return "no enclave provider on this device"
+	}
+	return sidecar.EnclavePriceText(card.PricePerHour) + "/hour"
+}
 
 // A card names the exact source, tree and hourly price. A changed release
 // or a new price must be read from the beginning.
 func (self *urSkillConsole) load(ctx context.Context, view *urHarnessView) error {
-	if self.rows[self.index].PricePerHour == 0 {
-		// nobody provides an enclave to get it in
-		self.message = urNotYet
-		return nil
-	}
 	review, err := urReviewSkill(ctx, view.cli, self.network, self.rows[self.index])
 	if err != nil {
 		return err
 	}
 	self.review = review
+	if review.Offer == nil {
+		return nil
+	}
 	return self.nextNotice(ctx, view)
 }
 
@@ -90,7 +96,8 @@ func urReviewSkill(ctx context.Context, cli *urCli, network string, card sidecar
 	if ref == nil || ref.Name != skill.Name || ref.Task != "build" || ref.Fields == nil || ref.Fields.GetFeatured().GetName() != skill.Name ||
 		ref.Fields.Source != "https://github.com/"+skill.Repo || ref.Fields.Commit != skill.Commit ||
 		hex.EncodeToString(ref.Fields.TreeSha256) != skill.TreeSha256 || ref.Fields.Harness != skill.Harness ||
-		review.Offer == nil || card.PricePerHour == 0 || review.Offer.PricePerHour != card.PricePerHour || review.Offer.Provider == "" {
+		(review.Offer == nil) != (card.PricePerHour == 0) ||
+		review.Offer != nil && (review.Offer.PricePerHour != card.PricePerHour || review.Offer.Provider == "") {
 		return nil, sidecar.ErrProgramImportChanged
 	}
 	return review, nil
@@ -146,6 +153,9 @@ func (self *urSkillConsole) get(ctx context.Context, view *urHarnessView) {
 	request := &sidecar.ProgramPackRequest{Network: self.network, Reference: self.review.Reference, Offer: self.review.Offer}
 	result := &sidecar.ProgramImportProgress{}
 	if err := view.cli.callDaemon(ctx, sidecar.DaemonMethodPackGet, request, true, result); err != nil {
+		if urImportDeclined(err) {
+			self.message = sidecar.ErrProgramImportDeclined.Error()
+		}
 		return
 	}
 	if result.Phase == "ready" {
@@ -275,11 +285,7 @@ func (self *urSkillConsole) layout(size urHarnessConsoleSize) urHarnessConsoleLa
 			if i == self.index {
 				marker = "› "
 			}
-			line := marker + row.Skill.Name + " · " + row.Skill.Category
-			if row.PricePerHour != 0 {
-				line += " · " + urProgramBudgetUsd(row.PricePerHour) + "/hour"
-			}
-			line += " · " + row.Skill.Summary
+			line := fmt.Sprintf("%s%s · %s · %s · %s", marker, row.Skill.Name, row.Skill.Category, urSkillPrice(row), row.Skill.Summary)
 			frame.rows[i-start+1] = urHarnessConsoleClip(sidecar.HarnessSanitizeLine(line), width)
 		}
 		hint = "↑ ↓ · Enter review · Esc back"
@@ -300,6 +306,9 @@ func (self *urSkillConsole) layout(size urHarnessConsoleSize) urHarnessConsoleLa
 		self.page = min(self.page, self.last)
 		copy(frame.rows[1:], lines[self.page*height:])
 		hint = fmt.Sprintf("Page %d/%d · ↑ ↓ · Esc back", self.page+1, self.last+1)
+		if self.review.Offer == nil {
+			break
+		}
 		if self.page == self.last {
 			needed := urHarnessConsoleColumns(question)
 			if self.notice != nil {

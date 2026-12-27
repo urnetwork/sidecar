@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 )
 
@@ -35,8 +36,9 @@ type ProgramPackChange struct {
 // 0 only while nobody provides an enclave (Sidecar.NoEnclaveProvider): then the
 // skills can be read, and there is neither an offer nor a Get.
 type ProgramImportCard struct {
-	Skill        ProgramFeaturedSkill `json:"skill"`
-	PricePerHour uint64               `json:"price_per_hour"`
+	Skill ProgramFeaturedSkill `json:"skill"`
+	// Zero where this device has no enclave provider: the card shows, and nothing can be got from it.
+	PricePerHour uint64 `json:"price_per_hour"`
 }
 
 // A host that knows it has no enclave provider. Another host has one.
@@ -54,11 +56,10 @@ func (self *ProgramSettings) FeaturedCards(ctx context.Context, category string)
 	if !ok {
 		return nil, ErrProgramImportUnavailable
 	}
-	skills, err := host.FeaturedPolicyGate().FeaturedSkills()
+	skills, err := featuredSkillsOf(host.FeaturedPolicyGate(), category)
 	if err != nil {
 		return nil, err
 	}
-	skills = slices.DeleteFunc(skills, func(pin ProgramFeaturedSkill) bool { return category != "" && pin.Category != category })
 	return self.featuredCards(ctx, skills)
 }
 
@@ -75,6 +76,12 @@ func (self *ProgramSettings) featuredCards(ctx context.Context, skills []Program
 		return rows, nil
 	}
 	offer, err := self.ImportHost.EnclaveOffer(ctx, "cpu-2")
+	if errors.Is(err, ErrEnclaveNoProvider) {
+		for _, skill := range skills {
+			rows = append(rows, ProgramImportCard{Skill: skill})
+		}
+		return rows, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -88,13 +95,25 @@ func (self *ProgramSettings) featuredCards(ctx context.Context, skills []Program
 	return rows, nil
 }
 
-// A bare featured name has no link-style script switches or alternate ref.
+// The release's skills in category, empty for all, in the release's own order, which every surface keeps.
+func featuredSkillsOf(gate *ComputePolicyGate, category string) ([]ProgramFeaturedSkill, error) {
+	skills, err := gate.FeaturedSkills()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(skills, func(pin ProgramFeaturedSkill) bool { return category != "" && pin.Category != category }), nil
+}
+
+// What a person asked to change on a featured skill that its signed review fixes.
+var ErrProgramFeaturedChoice = errors.New("A featured skill keeps the name, harness, commit, repo access, values and items it was reviewed with. You can choose its model, size, network, idle stop, setup time and budget.")
+
+// The signed review fixes what a featured skill runs and what it reads. The rest of its shape is the person's choice, as a
+// link import's is (§43.17's flags).
 func (self *ProgramSettings) previewFeaturedRequest(ctx context.Context, request *ProgramPackRequest) (*ProgramPackReview, error) {
 	options := request.Options
-	if request.Ref != "" || options.Name != "" || options.Harness != "" || options.Model != "" || options.Size != "" ||
-		len(options.SetupHosts) != 0 || options.Egress != "" || len(options.RuntimeHosts) != 0 || len(options.Env) != 0 || options.Repo != "" ||
-		len(options.Items) != 0 || options.IdleStop != 0 || options.BudgetMonth != 0 {
-		return nil, errFeaturedInvalid
+	if request.Ref != "" || options.Name != "" || options.Harness != "" || len(options.SetupHosts) != 0 || len(options.Env) != 0 ||
+		options.Repo != "" || len(options.Items) != 0 {
+		return nil, ErrProgramFeaturedChoice
 	}
-	return self.PreviewFeaturedSkill(ctx, request.Input)
+	return self.previewFeatured(ctx, request.Input, options)
 }

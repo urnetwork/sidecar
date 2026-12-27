@@ -10,6 +10,9 @@
 //	ur keys rm <key_id>         one of the member's keys revoked
 //	ur keys ls                  the member's live presence and SSH keys
 //
+// Each takes --network, the daemon's network where it hosts several: one that names none is then refused with the
+// networks to choose from (namedSidecar).
+//
 // rotate asks the daemon's key client for GkmClient.RotateRepo and nothing else: the client claims the generation
 // with cause request, or with cause remove when a key holder left or lapsed since the generation before and none
 // covers it yet, which is the rotation the next write would have made anyway (DESIGN-DETAILS 6.2.5). The command
@@ -47,11 +50,11 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "keys",
 		usage: strings.Join([]string{
-			"  ur keys rotate <repo_id>",
-			"  ur keys add-presence",
-			"  ur keys add-ssh <path>",
-			"  ur keys rm <key_id>",
-			"  ur keys ls",
+			"  ur keys rotate <repo_id> [--network=<network>]",
+			"  ur keys add-presence [--network=<network>]",
+			"  ur keys add-ssh <path> [--network=<network>]",
+			"  ur keys rm <key_id> [--network=<network>]",
+			"  ur keys ls [--network=<network>]",
 		}, "\n"),
 		summary: "keys: rotate a repo's generation, or add, remove and list presence and SSH keys",
 		run:     runUrKeys,
@@ -65,28 +68,28 @@ func runUrKeys(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "rotate"):
 		return runUrKeysRotate(ctx, cli, options)
 	case urOptionBool(options, "add-presence"):
-		return runUrKeysAddPresence(ctx, cli)
+		return runUrKeysAddPresence(ctx, cli, options)
 	case urOptionBool(options, "add-ssh"):
 		return runUrKeysAddSsh(ctx, cli, options)
 	case urOptionBool(options, "rm"):
 		return runUrKeysRemove(ctx, cli, options)
 	case urOptionBool(options, "ls"):
-		return runUrKeysList(ctx, cli)
+		return runUrKeysList(ctx, cli, options)
 	}
 	return errors.New("ur keys takes rotate, add-presence, add-ssh, rm or ls")
 }
 
-// What the keys methods act on: a target hosting a Sidecar with a key client.
+// What the keys methods act on: a target hosting a Sidecar with a key client, of the network a call names (namedSidecar).
 type urKeysTarget interface {
 	// A new generation of the repo now, and the cause it was claimed with.
-	rotateRepo(ctx context.Context, repoId sidecar.Id) (generation uint64, cause sidecar.GkmCause, err error)
+	rotateRepo(ctx context.Context, network string, repoId sidecar.Id) (generation uint64, cause sidecar.GkmCause, err error)
 }
 
-func (self *urDaemonNetwork) rotateRepo(ctx context.Context, repoId sidecar.Id) (uint64, sidecar.GkmCause, error) {
+func (self *urDaemonNetwork) rotateRepo(ctx context.Context, network string, repoId sidecar.Id) (uint64, sidecar.GkmCause, error) {
 	if urDaemonGkmClient == nil {
 		return 0, 0, errUrNoGkmClient
 	}
-	running, err := self.onlySidecar()
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -108,7 +111,9 @@ func urRotateRepo(ctx context.Context, gkm sidecar.GkmClient, repoId sidecar.Id)
 
 // keys.rotate's params.
 type urKeysRotateParams struct {
-	RepoId sidecar.Id `json:"repo_id"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string     `json:"network,omitempty"`
+	RepoId  sidecar.Id `json:"repo_id"`
 }
 
 // keys.rotate's reply: a position and a cause, never a key.
@@ -145,7 +150,7 @@ func urKeysMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.RepoId == (sidecar.Id{}) {
 					return nil, errors.New("a rotation takes a repo id")
 				}
-				generation, cause, err := keys.rotateRepo(ctx, params.RepoId)
+				generation, cause, err := keys.rotateRepo(ctx, params.Network, params.RepoId)
 				if err != nil {
 					return nil, err
 				}
@@ -163,7 +168,7 @@ func runUrKeysRotate(ctx context.Context, cli *urCli, options docopt.Opts) error
 		return fmt.Errorf("%q is no repo id", repoIdText)
 	}
 	reply := &urKeysRotateReply{}
-	if err := cli.callDaemon(ctx, urMethodKeysRotate, &urKeysRotateParams{RepoId: repoId}, true, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodKeysRotate, &urKeysRotateParams{Network: urOptionString(options, "--network"), RepoId: repoId}, true, reply); err != nil {
 		return err
 	}
 	cli.printf("repo %s: generation %d, cause %s\n", repoId, reply.Generation, reply.Cause)

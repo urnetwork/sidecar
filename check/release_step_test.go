@@ -60,7 +60,10 @@ sidecar_cli_release_edit
 // repository this checkout is a submodule of, which is the siblings' directory itself.
 func releaseScriptDirectory(t testing.TB) string {
 	t.Helper()
-	repository := openThisCheckout(t)
+	repository, err := thisCheckout()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, candidate := range []string{repository.siblingPath("build/all"), filepath.Join(repository.siblingsDirectory, "all")} {
 		if _, err := os.Stat(filepath.Join(candidate, "run.sh")); err == nil {
 			return candidate

@@ -143,6 +143,7 @@ func (self *testSafetyRestoreEnv) sources(t *testing.T) *SafetyAutoSources {
 		Policy:      &testSafetyPolicy{kinds: slices.Clone(safetyAutoKinds), admits: true},
 		Inputs:      self.inputs,
 		Known:       &testSafetyKnown{keys: map[string]bool{"docs.example": true}},
+		Marks:       &testSafetyMarks{},
 		Limits:      limits,
 		Classifier:  &testSafetyClassifier{scoring: self.scoring},
 		Clock:       self.clock,

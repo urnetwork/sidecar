@@ -8,12 +8,14 @@ package sidecar
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
-// A registry entry that constructed component under name.
-func testAreasEntry(name string, component any) *sidecarComputeEntry {
-	return &sidecarComputeEntry{registration: &sidecarComputeRegistration{name: name}, component: component}
+// Gives sidecar components beside those it constructed.
+func testAddComputeEntries(sidecar *Sidecar, entries ...*sidecarComputeEntry) {
+	standing := sidecar.compute.Load().(*sidecarComputeComponents)
+	sidecar.compute.Store(&sidecarComputeComponents{entries: append(slices.Clone(standing.entries), entries...)})
 }
 
 // A registry entry whose constructor failed under name.
@@ -70,7 +72,7 @@ func TestSidecarAreasListEveryAreaInOrder(t *testing.T) {
 			t.Fatalf("area %d: %+v, want %s with gates", i, view.Areas[i], area)
 		}
 	}
-	// no registration names the compute areas' components, no host added mail, and no surface reads storage
+	// no registration names the compute areas' components, and no host added mail
 	requireTestArea(t, view, SidecarAreaBurner, SidecarAreaOff, SidecarAreaReasonNotAttached)
 	requireTestArea(t, view, SidecarAreaBot, SidecarAreaNotBuilt, SidecarAreaReasonNotRegistered)
 	requireTestArea(t, view, SidecarAreaSupport, SidecarAreaNotBuilt, SidecarAreaReasonNotRegistered)
@@ -78,7 +80,7 @@ func TestSidecarAreasListEveryAreaInOrder(t *testing.T) {
 	requireTestArea(t, view, SidecarAreaTeam, SidecarAreaOpen, "")
 	requireTestArea(t, view, SidecarAreaBridge, SidecarAreaNotBuilt, SidecarAreaReasonNotRegistered)
 	requireTestArea(t, view, SidecarAreaConnectedApps, SidecarAreaOpen, "")
-	requireTestArea(t, view, SidecarAreaStorage, SidecarAreaNotBuilt, SidecarAreaReasonNoAccessor)
+	requireTestArea(t, view, SidecarAreaStorage, SidecarAreaOpen, "")
 }
 
 // An area the core answers open is one whose accessor answers its component; one it answers off or not built is one
@@ -165,7 +167,7 @@ func TestSidecarAreasFollowTheLifecycle(t *testing.T) {
 		requireTestArea(t, view, SidecarAreaBurner, SidecarAreaOff, string(state))
 		requireTestArea(t, view, SidecarAreaSupport, SidecarAreaOff, string(state), SidecarAreaGateSupportService)
 		requireTestArea(t, view, SidecarAreaBot, SidecarAreaNotBuilt, SidecarAreaReasonNotRegistered)
-		requireTestArea(t, view, SidecarAreaStorage, SidecarAreaNotBuilt, SidecarAreaReasonNoAccessor)
+		requireTestArea(t, view, SidecarAreaStorage, SidecarAreaOff, string(state))
 	}
 	core.lifecycle = sidecarLifecycle{state: SidecarStateOffline}
 	view := core.Areas()
@@ -231,7 +233,7 @@ func TestSidecarAreasClosedSidecarHoldsEveryAreaOff(t *testing.T) {
 	core.Close()
 	view := core.Areas()
 	for _, area := range view.Areas {
-		if area.Area == SidecarAreaStorage || area.State == SidecarAreaNotBuilt {
+		if area.State == SidecarAreaNotBuilt {
 			continue
 		}
 		if area.State != SidecarAreaOff || area.Reason != SidecarAreaReasonClosed {

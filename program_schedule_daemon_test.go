@@ -24,7 +24,7 @@ func TestProgramScheduleDaemonControl(t *testing.T) {
 		return nil, stop
 	}, func(context.Context, *DaemonCall) bool { return true })
 	params := map[string]string{
-		DaemonMethodProgramScheduleReview: `{"network":"synthetic","program":"` + id + `","schedule":{"trigger":"daily 12:00","zone":"UTC"}}`,
+		DaemonMethodProgramScheduleReview: `{"network":"synthetic","program":"` + id + `","schedule":{"trigger":"daily 12:00","zone":"UTC"},"own":true}`,
 		DaemonMethodProgramSchedule:       `{"network":"synthetic","review":"synthetic-review"}`,
 		DaemonMethodProgramUnschedule:     `{"network":"synthetic","program":"` + id + `"}`,
 	}

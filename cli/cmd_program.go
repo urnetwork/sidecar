@@ -267,9 +267,15 @@ func urProgramRowText(row *sidecar.ProgramListRow) string {
 		} else if !row.Schedule.NextRun.IsZero() {
 			parts = append(parts, urProgramNextRun(row.Schedule.NextRun))
 		}
+		if last := urProgramOutcomeText(row.Schedule.LastOutcome); last != "" {
+			parts = append(parts, last)
+		}
 	}
 	if row.Favorite {
 		parts = append(parts, "favorite")
+	}
+	if row.Removed {
+		parts = append(parts, "removed")
 	}
 	if !row.Trusted {
 		parts = append(parts, "untrusted")
@@ -289,6 +295,30 @@ func urProgramScheduleOffText(schedule *sidecar.ProgramListSchedule) string {
 		return urProgramUncheckedText("Set up on", schedule.UncheckedDevice) + " Turn it on again to use it."
 	}
 	return "Off."
+}
+
+// What a schedule's last run came to where it didn't run to its end, the skipped ones among them, which the list says
+// (DESIGN-COMPUTE §29.10); empty for one that did, that is still going or that never came due.
+func urProgramOutcomeText(outcome string) string {
+	switch outcome {
+	case sidecar.ProgramScheduleSkippedLate:
+		return "last run skipped, its runner was off"
+	case sidecar.ProgramScheduleSkippedBusy:
+		return "last run skipped, the one before was still going"
+	case sidecar.ProgramScheduleSkippedLimit:
+		return "last run skipped, the day's limit was reached"
+	case sidecar.ProgramSchedulePausedTimeout:
+		return "last run stopped, nobody answered in time"
+	case sidecar.ProgramScheduleStopped:
+		return "last run stopped before its end"
+	case sidecar.ProgramScheduleInterrupted:
+		return "last run was interrupted, its runner stopped"
+	case sidecar.ProgramScheduleStoppedPlanLimit:
+		return "last run stopped, your plan reached its limit"
+	case sidecar.ProgramScheduleStoppedPlanEnded:
+		return "last run stopped, your plan's login or model was unavailable"
+	}
+	return ""
 }
 
 // The busy dot and its word: a pulsing dot while it works, hollow while it waits, a grey one idle, one with a slash
@@ -393,7 +423,11 @@ func urProgramStatusText(status *sidecar.ProgramStatus) string {
 		parts = append(parts, fmt.Sprintf("%d runs running", status.RunsRunning))
 	}
 	if 0 < status.DevicesOffline && status.Busy != sidecar.AgentStateOffline {
-		parts = append(parts, fmt.Sprintf("%d devices offline", status.DevicesOffline))
+		noun := "devices"
+		if status.DevicesOffline == 1 {
+			noun = "device"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s offline", status.DevicesOffline, noun))
 	}
 	if 0 < status.NeedsYou {
 		parts = append(parts, fmt.Sprintf("needs you (%d)", status.NeedsYou))
@@ -425,6 +459,35 @@ func urProgramChecklist(plan *sidecar.AgentWorkSnapshot) []string {
 	}
 	if 0 < plan.OmittedSteps {
 		lines = append(lines, fmt.Sprintf("  %d steps omitted", plan.OmittedSteps))
+	}
+	return append(lines, urProgramGraph(plan)...)
+}
+
+// The plan's graph by step id: the steps of each lane, which can run at once, what each step needs or is blocked by,
+// and the critical path with its estimate. Empty for a plan whose steps say nothing of when they can run.
+func urProgramGraph(plan *sidecar.AgentWorkSnapshot) []string {
+	graph := plan.Graph
+	if graph == nil {
+		return nil
+	}
+	lines := []string{}
+	for i, lane := range graph.Lanes {
+		lines = append(lines, fmt.Sprintf("Lane %d · %s", i+1, sidecar.HarnessSanitizeLine(strings.Join(lane, " · "))))
+	}
+	for _, step := range plan.Steps {
+		if 0 < len(step.After) {
+			lines = append(lines, "  "+sidecar.HarnessSanitizeLine(step.Id+" needs "+strings.Join(step.After, ", ")))
+		}
+		if blocker := graph.BlockedBy[step.Id]; blocker != "" {
+			lines = append(lines, "  "+sidecar.HarnessSanitizeLine(step.Id+" is blocked by "+blocker))
+		}
+	}
+	if 0 < len(graph.CriticalPath) {
+		line := "Critical path · " + sidecar.HarnessSanitizeLine(strings.Join(graph.CriticalPath, " → "))
+		if 0 < graph.Estimate {
+			line += fmt.Sprintf(" · %d min", graph.Estimate)
+		}
+		lines = append(lines, line)
 	}
 	return lines
 }
@@ -465,13 +528,9 @@ func urProgramPrintUnavailable(cli *urCli, unavailable []sidecar.ProgramListUnav
 	}
 	missing := []string{}
 	for _, source := range unavailable {
-		reason := "unavailable"
-		if source.Reason == "not_built" {
-			reason = "not built yet"
-		}
-		missing = append(missing, source.Source+" ("+reason+")")
+		missing = append(missing, source.Source)
 	}
-	cli.printf("Not shown: %s\n", sidecar.HarnessSanitizeLine(strings.Join(missing, ", ")))
+	cli.printf("Not shown: %s couldn't be read just now.\n", sidecar.HarnessSanitizeLine(strings.Join(missing, ", ")))
 }
 
 // A program's id as the person typed it.
@@ -514,9 +573,21 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		}
 		cli.printf("Status: %s\n", sidecar.HarnessSanitizeLine(line))
 	}
+	if 0 < len(page.Unreachable) {
+		names := []string{}
+		for _, place := range page.Unreachable {
+			names = append(names, urProgramPlaceText(place))
+		}
+		cli.printf("Can't reach: %s\n", sidecar.HarnessSanitizeLine(strings.Join(names, ", ")))
+	}
 	if page.Work != nil {
 		for _, line := range urProgramChecklist(page.Work) {
 			cli.printf("%s\n", line)
+		}
+	}
+	if page.Schedule != nil {
+		for _, line := range urProgramResultLines(page.Schedule.LastResult) {
+			cli.printf("%s\n", sidecar.HarnessSanitizeLine(line))
 		}
 	}
 	if page.Program.TemplateOrigin != "" {
@@ -588,6 +659,9 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if 0 < run.NeedsYou {
 			line += fmt.Sprintf("  needs you (%d)", run.NeedsYou) + urProgramWaitText(run.Oldest)
 		}
+		if run.Check != nil {
+			line += "  " + run.Check.Text()
+		}
 		cli.printf("  %s\n", sidecar.HarnessSanitizeLine(line))
 	}
 	if page.Schedule != nil {
@@ -611,6 +685,9 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	for _, share := range page.Shares {
 		cli.printf("Shared at %s with %s: %s\n", sidecar.HarnessSanitizeLine(share.Host), urProgramShareWho(share), sidecar.HarnessSanitizeLine(share.ShareId))
+		if share.Unavailable {
+			cli.printf("  unavailable: a piece of its file was removed, so its link answers 404\n")
+		}
 	}
 	cli.printf("Actions: %s\n", strings.Join(page.Actions, ", "))
 	urProgramPrintUnavailable(cli, page.Unavailable)
@@ -653,6 +730,9 @@ func runUrProgramItems(ctx context.Context, cli *urCli, options docopt.Opts, id 
 		line := "  [" + urHarnessWorkStateWord(item.State) + "] " + item.Name
 		if item.Note != "" {
 			line += " · " + item.Note
+		}
+		if deadline, ok := page.Page.Deadlines[item.Id]; ok {
+			line += " · " + deadline.CardLine()
 		}
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(line))
 	}

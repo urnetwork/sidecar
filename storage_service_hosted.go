@@ -82,7 +82,12 @@ func (self *StorageService) AskHostedLog(ctx context.Context) error {
 	self.logAtHostedLock.Lock()
 	defer self.logAtHostedLock.Unlock()
 	_, moved, err := self.HostedLogMove(ctx)
-	if err == nil && !moved {
+	switch {
+	case err != nil:
+	case moved:
+		// also a log that went on elsewhere after it was there, which its hook alone could not tell
+		self.noteLogAtHosted()
+	default:
 		self.logAtHosted.Store(false)
 	}
 	return err
@@ -105,11 +110,52 @@ func (self *StorageService) StopLogForHosted(ctx context.Context, sourceId Id, m
 	return nil
 }
 
+// Stops the store's log at its tip for the hosted store, whose own copy of it ends at from
+// (ConfigSequencer.StopForHostedPast). The store goes on serving its repos.
+func (self *StorageService) StopLogForHostedPast(ctx context.Context, sourceId Id, migrationId Id, from *bridge.AuthPin) error {
+	self.logAtHostedLock.Lock()
+	defer self.logAtHostedLock.Unlock()
+	if err := self.sequencer.StopForHostedPast(ctx, self.networkId, sourceId, migrationId, from); err != nil {
+		return err
+	}
+	if !self.logAtHosted.Load() {
+		// see StopLogForHosted
+		self.hostedLogHeard()
+	}
+	self.noteLogAtHosted()
+	return nil
+}
+
 // Lets the store's log go on after api ended the reservation it stopped for (ConfigSequencer.TakeBackFromHosted).
 func (self *StorageService) TakeBackLog(ctx context.Context, migrationId Id) error {
 	self.logAtHostedLock.Lock()
 	defer self.logAtHostedLock.Unlock()
 	if err := self.sequencer.TakeBackFromHosted(ctx, self.networkId, migrationId); err != nil {
+		return err
+	}
+	self.logAtHosted.Store(false)
+	self.logTicks.Start()
+	return nil
+}
+
+// Writes the store's log as from, the zero id for api, gave it back (ConfigSequencer.TakeRunBack): it goes on here.
+func (self *StorageService) TakeRunBack(ctx context.Context, run *ConfigAdoptedRun, from Id) error {
+	self.logAtHostedLock.Lock()
+	defer self.logAtHostedLock.Unlock()
+	if err := self.sequencer.TakeRunBack(ctx, self.networkId, run, from); err != nil {
+		return err
+	}
+	self.logAtHosted.Store(false)
+	self.logTicks.Start()
+	return nil
+}
+
+// Lets the store's log go on at the tip it stopped at, where the store it was to go to refused it
+// (ConfigSequencer.ContinueMoved).
+func (self *StorageService) ContinueLog(ctx context.Context) error {
+	self.logAtHostedLock.Lock()
+	defer self.logAtHostedLock.Unlock()
+	if err := self.sequencer.ContinueMoved(ctx, self.networkId); err != nil {
 		return err
 	}
 	self.logAtHosted.Store(false)

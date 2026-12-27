@@ -10,8 +10,11 @@
 // pending-act/<statement id>, written before it and removed after it: version 1, the act's 16-byte id, its index in
 // the act (4 bytes, big endian), a kind byte, 0 for a plain statement and 1 for §7.10's stale revocation, which then
 // adds its Worker's and member's ids. PostPendingStatements posts an act's statements in act order, a stale revocation
-// re-checked first (identity_act_stale.go), and a statement kept alone in id order. Nothing here creates or unwraps a
-// key.
+// re-checked first (identity_act_stale.go), and a statement kept alone in id order. A kept change of the AdminSet goes
+// again only while the admins stand as they did when it was signed (config_member_role.go). One dropped so, refused or
+// past its not_after, that was a person's answer to an item of their approvals has them asked again
+// (dropRefusedStatement).
+// Nothing here creates or unwraps a key.
 //
 // Away from the store's holder (Community, the log another device's; §11.11's queue row, §7.10's queued revocation;
 // STORAGE-814 T46), a post that meets the holder away (EVS_HOLDER_OFFLINE) is held by what it is:
@@ -83,6 +86,8 @@ type sidecarPendingStatement struct {
 	// read back from the pending records, so an earlier post of it may have landed; false for an act's own statement
 	// on its first post
 	stored bool
+	// its act waits for the storage's device (withSidecarActWaits). In memory alone: one read back waits anyway
+	waits bool
 }
 
 // How many of its own landed statements the sidecar keeps in memory: far more than land between two reads of the log.
@@ -239,6 +244,11 @@ func (self *sidecarPendingStatement) endsAtLimit(apiErr *SidecarApiError) bool {
 	if apiErr.QuotaRefusal == nil || apiErr.QuotaRefusal.LimitKey != AclTlsEndpointsLimitKey {
 		return false
 	}
+	return self.activatesGrant()
+}
+
+// Whether the statement activates a grant.
+func (self *sidecarPendingStatement) activatesGrant() bool {
 	signed := &bridge.Signed{}
 	return proto.Unmarshal(self.signed, signed) == nil && bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_GRANT_ACTIVATE
 }
@@ -265,17 +275,22 @@ func (self *Sidecar) keepPendingStatement(pending *sidecarPendingStatement) erro
 	if secrets == nil {
 		return ErrSidecarNoIdentity
 	}
-	id, err := pending.id()
+	return pending.keep(secrets)
+}
+
+// Writes the statement's records to the core's namespace of its network, its act's first.
+func (self *sidecarPendingStatement) keep(secrets SidecarSecrets) error {
+	id, err := self.id()
 	if err != nil {
 		return err
 	}
-	if pending.act != nil {
-		if err := secrets.Put(sidecarPendingActPrefix+id, pending.act.encode()); err != nil {
+	if self.act != nil {
+		if err := secrets.Put(sidecarPendingActPrefix+id, self.act.encode()); err != nil {
 			return err
 		}
 	}
-	record := binary.BigEndian.AppendUint64(make([]byte, 0, 8+len(pending.signed)), uint64(pending.notAfterMs))
-	return secrets.Put(sidecarPendingStatementPrefix+id, append(record, pending.signed...))
+	record := binary.BigEndian.AppendUint64(make([]byte, 0, 8+len(self.signed)), uint64(self.notAfterMs))
+	return secrets.Put(sidecarPendingStatementPrefix+id, append(record, self.signed...))
 }
 
 // Drops a statement from the pending records, then its act record.
@@ -292,6 +307,90 @@ func (self *Sidecar) dropPendingStatement(pending *sidecarPendingStatement) erro
 		return err
 	}
 	return secrets.Delete(sidecarPendingActPrefix + id)
+}
+
+// Drops a statement that can no longer land, refused or past its not_after. Where it was a person's answer to an item of
+// their approvals, they are asked again first (askAgainAfter), so a kill between the two asks once more rather than
+// never. A browser's admission takes along what its act signed to follow it, which no other admission lets go
+// (checkBrowserAdmissionDependency): left pending, it would be posted, and refused, in place of the next admission's. A
+// naming of a store indexer takes its act's rest along too (dropFollowUps).
+func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) error {
+	if err := self.dropFollowUps(pending); err != nil {
+		return err
+	}
+	asked, err := self.askAgainAfter(pending)
+	if err != nil {
+		return err
+	}
+	// told before the statement goes, for the same reason: what is told is kept once
+	self.ownProposalPosted(pending, nil)
+	if !asked {
+		self.ownActDropped(pending)
+	}
+	if err := self.pairingAdmissionDropping(pending); err != nil {
+		return err
+	}
+	if err := self.dropPendingStatement(pending); err != nil {
+		return err
+	}
+	self.pairingAdmissionPosted(pending, false)
+	return nil
+}
+
+// Drops the statements that wait for pending to land: those of a browser's admission, and what a naming of the network's
+// storage holder signed with it, which takes the storage from the holder before and alone would leave the network none.
+func (self *Sidecar) dropFollowUps(pending *sidecarPendingStatement) error {
+	if pending.act != nil && pending.namesStore() {
+		pendings, err := self.pendingStatements()
+		if err != nil {
+			return err
+		}
+		for _, other := range pendings {
+			if other.act != nil && other.act.actId == pending.act.actId && pending.act.index < other.act.index {
+				if err := self.dropPendingStatement(other); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if answer := pending.answer(); pending.act == nil || answer == nil || !slices.Contains(answer.kinds, SidecarApprovalAdmission) {
+		return nil
+	}
+	id, err := pending.id()
+	if err != nil {
+		return err
+	}
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return err
+	}
+	for _, other := range pendings {
+		if other.act != nil && other.act.admission != nil && hex.EncodeToString(other.act.admission.digest[:]) == id {
+			if err := self.dropPendingStatement(other); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// The answer to an approval item that a statement carries, itself or as the proposal it went as: nil for one of a type
+// that answers none, and for a stale Worker's revocation, which an act adds by itself.
+func (self *sidecarPendingStatement) answer() *sidecarSignedAnswer {
+	signed := &bridge.Signed{}
+	if self.act != nil && self.act.stale != nil || proto.Unmarshal(self.signed, signed) != nil {
+		return nil
+	}
+	signedType, body := bridge.SignedType(signed.GetType()), signed.GetBody()
+	if signedType == bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL {
+		proposal := &protocol.AuthorityProposal{}
+		if proto.Unmarshal(body, proposal) != nil {
+			return nil
+		}
+		signedType, body = bridge.SignedType(proposal.GetStatementType()), proposal.GetStatement()
+	}
+	return sidecarSignedAnswerOf(signedType, body)
 }
 
 // Every pending statement, in id order.
@@ -332,10 +431,61 @@ func (self *Sidecar) pendingStatements() ([]*sidecarPendingStatement, error) {
 	return pendings, nil
 }
 
+// Whether a pending statement waits for this device's store join, whose holder alone takes it: a pre-approved key's
+// admission of a device whose store in use is not yet the one the key names (storage_join_bundle.go). Nil on a leg that
+// joins no store.
+var bundleAdmissionAwaitsStore func(self *Sidecar, pending *sidecarPendingStatement) bool
+
+// Whether pending is identity's own admission signed by a Delegation, a bundle's.
+func ownBundleAdmission(pending *sidecarPendingStatement, identity *SidecarIdentity) bool {
+	if identity == nil {
+		return false
+	}
+	signed := &bridge.Signed{}
+	if proto.Unmarshal(pending.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_ADMIT ||
+		len(signed.GetSignerId()) != authKeyDelegationIdByteCount {
+		return false
+	}
+	admit := &protocol.SidecarAdmit{}
+	return proto.Unmarshal(signed.GetBody(), admit) == nil && bytes.Equal(admit.GetSidecarId(), identity.SidecarId.Bytes())
+}
+
+// Whether a post's err refuses the device's own admission for good: the log's or api's verdict on the statement. A 409 is
+// none, whatever its code: it says where or when the log takes statements (a moved tip, a log being restored, a store
+// that holds it), and nobody can sign the admission again.
+func bundleAdmissionRefused(err error) bool {
+	apiErr := &SidecarApiError{}
+	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusBadRequest)
+}
+
+// Posts a bundle's kept admission until its log answers it, for as long as a generation runs (identity_bundle.go). Nil in
+// the iOS extension, which enrolls no device by an auth key.
+var repostBundleAdmission func(self *Sidecar, ctx context.Context)
+
+// Starts the store join of a device a pre-approved key enrolled, as each generation starts: with no island log of its
+// own to install, nothing else does. Nil on a leg that joins no store.
+var resumeBundleStoreJoin func(self *Sidecar)
+
+// Whether a pending statement, the end of a device's designation as the store's holder, would end a newer one of the same
+// device than its signer had seen (storage_acts.go). Nil on a leg that names no holder.
+var storeDesignationNamedSince func(self *Sidecar, ctx context.Context, pending *sidecarPendingStatement) (bool, error)
+
+// What the team directory does once another post of a statement kept alone was answered, landed or refused: a grant that a
+// directory decision signed has the decision go on (directory_host.go). It must not wait for what its caller holds. Nil on
+// a leg that decides no directory request.
+var directoryGrantAnswered func(self *Sidecar, signed []byte)
+
+// The statement is posted by the device's store join, not here.
+var errSidecarPendingAwaitsStore = errors.New("the auth key's admission waits for this device's store")
+
 // Posts one pending statement in its act's order: a stale revocation is re-checked first, and dropped unposted, with a
-// nil entry and no error, when its Worker holds a leaf again; one whose re-check cannot run stays pending. Else as
-// postPendingStatement.
+// nil entry and no error, when its Worker holds a leaf again; one whose re-check cannot run stays pending. So is the end
+// of a store designation once the same device is named again. A change of the AdminSet that was kept, or a cosign of one,
+// is dropped as refused when the admins changed since it was signed (config_member_role.go). Else as postPendingStatement.
 func (self *Sidecar) postPendingInOrder(ctx context.Context, pending *sidecarPendingStatement) (*bridge.AuthPin, error) {
+	if bundleAdmissionAwaitsStore != nil && bundleAdmissionAwaitsStore(self, pending) && self.statementTime().UnixMilli() < pending.notAfterMs {
+		return nil, errSidecarPendingAwaitsStore
+	}
 	if pending.notAfterMs <= self.statementTime().UnixMilli() {
 		// a revocation the holder's absence held past its not_after, signed again before its re-check (QD-1564)
 		renewed, err := self.renewQueuedRevocation(pending)
@@ -356,6 +506,15 @@ func (self *Sidecar) postPendingInOrder(ctx context.Context, pending *sidecarPen
 			return nil, err
 		}
 	}
+	if storeDesignationNamedSince != nil && self.statementTime().UnixMilli() < pending.notAfterMs {
+		named, err := storeDesignationNamedSince(self, ctx, pending)
+		if err != nil {
+			return nil, err
+		}
+		if named {
+			return nil, self.dropPendingStatement(pending)
+		}
+	}
 	if pending.act != nil && pending.act.stale != nil && self.statementTime().UnixMilli() < pending.notAfterMs {
 		post, err := self.recheckStaleRevocation(ctx, pending.act.stale)
 		if err != nil {
@@ -363,6 +522,16 @@ func (self *Sidecar) postPendingInOrder(ctx context.Context, pending *sidecarPen
 		}
 		if !post {
 			return nil, self.dropPendingStatement(pending)
+		}
+	}
+	if pending.stored && self.statementTime().UnixMilli() < pending.notAfterMs {
+		if err := self.recheckAdminSet(ctx, pending); err != nil {
+			if errors.Is(err, ErrSidecarActRefused) {
+				if dropErr := self.dropRefusedStatement(pending); dropErr != nil {
+					return nil, dropErr
+				}
+			}
+			return nil, err
 		}
 	}
 	return self.postPendingStatement(ctx, pending)
@@ -403,7 +572,7 @@ func sidecarPendingRuns(pendings []*sidecarPendingStatement) [][]*sidecarPending
 // error, a lost answer or api unavailable, and it stays to be posted again with the same bytes.
 func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarPendingStatement) (*bridge.AuthPin, error) {
 	if pending.notAfterMs <= self.statementTime().UnixMilli() {
-		if err := self.dropPendingStatement(pending); err != nil {
+		if err := self.dropRefusedStatement(pending); err != nil {
 			return nil, err
 		}
 		return nil, fmt.Errorf("%w: its not_after passed before it landed", ErrSidecarActRefused)
@@ -422,13 +591,18 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 	if err != nil {
 		apiErr := &SidecarApiError{}
 		// A local Store handoff does not refuse the statement itself. Keep the exact signed act
-		// pending until a verified route is available, without using the reply as a route.
-		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() &&
+		// pending until a verified route is available, without using the reply as a route. No 409 refuses a bundle's
+		// admission, which nobody can sign again (bundleAdmissionRefused).
+		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() && (bundleAdmissionRefused(err) || !ownBundleAdmission(pending, self.currentIdentity())) &&
 			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest ||
 				pending.endsAtLimit(apiErr)) {
 			self.noteRecoveryPosted(id, 0)
-			if dropErr := self.dropPendingStatement(pending); dropErr != nil {
+			if dropErr := self.dropRefusedStatement(pending); dropErr != nil {
 				return nil, dropErr
+			}
+			if ownBundleAdmission(pending, self.currentIdentity()) {
+				// repostAdmission tells it
+				self.authKeyRefused.Store(true)
 			}
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActRefused, err)
 		}
@@ -439,9 +613,13 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 				return nil, keepErr
 			}
 			if !keeps {
+				if dropErr := self.pairingAdmissionDropping(pending); dropErr != nil {
+					return nil, dropErr
+				}
 				if dropErr := self.dropPendingAct(pending); dropErr != nil {
 					return nil, dropErr
 				}
+				self.pairingAdmissionPosted(pending, false)
 				return nil, fmt.Errorf("%w: %w", ErrSidecarActRefused, offline)
 			}
 		}
@@ -453,6 +631,8 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 	if err := self.dropPendingStatement(pending); err != nil {
 		return nil, err
 	}
+	self.pairingAdmissionPosted(pending, true)
+	self.ownProposalPosted(pending, pin)
 	return pin, nil
 }
 
@@ -491,10 +671,76 @@ func (self *sidecarPendingStatement) revokes() bool {
 	return sidecarQueuedRevocation(bridge.SignedType(signed.GetType()), signed.GetBody())
 }
 
+// The AdminSet a pending statement is, or proposes; nil for any other statement and for bytes that do not parse.
+func (self *sidecarPendingStatement) adminSet() *protocol.AdminSet {
+	signed := &bridge.Signed{}
+	if proto.Unmarshal(self.signed, signed) != nil {
+		return nil
+	}
+	signedType, body := bridge.SignedType(signed.GetType()), signed.GetBody()
+	if signedType == bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL {
+		proposal := &protocol.AuthorityProposal{}
+		if proto.Unmarshal(body, proposal) != nil {
+			return nil
+		}
+		signedType, body = bridge.SignedType(proposal.GetStatementType()), proposal.GetStatement()
+	}
+	adminSet := &protocol.AdminSet{}
+	if signedType != bridge.SignedType_SIGNED_ADMIN_SET || proto.Unmarshal(body, adminSet) != nil {
+		return nil
+	}
+	return adminSet
+}
+
+// The cosign a pending statement is; nil for any other statement and for bytes that do not parse.
+func (self *sidecarPendingStatement) cosign() *protocol.AuthorityCosign {
+	signed, cosign := &bridge.Signed{}, &protocol.AuthorityCosign{}
+	if proto.Unmarshal(self.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_AUTHORITY_COSIGN ||
+		proto.Unmarshal(signed.GetBody(), cosign) != nil {
+		return nil
+	}
+	return cosign
+}
+
+// Whether a pending statement names a store indexer; false for bytes that do not parse.
+func (self *sidecarPendingStatement) namesStore() bool {
+	set := self.networkIndexer()
+	return set != nil && set.GetStore()
+}
+
+// The network's indexer designation a pending statement is, nil for any other statement and for bytes that do not parse.
+func (self *sidecarPendingStatement) networkIndexer() *protocol.IndexerSet {
+	signed, set := &bridge.Signed{}, &protocol.IndexerSet{}
+	if proto.Unmarshal(self.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_INDEXER_SET ||
+		proto.Unmarshal(signed.GetBody(), set) != nil || set.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
+		return nil
+	}
+	return set
+}
+
+// Drops each naming of a store indexer that this device signed before and the log has not taken yet, with its act, as the
+// person names subjectId now, and what else it signed of that one's designation: sent after the newer word, the older
+// would stand over it.
+func (self *Sidecar) dropStoreNamings(subjectId []byte) error {
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return err
+	}
+	for _, pending := range pendings {
+		if set := pending.networkIndexer(); set != nil && (set.GetStore() || bytes.Equal(set.GetSidecarId(), subjectId)) {
+			if err := self.dropPendingAct(pending); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Whether a post that met the holder away keeps pending (the file header's holder rows): a revocation and every
-// statement of an act that signed one, a statement read back from the records, and one after the first of its act.
+// statement of an act that signed one, a statement read back from the records, one after the first of its act, and every
+// statement of an act that waits.
 func (self *Sidecar) keepsWhileAway(pending *sidecarPendingStatement) (bool, error) {
-	if pending.stored || (pending.act != nil && pending.act.index != 0) || pending.revokes() {
+	if pending.stored || pending.waits || (pending.act != nil && pending.act.index != 0) || pending.revokes() {
 		return true, nil
 	}
 	if pending.act == nil {
@@ -513,11 +759,11 @@ func (self *Sidecar) keepsWhileAway(pending *sidecarPendingStatement) (bool, err
 }
 
 // The first wait of the statements' retry loop.
-func (self *SidecarSettings) statementRetryInterval() time.Duration {
-	if self.StatementRetryInterval <= 0 {
-		return 30 * time.Second
+func (self *SidecarSettings) pendingStatementRetryInterval() time.Duration {
+	if self.PendingStatementRetryInterval <= 0 {
+		return DefaultSidecarSettings().PendingStatementRetryInterval
 	}
-	return self.StatementRetryInterval
+	return self.PendingStatementRetryInterval
 }
 
 // How many times its first wait the retry loop's longest is.
@@ -525,11 +771,11 @@ const sidecarPendingRetryMaxFactor = 10
 
 // Posts what acts signed and did not land again until it lands, is refused or passes its not_after, the wait doubled
 // after each round that leaves one: a person who removed a lost phone, or let a device in, was told that it goes again,
-// and nothing else may run here for days (PostPendingStatements has the other callers). A statement kept alone is its
-// caller's.
+// and nothing else may run here for days (PostPendingStatements has the other callers). So does a grant that a directory
+// decision signed, whose decision goes on once it is answered. Any other statement kept alone is its caller's.
 func (self *Sidecar) retryPendingStatements() {
 	self.retryUntilNoneStays(&self.pendingStatementRetry, func(round int) time.Duration {
-		interval := self.settings.statementRetryInterval()
+		interval := self.settings.pendingStatementRetryInterval()
 		return min(interval<<min(round, 4), sidecarPendingRetryMaxFactor*interval)
 	}, func(ctx context.Context) (bool, error) {
 		pendings, err := self.pendingStatements()
@@ -537,7 +783,7 @@ func (self *Sidecar) retryPendingStatements() {
 			return true, err
 		}
 		pendings = slices.DeleteFunc(pendings, func(pending *sidecarPendingStatement) bool {
-			return pending.act == nil
+			return pending.act == nil && !pending.grantsRepo()
 		})
 		if len(pendings) == 0 {
 			return false, nil
@@ -550,6 +796,17 @@ func (self *Sidecar) retryPendingStatements() {
 		}
 		return false, nil
 	})
+}
+
+// Whether a pending statement kept alone gives access to a repo, which only a directory decision keeps so
+// (directory_host.go); false for bytes that do not parse.
+func (self *sidecarPendingStatement) grantsRepo() bool {
+	signed := &bridge.Signed{}
+	if proto.Unmarshal(self.signed, signed) != nil {
+		return false
+	}
+	signedType := bridge.SignedType(signed.GetType())
+	return signedType == bridge.SignedType_SIGNED_REPO_GRANT || signedType == bridge.SignedType_SIGNED_EVS_SHARE
 }
 
 // Drops pending and every statement of its act, unposted: an act whose first post met the holder away.
@@ -657,7 +914,28 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 	return nil
 }
 
-// Posts every pending remove-client (identity_remove_api.go), then every pending statement again, the same bytes: each act's in act order, a stale revocation re-checked first,
+// Where a grant's activation that this device signed is still pending, posts what is pending again, then answers an error
+// while one still is. After nil a grant of this device's that its log doesn't have won't come any more.
+func (self *Sidecar) postPendingGrants(ctx context.Context) error {
+	activates := func() (bool, error) {
+		pendings, err := self.pendingStatements()
+		return slices.ContainsFunc(pendings, (*sidecarPendingStatement).activatesGrant), err
+	}
+	if pending, err := activates(); err != nil || !pending {
+		return err
+	}
+	postErr := self.PostPendingStatements(ctx)
+	pending, err := activates()
+	if err != nil {
+		return err
+	}
+	if pending {
+		return errors.Join(fmt.Errorf("%w: a grant's activation is still pending", ErrSidecarActPending), postErr)
+	}
+	return nil
+}
+
+// Posts every revocation's pending remove-client (identity_remove_api.go), then every pending statement again, the same bytes: each act's in act order, a stale revocation re-checked first,
 // and each statement kept alone in id order. What the daemon runs at each start, and for what an act signed after a
 // post's lost answer too (retryPendingStatements), until each lands, is refused or passes its not_after. An error
 // leaves the rest of its act pending, so an act's order holds, and the other acts go on. Answers the first error that left a statement pending; a refusal drops its statement and is
@@ -672,12 +950,13 @@ func (self *Sidecar) PostPendingStatements(ctx context.Context) error {
 
 // Posts pendings as PostPendingStatements posts what is pending. One that no longer stands when its turn comes, which
 // another post landed, refused or dropped unposted since pendings was read, is passed over, so it is not posted twice
-// or posted past the re-check that dropped it. Every pending removal at api goes first, ahead of the write queue and
-// whatever the holder's state, so the daemon's repost at a generation's start, which comes here, posts a removal a
-// kill left (identity_remove_api.go); one api leaves unanswered goes to the retry loop, and no error of a removal's is
-// answered here.
+// or posted past the re-check that dropped it. Every revocation's pending removal at api goes first, ahead of the write
+// queue and whatever the holder's state, so the daemon's repost at a generation's start, which comes here, posts a
+// removal a kill left (identity_remove_api.go); one api leaves unanswered goes to the retry loop, and no error of a
+// removal's is answered here. A replaced client's removal is no revocation: the generation's start and the retry loop
+// post it, so no statement and no write waits for an api that takes its time over it.
 func (self *Sidecar) postPendingStatements(ctx context.Context, pendings []*sidecarPendingStatement) error {
-	self.repostPendingRemoves(ctx)
+	self.repostPendingRemoves(ctx, self.pendingRemoves)
 	var firstErr error
 	for _, run := range sidecarPendingRuns(pendings) {
 		for _, pending := range run {
@@ -687,6 +966,9 @@ func (self *Sidecar) postPendingStatements(ctx context.Context, pendings []*side
 			}
 			if err == nil {
 				_, err = self.postPendingInOrder(ctx, pending)
+				if pending.act == nil && directoryGrantAnswered != nil && (err == nil || errors.Is(err, ErrSidecarActRefused)) {
+					directoryGrantAnswered(self, pending.signed)
+				}
 			}
 			if err != nil && !errors.Is(err, ErrSidecarActRefused) {
 				if firstErr == nil {
@@ -747,10 +1029,17 @@ func (self *SidecarApi) PostConfigDelta(ctx context.Context, signed []byte) (*br
 		bearer:    true,
 	}, &sidecarConfigDeltaWire{Signed: signed}, reply)
 	if err != nil {
+		self.noteHostedLogStopped(err)
 		return nil, err
 	}
 	if reply.N == 0 || len(reply.Chain) != 32 {
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
 	}
 	return &bridge.AuthPin{Version: reply.N, Chain: reply.Chain}, nil
+}
+
+// Whether err is the log refusing a statement by its rules, 403 config_refused, as a filed statement's error carries it.
+func configStatementRefused(err error) bool {
+	apiErr := &SidecarApiError{}
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && apiErr.Code == "config_refused"
 }

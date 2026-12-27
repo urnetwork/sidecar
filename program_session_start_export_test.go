@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"testing"
 )
 
 // The daemon's harness methods over harness, by name, as HarnessDaemonMethods serves them over a Sidecar's Harness: a
@@ -31,4 +32,24 @@ func HarnessAgentProgramForTest(agent HarnessAgent) *Id {
 		return nil
 	}
 	return harnessProgramCopy(inner.spec.Program)
+}
+
+// The Harness records its sessions' programs through programs from here on, set before it opens any.
+func SetHarnessProgramsForTest(harness *Harness, programs HarnessPrograms) {
+	harness.programs = programs
+}
+
+// Whether the agent's next delivery goes to an independent reviewer.
+func HarnessAgentReviewedForTest(t testing.TB, agent HarnessAgent) bool {
+	t.Helper()
+	choice, err := agent.(*harnessAgent).reviewChoice(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return choice != nil
+}
+
+// Whether session takes programId for a person's session, as a continuation asks it.
+func ProgramPromptSessionForTest(ctx context.Context, session *ProgramSession, programId Id) bool {
+	return session.promptSession(ctx, programId)
 }

@@ -6,8 +6,8 @@
 // the sdk's setter calls through its adapter (sdk/sidecar_compute_host_safety.go; CONTRACTS C-39), makes it this
 // Sidecar's runtime. The same scoring then runs on the app's runtime as on a desktop's engine helper: the tokenizer,
 // the views and the windows are the core's own Go code, so the host is given windows of token ids and answers two
-// logits a window, and holds no text logic. The manifest chooses the model by the device's class, the 22M on phones
-// and the 86M on Macs (safety_manifest.go).
+// logits a window, and holds no text logic. The manifest chooses the model by the device's class, small on phones
+// and base on Macs (safety_manifest.go).
 //
 //   - Windows go in calls of at most SafetySettings.EngineWindowMaxCount, each checked first (safetyCheckWindows).
 //   - A load past EngineLoadTimeout and a call past DecisionTimeout answer unavailable, never an allow; the host's call
@@ -21,6 +21,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 )
 
 // The app's classifier as a SafetyScorer (see the file comment).
@@ -98,27 +99,23 @@ func (self *safetyHostScorer) classify(ctx context.Context, handle int64, batch 
 	if err != nil {
 		return nil, err
 	}
-	type answered struct {
-		logitsJson string
-		err        error
-	}
-	// buffered, so a call given up ends when the host returns
-	result := make(chan answered, 1)
+	var logitsJson string
+	var refused error
+	// closed after both are written, so a call given up ends when the host returns and touches nothing read here
+	answered := make(chan struct{})
 	go func() {
-		logitsJson, err := self.host.Classify(handle, idsJson)
-		result <- answered{logitsJson: logitsJson, err: err}
+		defer close(answered)
+		logitsJson, refused = self.host.Classify(handle, idsJson)
 	}()
-	select {
-	case answer := <-result:
-		if answer.err != nil {
-			return nil, safetyUnavailable("the app's classifier refused: %s", answer.err)
-		}
-		return parseSafetyLogitsJson([]byte(answer.logitsJson), len(batch))
-	case <-self.clock.After(self.settings.DecisionTimeout):
+	switch err := WaitRegistered(ctx, self.clock, safetyDecisionWait(self.clock, self.settings.DecisionTimeout), answered, nil); {
+	case errors.Is(err, ErrHarnessWaitDeadline):
 		return nil, safetyUnavailable("the app's classifier did not answer in %s", self.settings.DecisionTimeout)
-	case <-ctx.Done():
+	case err != nil:
 		return nil, safetyUnavailable("the app's classifier call was cancelled")
+	case refused != nil:
+		return nil, safetyUnavailable("the app's classifier refused: %s", refused)
 	}
+	return parseSafetyLogitsJson([]byte(logitsJson), len(batch))
 }
 
 // See SafetyScorer.

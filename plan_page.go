@@ -57,8 +57,8 @@ func (self *Sidecar) planPageMember(me *deviceSealSelf) bool {
 	return standing && plans.page.Load() == host && host.ctx.Err() == nil
 }
 
-// The only operations handed to this host. ChatGPT can use a login made
-// elsewhere but has no sign-in or redirect here (QD-1777).
+// The only operations handed to this host. ChatGPT has no sign-in here
+// (QD-1777), since its page returns to an address on the device alone.
 func PlanPageOperation(op string) bool {
 	switch op {
 	case "plan_list", "plan_device_code", "plan_wait", "plan_close":
@@ -123,12 +123,9 @@ func (self *Sidecar) planPageSignIn(ctx context.Context) (*PlanSigninDeviceCode,
 	if err != nil {
 		return nil, err
 	}
-	if !signin.settings.SignInOn {
-		return nil, ErrPlanSigninDark
-	}
 	// the login saves the person's own choice; the calls of this sign-in leave by this leg's
 	choice, err := self.modelPlanChoice(ctx, PlanIdGrok)
-	if err != nil {
+	if err != nil || choice.onLeg(self.modelEgressPage()) == ModelEgressDevice {
 		return nil, ErrServiceEgressUnavailable
 	}
 	return signin.BeginDeviceCode(ctx, &PlanSigninArgs{Origin: SidecarActConfirmed, PlanId: PlanIdGrok, Egress: choice, NoticeAccepted: true})
@@ -167,10 +164,9 @@ type planPageRequest struct {
 
 // A closed projection. Account labels and raw provider errors are absent.
 type planPageRow struct {
-	Id      string          `json:"id"`
-	State   ConnectionState `json:"state"`
-	Exit    ModelEgress     `json:"exit"`
-	Waiting bool            `json:"waiting"`
+	Id    string          `json:"id"`
+	State ConnectionState `json:"state"`
+	Exit  ModelEgress     `json:"exit"`
 }
 
 // The one response schema, independent of the provider and store types.
@@ -227,14 +223,14 @@ func (self *PlanPageHost) answer(ctx context.Context, request *planPageRequest, 
 		reply.Notice = PlanGrokNotice
 		reply.DeviceRefusal = modelPageDeviceRefusal
 		for _, view := range views {
-			if view == nil || !planLoginIdKnown(view.Id) {
+			if view == nil || !planLoginIdKnown(view.Id) || view.State == PlanStateNone {
 				continue
 			}
 			exit := view.Exit
 			if exit == ModelEgressDevice || exit == "" {
 				exit = ModelEgressAuto
 			}
-			reply.Plans = append(reply.Plans, planPageRow{Id: view.Id, State: view.State, Exit: exit, Waiting: view.Waiting != ""})
+			reply.Plans = append(reply.Plans, planPageRow{Id: view.Id, State: view.State, Exit: exit})
 		}
 		return ""
 	case "plan_device_code":

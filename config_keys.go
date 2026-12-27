@@ -20,10 +20,9 @@
 //	ML-DSA-44 with Ed25519       OpenSSH's composite, refused: Go's crypto/ssh cannot read its key, so no device here
 //	                             registers one (ur keys add-ssh says so) and nothing here can check its form
 //
-// The KeyRegister rule never reads attestation (QD-924; owner decision 327): the key's own proof needs no roots, so api,
-// evs, gkm and every member device give one verdict on one statement whatever FIDO roots their release pins, and a
-// KeyRegister whose attestation a reader's roots refuse takes effect as any other. The device about to sign refuses a
-// failing attestation (RegisterPresenceKey), and each reader labels a logged key for display alone (PresenceKeyLabel).
+// The KeyRegister rule never reads attestation (owner decision 608), which every client leaves empty
+// (RegisterPresenceKey): the key's own proof needs no roots, so api, evs, gkm and every member device give one verdict on
+// one statement, and a KeyRegister with bytes in that field takes effect as any other.
 //
 // A presence key is live for its signer, the device whose KeyRegister it is, while it is not revoked, not void (a
 // cascade's P held that device when it registered it, config_cascade.go) and before its not_after: what the presence

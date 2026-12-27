@@ -18,6 +18,9 @@
 //	devices    each a sidecar of the network with its own identity key, client and store: every device reads the repo,
 //	           and writers write it. A device's waits answer at once, so a retry the client makes runs on at once and
 //	           never parks a schedule on the clock. A device's evs alarms are kept, and EvsWorldNoAlarms fails on one
+//	clock      the Net's, which stands still within a step, so the engines run with what only passing time would end
+//	           turned off: the flush window, the repo/ cache and the folds off the reply path. With ClockFollowInterval
+//	           set it follows real time, under production's settings, for a load that arrives in real time (FS-86's)
 //	ledger     every write a device starts is pending until its answer: committed at a version, refused, or unknown.
 //	           Verify reads a path through a device and takes only the newest committed content or a pending or
 //	           unknown write's, so readers verify at every barrier a schedule puts a Verify beside
@@ -38,6 +41,7 @@ package fault
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -50,6 +54,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -92,8 +97,8 @@ type EvsTierDeps struct {
 	// What a block's versionless purge (EVSB-M10-01's Purger) runs on: the instance's own context, marked as its
 	// background work EvsInstanceWorkPurge, so the store histories name the purge's requests apart from the
 	// instance's answers and FI-2's answer clause counts only the answers (QD-1889). It ends with the instance, as the
-	// context NewHost takes does. server's block runs its Purger on it (evshost.HostDeps.PurgeContext); T2's block
-	// runs none.
+	// context NewHost takes does. server's block runs its Purger on it (evshost.HostDeps.PurgeContext), and T2's block
+	// does where EvsWorldSettings.Purge asks for one.
 	PurgeContext context.Context
 }
 
@@ -172,6 +177,12 @@ type EvsWorldSettings struct {
 	// The HDD share's put report ttl on each instance while HddInterval is positive: 30,000 h, three of its
 	// intervals, as the share's own 15 s is three of its 5 s, so a report outlives the passes that read it.
 	HddPutReportTtl time.Duration
+	// How often the Net's clock takes real time's from Setup on (sidecartest.FakeClock.FollowRealTime), for a schedule
+	// that loads the world in real time and moves the clock by no Advance: its instances then keep production's flush
+	// window, repo/ cache and folds off the reply path, an instance answers before its step 8s are done, and a device's
+	// waits last as long as they say. Non-positive, the default: the clock stands still within a step and none of these
+	// holds, so a check after a step meets a store at rest.
+	ClockFollowInterval time.Duration
 	// Each instance's usage producer's bound on one ReportUsage (sidecar.QuotaUsageBatcherSettings.ReportTimeout):
 	// none, 0, since the fake Quota answers every call at once and the bound could only fire when a schedule's Advance
 	// passes it. The producer reports from a goroutine of its own once an Advance closes its window, racing the rest of
@@ -206,11 +217,13 @@ type EvsWorldSettings struct {
 	// Every instance's handler serves through the Net's privacy capture (CC1) and logs to it (§22.7), for a
 	// scenario that scans what servers held.
 	Capture bool
-	// §19.11's format2 gate as Setup sets it, nil leaving the world's network out of it, as format 1's rows run
-	// (evs_world_format2.go).
+	// §19.11's purge and drop modes as Setup sets them, nil for both on, as released (evs_world_format2.go).
 	Format2 *EvsWorldFormat2Settings
-	// Each instance's EvsSettings.InstanceFormat at its first start, 1 for an instance it does not name: the format
-	// M2's rows run every instance at. SetInstanceFormat changes it for the instance's next start.
+	// The format the world's repo stands at when it starts, 0 for the format every store writes: 1 for FS-72's rows,
+	// which raise it.
+	RepoFormat uint32
+	// Each instance's EvsSettings.InstanceFormat at its first start, 2 for an instance it does not name.
+	// SetInstanceFormat changes it for the instance's next start.
 	InstanceFormats map[string]uint32
 	// The network's drop limits as Setup gives them to the fake Quota, and what taskworker's drop job runs with, nil
 	// giving the network no limit, so evs refuses every DROP and dry run, as M2's rows run (evs_world_drop.go).
@@ -219,6 +232,10 @@ type EvsWorldSettings struct {
 	// own (sidecar.ConfigPlatformVersioningRules, off above 64 MiB). A schedule sets a rule of the same shape at a
 	// smaller size, since a step that moves 64 MiB does not end within the driver's wait on a loaded machine.
 	PlatformVersioning *protocol.VersioningRules
+	// T2's blocks run the versionless purge (§11.13) as evs's do: a Purger on the engine's certain commits, which a
+	// schedule waits for with AwaitPurge. False leaves replaced content to evacuation's sweep, so a schedule that says
+	// nothing of the purge meets no DELETE of its goroutine. T3's blocks run one always.
+	Purge bool
 	// The local tier (evs_world_local.go; owner decision 816): the one instance that is the holder H, whose store is
 	// the Net's FakeBlobs on the local backend, opened from its directory alone at each start of H's. Empty for the
 	// hosted tier.
@@ -238,10 +255,6 @@ type EvsWorldDeviceSettings struct {
 	// Its own configuration and gkm client say it writes the repo while the world's, which evs and every other device
 	// read, list it as a reader: FS-10's forger (fs10.go).
 	ForgesWriter bool
-	// Its client reads format 2 and writes it while the world's gates admit the network, as a composition installs
-	// the format-2 reader and core's gates; its EvsSettings.MaxFormat, which AdjustClient may set to 1, still holds
-	// it to format 1 (evs_world_format2.go).
-	Format2 bool
 	// The repo's row lists it among the consented devices of the repo's owner, the world's member, as an owner-bound
 	// repo's drop needs of its signer (D-ACL-25; evs_world_drop.go).
 	Consented bool
@@ -484,10 +497,8 @@ func NewEvsWorld(net *Net, settings *EvsWorldSettings) *EvsWorld {
 	if self.instanceFormats == nil {
 		self.instanceFormats = map[string]uint32{}
 	}
-	if settings.Format2 != nil {
-		format2 := *settings.Format2
-		self.format2 = &format2
-	}
+	format2 := *cmp.Or(settings.Format2, DefaultEvsWorldFormat2Settings())
+	self.format2 = &format2
 	for _, deviceSettings := range settings.Devices {
 		device := &EvsWorldDevice{
 			Name:     deviceSettings.Name,
@@ -586,6 +597,10 @@ func (self *EvsWorld) creator() *EvsWorldDevice {
 
 // The schedule's first step: see the file header. Run it as the creator's actor, which is the first writer's name.
 func (self *EvsWorld) Setup(ctx context.Context, net *Net) error {
+	if self.followsRealTime() {
+		// until the Net has closed, since an engine's close may wait on the clock
+		go net.Clock().FollowRealTime(net.Context(), self.settings.ClockFollowInterval)
+	}
 	if err := self.setupLocal(net); err != nil {
 		return err
 	}
@@ -653,7 +668,7 @@ func (self *EvsWorld) setupRepo(ctx context.Context, net *Net) error {
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: self.RepoId.Bytes(), Kind: self.settings.Kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: self.NetworkId.Bytes(),
+		Format: cmp.Or(self.settings.RepoFormat, sidecar.EvsRepoFormat2), NetworkId: self.NetworkId.Bytes(),
 	})
 	if err != nil {
 		return err
@@ -899,6 +914,11 @@ func (self *EvsWorld) currentView() *sidecartest.FakeGkmAuthView {
 	return self.view
 }
 
+// Whether the Net's clock keeps up with real time from Setup on (EvsWorldSettings.ClockFollowInterval).
+func (self *EvsWorld) followsRealTime() bool {
+	return 0 < self.settings.ClockFollowInterval
+}
+
 // Starts an instance's process, or starts it again after a Kill: an engine built from the stores alone.
 func (self *EvsWorld) StartInstance(instance string) error {
 	_, err := self.net.AddEngine(instance, func(ctx context.Context, host *sidecar.ServiceHost) (sidecar.Engine, error) {
@@ -915,14 +935,16 @@ func (self *EvsWorld) buildInstance(ctx context.Context, host *sidecar.ServiceHo
 	host = self.holderHost(host, instance)
 	settings := evsservice.DefaultEvsSettings()
 	settings.InstanceFormat = self.instanceFormat(instance)
-	settings.BatchFlushDelay = 0
-	settings.PushUnknownRereadInterval = 0
-	// the clock stands still between steps, so a cached repo/ would never lapse
-	settings.RepoCacheTtl = 0
-	// no fold off the reply path, so a check meets a store at rest: a schedule folds explicitly, and a page-out folds
-	// as it pages
-	settings.FoldUnfoldedTriggerCount = 0
-	settings.FoldIdleDelay = 0
+	if !self.followsRealTime() {
+		settings.BatchFlushDelay = 0
+		settings.PushUnknownRereadInterval = 0
+		// the clock stands still between steps, so a cached repo/ would never lapse
+		settings.RepoCacheTtl = 0
+		// no fold off the reply path, so a check meets a store at rest: a schedule folds explicitly, and a page-out
+		// folds as it pages
+		settings.FoldUnfoldedTriggerCount = 0
+		settings.FoldIdleDelay = 0
+	}
 	if self.settings.AdjustEngine != nil {
 		self.settings.AdjustEngine(instance, settings)
 	}
@@ -950,7 +972,7 @@ func (self *EvsWorld) buildInstance(ctx context.Context, host *sidecar.ServiceHo
 		if self.settings.Capture {
 			deps.Log = self.net.Capture().Logger("evs " + instance)
 		}
-		worldHost, err := newEvsWorldHost(ctx, host, settings, deps)
+		worldHost, err := newEvsWorldHost(ctx, host, settings, deps, self.settings.Purge)
 		if err != nil {
 			return nil, err
 		}
@@ -992,10 +1014,11 @@ func evsWorldUsageSettings(settings *EvsWorldSettings) *sidecar.QuotaUsageBatche
 // T2's block: evsservice's engine with the segment route's parts as server/cli/evs builds them (evshost.NewHost).
 type evsWorldHost struct {
 	engine  *evsservice.EvsEngine
+	purger  *evsservice.Purger
 	closers []func()
 }
 
-func newEvsWorldHost(ctx context.Context, host *sidecar.ServiceHost, settings *evsservice.EvsSettings, deps *EvsTierDeps) (*evsWorldHost, error) {
+func newEvsWorldHost(ctx context.Context, host *sidecar.ServiceHost, settings *evsservice.EvsSettings, deps *EvsTierDeps, purge bool) (*evsWorldHost, error) {
 	self := &evsWorldHost{}
 	fail := func(err error) (*evsWorldHost, error) {
 		self.Close()
@@ -1028,21 +1051,55 @@ func newEvsWorldHost(ctx context.Context, host *sidecar.ServiceHost, settings *e
 	}
 	self.closers = append(self.closers, hdd.Close)
 	uploads.Hdd = hdd
-	engine, err := evsservice.NewEvsEngine(ctx, host, settings, &evsservice.EvsEngineDeps{
+	engineDeps := &evsservice.EvsEngineDeps{
 		AuthState: deps.AuthState,
 		Log:       deps.Log,
 		Uploads:   uploads,
 		GateViews: deps.GateViews,
-	})
+	}
+	var purgeSink *evsWorldPurgeSink
+	if purge {
+		// one read of hold/ serves the engine's slot takeovers and the purge's DELETEs, as in server's block
+		purgeSink = &evsWorldPurgeSink{}
+		engineDeps.Purge = purgeSink
+		engineDeps.Holds = evsservice.NewHoldCache(host.Blobs, host.ClockOrReal(), nil)
+	}
+	engine, err := evsservice.NewEvsEngine(ctx, host, settings, engineDeps)
 	if err != nil {
 		return fail(err)
 	}
 	self.engine = engine
+	if purge {
+		purger, err := evsservice.NewPurger(deps.PurgeContext, host, &evsservice.PurgerDeps{
+			Newest: engine.PurgeNewest(), Holds: engineDeps.Holds, Usage: usage, Log: deps.Log,
+		})
+		if err != nil {
+			return fail(err)
+		}
+		self.purger = purger
+		purgeSink.purger.Store(purger)
+	}
 	return self, nil
 }
 
 func (self *evsWorldHost) Engine() *evsservice.EvsEngine {
 	return self.engine
+}
+
+// The block's versionless purge, nil where the world asks for none (EvsWorldSettings.Purge).
+func (self *evsWorldHost) Purger() *evsservice.Purger {
+	return self.purger
+}
+
+// The engine's PurgeSink, filled once the engine its purge reads from stands, as server's hostPurgeSink is.
+type evsWorldPurgeSink struct {
+	purger atomic.Pointer[evsservice.Purger]
+}
+
+func (self *evsWorldPurgeSink) Certain(commit *evsservice.PurgeCommit) {
+	if purger := self.purger.Load(); purger != nil {
+		purger.Certain(commit)
+	}
 }
 
 func (self *evsWorldHost) Handler() http.Handler {
@@ -1057,11 +1114,17 @@ func (self *evsWorldHost) Drain() {
 	if self.engine != nil {
 		self.engine.Drain()
 	}
+	if self.purger != nil {
+		self.purger.Drain()
+	}
 }
 
 func (self *evsWorldHost) Close() {
 	if self.engine != nil {
 		self.engine.Close()
+	}
+	if self.purger != nil {
+		self.purger.Close()
 	}
 	for _, close := range self.closers {
 		close()
@@ -1102,7 +1165,7 @@ func (self *EvsWorld) InstanceHandler(instance string) http.Handler {
 			panic(http.ErrAbortHandler)
 		}
 		self.handlerOf(instance, host).ServeHTTP(writer, request)
-		if err := self.awaitStepEights(host.Engine()); err != nil {
+		if err := self.awaitAnswerable(host.Engine()); err != nil {
 			panic(http.ErrAbortHandler)
 		}
 	})
@@ -1117,7 +1180,7 @@ func (self *EvsWorld) Engine(instance string) (*evsservice.EvsEngine, error) {
 	return host.Engine(), nil
 }
 
-// A device's client over the lb, its waits answered at once.
+// A device's client over the lb, its waits answered at once, or on the clock while that follows real time.
 func (self *EvsWorld) startDevice(device *EvsWorldDevice, view *sidecartest.FakeGkmAuthView) error {
 	self.stateLock.Lock()
 	gkm := self.gkm
@@ -1164,17 +1227,14 @@ func (self *EvsWorld) startDevice(device *EvsWorldDevice, view *sidecartest.Fake
 			defer self.stateLock.Unlock()
 			self.deviceAlarms[device.Name] = append(self.deviceAlarms[device.Name], fmt.Sprintf("%s at %q", event.EvsAlarm, event.Path))
 		},
-		Clock:    &evsWorldDeviceClock{clock: self.net.Clock(), actors: self.net.Actors(), device: device.Name},
+		Clock:    &evsWorldDeviceClock{clock: self.net.Clock(), actors: self.net.Actors(), device: device.Name, waits: self.followsRealTime()},
 		Log:      sidecar.NewNoopLogger(),
 		Settings: settings,
 	})
 	if err != nil {
 		return err
 	}
-	if device.settings.Format2 {
-		self.enableFormat2(client)
-		client.SetVersioningRules(self.versioningFor)
-	}
+	client.SetVersioningRules(self.versioningFor)
 	device.Client = client
 	device.Repo = client.Repo(self.RepoId)
 	return nil
@@ -1200,11 +1260,12 @@ func (self *EvsWorld) issueToken(device *EvsWorldDevice, scopes []string) (strin
 }
 
 // A device's clock: the Net's time as the device's actor reads it, offset where a schedule sets one (§22.8's skew rows,
-// skew.go), every wait answered at once, AfterFunc on the Net's clock.
+// skew.go), every wait answered at once, or, with waits set, on the Net's clock, as AfterFunc always is.
 type evsWorldDeviceClock struct {
 	clock  *sidecartest.FakeClock
 	actors *sidecartest.ActorTable
 	device string
+	waits  bool
 }
 
 func (self *evsWorldDeviceClock) Now() time.Time {
@@ -1215,6 +1276,9 @@ func (self *evsWorldDeviceClock) Now() time.Time {
 }
 
 func (self *evsWorldDeviceClock) After(timeout time.Duration) <-chan time.Time {
+	if self.waits {
+		return self.clock.After(timeout)
+	}
 	fired := make(chan time.Time, 1)
 	fired <- self.clock.Now()
 	return fired
@@ -1453,7 +1517,7 @@ func (self *EvsWorld) serveHelper(device *EvsWorldDevice, request *http.Request,
 		if !self.serveHelperOn(tried[len(tried)-1], host, recorder, served) {
 			return nil, fmt.Errorf("evs world lb: instance %s died serving a helper's request", tried[len(tried)-1])
 		}
-		if err := self.awaitStepEights(host.Engine()); err != nil {
+		if err := self.awaitAnswerable(host.Engine()); err != nil {
 			return nil, err
 		}
 		if recorder.Code == http.StatusServiceUnavailable && try+1 < max(1, self.settings.LbTries) {
@@ -1484,7 +1548,7 @@ func (self *EvsWorld) serve(ctx context.Context, instance string, request *http.
 			attempt = self.beginAttempt(*pushId, instance)
 		}
 		self.handlerOf(instance, host).ServeHTTP(recorder, served)
-		if err := self.awaitStepEights(host.Engine()); err != nil {
+		if err := self.awaitAnswerable(host.Engine()); err != nil {
 			return err
 		}
 		if pushId != nil {
@@ -1517,6 +1581,15 @@ func (self *EvsWorld) serve(ctx context.Context, instance string, request *http.
 		}
 	})
 	return recorder, ok
+}
+
+// What an instance's answer waits for before the lb hands it on: its step 8s, so a check meets a store at rest, or
+// nothing while the clock follows real time, when an answer leaves as production's does, ahead of them.
+func (self *EvsWorld) awaitAnswerable(engine *evsservice.EvsEngine) error {
+	if self.followsRealTime() {
+		return nil
+	}
+	return self.awaitStepEights(engine)
 }
 
 // The instance's step 8s, which run off the reply path, finished, so a check meets a store at rest. Real time bounds
@@ -1567,7 +1640,7 @@ func (self *EvsWorld) serveDuplicates(device *EvsWorldDevice, request *http.Requ
 			copied.Body = io.NopCloser(bytes.NewReader(body))
 			attempt := self.beginAttempt(pushId, instance)
 			self.handlerOf(instance, host).ServeHTTP(one.recorder, copied)
-			if err := self.awaitStepEights(host.Engine()); err != nil {
+			if err := self.awaitAnswerable(host.Engine()); err != nil {
 				return err
 			}
 			answer := evsWorldAnswerOf(instance, one.recorder)

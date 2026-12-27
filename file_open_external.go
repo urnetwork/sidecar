@@ -165,6 +165,7 @@ func (self *Sidecar) fileExternal(ctx context.Context, id string, finished bool)
 	} else {
 		defer session.setHold(false)
 		editor.external = false
+		self.editors().openIn(editor, "", nil)
 	}
 	revision, err := target.external(ctx, session.base, finished)
 	var observed *fileObservedWrite
@@ -183,6 +184,7 @@ func (self *Sidecar) fileExternal(ctx context.Context, id string, finished bool)
 		name = filepath.ToSlash(filepath.Join(workspace.agent.workspace.HostPath(), name))
 	}
 	result := &FileEditorResult{State: "unchanged", Path: name, SessionId: id, Version: revision.token}
+	result.describe(revision)
 	if !finished {
 		editor.external = true
 		self.editors().watchExternal(editor, name)
@@ -206,11 +208,18 @@ func (self *Sidecar) fileExternal(ctx context.Context, id string, finished bool)
 				before.token = fileVersionToken(before.link)
 			}
 		}
-		if err := self.recordFileChange(ctx, before, revision); err != nil {
+		told, err := self.recordFileChange(ctx, editor.store.sessionAgent(), before, revision)
+		if err != nil {
 			return nil, err
+		}
+		result.Told = told
+		if before.token != "" {
+			// an intervening version whose bytes were withheld has no lines to count
+			result.countLines(session.settings.projected(before.path, before.data), session.settings.projected(revision.path, revision.data))
 		}
 		session.base = revision
 		result.State = "saved"
+		editor.store.sessionAgent().emitFile(result.File())
 	}
 	if observed != nil {
 		_, redactor, _, _ := self.fileRecorder()

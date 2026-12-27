@@ -6,7 +6,7 @@
 // every area emits through (HarnessEventSink).
 //
 // What it is built on are seams their owners fill: the router (INFER's), the context journal and its renderer (CTXH's
-// SessionJournal and harness-1, HarnessContextJournal, wired by HARN-M11-08), the sidecar skill and agent registration
+// SessionJournal and the Harness renderer, HarnessContextJournal, wired by HARN-M11-08), the sidecar skill and agent registration
 // (SKILL's, HarnessSkill), the run store and the gate, the approvals a waiting action watches, CTRUST's acknowledgment
 // store, BAL's purchase rights and kind 21's builder for the failure choice, and the host's foreground state on
 // phones. A seam left nil fails closed: no skill, no agent; no journal, no call, since a context that cannot be
@@ -14,7 +14,8 @@
 //
 // An agent's events go to its subscribers and to the Harness's, each through its own bounded queue (harness_event_queue.go),
 // so a slow view never holds a loop: text joins what the view has waiting and is never lost, and a view whose queue fills
-// is told, unsubscribed, and reads the session from the record from where it stopped.
+// is told, unsubscribed, and reads the session from the record from where it stopped. A close drops nothing: a view that
+// is behind still gets what is queued.
 //
 // Safe for concurrent use.
 
@@ -76,8 +77,12 @@ type HarnessAgentRegistration struct {
 	billingAgentId *Id
 	// The agent's program (DESIGN-COMPUTE §29.5), which its card names; nil for none.
 	Program *Id
+	// A schedule of that program started the agent.
+	scheduled bool
 	// The status card authenticated by the native registration, when present.
 	statusCardId Id
+	// The spec's, for the agent's own repos.
+	fileStatement EvsFileStatementFunction
 }
 
 // One node the loop journals (§24.4, §24.5): an entry of the run's session tree, which CTXH's journal records as a
@@ -85,8 +90,9 @@ type HarnessAgentRegistration struct {
 // sender, which the renderer reads to place the untrusted-data markers.
 type HarnessJournalNode struct {
 	fileEdit *fileAgentNotice
-	// The owning workspace at journal time, outside the rendered item.
+	// The owning workspace at journal time, outside the rendered item, and the name its session goes by.
 	names   *workspaceNames
+	session string
 	RunId   Id
 	AgentId Id
 	// Pi's v3 entry; its id is the node's within the run, its parentId the previous node, empty at a root.
@@ -100,9 +106,6 @@ type HarnessJournalNode struct {
 	Sender    string
 	// A tool result's tool, for the form the record keeps it in (§24.9); nil for any other node.
 	Tool *HarnessJournalTool
-	// The signed representation of a reopened packed work entry, whose part
-	// references must survive its now-decoded live Pi entry.
-	recordedWork *SessionJournaled
 	// The run's program, on the run's root alone (§24.4, §29.5): a root agent's system message, a child's link back
 	// to its parent, or a continuation's first node. Nil on every other node and for a run of no program.
 	ProgramId *Id
@@ -152,6 +155,8 @@ type HarnessRenderArgs struct {
 	// which the call's params carry so a rebuild equals what was sent (§24.6).
 	AgentId *Id
 	Budget  *InferBudgetRef
+	// The call offers its model no tool, as a consult's and a judge's do.
+	NoTools bool
 }
 
 // The context journal and the request renderer the loop writes through (§24.4-§24.6, IC-19): CTXH's SessionJournal and
@@ -173,6 +178,12 @@ type HarnessPurchases interface {
 	MayBuy(ctx context.Context) (bool, string, error)
 }
 
+// Purchase rights that also know the plans: what the next one adds, for the person's failure choice alone. An agent
+// never reads it (§48.15).
+type HarnessPlans interface {
+	PlanLine(ctx context.Context) (string, error)
+}
+
 // What raising a budget asks (§16.3's kind 21).
 type HarnessBudgetRaise struct {
 	RunId   Id
@@ -182,12 +193,20 @@ type HarnessBudgetRaise struct {
 	Period string
 	// The signed registration for day and month budgets.
 	billingAgentId *Id
+	// The cap to ask for, zero for the settings' multiple of the one that ran out.
+	amountNanoUsd uint64
 }
 
 // Kind 21's builder (BAL's, on CACL's version-5 rules): the compute_budget_raise action for the person to approve, its
 // effect raising the budget, which the run presents to the gate.
 type HarnessBudgetRaiser interface {
 	BudgetRaise(ctx context.Context, raise *HarnessBudgetRaise) (*HarnessAuthorizeRequest, error)
+}
+
+// A raiser that knows the cap an agent is held to for raise's period, though the agent was opened with no budget of its
+// own: the default every agent has (§16.4). 0 where the device holds none.
+type HarnessBudgetCaps interface {
+	BudgetCap(ctx context.Context, raise *HarnessBudgetRaise) (uint64, error)
 }
 
 // Whether the app is in the foreground (§6.5, §20.7): on a phone, agents answer only then, and pause at an item
@@ -346,9 +365,8 @@ func newHarnessSubscriber(settings *HarnessSettings, listener func(event *Harnes
 	return subscriber
 }
 
-// Delivers queued events in order. Graceful close retains queued final work,
-// how the last run ended and the word that the session is on another device;
-// unsubscribe or overflow stops without draining.
+// Delivers queued events in order. Graceful close still delivers what is
+// queued; unsubscribe or overflow stops without draining.
 func (self *harnessSubscriber) run() {
 	for {
 		select {
@@ -358,7 +376,7 @@ func (self *harnessSubscriber) run() {
 		}
 		select {
 		case <-self.graceful:
-			self.drainWork()
+			self.drain()
 			return
 		default:
 		}
@@ -375,10 +393,11 @@ func (self *harnessSubscriber) run() {
 	}
 }
 
-// Keeps the remaining work updates at a graceful close, how the last run ended, and the agent's last event where
-// another device has its session: nothing else tells a listener, and one that asked for the run waits for its end.
-// The producer and other subscribers never wait for a blocked callback.
-func (self *harnessSubscriber) drainWork() {
+// Delivers the events still queued at a graceful close, no more than the
+// queue holds: whoever waits for one of them, as for a parked call's
+// call_resumed, hears it only here. The producer, the close and other
+// subscribers never wait for a blocked callback.
+func (self *harnessSubscriber) drain() {
 	for {
 		select {
 		case <-self.done:
@@ -389,10 +408,7 @@ func (self *harnessSubscriber) drainWork() {
 		if event == nil {
 			return
 		}
-		switch event.Type {
-		case HarnessEventWorkUpdate, HarnessEventAgentEnd, HarnessEventAgentSettled, HarnessEventSessionLeft:
-			self.listener(event)
-		}
+		self.listener(event)
 	}
 }
 
@@ -481,7 +497,7 @@ func (self *harnessSubscribers) deliver(event *HarnessEvent) {
 	}
 }
 
-// Closes each subscribed view after its queued work updates.
+// Closes each subscribed view after its queued events.
 func (self *harnessSubscribers) close() {
 	self.stateLock.Lock()
 	subscribers := self.idSubs
@@ -498,15 +514,31 @@ type Harness struct {
 	gitStoreOf func(remote string) string
 	documents  FileDocuments
 
-	tokens        harnessJobTokens
-	hosts         *HarnessHostPool
+	tokens harnessJobTokens
+	// The scheduler of a Harness that names its hosts itself. A daemon's is
+	// opened from its identity by openHosts. Read both through hostPool.
+	hostsLock sync.Mutex
+	hosts     *HarnessHostPool
+	openHosts func(current *HarnessHostPool) *HarnessHostPool
+	// The enclaves its agents' commands may run in.
+	commandHosts harnessCommandHosts
+	// Writes of this device's status to the vault, joined at Close.
+	hostSaves sync.WaitGroup
+	// Writers' copies on their way out (freeCopy), joined at Close.
+	copyCloses    sync.WaitGroup
 	workspaceRate harnessVolumeRate
+	// The clones it made in the agents' container (harness_container_copies.go).
+	copies        harnessContainerCopies
 	firstPassWake func()
 	deadlineZone  *time.Location
 	durations     harnessDurationHistory
 	// A tuning's own Harness alone: the fields on trial, laid over the release's as a person's row would be
 	// (harness_trial.go). Set before its first run.
 	trialSettings *HarnessTunedSettings
+	// Seams a test build sets before the first prompt (harness_outcome_testhooks.go): each check of finished work as it
+	// starts and ends, and each mentor finding once it is ready to deliver.
+	outcomeCheck  func(ctx context.Context, name string, ended bool)
+	mentorFinding func(agentId Id, advice string)
 	// Shared claims are installed on every Sidecar before activation.
 	sessionClaims *harnessSessionClaims
 	// what a Harness without them is told of a session, nil for nothing (sessionAvailable)
@@ -565,9 +597,14 @@ type Harness struct {
 	kept harnessKept
 	// closed when the app first sets its host
 	hostSet  chan struct{}
+	atWork   harnessAtWork
 	hostOnce sync.Once
 	// the check before every model call (DESIGN-COMPUTE §37.8; harness_scrub.go)
 	liveCheck *ScrubLiveCheck
+	// the list whose redactions the views follow (harness_shown.go)
+	shown harnessShownWatch
+	// the list whose answers write an idle run's coverage again (harness_private_counts.go)
+	answers harnessShownWatch
 	// the events a view reads after the fact (harness_view_log.go)
 	view atomic.Pointer[harnessViewLog]
 	// Serializes opening a registered run and appending its initial salt when needed.
@@ -676,6 +713,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	harness.view.Store(newHarnessViewLog(settings))
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{harness: harness, Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
+	harness.durations.log = newHarnessDurationLog(args.OpenRuns, settings.Deadline.HistoryByteCount, log)
 	harness.parked = newHarnessParkedCalls(harness)
 	if member, ok := harness.network.(*harnessSidecarNetwork); ok && member != nil && member.sidecar != nil {
 		harness.reviewSettings = member.sidecar.deliveryReviewSettings
@@ -753,8 +791,8 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 // The harness alone owns delivery reviews, questions, waits and parked calls.
 func harnessOwnsRunEvent(event *HarnessEvent) bool {
 	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventReview || event.Type == HarnessEventWait ||
-		event.Type == HarnessEventHosts || event.Type == HarnessEventSkeleton || event.Type == HarnessEventPlanCut || event.Type == HarnessEventProviderOnce || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
-		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
+		event.Type == HarnessEventHosts || event.Type == HarnessEventPlanCut || event.Type == HarnessEventProviderOnce || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
+		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed || event.Type == HarnessEventHumanInput
 }
 
 // Checks the emitter's authority against the same snapshot that can be published. Only the observer's copy carries a
@@ -774,7 +812,7 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	}
 	protected := harnessOwnsRunEvent(published)
 	if protected && !allowRunEvent {
-		return 0, fmt.Errorf("%w: review, question, wait and parked call events are emitted by the Harness", ErrHarnessEventInvalid)
+		return 0, fmt.Errorf("%w: review, question, wait, parked call and private input events are emitted by the Harness", ErrHarnessEventInvalid)
 	}
 	calendarNotice := calendar != nil
 	if !calendarNotice && published.Type == harnessEventCalendarProposal {
@@ -818,6 +856,8 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 			}
 		}
 	}
+	// the observer had the event as written: the record masks its own copy as it seals
+	published = self.shownEvent(published)
 	if view := self.view.Load(); view != nil {
 		// The retained view's cursor follows the Harness's own stamps.
 		retained := *published
@@ -830,6 +870,9 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 		return self.agents[agentId]
 	}()
 	if agent != nil {
+		sourced := *published
+		sourced.source = agent
+		published = &sourced
 		agent.subscribers.deliver(published)
 		// a launched child's events reach its ancestors' subscribers too, nested under its agent_spawned (§7.9)
 		for ancestor := agent.parent; ancestor != nil; ancestor = ancestor.parent {
@@ -888,8 +931,8 @@ func (self *Harness) Agent(id Id) (HarnessAgent, bool) {
 	return agent, ok
 }
 
-// Whether the Harness itself has begun to stop.
-func (self *Harness) stopping() bool {
+// Whether this Harness is closing or closed, as its host stops.
+func (self *Harness) closesWithHost() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.closed
@@ -900,8 +943,9 @@ func (self *Harness) leftNetwork() bool {
 	return self.left != nil && self.left()
 }
 
-// Closes every agent, the support listener and the subscribers. A stop is no close by anyone, so each run that was open
-// stays registered with its workspace, for the next start to take up (harness_reopen.go).
+// Closes every agent, the support listener and the subscribers, as its host stops. A stop is no close by anyone, so each
+// run that was open stays registered with its workspace's files, and the host's next Harness takes it up
+// (harness_reopen.go).
 func (self *Harness) Close() {
 	// The host and the component may both close this Harness. Join the
 	// owner outside the lock so only one caller retires shared resources.
@@ -925,17 +969,25 @@ func (self *Harness) Close() {
 	// after closed is set, so no agent's start listens again
 	self.unlistenSupport()
 	self.threads.close()
+	// before the agents, so no message wakes one that is closing
+	if inboxes := self.inboxes(); inboxes != nil {
+		inboxes.close()
+	}
 	for _, agent := range agents {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
 	self.followers.Wait()
+	self.copyCloses.Wait()
+	self.hostSaves.Wait()
 	self.kept.close()
 	if self.leftNetwork() {
 		self.sweepWorkspaces(context.Background())
 	}
 	self.tokens.close()
 	self.subscribers.close()
+	self.shown.close()
+	self.answers.close()
 }
 
 // The error type for a send to an agent that is stopping.

@@ -79,6 +79,7 @@ func (self *BridgeSettings) OpenAppLink(ctx context.Context, network, subject []
 		return nil, nil, ErrBridgeAppLink
 	}
 	settings := *self
+	settings.LinkAllowDirect = false
 	settings.LinkSign = sign
 	settings.LinkTargetKey = key
 	host := &BridgeAppHost{Settings: &settings, Receive: receive, generate: generate, refused: refused}

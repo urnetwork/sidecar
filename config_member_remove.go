@@ -38,6 +38,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -55,7 +56,14 @@ var (
 	ErrMemberPlanNoState = errors.New("no verified log to plan from")
 	// The removal does something else now than the plan that was confirmed says. Nothing was signed.
 	ErrMemberPlanChanged = errors.New("what the removal does has changed since it was shown")
+	// The state here holds no such member, and the log could not be read to its end, which may admit them.
+	ErrMemberPlanBehind = errors.New("this device could not read whether the team's log holds the member by now")
 )
+
+// What becomes of a removed member's connected services, which nobody but the member ends at the provider (DESIGN-COMPUTE
+// §25.7's Leave and removal row, QD-1629): what an admin reads before removing somebody, in the app and in ur alike.
+const MemberRemovalNotice = "Connected services: the member loses the network's copy of their sign-ins. Google and Microsoft are not told. " +
+	"Unused sign-ins lapse at Google after six months and at Microsoft after 90 days."
 
 // What a MemberRevoke does, at one state.
 type MemberRevokePlan struct {
@@ -69,7 +77,7 @@ type MemberRevokePlan struct {
 	// device. More than one goes as an AuthorityProposal its cosigns complete.
 	Signatures int
 	// The member is an Owner, and this device's signature is no Owner's own: one has to be among them (config_owner.go).
-	// PlanMemberRevoke alone answers it, since it depends on who signs.
+	// The Sidecar's plans alone answer it, since it depends on who signs.
 	NeedsOwner bool
 	// The member's untagged devices it revokes at its position, those not revoked already, in id order.
 	DeviceIds []Id
@@ -80,6 +88,9 @@ type MemberRevokePlan struct {
 	// The repos whose key holders the removal shrinks, the config among them: from its position a push or deposit
 	// there needs a generation covering it, and receivers answer 451 until one is claimed (§7.10's gate). In id order.
 	ReposRotating []Id
+	// The shared inboxes whose keys may go with the devices, then the repos that may lose what those moved into them, as
+	// PlanMemberRevokeWithKeys finds them; nil in a plan read from the log alone, which can't tell. Each in id order.
+	Inboxes []*InboxKeys
 }
 
 // Names all that the plan says the removal does, for the person's confirmation of it: the same at every state where the
@@ -210,6 +221,11 @@ func (self *Sidecar) PlanMemberRevoke(memberId Id) (*MemberRevokePlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	return self.memberRevokePlanAt(state, memberId)
+}
+
+// state's plan of a MemberRevoke with what only its signer tells: whether an Owner's signature is still to come.
+func (self *Sidecar) memberRevokePlanAt(state *ConfigState, memberId Id) (*MemberRevokePlan, error) {
 	plan, err := state.MemberRevokePlan(memberId)
 	identity := self.currentIdentity()
 	if err != nil || identity == nil {
@@ -221,6 +237,48 @@ func (self *Sidecar) PlanMemberRevoke(memberId Id) (*MemberRevokePlan, error) {
 		plan.Signatures = max(plan.Signatures, 2)
 	}
 	return plan, nil
+}
+
+// PlanMemberRevoke's plan with the shared inboxes whose keys may go with the member's devices, having waited a moment
+// for those on their way to this device: what a person reads before anything is asked of the server. Held names the ones
+// that hold the removal. ErrMemberPlanNoMember is of the log as it ends now, see newestMemberRevokePlan.
+func (self *Sidecar) PlanMemberRevokeWithKeys(ctx context.Context, memberId Id) (*MemberRevokePlan, error) {
+	state, plan, err := self.newestMemberRevokePlan(ctx, memberId)
+	if err != nil {
+		return nil, err
+	}
+	plan.Inboxes, err = self.inboxKeysAfter(ctx, state, plan.DeviceIds, &memberId, self.inboxKeyWait())
+	if err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// The *InboxKeysError that holds the removal, nil when it goes on.
+func (self *MemberRevokePlan) Held() error {
+	return inboxKeysHold(self.Inboxes)
+}
+
+// The plan of a MemberRevoke at the newest verified state, and that state. One that holds no such member may only be
+// behind, as on a device that was away while another admitted them, and on that word the server's denial is the whole
+// removal: no inbox's keys are looked for before it, and no MemberRevoke is signed after it. So the log is read to its
+// end first, and ErrMemberPlanBehind is answered where it can't be.
+func (self *Sidecar) newestMemberRevokePlan(ctx context.Context, memberId Id) (*ConfigState, *MemberRevokePlan, error) {
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil, nil, err
+	}
+	plan, err := self.memberRevokePlanAt(state, memberId)
+	follower, ok := self.authority().(interface {
+		newestState(ctx context.Context) (*ConfigState, error)
+	})
+	if errors.Is(err, ErrMemberPlanNoMember) && ok {
+		if state, err = follower.newestState(ctx); err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", ErrMemberPlanBehind, err)
+		}
+		plan, err = self.memberRevokePlanAt(state, memberId)
+	}
+	return state, plan, err
 }
 
 // The verified state a member's removal reads: the installed ConfigAuthority's, or that of an installed authority
@@ -237,39 +295,108 @@ func (self *Sidecar) memberRevokeState() (*ConfigState, error) {
 	return nil, ErrMemberPlanNoState
 }
 
-// Has the person confirm a removal as it is signed: a browser's (config_member_remove_browser.go), whose key is asked
-// also where the log asks for no check. An error of either signs nothing.
-type memberRevokeAsking struct {
-	// Asks the person over the act's countersigned bytes, where no presence check covers them.
-	// facts makes the lines of what the act does.
-	person func(ctx context.Context, countersigned []byte, facts func() []*ApprovalLine) error
-	// Runs after the person's yes and right before the signature.
-	confirmed func() error
+// Signs and posts a MemberRevoke of memberId as the person confirmed it (origin), re-planned at the newest verified
+// state, where it must still be the plan of planId (MemberRevokePlan.PlanId), which they were shown; at k > 1 its
+// AuthorityProposal, whose cosigns other admin devices give. Refused through MCP, a hook or an unconfirmed call
+// (D-CORE-13), and with the presence check the log asks run by check, nil for none: a covered act with none is
+// ErrSidecarActPresence, nothing signed. ErrSidecarActPending means the statements are signed and their post goes again;
+// ErrSidecarActRefused that api or a verifier refused them at the tip. A removal that would lose a shared inbox's keys is
+// an *InboxKeysError, nothing signed: SignMemberRevokeWith signs it all the same.
+func (self *Sidecar) SignMemberRevoke(ctx context.Context, memberId Id, planId string, origin SidecarActOrigin, check SidecarPresenceCheck) (*MemberRevocation, error) {
+	return self.SignMemberRevokeWith(ctx, &MemberRemoveArgs{MemberId: memberId, PlanId: planId, Origin: origin, Check: check})
 }
 
-// Signs and posts a MemberRevoke of memberId as the person confirmed it (origin), re-planned at the newest verified
-// state, where it must still be the plan of planId (MemberRevokePlan.PlanId), which they were shown; at k > 1 its AuthorityProposal, whose cosigns other admin devices give. Refused through MCP, a hook or an
-// unconfirmed call (D-CORE-13), and with the presence check the log asks run by check, nil for none: a covered act with
-// none is ErrSidecarActPresence, nothing signed. ErrSidecarActPending means the statements are signed and their post
-// goes again; ErrSidecarActRefused that api or a verifier refused them at the tip.
-func (self *Sidecar) SignMemberRevoke(ctx context.Context, memberId Id, planId string, origin SidecarActOrigin, check SidecarPresenceCheck) (*MemberRevocation, error) {
-	if origin != SidecarActConfirmed {
+// One member's removal as a person confirmed it.
+type MemberRemoveArgs struct {
+	MemberId Id
+	// MemberRevokePlan.PlanId of the plan they were shown. Empty only with LoseInboxes.
+	PlanId string
+	Origin SidecarActOrigin
+	// Runs the presence check the log asks for, nil for none.
+	Check SidecarPresenceCheck
+	// The person read which shared inboxes lose their keys, and which repos what was moved into them, and removes the
+	// member all the same.
+	LoseInboxes bool
+}
+
+// SignMemberRevoke's act on args.
+func (self *Sidecar) SignMemberRevokeWith(ctx context.Context, args *MemberRemoveArgs) (*MemberRevocation, error) {
+	if args == nil || args.Origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	plan, err := self.PlanMemberRevoke(memberId)
+	plan, err := self.confirmedMemberRevoke(ctx, args)
 	if err != nil {
 		return nil, err
 	}
-	if planId != plan.PlanId() {
+	return self.signMemberRevoke(ctx, plan, args.Check)
+}
+
+// The plan of args at the newest verified state, for whoever signs it next: still the one that the person was shown, held
+// by no inbox's keys unless they take that loss, and with what the member's devices moved in signed for.
+func (self *Sidecar) confirmedMemberRevoke(ctx context.Context, args *MemberRemoveArgs) (*MemberRevokePlan, error) {
+	state, plan, err := self.newestMemberRevokePlan(ctx, args.MemberId)
+	if err != nil {
+		return nil, err
+	}
+	// an empty PlanId is the plan of nobody who was shown one: only who takes every loss goes without
+	shown := func(plan *MemberRevokePlan) bool {
+		return args.PlanId == plan.PlanId() || args.PlanId == "" && args.LoseInboxes
+	}
+	if !shown(plan) {
 		return nil, ErrMemberPlanChanged
 	}
-	return self.signMemberRevoke(ctx, plan, check, nil)
+	if !args.LoseInboxes {
+		if plan.Inboxes, err = self.inboxKeysAfter(ctx, state, plan.DeviceIds, &args.MemberId, self.inboxKeyWait()); err != nil {
+			return nil, err
+		}
+		if err := plan.Held(); err != nil {
+			return nil, err
+		}
+	}
+	// what the member's devices moved in is signed for while they still stand (sidecar_moved_again.go)
+	if err := self.signMovedAgainBefore(ctx, state, state.movedRemoval(plan.DeviceIds, &args.MemberId)); err != nil && !args.LoseInboxes {
+		return nil, err
+	}
+	// the log may have gone on meanwhile
+	_, newest, err := self.newestMemberRevokePlan(ctx, args.MemberId)
+	if err != nil {
+		return nil, err
+	}
+	if !shown(newest) {
+		return nil, ErrMemberPlanChanged
+	}
+	if args.LoseInboxes && self.asksInBrowser() {
+		// the key origin's sheet names what they take, and nothing is signed where it can't
+		if newest.Inboxes, err = self.inboxKeysAfter(ctx, state, newest.DeviceIds, &args.MemberId, self.inboxKeyWait()); err != nil {
+			return nil, err
+		}
+	}
+	return newest, nil
 }
 
 // The act of plan, just read at the newest state, on a confirmation the caller has established: a person's, or for the
-// indexer ServiceSettings.scim_signer names, that designation (config_scim_signer.go), and asking is nil. asking is how
-// a caller that has no confirmation yet gets one here, over the bytes that are signed.
-func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePlan, check SidecarPresenceCheck, asking *memberRevokeAsking) (*MemberRevocation, error) {
+// indexer ServiceSettings.scim_signer names, that designation (config_scim_signer.go).
+func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePlan, check SidecarPresenceCheck) (*MemberRevocation, error) {
+	removal, err := self.holdMemberRevoke(ctx, plan, check, nil)
+	if err != nil {
+		return nil, err
+	}
+	return removal.file(ctx)
+}
+
+// A MemberRevoke, or its proposal, signed and in memory alone until it is filed.
+type heldMemberRevoke struct {
+	sidecar    *Sidecar
+	authority  SidecarAuthority
+	held       *sidecarHeldAct
+	plan       *MemberRevokePlan
+	proposal   bool
+	notAfterMs int64
+}
+
+// Signs the act of plan after its check, and keeps and posts nothing. also adds to the act what api asks for before it
+// denies the person (identity_member_act.go), nil for nothing.
+func (self *Sidecar) holdMemberRevoke(ctx context.Context, plan *MemberRevokePlan, check SidecarPresenceCheck, also func(act *sidecarAct) error) (*heldMemberRevoke, error) {
 	memberId := plan.MemberId
 	authority := self.authority()
 	if authority == nil {
@@ -282,6 +409,7 @@ func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePla
 	// k > 1 goes as an AuthorityProposal this device signs as the first counted signer, the plan's reading of the log,
 	// as RevokeDevicePlan decides its own
 	revoke := &bridge.MemberRevoke{MemberId: memberId.Bytes()}
+	act.losses = inboxKeysHeld(plan.Inboxes)
 	proposal := 1 < plan.Signatures
 	if proposal {
 		proposedBytes, err := act.proposedStatementBytes(revoke)
@@ -297,29 +425,36 @@ func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePla
 	} else if err := act.Add(bridge.SignedType_SIGNED_MEMBER_REVOKE, revoke); err != nil {
 		return nil, err
 	}
-	// the act's own reading of the log decides the check, whatever the caller expected
-	countersigned, covered, err := act.CountersignedBytes()
-	switch {
-	case err != nil:
-		return nil, err
-	case covered && check == nil:
-		return nil, ErrSidecarActPresence
-	case !covered && asking != nil:
-		if err := asking.person(ctx, countersigned, func() []*ApprovalLine { return self.signedActFacts(act.statements) }); err != nil {
+	if also != nil {
+		if err := also(act); err != nil {
 			return nil, err
 		}
 	}
-	if asking != nil {
-		act.ready = asking.confirmed
+	if !act.saysLosses() {
+		return nil, fmt.Errorf("%w: the sheet can't say which", plan.Held())
 	}
-	revocation := &MemberRevocation{Plan: plan}
-	if proposal {
-		revocation.ProposalId = act.proposalId(0)
+	// the act's own reading of the log decides the check, whatever the caller expected
+	if err := act.confirmTeam(ctx, check); err != nil {
+		return nil, err
 	}
 	notAfterMs := act.notAfterMs()
 
 	testHookBarrier("config.member_remove.sign.before", memberId.String())
-	pins, runErr := act.Run(ctx, check)
+	held, err := act.Hold(ctx, check)
+	if err != nil {
+		return nil, err
+	}
+	return &heldMemberRevoke{sidecar: self, authority: authority, held: held, plan: plan, proposal: proposal, notAfterMs: notAfterMs}, nil
+}
+
+// Keeps and posts the held removal, and runs or awaits its effects.
+func (self *heldMemberRevoke) file(ctx context.Context) (*MemberRevocation, error) {
+	memberId := self.plan.MemberId
+	revocation := &MemberRevocation{Plan: self.plan}
+	if self.proposal {
+		revocation.ProposalId = self.held.act.proposalId(0)
+	}
+	pins, runErr := self.held.File(ctx)
 	testHookBarrier("config.member_remove.sign.after", memberId.String())
 	switch {
 	case errors.Is(runErr, ErrSidecarActPending):
@@ -328,13 +463,13 @@ func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePla
 		return revocation, runErr
 	}
 	landed := 0 < len(pins) && pins[0] != nil
-	if !proposal && landed {
+	if !self.proposal && landed {
 		revocation.Entry = pins[0]
-		self.runMemberRevokeEffects(ctx, memberId, pins[0])
+		self.sidecar.runMemberRevokeEffects(ctx, memberId, pins[0])
 		return revocation, nil
 	}
 	// the effects wait for the entry this device sees applied: the completing cosign's, or the retried post's
-	self.watchMemberRevoke(authority, memberId, revocation.ProposalId, notAfterMs)
+	self.sidecar.watchMemberRevoke(self.authority, memberId, revocation.ProposalId, self.notAfterMs)
 	return revocation, runErr
 }
 
@@ -352,6 +487,8 @@ func (self *Sidecar) runMemberRevokeEffects(ctx context.Context, memberId Id, en
 	defer testHookBarrier("config.member_remove.effects.after", memberId.String())
 	// last, whatever returns first
 	defer self.saveBridgeBlockAfter(ctx, entry)
+	// before that save, whether or not this device's Removes could be tried
+	defer self.trackRevocation(entry.GetVersion())
 	if effects == nil {
 		self.log.Infof("[config]the MemberRevoke at %d landed with no committer installed: a writer leaf commits its Removes", entry.GetVersion())
 		return

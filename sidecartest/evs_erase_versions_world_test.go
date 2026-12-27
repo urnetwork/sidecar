@@ -329,11 +329,9 @@ func TestMailEraserErasesAMessageOfManyVersionsEndToEnd(t *testing.T) {
 // An index file written more often than one History answers is walked to its first version, so an erasure of a document it held can
 // end.
 func TestEvsIndexRetainedWalksAFileOfManyVersions(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
 	size := eraseVersionsSizeOf()
 	w := world.device("w", size.limit)
-	w.client.SetFormat2Source(func() bool { return true })
-	w.client.EnableFormat2Reader()
 	const path = ".ur-index/i1/b/0/s/0"
 	writeCount := size.historyVersionCount + 10
 	for number := range writeCount {

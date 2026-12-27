@@ -100,13 +100,7 @@ func (self *harnessAgent) checkRenderedToolBudget(selection *InferCatalogResolut
 	}) {
 		return nil
 	}
-	var tokens int64
-	for _, byteCount := range request.harnessSkillSectionByteCounts {
-		tokens += harnessEstimateTokens(settings, byteCount)
-	}
-	for _, tool := range request.Tools {
-		tokens += harnessEstimateTokens(settings, len(tool.Name)+len(tool.Description)+len(tool.Schema))
-	}
+	tokens := harnessRenderedToolTokens(settings, request.Tools, request.harnessSkillSectionByteCounts)
 	if budget := harnessToolBudget(settings, selection.Entry); budget < tokens {
 		return harnessSelectionRefusal(selection, "the run's tools and skill take %d tokens, past the model's tool budget of %d", tokens, budget)
 	}
@@ -140,13 +134,13 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	if self.effortChangeOnly(ctx, previous, selection) {
 		cacheBreak = InferCacheBreakSettingChange
 	}
-	inBand := previous != selection.Name && cacheBreak == InferCacheBreakSettingChange && self.harness.apiForm(selection).changesSettingsInBand()
+	inBand := previous != selection.Name && cacheBreak == InferCacheBreakSettingChange && self.harness.apiForm(selection).changesEffortInBand(selection.Entry)
 	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
 		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.model = selection.Name
+	self.model, self.spends = selection.Name, harnessRunBudgetBinds(selection.Entry)
 	if !inBand {
 		self.noteCacheBreakWithLock(cacheBreak)
 	}

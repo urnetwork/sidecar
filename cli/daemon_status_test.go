@@ -24,7 +24,7 @@ func TestUrStatusReadsTheNetworksStorage(t *testing.T) {
 	}
 
 	coverage := section(printUrStatusCoverage)
-	if !strings.Contains(coverage, "ur keeps no full copy of a repo on another device yet") || strings.Contains(coverage, "unknown") {
+	if !strings.Contains(coverage, "no indexer is designated for mirror") || strings.Contains(coverage, "unknown") {
 		t.Errorf("the coverage section: %s", coverage)
 	}
 

@@ -17,11 +17,12 @@
 //	compute.not_now          dismiss the prompt for one action
 //	compute.overruns         visible direct-call overruns and provider questions
 //	compute.overruns.answer  a confirmed provider decision bound to its revision
+//	compute.mismatches       the charges that disagree with this device's own count, and each one's dispute (§6.7)
 //	compute.charges          a page of charges, named on the device
 //	compute.statement        a month's statement, named on the device
 //	compute.spend            §9.13's recent UTC spend and all-time totals by one dimension, named on the device
 //	compute.refund           a Stripe lot's unspent part: Confirm, an act on money only a person takes
-//	compute.budgets          this device's budgets and one agent's, with what is left of them here (compute_budget_view.go)
+//	compute.budgets          this device's budgets and one agent's, with what is left of them here (budget_raises.go)
 //	compute.budget.raise     kind 21 through the gate, approval_pending until a person decides
 //
 // Provider decisions, redemption, subscriptions, requests, reserve changes and refunds run only from a control call whose ur confirmed on /dev/tty or in an
@@ -39,8 +40,10 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // The methods.
@@ -64,6 +67,7 @@ const (
 	DaemonMethodComputeBudgetRaise   = "compute.budget.raise"
 	DaemonMethodComputeOverruns      = "compute.overruns"
 	DaemonMethodComputeAnswerOverrun = "compute.overruns.answer"
+	DaemonMethodComputeMismatches    = "compute.mismatches"
 )
 
 // Params that name the call's network alone.
@@ -129,6 +133,9 @@ type DaemonComputeChargesParams struct {
 	Network string `json:"network,omitempty"`
 	// The page's cursor, as the last page answered it; empty for the first.
 	Cursor string `json:"cursor,omitempty"`
+	// What api answered the person's own sign-in for this read (compute_view_command.go), taken only from the person
+	// themself; empty for a read the daemon sends with its own token.
+	Answer json.RawMessage `json:"answer,omitempty"`
 }
 
 // compute.statement's params.
@@ -136,20 +143,18 @@ type DaemonComputeStatementParams struct {
 	Network string `json:"network,omitempty"`
 	// YYYY-MM, UTC.
 	Month string `json:"month"`
+	// What api answered the person's own sign-in for this read (compute_view_command.go), taken only from the person
+	// themself; empty for a read the daemon sends with its own token.
+	Answer json.RawMessage `json:"answer,omitempty"`
 	// The credits alone, whole months back from the month, as the service answers them.
 	Lots bool `json:"lots,omitempty"`
 }
 
-// compute.budgets's params.
+// compute.budgets's params. Its reply is the device's []*ComputeBudgetRow.
 type DaemonComputeBudgetsParams struct {
 	Network string `json:"network,omitempty"`
-	// An agent's id or its label on this device, for its budgets alone; empty for the device's and its agents'.
+	// An agent's id or its label on this device, for its budgets beside the device's own; empty for every agent's.
 	Agent string `json:"agent,omitempty"`
-}
-
-// compute.budgets's reply.
-type DaemonComputeBudgetsReply struct {
-	Budgets []*ComputeBudgetView `json:"budgets"`
 }
 
 // compute.spend's params.
@@ -157,6 +162,9 @@ type DaemonComputeSpendParams struct {
 	Network string `json:"network,omitempty"`
 	// provider, model, enclave, member or agent; empty for none.
 	By string `json:"by,omitempty"`
+	// What api answered the person's own sign-in for this read (compute_view_command.go), taken only from the person
+	// themself; empty for a read the daemon sends with its own token.
+	Answer json.RawMessage `json:"answer,omitempty"`
 }
 
 // compute.refund's params.
@@ -194,6 +202,8 @@ type DaemonComputeBackends struct {
 	// Peer ancestry, evaluated by the control daemon outside the client lock.
 	Personal func(context.Context, *DaemonCall) bool
 	Client   func(sidecar *Sidecar) (*ComputeClient, error)
+	// The charge mismatches a Sidecar kept (§6.7); nil reads its own watch.
+	Mismatches func(sidecar *Sidecar) (*InferChargeMismatchesView, error)
 }
 
 // The params of a call that do not decode, or of an unbound call: the text names nothing they held.
@@ -203,22 +213,26 @@ var errDaemonComputeParams = errors.New("the compute params do not decode")
 // Reject ambiguous or aliased keys even when the decoded values would
 // happen to match the current offer. No retired setup field is admitted.
 func daemonComputeCheckoutValid(body []byte) bool {
-	fields, ok := computeUniqueFields(body, "network", "credits", "tier", "review")
+	fields, ok := computeUniqueFields(body, "network", "credits", "tier", "at_renewal", "renews_tier", "review")
 	if !ok {
 		return false
 	}
 	if fields["credits"] != nil {
-		return fields["tier"] == nil && fields["review"] == nil
+		return fields["tier"] == nil && fields["review"] == nil && fields["at_renewal"] == nil && fields["renews_tier"] == nil
 	}
 	if fields["tier"] == nil {
 		return false
 	}
-	review, ok := computeUniqueFields(fields["review"], "network_id", "network_plan", "tier", "month_nano_usd", "current")
-	if !ok || len(review) != 5 {
+	review, ok := computeUniqueFields(fields["review"], "network_id", "network_plan", "tier", "month_nano_usd", "current", "at_renewal")
+	if !ok || !daemonComputeHas(review, "network_id", "network_plan", "tier", "month_nano_usd", "current") {
 		return false
 	}
-	period, ok := computeUniqueFields(review["current"], "tier", "state", "market", "start_ms", "end_ms")
-	return ok && len(period) == 5
+	period, ok := computeUniqueFields(review["current"], "tier", "state", "market", "start_ms", "end_ms", "next_tier", "next_start_ms")
+	return ok && daemonComputeHas(period, "tier", "state", "market", "start_ms", "end_ms")
+}
+
+func daemonComputeHas(fields map[string]json.RawMessage, names ...string) bool {
+	return !slices.ContainsFunc(names, func(name string) bool { return fields[name] == nil })
 }
 
 // The daemon registers these methods for the call's selected network.
@@ -232,6 +246,10 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 		clientOf = func(sidecar *Sidecar) (*ComputeClient, error) {
 			return sidecar.ComputeClient()
 		}
+	}
+	mismatchesOf := backends.Mismatches
+	if mismatchesOf == nil {
+		mismatchesOf = (*Sidecar).InferChargeMismatchesView
 	}
 	// the params, strictly, and the call's client
 	open := func(call *DaemonCall, params any) (*ComputeClient, error) {
@@ -253,6 +271,10 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 			return nil, err
 		}
 		return result, nil
+	}
+	// whether the call is the person's own, at a terminal with no harness process above it
+	personal := func(ctx context.Context, call *DaemonCall) bool {
+		return call.Hello != nil && call.Hello.Mode == DaemonModeControl && call.Agent == nil && backends.Personal != nil && backends.Personal(ctx, call)
 	}
 	return []*DaemonMethod{
 		{
@@ -421,8 +443,8 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 						return answer(nil, err)
 					}
 					current.NetworkId = &call.NetworkId
-					review := current.Review(params.Tier)
-					if review == nil || *review != *params.Review {
+					review := current.ReviewOf(&params.ComputeCheckoutArgs)
+					if review == nil || *review != *params.Review || !review.covers(&params.ComputeCheckoutArgs) {
 						return nil, errDaemonComputeUnconfirmed
 					}
 				} else if params.Review != nil {
@@ -481,12 +503,29 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 			},
 		},
 		{
+			// ids and counts this device kept, which status.infer answers for every network: no request leaves it
+			Name:    DaemonMethodComputeMismatches,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if err := decodeDaemonSocketParams(call, &DaemonComputeParams{}); err != nil {
+					return nil, fmt.Errorf("%w: %w", errDaemonComputeParams, err)
+				}
+				if call.Sidecar == nil {
+					return nil, fmt.Errorf("%w: no network's sidecar", errDaemonComputeParams)
+				}
+				return mismatchesOf(call.Sidecar)
+			},
+		},
+		{
 			Name:    DaemonMethodComputeCharges,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonComputeChargesParams{}
 				client, err := open(call, params)
 				if err != nil {
+					return nil, err
+				}
+				if ctx, err = withComputeViewAnswer(ctx, computeChargesRoute, params.Answer, personal(ctx, call)); err != nil {
 					return nil, err
 				}
 				return answer(client.Charges(ctx, params.Cursor))
@@ -504,6 +543,9 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if params.Lots {
 					return answer(client.StatementLots(ctx, params.Month))
 				}
+				if ctx, err = withComputeViewAnswer(ctx, computeStatementRoute, params.Answer, personal(ctx, call)); err != nil {
+					return nil, err
+				}
 				return answer(client.Statement(ctx, params.Month))
 			},
 		},
@@ -520,8 +562,11 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				personal := call.Hello != nil && call.Hello.Mode == DaemonModeControl && call.Agent == nil && backends.Personal != nil && backends.Personal(ctx, call)
-				return answer(client.readRecentSpend(ctx, by, computeSpendReadOptions{personal: personal}))
+				person := personal(ctx, call)
+				if ctx, err = withComputeViewAnswer(ctx, computeSpendRoute, params.Answer, person); err != nil {
+					return nil, err
+				}
+				return answer(client.readRecentSpend(ctx, by, computeSpendReadOptions{personal: person}))
 			},
 		},
 		{
@@ -544,18 +589,25 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 			},
 		},
 		{
+			// the caps bind this device's agents, which may read them (§16.4); they name no balance
 			Name:    DaemonMethodComputeBudgets,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonComputeBudgetsParams{}
-				if _, err := open(call, params); err != nil {
-					return nil, err
+				if err := decodeDaemonSocketParams(call, params); err != nil {
+					return nil, fmt.Errorf("%w: %w", errDaemonComputeParams, err)
 				}
-				budgets, err := call.Sidecar.ComputeBudgets(ctx, params.Agent)
+				if call.Sidecar == nil {
+					return nil, fmt.Errorf("%w: no network's sidecar", errDaemonComputeParams)
+				}
+				if params.Agent == "" {
+					return answer(call.Sidecar.ComputeBudgets(nil))
+				}
+				agentId, err := call.Sidecar.computeBudgetAgent(params.Agent)
 				if err != nil {
 					return nil, err
 				}
-				return &DaemonComputeBudgetsReply{Budgets: budgets}, nil
+				return answer(call.Sidecar.ComputeBudgets(&agentId))
 			},
 		},
 		{
@@ -567,7 +619,18 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(client.RaiseBudget(ctx, &params.ComputeBudgetRaiseArgs))
+				result, err := client.RaiseBudget(ctx, &params.ComputeBudgetRaiseArgs)
+				if err == nil && params.GrantId != nil && result.Outcome != ComputeBudgetRaiseUncertain {
+					// the raise stands whatever becomes of the grant's own note of it
+					store, storeErr := call.Sidecar.GatewayGrants()
+					if storeErr == nil {
+						storeErr = store.noteBudgetRaise(ctx, &params.ComputeBudgetRaiseArgs, result)
+					}
+					if storeErr != nil {
+						call.Sidecar.log.Warningf("[infer]a raise is not noted on its gateway grant: %v", storeErr)
+					}
+				}
+				return answer(result, err)
 			},
 		},
 	}

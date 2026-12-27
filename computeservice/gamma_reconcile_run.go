@@ -4,12 +4,14 @@
 //	providers  the accounts compute_gamma.yml lists, and every provider that was charged for or paid: what is sold is
 //	           said there and in the signed list alone, so a provider that opens later needs no change here. Parallel's
 //	           day is web search's own
-//	bill       no adapter exports one yet. A provider whose balance is read every hour (Chutes, on the compute hosts) is
-//	           compared by the fall of its balance. One that documents neither (Cathedral) has no bill to compare: its
-//	           day is logged as that, and its week's margin still stands
+//	bill       the provider's export where the host has one (ComputeReconcileRunArgs.Billing), else, where its balance is
+//	           read every hour (Chutes, on the compute hosts), the fall of its balance. One that documents neither
+//	           (Cathedral) has no bill to compare: its day is logged as that, and its week's margin still stands
 //	Run        once a day, by the job's chain: each day over the gap opens the provider's review in the ledger, once
-//	Watch      in every process, hourly: sets the gauges from the newest day due and the newest whole week, so that each
-//	           process says the same, a restart loses nothing and no worker holds an old day's page
+//	Watch      in every process, hourly: sets the gauges from the newest day due and the newest whole week, so that no
+//	           worker holds an old day's page. A provider whose newest day has no bill to compare keeps the gap of the
+//	           last day this process compared: a page is cleared by a day that balances, never by one that could not be
+//	           read
 //
 // It moves no money and calls no provider. Safe for concurrent use.
 
@@ -19,8 +21,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
-	"slices"
 	"sync"
 	"time"
 
@@ -36,7 +38,7 @@ const (
 	// The day's gap between the charges at cost and the bill, over the charges.
 	ComputeReconcileGapMetric = "urnetwork_compute_reconcile_gap_ratio"
 	// The week's charges at cost less the dollars paid, over the charges.
-	ComputeMarginMetric = "urnetwork_compute_margin_ratio"
+	ComputeReconcileMarginMetric = "urnetwork_compute_margin_ratio"
 )
 
 // What the run is built over.
@@ -44,7 +46,10 @@ type ComputeReconcileRunArgs struct {
 	// The host links the charges (MG-C1) and the providers' ledger (MG-C2).
 	Env operator.Env
 	// Nil where the deployment has no treasury: the providers charged for are reported all the same.
-	Config  *GammaTreasuryConfig
+	Config *GammaTreasuryConfig
+	// The bill exports the host has, by provider. One without is compared by its balance.
+	Billing map[ComputeProviderCode]ComputeProviderBilling
+	// Nil for the Env's.
 	Metrics sidecar.Metrics
 	// Nil for the defaults, real time and no log.
 	Settings *GammaReconcileSettings
@@ -61,16 +66,23 @@ type ComputeReconcileRun struct {
 	margin     sidecar.MetricsGauge
 
 	stateLock sync.Mutex
-	// the providers each gauge has a level for
-	gapProviders    []ComputeProviderCode
-	marginProviders []ComputeProviderCode
+	// what each gauge says, by provider
+	gaps    map[ComputeProviderCode]float64
+	margins map[ComputeProviderCode]float64
 }
 
 func NewComputeReconcileRun(args *ComputeReconcileRunArgs) (*ComputeReconcileRun, error) {
-	if args == nil || args.Env == nil || args.Metrics == nil {
-		return nil, errors.New("compute_reconcile: an Env and metrics")
+	if args == nil || args.Env == nil {
+		return nil, errors.New("compute_reconcile: an Env")
 	}
 	self := &ComputeReconcileRun{args: *args}
+	if self.args.Metrics == nil {
+		metrics, err := args.Env.Metrics()
+		if err != nil {
+			return nil, err
+		}
+		self.args.Metrics = metrics
+	}
 	if self.args.Settings == nil {
 		self.args.Settings = DefaultGammaReconcileSettings()
 	}
@@ -95,6 +107,7 @@ func NewComputeReconcileRun(args *ComputeReconcileRunArgs) (*ComputeReconcileRun
 			}
 		}
 	}
+	maps.Copy(billing, args.Billing)
 	env := args.Env
 	reconciler, err := NewGammaReconciler(ComputeReconcileReader{
 		ChargeDays: func(ctx context.Context, start time.Time, end time.Time) ([]*model.ComputeProviderCostDay, error) {
@@ -111,8 +124,8 @@ func NewComputeReconcileRun(args *ComputeReconcileRunArgs) (*ComputeReconcileRun
 		return nil, err
 	}
 	self.reconciler = reconciler
-	self.gap = args.Metrics.Gauge(ComputeReconcileGapMetric, "the gap between a compute provider's bill and our charges at cost for the newest day compared, over the charges", "provider")
-	self.margin = args.Metrics.Gauge(ComputeMarginMetric, "a compute provider's charges at cost less the dollars paid for the newest whole week, over the charges", "provider")
+	self.gap = self.args.Metrics.Gauge(ComputeReconcileGapMetric, "the gap between a compute provider's bill and our charges at cost for the newest day compared, over the charges", "provider")
+	self.margin = self.args.Metrics.Gauge(ComputeReconcileMarginMetric, "a compute provider's charges at cost less the dollars paid for the newest whole week, over the charges", "provider")
 	return self, nil
 }
 
@@ -140,7 +153,7 @@ func (self *ComputeReconcileRun) Run(ctx context.Context, day time.Time) error {
 			entry.BillBasis, computeDirectUsdDollars(entry.CostNanoUsd))
 		opened, err := model.ComputeProviderLedgerAppend(self.args.Env, ctx, &model.ComputeProviderLedgerEntry{
 			EntryId: sidecar.NewId(), Provider: int16(entry.Provider), Kind: model.ComputeProviderLedgerReview,
-			EntryTime: self.args.Clock.Now(), AmountNanoUsd: *entry.BilledNanoUsd - entry.CostNanoUsd, Day: &report.Day, Note: &note,
+			EntryTime: self.args.Clock.Now(), AmountNanoUsd: computeReconcileGapNanoUsd(*entry.BilledNanoUsd, entry.CostNanoUsd), Day: &report.Day, Note: &note,
 		}, self.args.Treasury.RecordTextMaxByteCount)
 		if err != nil {
 			failures = errors.Join(failures, fmt.Errorf("compute_reconcile could not open %s's review: %w", name, err))
@@ -154,7 +167,7 @@ func (self *ComputeReconcileRun) Run(ctx context.Context, day time.Time) error {
 }
 
 // Sets both gauges from the newest day due and the newest whole ISO week, and a provider no longer in them to not a
-// number. A read that fails leaves the gauges as they stand.
+// number. A read that fails leaves the gauges as they stand, and a provider's day without a bill its gap.
 func (self *ComputeReconcileRun) Publish(ctx context.Context) error {
 	now := self.args.Clock.Now()
 	day := model.ComputeReconcileDayDue(now, self.args.Settings.TimeOfDay)
@@ -168,18 +181,16 @@ func (self *ComputeReconcileRun) Publish(ctx context.Context) error {
 			return err
 		}
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	gaps, margins := map[ComputeProviderCode]float64{}, map[ComputeProviderCode]float64{}
 	for _, entry := range report.Providers {
-		switch {
-		case entry.BilledNanoUsd == nil:
+		if entry.BilledNanoUsd != nil {
+			gaps[entry.Provider] = computeReconcileGapShare(*entry.BilledNanoUsd, entry.CostNanoUsd)
+		} else if last, compared := self.gaps[entry.Provider]; compared {
+			gaps[entry.Provider] = last
+		} else {
 			gaps[entry.Provider] = math.NaN()
-		case entry.CostNanoUsd == 0 && *entry.BilledNanoUsd == 0:
-			gaps[entry.Provider] = 0
-		case entry.CostNanoUsd == 0:
-			// billed for nothing we charged: the whole bill is the gap
-			gaps[entry.Provider] = 1
-		default:
-			gaps[entry.Provider] = math.Abs(float64(entry.CostNanoUsd)-float64(*entry.BilledNanoUsd)) / math.Abs(float64(entry.CostNanoUsd))
 		}
 	}
 	for _, entry := range week.WeekProviders {
@@ -188,10 +199,9 @@ func (self *ComputeReconcileRun) Publish(ctx context.Context) error {
 			margins[entry.Provider] = float64(entry.MarginNanoUsd) / float64(entry.CostNanoUsd)
 		}
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.gapProviders = computeReconcileSet(self.gap, gaps, self.gapProviders)
-	self.marginProviders = computeReconcileSet(self.margin, margins, self.marginProviders)
+	computeReconcileSet(self.gap, gaps, self.gaps)
+	computeReconcileSet(self.margin, margins, self.margins)
+	self.gaps, self.margins = gaps, margins
 	return nil
 }
 
@@ -211,20 +221,39 @@ func (self *ComputeReconcileRun) Watch(ctx context.Context) {
 	}
 }
 
-// Sets gauge to levels, and to not a number for each of before that has none now. Answers the providers set.
-func computeReconcileSet(gauge sidecar.MetricsGauge, levels map[ComputeProviderCode]float64, before []ComputeProviderCode) []ComputeProviderCode {
-	for _, provider := range before {
+// Sets gauge to levels, and to not a number for each of before that has none now.
+func computeReconcileSet(gauge sidecar.MetricsGauge, levels map[ComputeProviderCode]float64, before map[ComputeProviderCode]float64) {
+	for provider := range before {
 		if _, stands := levels[provider]; !stands {
 			levels[provider] = math.NaN()
 		}
 	}
-	providers := []ComputeProviderCode{}
 	for provider, level := range levels {
 		gauge.Set(level, computeReconcileProviderName(provider))
-		providers = append(providers, provider)
 	}
-	slices.Sort(providers)
-	return providers
+}
+
+// The bill less the charges, held at the largest amount rather than wrapping.
+func computeReconcileGapNanoUsd(billed int64, cost int64) int64 {
+	gap := billed - cost
+	switch {
+	case 0 <= billed && cost < 0 && gap < 0:
+		return math.MaxInt64
+	case billed < 0 && 0 <= cost && 0 <= gap:
+		return math.MinInt64
+	}
+	return gap
+}
+
+// The gap as a share of the charges. A bill against no charge is a whole gap.
+func computeReconcileGapShare(billed int64, cost int64) float64 {
+	if billed == cost {
+		return 0
+	}
+	if cost == 0 {
+		return 1
+	}
+	return math.Abs(float64(billed)-float64(cost)) / math.Abs(float64(cost))
 }
 
 // The provider's id, or its code for one this build doesn't know.

@@ -14,9 +14,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"net"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -34,8 +37,17 @@ func storageOwnStoreHandle(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreH
 		return unreachableStoreHandle(ref, nil)
 	}
 	component.stateLock.Lock()
-	service, openFor := component.service, component.networkId
+	service, openFor, directoryGenesis := component.service, component.networkId, component.directoryGenesis
 	component.stateLock.Unlock()
+	if source := component.sourceService(ref); source != nil {
+		// the island this device left, which only its own moves name (storage_component_source.go)
+		service = source
+	} else if record, err := sidecar.storageStateRecord(); err == nil && len(ref.GenesisSha256) != 0 &&
+		!bytes.Equal(directoryGenesis, record.storeDirectoryGenesis(ref.GenesisSha256)) {
+		// the store open is the island where ref names the restored store, or the other way round, while one takes the
+		// other's place (storage_restore.go)
+		return unreachableStoreHandle(ref, nil)
+	}
 	networkId := sidecar.enrolledNetworkId()
 	identity := sidecar.currentIdentity()
 	if service == nil || networkId == nil || identity == nil || openFor == nil || *openFor != *networkId {
@@ -65,6 +77,8 @@ type storageOwnTransport struct {
 	transport http.RoundTripper
 	service   StorageHeld
 	peer      *StoragePeer
+	// the Genesis of the service's log once it was read: a service serves one log for as long as it is open
+	genesis atomic.Pointer[[sha256.Size]byte]
 }
 
 var _ StorageHintSource = (*storageOwnTransport)(nil)
@@ -87,6 +101,21 @@ func (self *storageOwnTransport) CloseIdleConnections() {
 // The holder is the peer's own sidecar: the service runs in its process.
 func (self *storageOwnTransport) HintHolderId() Id {
 	return self.peer.SidecarId
+}
+
+// The Genesis of the log the service holds, by which this device's clients tell that what they made for the store while
+// another device held it goes here now (EvsClient.queueSource). Zero while the service has no log or cannot read it.
+func (self *storageOwnTransport) StorageGenesisSha256() [sha256.Size]byte {
+	if genesis := self.genesis.Load(); genesis != nil {
+		return *genesis
+	}
+	state, err := self.service.LogState(self.service.Context())
+	if err != nil || state == nil {
+		return [sha256.Size]byte{}
+	}
+	genesis := state.genesisChain
+	self.genesis.Store(&genesis)
+	return genesis
 }
 
 // Keeps one kind 2 stream to the service open into lane, in process, until ctx ends or stop

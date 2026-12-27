@@ -18,6 +18,11 @@
 //     URnetwork (owner decisions 1203 and 1236), never a debt that a later top-up pays first. The sample still names
 //     the network, so its reserve is not released as an emptied store's is; the first hour after its suspension ends is
 //     charged again.
+//   - A store suspended because the balance ran out is charged no more than its reserve still holds (§48.11, Q-TIER-22;
+//     TIER-25): what an hour costs beyond that would take the balance below zero, which no one pays. The reserve
+//     holds 720 hours, and the hour that spends the balance to nothing already takes its shortfall from it, as do the
+//     hours of a grace before the suspension, so the last hours before the deletion are charged in part or not at all.
+//     A chargeback's suspension is left as it is: its debt stands until a person reviews it (§9.11).
 //   - An hour no run reached is not charged afterwards: a run reads the count as it stands, and never bills an earlier
 //     hour at a count it did not read, so a missed hour is under-billed rather than guessed.
 //   - Its cost is zero: no provider bills a stored byte by the hour, and the storage cost per GB is a measurement
@@ -87,6 +92,11 @@ func ComputeWriteStorageHour(env operator.Env, ctx context.Context, settings *mo
 		return nil, err
 	}
 	amount := ComputeStorageHourNanoUsd(settings, request.StoredByteCount)
+	if 0 < amount {
+		if amount, err = computeStorageHourPayable(env, ctx, settings, request.NetworkId, amount); err != nil {
+			return nil, err
+		}
+	}
 	if request.StoredByteCount == 0 || amount == 0 {
 		return &ComputeWriteAnswer{}, nil
 	}
@@ -109,6 +119,42 @@ func ComputeWriteStorageHour(env operator.Env, ctx context.Context, settings *mo
 			EndTime: end, SettleTime: now,
 		},
 	})
+}
+
+// What networkId's storage hour of priceNanoUsd charges: all of it, or for a suspended store no more than its reserve
+// and its balance still hold (see the file header). One snapshot, so an hour the booking is taking meanwhile counts once.
+func computeStorageHourPayable(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, priceNanoUsd int64) (int64, error) {
+	db, err := env.Db()
+	if err != nil {
+		return 0, err
+	}
+	payable := priceNanoUsd
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		payable = priceNanoUsd
+		suspended, err := model.ComputeStorageSuspendedInTx(env, ctx, tx, networkId, false)
+		if err != nil || suspended == nil {
+			return err
+		}
+		chargeback, err := model.ComputeChargebackSuspendedInTx(env, ctx, tx, networkId)
+		if err != nil || chargeback {
+			return err
+		}
+		balance, err := model.ComputeAccountBalanceInTx(env, ctx, tx, settings, networkId)
+		if err != nil {
+			return err
+		}
+		reserve, err := model.ComputeStorageReserveInTx(env, ctx, tx, networkId)
+		if err != nil {
+			return err
+		}
+		held := balance.BalanceNanoUsd
+		if reserve != nil {
+			held += reserve.AmountNanoUsd
+		}
+		payable = min(priceNanoUsd, max(0, held))
+		return nil
+	}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)
+	return payable, err
 }
 
 // What one run of compute_storage did.

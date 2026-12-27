@@ -18,7 +18,7 @@
 //	           call checkable; and for a person's view (SessionRenderDisplay) a marker for a part not held,
 //	           [pruned: <size>, sha256 <8 hex>] (§24.10's after row)
 //	hash       request_sha256 = SHA-256 of the rendered InferRequest's RFC 8785 form, its JSON names INFER's declared
-//	           tags, which are part of the renderer's id (session_render_harness.go pins harness-1's)
+//	           tags, which are part of the renderer's id (session_render_harness.go pins the current one's)
 //
 // Package-level functions are safe for concurrent use; renderers register at init.
 
@@ -157,9 +157,6 @@ func sessionRenderItemOf(node *SessionRenderNode, form sessionRenderForm) (*Sess
 	restoreForm := sessionPartRestoreHeld
 	switch form {
 	case sessionRenderSend:
-		if err := sessionRequirePackedWorkArguments(node.Item, node.Parts, node.PartBytes); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrSessionRenderRefused, err)
-		}
 		for _, part := range node.Parts {
 			pointer := part.GetPointer()
 			if _, held := node.PartBytes[pointer]; !held {

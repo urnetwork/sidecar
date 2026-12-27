@@ -417,3 +417,44 @@ func TestSaveBridgeBlockSavesOnlyForTheBlockAndTriesAgain(t *testing.T) {
 		t.Fatalf("a save gkm keeps refusing: %v, %v, after %d prepares", pin, err, stuckBusy.prepares)
 	}
 }
+
+// A device that stops between its head's push and that head's base leaves the block, signed again, in a head no base
+// names, which every reader passes over. Started again, its SaveBridgeBlock publishes the base of that head, with no head
+// of its own, and once a base names the head it publishes none.
+func TestSaveBridgeBlockPublishesTheBaseOfAHeadLeftBehind(t *testing.T) {
+	net := newTestCarryNet(t)
+	world := net.world
+	client := world.client()
+	before := world.caughtUp(client).Base().GetConfigVersion()
+	settings := sidecar.DefaultConfigWriterSettings()
+	settings.Clock = sidecartest.NewFakeClock(world.clock.Now())
+	settings.Random = func() float64 { return 0 }
+	settings.BridgeBlockRandom = testBlockNoDraw()
+	settings.Log = sidecar.NewNoopLogger()
+	stopped, err := sidecar.NewConfigWriter(world.ctx, &sidecar.ConfigWriterArgs{
+		SidecarId: net.desktop.sidecarId, Sign: net.desktop.sign(), Client: client,
+		Heads: world.heads.For(net.desktop.sidecarId, net.desktop.key), Publisher: testSocketKeyStopped{},
+		Settings: settings, BridgeBlock: sidecar.WithBridgeBlock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pin, err := stopped.SaveBridgeBlock(world.ctx); !errors.Is(err, errTestSocketKeyStopped) || pin != nil {
+		t.Fatalf("a save that stops before its base: %v, %v", pin, err)
+	}
+	stopped.Close()
+
+	again, writer := net.writer(net.desktop)
+	if pin, err := writer.SaveBridgeBlock(world.ctx); err != nil || pin == nil {
+		t.Fatalf("the save after a start: %v, %v", pin, err)
+	}
+	state := world.caughtUp(again)
+	head := testBlockHead(t, world, state)
+	if version := state.Base().GetConfigVersion(); version != before+1 || testBlockSigner(t, head) != net.desktop.sidecarId ||
+		!proto.Equal(testBlockAt(t, world, state).GetIpv4Prefix(), net.want) {
+		t.Fatalf("after head %d the base names head %d, its block signed by %s", before, version, testBlockSigner(t, head))
+	}
+	if pin, err := writer.SaveBridgeBlock(world.ctx); err != nil || pin != nil {
+		t.Fatalf("a save with nothing left behind: %v, %v", pin, err)
+	}
+}

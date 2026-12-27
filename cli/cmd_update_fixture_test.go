@@ -1,7 +1,7 @@
 // ur update's test world (DESIGN-COMPUTE §45; UPDATES-E2E-HANDOFF.md's harness, in one process): a stand-in
 // for GitHub's releases of the sidecar repository, an httptest server recording every request; release keys
 // made here and releases published with them; an install laid out under a temporary folder; and a runner that stands in
-// for sudo and the package tools. The runner runs install, tar, ln, mv and rm for real, without sudo, and only on
+// for sudo and the package tools. The runner runs install, cp, chmod, tar, ln, mv and rm for real, without sudo, and only on
 // paths under the test's own folders, so the switch's renames are the system's; a package manager's install is
 // recorded, never run. Every key is a throwaway one made here, and no request leaves the loopback.
 
@@ -241,12 +241,18 @@ type testUpdateRelease struct {
 	files     map[string][]byte
 }
 
-// The stub a release's ur is: it names its version and passes its self-test, or, broken, exits at start.
+// A release's version as its binary carries it, yyyy.m.d+code: build's sed over sidecar.go.
+func testUpdateBinaryVersion(version string) string {
+	return strings.Replace(version, "-", "+", 1)
+}
+
+// The stub a release's ur is: it names its version as a release's binary carries it, yyyy.m.d+code, and passes its
+// self-test, or, broken, exits at start.
 func testUpdateStub(version string, broken bool) []byte {
 	if broken {
 		return []byte("#!/bin/sh\nexit 1\n")
 	}
-	return []byte("#!/bin/sh\ncase \"$1\" in\n--version) echo \"ur " + version + "\" ;;\nupdate) echo self-test passed ;;\nesac\nexit 0\n")
+	return []byte("#!/bin/sh\ncase \"$1\" in\n--version) echo \"ur " + testUpdateBinaryVersion(version) + "\" ;;\nupdate) echo self-test passed ;;\nesac\nexit 0\n")
 }
 
 // A release archive, ur and ur-engine at its top.
@@ -507,6 +513,15 @@ func (self *testUpdateWorld) publish(release *testUpdateRelease, signer int) {
 // One ur update with args, its exit code and what it printed; tty answers the question, nil for no terminal.
 func (self *testUpdateWorld) update(tty *testTty, args ...string) (int, string, string) {
 	self.t.Helper()
+	if tty == nil {
+		return self.updateIn(context.Background(), nil, args...)
+	}
+	return self.updateIn(context.Background(), tty, args...)
+}
+
+// update under ctx, which a Ctrl-C ends, on any terminal.
+func (self *testUpdateWorld) updateIn(ctx context.Context, tty urTty, args ...string) (int, string, string) {
+	self.t.Helper()
 	cli, stdout, stderr := newTestUrCli("")
 	cli.settings.Update = self.settings
 	cli.updateHost = self.host
@@ -515,7 +530,7 @@ func (self *testUpdateWorld) update(tty *testTty, args ...string) (int, string, 
 		cli.openTty = func() (urTty, error) { return tty, nil }
 	}
 	self.runner.mark()
-	code := cli.main(context.Background(), append([]string{"ur", "update"}, args...))
+	code := cli.main(ctx, append([]string{"ur", "update"}, args...))
 	return code, stdout.String(), stderr.String()
 }
 
@@ -595,7 +610,7 @@ func (self *testUpdateRunner) run(ctx context.Context, argv []string) ([]byte, e
 		return []byte(words[0] + ": write error: No space left on device"), errors.New("exit status 1")
 	}
 	switch words[0] {
-	case "install", "tar", "ln", "mv", "rm":
+	case "install", "cp", "chmod", "tar", "ln", "mv", "rm":
 		for _, word := range words[1:] {
 			if strings.HasPrefix(word, "/") && !slices.ContainsFunc(self.allowed, func(allowed string) bool { return strings.HasPrefix(word, allowed+"/") }) {
 				self.t.Errorf("sudo named %s, outside the test's folders", word)

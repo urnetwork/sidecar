@@ -93,6 +93,8 @@ type DaemonApprovalsAppItem struct {
 	Instead       []string           `json:"instead,omitempty"`
 	// What the app may answer: approve and deny, deny alone, or none.
 	Decisions []string `json:"decisions"`
+	// The person answered it, and the answer has not gone out yet (SidecarRequestItem.AnswerUnsent).
+	AnswerUnsent bool `json:"answer_unsent,omitempty"`
 	// A calendar write's cards, one per event with its switch, every string escaped (§23.9); nil for every other kind.
 	Calendar *CalendarActionCards `json:"calendar,omitempty"`
 	// A teammate's request for one of this person's sessions; nil for every other.
@@ -102,6 +104,8 @@ type DaemonApprovalsAppItem struct {
 // approvals.app.requests' reply.
 type DaemonApprovalsAppReply struct {
 	Items []*DaemonApprovalsAppItem `json:"items"`
+	// The requests could not be read now, so Items is empty and tells nothing: more may wait.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // approvals.app.request's params.
@@ -177,11 +181,17 @@ func DaemonApprovalsAppMethodsWith(presence func() PresenceProvider) []*DaemonMe
 				if err != nil {
 					return nil, err
 				}
-				items, err := approver.ForHost(ApprovalHostAppRemote).WithPresence(presence()).Pending(ctx)
-				if err != nil {
-					return nil, err
-				}
 				reply := &DaemonApprovalsAppReply{Items: []*DaemonApprovalsAppItem{}}
+				items, err := approver.ForHost(ApprovalHostAppRemote).WithPresence(presence()).Pending(ctx)
+				if errors.Is(err, ErrRecordNotReader) {
+					// a device that does not read the record has no requests in it
+					return reply, nil
+				}
+				if err != nil {
+					// said apart from a daemon with no record, which the app takes to hold none
+					reply.Unread = true
+					return reply, nil
+				}
 				withSources := daemonApprovalsAppSources(ctx, call, items)
 				for _, item := range items {
 					replyItem := &DaemonApprovalsAppItem{
@@ -195,6 +205,7 @@ func DaemonApprovalsAppMethodsWith(presence func() PresenceProvider) []*DaemonMe
 						UnlockRefused: item.UnlockRefused,
 						Instead:       item.Instead,
 						Retired:       item.Retired,
+						AnswerUnsent:  item.AnswerUnsent,
 					}
 					if !item.RaisedAt.IsZero() {
 						replyItem.RaisedMillis = item.RaisedAt.UnixMilli()

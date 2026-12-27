@@ -3,15 +3,17 @@
 //
 //	current      for each sidecar a compile named in its waits, or reaches: GET /sidecar/identity/<sidecar_id>,
 //	             verified under the SidecarRow's identity key, again each BindingRefreshInterval and when a link's
-//	             destination check fails (the component's fetcher, bridge_component.go)
+//	             destination check fails (the component's fetcher, bridge_component.go, and a VPN component's own,
+//	             bridge_forward_compile.go)
 //	kept         each (sidecar, client id) for BindingRetainTimeout, the longest a window client lives, after it stopped
 //	             being current; at most BindingMaxCount a sidecar, the newest kept
 //	client_ids   a subject's current and kept ids, which the hook resolves C13's sealed subject through
 //
 // The compile reads no clock, no network and no random source, so the cache keeps its own times and hands the compile
 // an immutable snapshot: equal snapshots give equal bytes. What it persists is each current binding as api signed it,
-// which a load verifies again, and each kept client id with the time it may be dropped, in the component's sealed
-// store. Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret. On every leg, with no connect
+// which a load verifies again, with the time api last answered for it, so a restart neither forgets its refresh nor reads
+// every binding again at once, and each kept client id with the time it may be dropped, in the component's sealed store.
+// Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret. On every leg, with no connect
 // import: the forwarding role compiles with these types (DESIGN-DETAILS 4.7).
 
 package sidecar
@@ -156,6 +158,8 @@ func DefaultBridgeCompileSettings() *BridgeCompileSettings {
 // One sidecar's binding as a verifier accepted it: its signatures over the body api stored, the network and sidecar
 // the caller asked about, and an identity key the caller compares with the config's.
 type BridgeBinding struct {
+	// The network it was verified for: this device's own, or the sharing network of a share's host.
+	NetworkId         Id
 	SidecarId         Id
 	ClientId          Id
 	ClientPublicKey   []byte
@@ -177,6 +181,13 @@ type BridgeBindingView interface {
 // (VerifySidecarIdentityBinding), the network and the sidecar it names, and its identity key the one the config admits.
 // The answer is api's and so untrusted until this passes.
 func VerifyBridgeBinding(signedBinding []byte, networkId Id, sidecarId Id, identityPublicKey []byte) (*BridgeBinding, error) {
+	return verifyBridgeBinding(signedBinding, networkId, sidecarId, func(_ Id, namedKey []byte) bool {
+		return len(identityPublicKey) != 0 && bytes.Equal(namedKey, identityPublicKey)
+	})
+}
+
+// VerifyBridgeBinding, with admitted judging the identity key the binding names for its sidecar.
+func verifyBridgeBinding(signedBinding []byte, networkId Id, sidecarId Id, admitted func(sidecarId Id, identityPublicKey []byte) bool) (*BridgeBinding, error) {
 	binding, err := VerifySidecarIdentityBinding(signedBinding)
 	if err != nil {
 		return nil, err
@@ -186,10 +197,11 @@ func VerifyBridgeBinding(signedBinding []byte, networkId Id, sidecarId Id, ident
 		return nil, fmt.Errorf("%w: a binding of another network", ErrSidecarBindingInvalid)
 	case binding.SidecarId != sidecarId:
 		return nil, fmt.Errorf("%w: a binding of another sidecar", ErrSidecarBindingInvalid)
-	case len(identityPublicKey) == 0 || !bytes.Equal(binding.IdentityPublicKey, identityPublicKey):
+	case !admitted(sidecarId, binding.IdentityPublicKey):
 		return nil, fmt.Errorf("%w: a binding under another identity key than the config admits", ErrSidecarBindingInvalid)
 	}
 	return &BridgeBinding{
+		NetworkId:         networkId,
 		SidecarId:         sidecarId,
 		ClientId:          binding.ClientId,
 		ClientPublicKey:   bytes.Clone(binding.ClientPublicKey),
@@ -209,6 +221,8 @@ type bridgeKeptClient struct {
 // One sidecar's bindings in the cache.
 type bridgeBindingEntry struct {
 	current *BridgeBinding
+	// when api last answered for the sidecar, ms since the epoch on the cache's clock; 0 for a time not known
+	readMs int64
 	// newest first
 	kept []bridgeKeptClient
 }
@@ -230,8 +244,8 @@ func NewBridgeBindingCache(retainTimeout time.Duration, maxCount int) *BridgeBin
 	return &BridgeBindingCache{retainTimeout: retainTimeout, maxCount: max(1, maxCount), entries: map[Id]*bridgeBindingEntry{}}
 }
 
-// Takes a verified binding as its sidecar's current one at now: a current one of another client is kept for the
-// retain timeout. Whether anything changed.
+// Takes a verified binding api answered at now as its sidecar's current one: a current one of another client is kept for
+// the retain timeout. Whether anything a compile reads changed; the time of the answer is kept either way (Due).
 func (self *BridgeBindingCache) Record(binding *BridgeBinding, now time.Time) bool {
 	if binding == nil {
 		return false
@@ -243,6 +257,7 @@ func (self *BridgeBindingCache) Record(binding *BridgeBinding, now time.Time) bo
 		entry = &bridgeBindingEntry{}
 		self.entries[binding.SidecarId] = entry
 	}
+	entry.readMs = now.UnixMilli()
 	if entry.current != nil && entry.current.ClientId == binding.ClientId && bytes.Equal(entry.current.Signed, binding.Signed) {
 		return false
 	}
@@ -279,6 +294,50 @@ func (self *BridgeBindingCache) keepWithLock(entry *bridgeBindingEntry, clientId
 		entry.kept = entry.kept[:max(0, limit)]
 	}
 	return true
+}
+
+// The sidecars whose current binding is to be read again at now, ascending: api last answered for each interval ago or
+// longer, a cache that was loaded from its store included. One read at no known time, or past now, as after the clock was
+// set back, is due.
+func (self *BridgeBindingCache) Due(now time.Time, interval time.Duration) []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.DeleteFunc(self.sidecarIdsWithLock(), func(sidecarId Id) bool {
+		entry := self.entries[sidecarId]
+		elapsedMs := now.UnixMilli() - entry.readMs
+		return entry.current == nil || 0 <= elapsedMs && elapsedMs < interval.Milliseconds()
+	})
+}
+
+// When the first of the current bindings is to be read again (Due), zero for none held.
+func (self *BridgeBindingCache) RefreshAt(interval time.Duration) time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	refreshAt := time.Time{}
+	for _, entry := range self.entries {
+		if entry.current != nil {
+			refreshAt = bridgeBindingEarlierRefresh(refreshAt, entry.readMs, interval)
+		}
+	}
+	return refreshAt
+}
+
+// The earlier of refreshAt, zero for none, and interval after readMs.
+func bridgeBindingEarlierRefresh(refreshAt time.Time, readMs int64, interval time.Duration) time.Time {
+	if at := time.UnixMilli(readMs + interval.Milliseconds()); refreshAt.IsZero() || at.Before(refreshAt) {
+		return at
+	}
+	return refreshAt
+}
+
+// Takes api's answer at now that held no binding of sidecarId that verifies: the current one stands as it is, and is due
+// again an interval after this answer (Due). A sidecar with no current one is left as it is.
+func (self *BridgeBindingCache) Answered(sidecarId Id, now time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if entry := self.entries[sidecarId]; entry != nil && entry.current != nil {
+		entry.readMs = now.UnixMilli()
+	}
 }
 
 // Drops every kept id whose time has passed at now, and every sidecar with nothing left. Whether anything changed.
@@ -381,16 +440,18 @@ func (self *bridgeBindingSnapshot) ClientIds(sidecarId Id) []Id {
 	return self.clientIds[sidecarId]
 }
 
-// The cache file: each sidecar's current binding as signed, and its kept ids.
+// The cache file: each sidecar's current binding as signed, when api last answered for it, and its kept ids.
 type bridgeBindingCacheFile struct {
 	Format   int                         `json:"format"`
 	Sidecars []*bridgeBindingCacheRecord `json:"sidecars"`
 }
 
-// One sidecar in the cache file: its current binding as api signed it, and its kept ids.
+// One sidecar in the cache file: its current binding as api signed it, when api last answered for it, 0 in a file from
+// before the time was kept, and its kept ids.
 type bridgeBindingCacheRecord struct {
 	SidecarId Id                        `json:"sidecar_id"`
 	Current   []byte                    `json:"current,omitempty"`
+	ReadMs    int64                     `json:"read_ms,omitempty"`
 	Kept      []*bridgeBindingCacheKept `json:"kept,omitempty"`
 }
 
@@ -411,6 +472,7 @@ func (self *BridgeBindingCache) Save(store SidecarStore) error {
 			record := &bridgeBindingCacheRecord{SidecarId: sidecarId}
 			if entry.current != nil {
 				record.Current = bytes.Clone(entry.current.Signed)
+				record.ReadMs = entry.readMs
 			}
 			for _, kept := range entry.kept {
 				record.Kept = append(record.Kept, &bridgeBindingCacheKept{ClientId: kept.clientId, UntilMs: kept.untilMs})
@@ -433,10 +495,50 @@ func (self *BridgeBindingCache) Save(store SidecarStore) error {
 	return writer.Commit()
 }
 
-// Reads what store holds into the cache, which must be empty, verifying each current binding again for networkId under
-// the identity key identityKey names, and dropping one that no longer verifies or whose sidecar has none. Nothing
-// stored is no error.
-func (self *BridgeBindingCache) Load(store SidecarStore, networkId Id, identityKey func(sidecarId Id) []byte) error {
+// When the first of the current bindings store holds is to be read again, as RefreshAt answers once they are loaded, zero
+// for none. It takes nothing from the store but that time, one record in memory at a time, so a caller with no state yet
+// to verify the bindings under knows when it needs one. Nothing stored is no error.
+func bridgeBindingStoredRefreshAt(store SidecarStore, interval time.Duration) (time.Time, error) {
+	refreshAt := time.Time{}
+	reader, err := store.Open(bridgeBindingCacheName)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return refreshAt, nil
+	}
+	if err != nil {
+		return refreshAt, err
+	}
+	defer reader.Close()
+	decoder := json.NewDecoder(reader)
+	// the file's one list is its sidecars
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return refreshAt, nil
+		}
+		if err != nil {
+			return time.Time{}, fmt.Errorf("bridge binding cache: %w", err)
+		}
+		if token == json.Delim('[') {
+			break
+		}
+	}
+	for decoder.More() {
+		record := &bridgeBindingCacheRecord{}
+		if err := decoder.Decode(record); err != nil {
+			return time.Time{}, fmt.Errorf("bridge binding cache: %w", err)
+		}
+		if 0 < len(record.Current) {
+			refreshAt = bridgeBindingEarlierRefresh(refreshAt, record.ReadMs, interval)
+		}
+	}
+	return refreshAt, nil
+}
+
+// Reads what store holds into the cache, which must be empty, verifying each current binding again for networkId and
+// dropping one that no longer verifies or whose identity key admitted refuses for its sidecar. A judged state's
+// IdentityKeyMatches answers it by the hash its row holds, so a key that no source answers for, as at a restart while api
+// is away, drops nothing. Nothing stored is no error.
+func (self *BridgeBindingCache) Load(store SidecarStore, networkId Id, admitted func(sidecarId Id, identityPublicKey []byte) bool) error {
 	reader, err := store.Open(bridgeBindingCacheName)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil
@@ -461,8 +563,9 @@ func (self *BridgeBindingCache) Load(store SidecarStore, networkId Id, identityK
 	for _, record := range file.Sidecars {
 		entry := &bridgeBindingEntry{}
 		if 0 < len(record.Current) {
-			if binding, err := VerifyBridgeBinding(record.Current, networkId, record.SidecarId, identityKey(record.SidecarId)); err == nil {
+			if binding, err := verifyBridgeBinding(record.Current, networkId, record.SidecarId, admitted); err == nil {
 				entry.current = binding
+				entry.readMs = record.ReadMs
 			}
 		}
 		for _, kept := range record.Kept {

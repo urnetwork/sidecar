@@ -16,6 +16,8 @@
 #   nightly, the merge phases and then:
 #     legs                the every-leg runner (sidecartest/legs, TEST-M1-07)
 #     stack               make stack-test: the store suites on §22.4's local stack, which needs Docker
+#     rooms               make rooms-test: the rooms of an evaluation's agents (DESIGN-COMPUTE §41.19) on a
+#                         Linux kernel, which needs Docker
 #     t3                  ../server/sidecar-t3.sh nightly: T3's FS rows and their 100 explorer seeds
 #   gate, the nightly phases and then, for --gate Mn:
 #     model               the TLC runs of sidecartest/model in gate mode (TEST-M2-08) at Mn, milestone n's
@@ -204,6 +206,7 @@ fi
 if [ "$cadence" = nightly ] || [ "$cadence" = gate ]; then
   legs_phase
   phase stack "$here" "$MAKE" stack-test GO="$GO"
+  phase rooms "$here" "$MAKE" rooms-test GO="$GO"
   if [ -x "$server/sidecar-t3.sh" ]; then
     phase t3 "$server" ./sidecar-t3.sh nightly
   else

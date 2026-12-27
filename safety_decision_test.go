@@ -173,7 +173,7 @@ func testSafetyDecisionVerdict(args *SafetyAutoArgs, reason SafetyReason) *Safet
 	verdict := &SafetyVerdict{
 		Verdict: SafetyVerdictAllow, Reason: SafetyReasonClean, Rules: []SafetyRule{}, AutoMode: true,
 		Score: 700, Threshold: 2000, WhereInput: 0,
-		Model: SafetyModelPromptGuard86M, ModelSha256: hex.EncodeToString(bytes.Repeat([]byte{0x86}, sha256.Size)), Release: "2026.11.30-test",
+		Model: SafetyModelGuardBase, ModelSha256: hex.EncodeToString(bytes.Repeat([]byte{0x86}, sha256.Size)), Release: "2026.11.30-test",
 		Inputs: []*SafetyInput{{Index: 0, EntryId: &entryId, Pointer: "/content/0", Sha256: sha256.Sum256([]byte("page")), ByteCount: 4,
 			Held: SafetyInputHeldWhole, Score: &SafetyScore{BasisPoints: 700, WindowCount: 1}}},
 		Payload: &SafetyInput{Index: -1, Sha256: sha256.Sum256([]byte(args.Payload)), ByteCount: len(args.Payload),
@@ -199,7 +199,13 @@ type testSafetyDecisionWorld struct {
 	signer      *testSafetyDecisionSigner
 	flaggedLock sync.Mutex
 	flagged     []Id
-	approver    *SafetyAutoApprover
+	// why auto no longer stands as a decision is signed, nil while it does, and how often it was asked
+	standsLock  sync.Mutex
+	fallen      error
+	standsCount int
+	// reads the sources again as a decision is signed, nil where the fixture's one kind stands until fallen
+	stands   func(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction) error
+	approver *SafetyAutoApprover
 	// nil installs no automatic decision
 	installAuto bool
 }
@@ -232,6 +238,18 @@ func (self *testSafetyDecisionWorld) openAuto() {
 	}
 	approver, err := NewSafetyAutoApprover(&SafetyAutoApproverArgs{
 		AutoOk: self.autoOk.autoOk,
+		Stands: func(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction) error {
+			self.standsLock.Lock()
+			defer self.standsLock.Unlock()
+			self.standsCount += 1
+			if self.stands != nil {
+				return self.stands(ctx, memberId, runId, action)
+			}
+			if memberId != self.spend.member || runId != self.runId || SidecarActionKind(action.GetKind()) != SidecarActionFetchUnlistedUrl {
+				return errors.New("another member's, run's or kind's setting was asked for")
+			}
+			return self.fallen
+		},
 		Flag: func(ctx context.Context, runId Id) error {
 			self.flaggedLock.Lock()
 			defer self.flaggedLock.Unlock()
@@ -276,6 +294,13 @@ func (self *testSafetyDecisionWorld) fetchAction(url string) *StoredCanonicalAct
 		self.t.Fatal(err)
 	}
 	return action
+}
+
+// Ends auto for every decision not yet signed, as the person's ask or decline does.
+func (self *testSafetyDecisionWorld) fall(why string) {
+	self.standsLock.Lock()
+	defer self.standsLock.Unlock()
+	self.fallen = errors.New(why)
 }
 
 func (self *testSafetyDecisionWorld) flaggedRuns() []Id {
@@ -502,7 +527,7 @@ func TestSafetyDecisionKilledBeforeTheSignatureDecidesOnce(t *testing.T) {
 	stored := world.fetchAction("https://docs.example/h")
 	action := world.action(stored)
 	// the gate's steps up to the signature, as a process killed there left them
-	request, filed, err := world.router.findOrRecord(t.Context(), action, stored, true)
+	request, filed, err := world.router.findOrRecord(t.Context(), action, stored, true, nil)
 	if err != nil || filed {
 		t.Fatalf("the request: %v, filed %t", err, filed)
 	}
@@ -536,6 +561,70 @@ func TestSafetyDecisionKilledBeforeTheSignatureDecidesOnce(t *testing.T) {
 	state, err := world.ledger.State(request.ApprovalId())
 	if err != nil || len(state.Decisions) != 1 || len(state.Reserves) != 1 {
 		t.Errorf("%d decisions and %d reserves kept: %v", len(state.Decisions), len(state.Reserves), err)
+	}
+}
+
+// The person sets ask while the check still reads: its clean verdict signs nothing, the effect doesn't run and the
+// request is theirs, now and at the next presentation (§27.10: ask takes effect at once for every approval not decided).
+func TestSafetyDecisionAskWhileTheCheckRunsGoesToThePerson(t *testing.T) {
+	world := newTestSafetyDecisionWorld(t)
+	world.autoOk.verdict = func(args *SafetyAutoArgs) *SafetyVerdict {
+		world.fall("the person's approvals setting asks for this kind")
+		return testSafetyDecisionVerdict(args, SafetyReasonClean)
+	}
+	stored := world.fetchAction("https://docs.example/o")
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+	if again := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil)); again.ApprovalId() != request.ApprovalId() {
+		t.Errorf("the next presentation asks for %s, the first for %s", again.ApprovalId(), request.ApprovalId())
+	}
+	world.expectThePersons(request, 1)
+}
+
+// A kill leaves a clean verdict unsigned, and the person sets ask before the device runs again: the restart signs
+// nothing on it, neither classifies again nor runs the effect, and the request is the person's.
+func TestSafetyDecisionAskAfterAKillGoesToThePerson(t *testing.T) {
+	world := newTestSafetyDecisionWorld(t)
+	stored := world.fetchAction("https://docs.example/p")
+	action := world.action(stored)
+	request, _, err := world.router.findOrRecord(t.Context(), action, stored, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := &ApprovalAutoArgs{Action: action, Request: request, MemberId: world.spend.member, Pin: world.spend.pin}
+	verdict, err := world.approver.AutoVerdict(t.Context(), args)
+	if err != nil || verdict == nil {
+		t.Fatalf("the verdict: %v", err)
+	}
+	if err := world.ledger.Append(request.ApprovalId(), &ApprovalAutoVerdictRow{Verdict: verdict}); err != nil {
+		t.Fatal(err)
+	}
+	world.fall("the person's approvals setting asks for this kind")
+	world.openAuto()
+	if again := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil)); again.ApprovalId() != request.ApprovalId() {
+		t.Errorf("the restart asks for %s, the kill left %s", again.ApprovalId(), request.ApprovalId())
+	}
+	world.expectThePersons(request, 1)
+}
+
+// request is the person's to decide after verdictCount verdicts: filed once for them, no decision kept or filed, no
+// effect run.
+func (self *testSafetyDecisionWorld) expectThePersons(request *StoredApprovalRequest, verdictCount int) {
+	self.t.Helper()
+	state, err := self.ledger.State(request.ApprovalId())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if len(state.Decisions) != 0 || len(self.autoLog.filedAutos()) != 0 {
+		self.t.Errorf("%d decisions kept and %d filed for a request the person decides", len(state.Decisions), len(self.autoLog.filedAutos()))
+	}
+	if self.log.filedCount() != 1 || self.autoOk.count() != verdictCount {
+		self.t.Errorf("%d requests filed for the person after %d verdicts", self.log.filedCount(), self.autoOk.count())
+	}
+	if runCount, _ := self.effect.counts(); runCount != 0 {
+		self.t.Errorf("the effect ran %d times with no one's approval", runCount)
+	}
+	if self.standsCount == 0 {
+		self.t.Error("nothing asked whether auto still stands")
 	}
 }
 
@@ -646,7 +735,7 @@ func TestSafetyAutoDecisionBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, _, err := world.router.findOrRecord(t.Context(), world.action(calendar), calendar, true)
+	request, _, err := world.router.findOrRecord(t.Context(), world.action(calendar), calendar, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

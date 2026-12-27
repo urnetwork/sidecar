@@ -157,8 +157,9 @@ func (self *FakeClock) AfterFuncAt(at time.Time, function func()) (stop func() b
 }
 
 // Moves the clock forward, firing every timer it passes in time order, each at its own time, so a
-// timer that adds a nearer one sees it fire before the move ends. Two that move it at once both do,
-// and neither sets it back to where it meant to end. A negative timeout is a bug in the schedule.
+// timer that adds a nearer one sees it fire before the move ends. Moves on several goroutines at once overlap: all of them
+// fire what they pass, and the clock never goes back from where the longest took it. A negative timeout is a bug in the
+// schedule.
 func (self *FakeClock) Advance(timeout time.Duration) {
 	if timeout < 0 {
 		panic("the fake clock only moves forward")
@@ -182,6 +183,7 @@ func (self *FakeClock) Advance(timeout time.Duration) {
 					next = timer
 				}
 			}
+			// An Advance on another goroutine may have moved the clock past this one meanwhile.
 			if next == nil {
 				self.now = laterTime(self.now, target)
 				return
@@ -197,6 +199,7 @@ func (self *FakeClock) Advance(timeout time.Duration) {
 	}
 }
 
+// The later of two times, the first where they are the same instant.
 func laterTime(a time.Time, b time.Time) time.Time {
 	if a.Before(b) {
 		return b

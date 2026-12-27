@@ -168,6 +168,7 @@ func TestMemberSettingsFoldJoins(t *testing.T) {
 		"harness":      {`{"cache_longer":"off"}`, `{"cache_longer":"auto"}`},
 		"compute":      {`{"disclosures":{"approvals:auto":1}}`, `{"disclosures":{}}`},
 		"instructions": {`"one"`, `"two"`},
+		"auto_marks":   {testSafetyMarksJson(1), testSafetyMarksJson(2, 3), testSafetyMarksJson(1, 3), `7`},
 	}
 	for round := range 400 {
 		folds := []*memberSettingsFold{nil, nil, nil}
@@ -476,5 +477,58 @@ func TestMemberProgramRefinementTakenBackStaysOff(t *testing.T) {
 	}
 	if held, err := programRefineRead(config, on); err != nil || held == nil || held.Model != "local-gemma-4-e4b-off" {
 		t.Errorf("the other: %+v, %v", held, err)
+	}
+}
+
+// A value of auto_marks with a mark at each of millis, oldest first, each of an act and a place of its own.
+func testSafetyMarksJson(millis ...int64) string {
+	marks := []*SafetyMark{}
+	for _, at := range millis {
+		marks = append(marks, &SafetyMark{ApprovalId: Id{byte(at)}, Kind: SidecarActionFetchUnlistedUrl, Place: fmt.Sprintf("%d.example", at), TimeMillis: at})
+	}
+	return string(harnessModelsJson(marks))
+}
+
+// What the person marked on a device that was removed since counts beside what they marked here, with nothing to answer
+// and no page that names it as unused. The next write holds all of it, and no answer takes a mark away.
+func TestMemberMarksOfARemovedDeviceStay(t *testing.T) {
+	own := `{"version":1,"auto_marks":` + testSafetyMarksJson(1, 3) + `}`
+	world := newTestRemovedPhoneWorld(t, own, `{"version":1,"auto_marks":`+testSafetyMarksJson(1, 2)+`}`, 1)
+	// the thief's newest says that nothing was marked, which takes nothing back
+	world.vault.put(world.phone, []byte(`{"version":1,"auto_marks":[]}`))
+	wants := func(label string, read *MemberHarnessConfigRead) {
+		t.Helper()
+		if marks, _ := read.Key(harnessAutoMarksKey); string(marks) != testSafetyMarksJson(1, 2, 3) {
+			t.Errorf("%s: %s", label, marks)
+		}
+		if names := testMemberUnconfirmedNames(read); slices.Contains(names, harnessAutoMarksKey) {
+			t.Errorf("%s, to confirm: %v", label, names)
+		}
+		if slices.ContainsFunc(read.NotUsed, func(entry *MemberSettingNotUsed) bool { return entry.Name == harnessAutoMarksKey }) {
+			t.Errorf("%s: named as not used", label)
+		}
+	}
+	read, err := world.store.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wants("read", read)
+	if _, err := memberSettingsAnswerChange([]MemberSettingAnswer{{Name: harnessAutoMarksKey, Value: json.RawMessage(`[]`)}}); !errors.Is(err, ErrMemberSettingAnswer) {
+		t.Errorf("an answer that empties the marks: %v", err)
+	}
+	change, err := memberSettingsAnswerChange([]MemberSettingAnswer{{Name: harnessApprovalsKey, Value: json.RawMessage(`{"mode":"ask"}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, change); err != nil {
+		t.Fatal(err)
+	}
+	world.store = world.storeOf(t, world.laptop)
+	if read, err = world.store.Read(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wants("after another write", read)
+	if file, _ := read.file().Key(harnessAutoMarksKey); string(file) != testSafetyMarksJson(1, 2, 3) {
+		t.Errorf("the file of their own holds %s", file)
 	}
 }

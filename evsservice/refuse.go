@@ -11,6 +11,9 @@
 //	limit    with 8 records live, or a refusal fence under RefusalFenceInterval old by refused_ms, the push gets 429
 //	         WAIT with retry_after_ms instead, refusing nothing: a stream of failing pushes records one a second and
 //	         ends no honest push's attempt, since a refusal fence sets no fence_ms
+//	clock    a process whose clock turned unsure since the push arrived drops no record, whatever its clock says has
+//	         lapsed (§11.8's refusal field): the record it would drop may be all that keeps a push another process
+//	         refused from committing. With 8 records that leaves no room, and the push gets 503, refusing nothing
 //	retry    on a 412 the head is reread from the cluster: P committed answers 200, P recorded its refusal, a fence
 //	         past the arrival 503 unknown, else the CAS again, at most PushRefusalRetryCount times, then 503 {push_id,
 //	         outcome: unknown}; an unknown outcome rereads and finds its own record or tries again
@@ -77,7 +80,7 @@ func (self *pushAttempt) record(refusal *EvsCheckRefusal) *pushOutcome {
 			}
 		}
 		now := self.engine.clock.Now()
-		live, err := liveRefusals(head.Head, now)
+		live, err := self.standingRefusals(head.Head, now)
 		if err != nil {
 			return self.unavailableOn(err)
 		}
@@ -87,6 +90,10 @@ func (self *pushAttempt) record(refusal *EvsCheckRefusal) *pushOutcome {
 				Code:         protocol.EvsRefusalCode_EVS_REFUSAL_WAIT,
 				RetryAfterMs: uint32(max(1, (wait+time.Millisecond-1)/time.Millisecond)),
 			})
+		}
+		if sidecar.EvsHeadMaxRefusalCount <= len(live) {
+			// lapsed by a clock that is not sure: none is dropped, and there is no room for another
+			return self.unavailable()
 		}
 		next := CloneEvsHead(head.Head)
 		next.Fence = head.Head.GetFence() + 1
@@ -124,6 +131,15 @@ func (self *pushAttempt) record(refusal *EvsCheckRefusal) *pushOutcome {
 		head = reread
 	}
 	return self.recordingUnknown()
+}
+
+// The records the head keeps beside a new one: those not lapsed at now, and every one while this process's clock is
+// unsure (the file header's clock row).
+func (self *pushAttempt) standingRefusals(head *protocol.EvsHead, now time.Time) ([]*sidecar.EvsRefusal, error) {
+	if !self.engine.heads.clockSure() {
+		return sidecar.DecodeEvsRefusals(head.GetRefused())
+	}
+	return liveRefusals(head, now)
 }
 
 // The head's refusal records not lapsed at now.

@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -240,9 +242,14 @@ func (self *pushFixture) head() *EvsStoredHead {
 // Waits for every started step 8 to finish.
 func (self *pushFixture) awaitStepEights() {
 	self.t.Helper()
+	self.awaitStepEightsOf(self.engine)
+}
+
+func (self *pushFixture) awaitStepEightsOf(engine *EvsEngine) {
+	self.t.Helper()
 	deadline := time.After(sidecartest.Scaled(10 * time.Second))
 	for {
-		started, finished, changed := self.engine.StepEights()
+		started, finished, changed := engine.StepEights()
 		if started == finished {
 			return
 		}
@@ -481,6 +488,37 @@ func TestPushStepSevenLostAnswer(t *testing.T) {
 	}
 }
 
+// A slot whose create never left the process, its wait for a connection ending first, answers the push 503 with no read
+// of the slot, which would wait in the same queue, and the client's retry of the same push commits.
+func TestPushUnsentSlotIsNotReadBack(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	slotId, slotObject, slotBody := checkTestSlot(t, "slot a")
+	plan := fixture.plan()
+	plan.Changes = append(plan.Changes, &sidecar.EvsPlannedChange{
+		TokenPath: checkTestPath("a"), EntryVersion: fixture.check.fileEntry(plan, 1, nil, slotId),
+	})
+	plan.NewObjects = append(plan.NewObjects, slotObject)
+	plan.SlotBodies = append(plan.SlotBodies, slotBody)
+	body := fixture.body(plan)
+	slotKey := SlotKey(fixture.check.repoId, slotId)
+	faults := fixture.host.Blobs.Faults()
+	if _, err := faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: slotKey, Result: sidecartest.Unsent}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpGet, KeyPrefix: slotKey, Result: sidecartest.FailBeforeApply})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := fixture.token(fixture.check.signerId)
+	requireRefusal(t, fixture.post(token, body), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+	select {
+	case <-read:
+		t.Error("a slot that was never sent was read back")
+	default:
+	}
+	fixture.requireCommitted(fixture.post(token, body), 1)
+}
+
 // With the store unreachable for every head write and read, the push answers 503 {push_id, outcome: unknown} and
 // deletes nothing.
 func TestPushStoreUnreachableAnswersUnknown(t *testing.T) {
@@ -547,6 +585,47 @@ func TestPushSecondOfTwoOnOnePathConflicts(t *testing.T) {
 	if paths := refusalOf(t, recorder).GetPaths(); len(paths) != 1 {
 		t.Fatalf("paths %v", paths)
 	}
+}
+
+// A push made on the version before the head merges for the reads of one made on the head and one record more, however
+// long the window before its base, and a claimed chain that is not the base's is refused as ever: an evs that holds
+// none of the window's records, as a second one does, read each of them again for every such push.
+func TestPushBehindTheHeadReadsOnlyWhatLiesPastItsBase(t *testing.T) {
+	// no fold, whose reads would count among a push's
+	fixture := newPushFixture(t, func(settings *EvsSettings) {
+		settings.FoldUnfoldedTriggerCount, settings.FoldIdleDelay = 0, 0
+	})
+	fixture.commitOthers("before", 40)
+	token := fixture.token(fixture.check.signerId)
+	onHead, behind, forged := fixture.plan(), fixture.plan(), fixture.plan()
+	fixture.create(onHead, "on the head")
+	fixture.create(behind, "behind it")
+	fixture.create(forged, "forged")
+	forged.BaseChain[0] ^= 1
+	// each on an evs with nothing cached, both signed on version 40
+	reads := func(plan *sidecar.EvsPushPlan) (*httptest.ResponseRecorder, []string) {
+		engine := fixture.otherEngine()
+		body := fixture.body(plan)
+		requests := fixture.host.Blobs.WatchRequests("meta-1")
+		recorder := fixture.postOn(engine, token, body)
+		gets := slices.DeleteFunc(requests(), func(request string) bool {
+			return !strings.HasPrefix(request, sidecartest.FaultOpGet+" ")
+		})
+		// The next evs takes the head this one's step 8 caches for all of them. Without it that one starts on the head
+		// before, meets the 412 and reads the head and its record beside what it had read.
+		fixture.awaitStepEightsOf(engine)
+		return recorder, gets
+	}
+	recorder, straight := reads(onHead)
+	fixture.requireCommitted(recorder, 41)
+	recorder, merged := reads(behind)
+	fixture.requireCommitted(recorder, 42)
+	if len(straight)+1 < len(merged) {
+		t.Errorf("a push behind the head took %d reads, one on it %d:\n%s\non it:\n%s", len(merged), len(straight),
+			strings.Join(merged, "\n"), strings.Join(straight, "\n"))
+	}
+	recorder, _ = reads(forged)
+	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 }
 
 // FS-1's two concurrent retries of one push id commit once, each answering the same version.

@@ -4,16 +4,22 @@
 //	ur admin auth-keys [list]                GET /network/auth-keys: an Owner's or Admin's view of every key, and another
 //	                                         member's of their own
 //	ur admin auth-keys create                POST /network/auth-keys, after a yes on /dev/tty. The key itself is shown
-//	                                         once, on the terminal alone, and ur keeps it nowhere
-//	ur admin auth-keys revoke <auth_key_id>  POST /network/auth-key-revoke, after a yes on /dev/tty
+//	                                         once, on the terminal alone, and ur keeps it nowhere. With a role, a name or
+//	                                         devices that nobody is asked about: cmd_admin_auth_keys_let_in.go
+//	ur admin auth-keys revoke <auth_key_id>  what still lets its devices in ends first, by this device's signature. Then
+//	                                         POST /network/auth-key-revoke, after one yes on /dev/tty
 //
 // All three are the person's own sign-in on the terminal (person_sign_in.go): the server lets ur's one-command token make
 // a key, and neither list nor end one.
+//
+// The daemon's methods over the names of a team's auth keys (the root's daemon_auth_key_names.go), which the Team page of
+// an app that follows this daemon calls, stand here too.
 
 package cli
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -38,7 +44,7 @@ var _ = registerUrAdminPart(&urAdminPart{
 	word: "auth-keys",
 	usage: []string{
 		"  ur admin auth-keys [list] [--network=<net>]",
-		"  ur admin auth-keys create [--expires=<duration>] [--uses=<uses>] [--ephemeral] [--network=<net>]",
+		"  ur admin auth-keys create [--expires=<duration>] [--uses=<uses>] [--ephemeral] [--name=<name>] [--role=<role> | --tag=<tag>] [--pre-approved] [--network=<net>]",
 		"  ur admin auth-keys revoke <auth_key_id> [--network=<net>]",
 	},
 	run: runUrAdminAuthKeys,
@@ -91,24 +97,27 @@ func runUrAdminAuthKeys(ctx context.Context, cli *urCli, options docopt.Opts) er
 	var run func(person *urPersonSignIn) error
 	switch {
 	case urOptionBool(options, "create"):
-		lifetime, uses := urAuthKeyDefaultLifetime, 1
+		asked := &urAuthKeyAsked{lifetime: urAuthKeyDefaultLifetime, uses: 1}
 		if text := urOptionString(options, "--expires"); text != "" {
 			given, ok := parseUrAclDuration(text)
 			if !ok || given < urAuthKeyMinLifetime || urAuthKeyMaxLifetime < given {
 				return errors.New("--expires takes 5m to 90d, such as 30m, 12h or 7d")
 			}
-			lifetime = given
+			asked.lifetime = given
 		}
 		if text := urOptionString(options, "--uses"); text != "" {
 			given, err := strconv.Atoi(text)
 			if err != nil || given < 1 || urAuthKeyMaxUses < given {
 				return fmt.Errorf("--uses takes 1 to %d", urAuthKeyMaxUses)
 			}
-			uses = given
+			asked.uses = given
+		}
+		if err := asked.read(options); err != nil {
+			return err
 		}
 		why = "Sign in to make a key that brings devices in."
 		run = func(person *urPersonSignIn) error {
-			return createUrAuthKey(ctx, cli, person, lifetime, uses, urOptionBool(options, "--ephemeral"))
+			return createUrAuthKey(ctx, cli, person, asked)
 		}
 	case urOptionBool(options, "revoke"):
 		authKeyId, err := sidecar.ParseId(urOptionString(options, "<auth_key_id>"))
@@ -126,8 +135,12 @@ func runUrAdminAuthKeys(ctx context.Context, cli *urCli, options docopt.Opts) er
 			if len(keys) == 0 {
 				cli.printf("no keys\n")
 			}
+			known := cli.urAuthKeysKnown(ctx, person.networkId.String(), keys)
 			for _, key := range keys {
-				cli.printf("%s\n", key.line())
+				cli.printf("%s\n", known.line(key))
+			}
+			for _, line := range known.otherLines() {
+				cli.printf("%s\n", line)
 			}
 			return nil
 		}
@@ -135,29 +148,39 @@ func runUrAdminAuthKeys(ctx context.Context, cli *urCli, options docopt.Opts) er
 	return runUrAsPerson(ctx, cli, why, urOptionString(options, "--network"), run)
 }
 
-func createUrAuthKey(ctx context.Context, cli *urCli, person *urPersonSignIn, lifetime time.Duration, uses int, ephemeral bool) error {
+func createUrAuthKey(ctx context.Context, cli *urCli, person *urPersonSignIn, asked *urAuthKeyAsked) error {
+	network := person.networkId.String()
+	if err := asked.check(ctx, cli, network); err != nil {
+		return err
+	}
 	devices := "1 device"
-	if uses != 1 {
-		devices = fmt.Sprintf("up to %d devices", uses)
+	if asked.uses != 1 {
+		devices = fmt.Sprintf("up to %d devices", asked.uses)
 	}
-	lines := []string{
-		fmt.Sprintf("Whoever has the key can bring %s into %s until %s.", devices, person.name(), time.Now().Add(lifetime).UTC().Format("2006-01-02 15:04 UTC")),
-		"A device added with this key still waits for approval.",
-	}
-	if ephemeral {
+	lines := append([]string{
+		fmt.Sprintf("Whoever has the key can bring %s into %s until %s.", devices, person.name(), time.Now().Add(asked.lifetime).UTC().Format("2006-01-02 15:04 UTC")),
+	}, asked.lines()...)
+	if asked.ephemeral {
 		lines = append(lines, "Temporary devices: they leave when they go offline.")
 	}
 	if confirmed, err := person.confirm(cli, "Make this key?", lines...); err != nil || !confirmed {
 		return err
 	}
-	body := map[string]any{"duration_seconds": int64(lifetime / time.Second), "max_uses": uses}
-	if ephemeral {
+	body := map[string]any{"duration_seconds": int64(asked.lifetime / time.Second), "max_uses": asked.uses}
+	if asked.ephemeral {
 		body["ephemeral"] = true
 	}
+	if asked.shown != "" {
+		body["tags"] = []string{hex.EncodeToString(asked.tagId.Bytes())}
+	}
+	if asked.preApproved {
+		body["pre_approved"] = true
+	}
 	made := &struct {
-		AuthKeyId *sidecar.Id      `json:"auth_key_id"`
-		AuthKey   string           `json:"auth_key"`
-		Error     *urPersonRefusal `json:"error"`
+		AuthKeyId  *sidecar.Id      `json:"auth_key_id"`
+		AuthKey    string           `json:"auth_key"`
+		ExpireTime *time.Time       `json:"expire_time"`
+		Error      *urPersonRefusal `json:"error"`
 	}{}
 	err := person.send(ctx, http.MethodPost, "/network/auth-keys", body, made)
 	var refused *urPersonApiError
@@ -171,10 +194,28 @@ func createUrAuthKey(ctx context.Context, cli *urCli, person *urPersonSignIn, li
 	case made.AuthKeyId == nil || made.AuthKey == "":
 		return errors.New("the server didn't answer with the key. ur admin auth-keys lists what was made: end it there and make another")
 	}
+	var delegationId []byte
+	if asked.preApproved {
+		expire := time.Now().Add(asked.lifetime)
+		if made.ExpireTime != nil {
+			expire = *made.ExpireTime
+		}
+		if made.AuthKey, delegationId, err = asked.approve(ctx, cli, person, *made.AuthKeyId, made.AuthKey, expire); err != nil {
+			return err
+		}
+	}
 	if err := person.showOnce(cli, "The key, shown this once. Use it with ur connect --token on the device:", made.AuthKey); err != nil {
 		return fmt.Errorf("the key was made and couldn't be shown: end %s with ur admin auth-keys revoke and make another. %w", *made.AuthKeyId, err)
 	}
 	cli.printf("made %s\n", *made.AuthKeyId)
+	if asked.name == "" {
+		return nil
+	}
+	// the key is the person's by now, so what fails here is said, and is no failure of making it
+	params := &sidecar.DaemonAuthKeyNameParams{Network: network, AuthKeyId: *made.AuthKeyId, Name: asked.name, DelegationId: hex.EncodeToString(delegationId)}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodAuthKeyName, params, true, nil); err != nil {
+		fmt.Fprintf(cli.stderr, "The key works and has no name: %v\n", err)
+	}
 	return nil
 }
 
@@ -183,10 +224,11 @@ func revokeUrAuthKey(ctx context.Context, cli *urCli, person *urPersonSignIn, au
 	if err != nil {
 		return err
 	}
-	line := ""
+	network := person.networkId.String()
+	known, line := cli.urAuthKeysKnown(ctx, network, keys), ""
 	for _, key := range keys {
 		if key.AuthKeyId == authKeyId {
-			line = key.line()
+			line = known.line(key)
 		}
 	}
 	if line == "" {
@@ -194,6 +236,12 @@ func revokeUrAuthKey(ctx context.Context, cli *urCli, person *urPersonSignIn, au
 	}
 	if confirmed, err := person.confirm(cli, "End this key?", line, "It adds no more devices. Devices already added stay."); err != nil || !confirmed {
 		return err
+	}
+	if item := known.standing[authKeyId]; item != nil {
+		// first what a copy of the key lets devices in with, which the server can't end
+		if err := cli.endUrAuthKeyStatement(ctx, network, item); err != nil {
+			return fmt.Errorf("the key still stands, since what lets its devices in couldn't be ended here: %w", err)
+		}
 	}
 	ended := &struct {
 		BundleStillAdmits bool             `json:"bundle_still_admits"`
@@ -215,7 +263,12 @@ func revokeUrAuthKey(ctx context.Context, cli *urCli, person *urPersonSignIn, au
 
 // Signs the person in for run, in the network called name where one is given, and out again.
 func runUrAsPerson(ctx context.Context, cli *urCli, why string, name string, run func(person *urPersonSignIn) error) error {
-	person, err := signInUrPerson(ctx, cli, why)
+	return runUrAsPersonBy(ctx, cli, why, name, true, run)
+}
+
+// runUrAsPerson, with ur.io's page among the ways to sign in where page says so.
+func runUrAsPersonBy(ctx context.Context, cli *urCli, why string, name string, page bool, run func(person *urPersonSignIn) error) error {
+	person, err := signInUrPersonBy(ctx, cli, why, page)
 	if err != nil {
 		return err
 	}
@@ -224,4 +277,17 @@ func runUrAsPerson(ctx context.Context, cli *urCli, why string, name string, run
 		return err
 	}
 	return run(person)
+}
+
+func init() {
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAdminAuthKeyMethods)
+}
+
+// The methods of the auth keys' names and statements over target's daemon, each finding its network's Sidecar per call.
+func urAdminAuthKeyMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	devices, ok := target.(urDevicesTarget)
+	if !ok || devices.devicesDaemon() == nil {
+		return nil
+	}
+	return append(sidecar.DaemonAuthKeyNameMethods(), sidecar.DaemonAuthKeyApproveMethods(devices.devicesDaemon())...)
 }

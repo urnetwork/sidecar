@@ -12,12 +12,23 @@ type ProgramSettings struct {
 	ImportHost ProgramImportHost `json:"-"`
 	// Installed by ProgramPacks for a single authenticated member.
 	importStore programImportStore
+	// Takes why a page was read again, nil for nobody.
+	importReread func(error)
+	// How many times an installed import's page is read while the import changes under the read (§43.13): a read that
+	// found it changed is made again where it began within ImportReadRetryWindow of the first, however long it took, so
+	// a slow device's gets its second. Zero of either reads it once.
+	ImportReadTryMaxCount int
+	ImportReadRetryWindow time.Duration
+	// The pause before the second of those reads, doubled before each later one, so that one change of the import, such
+	// as its stop, does not take them all.
+	ImportReadRetryWait time.Duration
+	// How the device looks after its imports between two acts of its person. Nil for the defaults.
+	ImportKeeper *ProgramImportKeeperSettings
+	// How the device reaches its imports' enclaves, and which of its imports' setups it keeps. Nil for the defaults.
+	ImportRooms  *ProgramImportRoomsSettings
+	ImportSetups *ProgramImportSetupSettings
 	// Eval-suite runs per arm and task (§41.19), at least three.
 	EvalRunCount int
-	// Whether a model may be chosen that drafts changes or writes a first skill for a library (§54.5, §54.6). Off until
-	// the host of the runs hands a plan its ProgramEvalDraftSources: until then nothing is drafted, so no price is named
-	// and no choice offered, and a model chosen earlier can only be taken away.
-	EvalDrafts bool
 	// Smallest paired benefit required for a draft, expressed as a fraction.
 	EvalMargin float64
 	// Maximum bytes in one rule, model reply or quoted trajectory.
@@ -35,14 +46,73 @@ type ProgramSettings struct {
 	TemplateOutputMaxByteCount int
 	// Maximum bytes of one pinned executable. Zero disables all tools.
 	TemplateToolMaxByteCount int64
+	// The system and machine of the agents' enclave, whose pins a preview shows and its runner fetches.
+	TemplateToolPlatform string
+	// The longest one pinned artifact may take to arrive. Zero fetches nothing.
+	TemplateToolFetchTimeout time.Duration
+	// The unpacked bytes and the entries of one pinned archive. Zero unpacks nothing.
+	TemplateToolExpandedMaxByteCount int64
+	TemplateToolEntryMaxCount        int
+	// The bytes of verified artifacts a runner keeps for its next run, those the release no longer pins dropped first. Zero keeps the last alone.
+	TemplateToolCacheMaxByteCount int64
+	// The bytes and files of one repository a template reads. Zero reads none.
+	TemplateTreeMaxByteCount int64
+	TemplateTreeFileMaxCount int
+	// One answer of a git host's: its bytes, the objects in it, and the commits a run's read of the history asks for at
+	// once. Zero reads no repository on a git host.
+	TemplateFetchMaxByteCount   int64
+	TemplateFetchObjectMaxCount int
+	TemplateFetchCommitCount    int
+	// Branches of one repository on a git host that a runner keeps until their person answers, the oldest dropped first.
+	TemplateKeptBranchMaxCount int
+	// The commits a reader follows from a branch's tip to find an approved base or a delivery.
+	TemplateHistoryMaxCount int
+	// Where a runner lays out a checkout inside the agents' container. Each has a new directory of its own.
+	TemplateWorkDirectory string
+	// How long a stopped command in the agents' container gets to end.
+	TemplateStopTimeout time.Duration
+	// The longest a first run may take, and its tries where only the way to the repository, a tool or the container failed.
+	TemplateInstallTimeout  time.Duration
+	TemplateInstallTryCount int
+	// How long an install waits on the person's device for its first run on the enclave before it says that it runs.
+	TemplateInstallWaitTimeout time.Duration
 	// Bytes of canonical template definition including its install files. Zero refuses templates.
 	TemplateMaxByteCount int
 	// Maximum characters in a template's goal or reasons. Zero refuses templates.
 	TemplateGoalMaxCharCount int
 	// Maximum characters in the completion criteria. Zero refuses templates.
 	TemplateDoneMaxCharCount int
+	// Bytes of a template run's result in its schedule's record. Zero keeps none.
+	TemplateResultMaxByteCount int `settings:"zero"`
+	// Characters in each of its texts.
+	TemplateResultTextMaxCharCount int
+	// Entries in each of its lists.
+	TemplateResultListMaxCount int
+	// Findings a run may leave and still name in its result, each in 19 bytes. With more, a question about one that is
+	// gone stays its person's to answer (§41.8).
+	TemplateResultStandingMaxCount int
+	// How long a run fuzzes one target, and all of them together (§41.17). Where more targets share the whole than fit,
+	// each gets its part of it, and never less than the least. Zero for the first two fuzzes nothing.
+	TemplateFuzzTargetTimeout    time.Duration `settings:"zero"`
+	TemplateFuzzRunTimeout       time.Duration `settings:"zero"`
+	TemplateFuzzTargetMinTimeout time.Duration
+	// Places a run with nothing to fix asks properties for. Zero asks for none.
+	TemplateProposalMaxCount int `settings:"zero"`
+	// Faults a run puts into the code one at a time to see whether one property notices (§41.17). Zero proves none.
+	TemplateSeedMaxCount int `settings:"zero"`
+	// How far back a commit that removed a flag still speaks for a deletion (§41.18).
+	TemplateSignalMaxAge time.Duration
+	// Commits one read of a repository's history follows, the bytes of one object it takes, and the bytes of one
+	// commit's changed files. Zero reads no history.
+	TemplateHistoryCommitMaxCount     int `settings:"zero"`
+	TemplateHistoryObjectMaxByteCount int
+	TemplateHistoryCommitMaxByteCount int
 	// Set only on a dedicated, verified import runtime.
 	importWrites func() *ProgramImportWrites
+	// Reserved by an enclave's daemon before it knows whether its room is an import's (ReserveProgramImport).
+	importReserved func() *ProgramImportWrites
+	// The clock schedules fall due on. Nil is the Sidecar's own, always outside a test.
+	scheduleClock Clock
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
 	// Description characters. Zero requires an empty description.
@@ -58,8 +128,13 @@ type ProgramSettings struct {
 	// Bytes of one run input's value, a file input's text included, which the run's first prompt carries. Zero allows
 	// no value, so a program that asks an input cannot run.
 	RunInputMaxByteCount int
+	// Bounds of the branch and pull request a template's run delivers (§41.12).
+	TemplateEval     *ProgramTemplateEvalSettings
+	TemplateDelivery *ProgramTemplateDeliverySettings
 	// Age a program can appear in Recent. Zero disables Recent.
 	RecentWindow time.Duration
+	// Bytes of one agent's instructions as a person writes them in place. Zero allows none.
+	InstructionsMaxByteCount int
 	// Bytes in a compressed archive. Zero allows no archive data.
 	CompressedMaxByteCount int64
 	// Bytes in an expanded archive. Zero allows no archive data.
@@ -73,6 +148,18 @@ type ProgramSettings struct {
 	ArchiveMemoryMaxByteCount int64 `settings:"zero"`
 	// Schedules per member. Zero allows none.
 	ScheduleMaxCount int
+	// How many times a run that is claimed has its approval and its claim read, and what a person does with a schedule
+	// reads the vault, where the vault's other writers overtook the read, which refused nothing: 4, past evs's own reads
+	// again (EvsSettings.ReadStaleRetryCount). Positive.
+	ScheduleReadAttemptCount int
+	// How long a runner waits before it reads its schedules again after a read that failed, as on a device that is
+	// offline. A change wakes it sooner. Zero never reads again.
+	ScheduleReadRetryInterval time.Duration
+	// How long after its due time a run still starts on time, whatever its catch-up window: a runner that is awake at the
+	// time takes a moment to read the schedule before it starts, and a window of 0 skips only what came due while it was
+	// off. A run whose timer fired within it stays on time however long that read takes. Zero starts a run only within its
+	// catch-up window, or from a timer that fires in the due millisecond.
+	ScheduleStartGrace time.Duration
 	// Scheduled runs per program per day. Zero allows none.
 	ScheduleRunDayMaxCount int
 	// Minimum whole hours for an "every" trigger. Zero is outside the trigger's range.
@@ -85,13 +172,6 @@ type ProgramSettings struct {
 	CatchUpMin time.Duration `settings:"zero"`
 	// Longest catch-up window. Zero disables catch-up.
 	CatchUpMax time.Duration
-	// How long after a time is due the timer that waited for it may fire and the run still be on time, whatever its
-	// catch-up window: a timer fires late by some milliseconds. Zero has a run with no catch-up window start only from
-	// a timer that fires in the due millisecond.
-	ScheduleWakeGrace time.Duration
-	// How long a schedule that couldn't be read, as on a device that is offline, waits before it is read again. A
-	// change wakes it sooner.
-	ScheduleReadRetry time.Duration
 	// Default wait for approval after pausing. The permitted range excludes zero.
 	PauseLimitDefault time.Duration
 	// Shortest wait for approval after pausing. The permitted range excludes zero.
@@ -125,6 +205,9 @@ type ProgramSettings struct {
 	EditorProposalMaxCount int
 	// Lifetime of a review. Zero expires it at once.
 	ReviewTtl time.Duration
+	// How long a review's check waits for other work that holds what it reads, a keychain write say, before it refuses.
+	// Zero refuses every review.
+	ReviewCheckTimeout time.Duration
 	// Bytes of one request ur.io's page sends its programs (program_page_leg.go), a run's inputs included. A larger
 	// request is refused unread. Zero refuses every request.
 	PageRequestMaxByteCount int
@@ -172,6 +255,12 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
+		ImportReadTryMaxCount:      4,
+		ImportReadRetryWindow:      10 * time.Second,
+		ImportReadRetryWait:        250 * time.Millisecond,
+		ImportKeeper:               DefaultProgramImportKeeperSettings(),
+		ImportRooms:                DefaultProgramImportRoomsSettings(),
+		ImportSetups:               DefaultProgramImportSetupSettings(),
 		EvalRunCount:               3,
 		EvalMargin:                 0.02,
 		EvalDraftByteCount:         64 * 1024,
@@ -180,6 +269,25 @@ func DefaultProgramSettings() *ProgramSettings {
 		EvalTeachTaskCount:         9,
 		TemplateOutputMaxByteCount: 8 * 1024 * 1024,
 		TemplateToolMaxByteCount:   1024 * 1024 * 1024,
+		TemplateToolPlatform:       "linux/amd64",
+		TemplateToolFetchTimeout:   10 * time.Minute,
+
+		TemplateToolExpandedMaxByteCount: 2 * 1024 * 1024 * 1024,
+		TemplateToolEntryMaxCount:        100_000,
+		TemplateToolCacheMaxByteCount:    4 * 1024 * 1024 * 1024,
+		TemplateTreeMaxByteCount:         256 * 1024 * 1024,
+		TemplateTreeFileMaxCount:         50_000,
+		TemplateFetchMaxByteCount:        512 * 1024 * 1024,
+		TemplateFetchObjectMaxCount:      500_000,
+		TemplateFetchCommitCount:         100,
+		TemplateKeptBranchMaxCount:       16,
+		TemplateHistoryMaxCount:          10_000,
+		TemplateWorkDirectory:            "/var/tmp",
+		TemplateStopTimeout:              10 * time.Second,
+		TemplateInstallTimeout:           2 * time.Hour,
+		TemplateInstallTryCount:          3,
+		TemplateInstallWaitTimeout:       20 * time.Second,
+
 		TemplateMaxByteCount:       1024 * 1024,
 		TemplateGoalMaxCharCount:   1000,
 		TemplateDoneMaxCharCount:   2000,
@@ -191,20 +299,22 @@ func DefaultProgramSettings() *ProgramSettings {
 		InputMaxCount:              16,
 		RunInputMaxByteCount:       256 * 1024,
 		RecentWindow:               30 * 24 * time.Hour,
+		InstructionsMaxByteCount:   64 * 1024,
 		CompressedMaxByteCount:     64 * 1024 * 1024,
 		ExpandedMaxByteCount:       512 * 1024 * 1024,
 		EntryMaxCount:              10_000,
 		NameMaxByteCount:           255,
 		ArchiveMemoryMaxByteCount:  1024 * 1024,
 		ScheduleMaxCount:           20,
+		ScheduleReadAttemptCount:   4,
+		ScheduleReadRetryInterval:  time.Minute,
+		ScheduleStartGrace:         time.Minute,
 		ScheduleRunDayMaxCount:     24,
 		EveryMinHours:              DefaultProgramActionSettings().TriggerEveryMinHours,
 		EveryMaxHours:              DefaultProgramActionSettings().TriggerEveryMaxHours,
 		CatchUpDefault:             6 * time.Hour,
 		CatchUpMin:                 0,
 		CatchUpMax:                 24 * time.Hour,
-		ScheduleWakeGrace:          time.Minute,
-		ScheduleReadRetry:          30 * time.Second,
 		PauseLimitDefault:          24 * time.Hour,
 		PauseLimitMin:              time.Hour,
 		PauseLimitMax:              72 * time.Hour,
@@ -218,6 +328,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		ShareServeRefreshInterval:  time.Minute,
 		EditorProposalMaxCount:     3,
 		ReviewTtl:                  30 * time.Minute,
+		ReviewCheckTimeout:         10 * time.Second,
 		PageRequestMaxByteCount:    8 * 1024 * 1024,
 		PageRequestIdMaxByteCount:  64,
 		PageScheduleReviewMaxCount: 8,
@@ -230,12 +341,37 @@ func DefaultProgramSettings() *ProgramSettings {
 		FinishQueueMaxCount:        256,
 		FinishPendingMaxCount:      64,
 
+		TemplateEval:     DefaultProgramTemplateEvalSettings(),
+		TemplateDelivery: DefaultProgramTemplateDeliverySettings(),
+
+		TemplateResultMaxByteCount:        32 * 1024,
+		TemplateResultTextMaxCharCount:    600,
+		TemplateResultListMaxCount:        64,
+		TemplateResultStandingMaxCount:    512,
+		TemplateFuzzTargetTimeout:         10 * time.Minute,
+		TemplateFuzzRunTimeout:            time.Hour,
+		TemplateFuzzTargetMinTimeout:      time.Minute,
+		TemplateProposalMaxCount:          12,
+		TemplateSeedMaxCount:              8,
+		TemplateSignalMaxAge:              180 * 24 * time.Hour,
+		TemplateHistoryCommitMaxCount:     2000,
+		TemplateHistoryObjectMaxByteCount: 16 * 1024 * 1024,
+		TemplateHistoryCommitMaxByteCount: 32 * 1024 * 1024,
+
 		DeclaredWorkTitleMaxCharCount: 120,
 		DeclaredWorkNoteMaxCharCount:  200,
 		DeclaredWorkIdMaxCharCount:    120,
 		DeclaredWorkStepMaxCount:      100,
 		DeclaredWorkMaxByteCount:      4 * 1024 * 1024,
 	}
+}
+
+// The clock a device's program schedules fall due on.
+func (self *SidecarSettings) programScheduleClock() Clock {
+	if self.Program != nil && self.Program.scheduleClock != nil {
+		return self.Program.scheduleClock
+	}
+	return self.ClockOrReal()
 }
 
 // The Work validator's settings for a declared starting plan, from the format's bounds above.
@@ -245,4 +381,22 @@ func (self *ProgramSettings) declaredWorkSettings() *AgentWorkSettings {
 		IdCharCount: self.DeclaredWorkIdMaxCharCount, StepCount: self.DeclaredWorkStepMaxCount,
 		ToolArgumentByteCount: self.DeclaredWorkMaxByteCount,
 	}
+}
+
+// The bounds of the keeper.
+type ProgramImportKeeperSettings struct {
+	// The pause between two passes over this device's imports, so an idle stop comes at most this much late.
+	CheckInterval time.Duration
+	// The pause while an import's enclave starts, so it gets its snapshot back as soon as it can take it.
+	WakingInterval time.Duration
+	// The most one import's checks take beside a restore, which has a bound of its own.
+	CheckTimeout time.Duration
+	// The longest pause between two tries at a pull request whose person can still decide it. The first is CheckInterval,
+	// and each after it twice the one before.
+	PullRetryMaxWait time.Duration
+}
+
+// The defaults: a minute, small beside the least idle stop, five.
+func DefaultProgramImportKeeperSettings() *ProgramImportKeeperSettings {
+	return &ProgramImportKeeperSettings{CheckInterval: time.Minute, WakingInterval: 5 * time.Second, CheckTimeout: time.Minute, PullRetryMaxWait: time.Hour}
 }

@@ -238,6 +238,30 @@ func TestTlsCommunityAPageAndItsOwnHostAreOneEndpoint(t *testing.T) {
 	}
 }
 
+// A Community network's one endpoint serves the page and its custom host: the host takes none of its own, and neither
+// does the listener on the host it maps to. Any other endpoint is refused, and one unit more admits one.
+func TestTlsCommunityACustomHostPaysForItsListener(t *testing.T) {
+	liveNames := &testTlsLiveNames{}
+	scene := newTestTlsCommunityScene(t, liveNames)
+	scene.facts.TlsEndpoints = 1
+	scene.facts.TlsEndpointHostNames = []string{"tls/443/blog"}
+	if err := scene.validate(); err != nil {
+		t.Fatalf("the custom host's listener: %v", err)
+	}
+	liveNames.setNames("tls/443/blog")
+	for _, name := range []string{"tls/443/shop", "tls/8443/blog"} {
+		scene.setName(name)
+		if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+			t.Fatalf("%s beside the custom host answered %v", name, err)
+		}
+	}
+	scene.facts.TlsEndpoints = 2
+	scene.setName("tls/443/shop")
+	if err := scene.validate(); err != nil {
+		t.Fatalf("another endpoint within the limit: %v", err)
+	}
+}
+
 // One page's entries are judged before any is written: a new name that passed holds its endpoint against the next,
 // for LiveNamesAdmitHold, whether or not the listing shows it yet, and is never counted twice once it does.
 func TestTlsCommunityNewNamesHoldTheirEndpoint(t *testing.T) {

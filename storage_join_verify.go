@@ -19,10 +19,13 @@ import (
 type storageJoinProjectionReader func(context.Context, uint64) (*ConfigProjectionBlobPage, error)
 
 // Verify into a private log. A refused page, canceled read or wrong final pin
-// discards the entire candidate, including any pages already applied.
+// discards the entire candidate, including any pages already applied. gives says of the verified state whether the
+// listed holder serves the store until this device, which the log names, takes it over; nil for a reader that takes none.
 func storageJoinVerify(ctx context.Context, settings *ConfigLogSettings, networkId Id, entry *SocketListenerInfo, store SidecarStore,
-	read storageJoinProjectionReader, device *SidecarStorageDeviceSettings) (*storageJoinVerified, error) {
-	verifier := &storageJoinVerifier{settings: settings, networkId: networkId, entry: entry, spoolStore: store, spoolLimit: device.JoinReadPageByteCount}
+	read storageJoinProjectionReader, gives func(state *ConfigState, holderId Id) bool, device *SidecarStorageDeviceSettings) (*storageJoinVerified, error) {
+	verifier := &storageJoinVerifier{
+		settings: settings, networkId: networkId, entry: entry, gives: gives, spoolStore: store, spoolLimit: device.JoinReadPageByteCount,
+	}
 	defer func() { verifier.prefix.abort() }()
 	for pageIndex := 0; pageIndex < device.JoinReadPageCount; pageIndex++ {
 		page, err := read(ctx, verifier.after)
@@ -49,6 +52,7 @@ type storageJoinVerifier struct {
 	settings   *ConfigLogSettings
 	networkId  Id
 	entry      *SocketListenerInfo
+	gives      func(state *ConfigState, holderId Id) bool
 	spoolStore SidecarStore
 	spoolLimit int64
 
@@ -145,13 +149,16 @@ func (self *storageJoinVerifier) verifyPage(ctx context.Context, page *ConfigPro
 		return nil, storageJoinRefused("the store's log does not reach its reported tip")
 	}
 	indexer, ok := state.StoreIndexer()
-	if !ok || indexer.SidecarId != self.entry.SidecarId {
+	// marked island: the store an export brought back to this device, the one island a join's reader is ever given; and
+	// the hosted log, which api holds
+	unheld := self.entry.AppMode == SocketStoreAppModeIsland || self.entry.AppMode == storageJoinAppModeHosted
+	if !unheld && (!ok || indexer.SidecarId != self.entry.SidecarId && (self.gives == nil || !self.gives(state, self.entry.SidecarId))) {
 		return nil, storageJoinRefused("the store's log designates another store indexer, or none")
 	}
 	if len(self.entry.IdentityPublicKey) != 0 && !state.IdentityKeyMatches(self.entry.SidecarId, self.entry.IdentityPublicKey) {
 		return nil, storageJoinRefused("the store's log admits its holder under another identity key")
 	}
-	return &storageJoinVerified{genesis: state.Genesis(), genesisSha256: state.genesisChain, state: state}, nil
+	return &storageJoinVerified{genesis: state.Genesis(), genesisSha256: state.genesisChain, state: state, log: self.log}, nil
 }
 
 // Checks the first page's signed Genesis against the listing and any later copy against the same digest.

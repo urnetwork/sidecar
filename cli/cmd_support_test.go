@@ -119,7 +119,7 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 		{network: first, version: "99.88.10", refs: []string{commonRef, firstOnlyRef}},
 		{network: second, version: "99.88.20", refs: []string{commonRef}},
 	} {
-		deviceSettings := sidecar.DefaultSidecarSettings()
+		deviceSettings := testUrSupportScopeSettings(sidecar.DefaultSidecarSettings())
 		deviceSettings.UserRoot = "support.example"
 		device, err := world.AddSidecarIn(held.version, held.network, deviceSettings)
 		if err != nil {
@@ -284,18 +284,18 @@ func TestUrSupportStopReasonReadsHowRunReturned(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	cases := []struct {
-		ctx         context.Context
-		err         error
-		autoSpawned bool
-		want        sidecar.SupportLogStopReason
+		ctx      context.Context
+		err      error
+		idledOut bool
+		want     sidecar.SupportLogStopReason
 	}{
 		{ctx: context.Background(), err: errors.New("listen failed"), want: sidecar.SupportLogStopReasonFailed},
 		{ctx: cancelled, want: sidecar.SupportLogStopReasonSignal},
-		{ctx: context.Background(), autoSpawned: true, want: sidecar.SupportLogStopReasonIdle},
+		{ctx: context.Background(), idledOut: true, want: sidecar.SupportLogStopReasonIdle},
 		{ctx: context.Background(), want: sidecar.SupportLogStopReasonClosed},
 	}
 	for i, c := range cases {
-		if got := urSupportStopReason(c.ctx, c.err, c.autoSpawned); got != c.want {
+		if got := urSupportStopReason(c.ctx, c.err, c.idledOut); got != c.want {
 			t.Errorf("case %d: %d, want %d", i, got, c.want)
 		}
 	}

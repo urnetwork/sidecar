@@ -96,6 +96,9 @@ type ConnectionClient struct {
 	androidChecked map[Id]bool
 	// when this device last refreshed each connection, for a non-rotating one's lapse
 	refreshedAt map[Id]time.Time
+	// the strict tokens this device is presenting, each to its answer's write whatever becomes of its call
+	// (oauth_present.go)
+	presentations *strictPresentations
 }
 
 // A client over args.
@@ -122,6 +125,7 @@ func newConnectionClient(args *connectionClientArgs) (*ConnectionClient, error) 
 		refreshing:     map[Id]chan struct{}{},
 		androidChecked: map[Id]bool{},
 		refreshedAt:    map[Id]time.Time{},
+		presentations:  newStrictPresentations(),
 	}, nil
 }
 
@@ -156,10 +160,23 @@ type ConnectionAccess struct {
 	ExpiresAt time.Time
 	// Minted by a refresh for this call: a 401 answering it rejects the connection (§25.7), unless another call was
 	// given a newer one since.
-	Fresh       bool
+	Fresh bool
+	// A fresh one's: the generation the connection's token for ClientId holds since that refresh, 0 where the record keeps
+	// none. A 401 that comes once it holds another says nothing of the connection as it stands.
+	generation  uint64
 	accessToken []byte
 	// the held token's (connectionHeld)
 	mint uint64
+}
+
+// Whether connection still holds the token a fresh access was minted from or brought: the person did not connect again
+// and no other device wrote a newer one since.
+func (self *ConnectionAccess) current(connection *Connection) bool {
+	token := connection.Token(self.ClientId)
+	if token == nil {
+		return self.generation == 0
+	}
+	return token.Generation == self.generation
 }
 
 // The access token, borrowed: valid until Clear.
@@ -189,7 +206,8 @@ func connectionUsable(connection *Connection) error {
 	return serviceRefusal(ServiceCodeNoConnection, ErrConnectionNotFound, "the connection was removed")
 }
 
-// Takes the connection's refresh slot with ctx; the answer gives it back.
+// Takes the connection's refresh slot with ctx, once no strict token of it is still being presented for a call that
+// ended; the answer gives it back.
 func (self *ConnectionClient) acquire(ctx context.Context, repoId Id) (func(), error) {
 	slot := func() chan struct{} {
 		self.stateLock.Lock()
@@ -203,6 +221,10 @@ func (self *ConnectionClient) acquire(ctx context.Context, repoId Id) (func(), e
 	}()
 	select {
 	case slot <- struct{}{}:
+		if err := self.presentations.wait(ctx, repoId.String()); err != nil {
+			<-slot
+			return nil, err
+		}
 		return func() { <-slot }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -249,6 +271,13 @@ func (self *ConnectionClient) token(ctx context.Context, args *ConnectionTokenAr
 			return nil, err
 		}
 		if err := connectionUsable(entry.Connection); err != nil {
+			if attempt := self.unspentAttempt(store, entry, me); attempt != nil {
+				// given up over this device's own refresh, which spent nothing: put back, and read again
+				if err := self.clearAttempt(ctx, attempt); err != nil {
+					return nil, serviceRefusal(ServiceCodeUnreachable, err, "a refresh that spent nothing could not be put back yet")
+				}
+				continue
+			}
 			self.drop(args.RepoId)
 			return nil, err
 		}
@@ -313,9 +342,10 @@ func (self *ConnectionClient) reportPlainRefreshFailure(code ServiceErrorCode) {
 	}
 }
 
-// A call's 401 for access (§25.7). Where another call has been given a newer token since, the answer is that one, held
-// or refreshed again, and access's 401 says nothing of the grant. For the newest, one minted fresh for the call means
-// the grant is broken, and the connection is rejected; an older one is dropped and refreshed once.
+// A call's 401 for access (§25.7). Where another call has been given a newer token since, or the connection holds another
+// one, the person having connected again, the answer is that one, held or refreshed again, and access's 401 says nothing
+// of the grant. For the newest, one minted fresh for the call means the grant is broken, and the connection is rejected;
+// an older one is dropped and refreshed once.
 func (self *ConnectionClient) Unauthorized(ctx context.Context, access *ConnectionAccess) (*ConnectionAccess, error) {
 	if access == nil {
 		return nil, serviceRefusal(ServiceCodeNoConnection, nil, "no token to judge")
@@ -327,10 +357,17 @@ func (self *ConnectionClient) Unauthorized(ctx context.Context, access *Connecti
 	defer release()
 	newest := self.refused(connectionHeldKey{repoId: access.RepoId, clientId: access.ClientId}, access.mint)
 	if newest && access.Fresh {
-		if err := self.reject(ctx, access.RepoId, ConnectionReasonUnauthorized, nil); err != nil {
+		moved := false
+		err := self.reject(ctx, access.RepoId, ConnectionReasonUnauthorized, func(connection *Connection) bool {
+			moved = !access.current(connection)
+			return !moved
+		})
+		if err != nil {
 			return nil, err
 		}
-		return nil, serviceRefusal(ServiceCodeConnectionRejected, nil, "the provider refused a fresh token: the person must connect again")
+		if !moved {
+			return nil, serviceRefusal(ServiceCodeConnectionRejected, nil, "the provider refused a fresh token: the person must connect again")
+		}
 	}
 	return self.token(ctx, &ConnectionTokenArgs{RepoId: access.RepoId})
 }
@@ -444,14 +481,14 @@ func (self *ConnectionClient) askHere(ctx context.Context, args *ConnectionToken
 	if err != nil {
 		return err
 	}
-	askCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := self.clock.AfterFunc(self.settings.ConnectOnDeviceWait, cancel)
-	defer stop()
-	answer, err := args.Ask(askCtx, &HarnessUiRequest{
-		Method:  HarnessUiConnect,
-		Title:   "Use " + connection.Label + " on this device",
-		Connect: body,
+	wait := &HarnessWait{Row: "K-75", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall,
+		On: connection.Label + " to be usable on this device", Deadline: self.clock.Now().Add(self.settings.ConnectOnDeviceWait)}
+	answer, err := waitForWork(ctx, self.clock, wait, func(ctx context.Context) (*HarnessUiResponse, error) {
+		return args.Ask(ctx, &HarnessUiRequest{
+			Method:  HarnessUiConnect,
+			Title:   "Use " + connection.Label + " on this device",
+			Connect: body,
+		})
 	})
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -503,12 +540,10 @@ func (self *ConnectionClient) endpoints(ctx context.Context, session *ServiceEgr
 	return definition.ReadDiscovery(document, self.settings)
 }
 
-// Marks repoId's connection rejected for reason, while still decides it should (nil always does), unless it was
-// removed; emits its event once written.
+// Marks repoId's connection rejected for reason, while still decides it should, unless it was removed; emits its event
+// once written.
 func (self *ConnectionClient) reject(ctx context.Context, repoId Id, reason ConnectionReason, still func(connection *Connection) bool) error {
-	return self.mark(ctx, repoId, ConnectionStateRejected, reason, ConnectionEventRejected, func(connection *Connection) bool {
-		return still == nil || still(connection)
-	})
+	return self.mark(ctx, repoId, ConnectionStateRejected, reason, ConnectionEventRejected, still)
 }
 
 // Marks repoId's connection state for reason while decide says so and it stands, emitting kind once written.
@@ -566,29 +601,37 @@ func (self *ConnectionClient) suspend(ctx context.Context, store *ConnectionStor
 	return firstErr
 }
 
-// The refusal a refresh's error answers, having marked the connection as §25.7 says: rejected for invalid_grant,
-// suspended for a refused client; anything else leaves it as it stands.
-func (self *ConnectionClient) refreshRefused(ctx context.Context, store *ConnectionStore, entry *ConnectionEntry, definition *ServiceDefinition, err error) error {
+// The refusal the error of a refresh with presented, the token entry's as opened, answers, having marked the connection
+// as §25.7 says: rejected for invalid_grant, suspended for a refused client; anything else leaves it as it stands. True
+// where an invalid_grant came for a token the connection holds no more, the person having connected again: the caller
+// reads the record again.
+func (self *ConnectionClient) refreshRefused(ctx context.Context, store *ConnectionStore, entry *ConnectionEntry, definition *ServiceDefinition, presented *ConnectionTokenEntry, err error) (bool, error) {
 	var refusal *connectTokenRefusal
 	if !errors.As(err, &refusal) {
 		if errors.Is(err, errConnectTokenLost) {
-			return serviceRefusal(ServiceCodeUnreachable, err, "the provider's answer to the refresh did not arrive")
+			return false, serviceRefusal(ServiceCodeUnreachable, err, "the provider's answer to the refresh did not arrive")
 		}
-		return err
+		return false, err
 	}
 	switch refusal.code {
 	case connectErrorInvalidGrant:
-		if markErr := self.reject(ctx, entry.RepoId, ConnectionReasonInvalidGrant, nil); markErr != nil {
-			return markErr
+		moved := false
+		markErr := self.reject(ctx, entry.RepoId, ConnectionReasonInvalidGrant, func(connection *Connection) bool {
+			token := connection.Token(presented.ClientId)
+			moved = token != nil && token.Generation != presented.Generation
+			return !moved
+		})
+		if markErr != nil || moved {
+			return moved, markErr
 		}
-		return serviceRefusal(ServiceCodeConnectionRejected, nil, "the provider ended the grant: the person must connect again")
+		return false, serviceRefusal(ServiceCodeConnectionRejected, nil, "the provider ended the grant: the person must connect again")
 	case connectErrorInvalidClient, connectErrorUnauthorizedClient, connectErrorDeletedClient:
 		if markErr := self.suspend(ctx, store, entry, definition); markErr != nil {
-			return markErr
+			return false, markErr
 		}
-		return serviceRefusal(ServiceCodeServiceSuspended, nil, "the provider has stopped URnetwork's app")
+		return false, serviceRefusal(ServiceCodeServiceSuspended, nil, "the provider has stopped URnetwork's app")
 	}
-	return serviceRefusal(ServiceCodeUnreachable, nil, "the provider refused the refresh (%s)", refusal.code)
+	return false, serviceRefusal(ServiceCodeUnreachable, nil, "the provider refused the refresh (%s)", refusal.code)
 }
 
 // When repoId's connection lapses at its provider if no device uses it (§25.7's Idle), for the screen: a rotating

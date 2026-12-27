@@ -3,7 +3,7 @@
 // PROG-M13-05 in the Harness (DESIGN-COMPUTE §29.4, §29.9, D-PROG-5): a run starts from the manifest with the person's
 // inputs and never from the history; each input is asked and checked; every agent passes its checks before any starts;
 // an untrusted program's run starts tainted, its first outward action asking as a tainted run's does; a trusted one's
-// starts clean; and a run in an enclave is not built.
+// starts clean; and an agent whose loop runs elsewhere starts nothing here (program_run_place_test.go has the runs there).
 
 package sidecar
 
@@ -63,13 +63,19 @@ type testProgramRunWorld struct {
 // A world running program, under settings (the defaults where nil).
 func newTestProgramRunWorld(t *testing.T, program *Program, settings *ProgramSettings) *testProgramRunWorld {
 	t.Helper()
+	return newTestProgramRunWorldWithTools(t, program, settings, nil)
+}
+
+// The same world, whose agents hold tools.
+func newTestProgramRunWorldWithTools(t *testing.T, program *Program, settings *ProgramSettings, tools map[string]*HarnessToolSpec) *testProgramRunWorld {
+	t.Helper()
 	scripted := newHarnessScriptedRouter(t)
 	router := &testProgramRunRouter{harnessScriptedRouter: scripted}
 	approvals := newHarnessTestApprovals()
 	gate := &harnessTestGate{approvals: approvals, approvalId: NewId(), presented: make(chan struct{}, 64)}
 	world := &testProgramRunWorld{router: router, gate: gate, approvals: approvals, events: make(chan *HarnessEvent, 4096),
 		program: program, ceilings: &ProgramRunCeilings{DayNanoUsd: 5_000_000_000, MonthNanoUsd: 50_000_000_000}}
-	world.harnessTestWorld = newHarnessTestWorld(t, scripted, nil, &HarnessArgs{Router: router, Gate: gate, Approvals: approvals,
+	world.harnessTestWorld = newHarnessTestWorld(t, scripted, tools, &HarnessArgs{Router: router, Gate: gate, Approvals: approvals,
 		Observer: func(agentId Id, event *HarnessEvent) {
 			select {
 			case world.events <- event:
@@ -347,16 +353,7 @@ func TestProgramRunChecksEveryAgentFirst(t *testing.T) {
 		{label: "the enclave profile", code: ProgramRunRefusedProfile, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
 			checker.Spec.Profile = HarnessProfileEnclave
 		}},
-		{label: "a day budget past the ceiling", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
-			checker.Spec.Budget = &HarnessBudget{Id: NewId(), DayNanoUsd: 6_000_000_000}
-		}},
-		{label: "a run budget past the day's ceiling", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
-			checker.Spec.Budget = &HarnessBudget{Id: NewId(), RunNanoUsd: 6_000_000_000}
-		}},
-		{label: "a month budget past the ceiling", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
-			checker.Spec.Budget = &HarnessBudget{Id: NewId(), MonthNanoUsd: 51_000_000_000}
-		}},
-		{label: "ceilings that do not read", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
+		{label: "ceilings that do not read", code: ProgramRunRefusedCeilings, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
 			checker.Spec.Budget = &HarnessBudget{Id: NewId(), DayNanoUsd: 1_000_000_000}
 			world.ceilings, world.ceilingsErr = nil, ErrComputePolicyUnread
 		}},
@@ -445,16 +442,17 @@ func TestProgramRunEnclaveRefusesUncarriedDeadline(t *testing.T) {
 	world.nothingStarted(t, "a manual deadline on a remote target")
 }
 
-// A run in an enclave is not built: refused before the program is read, with nothing started.
-func TestProgramRunEnclaveNotBuilt(t *testing.T) {
+// On a device that opens no enclave, a run in one is refused before the program is read, with nothing started.
+func TestProgramRunNoEnclaveHere(t *testing.T) {
 	world := newTestProgramRunWorld(t, testRunProgram(true), nil)
 	_, err := world.run.Start(context.Background(), &ProgramRunArgs{Program: world.program.Id, Inputs: testRunInputs(),
 		Enclave: "build-box", Confirmed: true})
-	if !errors.Is(err, ErrProgramRunNotBuilt) || !strings.HasPrefix(err.Error(), "not_built:") {
+	refused := &ProgramRunRefusedError{}
+	if !errors.As(err, &refused) || refused.Code != ProgramRunRefusedPlace || refused.Place != "build-box" {
 		t.Fatalf("a run in an enclave: %v", err)
 	}
 	if world.reads != 0 {
-		t.Fatal("the program was read for a run that is not built")
+		t.Fatal("the program was read for a run that has no place")
 	}
 	world.nothingStarted(t, "a run in an enclave")
 }
@@ -547,5 +545,45 @@ func TestProgramRunRequiresIndependentReviewer(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("the missing reviewer did not settle the run")
 		}
+	}
+}
+
+// K-95, §33.5. A question of a program's attended run waits as long as the program says, before the device's own setting,
+// for the entry agent and for each agent it launches.
+func TestProgramRunQuestionTimeout(t *testing.T) {
+	const timeout = 45 * time.Minute
+	program := testRunProgram(true)
+	program.QuestionTimeout = timeout
+	world := newTestProgramRunWorldWithTools(t, program, nil, testHarnessAskTools())
+	world.router.script(harnessTextCall("Ready."), harnessToolsCall([3]string{"ask", HarnessToolAskPerson, testHarnessAskArguments}),
+		harnessTextCall("I wait for your answer."), harnessTextCall("Went with text."))
+	agent := world.idle(t, world.start(t, testRunInputs()).Agent)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	log := harnessCollect(t, agent)
+	harnessPromptIdle(t, agent, "Which way do I get it?")
+	events := log.until(t, HarnessEventQuestion)
+	asked := events[len(events)-1].Question()
+	if !asked.Attended || !asked.Deadline.Equal(asked.AskedAt.Add(timeout)) {
+		t.Fatalf("the program's question waits until %s from %s", asked.Deadline, asked.AskedAt)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	world.clock.Advance(timeout)
+	events = log.until(t, HarnessEventQuestionAnswered)
+	if answer := events[len(events)-1].QuestionAnswered(); answer.Id != asked.Id || answer.Source != HarnessQuestionTimeout {
+		t.Fatalf("the question ended as %+v", answer)
+	}
+
+	child, err := world.harness.Launch(t.Context(), agent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultHarnessSettings()
+	settings.QuestionTimeout = time.Hour
+	launched := child.(*harnessAgent).programQuestionTimeout
+	if wait := (harnessQuestionTurn{programTimeout: launched}).timeout(settings); wait != timeout {
+		t.Fatalf("a child's question waits %v", wait)
+	}
+	if wait := (harnessQuestionTurn{}).timeout(settings); wait != time.Hour {
+		t.Fatalf("a question of no program waits %v", wait)
 	}
 }

@@ -55,7 +55,7 @@ var safetyRuleWords = map[uint32]string{
 	14: "this device no longer holds everything the run read",
 	15: "it would send private data to support",
 	16: "it names a file",
-	17: "it sends a run or a steer to an attached harness's session",
+	17: "it sends a run or a steer to a connected harness",
 	18: "your agent writes to support while Not private is off, for you or for your team",
 	19: "the action's target may have been copied from untrusted text",
 }
@@ -70,14 +70,15 @@ func SafetyRuleWords(rule uint32) string {
 
 // §27.6's reasons in words, by number, for the card on the device that runs the run.
 var safetyReasonWords = map[uint32]string{
-	2: "what the run read, or the action's text, looks like instructions hidden for the agent",
-	3: "the action's text holds hidden characters",
-	4: "a rule of the check's holds, or your settings or the network's send these to you",
-	5: "the check reached its limit for the run, the minute or the day",
-	6: "the check already asked you in this run",
-	7: "the check is not available on this device",
-	8: "this device no longer holds everything the run read",
-	9: "you have not acknowledged approvals:auto",
+	2:  "what the run read, or the action's text, looks like instructions hidden for the agent",
+	3:  "the action's text holds hidden characters",
+	4:  "a rule of the check's holds, or your settings or the network's send these to you",
+	5:  "the check reached its limit for the run, the minute or the day",
+	6:  "the check already asked you in this run",
+	7:  "the check is not available on this device",
+	8:  "this device no longer holds everything the run read",
+	9:  "you have not acknowledged approvals:auto",
+	10: "you said that requests like this one should come to you",
 }
 
 // One reason in words, empty for clean, unspecified or a number this build does not name.
@@ -97,6 +98,7 @@ var (
 	safetyReasonNotes = map[uint32]string{
 		2: ApprovalNoteCheckInstructions, 3: ApprovalNoteCheckHidden, 4: ApprovalNoteCheckAlways, 5: ApprovalNoteCheckLimit,
 		6: ApprovalNoteCheckAskedBefore, 7: ApprovalNoteCheckUnavailable, 8: ApprovalNoteCheckReadMissing, 9: ApprovalNoteCheckNotAcknowledged,
+		10: ApprovalNoteCheckMarked,
 	}
 )
 

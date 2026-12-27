@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -47,6 +48,12 @@ func TestHumanInputSavedOwnerAndBinding(t *testing.T) {
 	}
 	if got, err := remote.Open(ctx, destination, field.Label); err == nil || got != nil {
 		t.Fatal("another member opened this input")
+	}
+	if bound, err := remote.Binding(ctx, field.Label); err == nil || bound != nil {
+		t.Fatal("another member read where this input goes")
+	}
+	if bound, err := store.Binding(ctx, field.Label); err != nil || *bound != first[0] {
+		t.Fatal("the binding is not the saved one, or reading it counted as a use")
 	}
 	swapped := destination
 	swapped.ConnectionId = NewId()
@@ -118,5 +125,195 @@ func TestHumanInputSavedRefusals(t *testing.T) {
 	refuse(destination, field)
 	if len(device.repos.deleted) != 1 || device.repos.deleted[0] != device.repos.created[0] {
 		t.Fatal("a failed save left a repo")
+	}
+}
+
+// Another of the member's devices makes a secret repo at this moment, for a connection or a value of its own, or left it
+// half made: it can hold no saved value, so the person's stand, open and are erased beside it. A repo that may hold one
+// still refuses them all, since its name may be the same.
+func TestHumanInputSavedBesideAHalfMadeRepo(t *testing.T) {
+	unformed, unkeyed, keying, deleted := testPlanRepoErrors()
+	for _, row := range []struct {
+		err    error
+		stands bool
+	}{{err: unformed, stands: true}, {err: deleted, stands: true}, {err: unkeyed}, {err: keying}} {
+		world, member, _, device := newTestConnectionWorld(t)
+		// none of these repos settles, however long a call waits for it
+		device.store.settings.ListRepoWaitCount = 0
+		store := &humanSecretStore{store: device.store, list: newTestRedactionList(t, &testRedactionListStore{}, 10)}
+		destination, value := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}, []byte("synthetic-private-input-three")
+		if err := store.Save(t.Context(), destination, HumanInputField{Label: "first", Kind: "text"}, value); err != nil {
+			t.Fatal(err)
+		}
+		other := world.newRepo(member)
+		device.repos.failReads(func(repoId Id) error {
+			if repoId == other {
+				return row.err
+			}
+			return nil
+		})
+		opened, err := store.Open(t.Context(), destination, "first")
+		if (err == nil) != row.stands || row.stands && !bytes.Equal(opened, value) {
+			t.Errorf("a saved value beside a repo that answers %v: %v", row.err, err)
+		}
+		if err := store.Save(t.Context(), destination, HumanInputField{Label: "second", Kind: "text"}, value); (err == nil) != row.stands {
+			t.Errorf("a value saved beside a repo that answers %v: %v", row.err, err)
+		}
+		saved, err := store.listSaved(t.Context())
+		if (err == nil) != row.stands || row.stands && len(saved) != 2 {
+			t.Errorf("beside a repo that answers %v the person sees %d saved values, %v", row.err, len(saved), err)
+		}
+		if row.stands {
+			if err := store.erase(t.Context(), saved[0]); err != nil {
+				t.Errorf("an erase beside a repo that answers %v: %v", row.err, err)
+			}
+		}
+	}
+}
+
+// A repo that another of the member's devices filed a moment ago is unreadable here until its key and its activation
+// arrive. A value the person typed is saved, and a saved one named, listed and opened, once they have, where one look
+// would have refused the call and dropped the whole answer; a repo that stays unreadable still refuses it.
+func TestHumanInputSavedWaitsForAnotherDevicesRepo(t *testing.T) {
+	_, unkeyed, keying, _ := testPlanRepoErrors()
+	world, member, _, device := newTestConnectionWorld(t)
+	world.clock.firesWaits = true
+	device.store.settings.ListRepoWaitCount = 2
+	store := &humanSecretStore{store: device.store, list: newTestRedactionList(t, &testRedactionListStore{}, 15)}
+	destination, value := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}, []byte("synthetic-private-input-four")
+	if err := store.Save(t.Context(), destination, HumanInputField{Label: "first", Kind: "text"}, value); err != nil {
+		t.Fatal(err)
+	}
+	other := world.newRepo(member)
+	// what act answers while the other repo answers each of answers in turn, and then its file; the call waits twice
+	beside := func(answers []error, act func() error) error {
+		device.repos.failReads(func(repoId Id) error {
+			if repoId != other || len(answers) == 0 {
+				return nil
+			}
+			answer := answers[0]
+			answers = answers[1:]
+			return answer
+		})
+		defer device.repos.failReads(nil)
+		waited := world.clock.waitCount.Value()
+		done := make(chan error, 1)
+		go func() {
+			done <- act()
+		}()
+		for wait := range 2 {
+			for {
+				count, changed := world.clock.waitCount.Get()
+				if waited+wait < count {
+					break
+				}
+				select {
+				case err := <-done:
+					return fmt.Errorf("answered after %d waits: %w", wait, err)
+				case <-changed:
+				}
+			}
+			world.clock.Advance(device.store.settings.ListRepoWait)
+		}
+		return <-done
+	}
+	settling := []error{unkeyed, keying}
+	acts := map[string]func() error{
+		"a save": func() error {
+			return store.Save(t.Context(), destination, HumanInputField{Label: "second", Kind: "text"}, value)
+		},
+		"a saved value's name": func() error {
+			_, err := store.Binding(t.Context(), "first")
+			return err
+		},
+		"a saved value": func() error {
+			opened, err := store.Open(t.Context(), destination, "first")
+			if err == nil && !bytes.Equal(opened, value) {
+				err = errors.New("another value")
+			}
+			return err
+		},
+		"the list": func() error {
+			_, err := store.listSaved(t.Context())
+			return err
+		},
+	}
+	for what, act := range acts {
+		if err := beside(settling, act); err != nil {
+			t.Errorf("%s beside a repo that settles: %v", what, err)
+		}
+	}
+	stays := []error{unkeyed, unkeyed, unkeyed}
+	created := len(device.repos.created)
+	err := beside(stays, func() error {
+		return store.Save(t.Context(), destination, HumanInputField{Label: "third", Kind: "text"}, value)
+	})
+	if err != ErrHumanInputUnavailable || len(device.repos.created) != created {
+		t.Errorf("a save beside a repo that stays unreadable: %v, with %d repos made", err, len(device.repos.created)-created)
+	}
+	err = beside(stays, func() error {
+		_, err := store.Binding(t.Context(), "third")
+		return err
+	})
+	if !errors.Is(err, errHumanInputUnread) || !errors.Is(err, ErrHumanInputUnavailable) {
+		t.Errorf("a name beside a repo that stays unreadable: %v", err)
+	}
+}
+
+// Two devices save one name at the same moment, and neither saw the other's. Neither value fills a call, since nobody can
+// say which one was meant, and the person is told why. Every other name stands, both are listed, and once the person has
+// erased one the other works again.
+func TestHumanInputSavedTwiceByTwoDevices(t *testing.T) {
+	world, member, definitions, laptop := newTestConnectionWorld(t)
+	desktop := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, definitions, nil)
+	here := &humanSecretStore{store: laptop.store, list: newTestRedactionList(t, &testRedactionListStore{}, 10)}
+	there := &humanSecretStore{store: desktop.store, list: newTestRedactionList(t, &testRedactionListStore{}, 11)}
+	first := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}
+	second := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}
+	pin, other := HumanInputField{Label: "bank pin", Kind: "password"}, HumanInputField{Label: "docker hub", Kind: "token"}
+	if err := here.Save(t.Context(), first, other, []byte("synthetic-token")); err != nil {
+		t.Fatal(err)
+	}
+	saved := false
+	world.beforeWrite = func(Id, Id) {
+		if saved {
+			return
+		}
+		// the laptop has listed the names and not yet written its own
+		saved = true
+		if err := there.Save(t.Context(), second, pin, []byte("synthetic-desktop-pin")); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := here.Save(t.Context(), first, pin, []byte("synthetic-laptop-pin")); err != nil {
+		t.Fatal(err)
+	}
+	for _, store := range []*humanSecretStore{here, there} {
+		if value, err := store.Open(t.Context(), first, pin.Label); err == nil {
+			t.Fatalf("a name saved twice opened %q", value)
+		}
+		if _, err := store.Binding(t.Context(), pin.Label); !errors.Is(err, ErrHumanInputSavedTwice) || !errors.Is(err, ErrHumanInputUnavailable) {
+			t.Fatalf("a name saved twice is refused with %v", err)
+		}
+		if err := store.Save(t.Context(), first, pin, []byte("synthetic-third-pin")); err == nil {
+			t.Fatal("a name saved twice was saved a third time")
+		}
+		if value, err := store.Open(t.Context(), first, other.Label); err != nil || string(value) != "synthetic-token" {
+			t.Fatalf("another name beside one saved twice: %q, %v", value, err)
+		}
+	}
+	listed, err := there.listSaved(t.Context())
+	if err != nil || len(listed) != 3 || listed[0].Name != pin.Label || listed[1].Name != pin.Label || listed[2].Name != other.Label {
+		t.Fatalf("the person sees %+v, %v", listed, err)
+	}
+	for _, info := range listed[:2] {
+		if info.Destination == second {
+			if err := here.erase(t.Context(), info); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if value, err := there.Open(t.Context(), first, pin.Label); err != nil || string(value) != "synthetic-laptop-pin" {
+		t.Fatalf("the value that was kept: %q, %v", value, err)
 	}
 }

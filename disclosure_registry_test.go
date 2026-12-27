@@ -8,7 +8,7 @@
 // version 3 for Chutes and version 1 otherwise. Join wrapped lines with a space. Fill the enclave form with each
 // provider's <inside> line and the cloud form with each customer's <label>, <account> and <inside> lines (owner
 // decision 817). The harness form takes each binary's <harness>, <vendor> and <readers> lines (CO-52) and its
-// <training> line (CO-112, §47.8). Hold back the TEE-only promise until D-FL-1 and D-FL-2 both hold (D-FL-7).
+// <training> line (CO-112, §47.8), and what TEE only keeps, which D-FL-1 and D-FL-2 now both hold (D-FL-7, §47.16).
 // Fill the connect form with each service's <revocation> line and use generic wording for connect:custom's
 // <service> (QD-1440). The one translation is a test translation. With
 // SIDECAR_REGENERATE_DISCLOSURE_FIXTURE=1, TestComputeDisclosureTextsVersion1 writes the English texts again from the
@@ -35,8 +35,9 @@ var testDisclosureFixturePath = filepath.Join("testdata", "disclosure", "disclos
 // A support line whose list of companies is empty, which the fixture's support:urnetwork is the form of (§28.13).
 const testDisclosureSupportOwnLine = `{"host":"feedback.test.example","subprocessors":[]}`
 
-// Enable the last Private line when both attached runs and MCP results obey the floor (D-FL-7).
-const testDisclosureHarnessTeeOnlyReady = false
+// Carries the last Private line, since attached runs (harness_attached_gate.go) and MCP results (mcp/read_floor.go)
+// both obey the floor (D-FL-7).
+const testDisclosureHarnessTeeOnlyReady = true
 
 // The fixture's disclosures line.
 func testDisclosureFixture(t testing.TB) []*ComputePolicyDisclosure {
@@ -367,16 +368,6 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 		}
 		version1[id] = texts[id]
 	}
-	// The managed plan's whole disclosure is a separate fence.
-	fences = testDisclosureDesignFences(t, design, "### 46.14 ")
-	if len(fences) != 1 {
-		t.Fatal("missing managed Google plan disclosure")
-	}
-	texts, _ = testDisclosureDesignParse(t, fences[0])
-	if texts["plan:google"] == nil {
-		t.Fatal("missing plan:google")
-	}
-	version1["plan:google"] = texts["plan:google"]
 	// §43.13 labels three wrapped paragraphs.
 	for _, fence := range testDisclosureDesignFences(t, design, "### 43.13 ") {
 		if !strings.HasPrefix(fence, "summary ") {
@@ -550,7 +541,7 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 		"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot",
 		"enclave:hippius", "enclave:lium", "enclave:cathedral", "enclave:gcp", "enclave:aws",
 		"search:brave", "search:parallel", "connect:google", "connect:microsoft", "connect:custom",
-		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google", "import:enclave",
+		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "import:enclave",
 	}
 	regenerated := []*ComputePolicyDisclosure{}
 	for _, id := range order {
@@ -587,7 +578,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 	settings := DefaultComputeDisclosureSettings()
 	for _, text := range []string{
 		"search:parallel", "inference:local", "inference:chutes", "inference:engy-2", "enclave:hippius", "connect:google",
-		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google", "import:enclave",
+		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "import:enclave",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount),
 	} {
 		id, err := ParseComputeDisclosureId(text, settings)
@@ -599,7 +590,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 		"", "search", "weather:today", "Search:parallel", "inference:Chutes", "inference:", "inference:chutes ",
 		"inference:chu tes", "search:parallel:", "inference:-engy", "inference:engy-", "inference:en--gy",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount+1), "listeners:all", "approvals:manual",
-		"support:sidecar", "import:other", ":parallel", "inference:é", "plan:claude", "plan:other", "plan:ChatGPT", "plan:grok:extra",
+		"support:sidecar", "import:other", ":parallel", "inference:é", "plan:claude", "plan:google", "plan:other", "plan:ChatGPT", "plan:grok:extra",
 		"plan:",
 	} {
 		if _, err := ParseComputeDisclosureId(text, settings); !errors.Is(err, ErrComputeDisclosureIdInvalid) {
@@ -685,7 +676,6 @@ func TestComputeDisclosureAsks(t *testing.T) {
 		"import:enclave":    {asks: true},
 		"plan:chatgpt":      {asks: true, label: ComputeLabelNone},
 		"plan:grok":         {asks: true, label: ComputeLabelNone},
-		"plan:google":       {asks: true, label: ComputeLabelNone},
 	} {
 		disclosure, err := registry.Disclosure(id)
 		if err != nil {

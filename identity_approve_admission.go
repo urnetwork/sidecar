@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -38,10 +39,15 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	if identity == nil {
 		return ErrSidecarNoIdentity
 	}
-	signing := self.admissionSigning(authority, item)
-	if !signing.Counts {
-		return ErrSidecarApprovalAuthority
+	if !self.clientLive() {
+		// api ended this device's client, so a statement it signs now would wait for a post that never lands
+		return fmt.Errorf("%w: the network ended this device's sign-in, so it takes no approval of its own: approve on another of the network's devices",
+			ErrSidecarDevicesPrecondition)
 	}
+	if err := self.admissionRefusal(authority, item); err != nil {
+		return err
+	}
+	signing := self.admissionSigning(authority, item)
 	if item.ProposalId != "" {
 		proposalId, err := hex.DecodeString(item.ProposalId)
 		if err != nil || len(proposalId) != sha256.Size {
@@ -69,7 +75,7 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	}
 	// a page Worker's admission carries §7.10's stale revocations of its member's other Workers (D-TEAM-29)
 	var workerId *Id
-	if sidecarIsPageWorker(request.Capabilities) || request.browser != nil && request.browser.Mode == BrowserAdmissionMemberPage {
+	if item.letsInBrowser(authority) {
 		workerId = &request.SidecarId
 	}
 	var confirm *protocol.OwnerConfirm
@@ -190,9 +196,9 @@ func (self *Sidecar) waitingDeviceBinding(ctx context.Context, identity *Sidecar
 	return binding, nil
 }
 
-// Opens an admission item for a member's new device, which PendingApprovals lists with its safety
-// number, over the request's identity key's hash, until a person decides it. A request's key must have a signing key's
-// length, so the number is never missing from an item a person may approve. Answers its id.
+// Opens an admission item for a member's new device, which PendingApprovals lists with its safety number, over the
+// request's identity key's hash, until a person decides it. A request's key must have a signing key's length, so the
+// number is never missing from an item a person may approve. Answers its id, the newer one of an item asked again.
 func (self *Sidecar) OpenAdmission(request *SidecarAdmissionRequest) (Id, error) {
 	if request == nil || !isSigningKeyLength(request.IdentityPublicKey) {
 		return Id{}, ErrSidecarApprovalUnknown
@@ -210,11 +216,10 @@ func (self *Sidecar) OpenAdmission(request *SidecarAdmissionRequest) (Id, error)
 		}
 		subject = append(subject, request.browser.identityBytes()...)
 	}
-	itemId := sidecarApprovalItemId(SidecarApprovalAdmission, subject, 0)
 	sidecarId := request.SidecarId
 	memberId := request.MemberId
-	record.open(&sidecarApprovalRecord{
-		ItemId:            itemId,
+	itemId := record.open(&sidecarApprovalRecord{
+		ItemId:            sidecarApprovalItemId(SidecarApprovalAdmission, subject, 0),
 		Kind:              SidecarApprovalAdmission,
 		SidecarId:         &sidecarId,
 		MemberId:          &memberId,

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The same run store backs the input witness, rate limits and gate. A
@@ -51,7 +53,7 @@ func testSafetyWorkflowOn(t *testing.T, world *testSafetyDecisionWorld, text str
 			AutoCapable: func(member Id) (bool, error) { return world.autoStates.AutoCapable(world.spend.laptop, member), nil },
 			Mode:        &testSafetyMode{auto: true, acknowledged: true},
 			Policy:      &testSafetyPolicy{kinds: safetyAutoKinds, admits: true},
-			Limits:      limits, Known: known, Classifier: &testSafetyClassifier{scoring: scoring}, Settings: settings, Clock: world.clock,
+			Limits:      limits, Known: known, Marks: &testSafetyMarks{}, Classifier: &testSafetyClassifier{scoring: scoring}, Settings: settings, Clock: world.clock,
 		},
 	}
 	for _, kind := range []SidecarActionKind{SidecarActionCalendarWrite, SidecarActionServiceWrite, SidecarActionTaintedSend} {
@@ -70,6 +72,10 @@ func testSafetyWorkflowOn(t *testing.T, world *testSafetyDecisionWorld, text str
 	}
 	world.autoOk.verdict = func(args *SafetyAutoArgs) *SafetyVerdict {
 		return SafetyAutoOk(t.Context(), args, env.sources)
+	}
+	// the gate signs only while the same sources still let auto decide, whatever the kind
+	world.stands = func(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction) error {
+		return safetyAutoStands(ctx, memberId, runId, action, env.sources)
 	}
 	return env
 }

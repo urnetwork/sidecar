@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -41,6 +43,8 @@ type FileEditorSettings struct {
 	PreviewCharCount int
 	// Maximum suggested alternatives for an ambiguous request. Default 5.
 	CardCount int
+	// How many tiers of §39.7 the best match of a session's words leads the next by to show its card alone. Default 2.
+	CardLeadTierCount int
 	// Maximum interval between sealed draft checkpoints. Default 3 seconds.
 	DraftInterval time.Duration
 	// Interval between retries while a file store is unavailable. Default 1 minute.
@@ -53,11 +57,21 @@ type FileEditorSettings struct {
 	NoticeByteCount int
 	// Most recent mounted file saves retained for prompt hooks. Default 4,096.
 	NoticeFileCount int
+	// Longest look into the person's vault for saves on their other devices, before a request of an agent that has read
+	// a repo's file. Default 2 seconds.
+	NoticeSyncTimeout time.Duration
+	// Versions of a file looked through for such a save. Default 16.
+	NoticeVersionCount int
+	// Such saves an agent keeps while their file's store is away, past which only the newest of each file and device
+	// stay. Default 256.
+	NoticeWaitingSaveCount int
+	// How long a name of the person's own editor a card shows.
+	OpenInByteCount int
 }
 
 // The limits set by §39.14 to §39.17.
 func DefaultFileEditorSettings() *FileEditorSettings {
-	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 48 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096}
+	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 48 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, CardLeadTierCount: 2, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096, NoticeSyncTimeout: 2 * time.Second, NoticeVersionCount: 16, NoticeWaitingSaveCount: 256, OpenInByteCount: 64}
 }
 
 // Only editable, valid utf-8 can be written back.
@@ -65,8 +79,12 @@ var ErrFileEditorReadOnly = errors.New("this file cannot be edited here")
 
 // A byte-preserving projection of the version the editor opened.
 type fileEditorText struct {
-	text    string
-	reason  string
+	text   string
+	reason string
+	// The media type of a file that is no text at all, such as an image, which only its card shows.
+	kind string
+	// Whether the editor can't take the bytes at all: no text, or text in another encoding.
+	foreign bool
 	mark    string
 	endings []string
 	newline string
@@ -81,7 +99,7 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 		return out
 	}
 	if len(content) > settings.EditByteCount {
-		out.reason = "Read only"
+		out.reason = fmt.Sprintf("Read only: past %d MiB", settings.EditByteCount/(1024*1024))
 	}
 	var order binary.ByteOrder
 	switch {
@@ -94,7 +112,7 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 		content = content[3:]
 	}
 	if order != nil {
-		out.reason = fileNotUtf8Reason
+		out.reason, out.foreign = fileNotUtf8Reason, true
 		content = content[2:]
 		if len(content)%2 != 0 {
 			return out
@@ -106,7 +124,11 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 		content = []byte(string(utf16.Decode(units)))
 	}
 	if bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
-		out.reason = fileNotUtf8Reason
+		out.reason, out.foreign = fileNotUtf8Reason, true
+		// a kind known by its signature is no text in some other encoding
+		if kind, _, _ := strings.Cut(http.DetectContentType(content), ";"); !strings.HasPrefix(kind, "text/") && kind != "application/octet-stream" {
+			out.kind, out.reason = kind, fileNotEditableReason
+		}
 		return out
 	}
 	out.text, out.endings = fileEditorLines(string(content))
@@ -117,10 +139,16 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 }
 
 // Map each display newline to the exact bytes it replaced. Bare carriage
-// returns are their own line endings too.
+// returns are their own line endings too. A text whose every line ends in
+// \n is its own display, with no endings to keep.
 func fileEditorLines(text string) (string, []string) {
+	returns := strings.Count(text, "\r")
+	if returns == 0 {
+		return text, nil
+	}
 	var normalized strings.Builder
-	var endings []string
+	normalized.Grow(len(text))
+	endings := make([]string, 0, returns+strings.Count(text, "\n")-strings.Count(text, "\r\n"))
 	for {
 		at := strings.IndexAny(text, "\r\n")
 		if at < 0 {
@@ -161,21 +189,30 @@ func (self *fileEditorText) encode(text string) ([]byte, error) {
 		return nil, ErrFileEditorReadOnly
 	}
 	text, _ = fileEditorLines(text)
+	result := make([]byte, 0, len(self.mark)+len(text)+len(self.endings))
+	result = append(result, self.mark...)
+	if len(self.endings) == 0 {
+		// Every line of the opened version ends in \n, so there is no
+		// separator to give back and no line to match.
+		result = append(result, text...)
+		if len(result) > self.limit {
+			return nil, ErrFileEditorReadOnly
+		}
+		return result, nil
+	}
 	changes, _, lines := gitMyers([]byte(self.text), []byte(text), DefaultGitDiffSettings())
-	var result bytes.Buffer
-	result.WriteString(self.mark)
 	next, old := 0, 0
 	emit := func(until, matched int) {
 		for next < until {
 			raw, ended := bytes.CutSuffix(lines[next], []byte("\n"))
-			result.Write(raw)
+			result = append(result, raw...)
 			inherited := next < matched
 			if ended {
 				ending := self.newline
 				if inherited && old < len(self.endings) {
 					ending = self.endings[old]
 				}
-				result.WriteString(ending)
+				result = append(result, ending...)
 			}
 			next++
 			if inherited {
@@ -190,10 +227,10 @@ func (self *fileEditorText) encode(text string) ([]byte, error) {
 		old = change.Start1 + change.Count1
 	}
 	emit(len(lines), len(lines))
-	if result.Len() > self.limit {
+	if len(result) > self.limit {
 		return nil, ErrFileEditorReadOnly
 	}
-	return result.Bytes(), nil
+	return result, nil
 }
 
 // A clean result needs an unchanged, unique line in each gap. Repeats

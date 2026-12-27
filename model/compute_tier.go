@@ -4,6 +4,7 @@
 //	ComputeTierGetInTx  one network's tier, locked where asked
 //	ComputeTierGet      one network's tier, read alone: what GET api/compute/tiers answers of the network
 //	ComputeTierPutInTx  a tier written whole, made where the network has none
+//	ComputeTierReport   the sidecar whose app reported the store purchase a tier stands on, the first report's
 //
 // A row holds the tier a network's current period paid for, where it was bought (Stripe, the App Store or Play), the
 // market's reference that keeps across renewals (Stripe's subscription id, the App Store's original transaction id,
@@ -22,7 +23,7 @@ import (
 )
 
 // compute_tier's columns, in the order computeTierQuery scans them.
-const computeTierColumns = `network_id, tier, market, market_ref, period_start, period_end, state, update_time`
+const computeTierColumns = `network_id, tier, market, market_ref, period_start, period_end, state, update_time, store_sidecar_id`
 
 // Read tier rows through the supplied connection or transaction.
 func computeTierQuery(ctx context.Context, querier operator.DbQuerier, sql string, args ...any) ([]*ComputeTier, error) {
@@ -35,7 +36,7 @@ func computeTierQuery(ctx context.Context, querier operator.DbQuerier, sql strin
 	for rows.Next() {
 		row := &ComputeTier{}
 		var tier, market, state int16
-		err := rows.Scan(&row.NetworkId, &tier, &market, &row.MarketRef, &row.PeriodStart, &row.PeriodEnd, &state, &row.UpdateTime)
+		err := rows.Scan(&row.NetworkId, &tier, &market, &row.MarketRef, &row.PeriodStart, &row.PeriodEnd, &state, &row.UpdateTime, &row.StoreSidecarId)
 		if err != nil {
 			return nil, err
 		}
@@ -92,8 +93,8 @@ func ComputeTierPutInTx(env operator.Env, ctx context.Context, tx operator.DbTx,
 	row.PeriodEnd = row.PeriodEnd.UTC()
 	row.UpdateTime = now.UTC()
 	_, err := tx.Exec(ctx, `
-		INSERT INTO compute_tier (network_id, tier, market, market_ref, period_start, period_end, state, update_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO compute_tier (network_id, tier, market, market_ref, period_start, period_end, state, update_time, store_sidecar_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (network_id) DO UPDATE SET
 			tier = EXCLUDED.tier,
 			market = EXCLUDED.market,
@@ -101,7 +102,35 @@ func ComputeTierPutInTx(env operator.Env, ctx context.Context, tx operator.DbTx,
 			period_start = EXCLUDED.period_start,
 			period_end = EXCLUDED.period_end,
 			state = EXCLUDED.state,
-			update_time = EXCLUDED.update_time
-	`, row.NetworkId, int16(row.Tier), int16(row.Market), row.MarketRef, row.PeriodStart, row.PeriodEnd, int16(row.State), row.UpdateTime)
+			update_time = EXCLUDED.update_time,
+			store_sidecar_id = EXCLUDED.store_sidecar_id
+	`, row.NetworkId, int16(row.Tier), int16(row.Market), row.MarketRef, row.PeriodStart, row.PeriodEnd, int16(row.State), row.UpdateTime, row.StoreSidecarId)
 	return err
+}
+
+// Names sidecarId as the device whose app reported the store purchase networkId's tier stands on (§48.6), where the row
+// holds that subscription and no report has named one yet, and reports whether it did. It changes nothing a person
+// pays or is granted.
+func ComputeTierReport(env operator.Env, ctx context.Context, networkId operator.Id, market ComputeMarket, marketRef string, sidecarId operator.Id) (bool, error) {
+	var zero operator.Id
+	if networkId == zero || sidecarId == zero || marketRef == "" || !market.Store() {
+		return false, fmt.Errorf("%w: a store report names its network, a store, its subscription and a sidecar", ErrComputeLotArgs)
+	}
+	db, err := env.Db()
+	if err != nil {
+		return false, err
+	}
+	named := false
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		result, err := tx.Exec(ctx, `
+			UPDATE compute_tier SET store_sidecar_id = $4
+			WHERE network_id = $1 AND market = $2 AND market_ref = $3 AND store_sidecar_id IS NULL
+		`, networkId, int16(market), marketRef, sidecarId)
+		if err != nil {
+			return err
+		}
+		named = result.RowsAffected == 1
+		return nil
+	}, operator.DbIsolationReadCommitted)
+	return named, err
 }

@@ -166,6 +166,8 @@ type DaemonBridgeFilingReply struct {
 	// This host's overlay address a map answers on, and whether this call filed it.
 	Address      string `json:"address,omitempty"`
 	AddressFiled bool   `json:"address_filed,omitempty"`
+	// The prefix of the block senders reach a remapped route's subnet by, host bits kept.
+	Exposed string `json:"exposed,omitempty"`
 	// bridge.forward's listener.
 	Forward *DaemonBridgeForwardStatus `json:"forward,omitempty"`
 	// bridge.close ended a forward the daemon held.

@@ -20,10 +20,7 @@ func sealExactWriter(t *testing.T) (*evsTestWriter, *deviceSealFile) {
 	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_SECRET
 	writer.world.config.repo.OwnerMemberId = evsTestId("seal owner").Bytes()
 	writer.server.know(sealTestPath, "unrelated")
-	writer.server.format2 = true
 	writer.world.headOnlyExact = true
-	writer.test.client.EnableFormat2Reader()
-	writer.test.client.SetFormat2Source(func() bool { return true })
 	err := writeDeviceSealPaths(t.Context(), writer.test.client, writer.world.repoId,
 		[]*deviceSealWrite{{Path: sealTestPath, Content: []byte("seed"), Versionless: true}}, nil)
 	if err != nil {
@@ -46,8 +43,6 @@ func sealColdWriter(t *testing.T, writer *evsTestWriter) *EvsClient {
 	cold.args.Config = writer.test.client.args.Config
 	cold.args.Sign = writer.test.client.args.Sign
 	cold.args.Identity = writer.test.client.args.Identity
-	cold.EnableFormat2Reader()
-	cold.SetFormat2Source(func() bool { return true })
 	if cold.refEpochState(writer.world.repoId, writer.world.refId) != nil {
 		t.Fatal("the new client already had ref state")
 	}
@@ -135,5 +130,19 @@ func TestDeviceSealExactWriteRefusesStaleOrUnsupportedHead(t *testing.T) {
 				t.Fatalf("the refused attempt changed the stored record: %v", err)
 			}
 		}(t)
+	}
+}
+
+// A secret is written versionless from its first version on, so nothing it held stays once it is replaced.
+func TestASecretIsWrittenVersionless(t *testing.T) {
+	writer, _ := sealExactWriter(t)
+	const path = "later.json"
+	writer.server.know(path)
+	if err := writeDeviceSealPaths(t.Context(), writer.test.client, writer.world.repoId,
+		[]*deviceSealWrite{{Path: path, Content: []byte("secret"), Versionless: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if versioning := writer.entry(t, path).GetVersioning(); versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
+		t.Errorf("the secret has versioning %d", versioning)
 	}
 }

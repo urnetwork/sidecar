@@ -8,7 +8,7 @@
 //	join      CompleteStoreJoin, once the device's admission to the network store and the store's signed designation
 //	          verified and the person compared the safety number over the store's Genesis (storage-network-store's
 //	          join): InUse becomes the network store Current names, dialed under that Genesis. Until then the device
-//	          keeps using its island
+//	          keeps using its island. An island joins the hosted store's log the same way (completeHostedStoreJoin)
 //	move      CompleteStoreMove, at the end of a move this device runs (BeginStoreMove): InUse becomes Current. While
 //	          the move is open nothing else moves InUse
 //	moved     FollowStoreMoved, where the store in use answered 409 MOVED (evs, naming the destination's mode) or 409
@@ -75,6 +75,25 @@ func storageSwitchAllowed(inUse StorageStoreRef, current StorageStoreRef, reason
 		return !moving
 	default:
 		return !moving && storageRefreshMoves(inUse, current, provisional)
+	}
+}
+
+// Tells the revocation check where the network's log is: with the store this device's clients use, as the tracker holds it
+// or the record kept it from before a restart. Nothing is refreshed, since the check runs while the generation ends.
+func init() {
+	sidecarLogHeldLocally = func(sidecar *Sidecar) bool {
+		tracker := sidecar.storeTracker()
+		tracker.stateLock.Lock()
+		inUse, known := tracker.inUse, tracker.initialized && !tracker.provisional
+		tracker.stateLock.Unlock()
+		if !known {
+			record, err := sidecar.storageStateRecord()
+			if err != nil || record.StoreInUse == nil {
+				return false
+			}
+			inUse = StorageStoreRef{Mode: record.StoreInUse.Mode}
+		}
+		return !storageRefHosted(inUse)
 	}
 }
 
@@ -249,7 +268,7 @@ func (self *Sidecar) verifiedMovedStoreGenesis(source StorageStoreRef, destinati
 }
 
 // Completes a verified migration to the mode, holder and Genesis in its durable handoff. The tier or designation
-// must still name that destination. A failed check or durable write leaves the current selection in use.
+// must still name that destination, but for a store that moved down whole into this device (StoreArriving). A failed check or durable write leaves the current selection in use.
 func (self *Sidecar) CompleteStoreMoveTo(expected StorageStoreRef) (StorageStoreRef, error) {
 	tracker := self.storeTracker()
 	tracker.notifyLock.Lock()
@@ -258,6 +277,11 @@ func (self *Sidecar) CompleteStoreMoveTo(expected StorageStoreRef) (StorageStore
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
 	target := storageStateStoreRef(expected)
+	if record, err := self.storageStateRecord(); err == nil && record.StoreMoveOpen && record.StoreArriving != nil &&
+		storageSameStore(StorageStoreRef(*record.StoreArriving), expected) {
+		// the store arrived here whole, its hosted copies freed, whatever the tier names since
+		current, known = StorageStoreRef(*record.StoreArriving).clone(), true
+	}
 	if !known || !target.valid() || len(expected.GenesisSha256) != sha256.Size || current.Mode != expected.Mode ||
 		!storageSameStore(current, expected) {
 		tracker.stateLock.Lock()
@@ -278,19 +302,31 @@ func (self *Sidecar) CompleteStoreJoin(genesisSha256 []byte) (StorageStoreRef, e
 
 // Completes a verified join only if holderId still names the designated holder. A nil holderId uses Current.
 func (self *Sidecar) completeStoreJoin(genesisSha256 []byte, holderId *Id) (StorageStoreRef, error) {
+	return self.completeJoin(genesisSha256, "the designated network store", func(current StorageStoreRef) bool {
+		return current.Mode == StorageModeNetwork && current.HolderId != nil && (holderId == nil || *holderId == *current.HolderId)
+	})
+}
+
+// An island's join to the hosted store's log verified (storage_join_hosted.go): InUse becomes the hosted store under
+// genesisSha256 only while the tier still names it.
+func (self *Sidecar) completeHostedStoreJoin(genesisSha256 []byte) (StorageStoreRef, error) {
+	return self.completeJoin(genesisSha256, "the hosted store", storageRefHosted)
+}
+
+// Moves InUse to Current under genesisSha256 where named holds of it; store says in words what a join needs.
+func (self *Sidecar) completeJoin(genesisSha256 []byte, store string, named func(current StorageStoreRef) bool) (StorageStoreRef, error) {
 	tracker := self.storeTracker()
 	tracker.notifyLock.Lock()
 	defer tracker.notifyLock.Unlock()
 
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	if len(genesisSha256) != sha256.Size || !known || current.Mode != StorageModeNetwork || current.HolderId == nil ||
-		(holderId != nil && *holderId != *current.HolderId) {
+	if len(genesisSha256) != sha256.Size || !known || !named(current) {
 		inUse, _, err := tracker.moveWithNotifyLock(&current, nil, storageSwitchRefresh, known)
 		if err != nil {
 			return inUse, err
 		}
-		return inUse, fmt.Errorf("%w: a join needs the designated network store and its Genesis", ErrStorageMoveUnnamed)
+		return inUse, fmt.Errorf("%w: a join needs %s and its Genesis", ErrStorageMoveUnnamed, store)
 	}
 	inUse, atCurrent, err := tracker.moveWithNotifyLock(&current, genesisSha256, storageSwitchNamed, known)
 	if err != nil {

@@ -102,10 +102,21 @@ var (
 	errMcpLocked           = NewMcpError(McpCodeFailedPrecondition, "the keychain is locked: only the person can open it, in the URnetwork app or with ur unlock in their own terminal", false)
 	errMcpUnenrolled       = NewMcpError(McpCodeFailedPrecondition, "this device is not enrolled in the network: run ur login in your own terminal", false)
 	errMcpCanceled         = NewMcpError(McpCodeFailed, "the call was canceled", true)
+	// the store, its keys or a token for them gave no answer, or a write's answer was lost (sidecar.StoreUnanswered)
+	errMcpStoreUnanswered = NewMcpError(McpCodeUnavailable, "this network's store does not answer now: send the same call "+
+		"again later, and after a write first read whether it was kept", true)
+	// what the call needs of the network has not reached this device yet
+	errMcpKeyWaits = NewMcpError(McpCodeUnavailable, "this device has no key of the repo yet, and waits for another of "+
+		"the network's devices to give it one: send the same call again once the repo has synced", true)
+	errMcpStartUnread = NewMcpError(McpCodeUnavailable, "this device has not read the network's log to its end since it "+
+		"started, so it writes nothing yet: send the same call again in a moment", true)
 	// EVS_HOLDER_OFFLINE (§16.5's offline row, D-MCP-36): on Community another device holds the network's store and
 	// cannot be reached, and the call needs it; the same call answers once it is back, never waited out here
 	errMcpHolderOffline = NewMcpError(McpCodeUnavailable, sidecar.EvsHolderOfflineCode+": the device that holds this "+
 		"network's store is offline: send the same call again once it is back", true)
+	// the same for a repo that a move of the network's store has yet to bring to the hosted store
+	errMcpRepoMoving = NewMcpError(McpCodeUnavailable, sidecar.EvsHolderOfflineCode+": the repo is still moving to this "+
+		"network's hosted store: send the same call again once it is there", true)
 	// MAIL_ON_RECEIVER (§16.5, D-MCP-41): on Community this device's store holds no mail repos and it is not paired
 	// with the receiver, so its mail tools read and send nothing; its data names the receiver where sockets' list
 	// shows it, ids only (I-13)
@@ -115,15 +126,15 @@ var (
 	// pairing with a phone receiver; QD-1683): it fails closed
 	errMcpMailRemoteInternet = NewMcpError(McpCodeFailedPrecondition, "this device sends mail through another of "+
 		"your devices, and neither can send internet mail: send it from a desktop paired with that device: nothing was sent", false)
-	// A paired device's send asking a template's uses: not built for remote mail, so it fails closed
-	errMcpMailRemoteGated = NewMcpError(McpCodeRefused, "this device sends mail through another of your devices, "+
-		"and a send asking an approval for several mails cannot go that way yet: send each alone: nothing was sent", false)
 )
 
 // errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
 func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {
 	refusal := *errMcpHolderOffline
 	if offline != nil {
+		if offline.Moving {
+			refusal = *errMcpRepoMoving
+		}
 		refusal.Offline = mcpHolderOffline(offline.HolderId, offline.Holder, offline.Since)
 	}
 	return &refusal
@@ -179,16 +190,22 @@ func mcpWireError(err error) error {
 	if errors.Is(err, sidecar.ErrMailRemoteSendInternet) {
 		return errMcpMailRemoteInternet.wire()
 	}
-	if errors.Is(err, sidecar.ErrMailRemoteSendGated) {
-		return errMcpMailRemoteGated.wire()
-	}
 	switch {
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):
 		return errMcpLocked.wire()
 	case errors.Is(err, sidecar.ErrSidecarNoIdentity):
 		return errMcpUnenrolled.wire()
+	case errors.Is(err, sidecar.ErrConfigStartUnread):
+		return errMcpStartUnread.wire()
+	case errors.Is(err, sidecar.ErrEvsReplyLate):
+		// the client's own bound, which ends the request with a cancel that no caller made
+		return errMcpStoreUnanswered.wire()
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return errMcpCanceled.wire()
+	case sidecar.StoreUnanswered(err):
+		return errMcpStoreUnanswered.wire()
+	case sidecar.EvsKeyWaits(err):
+		return errMcpKeyWaits.wire()
 	}
 	return errMcpFailed.wire()
 }

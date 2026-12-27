@@ -391,7 +391,16 @@ func (self *mailIndexContent) listMessages(ctx context.Context) (map[string]*mai
 		}
 		for _, n := range numbers {
 			segment, _, err := self.store.Read(ctx, MailIndexPath(month, n), mailIndexSegmentReadMaxByteCount)
-			if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) {
+			if errors.Is(err, ErrEvsErased) {
+				// evs's cached head can still name the version an erasure's CLOSURE replaced: the one standing now holds
+				// the segment's other messages
+				if reader, ok := self.store.(interface {
+					readFresh(context.Context, string, int) ([]byte, uint64, error)
+				}); ok {
+					segment, _, err = reader.readFresh(ctx, MailIndexPath(month, n), mailIndexSegmentReadMaxByteCount)
+				}
+			}
+			if errors.Is(err, ErrEvsPathAbsent) || mailStoreUnopened(err) {
 				continue
 			}
 			if err != nil {

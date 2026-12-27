@@ -246,7 +246,8 @@ func (self *Authority) AgentOnly() bool {
 }
 
 // The birth, at the enclave's own address. A session the plain front
-// relays is refused, and a second birth is.
+// relays is refused, and a second birth is. An error beside a birth is its
+// audit entry's alone: the network is born, and the code is shown only here.
 func (self *Authority) Birth(ctx context.Context, session *Session, incarnation string) (*Birth, error) {
 	if session == nil || session.Fronted {
 		return nil, ErrFronted
@@ -284,8 +285,7 @@ func (self *Authority) Birth(ctx context.Context, session *Session, incarnation 
 	if err != nil {
 		return nil, err
 	}
-	self.Audit.Append(ctx, &AuditEntry{Kind: AuditBirth, Subject: incarnation, ClientId: session.ClientId, Time: self.Now()})
-	return birth, nil
+	return birth, self.Audit.Append(ctx, &AuditEntry{Kind: AuditBirth, Subject: incarnation, ClientId: session.ClientId, Time: self.Now()})
 }
 
 // Whether incarnation holds the account's authority: a config_signer and
@@ -315,8 +315,10 @@ func (self *Authority) Replace(ctx context.Context, running string, successor st
 	if running != self.current || self.lost {
 		return ErrNotCurrent
 	}
+	if err := self.Audit.Append(ctx, &AuditEntry{Kind: AuditReplacement, Subject: successor, Time: self.Now()}); err != nil {
+		return err
+	}
 	self.current = successor
-	self.Audit.Append(ctx, &AuditEntry{Kind: AuditReplacement, Subject: successor, Time: self.Now()})
 	return nil
 }
 
@@ -329,7 +331,8 @@ func (self *Authority) Lost() {
 
 // The agent presents its recovery code to the next incarnation over a
 // session that ends there. Alone, it is admitted at once; with a device, it
-// waits out the veto window.
+// waits out the veto window. An error beside a recovery is its audit entry's
+// alone: the incarnation is admitted.
 func (self *Authority) Recover(ctx context.Context, session *Session, incarnation string, code string) (*Recovery, error) {
 	if session == nil || session.Fronted {
 		return nil, ErrFronted
@@ -350,8 +353,7 @@ func (self *Authority) Recover(ctx context.Context, session *Session, incarnatio
 	if self.agentOnly && len(self.personDevices) == 0 {
 		self.current = incarnation
 		self.lost = false
-		self.Audit.Append(ctx, &AuditEntry{Kind: AuditRecovery, Subject: incarnation, ClientId: session.ClientId, Time: self.Now()})
-		return &Recovery{Admitted: true}, nil
+		return &Recovery{Admitted: true}, self.Audit.Append(ctx, &AuditEntry{Kind: AuditRecovery, Subject: incarnation, ClientId: session.ClientId, Time: self.Now()})
 	}
 	settings := self.Settings
 	if settings == nil {
@@ -362,7 +364,9 @@ func (self *Authority) Recover(ctx context.Context, session *Session, incarnatio
 
 // A person joins as an Owner. Their device verifies the enclave's evidence
 // first; with good evidence it becomes a config_signer and the network is
-// no longer agent-only.
+// no longer agent-only. What the agent acknowledged and answered is handed
+// back only here, so an audit that can't be read or written attaches no one,
+// and the device tries again.
 func (self *Authority) PersonAttaches(ctx context.Context, device string, incarnation string) (*Attachment, error) {
 	if err := self.Evidence.Check(ctx, incarnation); err != nil {
 		return nil, ErrEvidence
@@ -373,11 +377,19 @@ func (self *Authority) PersonAttaches(ctx context.Context, device string, incarn
 		self.personDevices = append(self.personDevices, device)
 		return &Attachment{}, nil
 	}
+	acknowledged, err := self.Audit.Entries(ctx, AuditDisclosureAck)
+	if err != nil {
+		return nil, err
+	}
+	answered, err := self.Audit.Entries(ctx, AuditApprovalAnswer)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.Audit.Append(ctx, &AuditEntry{Kind: AuditPersonAttached, Subject: device, Time: self.Now()}); err != nil {
+		return nil, err
+	}
 	self.agentOnly = false
 	self.personDevices = append(self.personDevices, device)
-	acknowledged, _ := self.Audit.Entries(ctx, AuditDisclosureAck)
-	answered, _ := self.Audit.Entries(ctx, AuditApprovalAnswer)
-	self.Audit.Append(ctx, &AuditEntry{Kind: AuditPersonAttached, Subject: device, Time: self.Now()})
 	return &Attachment{Acknowledged: acknowledged, Answered: answered}, nil
 }
 

@@ -130,10 +130,13 @@ func (self *gkmExternalBase) Process(message []byte) (MlsStagedCommit, error) {
 // epochs past its own by catch-up or resync, and the ladder below whatever it newly opened, after a re-formed group
 // is followed and this device's own re-form finished where it may be (QD-1143). A device that holds nothing of the
 // repo yet takes its first wrap if one stands. In KeyDelivery mode it then answers late asks. See the file header
-// for what waits.
+// for what waits. A flow of the repo under way is waited for until ctx ends, as a sign-out's look at an inbox's key does
+// (HandOnRepoKey): gkm may keep that flow for as long as it likes.
 func (self *GkmGroupClient) SyncRepo(ctx context.Context, repoId Id) error {
 	manager := self.manager(repoId)
-	manager.flowLock.Lock()
+	if err := manager.flowLock.LockWithin(ctx); err != nil {
+		return err
+	}
 	defer manager.flowLock.Unlock()
 	state, err := self.keyState(repoId)
 	if err != nil {
@@ -150,9 +153,12 @@ func (self *GkmGroupClient) SyncRepo(ctx context.Context, repoId Id) error {
 		}
 	}
 	// this device's own re-form left at its finishing phase is finished once gkm takes its rotation, tried at most once
-	// a ReformResumeInterval; one gkm refuses, repo/ not active yet, leaves the sync to go on in the group it holds
-	if err := manager.resumeReformInFlow(ctx, state); err != nil && self.log.V(1).Enabled() {
-		self.log.Infof("[gkm]the re-form did not finish: %v", err)
+	// a ReformResumeInterval; one gkm refuses, repo/ not active yet, leaves the sync to go on in the group it holds. It
+	// signs, so an unconfirmed state waits here for the verified one
+	if verified, _ := self.currentState(); verified == state {
+		if err := manager.resumeReformInFlow(ctx, state); err != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[gkm]the re-form did not finish: %v", err)
+		}
 	}
 	if self.args.Mls == nil {
 		if err := manager.takeGenerationsInFlow(ctx, state); err != nil {
@@ -163,7 +169,8 @@ func (self *GkmGroupClient) SyncRepo(ctx context.Context, repoId Id) error {
 		}
 		return manager.answerLateInFlow(ctx)
 	}
-	if err := manager.takeGenerationsInFlow(ctx, state); err != nil && !errors.Is(err, ErrGkmKeyMissing) {
+	// a repo gkm has no placement of has no epochs to follow either
+	if err := manager.takeGenerationsInFlow(ctx, state); err != nil && (!errors.Is(err, ErrGkmKeyMissing) || IsGkmStatus(err, http.StatusNotFound)) {
 		return err
 	}
 	if err := manager.syncEpochsInFlow(ctx, state); err != nil {
@@ -335,6 +342,10 @@ func (self *GkmGroupClient) hintedReformOf(ctx context.Context, repoId Id, group
 		return Id{}, false
 	}
 	form, err := gkmParseGroupForm(state, repoId, newest)
+	if errors.Is(err, ErrGkmMovedFormUnvouched) {
+		// following it judges who vouches for it
+		err = nil
+	}
 	if err != nil || form.previousGroupId == (Id{}) {
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[gkm]%s the newest GroupForm names a hinted group and re-forms none that verifies: %v", repoId, err)
@@ -374,7 +385,15 @@ func (self *gkmGroupManager) syncEpochsInFlow(ctx context.Context, state GkmAuth
 		if err != nil {
 			return err
 		}
-		if len(standing.GetEpochs()) == 0 {
+		stands := 0 < len(standing.GetEpochs())
+		if !stands {
+			// a move's source or destination holds the repo in part, which is no rollback
+			stands, err = client.pinnedEpochStands(ctx, self.repoId, pins)
+			if err != nil {
+				return err
+			}
+		}
+		if !stands {
 			return client.pinForked(self.repoId, pins, HeadForkGroup, pins.groupHead(), nil, nil, true, "gkm serves no epoch at or past the one this device adopted")
 		}
 	}

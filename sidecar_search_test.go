@@ -69,6 +69,42 @@ func searchAppHost(settings *SidecarSettings) {
 	settings.Search.RemoteServe = false
 }
 
+// The cap on all is the settings' until the host gives one, then the host's last, 0 for none (§18.4's caps row).
+func TestSearchAllCacheByteCountFollowsTheHost(t *testing.T) {
+	sidecar := newSearchTestSidecar(t, func(settings *SidecarSettings) { settings.Search.AllCacheByteCount = 7 }).sidecar
+	if got := sidecar.SearchAllCacheByteCount(); got != 7 {
+		t.Errorf("before a report the cap is %d", got)
+	}
+	for _, c := range [][2]int64{{3, 3}, {0, 0}, {-1, 0}, {9, 9}} {
+		sidecar.SetSearchAllCacheByteCount(c[0])
+		if got := sidecar.SearchAllCacheByteCount(); got != c[1] {
+			t.Errorf("given %d the cap is %d, not %d", c[0], got, c[1])
+		}
+	}
+}
+
+// The host counts the bytes of every all this device keeps as free, and no bucket's: none before the first is kept.
+func TestSearchAllKeptByteCountIsEveryAlls(t *testing.T) {
+	sidecar := newSearchTestSidecar(t, searchAppHost).sidecar
+	if got := sidecar.SearchAllKeptByteCount(); got != 0 {
+		t.Fatalf("an empty cache keeps %d bytes of all", got)
+	}
+	cache, err := sidecar.SearchCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := &testSearchCacheWorld{cache: cache}
+	want := int64(0)
+	for range 2 {
+		repoId, refId := NewId(), NewId()
+		want += world.putPartition(t, repoId, refId, SearchCachePartition{All: true}, ".ur-index/i1/a/0")
+		world.putPartition(t, repoId, refId, SearchCachePartition{StartDay: 20000}, ".ur-index/i1/b/20000/0")
+	}
+	if got := sidecar.SearchAllKeptByteCount(); got != want || want == 0 {
+		t.Errorf("two repos' alls take %d bytes, not %d", got, want)
+	}
+}
+
 // The events raised so far.
 func (self *searchTestSidecar) raised() []SidecarEvent {
 	self.stateLock.Lock()

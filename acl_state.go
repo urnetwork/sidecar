@@ -238,7 +238,9 @@ func (self *aclRule) hasSrcAtom(atomIndex int32) bool {
 const AclSubjectClassPaired AclSubjectClass = AclSubjectClassOther + 1
 
 // The actions a paired device's rules may hold: a rule holding any other is none of its rules, so a rule that mixes
-// reach with a read, a send or a publish gives it nothing (the closed direction).
+// reach with a read, a send or a publish gives it nothing (the closed direction). With no document the head's one rule
+// for a member's devices is such a mix, I-10's disclosed allow-all, and D-ACL-29 gives a paired device its reach: a
+// search for a dial or a route alone finds it (impliedReachRules), and no other search does.
 const aclPairedActions = uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_DIAL) |
 	uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_ROUTE) |
 	uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_SSH)
@@ -246,6 +248,36 @@ const aclPairedActions = uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_DIAL) |
 // Whether the rule is one a paired device may be in the src of: reach actions alone.
 func (self *aclRule) pairedReach() bool {
 	return self.actions != 0 && self.actions&^aclPairedActions == 0
+}
+
+// Whether local holds every dial and route rule a head wrote into these rows, and so their ports and prefixes: a local
+// policy compiled from that head holds each of its rules (AclLocalPolicy.Rules), and one of another head lacks those
+// that changed. An activated grant's are its own sealed detail's.
+func (self *AclState) reachDetailHeld(local *AclLocalPolicy) bool {
+	for index := range self.rules {
+		rule := &self.rules[index]
+		if rule.actions&aclReachActions != 0 && len(rule.row.GetSourceRuleId()) == 0 && local.Rule(rule.row.GetRuleId()) == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether the rule is one of the implicit document's that holds a dial or a route beside other actions, on rows with no
+// document: never an activated grant, which a paired device takes none of.
+func (self *AclState) impliedReach(rule *aclRule) bool {
+	return !self.HasDocument() && rule.enabled && len(rule.row.GetSourceRuleId()) == 0 &&
+		rule.actions&aclReachActions != 0 && !rule.pairedReach()
+}
+
+// Word w of the rules the sidecar is in the src of for a search of actions: srcRules', and for a paired device's dial or
+// route impliedReachRules' too.
+func (self *aclSidecarState) sourceRules(w int, actions uint32) uint64 {
+	word := self.srcRules[w]
+	if self.impliedReachRules != nil && actions&^aclReachActions == 0 {
+		word |= self.impliedReachRules[w]
+	}
+	return word
 }
 
 // What a view that knows §7.9's Indexers answers of IndexerSet.store (ConfigState's, config_indexer.go): the subjects of
@@ -280,9 +312,13 @@ type aclSidecarState struct {
 	// a Go app's Delegation admitted it (acl_go_app.go), signed by this device
 	goApp         bool
 	goAppDeviceId Id
-	memberId      Id
+	// a paired row of a device that was a member device before (configFormerMemberDevice), whose signatures of then stand
+	former   bool
+	memberId Id
 	// the one standing vault the agents' incarnation may use inside its signed interval (QD-1987)
 	agentsVaultId Id
+	// an agents' enclave that a publish grant of its own names (acl_enclave_publish.go); srcRules holds those alone
+	publishes bool
 	// the member that autogroup:self and approvers read: its member, or a tagged one's live sponsor
 	owner      Id
 	hasOwner   bool
@@ -291,6 +327,9 @@ type aclSidecarState struct {
 	atoms []int32
 	// rules it is in the src of
 	srcRules aclBits
+	// for a paired device with no document, the implicit rules it takes for a dial or a route alone (impliedReach); nil
+	// for any other
+	impliedReachRules aclBits
 	// dial rules whose subject targets name it
 	dialRules aclBits
 	// route rules whose via subjects name it: their via targets, or for a rule that names no via its advertisers
@@ -304,6 +343,8 @@ type aclSidecarState struct {
 	// §8.5's consent, from acl_consent.go's replay: whether a clause held, and the position it first did
 	hasConsent  bool
 	consentedAt uint64
+	// what it was consented for until the network's store left it, oldest first: a later admission needs its own consent
+	formerConsents []aclConsentSpan
 }
 
 // One indexed repo: its folded access log.
@@ -365,6 +406,9 @@ type AclState struct {
 	// by repo kind: rules with an evs action naming every repo of it, evs:kind:agent's, which a repo of the kind takes
 	// from its creation on, between bases included (QD-1433)
 	kindRepoRules map[protocol.RepoKind]aclBits
+	// the tag:mail kind default's compiled rules (aclKindRuleId), whose sources are the network's mail indexers. A base
+	// names the repos that stood at its fold; the default is every such repo's from its creation on (addMailIndexerRights)
+	mailIndexerRules aclBits
 
 	sidecarIndexes map[Id]int32
 	sidecars       []aclSidecarState
@@ -462,6 +506,7 @@ func NewAclState(rows *protocol.AclRows, view AclAuthView) (*AclState, error) {
 	self.judgeShareMakers()
 	self.replayConsent()
 	self.indexAgentsVaults()
+	self.indexEnclavePublishers()
 	self.judgeShares()
 	return self, nil
 }
@@ -585,6 +630,9 @@ func (self *AclState) indexRules() error {
 				return err
 			}
 		}
+		if err := self.classifyEnclaveShapes(rule, fmt.Sprintf("rules[%d]", i)); err != nil {
+			return err
+		}
 		for j, via := range row.GetVia() {
 			if err := self.classifyVia(rule, via, fmt.Sprintf("rules[%d].via[%d]", i, j)); err != nil {
 				return err
@@ -616,8 +664,13 @@ func (self *AclState) indexRules() error {
 	self.selfViaRules = newBits()
 	self.socketDialRules = newBits()
 	self.wildcardRepoRules = newBits()
+	self.mailIndexerRules = newBits()
+	mailReadRuleId, mailDepositRuleId := aclKindRuleId(aclMailIndexerReadRule), aclKindRuleId(aclMailIndexerDepositRule)
 	for i := range self.rules {
 		rule := &self.rules[i]
+		if ruleId := rule.row.GetRuleId(); bytes.Equal(ruleId, mailReadRuleId.Bytes()) || bytes.Equal(ruleId, mailDepositRuleId.Bytes()) {
+			self.mailIndexerRules.set(rule.index)
+		}
 		for _, atomIndex := range rule.srcAtoms {
 			self.srcRulesByAtom[atomIndex].set(rule.index)
 		}
@@ -1062,8 +1115,16 @@ func (self *AclState) indexSidecars(sidecarListedAtoms map[Id][]int32) {
 		if sidecar.paired {
 			// D-ACL-29: the member's atoms for reach rules alone
 			for j := range self.rules {
-				if rule := &self.rules[j]; sidecar.srcRules.has(rule.index) && !rule.pairedReach() {
-					sidecar.srcRules.clear(rule.index)
+				rule := &self.rules[j]
+				if !sidecar.srcRules.has(rule.index) || rule.pairedReach() {
+					continue
+				}
+				sidecar.srcRules.clear(rule.index)
+				if self.impliedReach(rule) {
+					if sidecar.impliedReachRules == nil {
+						sidecar.impliedReachRules = newBits()
+					}
+					sidecar.impliedReachRules.set(rule.index)
 				}
 			}
 		}
@@ -1121,6 +1182,7 @@ func (self *AclState) newSidecarState(sidecarId Id, facts *AclSidecar, listedAto
 	}
 	sidecar.paired = !sidecar.tagged && !sidecar.ephemeral && facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
 	if sidecar.paired {
+		sidecar.former = configFormerMemberDevice(row)
 		// no config writer whatever its member's role, and once a store indexer stands no admission (retire)
 		sidecar.configWriter = false
 		sidecar.valid = !self.storeIndexerStands
@@ -1195,6 +1257,14 @@ func (self *AclState) StoreIndexerStands() bool {
 func (self *AclState) Paired(sidecarId Id) bool {
 	sidecar := self.sidecarState(sidecarId)
 	return sidecar != nil && sidecar.paired
+}
+
+// Whether the sidecar is a pair of memberId's own that stands: admitted by the pair row, neither unpaired nor suspended,
+// and no store indexer standing, which ends every pair's admission.
+func (self *AclState) pairedFor(sidecarId Id, memberId Id) bool {
+	sidecar := self.sidecarState(sidecarId)
+	return sidecar != nil && sidecar.paired && sidecar.valid && sidecar.memberId == memberId &&
+		!sidecar.revoked && !sidecar.parked && !sidecar.suspended && !sidecar.memberGone
 }
 
 // Whether a rule's subject targets name the sidecar as a destination: an atom it holds, or its id.
@@ -1274,6 +1344,12 @@ func (self *AclState) Suspended(subjectId Id) bool {
 // log's other checks.
 func (self *AclState) suspendNames(subjectId Id) bool {
 	return self.suspended[subjectId]
+}
+
+// Whether the sidecar is suspended or parked: out of use until somebody restores it.
+func (self *AclState) held(sidecarId Id) bool {
+	sidecar := self.sidecarState(sidecarId)
+	return self.Suspended(sidecarId) || sidecar != nil && sidecar.parked
 }
 
 // The indexed sidecar, or nil.

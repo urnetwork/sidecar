@@ -985,7 +985,7 @@ func newEvsTestGitRules(t *testing.T) *evsTestGitRules {
 	publisher.writer.test.client.EnablePrefixRules(&EvsPrefixRulesArgs{
 		Sets:       func(ctx context.Context, repoId Id) ([]*AclPrefixRuleSet, error) { return slices.Clone(test.sets), nil },
 		AllowWrite: test.allowWrite,
-		Settings:   testAclPrefixSettingsOn(),
+		Settings:   DefaultAclPrefixSettings(),
 	})
 	evsLocalPublishSkipPrefixHook = func(update *evsGitPublishUpdate) bool { return test.breach }
 	t.Cleanup(func() { evsLocalPublishSkipPrefixHook = nil })
@@ -1524,7 +1524,7 @@ func TestEvsExportPrefixStopsAtABreach(t *testing.T) {
 	pendingSets := []*AclPrefixRuleSet{{At: 5, Signer: rules.admin.sidecarId, State: AclPrefixSetPending}}
 	pending.client.EnablePrefixRules(&EvsPrefixRulesArgs{
 		Sets:     func(ctx context.Context, repoId Id) ([]*AclPrefixRuleSet, error) { return pendingSets, nil },
-		Settings: testAclPrefixSettingsOn(),
+		Settings: DefaultAclPrefixSettings(),
 	})
 	_, err = pending.client.Repo(rules.world.repoId).Export(context.Background(), &EvsExportArgs{Dir: t.TempDir() + "/pending.git"})
 	if detail, _ := evsTestPrefixRefusal(err); detail != EvsPrefixDetailPending {

@@ -3,8 +3,8 @@ package evsservice
 // The count the hosted store's storage charge and its retention reserve read (DESIGN-SECOND-PASS.md §48.11's "The
 // retention reserve": "the network's held bytes, live and retained, as evs's count reports them", retained bytes at
 // full price, Q-TIER-30; tier-storage-retention-reserve). network_quota_state's stored count is the nightly pass's, moved
-// between nights by usage batches (§20.7), so the reserve follows a retained byte for exactly as long as the pass still
-// lists it, and lets it go at the first night that no longer does. A preservation hold's bytes leave the count at their
+// between nights by usage batches (§20.7), so the reserve follows a retained byte for exactly as long as it is stored, and
+// lets it go at the night that deletes it. A preservation hold's bytes leave the count at their
 // move to held (TestNightlyPassCountsAHeldDropAsDeleted, owner decision 184, Q-TIER-35).
 
 import (
@@ -15,8 +15,8 @@ import (
 )
 
 // An upload no push adopts (owner decision 203, §48.11's table: 49 to 75 hours) counts at full price every night it is
-// stored: at 25 h, at 49 h a minute short of its bound, and on the night orphan GC deletes it, whose count is read before
-// its GC. The next night it is out of the count, so the reserve returns its share at the next hour.
+// stored: at 25 h and at 49 h, a minute short of its bound. The night orphan GC deletes it no longer counts it (FI-13's
+// (c)), so the reserve returns its share at the next hour.
 func TestNightlyCountKeepsAnUnadoptedUploadUntilOrphanGcDeletesIt(t *testing.T) {
 	fixture := newNightlyFixture(t)
 	key, _, body := fixture.putSegment("unadopted upload")
@@ -45,10 +45,10 @@ func TestNightlyCountKeepsAnUnadoptedUploadUntilOrphanGcDeletesIt(t *testing.T) 
 		t.Fatalf("a minute short of its bound: %d bytes", count)
 	}
 
-	// the night GC deletes it still counts it: the count is read before the repo's GC
+	// the night GC deletes it no longer counts it
 	fixture.clock.Advance(24 * time.Hour)
 	result := fixture.runPass()
-	if count := stored("at 73 h", result); count != int64(len(body)) || result.Orphans.DeletedCount != 1 || fixture.stands(segmentCluster, key) {
+	if count := stored("at 73 h", result); count != 0 || result.Orphans.DeletedCount != 1 || fixture.stands(segmentCluster, key) {
 		t.Fatalf("the night it is deleted: %d bytes, %+v", count, result.Orphans)
 	}
 	fixture.clock.Advance(24 * time.Hour)

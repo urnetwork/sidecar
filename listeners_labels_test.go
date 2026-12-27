@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -247,7 +248,12 @@ func TestListenersLabelsLimitBoundsLabelsAndHidesApart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := add(labels, labelsPast, 3003); !errors.Is(err, ErrListenersLabelRefused) {
+		// the refusal tells the person which list is full and what makes room
+		words := "its limit of 2 hides; unhide one first"
+		if labelsPast {
+			words = "its limit of 2 labels; clear one first"
+		}
+		if err := add(labels, labelsPast, 3003); !errors.Is(err, ErrListenersLabelRefused) || !strings.Contains(err.Error(), words) {
 			t.Errorf("labels past %t: a new one of the kind past the limit: %v", labelsPast, err)
 		}
 		for _, port := range []uint16{8000, 8001} {

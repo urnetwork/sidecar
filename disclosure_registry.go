@@ -8,7 +8,7 @@
 //	         inference, enclave and connect taking any slug of lowercase ASCII letters, digits and inner hyphens
 //	         within IdSlugMaxByteCount. Listeners, approvals and support each have one id (listeners:publish,
 //	         approvals:auto, support:urnetwork), harness has the six attached harnesses' binary names (§7.12), and plan
-//	         has plan:chatgpt, plan:grok and plan:google (§30.13, §46.14).
+//	         has plan:chatgpt and plan:grok (§30.13).
 //	         §5.4's id list omits approvals:auto and inference:local, which §2.8 names, so the registry takes every
 //	         family §2.8 names
 //	text     the newest verified policy's disclosures line alone (§5.4, D-ATTEST-7), read through ComputeDisclosureSource,
@@ -76,7 +76,7 @@ const (
 	ComputeDisclosureFamilySupport ComputeDisclosureFamily = "support"
 	// Runs sent to an attached session, harness:<binary> (§7.12).
 	ComputeDisclosureFamilyHarness ComputeDisclosureFamily = "harness"
-	// A person's own plan, plan:<id> (§30.13, §46.14).
+	// A person's own plan, plan:<id> (§30.13).
 	ComputeDisclosureFamilyPlan ComputeDisclosureFamily = "plan"
 	// A person's own provider key, key:<provider>, key:custom for every address (DESIGN-THIRD-PASS §56.9).
 	ComputeDisclosureFamilyKey ComputeDisclosureFamily = "key"
@@ -92,7 +92,7 @@ var computeDisclosureFixedSlugs = map[ComputeDisclosureFamily][]string{
 	ComputeDisclosureFamilySupport:   {"urnetwork"},
 	ComputeDisclosureFamilyHarness:   {"claude", "codex", "grok", "agy", "gemini", "copilot"},
 	ComputeDisclosureFamilyModels:    {"tiers"},
-	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok, PlanIdGoogle},
+	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok},
 	ComputeDisclosureFamilyKey: {ProviderKeyAnthropic, ProviderKeyOpenAi, ProviderKeyGemini, ProviderKeyXai,
 		ProviderKeyOpenRouter, ProviderKeyCustom},
 }
@@ -629,6 +629,8 @@ type ComputeDisclosureList struct {
 	// policy_unavailable where the device holds no verified policy, and then no disclosure is listed: never an empty
 	// list in its place.
 	Unavailable string `json:"unavailable,omitempty"`
+	// Whether the apps show the staging banner (§5.4): a staging build's device holds a staging policy still in force.
+	Staging bool `json:"staging,omitempty"`
 }
 
 // The name the registry's component registers under.
@@ -720,11 +722,15 @@ func (self *Sidecar) ComputeDisclosures(ctx context.Context, locale string) (*Co
 }
 
 // The list the component answers: the registry's, with each view's acknowledgment and mark (disclosure_check.go), its
-// texts and its coverage read from one policy.
+// texts and its coverage read from one policy, and whether a staging banner is due.
 func (self *computeDisclosureComponent) list(ctx context.Context, locale string) (*ComputeDisclosureList, error) {
 	snapshot, err := self.registry.current()
 	if err != nil {
 		return nil, err
 	}
-	return self.withAcks(ctx, self.registry.listOf(snapshot, locale), snapshot.disclosures), nil
+	list := self.registry.listOf(snapshot, locale)
+	if gate, err := self.sidecar.ComputePolicyGate(); err == nil && gate != nil {
+		list.Staging = gate.Staging()
+	}
+	return self.withAcks(ctx, list, snapshot.disclosures), nil
 }

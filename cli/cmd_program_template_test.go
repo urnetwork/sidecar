@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -80,5 +82,92 @@ func TestUrProgramTemplateImportLabel(t *testing.T) {
 	label := urProgramImportSheetText(sheet)
 	if !strings.Contains(label, "changed from Guardrails 1.0") || strings.ContainsRune(label, '\u202e') {
 		t.Errorf("unsafe import label %q", label)
+	}
+}
+
+// A measured model's figures and line are words from the release. An unmeasured one gets neither.
+func TestUrProgramTemplateMeasuredText(t *testing.T) {
+	preview := &sidecar.ProgramTemplatePreview{Name: "Guardrails", CreatePriceNanoUsd: 90_000_000}
+	if text := urProgramTemplateText(preview); strings.Contains(text, "In our tests") || !strings.Contains(text, "Runs in your agents' enclave, and you don't have one yet. Create remote harness, $0.09 an hour.") {
+		t.Fatalf("unmeasured preview %q", text)
+	}
+	preview.Tests = &sidecar.ProgramTemplateTests{Summary: "In our tests, 80% of tasks finished with model-a."}
+	preview.Line = &sidecar.ProgramTemplateLine{Path: "AGENTS.md", Text: "Run make lint before you finish", Summary: "In our tests, this line raised goodput by 20% with model-a."}
+	text := urProgramTemplateText(preview)
+	for _, want := range []string{preview.Tests.Summary, "Adds to AGENTS.md: Run make lint before you finish", preview.Line.Summary} {
+		if !strings.Contains(text, want+"\n") {
+			t.Errorf("%q is missing from %q", want, text)
+		}
+	}
+}
+
+// An install at a terminal ends with the first run's own line, so a pull request the person declined never reads as one
+// that still waits for them.
+func TestUrProgramTemplateEnd(t *testing.T) {
+	program := sidecar.NewId()
+	named := "Program " + program.String() + ", branch ur/guardrails/install\n"
+	for name, one := range map[string]struct {
+		result sidecar.ProgramTemplateResult
+		text   string
+	}{
+		"pending":   {result: sidecar.ProgramTemplateResult{Pending: "request"}, text: "Waiting for approval request\n"},
+		"running":   {result: sidecar.ProgramTemplateResult{Running: true}, text: "Approved. The first run is on its way: ur program show " + program.String() + "\n"},
+		"parked":    {result: sidecar.ProgramTemplateResult{Parked: true}, text: "First run waiting for review. Nothing pushed.\n"},
+		"declined":  {result: sidecar.ProgramTemplateResult{Parked: true, Words: "Guardrails: its pull request wasn't approved"}, text: "Guardrails: its pull request wasn't approved\n"},
+		"delivered": {result: sidecar.ProgramTemplateResult{Parked: true, Pull: "8", Words: "Guardrails: installed in pull request #8"}, text: named + "Pull request #8\nGuardrails: installed in pull request #8\n"},
+		"on evs":    {result: sidecar.ProgramTemplateResult{}, text: named},
+	} {
+		one.result.Program, one.result.Branch = program, "ur/guardrails/install"
+		if text := urProgramTemplateEnd(&one.result); text != one.text {
+			t.Errorf("%s ends with %q, not %q", name, text, one.text)
+		}
+	}
+}
+
+// An install the person approves, and the first run after it, take longer than a call may take: at the command and in the
+// console alike only the connection is under CallTimeout. The daemon answers once the connection's time has passed.
+func TestUrProgramTemplateInstallOutlastsTheCallTimeout(t *testing.T) {
+	// the context of the newest connection, which ends as CallTimeout does
+	var connecting atomic.Pointer[context.Context]
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []*sidecar.DaemonMethod{
+			{Name: sidecar.DaemonMethodProgramTemplatePreview, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return &sidecar.ProgramTemplatePreview{PreviewSha256: "synthetic-preview", CanInstall: true, Name: "Guardrails"}, nil
+			}},
+			{Name: sidecar.DaemonMethodProgramTemplateInstall, Confirm: true, Long: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				select {
+				case <-(*connecting.Load()).Done():
+					return &sidecar.ProgramTemplateResult{Pending: "review"}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}},
+		} {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	cli.settings.CallTimeout = 2 * time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	dial := cli.dialDaemon
+	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+		connecting.Store(&ctx)
+		return dial(ctx, socketPath, hello)
+	}
+	if code := cli.main(t.Context(), []string{"ur", "program", "new", "--template", "guardrails", "--repo", "acme/api"}); code != urExitOk || stdout.String() != "Waiting for approval review\n" {
+		t.Errorf("the command: exit %d, %q, %q", code, stdout.String(), stderr.String())
+	}
+
+	view := &urHarnessView{cli: cli, network: "net", person: true}
+	console, err := openUrTemplateConsole(view, "acme/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	console.preview = &sidecar.ProgramTemplatePreview{PreviewSha256: "synthetic-preview"}
+	console.file(t.Context(), view)
+	if console.message != "Waiting for approval review" {
+		t.Errorf("the console: %q", console.message)
 	}
 }

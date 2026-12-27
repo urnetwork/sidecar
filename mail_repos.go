@@ -106,9 +106,18 @@ type MailRepos struct {
 	sidecarId      Id
 	admin          *repoAdminFiled
 	log            Logger
+	// what files a creation's statements in place of the evs client's poster (FiledBy), nil for the client's own
+	createStatement EvsFileStatementFunction
 
+	*mailReposCreated
+}
+
+// What a MailRepos remembers of its creations, one for it and every FiledBy of it. Its fields read as MailRepos' own.
+type mailReposCreated struct {
 	// held for one creation at a time, across its calls; never taken with stateLock held
 	createToken chan struct{}
+	// held for one RepoAdmin at a time, from the read of the state until it is filed; never taken with stateLock held
+	adminToken chan struct{}
 
 	stateLock sync.Mutex
 	// repos this process created that the state may not show yet: each member's mailbox, the network's mailcfg, and
@@ -142,20 +151,35 @@ func newMailRepos(evs mailReposEvs, args *MailReposArgs) *MailRepos {
 		admin = &repoAdminFiled{store: args.Store, name: mailboxAdminFileName, sidecarId: args.SidecarId}
 	}
 	return &MailRepos{
-		evs:                   evs,
-		state:                 args.State,
-		fileStatement:         args.FileStatement,
-		mailIndexerTag:        args.MailIndexerTag,
-		gkm:                   args.Gkm,
-		sidecarId:             args.SidecarId,
-		admin:                 admin,
-		log:                   log,
-		createToken:           make(chan struct{}, 1),
-		createdMailboxIds:     map[Id]Id{},
-		createdScopeConfigIds: map[Id]Id{},
-		replacedRepoIds:       map[Id]Id{},
-		adminFiledRepoIds:     map[Id]bool{},
+		evs:            evs,
+		state:          args.State,
+		fileStatement:  args.FileStatement,
+		mailIndexerTag: args.MailIndexerTag,
+		gkm:            args.Gkm,
+		sidecarId:      args.SidecarId,
+		admin:          admin,
+		log:            log,
+		mailReposCreated: &mailReposCreated{
+			createToken:           make(chan struct{}, 1),
+			adminToken:            make(chan struct{}, 1),
+			createdMailboxIds:     map[Id]Id{},
+			createdScopeConfigIds: map[Id]Id{},
+			replacedRepoIds:       map[Id]Id{},
+			adminFiledRepoIds:     map[Id]bool{},
+		},
 	}
+}
+
+// The same repos, their statements filed by fileStatement, as EvsRepo.FiledBy is: what a command a person confirmed
+// brings (Sidecar.ConfirmedStatements), since a daemon's evs client files nothing by itself. What either creates, the
+// other takes up again. Nil is the repos themselves.
+func (self *MailRepos) FiledBy(fileStatement EvsFileStatementFunction) *MailRepos {
+	if fileStatement == nil {
+		return self
+	}
+	filed := *self
+	filed.fileStatement, filed.createStatement = fileStatement, fileStatement
+	return &filed
 }
 
 // The newest verified state, or ErrMailReposNoState.
@@ -338,7 +362,20 @@ func (self *MailRepos) keyStands(ctx context.Context, repoId Id) error {
 
 // Whether this device created repo: its sidecar signed the earliest standing admin row, its own.
 func (self *MailRepos) created(repo *protocol.AclRepo) bool {
-	return mailRepoCreator(repo) == self.sidecarId
+	return aclRepoCreatedBy(repo, self.sidecarId)
+}
+
+// Whether sidecarId created repo: the earliest standing admin row, which RepoCreate adds for its signer, is its own.
+func aclRepoCreatedBy(repo *protocol.AclRepo, sidecarId Id) bool {
+	createdAt := mailRepoCreatedAt(repo)
+	for _, admin := range repo.GetAdmins() {
+		if !AclRepoAdminStands(admin) || admin.GetAt() != createdAt {
+			continue
+		}
+		adminId, err := IdFromBytes(admin.GetSidecarId())
+		return err == nil && adminId == sidecarId
+	}
+	return false
 }
 
 // Whether this device is a consented device of memberId that may write: not read_only, parked or suspended.
@@ -359,6 +396,11 @@ func (self *MailRepos) createOrResume(ctx context.Context, args *EvsCreateRepoAr
 		resumed := *args
 		resumed.ResumeRepoId = remembered
 		args = &resumed
+	}
+	if self.createStatement != nil {
+		confirmed := *args
+		confirmed.FileStatement, confirmed.Confirmed = self.createStatement, true
+		args = &confirmed
 	}
 	repo, err := self.evs.CreateRepo(ctx, args)
 	if repo != nil {
@@ -528,57 +570,71 @@ func (self *MailRepos) EnsureScopeMailConfig(ctx context.Context, memberId Id) (
 // Files RepoAdmin{add} for this device in a member's mailbox once it is seated (§8.8, §15.7), so erasure never
 // waits on the device that created it. It answers whether a statement was filed: none for a device that is or once was
 // an admin, holds no key of the repo yet, is no consented device of the owner or is read_only, and none for a repo
-// that is no mailbox. A device whose RepoAdmin was removed stays out until another admin adds it.
+// that is no mailbox. A device whose RepoAdmin was removed stays out until another admin adds it. Calls go one at a
+// time: `ur mail enable` and the component's own pass file one statement, not two.
 func (self *MailRepos) EnsureRepoAdmin(ctx context.Context, repoId Id) (bool, error) {
+	filed, _, err := self.ensureRepoAdmin(ctx, repoId)
+	return filed, err
+}
+
+// EnsureRepoAdmin, and whether this device is to file one and still waits for its seat, or for the log to take it.
+func (self *MailRepos) ensureRepoAdmin(ctx context.Context, repoId Id) (filed bool, waits bool, err error) {
+	select {
+	case self.adminToken <- struct{}{}:
+	case <-ctx.Done():
+		return false, true, ctx.Err()
+	}
+	defer func() { <-self.adminToken }()
+
 	state, err := self.verifiedState()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	repo := state.Repo(repoId)
 	if repo == nil || !mailRepoStands(repo) {
-		return false, ErrMailReposAbsent
+		return false, false, ErrMailReposAbsent
 	}
 	if repo.GetKind() != protocol.RepoKind_REPO_KIND_MAILBOX {
 		// a group's admins are its creating device and those a repo admin or config writer adds (§15.7)
-		return false, nil
+		return false, false, nil
 	}
 	ownerMemberId, err := IdFromBytes(repo.GetOwnerMemberId())
 	if err != nil || !self.consentedWriter(state, ownerMemberId) {
-		return false, nil
+		return false, false, nil
 	}
-	filed := func() bool {
+	already := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.adminFiledRepoIds[repoId]
 	}()
-	if filed {
-		return false, nil
+	if already {
+		return false, false, nil
 	}
 	if self.admin != nil {
 		mailboxId, err := self.admin.read()
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if mailboxId == repoId {
 			self.noteAdmin(repoId)
-			return false, nil
+			return false, false, nil
 		}
 	}
 	if repoAdminNamed(repo, self.sidecarId) {
-		return false, self.keepAdmin(repoId)
+		return false, false, self.keepAdmin(repoId)
 	}
 	keyed, err := self.holdsKey(ctx, repoId)
 	if err != nil || !keyed {
-		return false, err
+		return false, true, err
 	}
 	if self.fileStatement == nil {
-		return false, ErrMailReposNoState
+		return false, false, ErrMailReposNoState
 	}
 	admin := &protocol.RepoAdmin{RepoId: repoId.Bytes(), SidecarId: self.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
 	if err := self.fileStatement(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
-		return false, fmt.Errorf("mail repos: RepoAdmin: %w", err)
+		return false, true, fmt.Errorf("mail repos: RepoAdmin: %w", err)
 	}
-	return true, self.keepAdmin(repoId)
+	return true, false, self.keepAdmin(repoId)
 }
 
 // Keeps repoId as the mailbox this device is or was an admin of.

@@ -75,6 +75,9 @@ func (self *fileMailMatch) compare(other *fileMailMatch) int {
 	return cmp.Or(cmp.Compare(self.rank, other.rank), cmp.Compare(other.strength, self.strength), cmp.Compare(other.match.TimeMillis, self.match.TimeMillis))
 }
 
+// The best email about each held name, nil for none. Finds share the rows, so what the mail says stands beside them.
+type fileMailFound map[*fileCandidate]*fileMailMatch
+
 // What a message calls a file.
 type fileMailName struct {
 	name     string
@@ -83,83 +86,96 @@ type fileMailName struct {
 	found    []*fileCandidate
 }
 
-// Whether the candidate has the path that the mail names. A bare name fits any.
-func (self *fileMailName) fits(candidate *fileCandidate) bool {
+// Whether a file of this whole path is the one that the mail names. A bare name fits any.
+func (self *fileMailName) fits(full string) bool {
 	name := strings.TrimPrefix(self.name, "./")
 	switch {
 	case strings.HasPrefix(name, "ur://"):
-		return candidate.file.Path == name
+		return full == name
 	case strings.Contains(name, "/"):
-		return candidate.file.Path == name || strings.HasSuffix(candidate.file.Path, "/"+name)
+		return full == name || strings.HasSuffix(full, "/"+name)
 	}
 	return true
 }
 
-// Gives each candidate the best email that is about it, and says what of the mail wasn't looked through.
-func (self *Sidecar) matchFileMail(ctx context.Context, args FileFindArgs, settings *FileFindSettings, now time.Time, candidates []*fileCandidate) []string {
+// The best email about each name of sets, for findFileNames over the same sets, and what of the mail wasn't looked
+// through.
+func (self *Sidecar) matchFileMail(ctx context.Context, args FileFindArgs, settings *FileFindSettings, now time.Time, sets []*fileNameSet) (fileMailFound, []string) {
 	query, start, end := fileDateRange(fileFold(args.Query), now)
 	if args.Mail == FileFindMailNone || query == "" {
-		return nil
+		return nil, nil
 	}
 	// a client that was never made has no mail here to search
 	client, ok := self.mail.Load().(*MailClient)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	matcher, err := (&harnessSidecarNetwork{sidecar: self}).SecretMatcher()
 	if err != nil {
-		return []string{fileMailUnsearched}
+		return nil, []string{fileMailUnsearched}
 	}
 	ctx, cancel := context.WithTimeout(ctx, settings.MailTimeout)
 	defer cancel()
 	names, partial, err := client.fileMailNames(ctx, args, settings, now, query, start, end, matcher)
 	switch {
 	case errors.Is(err, ErrMailUnbound):
-		return nil
+		return nil, nil
 	case errors.Is(err, ErrMailOnReceiver):
-		return []string{"Mail is on another device"}
+		return nil, []string{"Mail is on another device"}
 	case err != nil:
-		return []string{fileMailUnsearched}
+		return nil, []string{fileMailUnsearched}
 	}
-	attachFileMail(names, settings, candidates)
+	found := attachFileMail(names, settings, sets)
 	if partial {
-		return []string{"Not all mail was searched"}
+		return found, []string{"Not all mail was searched"}
 	}
-	return nil
+	return found, nil
 }
 
-// Gives each candidate the best of the emails that name or carry it.
-func attachFileMail(names []*fileMailName, settings *FileFindSettings, candidates []*fileCandidate) {
+// The best of the emails that name or carry each file of sets.
+func attachFileMail(names []*fileMailName, settings *FileFindSettings, sets []*fileNameSet) fileMailFound {
 	bases := map[string][]*fileMailName{}
 	for _, name := range names {
 		if base := fileFold(path.Base(name.name)); base != "" {
 			bases[base] = append(bases[base], name)
 		}
 	}
-	for _, candidate := range candidates {
-		if candidate.file.Kind != "file" {
-			continue
-		}
-		for _, name := range bases[candidate.folded.base] {
-			// a file attached and named in one email is that email's once
-			if name.fits(candidate) && !slices.Contains(name.found, candidate) {
-				name.found = append(name.found, candidate)
-			}
-		}
+	if len(bases) == 0 {
+		return nil
 	}
+	for _, set := range sets {
+		set.current(func(row *fileCandidate) {
+			named := bases[row.folded.base]
+			if len(named) == 0 || row.file.Kind != "file" {
+				return
+			}
+			full := set.full(row.file.Path)
+			if _, below := set.relative(row.file.Path); !below || set.deny != nil && set.deny(full) {
+				return
+			}
+			for _, name := range named {
+				// a file attached and named in one email is that email's once
+				if name.fits(full) && !slices.Contains(name.found, row) {
+					name.found = append(name.found, row)
+				}
+			}
+		})
+	}
+	found := fileMailFound{}
 	for _, name := range names {
 		// a name that many files have, as README.md, says nothing of any
 		if settings.MailFileCount < len(name.found) {
 			continue
 		}
-		for _, candidate := range name.found {
+		for _, row := range name.found {
 			match := *name.match
 			match.strength += name.strength
-			if candidate.mail == nil || match.compare(candidate.mail) < 0 {
-				candidate.mail = &match
+			if held := found[row]; held == nil || match.compare(held) < 0 {
+				found[row] = &match
 			}
 		}
 	}
+	return found
 }
 
 const fileMailUnsearched = "Mail couldn't be searched"
@@ -182,7 +198,7 @@ func (self *MailClient) fileMailNames(ctx context.Context, args FileFindArgs, se
 	if end != 0 {
 		request.Since, request.Until = time.Unix(start, 0), time.Unix(end, 0)
 	}
-	found, err := self.findIn(ctx, search, request, &MailFindResult{Hits: []*MailFindHit{}, Limited: 0 < join.LeftOut()}, func(hit *MailFindHit) bool {
+	found, err := self.findIn(ctx, search, request, &MailFindResult{Hits: []*MailFindHit{}, Limited: 0 < join.LeftOut()}, self.findSettings().MaxCount, func(hit *MailFindHit) bool {
 		return hit.State != SearchNear && join.fileRow(hit) != nil
 	})
 	if err != nil {

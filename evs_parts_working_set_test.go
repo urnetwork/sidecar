@@ -235,7 +235,6 @@ func evsTestReadParts(t *testing.T, built *EvsBuiltPush, version uint64) (*EvsCh
 	t.Helper()
 	server := newEvsTestPartServer(t, built, version)
 	client := evsTestPipeClient(t, server, evsTestDiskStore(t), nil)
-	client.EnableFormat2Reader()
 	// a part a round: a round's reply is the read layer's to hold within its own bound (owner decision 814), and this
 	// measures what the parts reader holds of a push
 	client.settings.PushPartReadCount = 1

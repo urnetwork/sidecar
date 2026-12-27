@@ -134,7 +134,7 @@ func NewApnsVendor(args *ApnsVendorArgs) (*ApnsVendor, error) {
 		key:      key,
 		settings: settings,
 		endpoint: endpoint,
-		client:   &http.Client{Transport: transport, Timeout: settings.RequestTimeout},
+		client:   sidecar.HttpClientWithoutRedirects(&http.Client{Transport: transport, Timeout: settings.RequestTimeout}),
 		clock:    clock,
 	}, nil
 }

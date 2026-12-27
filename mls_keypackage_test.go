@@ -344,10 +344,10 @@ func TestMlsSubsetGroupExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused := map[string][]mlsExtension{
-		"no ur_group":                {extensions[1]},
-		"no required capabilities":   {extensions[0]},
-		"0xF552 not required":        {extensions[0], {extensionType: mlsExtensionTypeRequiredCapabilities, extensionData: weaker}},
-		"an unreadable ur_group":     {{extensionType: mlsExtensionTypeUrGroup, extensionData: []byte{1}}, extensions[1]},
+		"no ur_group":              {extensions[1]},
+		"no required capabilities": {extensions[0]},
+		"0xF552 not required":      {extensions[0], {extensionType: mlsExtensionTypeRequiredCapabilities, extensionData: weaker}},
+		"an unreadable ur_group":   {{extensionType: mlsExtensionTypeUrGroup, extensionData: []byte{1}}, extensions[1]},
 	}
 	for name, list := range refused {
 		if _, err := mlsCheckSubsetGroupExtensions(list); err == nil {

@@ -525,16 +525,38 @@ func (self *GatewayServer) DaemonMethods() []*DaemonMethod {
 	}
 }
 
-// Stops serving for good: the fronts' calls in flight get GatewaySettings.PlannedRestartWait to end, new calls refused
-// meanwhile (§8.5's planned restart), then requests in flight get ShutdownTimeout, and the server's copies of the
-// unit's sockets close too, the unit keeping its own.
+// The fronts mounted on the server, nil while none are.
+func (self *GatewayServer) mountedFronts() *GatewayFronts {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.fronts
+}
+
+// How many calls the fronts run now.
+func (self *GatewayServer) RunningCalls() int {
+	fronts := self.mountedFronts()
+	if fronts == nil {
+		return 0
+	}
+	return fronts.Status().Running
+}
+
+// Begins a planned restart (§8.5) and waits for it: the fronts refuse new calls, and their calls in flight get
+// GatewaySettings.PlannedRestartWait, or until ctx ends, to end. Answers how many still ran. The daemon calls it while
+// everything a call needs still serves, so before it closes; the server's Close then waits no second time.
+func (self *GatewayServer) Drain(ctx context.Context) int {
+	fronts := self.mountedFronts()
+	if fronts == nil {
+		return 0
+	}
+	return fronts.Drain(ctx)
+}
+
+// Stops serving for good: the fronts' calls in flight get what is left of the planned restart's wait to end (Drain),
+// new calls refused meanwhile, then requests in flight get ShutdownTimeout, and the server's copies of the unit's
+// sockets close too, the unit keeping its own.
 func (self *GatewayServer) Close() {
-	fronts := func() *GatewayFronts {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.fronts
-	}()
-	if fronts != nil {
+	if fronts := self.mountedFronts(); fronts != nil {
 		fronts.Drain(context.Background())
 		fronts.Close()
 	}

@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -78,6 +79,13 @@ func (self *islandPairTestClock) AfterFunc(timeout time.Duration, function func(
 		self.timers = slices.Delete(self.timers, index, index+1)
 		return true
 	}
+}
+
+// Sets the time read, firing no timer, as a device that wakes: its timers slept too.
+func (self *islandPairTestClock) set(at time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.current = at
 }
 
 // Moves the clock, firing every timer it passes, outside its lock.
@@ -183,6 +191,8 @@ type islandPairTestIsland struct {
 	clientId  Id
 	key       *bridge.SigningSeamKey
 	engine    *islandPairingEngine
+	// changes the deps an engine starts with, nil for none
+	onDeps func(deps *islandPairingDeps)
 
 	stateLock  sync.Mutex
 	admissions map[Id]islandPairingAdmission
@@ -274,7 +284,11 @@ func (self *islandPairTestIsland) start() {
 	if stopped != nil {
 		stopped.close()
 	}
-	engine := newIslandPairingEngine(self.deps())
+	deps := self.deps()
+	if self.onDeps != nil {
+		self.onDeps(&deps)
+	}
+	engine := newIslandPairingEngine(deps)
 	self.stateLock.Lock()
 	self.engine = engine
 	self.stateLock.Unlock()
@@ -681,6 +695,35 @@ func TestStoragePairAdmitsOnlyOnceBothConfirmed(t *testing.T) {
 	a.engine.status(state)
 	if state.Paired != 1 || state.PairingPending {
 		t.Fatalf("the status: %d paired, pending %v", state.Paired, state.PairingPending)
+	}
+}
+
+// The list marks the paired device that receives this device's mail, and no other.
+func TestStoragePairListMarksTheMailsReceiver(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	a.onDeps = func(deps *islandPairingDeps) {
+		deps.receiver = func(ctx context.Context, peerId Id) bool { return peerId == b.sidecarId }
+	}
+	a.start()
+	a.open()
+	b.open()
+	for _, act := range []func() (*IslandPairing, error){
+		func() (*IslandPairing, error) { return a.engine.start(t.Context(), b.sidecarId, SidecarActConfirmed) },
+		func() (*IslandPairing, error) { return b.engine.start(t.Context(), a.sidecarId, SidecarActConfirmed) },
+		func() (*IslandPairing, error) {
+			return a.engine.confirm(t.Context(), b.sidecarId, true, SidecarActConfirmed, nil)
+		},
+		func() (*IslandPairing, error) {
+			return b.engine.confirm(t.Context(), a.sidecarId, true, SidecarActConfirmed, nil)
+		},
+	} {
+		if _, err := act(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if marked, other := a.pairingOf(b), b.pairingOf(a); marked.State != IslandPairingPaired || !marked.Receiver || other.State != IslandPairingPaired || other.Receiver {
+		t.Fatalf("the device whose peer receives its mail lists %+v, and that peer lists %+v", marked, other)
 	}
 }
 
@@ -1105,6 +1148,202 @@ func TestStoragePairConfirmIsRepeatable(t *testing.T) {
 	}
 }
 
+// Pairs a and b until both persons confirmed, a's log out of reach: its admission of b is signed and waits.
+func islandPairTestWaiting(t *testing.T, a *islandPairTestIsland, b *islandPairTestIsland) {
+	t.Helper()
+	ctx := context.Background()
+	a.open()
+	b.open()
+	a.engine.start(ctx, b.sidecarId, SidecarActConfirmed)
+	b.engine.start(ctx, a.sidecarId, SidecarActConfirmed)
+	a.stateLock.Lock()
+	a.fileErr = fmt.Errorf("%w: the log did not answer", ErrSidecarActPending)
+	a.stateLock.Unlock()
+	if _, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil)
+	if err != nil || waiting.State != IslandPairingConfirming || !waiting.Confirmed || !waiting.PeerConfirmed || !waiting.FilingPending || waiting.Number != "" {
+		t.Fatalf("a pairing whose admission has not landed: %+v %v", waiting, err)
+	}
+}
+
+// a's admission of b is refused or lapses: its Sidecar keeps that it never landed, drops the statement and says so.
+func islandPairTestDrop(t *testing.T, a *islandPairTestIsland, b *islandPairTestIsland) {
+	t.Helper()
+	if err := a.engine.admissionDropping(b.sidecarId, bridge.SigningKeyHash(b.key.PublicKey())); err != nil {
+		t.Fatal(err)
+	}
+	a.engine.admissionPosted(b.sidecarId, false)
+}
+
+// Both persons confirmed and this island's admission has not reached its log: the pairing reads as waiting, past the
+// window's close, and paired only once the admission landed.
+func TestStoragePairWaitsForItsAdmissionToLand(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	islandPairTestWaiting(t, a, b)
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	a.engine.status(state)
+	if state.Paired != 0 || !state.PairingPending {
+		t.Fatalf("the status while it waits: %d paired, pending %v", state.Paired, state.PairingPending)
+	}
+	if b.pairingOf(a).State != IslandPairingPaired {
+		t.Fatal("the peer's own island recorded its side")
+	}
+
+	// neither the window's close, the peer's cancel nor this person's second call takes back what is signed
+	world.clock.advance(6 * time.Minute)
+	if listed := a.pairingOf(b); !listed.FilingPending || listed.State != IslandPairingConfirming {
+		t.Fatalf("after the window closed: %+v", listed)
+	}
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingFiling) {
+		t.Fatalf("an unpairing of a pairing that waits: %v", err)
+	}
+	if !a.engine.listenWanted() {
+		t.Fatal("an island whose pairing waits left the list of online islands")
+	}
+
+	a.stateLock.Lock()
+	a.admissions[b.sidecarId] = islandPairingAdmission{standing: true, identityKeySha256: bridge.SigningKeyHash(b.key.PublicKey())}
+	a.stateLock.Unlock()
+	a.engine.admissionPosted(b.sidecarId, true)
+	if listed := a.pairingOf(b); listed.State != IslandPairingPaired || listed.FilingPending {
+		t.Fatalf("once it landed: %+v", listed)
+	}
+}
+
+// The admission was refused or lapsed before it landed: the pairing is taken back and says so until the person pairs
+// again or removes it.
+func TestStoragePairTakesBackAnAdmissionThatNeverLanded(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	islandPairTestWaiting(t, a, b)
+	islandPairTestDrop(t, a, b)
+	world.clock.advance(2 * time.Hour)
+	if listed := a.pairingOf(b); listed.State != IslandPairingEnded || !listed.NotFiled || listed.FilingPending || listed.Confirmed {
+		t.Fatalf("a pairing whose admission was dropped: %+v", listed)
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	a.engine.status(state)
+	if state.Paired != 0 || state.PairingPending {
+		t.Fatalf("the status after the drop: %d paired, pending %v", state.Paired, state.PairingPending)
+	}
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if pairings, err := a.engine.list(ctx); err != nil || len(pairings.Pairings) != 0 {
+		t.Fatalf("a removed pairing still lists: %+v %v", pairings, err)
+	}
+
+	// dropped in a later run of the device, which holds no entry of it
+	islandPairTestDrop(t, a, b)
+	if listed := a.pairingOf(b); !listed.NotFiled {
+		t.Fatalf("a drop after a restart: %+v", listed)
+	}
+	a.stateLock.Lock()
+	a.fileErr = nil
+	a.stateLock.Unlock()
+	a.open()
+	b.open()
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil || again.State != IslandPairingPaired || again.NotFiled {
+		t.Fatalf("paired again: %+v %v", again, err)
+	}
+}
+
+// The peer recorded its side and reads as paired, so it hears that this island never did: when it is online again, and
+// after either device restarted. It refuses this device from then on, across a restart too, until its person pairs again
+// or unpairs.
+func TestStoragePairTellsThePeerWhatNeverLanded(t *testing.T) {
+	for _, again := range []bool{true, false} {
+		world := newIslandPairTestWorld(t)
+		a, b := world.island("a"), world.island("b")
+		ctx := context.Background()
+		islandPairTestWaiting(t, a, b)
+		b.setOffline(true)
+		islandPairTestDrop(t, a, b)
+		if b.pairingOf(a).State != IslandPairingPaired || b.engine.peerRefused(a.sidecarId) {
+			t.Fatal("the peer heard while it was offline")
+		}
+		world.clock.awaitTimers(t, 1, 30*time.Second)
+		a.start()
+		if listed := a.pairingOf(b); listed.State != IslandPairingEnded || !listed.NotFiled || listed.NotFiledByPeer {
+			t.Fatalf("after a restart: %+v", listed)
+		}
+		world.clock.awaitTimers(t, 2, 30*time.Second)
+		b.setOffline(false)
+		world.clock.advance(30 * time.Second)
+		b.await("the peer to hear", func() bool { return b.engine.peerRefused(a.sidecarId) })
+		b.start()
+		if listed := b.pairingOf(a); listed.State != IslandPairingEnded || !listed.NotFiled || !listed.NotFiledByPeer || !b.engine.peerRefused(a.sidecarId) {
+			t.Fatalf("the peer, restarted: %+v", listed)
+		}
+		state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+		b.engine.status(state)
+		if state.Paired != 0 {
+			t.Fatalf("the peer counts %d paired", state.Paired)
+		}
+		if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		a.await("the told and read record to go", func() bool { return a.unpairRecord(sidecarPendingUnfiledPrefix, b) == nil })
+		if !again {
+			if err := b.engine.unpair(ctx, a.sidecarId, SidecarActConfirmed, nil); err != nil {
+				t.Fatal(err)
+			}
+			if listed := b.pairingOf(a); listed.State != IslandPairingEnded || listed.NotFiled || listed.HandOffPending || !b.admission(a).revoked || !b.engine.peerRefused(a.sidecarId) {
+				t.Fatalf("the peer unpaired its side: %+v", listed)
+			}
+			continue
+		}
+		a.stateLock.Lock()
+		a.fileErr = nil
+		a.stateLock.Unlock()
+		a.open()
+		b.open()
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		if paired, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil || paired.State != IslandPairingPaired {
+			t.Fatalf("paired again: %+v %v", paired, err)
+		}
+		if listed := b.pairingOf(a); listed.State != IslandPairingPaired || listed.NotFiled || b.engine.peerRefused(a.sidecarId) || b.unpairRecord(sidecarPendingUnfiledPrefix, a) != nil {
+			t.Fatalf("the peer paired again: %+v", listed)
+		}
+	}
+}
+
+// The word that a pairing was never recorded is taken from the device this island admits, under its key, alone. A peer
+// that waits for its own admission asks for it again.
+func TestStoragePairTakesTheUnfiledFormFromItsPeerAlone(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b, stranger := world.island("a"), world.island("b"), world.island("c")
+	islandPairTestWaiting(t, a, b)
+	request := &IslandPairingRequest{Form: IslandPairingFormUnfiled}
+	for _, test := range []struct {
+		island *islandPairTestIsland
+		peer   *islandPairingPeer
+		want   IslandPairingAnswer
+	}{
+		{island: b, peer: &islandPairingPeer{sidecarId: a.sidecarId, clientId: a.clientId, identityPublicKey: stranger.key.PublicKey()}, want: IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}},
+		{island: b, peer: &islandPairingPeer{sidecarId: stranger.sidecarId, clientId: stranger.clientId, identityPublicKey: stranger.key.PublicKey()}, want: IslandPairingAnswer{State: IslandPairingAnswerUnpaired}},
+		{island: a, peer: &islandPairingPeer{sidecarId: b.sidecarId, clientId: b.clientId, identityPublicKey: b.key.PublicKey()}, want: IslandPairingAnswer{Refusal: IslandPairingRefusalFailed}},
+	} {
+		answer := test.island.engine.serve(context.Background(), test.peer, request)
+		if answer.State != test.want.State || answer.Refusal != test.want.Refusal {
+			t.Errorf("%+v answered %+v", test.want, answer)
+		}
+	}
+	if b.pairingOf(a).State != IslandPairingPaired || !a.pairingOf(b).FilingPending || b.engine.peerRefused(a.sidecarId) || a.engine.peerRefused(b.sidecarId) {
+		t.Fatal("a word that is not the peer's took a pairing back")
+	}
+}
+
 // Unpair files this island's revocation and hands it to the peer, retrying until it lands; the receiver refuses the
 // peer at once and files its own revocation only at its person's answer, handing nothing back.
 func TestStoragePairUnpairHandsOffAndRetries(t *testing.T) {
@@ -1145,7 +1384,7 @@ func TestStoragePairUnpairHandsOffAndRetries(t *testing.T) {
 	b.offline = false
 	world.clock.advance(30 * time.Second)
 	a.await("the hand-off", func() bool {
-		return a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil && !a.engine.listed(b.sidecarId).HandOffPending
+		return a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil && !a.engine.listed(t.Context(), b.sidecarId).HandOffPending
 	})
 	if listed := a.pairingOf(b); listed.HandOffPending {
 		t.Fatalf("the hand-off landed and still lists pending: %+v", listed)
@@ -1881,6 +2120,41 @@ func TestStoragePairHeldAdmitLeavesNothingUntilFiled(t *testing.T) {
 	}
 }
 
+// A pairing reads paired once its admission is filed, and the device's next dial asks its own state who is paired. The
+// follower reads the entry from the log on its own time, so filing waits for it.
+func TestStoragePairFiledAdmitIsInTheDevicesStateAtOnce(t *testing.T) {
+	sidecar, authority, deltaApi := newActTestSidecar(t)
+	identity := sidecar.currentIdentity()
+	authority.sidecars[identity.SidecarId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes()}, MemberId: NewId()}
+	world := newTestConfigClientWorld(t)
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	sidecar.configFollower.Store(&SidecarConfigFollower{
+		state: NewMonitorValue(SidecarConfigFollowerStanding), args: &SidecarConfigFollowerArgs{Heads: world.heads}, client: client,
+	})
+	t.Cleanup(func() { sidecar.configFollower.Store((*SidecarConfigFollower)(nil)) })
+
+	held, err := sidecar.holdIslandPairingAdmit(t.Context(), NewId(), bridge.TestSigningKey("pair-test-peer").PublicKey(), SidecarActConfirmed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the island's log takes the admission, and nothing tells the follower
+	peer := world.net.admitPaired("pair-test-peer")
+	world.publish()
+	if client.Authority().Admission(peer.sidecarId) != nil {
+		t.Fatal("the follower read the entry before the filing answered")
+	}
+	// the post's answer names the entry's position
+	deltaApi.n = world.net.n - 101
+	if err := held.File(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if client.Authority().Admission(peer.sidecarId) == nil {
+		t.Fatalf("filed at %d, the device's own state stands at %d without the peer", world.net.n, client.Pin().GetVersion())
+	}
+}
+
 // The Sidecar's unpairing signs SidecarRevoke{unpaired} for the peer to verify, and keeps no API removal.
 // The keychain stores both unpairing record types.
 func TestStoragePairRevokeIsSignedBeforeFiling(t *testing.T) {
@@ -2063,4 +2337,64 @@ func TestStoragePairAfterExplicitUnpair(t *testing.T) {
 	if !a.admission(b).standing || !b.admission(a).standing || a.engine.peerRefused(b.sidecarId) || b.engine.peerRefused(a.sidecarId) {
 		t.Fatal("a fresh pairing did not restore reach")
 	}
+}
+
+// The window a person opened closes at the time they were shown, also on a device that slept through it: its timers
+// and its own clock stand still while it sleeps, so the island went on taking a pairing for as long as it had slept.
+func TestStoragePairWindowClosesOverADevicesSleep(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a := world.island("a")
+	at := time.Now()
+	world.clock.set(at)
+	until, err := a.engine.open(SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout := until.Sub(at)
+
+	world.clock.set(testClockSlept(t, at, time.Second, timeout-2*time.Second))
+	if !a.engine.isOpen() {
+		t.Fatal("the window closed a second before its end")
+	}
+	world.clock.set(testClockSlept(t, at, time.Second, timeout))
+	if a.engine.isOpen() {
+		t.Fatal("the window stood past the end shown to the person, by the time the device had slept")
+	}
+}
+
+// The check a device makes as it wakes follows the end of a window it slept past, once: the island is listed no longer
+// and the storage status hears of it, though the timer that would have said so slept too, and also where somebody asked
+// for the window first. A check inside the window ends nothing.
+func TestStoragePairWindowEndsAtTheCheckAfterASleep(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a := world.island("a")
+	at := time.Now()
+	world.clock.set(at)
+	until, err := a.engine.open(SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout := until.Sub(at)
+	timers := world.clock.timersWithin(timeout)
+	listed := func() bool {
+		a.stateLock.Lock()
+		defer a.stateLock.Unlock()
+		return a.listening
+	}
+
+	world.clock.set(testClockSlept(t, at, time.Second, timeout-2*time.Second))
+	a.engine.checkClock()
+	if !a.engine.isOpen() || !listed() || world.clock.timersWithin(timeout) != timers {
+		t.Fatal("a check inside the window ended it")
+	}
+	world.clock.set(testClockSlept(t, at, time.Second, timeout))
+	if a.engine.isOpen() || !listed() {
+		t.Fatal("a question for the window is not what ends its listing")
+	}
+	a.engine.checkClock()
+	a.await("the end of the island's listing", func() bool { return !listed() })
+	if left := world.clock.timersWithin(timeout); left != timers-1 {
+		t.Errorf("%d of %d timers left: the end would be followed twice", left, timers)
+	}
+	a.engine.checkClock()
 }

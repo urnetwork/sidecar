@@ -10,17 +10,21 @@
 //	hold     the check, then the worst case held in each budget the device counts, under the call's id, atomically
 //	settle   the charge the broker answered settled in each budget the hold counted, in the period it was held in, the
 //	         hold dropped; a call that failed releases its hold
+//	charge   what a model call was charged, counted as it ends in each budget it spends, in the period it began in
 //	window   a UTC day (d:YYYYMMDD), a UTC month (m:YYYYMM) or a run (r:<run id>), at the ledger clock's time
 //
 // A member's budget across devices and the network's are the broker's alone: the ledger counts none (ComputeBudget's
-// DeviceCounts). The check is advisory and never skips the broker, which enforces every budget (IC-6). Until BAL's call
-// results feed it (BAL C§9.7) nothing holds or settles a day's or a month's tally in production, so the check sees what
-// this device recorded and no more. A run's budget is the device's alone, and the Harness holds and settles each of its
-// priced calls against the run's tally and its capped ancestors' (harness_run_budget.go).
+// DeviceCounts). The check is advisory and never skips the broker, which enforces every budget (IC-6). A search and a
+// reviewer's call hold and settle their own worst case. Any other model call holds nothing here, the broker's holds
+// alone standing for the calls in flight (§9.7), and counts its charge, whole, where it ran past the budget too (§44.4):
+// so the check sees what this device was charged and no more. A run's budget is the device's alone, and the Harness
+// holds and settles each of its priced calls against the run's tally and its capped ancestors' (harness_run_budget.go).
 //
 // The ledger is one document in the sidecar's network store (state_document.go): its file, and beside it, in a store with
 // a log, the holds and settlements since, so each appends the rows it changes and not the whole (DESIGN-COMPUTE §53.2).
-// Its tallies are pruned past BudgetSettings.LedgerRetention. A hold or settlement counts in memory from its append on,
+// Its tallies are pruned past BudgetSettings.LedgerRetention. A hold older than that is a call's whose daemon ended
+// before it settled: it is settled at its worst case, as a charge no one learned, so holds left by crashes never fill the
+// ledger and refuse every priced call for good. A hold or settlement counts in memory from its append on,
 // for the next check to see, and its caller hears of it once it is durable, by a sync that others' share; one a failed
 // sync took back is read out of memory again. The private formats past the first (budget_ledger_run_reservation.go)
 // write their one file whole.
@@ -42,6 +46,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -571,32 +576,64 @@ func (self *BudgetLedger) holdWithLock(batch *SidecarStoreBatch, callId Id, budg
 	if slices.ContainsFunc(self.state.Holds, func(hold *budgetLedgerHold) bool { return hold.Call == call }) {
 		return nil, ErrBudgetHoldExists
 	}
-	if self.settings.LedgerHoldMaxCount <= len(self.state.Holds) {
-		return nil, fmt.Errorf("%w: %d holds open", ErrBudgetLedgerFull, len(self.state.Holds))
-	}
 	state := self.copyState()
+	// first, or a ledger filled by holds no call will end would never take another
+	self.prune(state, now)
+	if self.settings.LedgerHoldMaxCount <= len(state.Holds) {
+		return nil, fmt.Errorf("%w: %d holds open", ErrBudgetLedgerFull, len(state.Holds))
+	}
 	hold := &budgetLedgerHold{Call: call, Tallies: []string{}, AmountNanoUsd: worstCase, HeldMs: now.UnixMilli()}
 	for _, budget := range budgets {
 		if !budget.DeviceCounts {
 			continue
 		}
-		window, endsMs := budgetLedgerWindow(budget, now)
-		key := budgetLedgerTallyKey(budget.Key(), window)
-		tally := state.tally(key)
-		if tally == nil {
-			if self.settings.LedgerTallyMaxCount <= len(state.Tallies) {
-				return nil, fmt.Errorf("%w: %d tallies kept", ErrBudgetLedgerFull, len(state.Tallies))
-			}
-			tally = &budgetLedgerTally{Budget: budget.Key(), Window: window, EndsMs: endsMs}
-			state.Tallies = append(state.Tallies, tally)
+		key, tally, err := self.tallyFor(state, budget, now)
+		if err != nil {
+			return nil, err
 		}
 		tally.HeldNanoUsd += worstCase
 		tally.ChangedMs = now.UnixMilli()
 		hold.Tallies = append(hold.Tallies, key)
 	}
 	state.Holds = append(state.Holds, hold)
-	self.prune(state, now)
 	return self.installWithLock(batch, state, false)
+}
+
+// The tally of budget's window at at in state, made where it has none yet, and its key.
+func (self *BudgetLedger) tallyFor(state *budgetLedgerState, budget *ComputeBudget, at time.Time) (string, *budgetLedgerTally, error) {
+	window, endsMs := budgetLedgerWindow(budget, at)
+	key := budgetLedgerTallyKey(budget.Key(), window)
+	tally := state.tally(key)
+	if tally == nil {
+		if self.settings.LedgerTallyMaxCount <= len(state.Tallies) {
+			return "", nil, fmt.Errorf("%w: %d tallies kept", ErrBudgetLedgerFull, len(state.Tallies))
+		}
+		tally = &budgetLedgerTally{Budget: budget.Key(), Window: window, EndsMs: endsMs}
+		state.Tallies = append(state.Tallies, tally)
+	}
+	return key, tally, nil
+}
+
+// Counts chargeNanoUsd, which the broker charged a call that held nothing here, in each day's and month's budget the
+// device counts, in the period of at. It is counted whole though a budget has less room: it was spent.
+func (self *BudgetLedger) Charge(budgets []*ComputeBudget, chargeNanoUsd uint64, at time.Time) error {
+	return self.change(func(batch *SidecarStoreBatch) (*SidecarStoreCommit, error) {
+		now := self.clock.Now()
+		state := self.copyState()
+		for _, budget := range budgets {
+			if !budget.DeviceCounts || budget.Period == ComputeBudgetPeriodRun {
+				continue
+			}
+			_, tally, err := self.tallyFor(state, budget, at)
+			if err != nil {
+				return nil, err
+			}
+			tally.SettledNanoUsd += chargeNanoUsd
+			tally.ChangedMs = now.UnixMilli()
+		}
+		self.prune(state, now)
+		return self.installWithLock(batch, state, false)
+	})
 }
 
 // Settles callId's hold at chargeNanoUsd, the broker's charge, in each tally it counted in, the hold dropped; a charge
@@ -645,16 +682,61 @@ func (self *BudgetLedger) endWithLock(batch *SidecarStoreBatch, callId Id, charg
 	return self.installWithLock(batch, state, true)
 }
 
-// Drops tallies whose window ended LedgerRetention before now and that no hold counts in; a run's when it last changed
-// that long ago.
+// The agents with a tally in a window open at now, by id: those that spent or hold something here in its day or month.
+func (self *BudgetLedger) agents(now time.Time) ([]Id, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.runBudgetRetired || self.runBudgetNeedsCommit {
+		return nil, ErrBudgetLedgerUnreadable
+	}
+	if err := self.refreshWithLock(); err != nil {
+		return nil, err
+	}
+	agentIds := []Id{}
+	for _, tally := range self.state.Tallies {
+		parts := strings.Split(tally.Budget, ":")
+		if len(parts) != 3 || parts[0] != ComputeBudgetNameAgent || tally.EndsMs <= now.UnixMilli() {
+			continue
+		}
+		raw, err := hex.DecodeString(parts[1])
+		if err != nil {
+			return nil, ErrBudgetLedgerUnreadable
+		}
+		agentId, err := IdFromBytes(raw)
+		if err != nil {
+			return nil, ErrBudgetLedgerUnreadable
+		}
+		if !slices.Contains(agentIds, agentId) {
+			agentIds = append(agentIds, agentId)
+		}
+	}
+	slices.SortFunc(agentIds, func(a Id, b Id) int { return a.Cmp(b) })
+	return agentIds, nil
+}
+
+// Settles holds older than LedgerRetention at their worst case, then drops tallies whose window ended that long before
+// now and that no hold counts in; a run's when it last changed that long ago.
 func (self *BudgetLedger) prune(state *budgetLedgerState, now time.Time) {
+	cutoff := now.Add(-self.settings.LedgerRetention).UnixMilli()
+	state.Holds = slices.DeleteFunc(state.Holds, func(hold *budgetLedgerHold) bool {
+		if cutoff <= hold.HeldMs {
+			return false
+		}
+		for _, key := range hold.Tallies {
+			if tally := state.tally(key); tally != nil {
+				tally.HeldNanoUsd -= min(tally.HeldNanoUsd, hold.AmountNanoUsd)
+				tally.SettledNanoUsd += hold.AmountNanoUsd
+				tally.ChangedMs = now.UnixMilli()
+			}
+		}
+		return true
+	})
 	held := map[string]bool{}
 	for _, hold := range state.Holds {
 		for _, key := range hold.Tallies {
 			held[key] = true
 		}
 	}
-	cutoff := now.Add(-self.settings.LedgerRetention).UnixMilli()
 	state.Tallies = slices.DeleteFunc(state.Tallies, func(tally *budgetLedgerTally) bool {
 		ended := tally.EndsMs
 		if ended == 0 {
@@ -691,6 +773,8 @@ type sidecarBudgets struct {
 
 	stateLock sync.Mutex
 	ledgers   map[Id]*BudgetLedger
+	// the approved raises by network (budget_raises.go)
+	raises map[Id]*sidecarBudgetRaises
 }
 
 // The ledger of networkId, built from its store at its first use.
@@ -726,8 +810,8 @@ func (self *Sidecar) BudgetLedger() (*BudgetLedger, error) {
 }
 
 // What a call from this sidecar is, for its budgets at now: its identity, its admission's tags and member, the
-// compute block's budgets that bind it, and the agent the call names with the raises its person approved. ErrComputePolicyUnread where the device has
-// read no head, so no call passes a budget it has not read.
+// compute block's budgets that bind it, the raises its person approved, and the agent the call names.
+// ErrComputePolicyUnread where the device has read no head, so no call passes a budget it has not read.
 func (self *Sidecar) computeBudgetCall(agentId *Id, now time.Time) (*ComputeBudgetCall, error) {
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -754,15 +838,15 @@ func (self *Sidecar) computeBudgetCall(agentId *Id, now time.Time) (*ComputeBudg
 		}
 	}
 	call.Policy = ComputePolicyBudgetsBinding(aclState, AclSidecarSubject(identity.SidecarId), now)
-	if agentId != nil {
-		call.Raises = self.computeBudgetRaises(*agentId, now)
+	if budgets, err := sidecarComputeComponent[sidecarBudgets](self, budgetComponentName); err == nil {
+		call.Raises = budgets.raisesOf(identity)
 	}
 	return call, nil
 }
 
 // The device's budget check for INFER's router (InferBudgetGate): the budgets a call from this sidecar spends, defaults
-// and the policy's, checked against the ledger at the call's worst case. A call's run budget is its Harness's or
-// grant's, which their holders check against their own budget. Every refusal is insufficient_quota, reason budget.
+// and the policy's, and its gateway grant's, checked against the ledger at the call's worst case. A call's run budget is
+// its Harness's, which checks it against its own. Every refusal is insufficient_quota, reason budget.
 type sidecarBudgetGate struct {
 	sidecar *Sidecar
 }
@@ -785,6 +869,9 @@ func (self *sidecarBudgetGate) Admit(ctx context.Context, call *InferCall) error
 	if err != nil {
 		return refuse(fmt.Sprintf("the device's budgets do not read: %s", err))
 	}
+	if budgetCall.Grant, err = self.sidecar.computeBudgetGrantOf(call.Request.Budget); err != nil {
+		return refuse(fmt.Sprintf("the gateway grant's budget does not read: %s", err))
+	}
 	ledger, err := self.sidecar.BudgetLedger()
 	if err != nil {
 		return refuse(fmt.Sprintf("the device's budget ledger does not read: %s", err))
@@ -805,9 +892,56 @@ func (self *sidecarBudgetGate) Admit(ctx context.Context, call *InferCall) error
 		return nil
 	}
 	if err := ledger.Check(budgets, worstCase); err != nil {
-		return refuse(err.Error())
+		return computeBudgetRefusal(call.Name, err)
 	}
 	return nil
+}
+
+// See inferBudgetCounter. A reviewer's call settles its own hold in the same tallies, and a local model's or a plan's
+// spends no compute balance.
+func (self *sidecarBudgetGate) charging(ctx context.Context, call *InferCall) func(chargeNanoUsd uint64) {
+	if call == nil || call.Request == nil || !harnessRunBudgetBinds(call.Entry) {
+		return nil
+	}
+	if _, ok := ctx.Value(reviewBudgetInvocationKey{}).(*reviewBudgetInvocation); ok {
+		return nil
+	}
+	uncounted := func(err error) {
+		self.sidecar.log.Warningf("[infer]a call's charge is not counted in the device's budgets, which the broker still holds: %v", err)
+	}
+	now := self.sidecar.clock.Now()
+	budgetCall, err := self.sidecar.computeBudgetCall(call.Request.agentForBilling(), now)
+	if err != nil {
+		uncounted(err)
+		return nil
+	}
+	if budgetCall.Grant, err = self.sidecar.computeBudgetGrantOf(call.Request.Budget); err != nil {
+		// revoked since it was admitted: the call still counts in its agent's budgets and the device's
+		uncounted(err)
+	}
+	budgets := ComputeBudgetsFor(budgetCall, self.sidecar.settings.Budget, now)
+	return func(chargeNanoUsd uint64) {
+		ledger, err := self.sidecar.BudgetLedger()
+		if err == nil {
+			err = ledger.Charge(budgets, chargeNanoUsd, now)
+		}
+		if err != nil {
+			uncounted(err)
+		}
+	}
+}
+
+// The router's refusal of a call to model by err, a budget check's. It names the budget and the period that ran out,
+// which raising the budget asks about (§7.4).
+func computeBudgetRefusal(model string, err error) *InferError {
+	refusal := &InferError{Code: InferErrorInsufficientQuota, Model: model, Reason: InferQuotaReasonBudget, Message: err.Error()}
+	var exceeded *ComputeBudgetExceededError
+	if errors.As(err, &exceeded) {
+		refusal.Budget, refusal.Period = exceeded.Budget, exceeded.Period.String()
+		// in the broker's own words, since a person reads either
+		refusal.Message = inferBudgetRanOut(refusal.Budget, refusal.Period)
+	}
+	return refusal
 }
 
 // What is left of an agent's day and month budgets on this device, for compute_balance (BAL's ComputeBudgetLeftSource):
@@ -847,7 +981,10 @@ type sidecarRunBudgets struct {
 	sidecar *Sidecar
 }
 
-var _ HarnessRunBudgets = (*sidecarRunBudgets)(nil)
+var (
+	_ HarnessRunBudgets        = (*sidecarRunBudgets)(nil)
+	_ harnessAgentBudgetRaises = (*sidecarRunBudgets)(nil)
+)
 
 // See HarnessRunBudgets.
 func (self *sidecarRunBudgets) Ledger() (HarnessRunBudgetLedger, error) {
@@ -869,11 +1006,27 @@ func (self *sidecarRunBudgets) WorstCase(entry *InferCatalogEntry) (uint64, bool
 	return computeBudgetWorstCase(entry)
 }
 
+// See harnessAgentBudgetRaises.
+func (self *sidecarRunBudgets) raisedAgentBudget(agentId Id, period ComputeBudgetPeriod) uint64 {
+	budgets, err := sidecarComputeComponent[sidecarBudgets](self.sidecar, budgetComponentName)
+	identity := self.sidecar.currentIdentity()
+	if err != nil || identity == nil {
+		return 0
+	}
+	now, raised := self.sidecar.clock.Now(), uint64(0)
+	for _, raise := range budgets.raisesOf(identity) {
+		if raise.Name == ComputeBudgetNameAgent && raise.SubjectId == agentId && raise.Period == period && now.Before(raise.NotAfter) {
+			raised = max(raised, raise.CapNanoUsd)
+		}
+	}
+	return raised
+}
+
 // Wires the budgets: the component, the router's device-side check (§6.4's step 3), compute_balance's view and the
 // Harness's run budgets.
 func init() {
 	registerComputeComponent(budgetComponentName, func(sidecar *Sidecar) (*sidecarBudgets, error) {
-		return &sidecarBudgets{sidecar: sidecar, ledgers: map[Id]*BudgetLedger{}}, nil
+		return &sidecarBudgets{sidecar: sidecar, ledgers: map[Id]*BudgetLedger{}, raises: map[Id]*sidecarBudgetRaises{}}, nil
 	}, nil)
 	registerInferCheckSources("cacl-budgets", func(sidecar *Sidecar, sources *InferCheckSources) error {
 		sources.Budgets = &sidecarBudgetGate{sidecar: sidecar}

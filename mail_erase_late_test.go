@@ -123,6 +123,46 @@ func TestMailIngestWithholdsCallbacksAfterConcurrentErase(t *testing.T) {
 	}
 }
 
+// An erasure that cannot be finished holds back none of the mailbox's mail. Its error once ended every pass before the
+// first deposit was read, so one i/ segment that did not parse in an unfinished erasure's month left all later mail
+// unlisted. The mail is taken now, the pass still answers the error, and the erasure ends once its month reads again.
+func TestMailIngestTakesTheMailWhileAnErasureCannotBeFinished(t *testing.T) {
+	world := newMailEraseTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("One", "Two")
+	killed := errors.New("killed before the closure")
+	world.eraseStore.failClosure = killed
+	erasure, err := world.eraser().Erase(ctx, world.month, ids[:1])
+	if !errors.Is(err, killed) || erasure == nil || erasure.State != MailErasureRewriting {
+		t.Fatalf("the interrupted erasure: %+v, %v", erasure, err)
+	}
+	damagedPath := MailIndexPath(world.month, 1)
+	world.store.put(damagedPath, []byte{0xff})
+	ingestor := world.slotIngestor()
+	ingestor.eraser = world.eraser()
+	for _, subject := range []string{"Three", "Four"} {
+		world.depositMessage(testMailIngestMessage(subject, "body"))
+		pass, err := ingestor.Ingest(ctx)
+		if !errors.Is(err, ErrMailSegmentInvalid) || pass.Ingested != 1 || pass.Consumed != 1 {
+			t.Fatalf("%s beside the unfinished erasure: %+v, %v", subject, pass, err)
+		}
+	}
+	rows, err := world.eraseStore.Erasures(ctx, 0)
+	if err != nil || mailErasureComplete(rows, erasure.ErasureId) {
+		t.Fatalf("the erasure reads done before its month was read: %+v, %v", rows, err)
+	}
+	world.store.put(damagedPath, nil)
+	if pass, err := ingestor.Ingest(ctx); err != nil || pass.Ingested != 0 {
+		t.Fatalf("once the month reads again: %+v, %v", pass, err)
+	}
+	if rows, err = world.eraseStore.Erasures(ctx, 0); err != nil || !mailErasureComplete(rows, erasure.ErasureId) {
+		t.Fatalf("the erasure was not finished: %+v, %v", rows, err)
+	}
+	if listed := world.rowIds(); len(listed) != 3 || slices.Contains(listed, ids[0]) {
+		t.Fatalf("%d messages listed after the erasure, want 3 without the erased one", len(listed))
+	}
+}
+
 // Runs an ingest between the eraser's authenticated inventory and its initial slot deletion.
 type mailConsumeBeforeEraseTestStore struct {
 	mailEraseStore
@@ -163,5 +203,59 @@ func TestMailEraseReinventoriesWhenConsumeWinsItsFirstErase(t *testing.T) {
 	rows, err := world.eraseStore.Erasures(ctx, 0)
 	if err != nil || len(rows) != 2 || !mailErasureComplete(rows, result.ErasureId) {
 		t.Fatalf("signed erasures: %+v, %v", rows, err)
+	}
+}
+
+// A pass whose journal did not read, its keychain locked, has not finished: neither of the repo's refs moves when the
+// journal reads again, so the next pass takes up the erasure a kill left after its CUT. Once nothing waits, the passes
+// end until a ref moves.
+func TestMailIngestReconcilesAnErasureWhoseJournalReadsLater(t *testing.T) {
+	world := newMailEraseIndexTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("One", "Two", "Kept")
+	world.holdIndexFile()
+	eraserId := NewId()
+	eraser, _ := world.format2Eraser(eraserId, world.journal, nil)
+	killed := errors.New("killed after the CUT")
+	world.eraseFailure = killed
+	if erasure, err := eraser.Erase(ctx, world.month, ids[:1]); !errors.Is(err, killed) || erasure != nil {
+		t.Fatalf("the kill: %+v, %v", erasure, err)
+	}
+	restarted, _ := world.format2Eraser(eraserId, world.journal, nil)
+	world.journal.setFailOpen(ErrSidecarStoreLocked)
+	if erasure, err := restarted.Erase(ctx, world.month, ids[1:2]); err != nil || erasure == nil || erasure.State != MailErasureDone {
+		t.Fatalf("another erasure while the journal does not read: %+v, %v", erasure, err)
+	}
+
+	// the head of a repo on evs, which no pass moves
+	evs := newEvsTestWorld(t)
+	head := evs.push(&evsTestChange{path: "a.txt", content: []byte("a")})
+	ingestor := newMailIngestor(world.repoId, &mailIngestEvsRepo{repo: evs.reader(t, evsTestId("ingester")).client.Repo(evs.repoId)}, world.eraseStore,
+		&MailIngestArgs{SidecarId: eraserId, Root: testMailIngestRoot, Authority: world.mailIngestTestWorld.authority})
+	ingestor.eraser = restarted
+	pass := func() {
+		t.Helper()
+		if _, err := ingestor.erased.refresh(ctx, world.eraseStore.Erasures); err != nil {
+			t.Fatal(err)
+		}
+		if err := ingestor.reconcileErased(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		pass()
+		if world.journal.count() != 1 || ingestor.reconciledMain != 0 {
+			t.Fatalf("with the journal locked: %d journaled, finished at version %d", world.journal.count(), ingestor.reconciledMain)
+		}
+	}
+	world.journal.setFailOpen(nil)
+	world.holdIndexFile()
+	pass()
+	if rows := world.rowIds(); world.journal.count() != 0 || !slices.Equal(rows, ids[2:]) {
+		t.Fatalf("once the journal reads: %d journaled, %d rows", world.journal.count(), len(rows))
+	}
+	pass()
+	if ingestor.reconciledMain != head {
+		t.Errorf("with nothing left the passes stand at version %d of %d", ingestor.reconciledMain, head)
 	}
 }

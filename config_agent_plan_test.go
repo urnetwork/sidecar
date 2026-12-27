@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -83,6 +84,35 @@ func TestAnAgentPlanNamesItsThreeCapabilitiesApart(t *testing.T) {
 	}
 }
 
+// A Delegation whose key leaked at a time the log has folded away is revoked from that time all the same: the agent it
+// admitted then parks, and the one from before stands. From the first entry kept, both would stand with nobody told.
+func TestALeakedDelegationsTimeReachesPastWhatTheLogKeeps(t *testing.T) {
+	net, delegation, first, second, _ := newTestConfigAgentNet(t)
+	for range 3 {
+		if verdict := net.fold(net.owner, net.n, net.log.State().Base().GetConfigVersion()+1); !verdict.Accepted() {
+			t.Fatalf("the base: %v", verdict.Refusal)
+		}
+	}
+	state := net.log.State()
+	before, leaked := state.SidecarRow(first.sidecarId), state.SidecarRow(second.sidecarId)
+	if net.log.keptFrom <= leaked.GetAdmittedAt() {
+		t.Fatalf("the log keeps its entries from %d, back to the admission at %d", net.log.keptFrom, leaked.GetAdmittedAt())
+	}
+	sinceN, ok := state.positionSince(time.UnixMilli(leaked.GetAdmittedTimeMs()))
+	if !ok || sinceN <= before.GetAdmittedAt() || leaked.GetAdmittedAt() < sinceN {
+		t.Errorf("the time of the admission at %d is position %d, %v, the one before it at %d", leaked.GetAdmittedAt(), sinceN, ok, before.GetAdmittedAt())
+	}
+	revoke, err := state.DelegationRevokeStatement(delegation.id, true, sinceN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoke.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_DELEGATION_REVOKE, revoke)
+	if state := net.log.State(); !state.Parked(second.sidecarId) || state.Parked(first.sidecarId) {
+		t.Errorf("parked: the agent admitted since %v, the one before %v", state.Parked(second.sidecarId), state.Parked(first.sidecarId))
+	}
+}
+
 // What the acts refuse: a member's own device, an Unsuspend of an agent no Suspend names, --compromise on a Suspend; and
 // after the Suspend lands, an Unsuspend names its suspend_id and leaves the key as it is.
 func TestAnAgentPlanRefusesWhatChangesNothing(t *testing.T) {
@@ -106,6 +136,40 @@ func TestAnAgentPlanRefusesWhatChangesNothing(t *testing.T) {
 	unsuspend := plan.statements[0].statement.(*bridge.Unsuspend)
 	if !bytes.Equal(unsuspend.GetSuspendId(), suspendId) || plan.Delegation.KeyRetires {
 		t.Errorf("the Unsuspend: %v, key retires %v", unsuspend, plan.Delegation.KeyRetires)
+	}
+}
+
+// An agent already revoked, as an enclave is once it stopped, is revoked again as compromised, whose cascade its removal
+// had none of. A second removal, or the compromise that already revoked an agent, changes nothing.
+func TestAnAgentPlanRevokesAStoppedAgentAsCompromised(t *testing.T) {
+	net, _, first, second, _ := newTestConfigAgentNet(t)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{Header: net.header(), SidecarId: first.sidecarId.Bytes(),
+		Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED})
+	if _, err := net.log.State().AgentRevokePlan(first.sidecarId, AgentActRevoke, false, 0); !errors.Is(err, ErrAgentPlanNothing) {
+		t.Errorf("a second removal: %v", err)
+	}
+	plan, err := net.log.State().AgentRevokePlan(first.sidecarId, AgentActRevoke, true, 0)
+	if err != nil || !plan.Revoked || plan.SinceN == 0 || len(plan.statements) != 1 {
+		t.Fatalf("the compromise of a removed agent: %+v, %v", plan, err)
+	}
+
+	compromise := plan.statements[0].statement.(*bridge.SidecarRevoke)
+	compromise.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, compromise)
+	row := net.log.State().SidecarRow(first.sidecarId)
+	if row.GetRevokeReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE || len(row.GetCascades()) == 0 {
+		t.Errorf("the agent's row after it: %v", row)
+	}
+
+	plan, err = net.log.State().AgentRevokePlan(second.sidecarId, AgentActRevoke, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compromise = plan.statements[0].statement.(*bridge.SidecarRevoke)
+	compromise.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, compromise)
+	if _, err := net.log.State().AgentRevokePlan(second.sidecarId, AgentActRevoke, true, 0); !errors.Is(err, ErrAgentPlanNothing) {
+		t.Errorf("the compromise that revoked an agent, again: %v", err)
 	}
 }
 

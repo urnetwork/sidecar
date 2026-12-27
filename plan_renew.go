@@ -1,32 +1,34 @@
 //go:build !ios_extension && !sidecar_http
 
-// A plan's renewal (DESIGN-COMPUTE §30.6's Renewal and The access token is shared rows, §25.7's strict rule; R-PLAN-8,
-// D-PLAN-2; PLAN-M12-04): one device at a time, and one access token shared by all of the person's devices.
+// A plan's renewal (DESIGN-COMPUTE §30.6's Renewal row, §25.7's strict rule; R-PLAN-8, D-PLAN-2; PLAN-M12-04): on the
+// device that signed in, one renewal at a time, one access token for all of its calls.
 //
-//	shared     a call takes the access token from the device's synced copy of the login (plan_store.go) while it came
-//	           with the renewal token the login holds and is more than RefreshBeforeExpiry from its expiry, whatever
-//	           attempt stands, so a plan in use renews about once an access token's life in all, not once on each device
+//	current    a call takes the access token of the login (plan_store.go) while it came with the renewal token the login
+//	           holds and is more than RefreshBeforeExpiry from its expiry, so a plan in use renews about once an access
+//	           token's life
 //	begin      otherwise the device renews, as the landed strict code does for a service (oauth_strict.go): the
 //	           renewal token opened first, then the record's refresh written (a new attempt id, this device, the
 //	           generation it will present, the time), landing only while no attempt stands and the login holds that
 //	           generation; then a note committed durably in the device's own state; only then the token presented, by
-//	           the plan's chosen exit (§30.8). After a crash, an attempt of this device's with no note was never
-//	           presented, and is presented then
+//	           the plan's chosen exit (§30.8), with the API the plans line names. After a crash, an attempt with no note
+//	           was never presented, and is presented then
 //	answer     the new renewal token and its access token written in one write (PlanStore.writeRenewal), only while
 //	           the record still names the attempt and the generation presented; else the answer is late and both are
 //	           dropped unused
 //	refused    a revoked login (invalid_grant, or the plans line's revoked codes, OpenAI's reuse word among them) rejects it, so
-//	           every device asks the person to sign in again; a 403 or the plan's not_allowed codes turn it off, the
-//	           tier not let in, asking for no new sign-in (plan_not_allowed); any other refusal left the token unspent
-//	           and clears the attempt
+//	           the person is asked to sign in again; a 403 or the plan's not_allowed codes turn it off, the tier not let
+//	           in, asking for no new sign-in (plan_not_allowed), as does a company that no longer takes this app's
+//	           client; any other refusal left the token unspent and clears the attempt
 //	lost       a plan has no grace (§30.4): an answer lost to a timeout, a broken connection, a 5xx or a crash rejects
 //	           the login for a lost renewal, refresh kept, so the attempt's own answer, should it still come, restores
-//	           it; a canceled call is a crash's stand-in, its attempt and note standing for the next call
-//	another's  a device that finds another device's attempt and no current access token presents nothing: it waits for
-//	           the attempt's write, reading the record at each change its watch reports and at least every
-//	           StrictAttemptPollInterval, up to StrictAttemptWait (30 s) from the attempt's time, past which it rejects
-//	           the login for a lost renewal
-//	401        a call's 401 with the shared token makes that token stale, so the next call renews once; a 401 with a
+//	           it
+//	unsent     a request that never left this device, no exit, name or company answering, presented nothing: its note
+//	           says so, then the attempt goes and the note with it, the login as it stood before it. Where the record
+//	           cannot take that yet, the note stays, and the next call presents the token
+//	call ends  a renewal goes on to its answer's write without the call that asked for it, and an answer the store does
+//	           not take yet is offered it again until StrictPresentTimeout (oauth_present.go), so a run the person
+//	           stopped never costs them a sign-in
+//	401        a call's 401 with the current token makes that token stale, so the next call renews once; a 401 with a
 //	           token this call's own renewal brought rejects the login (§30.6, §30.7)
 //	idle       nothing renews a plan no call is using: a renewal runs only inside a call's PlanToken
 //
@@ -34,7 +36,7 @@
 // (PlanOpened, through the connection store's registration). No code here signs in to or calls OpenAI or xAI on its
 // own: the token endpoint is the one the sign-in used, held to the signed policy's plans line at each use, and tests run
 // on computetest's fakes. Barriers: plan_renew.attempt.after once the attempt is written and before its note,
-// plan_renew.present.before once the note is committed and before the token leaves, keyed by the repo's id.
+// plan_renew.present.before once the note is committed and before the token leaves, keyed by the login's id.
 
 package sidecar
 
@@ -57,7 +59,7 @@ type PlanRefusalCode string
 const (
 	// The login was ended at the company, or its renewal was lost: the person signs in again.
 	PlanCodeSignInRequired PlanRefusalCode = "plan_signin_required"
-	// The company does not let the account's tier in; signing in again does not help.
+	// The company does not let the account's plan in, or takes no sign-in from this app; signing in again does not help.
 	PlanCodeNotAllowed PlanRefusalCode = "plan_not_allowed"
 	// The company's limit stands until Until (§30.9).
 	PlanCodeLimit PlanRefusalCode = "plan_limit"
@@ -66,6 +68,9 @@ const (
 	// The company could not be asked, or refused without ending the login.
 	PlanCodeUnreachable PlanRefusalCode = "plan_unreachable"
 )
+
+// The expiry that marks an access token its company refused, long past.
+const planAccessStaleMs = 1
 
 // Wrapped by every PlanRefusal.
 var ErrPlanRefused = errors.New("plan refused")
@@ -97,7 +102,7 @@ func planRefusal(code PlanRefusalCode, planId string, cause error, format string
 	return &PlanRefusal{Code: code, PlanId: planId, text: fmt.Sprintf(format, args...), cause: cause}
 }
 
-// An access token for one call (§30.7): the shared one, or the one this call's renewal brought, held in the secret
+// An access token for one call (§30.7): the current one, or the one this call's renewal brought, held in the secret
 // matcher until Clear. Not safe for concurrent use.
 type PlanAccess struct {
 	PlanId   string
@@ -148,13 +153,11 @@ type planRenewerArgs struct {
 	Store *PlanStore
 	// The device's own state, where the attempts' notes are committed; with none, no renewal is attempted.
 	Notes func() (SidecarStore, error)
-	// A watch of a repo's writes, as a Sidecar's repo change listener; nil polls alone.
-	Watch func(repoId Id, notify func()) func()
 	Http  PlanHttpSource
 	// The person's current choice as they made it, nil when a fixture always uses the saved route.
 	Choice func(context.Context, string) (ModelEgress, error)
-	// Whether this device is a page, which takes auto for device and leaves the login's own choice as it is.
-	Page bool
+	// Whether this device's calls leave as a page's do (ModelEgress.onLeg); nil says they do not.
+	Page func() bool
 	// Nil reads real time.
 	Clock Clock
 }
@@ -164,15 +167,16 @@ type planRenewerArgs struct {
 type PlanRenewer struct {
 	store  *PlanStore
 	notes  func() (SidecarStore, error)
-	watch  func(repoId Id, notify func()) func()
 	http   PlanHttpSource
 	choice func(context.Context, string) (ModelEgress, error)
-	page   bool
+	page   func() bool
 	clock  Clock
 
 	slotsLock sync.Mutex
 	// a plan's slot, held by the one call renewing it on this device
 	slots map[string]chan struct{}
+	// the renewals under way, each to its answer's write whatever becomes of its call (oauth_present.go)
+	presentations *strictPresentations
 }
 
 // A renewal over args.
@@ -180,11 +184,12 @@ func newPlanRenewer(args *planRenewerArgs) (*PlanRenewer, error) {
 	if args == nil || args.Store == nil || args.Notes == nil || args.Http == nil {
 		return nil, errors.New("plans: a renewal needs its store, notes and exit")
 	}
-	return &PlanRenewer{store: args.Store, notes: args.Notes, watch: args.Watch, http: args.Http, choice: args.Choice, page: args.Page,
-		clock: clockOrReal(args.Clock), slots: map[string]chan struct{}{}}, nil
+	return &PlanRenewer{store: args.Store, notes: args.Notes, http: args.Http, choice: args.Choice, page: args.Page,
+		clock: clockOrReal(args.Clock), slots: map[string]chan struct{}{}, presentations: newStrictPresentations()}, nil
 }
 
-// Takes planId's slot on this device, waiting while another call holds it; the release.
+// Takes planId's slot on this device, waiting while another call holds it, or a renewal goes on without its call; the
+// release.
 func (self *PlanRenewer) slot(ctx context.Context, planId string) (func(), error) {
 	slot := func() chan struct{} {
 		self.slotsLock.Lock()
@@ -198,6 +203,10 @@ func (self *PlanRenewer) slot(ctx context.Context, planId string) (func(), error
 	}()
 	select {
 	case slot <- struct{}{}:
+		if err := self.presentations.wait(ctx, planId); err != nil {
+			<-slot
+			return nil, err
+		}
 		return func() { <-slot }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -260,7 +269,10 @@ func (self *PlanRenewer) standing(entry *ConnectionEntry) *PlanRefusal {
 	case ConnectionStateRejected:
 		return planRefusal(PlanCodeSignInRequired, planId, nil, "the login ended: sign in again")
 	case ConnectionStateOff:
-		return planRefusal(PlanCodeNotAllowed, planId, nil, "the company does not let this plan's tier in")
+		if connection.Reason == ConnectionReasonClientRefused {
+			return planRefusal(PlanCodeNotAllowed, planId, ErrPlanCompanyRefused, "the company takes no sign-in from this app")
+		}
+		return planRefusal(PlanCodeNotAllowed, planId, ErrPlanNotEligible, "the company does not let this plan's tier in")
 	case ConnectionStateLimited:
 		until := time.UnixMilli(connection.Plan.LimitedUntilMs)
 		if self.clock.Now().Before(until) {
@@ -272,8 +284,8 @@ func (self *PlanRenewer) standing(entry *ConnectionEntry) *PlanRefusal {
 	return nil
 }
 
-// The shared access token where it is current, else a renewal by this device or a wait for another's; moved where
-// the record changed under it, so the caller reads it again.
+// The access token where it is current, else a renewal; moved where the record changed under it, so the caller reads it
+// again.
 func (self *PlanRenewer) access(ctx context.Context, entry *ConnectionEntry, definition *PlanDefinition) (*PlanAccess, bool, error) {
 	connection := entry.Connection
 	if connection.planAccessCurrent() && self.current(connection) {
@@ -300,32 +312,29 @@ func (self *PlanRenewer) access(ctx context.Context, entry *ConnectionEntry, def
 		return nil, false, planRefusal(PlanCodeUnreachable, definition.Id, err, "the plan needs this device's own state to renew")
 	}
 	refresh := connection.Refresh
-	switch {
-	case refresh == nil:
+	if refresh == nil {
 		return self.begin(ctx, notes, entry, definition, me)
-	case refresh.SidecarId == me.SidecarId:
-		attempt := &ConnectionRefreshAttempt{store: self.store.connections, notes: notes, repoId: entry.RepoId, Refresh: refresh}
-		if refresh.Generation != connection.Tokens[0].Generation || refresh.ClientId != connection.Tokens[0].ClientId {
-			// an attempt of this device's on a generation that is no longer the login's: its answer would be late
-			return nil, true, self.clearAttempt(ctx, attempt)
-		}
-		note, err := attempt.readNote()
-		if err != nil {
+	}
+	attempt := &ConnectionRefreshAttempt{store: self.store.connections, notes: notes, repoId: entry.RepoId, Refresh: refresh}
+	if refresh.SidecarId != me.SidecarId || refresh.Generation != connection.Tokens[0].Generation || refresh.ClientId != connection.Tokens[0].ClientId {
+		// an attempt on a generation that is no longer the login's: its answer would be late
+		return nil, true, self.clearAttempt(ctx, attempt)
+	}
+	note, err := attempt.readNote()
+	if err != nil {
+		return nil, false, err
+	}
+	if note == nil || note.Unspent {
+		// never presented: the device stopped between the attempt's write and its note, or the request did not leave
+		if err := attempt.writeNote(&connectionStrictNote{Format: connectionStrictNoteFormat, RepoId: entry.RepoId,
+			AttemptId: refresh.AttemptId, ClientId: refresh.ClientId, Generation: refresh.Generation}); err != nil {
 			return nil, false, err
 		}
-		if note == nil {
-			// never presented: the device stopped between the attempt's write and its note
-			if err := attempt.writeNote(&connectionStrictNote{Format: connectionStrictNoteFormat, RepoId: entry.RepoId,
-				AttemptId: refresh.AttemptId, ClientId: refresh.ClientId, Generation: refresh.Generation}); err != nil {
-				return nil, false, err
-			}
-			return self.present(ctx, attempt, definition)
-		}
-		// presented, its answer never written: a plan has no grace, so the login is lost
-		attempt.note = note
-		return nil, false, self.lost(ctx, attempt, definition.Id, nil)
+		return self.present(ctx, attempt, definition)
 	}
-	return self.await(ctx, notes, entry, definition)
+	// presented, its answer never written: a plan has no grace, so the login is lost
+	attempt.note = note
+	return nil, false, self.lost(ctx, attempt, definition.Id, nil)
 }
 
 // Whether connection's access token is more than RefreshBeforeExpiry from its expiry now.
@@ -340,7 +349,7 @@ func (self *PlanRenewer) accessOf(opened *PlanOpened, fresh bool) *PlanAccess {
 	return &PlanAccess{
 		PlanId: connection.Plan.Id, RepoId: opened.RepoId, ClientId: opened.ClientId(),
 		Generation: connection.Plan.AccessGeneration, ExpiresAt: time.UnixMilli(connection.Plan.AccessExpiresMs),
-		Fresh: fresh, Egress: connection.Plan.Egress.onLeg(self.page), opened: opened,
+		Fresh: fresh, Egress: connection.Plan.Egress.onLeg(self.page != nil && self.page()), opened: opened,
 	}
 }
 
@@ -364,7 +373,7 @@ func (self *PlanRenewer) begin(ctx context.Context, notes SidecarStore, entry *C
 		standing := connection.Tokens[0]
 		if connection.Refresh != nil || (connection.State != ConnectionStateActive && connection.State != ConnectionStateLimited) ||
 			standing.ClientId != clientId || standing.Generation != generation {
-			// another device's attempt, or a change: nothing written, the caller reads again
+			// another attempt, or a change: nothing written, the caller reads again
 			return nil, nil
 		}
 		connection.Refresh = refresh
@@ -386,12 +395,39 @@ func (self *PlanRenewer) begin(ctx context.Context, notes SidecarStore, entry *C
 	return self.present(ctx, attempt, definition)
 }
 
-// Presents the attempt's renewal token, its note committed, by the plan's exit, and takes what comes back.
+// What a presentation came to: the token for one call, or whether the record moved so the caller reads it again.
+type planPresented struct {
+	access *PlanAccess
+	again  bool
+	err    error
+}
+
+// Presents the attempt's renewal token, its note committed, by the plan's exit, and takes what comes back, to the
+// answer's write though ctx ends first (see the file header).
 func (self *PlanRenewer) present(ctx context.Context, attempt *ConnectionRefreshAttempt, definition *PlanDefinition) (*PlanAccess, bool, error) {
+	presented, err := presentStrictToken(ctx, self.presentations, self.clock, self.oauth().StrictPresentTimeout, definition.Id,
+		func(ctx context.Context) *planPresented {
+			access, again, err := self.presentAttempt(ctx, attempt, definition)
+			return &planPresented{access: access, again: again, err: err}
+		},
+		func(presented *planPresented) {
+			// the next call reads it from the login
+			if presented.access != nil {
+				presented.access.Clear()
+			}
+		})
+	if err != nil {
+		return nil, false, err
+	}
+	return presented.access, presented.again, presented.err
+}
+
+// The presentation itself, on its own ctx.
+func (self *PlanRenewer) presentAttempt(ctx context.Context, attempt *ConnectionRefreshAttempt, definition *PlanDefinition) (*PlanAccess, bool, error) {
 	testHookBarrier("plan_renew.present.before", attempt.repoId.String())
 	opened, err := self.store.openRepo(ctx, attempt.repoId)
 	if err != nil {
-		return nil, false, err
+		return nil, false, self.unsent(ctx, attempt, definition.Id, err)
 	}
 	answer, err := func() (*connectTokenAnswer, error) {
 		defer opened.Clear()
@@ -404,7 +440,7 @@ func (self *PlanRenewer) present(ctx context.Context, attempt *ConnectionRefresh
 			// a token goes to no host the plans line does not list (§30.4): not presented
 			return nil, planRefusal(PlanCodeUnreachable, definition.Id, nil, "the login's token endpoint is off the plan's signed hosts")
 		}
-		client, err := self.http(ctx, definition.Id, connection.Plan.Egress.onLeg(self.page))
+		client, err := self.http(ctx, definition.Id, connection.Plan.Egress.onLeg(self.page != nil && self.page()))
 		if err != nil {
 			return nil, planRefusal(PlanCodeUnreachable, definition.Id, err, "the plan's exit is not available")
 		}
@@ -412,6 +448,9 @@ func (self *PlanRenewer) present(ctx context.Context, attempt *ConnectionRefresh
 		form.Set("grant_type", connectGrantRefreshToken)
 		form.Set("refresh_token", string(opened.RefreshToken()))
 		form.Set("client_id", attempt.Refresh.ClientId)
+		if definition.SignIn.Resource != "" {
+			form.Set(planResourceName, definition.SignIn.Resource)
+		}
 		return connectTokenPost(ctx, planHttpDoer(client), endpoints.Token, form, connection.Tokens[0].Scopes, self.oauth(), self.clock)
 	}()
 	var refusal *connectTokenRefusal
@@ -421,31 +460,45 @@ func (self *PlanRenewer) present(ctx context.Context, attempt *ConnectionRefresh
 		attempt.forget()
 		return nil, true, nil
 	case errors.As(err, &planRefused):
-		// not presented: the attempt is cleared, the token unspent
-		if clearErr := self.clearAttempt(ctx, attempt); clearErr != nil {
-			return nil, false, clearErr
-		}
-		return nil, false, planRefused
+		return nil, false, self.unsent(ctx, attempt, definition.Id, planRefused)
 	case ctx.Err() != nil:
-		// the caller went away: the attempt and its note stand for this device's next call
+		// past StrictPresentTimeout: the attempt and its note stand for this device's next call
 		return nil, false, ctx.Err()
 	case err == nil:
 		return self.answered(ctx, attempt, definition, answer)
 	case errors.As(err, &refusal):
 		return nil, false, self.refused(ctx, attempt, definition, refusal)
-	case errors.Is(err, errConnectTokenLost):
+	case errors.Is(err, errConnectTokenLost) && !errors.Is(err, errConnectTokenUnsent):
 		return nil, false, self.lost(ctx, attempt, definition.Id, err)
 	}
-	return nil, false, err
+	return nil, false, self.unsent(ctx, attempt, definition.Id, err)
+}
+
+// The attempt's token never left this device for cause (see the file header): its note says so, the attempt cleared, the
+// refusal the caller answers.
+func (self *PlanRenewer) unsent(ctx context.Context, attempt *ConnectionRefreshAttempt, planId string, cause error) error {
+	attempt.keepUnspent()
+	// where the record cannot take it now, the attempt stands with that note, and the next call presents it
+	self.clearAttempt(ctx, attempt)
+	if errors.Is(cause, errConnectTokenUnsent) {
+		return planRefusal(PlanCodeUnreachable, planId, cause, "the company was not reached to renew the login")
+	}
+	return cause
+}
+
+// Writes the attempt's answer, offered again while the store cannot take it, until ctx ends: it is held here alone.
+func (self *PlanRenewer) write(ctx context.Context, args *planRenewalWrite) (*ConnectionEntry, bool, error) {
+	for {
+		entry, written, err := self.store.writeRenewal(ctx, args)
+		if err == nil || connectionWriteRefused(err) || ctx.Err() != nil || !strictWriteAgain(ctx, self.clock, self.oauth()) {
+			return entry, written, err
+		}
+	}
 }
 
 // A plan's client as the token request leaves by it: never following a redirect, so a token goes to no other host.
 func planHttpDoer(client *http.Client) connectHttpDoer {
-	held := *client
-	held.CheckRedirect = func(request *http.Request, via []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-	return &held
+	return HttpClientWithoutRedirects(client)
 }
 
 // The attempt's answer: its tokens written in one write while the record names the attempt, else dropped as late.
@@ -464,7 +517,7 @@ func (self *PlanRenewer) answered(ctx context.Context, attempt *ConnectionRefres
 	if life <= 0 {
 		life = self.oauth().AccessTokenMaxAge
 	}
-	entry, written, err := self.store.writeRenewal(ctx, &planRenewalWrite{
+	entry, written, err := self.write(ctx, &planRenewalWrite{
 		RepoId: attempt.repoId, Attempt: attempt.Refresh, RefreshToken: answer.refreshToken, AccessToken: answer.accessToken,
 		ExpiresAt: self.clock.Now().Add(life), Scopes: answer.scopes,
 	})
@@ -493,23 +546,32 @@ func planErrorCode(code string, codes []string, also ...string) bool {
 	return slices.Contains(codes, code) || slices.Contains(also, code)
 }
 
-// The attempt's refusal: a revoked login rejected, a tier not let in turned off, anything else the attempt cleared,
-// each only while the record names the attempt.
+// The attempt's refusal: a revoked login rejected, a tier or an app not let in turned off, anything else the attempt
+// cleared, each only while the record names the attempt.
 func (self *PlanRenewer) refused(ctx context.Context, attempt *ConnectionRefreshAttempt, definition *PlanDefinition, refusal *connectTokenRefusal) error {
-	defer attempt.forget()
 	planId := definition.Id
 	switch {
 	case planErrorCode(refusal.code, definition.Errors.Revoked, connectErrorInvalidGrant):
+		defer attempt.forget()
 		if err := self.mark(ctx, attempt, ConnectionStateRejected, ConnectionReasonInvalidGrant); err != nil {
 			return err
 		}
 		return planRefusal(PlanCodeSignInRequired, planId, refusal, "the company ended the login: sign in again")
+	case planErrorCode(refusal.code, planClientRefusedCodes):
+		defer attempt.forget()
+		if err := self.mark(ctx, attempt, ConnectionStateOff, ConnectionReasonClientRefused); err != nil {
+			return err
+		}
+		self.store.forgetClient(planId, attempt.Refresh.ClientId)
+		return planRefusal(PlanCodeNotAllowed, planId, ErrPlanCompanyRefused, "the company takes no sign-in from this app")
 	case refusal.status == http.StatusForbidden || planErrorCode(refusal.code, definition.Errors.NotAllowed):
+		defer attempt.forget()
 		if err := self.mark(ctx, attempt, ConnectionStateOff, ConnectionReasonNotAllowed); err != nil {
 			return err
 		}
-		return planRefusal(PlanCodeNotAllowed, planId, refusal, "the company does not let this plan's tier in")
+		return planRefusal(PlanCodeNotAllowed, planId, ErrPlanNotEligible, "the company does not let this plan's tier in")
 	}
+	attempt.keepUnspent()
 	if err := self.clearAttempt(ctx, attempt); err != nil {
 		return err
 	}
@@ -533,7 +595,7 @@ func (self *PlanRenewer) mark(ctx context.Context, attempt *ConnectionRefreshAtt
 		}
 		connection.Refresh = nil
 		connection.State, connection.Reason = state, reason
-		connection.Plan.LimitedUntilMs = 0
+		connection.Plan.LimitedUntilMs, connection.Plan.LimitUnknown = 0, false
 		return connection, nil
 	})
 	return err
@@ -546,7 +608,7 @@ func (self *PlanRenewer) clearAttempt(ctx context.Context, attempt *ConnectionRe
 		if refresh == nil || string(refresh.AttemptId) != string(attempt.Refresh.AttemptId) {
 			return nil, nil
 		}
-		connection.Refresh = nil
+		attempt.clear(connection)
 		return connection, nil
 	})
 	if err == nil {
@@ -562,8 +624,7 @@ func (self *PlanRenewer) lost(ctx context.Context, attempt *ConnectionRefreshAtt
 		if !attempt.current(connection) || (connection.State != ConnectionStateActive && connection.State != ConnectionStateLimited) {
 			return nil, nil
 		}
-		connection.State, connection.Reason = ConnectionStateRejected, ConnectionReasonRefreshLost
-		connection.Plan.LimitedUntilMs = 0
+		connection.reject(ConnectionReasonRefreshLost)
 		return connection, nil
 	})
 	if err != nil {
@@ -571,60 +632,6 @@ func (self *PlanRenewer) lost(ctx context.Context, attempt *ConnectionRefreshAtt
 	}
 	attempt.forget()
 	return planRefusal(PlanCodeSignInRequired, planId, cause, "a renewal was cut off: sign in again")
-}
-
-// Another device's attempt stands and no access token is current: waits for its write, reading the record at each
-// change and at least every StrictAttemptPollInterval, until it changes (the caller reads it again) or StrictAttemptWait
-// from the attempt's time has passed (rejected for a lost renewal).
-func (self *PlanRenewer) await(ctx context.Context, notes SidecarStore, entry *ConnectionEntry, definition *PlanDefinition) (*PlanAccess, bool, error) {
-	attempt := &ConnectionRefreshAttempt{store: self.store.connections, notes: notes, repoId: entry.RepoId, Refresh: entry.Connection.Refresh}
-	lostAt := time.UnixMilli(attempt.Refresh.AtMs).Add(self.oauth().StrictAttemptWait)
-	notify := make(chan struct{}, 1)
-	if self.watch != nil {
-		remove := self.watch(entry.RepoId, func() {
-			select {
-			case notify <- struct{}{}:
-			default:
-			}
-		})
-		defer remove()
-	}
-	for {
-		// read right after subscribing, so a write between the caller's read and the watch is not missed
-		read, err := self.store.connections.Read(ctx, entry.RepoId)
-		if err != nil {
-			return nil, false, err
-		}
-		if read.Version != entry.Version {
-			return nil, true, nil
-		}
-		remaining := lostAt.Sub(self.clock.Now())
-		if remaining <= 0 {
-			// the attempt's write never came: rejected, refresh kept, so its own answer may still restore it
-			_, err := self.store.Update(ctx, entry.RepoId, func(connection *Connection) (*Connection, error) {
-				if !attempt.current(connection) || (connection.State != ConnectionStateActive && connection.State != ConnectionStateLimited) {
-					return nil, nil
-				}
-				connection.State, connection.Reason = ConnectionStateRejected, ConnectionReasonRefreshLost
-				connection.Plan.LimitedUntilMs = 0
-				return connection, nil
-			})
-			if err != nil {
-				return nil, false, err
-			}
-			return nil, false, planRefusal(PlanCodeSignInRequired, definition.Id, nil, "another device's renewal was cut off: sign in again")
-		}
-		wait := remaining
-		if poll := self.oauth().StrictAttemptPollInterval; 0 < poll && poll < wait {
-			wait = poll
-		}
-		select {
-		case <-notify:
-		case <-self.clock.After(wait):
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
-		}
-	}
 }
 
 // See PlanTokenSource.
@@ -644,11 +651,13 @@ func (self *PlanRenewer) PlanUnauthorized(ctx context.Context, access *PlanAcces
 			if connection.State != ConnectionStateActive && connection.State != ConnectionStateLimited {
 				return nil, nil
 			}
-			connection.State, connection.Reason = ConnectionStateRejected, ConnectionReasonUnauthorized
-			connection.Plan.LimitedUntilMs = 0
+			connection.reject(ConnectionReasonUnauthorized)
+		} else if connection.Plan.AccessExpiresMs == planAccessStaleMs {
+			// another call refused at the same time said so already
+			return nil, nil
 		} else {
-			// stale for every device: the next call renews once
-			connection.Plan.AccessExpiresMs = 1
+			// stale: the next call renews once
+			connection.Plan.AccessExpiresMs = planAccessStaleMs
 		}
 		written = true
 		return connection, nil
@@ -669,10 +678,6 @@ func (self *Sidecar) PlanTokenSource() (PlanTokenSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	client, err := self.ConnectionClient()
-	if err != nil {
-		return nil, err
-	}
 	plans, err := sidecarComputeComponent[sidecarPlans](self, planComponentName)
 	if err != nil {
 		return nil, err
@@ -683,7 +688,7 @@ func (self *Sidecar) PlanTokenSource() (PlanTokenSource, error) {
 		return plans.renewer, nil
 	}
 	plans.renewer, err = newPlanRenewer(&planRenewerArgs{
-		Store: store, Watch: client.watch, Http: self.modelPlanHttpClient, Clock: self.clock, Choice: self.modelPlanChoice, Page: modelEgressInPage,
+		Store: store, Http: self.modelPlanHttpClient, Clock: self.clock, Choice: self.modelPlanChoice, Page: self.modelEgressPage,
 		Notes: func() (SidecarStore, error) {
 			return self.LocalStore().Directory(connectionNotesDirectory, connectionNotesClass)
 		},

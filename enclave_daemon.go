@@ -156,6 +156,13 @@ type EnclaveDaemonArgs struct {
 	Lifecycle    func(context.Context) (protocol.EnclaveState, error)
 	Agents       *EnclaveDaemonAgents
 	StartIndexer func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error)
+	// The agents' role's watch of its offline input, nil for the indexer's.
+	Input *EnclaveInputWatch
+	// What this incarnation says of its egress now (EnclaveEgressFollower.Report), nil before it follows one.
+	Egress func() *EnclaveEgressReport
+	// Whether a peer is a device of this enclave's sponsor's (Sidecar.EnclaveSponsorPeer), the one that a report on its
+	// offline input or its egress answers. Nil answers none.
+	SponsorPeer func(Id) bool
 }
 
 // Runs one incarnation. Its readiness may be read by the running RPC component.
@@ -167,7 +174,6 @@ type EnclaveDaemon struct {
 	support   SupportLogWriter
 	started   atomic.Bool
 	stopping  atomic.Bool
-	tainted   atomic.Bool
 	lock      sync.Mutex
 	ssh       *EnclaveDaemonService
 	harness   *EnclaveDaemonService
@@ -280,7 +286,11 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	if err := joinCtx.Err(); err != nil {
 		return err
 	}
-	address, err := self.args.JoinNetwork(joinCtx)
+	var address netip.Addr
+	err := self.awaitKeys(joinCtx, func(ctx context.Context) (err error) {
+		address, err = self.args.JoinNetwork(ctx)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -292,10 +302,11 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	}
 	evidence, err = NewEnclaveEvidenceServer(&EnclaveEvidenceServerArgs{
 		Bootstrap: self.args.Joined.BootstrapBytes, Formats: self.args.Formats,
-		Quote: self.args.Quote, Readiness: self.Readiness, TookTainted: self.TaintedInput, room: self.args.Joined.room,
+		Quote: self.args.Quote, Readiness: self.Readiness, room: self.args.Joined.room,
 		Authorize: func(peerId Id) bool {
 			return serviceCtx.Err() == nil && !self.stopping.Load() && self.args.AuthorizeEvidence(peerId)
 		},
+		OfflineInput: self.offlineInput, Egress: self.egress,
 	})
 	if err != nil {
 		return err
@@ -406,8 +417,11 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	if err := joinCtx.Err(); err != nil {
 		return nil, err
 	}
-	settings, err := agents.ReadSettings(joinCtx)
-	if err != nil {
+	var settings *EnclaveDaemonSponsorSettings
+	if err := self.awaitKeys(joinCtx, func(ctx context.Context) (err error) {
+		settings, err = agents.ReadSettings(ctx)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	if settings == nil || settings.Enclave == nil || settings.Harness == nil {
@@ -451,7 +465,7 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 			return services, err
 		}
 	}
-	if err := agents.TakeOverCards(joinCtx); err != nil {
+	if err := self.awaitKeys(joinCtx, agents.TakeOverCards); err != nil {
 		return services, err
 	}
 	if err := joinCtx.Err(); err != nil {
@@ -462,6 +476,24 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	self.cards = true
 	self.lock.Unlock()
 	return services, nil
+}
+
+// Runs a step of the join again while this incarnation holds no key the step can use. Another device of the network
+// delivers its first wraps once it has seen the admission, which the enclave's own enrollment can outrun. A start right
+// after a stop outruns the rotation the last incarnation's revocation asks for, which a device commits and an enclave
+// can't, and nothing is sealed to the config key before it.
+func (self *EnclaveDaemon) awaitKeys(ctx context.Context, step func(context.Context) error) error {
+	for {
+		err := step(ctx)
+		if !errors.Is(err, ErrGkmUnavailable) && !errors.Is(err, ErrGkmWait) && !errors.Is(err, ErrGkmKeyMissing) && !errors.Is(err, ErrGkmAuthAhead) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", ctx.Err(), err)
+		case <-self.clock.After(self.settings.ReadinessPollInterval):
+		}
+	}
 }
 
 // Checks the service's end without waiting.
@@ -513,16 +545,20 @@ func (self *EnclaveDaemon) clearReadiness() {
 	self.ssh, self.harness, self.cards, self.indexer = nil, nil, false, nil
 }
 
-// Records an input taken while the effective egress mode was none.
-func (self *EnclaveDaemon) MarkTaintedInput(mode EnclaveEgressMode) {
-	if mode == EnclaveEgressNone {
-		self.tainted.Store(true)
+// What peerId reads of this incarnation's offline input (QD-1991): no report where it is no device of the sponsor's.
+func (self *EnclaveDaemon) offlineInput(peerId Id) protocol.EnclaveOfflineInput {
+	if self.args.SponsorPeer == nil || !self.args.SponsorPeer(peerId) {
+		return protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_UNSPECIFIED
 	}
+	return self.args.Input.Report()
 }
 
-// Whether field 49 must cover a later move out of egress none.
-func (self *EnclaveDaemon) TaintedInput() bool {
-	return self.tainted.Load()
+// What peerId reads of this incarnation's egress: no report where it is no device of the sponsor's.
+func (self *EnclaveDaemon) egress(peerId Id) *EnclaveEgressReport {
+	if self.args.Egress == nil || self.args.SponsorPeer == nil || !self.args.SponsorPeer(peerId) {
+		return nil
+	}
+	return self.args.Egress()
 }
 
 // Whether this incarnation's authenticated lifecycle source affirms its stop: stopping or deleting, a newer
@@ -777,8 +813,20 @@ func (self *enclaveDaemonSponsorAuthority) Member(sidecarId Id) (Id, bool) {
 	return self.MemberHarnessConfigAuthority.Member(sidecarId)
 }
 
-// The two read-only vault sources bound to an agents' incarnation.
+// The two read-only vault sources bound to an agents' incarnation, which the role reads before each of its steps: a read
+// that the vault's other writers overtook is made again (readSponsorVaultAgain).
 func (self *Sidecar) EnclaveDaemonSponsorReader(enclaveId Id, sidecarId Id) (func(context.Context) (*EnclaveDaemonSponsorSettings, error), error) {
+	read, err := self.enclaveDaemonSponsorReadOnce(enclaveId, sidecarId)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		return readSponsorVaultAgain(ctx, self.settings.ModelsKey, func() (*EnclaveDaemonSponsorSettings, error) { return read(ctx) })
+	}, nil
+}
+
+// EnclaveDaemonSponsorReader's one try, for a caller that makes a longer read again as a whole.
+func (self *Sidecar) enclaveDaemonSponsorReadOnce(enclaveId Id, sidecarId Id) (func(context.Context) (*EnclaveDaemonSponsorSettings, error), error) {
 	selfId := func() (Id, error) {
 		identity := self.Identity()
 		if identity == nil || identity.SidecarId != sidecarId {
@@ -821,7 +869,7 @@ func (self *Sidecar) EnclaveDaemonSponsorReader(enclaveId Id, sidecarId Id) (fun
 		return nil, err
 	}
 	harness, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{
-		Self: selfId, Authority: authority, Vault: vault, Alarm: alarm, Settings: self.settings.ModelsKey,
+		Self: selfId, Authority: authority, Vault: vault, Alarm: alarm, Clock: self.clock, Settings: self.settings.ModelsKey,
 	})
 	if err != nil {
 		return nil, err
@@ -882,6 +930,21 @@ func (self *Sidecar) EnclaveEvidencePeer(peerId Id) bool {
 	}
 	acl, err := state.Acl()
 	return err == nil && acl.ConsentedFor(peerId, memberId)
+}
+
+// Whether a peer EnclaveEvidencePeer admits is a device of the member who sponsors this agents' enclave.
+func (self *Sidecar) EnclaveSponsorPeer(peerId Id) bool {
+	if !self.EnclaveEvidencePeer(peerId) {
+		return false
+	}
+	state, err := self.enclaveDaemonState()
+	identity := self.currentIdentity()
+	if err != nil || identity == nil {
+		return false
+	}
+	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(identity.SidecarId))
+	memberId, isMember := configRowMember(state.SidecarRow(peerId))
+	return ok && admission.Agents && isMember && memberId != (Id{}) && memberId == admission.MemberId
 }
 
 // A lifecycle read whose row names an incarnation older than this one: the broker has not taken this incarnation in, so

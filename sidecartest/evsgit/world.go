@@ -21,7 +21,6 @@
 //	clock    real time for everything: the queue's delays and the receive path's waits run on it, and Commit stamps
 //	         commits by it; or a fake clock that follows real time plus what Jump moved it (FollowRealTime), which
 //	         every device, T2's engine and each commit read, so a schedule ages stored state by days (FS-73)
-//	format2  WorldSettings.Format2 puts the network in §19.11's format2 gate and has every device read format 2
 //	lfs      WorldSettings.Lfs gives every clone stock git-lfs, its transfer agent a test binary that relays each
 //	         object to the device's daemon, which serves it from the repo's ur/lfs store (lfs.go)
 //
@@ -86,9 +85,6 @@ type WorldSettings struct {
 	// The clock every device, T2's engine and every commit's dates read, kept at real time plus what Jump moved it
 	// (FollowRealTime); nil runs on real time, which nothing moves.
 	Clock *FollowingClock
-	// The world's network in §19.11's format2 gate: T2's gates list it, and each device's client reads the gate as
-	// admitting it and reads format 2. A T3 caller's block lists it in the gates it writes.
-	Format2 bool
 	// git-lfs in each device's clones, its objects moving through the device's daemon (lfs.go); nil for none.
 	Lfs *WorldLfs
 	// What git execs as git-remote-ur for a ur:// remote, git's <remote> and <url> appended: the test binary, a
@@ -240,15 +236,9 @@ func ClientGit(settings *WorldSettings) string {
 	return path
 }
 
-// The gates a world's evs reads: evs open to the network, and §19.11's format2 gate too when format2 is set, with its
-// purge and drops in observe, as §23.9's rollout opens it. A T3 caller's block writes these.
-func WorldGates(networkId sidecar.Id, format2 bool) string {
-	network := connect.Id(networkId).String()
-	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n", network)
-	if format2 {
-		gates += fmt.Sprintf("  format2: {enabled: true, networks: [%q], percent: 0, purge: \"observe\", drop: \"observe\"}\n", network)
-	}
-	return gates
+// The gates a world's evs reads: evs open to the network, and format 2's purge and drops on, as released.
+func WorldGates(networkId sidecar.Id) string {
+	return fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {purge: \"on\", drop: \"on\"}\n", connect.Id(networkId).String())
 }
 
 // A world with no device yet: its repo placed on the cluster, its group held by no one until the first device.
@@ -310,7 +300,7 @@ func (self *World) hostEngine() {
 	host := sidecartest.NewFakeHost(self.ctx, self.clock, nil, nil, hostSettings)
 	sidecartest.RegisterEvsTwins(host.Redis)
 	self.host = host
-	if err := host.Gates.Set(WorldGates(self.networkId, self.settings.Format2)); err != nil {
+	if err := host.Gates.Set(WorldGates(self.networkId)); err != nil {
 		t.Fatal(err)
 	}
 	host.Quota.SetBalance(connect.Id(self.networkId), 1024*1024*1024*1024)
@@ -665,11 +655,6 @@ func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId
 	}
 	t.Cleanup(client.Close)
 	device.Client = client
-	if self.settings.Format2 {
-		// core's gates, as the composition reads them, admit the network
-		client.SetFormat2Source(func() bool { return true })
-		client.EnableFormat2Reader()
-	}
 	if first {
 		self.placeRepo(gkmClient, sidecarId)
 	}
@@ -788,7 +773,7 @@ func (self *World) placeRepo(gkmClient sidecar.GkmClient, creatorId sidecar.Id) 
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: self.repoId.Bytes(), Kind: self.settings.repoKind(), State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: self.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: self.networkId.Bytes(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -848,7 +833,9 @@ func (self *Device) MustGit(dir string, args ...string) string {
 	return out
 }
 
-// A clone of the mount's bare repository, its committer this device's client under its label. In a world with git-lfs
+// A clone of the mount's bare repository, its committer this device's client under its label. It goes over git's own
+// transport: a clone of a path copies the object folder's files as they lie, and git warns that this races with a writer,
+// as the mount's replay is, whose half-written pack was listed and gone before it was copied. In a world with git-lfs
 // its agent is configured before the checkout, as ur mount add and git-remote-ur write it, so the checkout's smudge
 // already reads through the daemon.
 func (self *Device) Clone() string {
@@ -856,15 +843,17 @@ func (self *Device) Clone() string {
 	t.Helper()
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "clone")
-	cloneArgs := []string{"clone", "-q", self.Mount.BareDir, dir}
+	cloneArgs := []string{"clone", "-q", "--no-local", self.Mount.BareDir, dir}
 	if self.world.settings.Lfs != nil {
-		cloneArgs = []string{"clone", "-q", "--no-checkout", self.Mount.BareDir, dir}
+		cloneArgs = []string{"clone", "-q", "--no-local", "--no-checkout", self.Mount.BareDir, dir}
 	}
 	if out, ok := self.GitIn(parent, nil, cloneArgs...); !ok {
 		t.Fatalf("clone: %s", out)
 	}
 	for _, setting := range [][]string{
 		{"user.name", self.Label}, {"user.email", self.Email()}, {"committer.name", self.Label}, {"committer.email", self.Email()},
+		// a commit or a fetch would leave git repacking the clone behind it, past the test's end
+		{"maintenance.auto", "false"},
 	} {
 		self.MustGit(dir, "config", setting[0], setting[1])
 	}

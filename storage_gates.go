@@ -7,8 +7,8 @@
 //
 //	evs, gkm   enabled for the store's network alone, writes on: the holder serves its store whenever its service
 //	           runs, and a network it does not hold is admitted by neither
-//	format 2   §11.6's format 2 for the store's network, and v1's purge and drop modes, from the settings: off and
-//	           observe until the owner turns them on (a reading, STORAGE-814.md section 7), as the hosted file has them
+//	format 2   its purge and its drops delete, as they do in the hosted store: a held store has no operator who could turn
+//	           them on, and nothing in it waits for one
 //	reseed     on while an inbound migration runs into the store (BeginInbound): a migration's destination takes the
 //	           source's history through evs's and gkm's re-seed mode, for repos placed arriving under its id
 //	           (§11.13.1's copy row; §11.12's Migration), and nothing else turns it on, since a holder's site loss is
@@ -32,11 +32,9 @@ import (
 
 // The store gates' tunables.
 type StorageGatesSettings struct {
-	// Whether the store's pushes may carry format 2 (§11.6): off until the owner turns it on.
-	Format2 bool
-	// v1's purge mode for the store: observe until the owner turns it on.
+	// Whether the purge deletes replaced versionless content (§11.13): on.
 	Format2Purge Format2Mode
-	// v1's drop mode for the store: observe until the owner turns it on.
+	// Whether a drop job deletes dropped history: on.
 	Format2Drop Format2Mode
 	// §19.11's switches on for the store, by name: none, since a holder's engines read none.
 	Switches []string
@@ -45,12 +43,11 @@ type StorageGatesSettings struct {
 	RetryAfter time.Duration
 }
 
-// The defaults: format 2 off, both modes observe, no switch.
+// The defaults: both modes on, no switch.
 func DefaultStorageGatesSettings() *StorageGatesSettings {
 	return &StorageGatesSettings{
-		Format2:      false,
-		Format2Purge: Format2Observe,
-		Format2Drop:  Format2Observe,
+		Format2Purge: Format2On,
+		Format2Drop:  Format2On,
 		Switches:     []string{},
 		RetryAfter:   60 * time.Second,
 	}
@@ -61,7 +58,8 @@ type StorageGates struct {
 	networkId Id
 	settings  *StorageGatesSettings
 	service   ServiceGate
-	format2   Format2Gate
+
+	format2 Format2Gate
 
 	stateLock sync.Mutex
 	// each inbound migration running, by id, with how many began under it and have not ended
@@ -77,14 +75,10 @@ func NewStorageGates(networkId Id, settings *StorageGatesSettings) *StorageGates
 	}
 	networkIds := []connect.Id{connect.Id(networkId)}
 	return &StorageGates{
-		networkId: networkId,
-		settings:  settings,
-		service:   NewServiceGate(true, true, networkIds, 0),
-		format2: NewFormat2Gate(
-			NewServiceGate(settings.Format2, true, networkIds, 0),
-			string(settings.Format2Purge),
-			string(settings.Format2Drop),
-		),
+		networkId:              networkId,
+		settings:               settings,
+		service:                NewServiceGate(true, true, networkIds, 0),
+		format2:                NewFormat2Gate(string(settings.Format2Purge), string(settings.Format2Drop)),
 		inboundMigrationCounts: map[Id]int{},
 	}
 }
@@ -98,7 +92,7 @@ func (self *StorageGates) Service(service string) ServiceGate {
 	return ServiceGate{}
 }
 
-// Format 2 and its modes, as the settings set them.
+// The settings' modes.
 func (self *StorageGates) Format2() Format2Gate {
 	return self.format2
 }

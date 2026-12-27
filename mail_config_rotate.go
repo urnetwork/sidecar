@@ -5,12 +5,14 @@
 // one that replaced it.
 //
 //	rotate   RotateBurnerRecord is an outward action as a new burner is (I-8): alias_create with the local part the
-//	         address keeps and the label it replaces, so an approval of one rotation is no other's. Its effect draws
-//	         the new label from the use's effect_key as a new burner's is drawn, and writes two paths in one push,
-//	         all or none: the new label's record, created only if its path never stood, naming the old label its
-//	         predecessor, and the old label's next version, on the version read, naming the new one its successor with
-//	         rotated and ends. So no label is ever made that its category does not name, two devices rotating one
-//	         label at once leave one successor, and the loser's label never stood, so it is free to draw again
+//	         address keeps and the label it replaces, so an approver sees which address changes, and the gate, which
+//	         answers an action it has done before by that use's outcome, takes no rotation for the category's creation
+//	         or for an earlier rotation. Its effect draws the new label from the use's effect_key as a new burner's is
+//	         drawn, and writes two paths in one push, all or none: the new label's record, created only if its path
+//	         never stood, naming the old label its predecessor, and the old label's next version, on the version read,
+//	         naming the new one its successor with rotated and ends. So no label is ever made that its category does
+//	         not name, two devices rotating one label at once leave one successor, and the loser's label never stood,
+//	         so it is free to draw again
 //	retry    before it tries any label, the effect looks for one an earlier run under the same key created with this
 //	         predecessor, which a lost answer or a restart leaves standing: the rotation is then done, and no second
 //	         label is drawn. A key's label with another predecessor is not this rotation's, and is passed over
@@ -62,6 +64,9 @@ func mailBurnerRotationValid(label string, burner *protocol.MailBurner) bool {
 	if name := burner.GetName(); name != "" && !ValidMailLocalPart(name) {
 		return false
 	}
+	if !mailBurnerSpareValid(burner) {
+		return false
+	}
 	for _, other := range []string{burner.GetPredecessor(), burner.GetSuccessor()} {
 		if other == "" {
 			continue
@@ -82,7 +87,7 @@ func mailBurnerRotationValid(label string, burner *protocol.MailBurner) bool {
 
 // Whether next's rotation fields may follow record's (the file header's format row).
 func mailBurnerRotationChangeAllowed(record *protocol.MailBurner, next *protocol.MailBurner) bool {
-	if record.GetPredecessor() != next.GetPredecessor() {
+	if record.GetPredecessor() != next.GetPredecessor() || !mailBurnerSpareChangeAllowed(record, next) {
 		return false
 	}
 	if record.GetName() != "" && record.GetName() != next.GetName() {
@@ -115,6 +120,7 @@ func (self *MailConfig) burnerInfo(label string, record *mailConfigRecord, now t
 		Successor:        record.burner.GetSuccessor(),
 		RotatedMillis:    record.burner.GetRotated(),
 		EndsMillis:       record.burner.GetEnds(),
+		SpareOf:          mailBurnerSpareOf(record.burner),
 	}
 }
 

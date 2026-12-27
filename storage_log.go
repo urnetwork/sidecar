@@ -100,6 +100,9 @@ type ConfigSequencerHooks struct {
 	Limiter        ConfigSequencerLimiter
 	Intent         func(context.Context, Id)
 	Landed         func(context.Context, Id, *bridge.AuthPin, *ConfigState, []byte)
+	// Runs in Landed's place for a run of another store's log written whole, once it is committed: its tip, the state
+	// there and the tip's entry.
+	Took func(context.Context, Id, *bridge.AuthPin, *ConfigState, []byte)
 	// Runs for both a new entry and a retry. A failure leaves the durable entry
 	// standing, so the next identical request can publish its answer again.
 	Answered func(context.Context, Id, *bridge.AuthPin, *ConfigState, bool) error
@@ -110,6 +113,9 @@ type ConfigSequencerHooks struct {
 	// where the hosted store stands with the log of that Genesis (storage_log_hosted.go). An error refuses nothing, but for
 	// ErrConfigHostedNotConnected in the first minute.
 	Hosted func(ctx context.Context, id Id, genesisSha256 [sha256.Size]byte) (ConfigHostedLog, error)
+	// Judges each try at an entry's create right before it is sent, after every other check of the append, and answers
+	// the context it is sent with. An error sends nothing; a *ConfigSequencerError is the append's answer as it is.
+	Admit func(context.Context, Id) (context.Context, error)
 	// Test fixtures can stop the writer after a durable step and reopen it.
 	Barrier func(context.Context, string, Id, uint64) error
 	// A test fixture may simulate a sequencer withholding an entry.
@@ -192,14 +198,13 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		resolved.Verifier = defaults.Verifier
 	}
 	verifier := *resolved.Verifier
+	if verifier.copiedFrom == nil {
+		verifier.copiedFrom = resolved.Verifier
+	}
 	verifier.BridgeBodyJudge = nil
 	if verifier.Recovery != nil {
 		recovery := *verifier.Recovery
 		verifier.Recovery = &recovery
-	}
-	if verifier.AclPrefix != nil {
-		aclPrefix := *verifier.AclPrefix
-		verifier.AclPrefix = &aclPrefix
 	}
 	resolved.Verifier = &verifier
 	sequencer := &ConfigSequencer{
@@ -213,6 +218,13 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		sequencer.hooks = *hooks
 	}
 	return sequencer
+}
+
+// A sequencer over the same store and under the same rules that has read nothing, with no hooks: it reads a half-written
+// run that this one's checkpoint waits to finish, and a run it verified is this one's to write.
+func (self *ConfigSequencer) Unread() *ConfigSequencer {
+	settings := self.settings
+	return NewConfigSequencer(self.cluster, &settings, nil)
 }
 
 // An active writer or waiter keeps its slot through eviction. Only an idle
@@ -344,6 +356,7 @@ func configSequencerUnavailable(tip *bridge.AuthPin, err error) error {
 
 // The refusal of a request the log's rules reject: err itself when it already
 // carries a status, a limit or a quota; 409 config_tip_moved for a moved tip;
+// 503 where a signer's key was not to be had, which refuses nothing;
 // 403 feature_unsupported for a base's unknown feature, with no tip before
 // the first entry; else 403 config_refused.
 func configSequencerRefused(tip *bridge.AuthPin, err error) error {
@@ -355,6 +368,10 @@ func configSequencerRefused(tip *bridge.AuthPin, err error) error {
 	}
 	if errors.Is(err, ErrConfigTipMoved) {
 		return &ConfigSequencerError{Status: http.StatusConflict, Code: "config_tip_moved", Tip: tip, Err: err}
+	}
+	if errors.Is(err, ErrConfigSignerKeyWaits) {
+		// nothing is known of the statement yet: its sender tries again
+		return configSequencerUnavailable(tip, err)
 	}
 	if errors.Is(err, ErrAuthFeatureUnsupported) {
 		if tip.GetVersion() == 0 {
@@ -754,6 +771,36 @@ func (self *ConfigSequencer) State(ctx context.Context, id Id) (state *ConfigSta
 	return
 }
 
+// The whole signing key with keyHash that an entry of the network's log named,
+// or the SigningKeyFetcher's, for a caller authorize lets read the log;
+// ErrSigningKeyUnknown where neither holds it.
+func (self *ConfigSequencer) signingKey(
+	ctx context.Context, id Id, keyHash [bridge.SigningKeyHashSize]byte, authorize func(*ConfigState) error,
+) ([]byte, error) {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer self.release(network, true)
+	if err := self.readable(ctx, network); err != nil {
+		return nil, err
+	}
+	if err := self.catchUp(ctx, network); err != nil {
+		return nil, err
+	}
+	var state *ConfigState
+	if network.log != nil {
+		state = network.log.State()
+	}
+	if err := authorize(state); err != nil {
+		return nil, err
+	}
+	if state == nil {
+		return nil, ErrSigningKeyUnknown
+	}
+	return self.verifierSettings(network).SigningKeys.Lookup(ctx, keyHash)
+}
+
 // The pin of the last entry the store lists, nil when it lists none: read
 // from the store, not from the verifier.
 func (self *ConfigSequencer) Tip(ctx context.Context, id Id) (*bridge.AuthPin, error) {
@@ -765,6 +812,11 @@ func (self *ConfigSequencer) Tip(ctx context.Context, id Id) (*bridge.AuthPin, e
 	if err := self.readable(ctx, network); err != nil {
 		return nil, err
 	}
+	return self.storedTip(ctx, id)
+}
+
+// Tip's read, for a caller that holds the network.
+func (self *ConfigSequencer) storedTip(ctx context.Context, id Id) (*bridge.AuthPin, error) {
 	var last uint64
 	if err := self.walkPositions(ctx, id, 0, func(n uint64) (bool, error) {
 		last = n
@@ -946,6 +998,10 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 		testHookBarrier("config_sequencer.put.after", id.String())
 		barrierErr := self.barrier(ctx, "put.after", id, n)
 		if err != nil {
+			var refused *ConfigSequencerError
+			if errors.As(err, &refused) {
+				return nil, err
+			}
 			return nil, configSequencerUnavailable(tip, err)
 		}
 		if barrierErr != nil {
@@ -989,8 +1045,14 @@ func (self *ConfigSequencer) create(ctx context.Context, id Id, key string, body
 	}
 	for range attempts {
 		putCtx := ctx
+		if !immutable && self.hooks.Admit != nil {
+			var err error
+			if putCtx, err = self.hooks.Admit(ctx, id); err != nil {
+				return nil, err
+			}
+		}
 		if self.hooks.PutContext != nil {
-			putCtx = self.hooks.PutContext(ctx, id, key, size)
+			putCtx = self.hooks.PutContext(putCtx, id, key, size)
 		}
 		_, err := self.cluster.PutIfNoneMatch(putCtx, key, body, options)
 		if err == nil {
@@ -1128,7 +1190,7 @@ func (self *ConfigSequencer) appendStatement(ctx context.Context, id Id, signed 
 				return nil, verdict.Refusal
 			}
 			if self.settings.Control != nil && AclStatementNeedsTeamTier(signed) {
-				return nil, fmt.Errorf("%w: the directory is the team tier's", ErrConfigRule)
+				return nil, fmt.Errorf("%w: the directory and the team record are the team tier's", ErrConfigRule)
 			}
 			if self.hooks.CheckStatement != nil {
 				return nil, self.hooks.CheckStatement(ctx, id, network.log.State(), signed, verdict, timeMs)
@@ -1260,7 +1322,8 @@ func (self *ConfigSequencer) AppendTickSpaced(ctx context.Context, id Id, tick *
 }
 
 // The page after a position includes the Genesis on a first read and every
-// base's rows. Pages never return a tip beyond the entries they contain.
+// base's rows. Pages never return a tip beyond the entries they contain, or
+// beyond the position asked where they contain none.
 func (self *ConfigSequencer) Read(ctx context.Context, id Id, after uint64) (*ConfigProjection, error) {
 	return self.read(ctx, id, after, true, nil)
 }
@@ -1273,7 +1336,11 @@ func (self *ConfigSequencer) ReadEntries(ctx context.Context, id Id, after uint6
 // One page, held whole: the Genesis when after is 0, then entries in position
 // order until the page's entry or byte limit, a hidden or just-pruned entry,
 // or the end. authorize, when set, first judges the caller against the
-// caught-up state. A base's rows the store no longer holds are left out.
+// caught-up state. A base's rows the store no longer holds are left out. The
+// tip is the last entry's; with nothing past after it is the entry there, or,
+// where the log ends before it, the store's own newest, as a holder's route
+// names them (planRead), so a caller tells a log it holds whole from one that
+// lacks what it holds, which was rolled back (§7.9's restore row).
 func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) error) (*ConfigProjection, error) {
 	network, err := self.acquire(ctx, id)
 	if err != nil {
@@ -1346,6 +1413,17 @@ func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, with
 	if err != nil {
 		return nil, err
 	}
+	if after != 0 && len(projection.Entries) == 0 && !projection.More {
+		held, err := self.entry(ctx, id, after)
+		if err != nil && !errors.Is(err, ErrBlobNotFound) {
+			return nil, err
+		}
+		if err == nil {
+			projection.Tip = held.pin
+		} else if projection.Tip, err = self.storedTip(ctx, id); err != nil {
+			return nil, err
+		}
+	}
 	return projection, nil
 }
 
@@ -1381,9 +1459,11 @@ type configSequencerPlannedObject struct {
 	byteCount int64
 }
 
-// Plans the page read would return, holding at most one entry at a time.
+// Plans the page read would return, holding at most one entry at a time. authorize answers the newest position the
+// caller may read, 0 for all: a page ends there, or at the oldest kept entry past it where none up to it is kept.
 // Rows are planned by their content key alone and never opened here.
-func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) error) (*configSequencerReadPlan, error) {
+func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) (uint64, error)) (*configSequencerReadPlan, error) {
+	until := uint64(0)
 	network, err := self.acquire(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1400,7 +1480,7 @@ func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, 
 		if network.log != nil {
 			state = network.log.State()
 		}
-		if err := authorize(state); err != nil {
+		if until, err = authorize(state); err != nil {
 			return nil, err
 		}
 	}
@@ -1420,6 +1500,9 @@ func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, 
 	err = self.walkPositions(ctx, id, after, func(n uint64) (bool, error) {
 		if !hasGenesis {
 			return false, ErrConfigSequencerGenesisMissing
+		}
+		if until != 0 && until < n && (until <= after || 0 < len(plan.entries)) {
+			return true, nil
 		}
 		if self.settings.ReadPageCount <= len(plan.entries) || (self.hooks.HideRead != nil && self.hooks.HideRead(id, n)) {
 			plan.more = true
@@ -1464,7 +1547,7 @@ func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, 
 		return nil, err
 	}
 	// An authenticated holder already at its verified tip can acknowledge it without repeating an entry.
-	if authorize != nil && len(plan.entries) == 0 && !plan.more && network.log != nil {
+	if authorize != nil && until == 0 && len(plan.entries) == 0 && !plan.more && network.log != nil {
 		if pin := network.log.Pin(); pin.GetVersion() != 0 {
 			plan.tip = pin
 		}

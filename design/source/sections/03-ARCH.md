@@ -93,7 +93,7 @@ Outside the six planes, and no URnetwork carrier (owner decision 214): a checkpo
 | Topology | Sidecar process | Client (X10, owner decision 4) | Components, carrier | Refs |
 |---|---|---|---|---|
 | Laptop CLI, harnesses | one `ur daemon` per `--instance`, one Sidecar per network (owner decision 23); `ur mcp` relays over a peer-uid Unix socket | top-level; child after app pairing (§5.8) | all; `ur tun` on Linux; on Community a storage service holding the device's island, or the network store where the device is the store indexer (§5.4; owner decision 816), an island pairing with other devices' islands for reach (§7.9's pairing; answer 19) | §5 D-CORE-9, D-CORE-21; §16 D-MCP-2 |
-| iOS app | sidecar role in the app, while open; in the network extension only forwarding, self-contained with its own key (`sidecar/device` and the root's forwarding files) | child | evs, mail, dial; listens only while open, so never an indexer (owner decisions 12, 150; §15.6); on Community a storage service holding the device's island in the app container, served only while the app is open, to its own sidecars and to the devices paired with it, never the network store, and riding the phone's iCloud or Google backup, sealed objects only, unless switched off (§5.9); forwarding whenever the VPN runs | §18.4, D-SDK-1; owner decisions 87, 197, 816 |
+| iOS app | sidecar role in the app, while open; in the network extension only forwarding, self-contained with its own key (`sidecar/device` and the root's forwarding files) | child | evs, mail, dial; listens only while open, so never an indexer (owner decisions 12, 150; §15.6); on Community a storage service holding the device's island in the app container, served only while the app is open, to its own sidecars and to the devices paired with it, never the network store but for that island while it gives it to the store indexer it named (§5.4), and riding the phone's iCloud or Google backup, sealed objects only, unless switched off (§5.9); forwarding whenever the VPN runs | §18.4, D-SDK-1; owner decisions 87, 197, 816 |
 | Android | sidecar role in the app, while open; in the VPN service only forwarding, as on iOS | child | as iOS (owner decision 197) | §18.4; §15.6 |
 | Desktop apps | `ur daemon`; app in remote mode; the network extension or app service runs only forwarding, as on iOS | child after pairing (§5.8) | all, the daemon's storage service holding the device's Community stores and pairing its island; forwarding in the VPN component | owner decisions 87, 197, 816 |
 | Extension, ur.io pages (X14) | slimmed `sidecar.wasm` in an offscreen document, meanwhile native messaging to `ur daemon`; ur.io pages run it read-only from the key origin `sidecar.ur.io`, labeled | top-level, admin-refused, no egress | evs, mail, dial; listens for nothing, except that ur.io's page Worker receives the network's mail while its page is open (owner decision 1150; written 2026-12-26, its walk not run yet); HTTPS only until C4's WebSocket carrier; on Community no `sidecar_http` Worker reaches a store, since stores are reached only over connect, and from M13a ur.io's page Worker holds its island in browser storage, which the browser may clear, serving only itself, and reaches a network store over §9's `evs/store` (D-SOCK-18, proposed), while the extension, until its own Worker, uses the daemon's stores through native messaging | §18.8, D-SDK-18; §7 D-TEAM-24; owner decisions 26, 76, 816 |
@@ -466,8 +466,8 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    relays to the daemon over a Unix socket that checks the peer uid; tools take a `network` argument
    defaulting from the project's `.ur` file, else the daemon's only network, and refuse otherwise
    (§5.8; owner decisions 23, 57, 84; §5 D-CORE-9; §16 D-MCP-2)
-2  hooks call `ur hook` (at most 300 ms, fail open) and the daemon tails the transcript; it redacts
-   secrets, then seals (§16 D-MCP-5)
+2  hooks call `ur hook` (300 ms but for §16.7's exceptions, fail open) and the daemon tails the
+   transcript; it redacts secrets, then seals (§16 D-MCP-5)
 3  vault entries form a signed per-writer chain with a key slot per entry, written as in F2; each
    RecordEntry is sealed whole, and owned refs in record repos refuse FORCE and DELETE (owner decisions
    25, 61; §16 D-MCP-6; Q-ARCH-9 (a)). A device the author has not consented to only deposits into
@@ -760,7 +760,8 @@ A burn also publishes a null MX at the label, so that a sender elsewhere learns 
    waits and the app shows it "on <indexer>, offline"; the push waits in the queue, which nothing
    evicts, and the quiet sync status reads "1 change waiting for <indexer>", never the migration bar
    (§11.11; §18.5)
-5' the writer redials on §5.4's Storage.HolderRetryInterval, 30 s doubling to 10 min, and at once at
+5' the writer redials on §5.4's Storage.HolderRetryInterval, 30 s doubling to 10 min, from 1 s to 30 s
+   while a person waits for a read or a list (§9.9), and at once at
    a foreground or the person's retry, then delivers its queued pushes in order; a lost race answers
    412 or a stock non-fast-forward, settled as §11.11's journal settles any (owner decision 816)
 ```

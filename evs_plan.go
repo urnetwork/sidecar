@@ -135,7 +135,9 @@ type EvsPathWrite struct {
 	// removed path is too, so 0 is the create-only write; else the entry version that stood. A write whose content
 	// came from that read, as a mail writer's append and ur evs rekey's do, is refused with an *EvsPathConflictError,
 	// evs's 409 PATH_CONFLICT, once another write, creation or removal landed between, rather than putting the older
-	// content back; evs then holds the push to the version the plan read (5g), which is the caller's.
+	// content back; evs then holds the push to the version the plan read (5g), which is the caller's. A write planned
+	// again is refused so too where the path stands at that version by another push than its first plan found
+	// (EvsPlanArgs.heldPushes).
 	IfVersion *uint64
 	// §16.2's base_version, the path version the write was made on, nil for no check: the path's newest version, a
 	// standing file's or a removal's, 0 for a path evs shows nothing of, must be it, else ErrEvsPathMoved. Unlike
@@ -143,6 +145,11 @@ type EvsPathWrite struct {
 	// removal's version, as an agent's evs_write over a removal it read may (EVS1-M3-01); evs holds the push to the
 	// version the plan read all the same (5g).
 	IfBaseVersion *uint64
+	// The push that made the version IfVersion or IfBaseVersion names, as the caller read it (EvsFileInfo.PushId,
+	// EvsHistoryVersion.PushId): a path at that version by another push is refused as one at another version is. An
+	// import, or a site loss, may have taken the version before the write began, and the store in use may hold another
+	// device's at the same number. Nil for a caller that names none, which is held by the number alone.
+	IfPushId *Id
 	// The version's versioning, EvsVersioningFor's answer (evs_versioning.go): 0 keeps every version, 1 and 2 are
 	// versionless, format 2's (evs_plan_versionless.go). The planner never picks one of its own.
 	Versioning uint32
@@ -374,6 +381,15 @@ type EvsPlanArgs struct {
 	// the write's one blob budget (EvsWritePathsArgs), which the plan's reads of its paths and its diffs share; nil for
 	// one of the plan's own
 	budget *BlobBudget
+	// by path, the push that made the version a held write names (IfVersion, IfBaseVersion), as the write's first plan
+	// found it: every later plan holds the write to that push too. An import, or a site loss, may take the version as
+	// the write is planned, and the store in use may hold another device's at the same number, which the caller never
+	// read. nil for the plan's own. The files the index writer's hook adds are held to none: each plan's hook reads them
+	// anew.
+	heldPushes map[string][]byte
+	// by path, what the first plan of a write that starts over (EvsWritePathsArgs.insists) found where the write names no
+	// version: a later plan that finds a newer one refuses the write (holdsFound). nil holds none.
+	heldVersions map[string]evsFoundVersion
 }
 
 // A planned push. See the file header.
@@ -440,6 +456,11 @@ type EvsWritePlan struct {
 	// closes with it (closeContents), and the budget they share (owner decision 814)
 	contents []*Blob
 	budget   *BlobBudget
+	// the pushes the write's held versions are held to (EvsPlanArgs.heldPushes), nil on a leg that plans none and once
+	// the write's own paths are planned
+	heldPushes map[string][]byte
+	// the versions of the paths the write names none of (EvsPlanArgs.heldVersions), nil from then on too
+	heldVersions map[string]evsFoundVersion
 	// a git plan's: where its writes' bytes come from, and what the push seals beside its update (evs_push.go's
 	// evsGitPushExtras)
 	blobs     EvsGitBlobSource
@@ -464,6 +485,9 @@ type EvsWritePlan struct {
 	// the flags the plan was asked for (EvsPlanArgs.Flags), which the hook reads before the sender sets Flags: a
 	// CLOSURE, ERASE or CUT carries no in-ref entry
 	argsFlags uint32
+	// called with the ref version evs committed the push at, by this plan's own sender alone: what a hook that saw the
+	// plan does once its push stands (evs_index_writer.go's local layer)
+	committed []func(version uint64)
 	// a DROP's body and lists, which the sender builds afresh for each statement (evs_drop_push.go's evsDropSpec);
 	// nil for any other push
 	drop evsPushDrop
@@ -637,8 +661,28 @@ func (self *EvsClient) writeIdentity(ctx context.Context, planned *SidecarIdenti
 }
 
 // Plans args' writes on the ref, from one verified read of the head, every written path and each parent directory
-// below the root. See the file header.
+// below the root. See the file header. Where the ref's pin fell before the content of a path's previous version was
+// read, nothing is sealed or sent yet, and the write is planned again, fresh, at most EvsSettings.ReadStaleRetryCount
+// times before this answers ErrEvsReadStale (errEvsRoundStale).
 func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWritePlan, error) {
+	if args.heldPushes == nil {
+		held := *args
+		held.heldPushes = map[string][]byte{}
+		args = &held
+	}
+	for staleCount := 0; ; staleCount += 1 {
+		plan, err := self.planWriteOnce(ctx, args)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return plan, err
+		}
+		again := *args
+		again.Fresh = true
+		args = &again
+	}
+}
+
+// PlanWrite's one plan.
+func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*EvsWritePlan, error) {
 	for _, write := range args.Writes {
 		if write != nil {
 			if err := self.checkThreadArchive(ctx, write.Path); err != nil {
@@ -816,7 +860,7 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 					Generation: args.Generation, keys: result.keys, floors: map[string]uint64{},
 					slotKeyed: evsRepoSlotKeyed(repo), Tainted: args.Tainted, LimitedUse: args.LimitedUse, AgentId: args.AgentId,
 					refName: args.RefName, repoKind: repo.GetKind(), groupInbox: AclRepoIsInbox(repo),
-					budget: budget,
+					budget: budget, heldPushes: args.heldPushes, heldVersions: args.heldVersions,
 				}
 				if err := plan.setRef(head, args.RefName, writerIdentity.SidecarId, rekeyOnly); err != nil {
 					return err
@@ -900,6 +944,9 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 			return nil, err
 		}
 		plan.Paths = nil
+		// The hook read the versions its files name for this plan alone, and reads them again for the next (§11.14's
+		// conflict row). Held to the first plan's push, a file another push replaced would refuse every plan after it.
+		plan.heldPushes, plan.heldVersions = nil, nil
 		extra := plan.indexWrites
 		plan.indexWrites = nil
 		if 0 < len(extra) {
@@ -1143,7 +1190,7 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		if repairBase != nil {
 			newest = repairBase.version
 		}
-		if newest != *write.IfVersion {
+		if newest != *write.IfVersion || !plan.holdsPush(write, newest, verified) {
 			return nil, newEvsPlannedConflict([]string{write.Path}, []EvsTokenPath{readPath.current})
 		}
 	}
@@ -1158,9 +1205,12 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		if repairBase != nil {
 			newest = repairBase.version
 		}
-		if newest != *base {
+		if newest != *base || !plan.holdsPush(write, newest, verified) {
 			return nil, ErrEvsPathMoved
 		}
+	}
+	if write.IfVersion == nil && write.IfBaseVersion == nil && (stands || !write.Remove) && !plan.holdsFound(write, verified) {
+		return nil, newEvsPlannedConflict([]string{write.Path}, []EvsTokenPath{readPath.current})
 	}
 	if write.Remove {
 		if !stands {
@@ -1267,8 +1317,9 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		resolved.Versioning = versioning
 		write = &resolved
 	}
-	if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS && !evsListenersVersioned(write.Versioning) {
-		return nil, fmt.Errorf("%w: a listeners file of versioning %d", ErrEvsWriteInvalid, write.Versioning)
+	if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS &&
+		write.Versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
+		return nil, fmt.Errorf("%w: the listeners repo keeps only the newest file version", ErrEvsWriteInvalid)
 	}
 	if evsPlanIsFormat2(write, verified) {
 		// a versionless version, or one over versionless content (EVS2-M10-15)
@@ -1284,6 +1335,91 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		planned.Checkpoint = EvsCheckpointRepair
 	}
 	return planned, nil
+}
+
+// Whether a held write's version of its path, which verified shows, is the push's that the write names
+// (EvsPathWrite.IfPushId), and the push's that the write's first plan found it by, which this notes at that plan
+// (EvsPlanArgs.heldPushes). A version of 0 is no push's, a directory's newest is a delta's, which two pushes may number
+// alike (§11.7), and one under the repo's prefix rules is the effective version's, whose push verified does not show.
+func (self *EvsWritePlan) holdsPush(write *EvsPathWrite, version uint64, verified *EvsVerifiedPath) bool {
+	switch {
+	case version == 0 || self.prefixBases[write.Path] != nil || verified.Statement == nil:
+		return true
+	case verified.Entry != nil && verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE):
+		return true
+	}
+	pushId := verified.Statement.Push.GetPushId()
+	if write.IfPushId != nil && !bytes.Equal(write.IfPushId[:], pushId) {
+		return false
+	}
+	if self.heldPushes == nil {
+		return true
+	}
+	held, ok := self.heldPushes[write.Path]
+	if !ok {
+		self.heldPushes[write.Path] = pushId
+	}
+	return !ok || bytes.Equal(held, pushId)
+}
+
+// What a plan found at a path: the version that stands there, or the removal's; 0 for neither.
+type evsFoundVersion struct {
+	version uint64
+	stands  bool
+	// the version that a write held to what was found names (EvsPathWrite.IfVersion), 0 for a path absent or removed
+	read uint64
+}
+
+// Whether no version came to a path since the write's first plan, of a write that names no version of it: this notes at
+// that plan what it found (EvsPlanArgs.heldVersions). evs refuses a push over a version that came after its plan, and a
+// plan made again would put the write's content over that version all the same, unseen by the caller and, on a
+// versionless path, kept nowhere (§11.7's writers row). A path's versions only rise: where the version found is no more,
+// an import or a site loss took it, and the write is held to what the store in use has. Absent at both is no version.
+func (self *EvsWritePlan) holdsFound(write *EvsPathWrite, verified *EvsVerifiedPath) bool {
+	if self.heldVersions == nil {
+		return true
+	}
+	found := evsFoundVersion{stands: verified.Entry != nil}
+	switch base := self.prefixBases[write.Path]; {
+	case base != nil:
+		found.version, found.read = base.version, base.version
+	case found.stands:
+		found.version = evsVerifiedNewestVersion(verified)
+		found.read = found.version
+	case verified.Removal != nil:
+		found.version = verified.Removal.GetPathVersion()
+	}
+	held, ok := self.heldVersions[write.Path]
+	if ok && held.stands && !found.stands && verified.WalkedRemoval != nil {
+		// removed since, by a removal that evs keeps no marker of any more, which so names no version
+		return false
+	}
+	if !ok || found.version < held.version {
+		self.heldVersions[write.Path] = found
+		delete(self.heldPushes, write.Path)
+		held = found
+	}
+	if held.version < found.version {
+		return !held.stands && !found.stands
+	}
+	return self.holdsPush(write, found.version, verified)
+}
+
+// The version that a write held to what this plan goes over at planned's path names (EvsPathWrite.IfVersion): evs's newest,
+// or under the repo's prefix rules, where this device ignores that one, the effective version (planPath).
+func (self *EvsWritePlan) readVersionOf(planned *EvsPlannedPath) uint64 {
+	if base := self.prefixBases[planned.Path]; base != nil {
+		return base.version
+	}
+	return planned.BaseEntryVersion
+}
+
+// The push a read's version names (EvsPathWrite.IfPushId), nil where the read showed none.
+func evsNamedPush(pushId Id) *Id {
+	if pushId == (Id{}) {
+		return nil
+	}
+	return &pushId
 }
 
 // A standing path's newest version: a file's, or a directory's newest delta's.
@@ -1698,10 +1834,12 @@ type EvsGitPathChange struct {
 	// over the old (8.2.2's kinds row). The root is read from evs, whose root stands once any push created it.
 	Stood protocol.EvsEntryKind
 	Kind  protocol.EvsEntryKind
-	// A file's canon mode and blob oid in the new tree; for one that stood, its blob there, which a rename pairs by.
-	Mode     uint32
-	Oid      EvsGitOid
-	StoodOid EvsGitOid
+	// A file's canon mode and blob oid in the new tree; for one that stood, its mode there, and its blob, which a rename
+	// pairs by.
+	Mode      uint32
+	Oid       EvsGitOid
+	StoodMode uint32
+	StoodOid  EvsGitOid
 	// A directory in the new tree: every child it has, which its creation lists, and the children its delta adds,
 	// new or of another kind, and the names it removes.
 	Children []*EvsGitChild
@@ -1747,6 +1885,9 @@ type EvsGitPlanArgs struct {
 	Changes []*EvsGitPathChange
 	// The version the update is built on, whose tip is the update's old one: a head past it is EvsGitHeadMovedError.
 	BaseVersion uint64
+	// C there: a head at BaseVersion on another chain, another push's since an import or a site loss took the base, is
+	// EvsGitHeadMovedError too. Nil holds the head to the version alone.
+	BaseChain *[32]byte
 	// An overlay's base: a creating push's, which it names in payload section 16 and whose ref's current epoch it
 	// starts in; for a ref with a head, nil or the head's own. Nil for a ref with none.
 	Base *protocol.EvsOverlay
@@ -1819,7 +1960,22 @@ type EvsGitTreeEntries interface {
 //	           (§11.8's 5g), and it stands for the net change's own removal of a path the last tree applied held,
 //	           which leaves the push (QD-826). A removal of any other tainted path evs holds no version of, and a
 //	           taint no tree or table names, refuse before any evs write
+//	stale      where a ref's pin fell before the content of a previous version was read, the update is planned again,
+//	           fresh, as PlanWrite's is: an EvsGitHeadMovedError where the update's own base went with the history lost
 func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*EvsWritePlan, error) {
+	for staleCount := 0; ; staleCount += 1 {
+		plan, err := self.planGitUpdateOnce(ctx, args)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return plan, err
+		}
+		again := *args
+		again.Fresh = true
+		args = &again
+	}
+}
+
+// PlanGitUpdate's one plan.
+func (self *EvsRepo) planGitUpdateOnce(ctx context.Context, args *EvsGitPlanArgs) (*EvsWritePlan, error) {
 	for _, reserved := range evsReservedRefNames {
 		if bytes.Equal(args.RefName, reserved) {
 			return nil, fmt.Errorf("%w: a format-2 or v1 ref", ErrEvsReservedPath)
@@ -1882,7 +2038,8 @@ func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*
 		}
 		head := result.head.Head
 		if plan == nil {
-			if result.head.Version != args.BaseVersion {
+			if result.head.Version != args.BaseVersion ||
+				0 < args.BaseVersion && args.BaseChain != nil && result.head.Chain != *args.BaseChain {
 				return &EvsGitHeadMovedError{Head: result.head, BaseVersion: args.BaseVersion}
 			}
 			plan = &EvsWritePlan{

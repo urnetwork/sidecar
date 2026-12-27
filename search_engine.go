@@ -61,6 +61,8 @@ type SearchEngineArgs struct {
 	Scope  SearchScopeSource
 	// RK_g for the kept records a search opens (QD-838).
 	Gkm GkmClient
+	// The person's redaction list, nil for none: no snippet shows a part of a value on it.
+	Redactions func() *RedactionList
 	// A host's plaintext and display fields of a ref, nil where it holds none: a desktop's mirror, a mounted tree, mail's
 	// i/ (search_text_source.go).
 	Text    func(repoId Id, refId Id) SearchTextSource
@@ -68,8 +70,20 @@ type SearchEngineArgs struct {
 	// A stable view of locally held versions on a named ref, and its locally held K_ref.
 	// Nil means this host has no scan source. Opening and paging a view must never fetch.
 	Scan func(ctx context.Context, repoId Id, refId Id) (*SearchScanView, error)
-	// This host's local layer of a ref (search_local_layer.go), nil where it keeps none.
-	Local func(repoId Id, refId Id) *SearchLocalLayer
+	// This host's local layer of a ref (search_local_layer.go) past heldVersion, the version of the ref the searched index
+	// is whole at; nil where it keeps none.
+	Local func(repoId Id, refId Id, heldVersion uint64) *SearchLocalLayer
+	// This host's layer of a content ref that shares its repo's index, past indexedThrough, the version the index covers
+	// (search_member_record.go); nil where it holds nothing there. Never a fetch.
+	Tail func(ctx context.Context, repoId Id, refId Id, indexedThrough uint64) (*SearchLocalLayer, error)
+	// How many versions of a file-mode ref past heldVersion this host knows of and holds in neither the index nor the
+	// local layer, which coverage reports not yet searchable. Nil knows of none.
+	Uncovered func(repoId Id, refId Id, heldVersion uint64) int
+	// What this host knows of a file-mode ref's documents past heldVersion (searchMaskArgs.newer), nil where it knows
+	// nothing. Never a fetch.
+	Newer func(repoId Id, refId Id, heldVersion uint64) func(path string, version uint64) bool
+	// Told of each drop of a repo's cache, or of every repo's with nil, so the local layer goes with it. Nil tells nobody.
+	Dropped func(repoId *Id)
 	// Mail's joins (search_join.go): a mail hit's flags from what the device holds of f/ and i/, which leave out spam
 	// and trash unless asked. Nil joins nothing, and every mail hit shows.
 	Join SearchJoinSource
@@ -202,6 +216,7 @@ func (self *SearchEngine) open(ctx context.Context, session Id, request *SearchR
 	}
 	// one wait for the syncs this search starts beside (search_sync_wait.go)
 	ctx = withSearchSyncWait(ctx, self.clock, self.args.Settings.RecordSyncWaitTimeout)
+	self.refreshMail(ctx, request.Repos)
 	repos, err := self.args.Scope.Repos(ctx)
 	if err != nil {
 		return nil, "", err
@@ -305,6 +320,9 @@ func (self *SearchEngine) DropCache(repoId *Id) error {
 		}
 	}
 	return self.args.Sync.dropAndReset(repoId, func() error {
+		if self.args.Dropped != nil {
+			self.args.Dropped(repoId)
+		}
 		if repoId == nil {
 			return self.args.Cache.DropAll()
 		}
@@ -441,11 +459,15 @@ type searchEngineStream struct {
 	pending []*searchRankInput
 	// Releases the current cold shard after its last candidate has been ranked.
 	releasePhase func()
+	// What the calling tool may learn of (search_admission.go), nil for every document.
+	admission *searchView
 	// Hits ranked and held back past PageByteCount, or given back past a caller's limit (holdBack), first on the next
 	// page.
 	held []SearchHit
 	// The calling page's progress report, set for that call alone (nextReporting).
 	report func(progress SearchProgress)
+	// the call the page under way answers, which outlasts the page's own time; under pageLock
+	callCtx context.Context
 	// The running counts of the phases given, and of the one in progress; whether the phase in progress is counted
 	// among those given already, so a page that finds it done again counts nothing twice.
 	finished     SearchHitCounts
@@ -499,48 +521,64 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		exclude := func(reason string) {
 			self.excluded = append(self.excluded, SearchExclusion{RepoId: repoId, RefId: &refId, Reason: reason, Mail: entry.repo.mail()})
 		}
-		fallback := func(reason string) error {
+		// whether a scan of what this host holds answers the ref, or a refusal of one does
+		scan := func(state string) (bool, error) {
 			if entry.repo.ReceiptRequired && errors.Is(engine.args.Sync.lastError(repoId, indexId), errSearchSyncReceipt) {
 				exclude(SearchExcludedReceipt)
-				return nil
+				return true, nil
 			}
 			if (searchBreadthOf(self.request) == SearchBreadthRepo || entry.repo.privateScan) && engine.args.Scan != nil {
 				view, err := engine.args.Scan(ctx, repoId, refId)
 				if errors.Is(err, errSearchSyncReceipt) {
 					exclude(SearchExcludedReceipt)
-					return nil
+					return true, nil
 				}
 				if err != nil {
-					return err
+					return false, err
 				}
 				if view != nil && view.Source != nil && view.RefKey != nil {
 					if view.RefKey.RepoId() != repoId || view.RefKey.checkHeld() != nil {
-						return ErrSearchCacheKey
+						return false, ErrSearchCacheKey
 					}
 					indexRef, err := EvsRefId(view.RefKey, EvsIndexRefName)
 					if err != nil {
-						return err
+						return false, err
 					}
 					if refId == indexRef {
 						exclude(SearchExcludedNoIndex)
-						return nil
+						return true, nil
 					}
 					if view.valid != nil {
 						self.validScope = append(self.validScope, view.valid)
 					}
-					self.scans = append(self.scans, &searchEngineScan{view: view, scope: entry, reason: reason, reachedMs: nowMs,
+					self.scans = append(self.scans, &searchEngineScan{view: view, scope: entry, reason: state, reachedMs: nowMs,
 						since: searchSearchableSinceSeconds(nowMs, entry.repo.SearchableAge)})
-					return nil
+					return true, nil
 				}
 			}
-			exclude(reason)
-			return nil
+			return false, nil
+		}
+		fallback := func(reason string) error {
+			scanned, err := scan(reason)
+			if err == nil && !scanned {
+				exclude(reason)
+			}
+			return err
 		}
 		if entry.scanReason != "" {
 			if err := fallback(entry.scanReason); err != nil {
 				return err
 			}
 			continue
+		}
+		if entry.ref.heldWhole && searchBreadthOf(self.request) == SearchBreadthRepo {
+			scanned, err := scan(searchCoverageSearched)
+			if err != nil {
+				return err
+			}
+			if scanned {
+				continue
+			}
 		}
 		snapshot, err := engine.args.Sync.Snapshot(repoId, indexId)
 		switch {
@@ -596,7 +634,22 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 			probe: searchProbeOf(snapshot.Versions()), searchableSinceSeconds: searchSearchableSinceSeconds(nowMs, entry.repo.SearchableAge),
 		}
 		if engine.args.Local != nil {
-			opened.local = engine.args.Local(repoId, refId)
+			opened.local = engine.args.Local(repoId, refId, entry.ref.coveredVersion(snapshot.Pin()))
+		}
+		if err := opened.joinTail(ctx, companion); err != nil {
+			snapshot.Release()
+			return err
+		}
+		var newer func(path string, version uint64) bool
+		if (!companion || entry.ref.git) && engine.args.Uncovered != nil {
+			opened.uncovered = engine.args.Uncovered(repoId, refId, entry.ref.coveredVersion(snapshot.Pin()))
+			opened.uncoveredCounted = true
+		}
+		if !companion {
+			opened.uncovered += snapshot.Unindexed(refId)
+			if engine.args.Newer != nil {
+				newer = engine.args.Newer(repoId, refId, snapshot.Pin().Version)
+			}
 		}
 		var localNewest searchLocalNewestFunc
 		if opened.local != nil {
@@ -611,6 +664,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		// §16.10's merge row: entries past their log's searchable_days are masked, all's included
 		mask, err := newSearchMask(&searchMaskArgs{
 			probe: probe, companion: companion, refId: refId, local: localNewest, searchableSinceSeconds: opened.searchableSinceSeconds,
+			newer: newer,
 		})
 		if err != nil {
 			snapshot.Release()
@@ -618,7 +672,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		}
 		confirmer := &searchConfirmer{
 			query: self.query, filters: self.filters, normalizer: self.normalizer, registry: searchRegistryOf(entry.repo.Kind),
-			settings: engine.results, repoId: repoId, acceptRow: entry.repo.acceptRow,
+			settings: engine.results, repoId: repoId, acceptRow: entry.repo.acceptRow, redactions: engine.args.Redactions,
 		}
 		if engine.args.Text != nil {
 			confirmer.text = engine.args.Text(repoId, refId)
@@ -626,10 +680,24 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		if engine.args.Display != nil {
 			confirmer.display = engine.args.Display(repoId, refId)
 		}
-		opened.source = &searchRankSource{repoId: repoId, refId: refId, companion: companion, mask: mask, confirmer: confirmer}
+		opened.source = &searchRankSource{repoId: repoId, refId: refId, companion: companion, mask: mask, confirmer: confirmer, admission: self}
 		self.refs = append(self.refs, opened)
 		engine.args.Cache.MarkSearched(repoId, indexId, SearchCachePartition{})
 	}
+	return nil
+}
+
+// Reads beside a shared index what this host holds past it of the content ref, counting what the layer had no room for.
+func (self *searchOpenedRef) joinTail(ctx context.Context, companion bool) error {
+	tail := self.engine.args.Tail
+	if !companion || self.scoped.ref.git || tail == nil {
+		return nil
+	}
+	layer, err := tail(ctx, self.repoId, self.refId, self.scoped.ref.indexedThrough)
+	if err != nil || layer == nil {
+		return err
+	}
+	self.local, self.uncovered = layer, layer.Uncovered()
 	return nil
 }
 
@@ -688,7 +756,7 @@ func (self *searchEngineStream) Next() ([]SearchHit, SearchProgress, bool, error
 // The next page, waiting for admission until ctx ends and computing within ctx and Search.PageCpu: phase 1's ranked
 // hits, then phase 2's, a page never revised; done once no later page holds a hit. A page holding a hit answers
 // rather than wait on "search more"'s download, which goes on beside it (QD-999). ErrSearchCursorExpired once the
-// search's scope ended it.
+// search's scope ended it, before the page or while it was computed.
 func (self *searchEngineStream) NextContext(ctx context.Context) ([]SearchHit, SearchProgress, bool, error) {
 	return self.nextReporting(ctx, nil)
 }
@@ -698,9 +766,9 @@ func (self *searchEngineStream) NextContext(ctx context.Context) ([]SearchHit, S
 func (self *searchEngineStream) nextReporting(ctx context.Context, report func(progress SearchProgress)) ([]SearchHit, SearchProgress, bool, error) {
 	self.pageLock.Lock()
 	defer self.pageLock.Unlock()
-	self.report = report
+	self.report, self.callCtx = report, ctx
 	defer func() {
-		self.report = nil
+		self.report, self.callCtx = nil, nil
 	}()
 	if self.isClosed() {
 		return nil, self.progressNow(), true, ErrSearchCursorExpired
@@ -717,6 +785,15 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 		return nil, self.progressNow(), false, err
 	}
 	defer admission.release()
+	// An erasure, a drop or a lost read that comes while the page is computed takes the files and the keys it reads, so
+	// the page fails on one of them. That is the search's end, not a failure of it: the caller begins another.
+	failed := func(err error) ([]SearchHit, SearchProgress, bool, error) {
+		if self.isClosed() || self.ended() || errors.Is(err, ErrSearchCacheReadEnded) || searchFileGone(err) {
+			self.Close()
+			return nil, self.progressNow(), true, ErrSearchCursorExpired
+		}
+		return nil, self.progressNow(), false, err
+	}
 	pageCtx, stop := self.engine.limits.pageContext(admission.context(ctx))
 	defer stop()
 
@@ -746,12 +823,12 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 		scan := self.scans[self.scanIndex]
 		result, err := scan.page(pageCtx, self, self.request.PageSize-len(page))
 		if err != nil {
-			return nil, self.progressNow(), false, err
+			return failed(err)
 		}
 		for _, hit := range result.hits {
 			kept, _, err := searchJoinMailHit(pageCtx, self.engine.args.Join, self.joinAsk, hit.repoId, hit.row)
 			if err != nil {
-				return nil, self.progressNow(), false, err
+				return failed(err)
 			}
 			if kept {
 				self.finished.Confirmed += 1
@@ -776,26 +853,26 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 		for _, ref := range self.refs {
 			refInputs, refNear, err := ref.phaseOne(pageCtx, self.query, &self.step)
 			if err != nil {
-				return nil, self.progressNow(), false, err
+				return failed(err)
 			}
 			inputs = append(inputs, refInputs...)
 			near = append(near, refNear...)
 		}
 		if err := self.beginWithNear(pageCtx, inputs, near); err != nil {
-			return nil, self.progressNow(), false, err
+			return failed(err)
 		}
 	}
 	for self.scanIndex == len(self.scans) && len(page) < self.request.PageSize && len(self.held) == 0 && pageCtx.Err() == nil && !self.done {
 		ranked, err := self.ranker.page(pageCtx, self.request.PageSize-len(page))
 		if err != nil {
-			return nil, self.progressNow(), false, err
+			return failed(err)
 		}
 		self.tooBroad = self.tooBroad || ranked.counts.tooBroad
 		for _, hit := range ranked.hits {
 			// mail's joins leave out spam and trash unless asked, on what the device already holds (I-19)
 			kept, _, err := searchJoinMailHit(pageCtx, self.engine.args.Join, self.joinAsk, hit.repoId, hit.row)
 			if err != nil {
-				return nil, self.progressNow(), false, err
+				return failed(err)
 			}
 			if kept {
 				give(searchHitOf(hit))
@@ -813,7 +890,7 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 		}
 		began, finished, err := self.beginNext(pageCtx, 0 < len(page))
 		if err != nil {
-			return nil, self.progressNow(), false, err
+			return failed(err)
 		}
 		if !began {
 			self.done = finished
@@ -982,6 +1059,7 @@ func (self *searchEngineStream) progressNow() SearchProgress {
 	}
 	for _, ref := range self.refs {
 		total += len(ref.plan.steps)
+		progress.Uncovered += ref.uncovered
 		coverage := ref.coverage()
 		if !more.finished[[2]Id{ref.repoId, ref.refId}] && self.request.Scope == SearchAll && 0 < more.progress.ShardCount {
 			coverage.All, coverage.AllSearched, coverage.AllTotal = SearchAllFetching, more.progress.SearchedCount, more.progress.ShardCount

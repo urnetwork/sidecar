@@ -60,6 +60,8 @@ type HarnessUiFacts struct {
 	// the plan at its limit, by its id, and when a plan's or a key's limit ends, in unix milliseconds
 	Plan      string `json:"plan,omitempty"`
 	ResetAtMs int64  `json:"reset_at_ms,omitempty"`
+	// when a plan at its limit is asked again: its reset, or our own time where its company names none
+	RetryAtMs int64 `json:"retry_at_ms,omitempty"`
 	// the revision of the plan under review
 	PlanRevision uint64 `json:"plan_revision,omitempty"`
 	// the settings to confirm, each with the value that counts until then and why it waits

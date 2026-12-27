@@ -36,28 +36,16 @@ type signedVaultSearchFixture struct {
 }
 
 // The same authorized writes can drive a named scan and a separate format-2 companion probe.
-func newSignedVaultSearchFixture(t *testing.T, format2 bool) *signedVaultSearchFixture {
+func newSignedVaultSearchFixture(t *testing.T) *signedVaultSearchFixture {
 	t.Helper()
-	world, running, evs, record, vault, _ := hostedRecordNote(t, format2)
+	world, running, evs, record, vault, _ := hostedRecordNote(t)
 	vaultSyncs := sidecar.NewMonitorValue(0)
 	t.Cleanup(record.WatchSyncs(func(logId sidecar.Id) {
 		if logId == vault {
 			vaultSyncs.Update(func(count int) int { return count + 1 })
 		}
 	}))
-	if format2 {
-		for {
-			_, changed := world.net.Clock().WatchTimers()
-			if on, known := evs.Format2Gate(); on && known {
-				break
-			}
-			select {
-			case <-changed:
-			case <-world.ctx.Done():
-				t.Fatalf("waiting for the authenticated format-2 gate: %v", world.ctx.Err())
-			}
-		}
-	}
+
 	writer := running.Identity().SidecarId
 	runs, err := running.Runs()
 	if err != nil {
@@ -222,7 +210,7 @@ func (self *signedVaultSearchFixture) interruptedBySync(result *sidecar.SearchTo
 
 // The named vault's signed-reader scan filters entries by kind and writer, and derived run cards by agent.
 func TestUrSearchFiltersVerifiedVaultStream(t *testing.T) {
-	fixture := newSignedVaultSearchFixture(t, false)
+	fixture := newSignedVaultSearchFixture(t)
 	other := fixture.world.networks[0].Owner().SidecarId
 	if fixture.writer == other {
 		t.Fatal("the signed writer and the genesis device must be distinct")

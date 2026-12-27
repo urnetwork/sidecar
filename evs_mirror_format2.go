@@ -9,6 +9,10 @@
 //	         push names go from the mirror, read from the replaced version's own entry in the record the mirror holds
 //	         of its push, never from evs's purge list. Staged content rides inside its push's record, which the mirror
 //	         keeps whole; a replaced version whose push the mirror holds in parts keeps its segments (not built)
+//	staged   a record evs evacuated, or took by a re-seed or a store's move, carries no staged bytes: evs keeps each
+//	         staged segment at seg/, and the mirror reads and holds it there as any kind-5 upload. A push in parts'
+//	         staged segments go from its parts' records to the mirror's seg/ as the records come in, since no reader
+//	         holds a push's parts together (owner decision 815)
 //	drops    a DROP the mirror holds is kept pending in its state, a cancel it holds removing it. It takes nothing until
 //	         all of this holds, and waits for a later sync otherwise:
 //	           - its window passed by this device's clock, and evs reports it done, which nothing undoes. Until then
@@ -36,11 +40,12 @@
 //	         applier set, or where it fails, the drop stays pending and the sync goes on
 //
 //	held     the mirror's own copies stay, sealed, because a full mirror is what sends evs its history back after a site
-//	back     loss, and no re-seed call can say yet that a version's content is dropped: one without it would stop the
-//	         ref there, and lose every version after it. So a full mirror keeps content its owner dropped, which evs
-//	         itself has deleted. The store decides by its kind (EvsMirrorStore.RemoveDropped), no setting does. The
-//	         drop, once proved, stays in the state marked Executed, for the mirror to take its copies when a re-seed
-//	         can send such a version. evs is asked of it no more
+//	back     loss. A re-seed sends a version without what a DROP took and names the DROP (evs_reseed_dropped.go), but
+//	         evs doesn't yet read such a version as provisional until its DROP commits, nor report as lost what no DROP
+//	         explains (§11.13's rules for it). So a full mirror keeps content its owner dropped, which evs itself has
+//	         deleted. The store decides by its kind (EvsMirrorStore.RemoveDropped), no setting does. The drop, once
+//	         proved, stays in the state marked Executed, for the mirror to take its copies then. evs is asked of it no
+//	         more
 //
 // What cannot be known here: a ref this device has never seen, that evs leaves out of a list it calls whole. A drop
 // proved without it can take a copy elsewhere on this device that the ref names. The mirror's copies stay, and once evs
@@ -59,7 +64,7 @@
 // Coverage counts what the mirror's state names (evs_mirror_coverage.go), so a replaced version counts complete with
 // no content, and a drop's listed content stays required until the drop's window passes; a pending drop's listed
 // content that evs no longer serves is named missing. Past the window the ref goes on without it, and does not count as
-// mirrored, since a re-seed stops at its version.
+// mirrored, since the mirror holds less than its versions named.
 //
 // On every leg but ios_extension.
 
@@ -141,7 +146,7 @@ func (self *evsMirrorRun) holdFormat2(ctx context.Context, head *EvsVerifiedHead
 		if !change.WritesEntry() {
 			continue
 		}
-		if change.Elided() {
+		if change.Elided {
 			// what it names is not known, so nothing the push replaced goes
 			return nil
 		}
@@ -183,18 +188,53 @@ func (self *evsMirrorRun) holdFormat2(ctx context.Context, head *EvsVerifiedHead
 	return nil
 }
 
-// The unstaged kind-5 segments of a replaced versionless version that no version of the replacing push names: what the
-// mirror drops of it (the file header's newest row).
+// The kind-5 segments of a replaced versionless version that no version of the replacing push names: what the mirror
+// drops of it (the file header's newest row), a staged one too, which it holds only where it lay apart from its record.
 func EvsMirrorReplacedSegmentIds(replaced *protocol.EvsEntryVersion, named map[string]bool) [][]byte {
 	ids := [][]byte{}
 	for _, locator := range replaced.GetChain() {
-		if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) || locator.GetStaged() ||
+		if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) ||
 			len(locator.GetId()) == 0 || named[string(locator.GetId())] {
 			continue
 		}
 		ids = append(ids, locator.GetId())
 	}
 	return ids
+}
+
+// Puts what part, 1 or later, of a push in parts stages into the mirror's seg/, from the part's record as the mirror
+// holds it: one part's record is held at a time. A segment that is none of stagedSizes', the push's staged items' ids
+// and lengths, is a record this mirror does not take.
+func (self *evsMirrorRun) holdPartStaged(stagedSizes map[string]uint64, pushId Id, part uint32) error {
+	record, err := self.heldBytes(EvsMirrorRecordKey(pushId, part))
+	if err != nil {
+		return err
+	}
+	_, tail, err := ParseEvsBatchRecordFormat2(record)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrEvsMirrorRecordInvalid, err)
+	}
+	if tail == nil {
+		return nil
+	}
+	segments, err := tail.StagedSegments()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrEvsMirrorRecordInvalid, err)
+	}
+	for _, segment := range segments {
+		staged, err := EvsStagedSegmentOf(segment, self.mirror.repoId, pushId)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrEvsMirrorRecordInvalid, err)
+		}
+		if size, ok := stagedSizes[string(staged.Id[:])]; !ok || size != uint64(len(segment)) {
+			return fmt.Errorf("%w: part %d stages a segment its push does not name", ErrEvsMirrorRecordInvalid, part)
+		}
+		if err := self.mirror.store.Put(EvsMirrorSegmentKey(staged.Id[:]), bytes.NewReader(segment)); err != nil {
+			return err
+		}
+		self.result.ObjectCount += 1
+	}
+	return nil
 }
 
 // The entry the held one-part push pushId, committed at version, wrote at tokenPath, from the records the mirror holds;
@@ -432,9 +472,9 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 					return fmt.Errorf("%w: an entry that does not parse", ErrEvsMirrorRecordInvalid)
 				}
 				pathVersion := entry.GetVersion()
-				if change.Elided() {
+				if change.Elided {
 					// it names nothing here, so what it names is neither taken nor kept by it
-					pathVersion = change.elidedVersion(statement.Push)
+					pathVersion = evsElidedVersion(statement, change)
 				}
 				held = append(held, &EvsDropHeldVersion{
 					RefId: refState.RefId, Epoch: max(1, statement.Push.GetPathEpoch()), TokenPath: change.TokenPath,
@@ -591,7 +631,8 @@ func (self *evsMirrorRun) checkHeldRecords(statement *EvsStatement, pushId Id) (
 // false when it lacks one. A record that does not read is the error.
 func (self *evsMirrorRun) heldRecordCheck(statement *EvsStatement, pushId Id) (*evsMirrorRecordCheck, bool, error) {
 	check := newEvsMirrorRecordCheck(statement, int(statement.Push.GetPartCount())+1, self.mirror.client.format2Reader() != nil)
-	check.elides = true
+	// a record stays held only where each entry version of zeros in it was held to a DROP (evs_mirror_elided.go)
+	check.elided = true
 	for part := uint32(0); part <= statement.Push.GetPartCount(); part += 1 {
 		record, err := self.heldBytes(EvsMirrorRecordKey(pushId, part))
 		if err != nil {
@@ -681,7 +722,14 @@ func evsMirrorSegmentNames(statement *EvsVerifiedStatement, checked *EvsCheckedP
 			named.paths = append(named.paths, &evsMirrorNamedPath{epoch: epoch, tokenPath: change.TokenPath, version: entry.GetVersion()})
 		}
 	}
-	nameElided(names, statement, checked, protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT)
+	if elided := evsElidedPaths(statement.Statement, checked.Changes); 0 < len(elided) {
+		// a segment no entry left names was named by one evs sent as zeros
+		for _, object := range checked.segmentsApart() {
+			if names[string(object.Id)] == nil {
+				names[string(object.Id)] = &evsMirrorNamed{paths: elided}
+			}
+		}
+	}
 	return names
 }
 
@@ -707,7 +755,7 @@ func (self *evsMirrorRun) slotNames(statement *EvsVerifiedStatement, checked *Ev
 			named.paths = append(named.paths, &evsMirrorNamedPath{epoch: epoch, tokenPath: change.TokenPath, version: entry.GetVersion()})
 		}
 	}
-	nameElided(names, statement, checked, protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT)
+	nameElidedSlots(names, statement, checked)
 	return names
 }
 

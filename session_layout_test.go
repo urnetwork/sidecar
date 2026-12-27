@@ -26,16 +26,27 @@ import (
 type testSessionPushStreams struct {
 	RecordStreamsUnavailable
 
+	// called as a push arrives, nil for nothing
+	appended func()
+	// what a push is answered with though evs took it, nil for its commit
+	answer error
+
 	stateLock sync.Mutex
 	pushes    []*RecordStreamPush
 	version   uint64
 }
 
 func (self *testSessionPushStreams) Append(ctx context.Context, repoId Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
+	if self.appended != nil {
+		self.appended()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.pushes = append(self.pushes, push)
 	self.version += 1
+	if self.answer != nil {
+		return nil, self.answer
+	}
 	return &RecordStreamCommit{Version: self.version, TimeMillis: 1762387200000}, nil
 }
 
@@ -61,6 +72,7 @@ type testSessionWriter struct {
 	streams *testSessionPushStreams
 	clock   *testRecordStillClock
 	logId   Id
+	args    *SidecarRecordArgs
 }
 
 func newTestSessionWriter(t *testing.T) *testSessionWriter {
@@ -76,7 +88,7 @@ func newTestSessionWriter(t *testing.T) *testSessionWriter {
 	}
 	streams := &testSessionPushStreams{}
 	clock := &testRecordStillClock{now: time.UnixMilli(1762387200000)}
-	writer := newRecordWriter(&SidecarRecordArgs{
+	args := &SidecarRecordArgs{
 		SidecarId:         writerId,
 		IdentityPublicKey: auth.publicKey,
 		Store:             testRecordStore(t),
@@ -85,7 +97,8 @@ func newTestSessionWriter(t *testing.T) *testSessionWriter {
 		Auth:              func() RecordAuthView { return auth },
 		Clock:             clock,
 		Settings:          defaultSidecarRecordSettings(),
-	})
+	}
+	writer := newRecordWriter(args)
 	// the direct writer reconciles its stream first, as PrepareDirectWrites does, so the loop's passes are its own
 	err := func() error {
 		writer.pumpLock.Lock()
@@ -98,7 +111,7 @@ func newTestSessionWriter(t *testing.T) *testSessionWriter {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testSessionWriter{t: t, writer: writer, streams: streams, clock: clock, logId: logId}
+	return &testSessionWriter{t: t, writer: writer, streams: streams, clock: clock, logId: logId, args: args}
 }
 
 // Seals kind's body as the log's next entry and queues it as Append would.
@@ -316,6 +329,84 @@ func TestSessionHeldBodyLeavesItsHeaderToGo(t *testing.T) {
 	}
 	if _, err := (&recordWriter{}).Append(&RecordDraft{Kind: RecordKindApproval, Source: RecordSourceObserved, StoredBody: []byte{}, Rides: true}); err == nil {
 		t.Error("an approval rode")
+	}
+}
+
+// Once a cap check finds room, held bodies leave in a push of their own, whatever the writer has to send, and naming no
+// slot. A kill between that push's commit and the plan's end leaves a plan that reads committed.
+func TestSessionReleasedBodiesLeaveAlone(t *testing.T) {
+	session := newTestSessionWriter(t)
+	held := true
+	session.writer.holdBodies = func(logId Id) bool { return held }
+	session.append(RecordKindSessionEntry, testSessionLayoutNode("first"))
+	session.append(RecordKindSessionEntry, testSessionLayoutNode("second"))
+	flush := func() int {
+		t.Helper()
+		if err := session.writer.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return len(session.streams.taken())
+	}
+	if pushes := flush(); pushes != 1 {
+		t.Fatalf("%d pushes of the headers", pushes)
+	}
+	bodies, err := session.writer.heldBodies(session.logId)
+	if err != nil || len(bodies) != 2 {
+		t.Fatalf("held %v: %v", bodies, err)
+	}
+	session.writer.releaseBodies(session.logId)
+	if pushes := flush(); pushes != 1 {
+		t.Fatalf("a release under a hold made %d pushes", pushes-1)
+	}
+	held = false
+	if pushes := flush(); pushes != 1 {
+		t.Fatalf("a hold's end with no release made %d pushes", pushes-1)
+	}
+	session.writer.releaseBodies(session.logId)
+	if _, wakes := session.writer.nextWake(); !wakes {
+		t.Fatal("a release does not wake the writer")
+	}
+	var planFile []byte
+	session.streams.appended = func() {
+		if planFile, err = session.writer.chain.readFile(recordPlanName(session.logId)); err != nil || planFile == nil {
+			t.Errorf("the plan at its push: %v", err)
+		}
+	}
+	if pushes := flush(); pushes != 2 {
+		t.Fatalf("the release made %d pushes", pushes-1)
+	}
+	session.streams.appended = nil
+	push := session.streams.taken()[1]
+	if len(push.Entries) != 0 || len(push.SlotRows) != 0 || push.SlotId != (Id{}) || len(push.Bodies) != 2 {
+		t.Fatalf("the push of bodies: %d entries, %d rows, slot %s, %d bodies", len(push.Entries), len(push.SlotRows), push.SlotId, len(push.Bodies))
+	}
+	for i, body := range push.Bodies {
+		carried, err := RecordStreamBytes(body.Body)
+		if want, _ := RecordBodyPath(bodies[i].Counter); err != nil || body.Path != want || !bytes.Equal(carried, bodies[i].SealedBody) {
+			t.Fatalf("body %d left at %s: %v", i, body.Path, err)
+		}
+	}
+	if left, err := session.writer.heldBodies(session.logId); err != nil || len(left) != 0 {
+		t.Fatalf("still held %v: %v", left, err)
+	}
+	counter, err := session.writer.chain.storedCounter(session.logId)
+	if err != nil || counter.Counter != 2 {
+		t.Fatalf("the counter after a push of bodies: %+v, %v", counter, err)
+	}
+
+	// the kill: the bodies' files gone, the plan's not
+	if err := session.writer.chain.writeFile(recordPlanName(session.logId), planFile); err != nil {
+		t.Fatal(err)
+	}
+	session.writer = newRecordWriter(session.args)
+	if pushes := flush(); pushes != 2 {
+		t.Fatalf("the committed plan went again: %d pushes", pushes)
+	}
+	if left, err := session.writer.chain.readFile(recordPlanName(session.logId)); err != nil || left != nil {
+		t.Fatalf("the committed plan stayed: %v", err)
+	}
+	if counter, err := session.writer.chain.storedCounter(session.logId); err != nil || counter.Counter != 2 {
+		t.Fatalf("the counter after the kill: %+v, %v", counter, err)
 	}
 }
 

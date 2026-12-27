@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -42,9 +43,10 @@ func callDaemonStorage(t *testing.T, method *DaemonMethod, sidecar *Sidecar, par
 func TestDaemonStorageMethodsAreRegisteredPlainAndConfirm(t *testing.T) {
 	methods := daemonStorageMethodsByName(newDispatchTestDaemon(t))
 	for name, confirm := range map[string]bool{
-		DaemonMethodStorageStatus: false,
-		DaemonMethodStorageCache:  false,
-		DaemonMethodStorageCap:    true,
+		DaemonMethodStorageStatus:      false,
+		DaemonMethodStorageCache:       false,
+		DaemonMethodStorageKeepOffline: false,
+		DaemonMethodStorageCap:         true,
 	} {
 		method := methods[name]
 		if method == nil || method.Confirm != confirm || !method.Network {
@@ -82,7 +84,7 @@ func TestDaemonStorageCapRefusedUnconfirmedAndFromAHook(t *testing.T) {
 		}
 	}
 	if ran != 0 {
-		t.Fatalf("a refused storage.cap reached its handler %d times", ran)
+		t.Fatalf("a refused method reached its handler %d times", ran)
 	}
 }
 
@@ -160,10 +162,25 @@ func TestDaemonStorageStatusCacheAndCap(t *testing.T) {
 // The storage event's wire form carries the state, its times in milliseconds.
 func TestDaemonStorageEventCarriesTheState(t *testing.T) {
 	holderId := NewId()
-	state := &SidecarStorageState{Mode: "network", Holder: "indexer", HolderId: &holderId, Queued: 3}
+	state := &SidecarStorageState{Mode: "network", Holder: "indexer", HolderId: &holderId, HolderUnasked: true, Queued: 3}
 	wire := newDaemonEvent(nil, nil, &SidecarEvent{Kind: SidecarEventStorage, Storage: state})
-	if wire.Kind != "storage" || wire.Storage == nil || wire.Storage.Mode != "network" || wire.Storage.Queued != 3 ||
+	if wire.Kind != "storage" || wire.Storage == nil || wire.Storage.Mode != "network" || wire.Storage.Queued != 3 || !wire.Storage.HolderUnasked ||
 		wire.Storage.HolderId == nil || *wire.Storage.HolderId != holderId {
 		t.Fatalf("wire %+v", wire)
+	}
+}
+
+// storage.status and its event carry the grace's reason as the core reads it, and leave it out where there is none.
+func TestDaemonStorageStateCarriesTheGraceReason(t *testing.T) {
+	for reason, want := range map[string]string{StorageGraceReasonPaymentFailed: `"grace_reason":"payment_failed"`, "": ""} {
+		wire, err := json.Marshal(NewDaemonStorageState(&SidecarStorageState{
+			Mode: string(StorageModeHosted), GraceKind: StorageGraceKindLapse, GraceReason: reason,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if named := strings.Contains(string(wire), "grace_reason"); named != (want != "") || !strings.Contains(string(wire), want) {
+			t.Errorf("the reason %q is sent as %s", reason, wire)
+		}
 	}
 }

@@ -18,6 +18,18 @@ func loggerOrDefault(log Logger) Logger {
 	return log
 }
 
+// Sends to log what connect's process-wide parts say, its recovered panics among them, until restore puts back the logger
+// that stood before: they have no settings, so SidecarSettings.Log does not reach them. Unset, connect's default writes
+// them to glog's files in the system's temp folder, where nobody reads them and nothing takes an auth key out (I-7). For
+// a process that is one sidecar's own.
+func SetProcessLogger(log Logger) (restore func()) {
+	previous := connect.DefaultLogger()
+	connect.SetDefaultLogger(connectLogger(log))
+	return func() {
+		connect.SetDefaultLogger(previous)
+	}
+}
+
 // A connect logger as a root one. Nil stays nil, the unset logger on both sides, never an adapter
 // around nothing.
 func loggerFromConnect(log connect.Logger) Logger {

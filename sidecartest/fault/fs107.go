@@ -6,8 +6,8 @@
 // the index read back through EvsRepo's verifying reader, as every index builder reads it.
 //
 //	Fs107FullEntriesOnEvs  writerA's note D is created and edited twice, each push's full entry replacing the last in
-//	                       writerA's head, so one file holds D, at its newest version, live; the purge is turned on
-//	                       and evacuation's sweep runs a day on, and the index reads the same; writerB edits D, its full
+//	                       writerA's head, so one file holds D, at its newest version, live; evacuation's
+//	                       sweep runs a day on, and the index reads the same; writerB edits D, its full
 //	                       entry in writerB's own head, and the newest version is the one live, writerA's older entry
 //	                       standing beside it and masked by version; the sweep runs again and the index reads the same
 //
@@ -79,7 +79,7 @@ func Fs107FullEntriesOnEvs(net *Net) *Schedule {
 }
 
 func newFs107FullEntriesSchedule(net *Net) (*Schedule, *fs107EvsRevision) {
-	world := NewEvsWorld(net, fs74EvsWorldSettings())
+	world := NewEvsWorld(net, DefaultEvsWorldSettings())
 	a := &fs107EvsRevision{writer: "writerA"}
 	b := &fs107EvsRevision{writer: "writerB"}
 	write := func(revision *fs107EvsRevision, content string) func(ctx context.Context, net *Net) error {
@@ -169,8 +169,7 @@ func newFs107FullEntriesSchedule(net *Net) (*Schedule, *fs107EvsRevision) {
 		{Actor: "writerA", Action: write(a, "Field log\nkestrel osprey\n")},
 		{Actor: "writerA", Action: write(a, "Field log\nkestrel plover\n")},
 		{Actor: "writerA", Action: write(a, "Field log\nkestrel quail\n")},
-		// the purge on, and evacuation's sweep a day on, so no replaced version of D's head is left to read
-		{Actor: "admin", Action: world.SetFormat2Modes(&EvsWorldFormat2Settings{Purge: "on", Drop: "observe"})},
+		// evacuation's sweep a day on, so no replaced version of D's head is left to read
 		{Advance: 26 * time.Hour},
 		{Actor: "taskworker", Action: sweep},
 		{Actor: "writerB", Action: write(b, "Field log\nkestrel vireo\n")},

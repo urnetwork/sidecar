@@ -23,7 +23,7 @@ type SidecarMcpSettings struct {
 	// resource: 256 KiB (D-MCP-13).
 	ResultByteCount int
 	// When a call times out: 30 s, under Codex's 60 s tool_timeout_sec default. A call awaiting a
-	// person returns pending at once.
+	// person returns pending at once, but for an import's, which waits outside this time (mcp/limits.go).
 	CallTimeout time.Duration
 	// The most of one file a read through MCP holds in memory, evs_read's and ur://evs's: 16 MiB, a reading, since
 	// §16.4 bounds a result, not a resource, and an over-limit result links to its resource. A larger file is refused,
@@ -42,9 +42,8 @@ type SidecarMcpSettings struct {
 	// How long a use that proved it did nothing answers the same action asked again: 1 min, for whoever waited on the same
 	// approval and comes a little later. Past it the action asks afresh (owner decision 1461).
 	ApprovalNotDoneAnswerTimeout time.Duration
-	// How often the requester's inbox asks the approval log for the decisions of its pending requests, the poll
-	// behind ur://approval/{id} until the record's hints reach the inbox: 30 s, a reading, since §16.8 names
-	// hints and no poll.
+	// How often the requester's inbox asks the approval log for the decisions of its pending requests with no hint that
+	// one came, the fallback behind ur://approval/{id}: 30 s, a reading, since §16.8 names hints and no poll.
 	ApprovalPollInterval time.Duration
 	// When the inbox polls again after its start, while a request waits: 1 s. A decision made right before the app closed
 	// is in this device's journal then, and reaches the log a moment after the next start.
@@ -54,6 +53,9 @@ type SidecarMcpSettings struct {
 	// How long the inbox waits for this device's record to send a decision made here before it reads the log all the same:
 	// 10 s.
 	ApprovalSendTimeout time.Duration
+	// How soon after one ask a hint of the approval log has the inbox ask again, so that a busy log is read once an
+	// interval while a request waits: 1 s, a reading.
+	ApprovalHintInterval time.Duration
 	// How old a phone's lease of an approval log is when its next resync renews it: 24 h, evs's renewal age (§11.10's
 	// renew row), renewed at once rather than within the hour since a phone may not run an hour
 	// (record_approval_app.go).
@@ -61,6 +63,22 @@ type SidecarMcpSettings struct {
 	// How long a phone's lease of an approval log lasts at evs past its last renewal: 7 days (§11.10's renew row). One
 	// held this long had lapsed, so its log is read again once it is held.
 	ApprovalPhoneLeaseExpiry time.Duration
+	// How often an open app resyncs its approval part with no hint: 1 h (record_approval_app.go's phone row).
+	ApprovalPhoneResyncInterval time.Duration
+	// How long an open app waits before it asks again for a lease evs did not give, or for a log it could not read,
+	// doubled at each failure up to ApprovalPhoneResyncInterval: 5 s, a reading. A vault's first request can come
+	// seconds after the vault, before the app has its key.
+	ApprovalPhoneRetryWait time.Duration
+	// How long after an approver's device filed the activation of a grant it files it again where the network's log
+	// holds no such grant by then, doubled each time up to ApprovalActivateRetryLimit (acl_grant_deliver.go): 1 min, a
+	// reading, well past the time a grant takes to be read back.
+	ApprovalActivateRetryWait time.Duration
+	// The longest it waits between two of them: 1 h, a reading, so a request open for a day asks some 30 times at most.
+	ApprovalActivateRetryLimit time.Duration
+	// How long a person's answer, once it is in the log, waits for its delivery to a requester that reads no log it is in
+	// (record_approval_deliver.go): 10 s, a reading, within CallTimeout. The device's later rounds file what gkm or api
+	// did not take by then.
+	ApprovalDeliverTimeout time.Duration
 	// How long a presence key ur keys add-presence or ur login registers lasts, its KeyRegister's not_after from now:
 	// 365 days, a reading, since §7.9 requires a not_after and states no value. A key past it countersigns nothing and
 	// is registered again.
@@ -77,6 +95,31 @@ type SidecarMcpSettings struct {
 	RunFileByteCount int
 	// What Sidecar.SecretMatcher matches a tool result against (I-7; record_secret_match.go).
 	SecretMatch *SecretMatchSettings
+	// How the run tools follow the runs a session started (DESIGN-COMPUTE §15.2; DESIGN-MCP.md §51.11).
+	HarnessRun *SidecarMcpHarnessRunSettings
+}
+
+// harness_run_wait's bounds, and how many runs the daemon keeps for their askers.
+type SidecarMcpHarnessRunSettings struct {
+	// How long a wait that names no timeout waits: 20 s, a reading, since §15.2 states none.
+	WaitTimeout time.Duration
+	// The most a wait may name, a longer one taken as this: 25 s, a reading.
+	WaitTimeoutMax time.Duration
+	// What a wait leaves of SidecarMcpSettings.CallTimeout, so its answer always goes out: 5 s, a reading.
+	WaitCallMargin time.Duration
+	// The open runs of sidecar's own Harness the daemon keeps for their askers, a finished one's place taken first:
+	// 256, a reading. A connected harness's run is kept by its thread, not here.
+	RunMaxCount int
+}
+
+// A fresh value each call.
+func DefaultSidecarMcpHarnessRunSettings() *SidecarMcpHarnessRunSettings {
+	return &SidecarMcpHarnessRunSettings{
+		WaitTimeout:    20 * time.Second,
+		WaitTimeoutMax: 25 * time.Second,
+		WaitCallMargin: 5 * time.Second,
+		RunMaxCount:    256,
+	}
 }
 
 // A SecretMatcher's bounds (record_secret_match.go).
@@ -119,7 +162,12 @@ type SidecarIngestSettings struct {
 	// How much of a transcript line past PayloadByteCount one read skips, until its newline: 64 KiB, a read buffer's
 	// size and no bound on the line, which is skipped whole. Non-positive reads a byte at a time.
 	TranscriptSkipByteCount int
-	// `ur hook` passes its stdin to the daemon and exits 0 within this: 300 ms.
+	// How much of a transcript before the tail's place is compared at each read, so that one the person had rewritten is
+	// found again by line (DESIGN-COMPUTE §37.13): 4 KiB, past a line's ids and time, which no other place holds.
+	// Non-positive finds the place by line at every read.
+	TranscriptPlaceByteCount int
+	// `ur hook` passes its stdin to the daemon and exits 0 within this: 300 ms. With --required, whose exit stops the
+	// harness, it waits up to HookPathTimeout.
 	HookExitTimeout time.Duration
 	// A hook is answered once its taint and path holds are durable, and its entry follows, unless the answer needs it or
 	// the Team requires the record (DESIGN-COMPUTE §53.10's Q-MANY-5, decided 2026-12-23: on). Off, every answer waits
@@ -131,12 +179,47 @@ type SidecarIngestSettings struct {
 	// The bytes of the payloads those entries hold until then, past which a hook waits for its own too: 64 MiB, a
 	// reading, a quarter of what that many payloads of PayloadByteCount hold.
 	HookFollowByteCount int64
+	// How long the daemon may take to offer an open session, or to change its offer, after a hook or a handshake
+	// reports it (§7.12): 30 s, a reading. Its lease, its agent's card and the offer are each written to the network,
+	// which outlasts HookExitTimeout on an ordinary connection, so the caller leaves and the daemon goes on. Past it
+	// the session is withdrawn.
+	AttachedObserveTimeout time.Duration
 	// How long the daemon's presence prompt may wait for the person, and ur hook on a PermissionRequest it answers by
 	// one, past which the hook gives no decision and the call returns pending: 60 s (plan-MCP-presence-hook-timing).
 	PresencePromptTimeout time.Duration
 	// How long `ur hook` waits on a PreToolUse until the daemon holds the paths it names, past which it exits 0 and
 	// those paths' before is unknown (§16.7): 10 s, a reading, far under a harness's own hook timeout.
 	HookPathTimeout time.Duration
+	// How long `ur hook` waits at the end of a session's turn for the daemon to hand it a waiting task (§7.12): 20 s,
+	// a reading, under the 30 s a harness gives a hook by default. The task leaves the daemon only after its signed
+	// start is on the network, which outlasts HookExitTimeout on an ordinary connection. Only a session the daemon
+	// already has a task for waits; any other turn ends within HookExitTimeout.
+	HookTaskTimeout time.Duration
+	// How long `ur hook` waits at the end of a session's turn for the daemon to say whether it has a task for the
+	// session, before it passes the event on: 150 ms, half of HookExitTimeout, so the event keeps the rest where the
+	// daemon does not say. The daemon answers from memory. Past it there is no task.
+	HookTaskAskTimeout time.Duration
+	// How long `ur hook` waits at a session's start for the open threads of its folder, which its harness adds to the
+	// session as context (§36.14): 8 s, a reading, past ThreadSettings.OpeningWait, within which the daemon answers,
+	// and under the 30 s a harness gives a hook by default. Past it the session starts without them.
+	HookContextTimeout time.Duration
+	// The most of those threads and open pull requests a session's start gets: 10,000 bytes, the most text Claude Code
+	// adds to a session from one hook.
+	HookContextByteCount int
+	// A hook whose event reaches no daemon leaves a note of it, from which the daemon counts the gap (§16.7). It writes
+	// the note this long before its own end while its event is still not handed over: 100 ms, a reading, so the call keeps
+	// its whole time and the harness waits for nothing more.
+	HookNoteTimeout time.Duration
+	// The most notes that wait for the daemon: 256. Two hooks that count at once may pass it by one. Past it a missed
+	// event is said on stderr alone.
+	HookNoteCount int
+	// The most of those notes that are one session's: 16, so no session takes the others' room.
+	HookNoteSessionCount int
+	// The largest note: 4 KiB, which the session's id and 64 ancestors fit in.
+	HookNoteByteCount int64
+	// How long a note waits for a network that takes it, past which the daemon removes it: 30 days, as long as a run's
+	// file stands after its coverage.
+	HookNoteKeepTimeout time.Duration
 	// A hook coverage lapse: a tool call of a bound session with no hook event of its run within this either side
 	// of it taints the run and counts a missed_event gap (§16.6's taint row): 60 s.
 	HookLapseTimeout time.Duration
@@ -231,8 +314,8 @@ type SidecarIngestSettings struct {
 	// The agent-config files of a shared repo, which evs_write and evs_delete reach only as an outward action
 	// (§16.5's row; sidecar/design/pitch5.html:737): instruction files, .mcp.json and each harness's hook and
 	// settings files. An entry with no / matches a path's last name, at any depth, as harnesses load nested
-	// CLAUDE.md and AGENTS.md files; one with a / matches the path itself or its tail after a /. Matched exactly, case
-	// and all.
+	// CLAUDE.md and AGENTS.md files; one with a / matches the path itself or its tail after a /. Whole names
+	// match, in any case and as any member's disk opens them, since one may open claude.md or "CLAUDE.md." as CLAUDE.md.
 	AgentConfigPaths []string
 	// The harness directory names that can contain agent instructions in a project (§16.5).
 	AgentConfigDirectories []string
@@ -265,6 +348,9 @@ type SidecarIngestSettings struct {
 	// The most unused harness evidence events kept in memory per network, the oldest dropped first: 1,024, far past
 	// the prompts a person answers in ten minutes. A dropped event is lost evidence, the closed direction.
 	HarnessEvidenceEventCount int
+	// The most of ur's own calls a run keeps in memory until the harness's hook reports each, the oldest dropped first:
+	// 64, past what one turn asks at once. The hook of a dropped call is recorded beside the daemon's entry of it.
+	ObservedCallCount int
 	// The permission modes a hook event's session may report for its event to count as harness evidence, as each
 	// harness names them: Claude Code's default, acceptEdits and plan. Any other mode, an unknown or missing one
 	// included, voids it (§16.6's harness_ok; D-MCP-9), so a harness whose modes this list does not name gives no
@@ -276,12 +362,21 @@ type SidecarIngestSettings struct {
 	// against a pinned release has not passed, Gemini CLI's at this release, is refused as not in this release, and
 	// joins this list in the change that records its passing live run.
 	InstallHarnesses []string
-	// §16.18's filesystem capture (MCP-M6-03): file events narrow a run's scan intervals. Off by default, M6's.
+	// §16.18's filesystem capture (MCP-M6-03): file events narrow a run's scan intervals. On by default.
 	FileEvents bool
-	// The most directories one worktree's watch holds: 4096. A worktree past it is not watched, a missed_event gap.
+	// The most directories one worktree's watch holds, those git ignores left out: 4096. A worktree past it is not
+	// watched, and its runs are captured by their hooks' scans alone.
 	FileEventDirectoryCount int
-	// §16.18's model calls (MCP-M6-03): Codex's PostModelRequest and harness OpenTelemetry as model_call entries. Off by
-	// default, M6's.
+	// How long a worktree must be quiet before what changed is scanned: 300 ms, a reading, a save's writes together.
+	FileEventQuiet time.Duration
+	// The least time between two of a worktree's file event scans, and the longest its changes wait for quiet: 5 s, a
+	// reading, about a busy run's own hooks, so that a log a server writes to costs no more than they do.
+	FileEventInterval time.Duration
+	// The most file_event entries one scan writes: 16, a reading. The change entry lists every path past it, and the
+	// run counts a truncation gap.
+	FileEventEntryCount int
+	// §16.18's model calls (MCP-M6-03): Codex's PostModelRequest and harness OpenTelemetry as model_call entries. On by
+	// default.
 	ModelCalls bool
 	// The largest OTLP export the telemetry receiver reads, in bytes: 4 MiB. A larger one is a dropped export, a gap.
 	TelemetryByteCount int64
@@ -328,6 +423,19 @@ type SidecarRecordSettings struct {
 	// or exit sends it at once: 5 min, the slower pace owner decision 172 sets companion pushes (RECORD.md
 	// section 5.3's deposits row).
 	DepositInterval time.Duration
+	// The longest wait between two attempts at a log while a person's request, or the answer to one, a decision or a
+	// cancel, has not reached evs: 15 s, in place of DepositInterval's bound on the doubling, since whoever asked waits
+	// for it: no device shows the request before it lands, and the one that answered shows it until then
+	// (plan-RECORD-small-readings#1).
+	AnswerRetryInterval time.Duration
+	// What keeps entries from evs is said in the log, and shown by ur status, once it has for this long: 15 s, past a
+	// push's first four attempts and as long as AnswerRetryInterval, so a push that goes at its second or third is no
+	// news. Zero says nothing (record_hold.go; plan-RECORD-small-readings#1).
+	HoldNoticeAfter time.Duration
+	// The log says it again after this while it lasts: 1 h.
+	HoldNoticeInterval time.Duration
+	// The bytes of its reason the log and ur status show: 240, a line or two of a terminal.
+	HoldReasonByteCount int
 	// The most one deposit batch carries, unless one entry alone passes it: 1 MiB (section 5.4).
 	DepositByteCount int
 	// How many of the entries its ingest refused a device keeps, a log (section 5.4's refused row): 1,024. 0 keeps none.
@@ -401,13 +509,20 @@ func defaultSidecarMcpSettings() *SidecarMcpSettings {
 		ApprovalStartPollInterval:    1 * time.Second,
 		ApprovalStartPollCount:       5,
 		ApprovalSendTimeout:          10 * time.Second,
+		ApprovalHintInterval:         1 * time.Second,
 		ApprovalPhoneLeaseRenewAge:   24 * time.Hour,
 		ApprovalPhoneLeaseExpiry:     7 * 24 * time.Hour,
+		ApprovalPhoneResyncInterval:  time.Hour,
+		ApprovalPhoneRetryWait:       5 * time.Second,
+		ApprovalActivateRetryWait:    time.Minute,
+		ApprovalActivateRetryLimit:   time.Hour,
+		ApprovalDeliverTimeout:       10 * time.Second,
 		PresenceKeyLifetime:          365 * 24 * time.Hour,
 		SshSigningKeyLifetime:        365 * 24 * time.Hour,
 		RunFileRetention:             30 * 24 * time.Hour,
 		RunFileByteCount:             1024 * 1024,
 		SecretMatch:                  DefaultSecretMatchSettings(),
+		HarnessRun:                   DefaultSidecarMcpHarnessRunSettings(),
 	}
 }
 
@@ -427,8 +542,18 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		HookAnswersFirst:       true,
 		HookFollowCount:        256,
 		HookFollowByteCount:    64 * 1024 * 1024,
+		AttachedObserveTimeout: 30 * time.Second,
 		PresencePromptTimeout:  60 * time.Second,
 		HookPathTimeout:        10 * time.Second,
+		HookTaskTimeout:        20 * time.Second,
+		HookTaskAskTimeout:     150 * time.Millisecond,
+		HookContextTimeout:     8 * time.Second,
+		HookContextByteCount:   10000,
+		HookNoteTimeout:        100 * time.Millisecond,
+		HookNoteCount:          256,
+		HookNoteSessionCount:   16,
+		HookNoteByteCount:      4 * 1024,
+		HookNoteKeepTimeout:    30 * 24 * time.Hour,
 		HookLapseTimeout:       60 * time.Second,
 		ConfigCheckInterval:    5 * time.Minute,
 		WebToolNames:           []string{"WebFetch", "WebSearch", "web_search", "web_fetch", "curl", "wget"},
@@ -457,6 +582,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		ToolNameByteCount:        64,
 		ToolPathCount:            256,
 		TranscriptSkipByteCount:  64 * 1024,
+		TranscriptPlaceByteCount: 4 * 1024,
 		// ContextBody's caps, and the project's ChangeBody shares (RECORD.md section 6.4)
 		ContextTitleByteCount:               120,
 		ContextSessionIdCount:               4,
@@ -492,12 +618,16 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		HarnessInstallRetryCount:    3,
 		HarnessEvidenceTimeout:      10 * time.Minute,
 		HarnessEvidenceEventCount:   1024,
+		ObservedCallCount:           64,
 		HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 		InstallHarnesses:            []string{"claude", "codex", "grok"},
-		// §16.18's v1 capture (MCP-M6-03), off until M6's rollout turns it on
-		FileEvents:              false,
+		// §16.18's v1 capture (MCP-M6-03)
+		FileEvents:              true,
 		FileEventDirectoryCount: 4096,
-		ModelCalls:              false,
+		FileEventQuiet:          300 * time.Millisecond,
+		FileEventInterval:       5 * time.Second,
+		FileEventEntryCount:     16,
+		ModelCalls:              true,
 		TelemetryByteCount:      4 * 1024 * 1024,
 		ModelCallFieldByteCount: 128,
 		// the telemetry listener and its token (QD-822)
@@ -519,6 +649,10 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		TeamRecordKeepDays:         400,
 		TeamRecordSearchableDays:   90,
 		DepositInterval:            5 * time.Minute,
+		AnswerRetryInterval:        15 * time.Second,
+		HoldNoticeAfter:            15 * time.Second,
+		HoldNoticeInterval:         1 * time.Hour,
+		HoldReasonByteCount:        240,
 		DepositByteCount:           1024 * 1024,
 		RefusedEntryCount:          1024,
 		RefusedByteCount:           64 * 1024 * 1024,

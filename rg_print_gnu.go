@@ -36,6 +36,8 @@ type rgPrintGnuRecord struct {
 	fields     []byte
 	content    []byte
 	terminator byte
+	// The whole line that content is the first part of, as the file holds it and as the live check left it, with -o.
+	read, shown []byte
 }
 
 // Gives the visitor the whole byte cost before it commits the record.
@@ -58,6 +60,7 @@ type rgPrintGnuOutput struct {
 	args          *rgGnuArgs
 	machine       *rgPatternMachine
 	visit         func(rgPrintGnuRecord) rgPrintLineDecision
+	redact        func(text []byte) ([]byte, error)
 	delimiter     byte
 	contextGroups bool
 	groupUsed     bool
@@ -92,8 +95,11 @@ func rgGnuSkipOperands(args *rgGnuArgs, patterns []string) bool {
 }
 
 // Prepares one printer for an invocation. Explicit zero context still requests separators,
-// so the caller supplies whether a context flag was present in addition to the parsed counts.
-func newRgPrintGnuOutput(ctx context.Context, args *rgGnuArgs, patterns []string, program *rgPatternProgram, contextRequested bool, gnu rgGnuSettings, visit func(rgPrintGnuRecord) rgPrintLineDecision) *rgPrintGnuOutput {
+// so the caller supplies whether a context flag was present in addition to the parsed counts. redact is its live check
+// over a line that shows in parts.
+func newRgPrintGnuOutput(ctx context.Context, args *rgGnuArgs, patterns []string, program *rgPatternProgram, contextRequested bool, gnu rgGnuSettings,
+	redact func([]byte) ([]byte, error), visit func(rgPrintGnuRecord) rgPrintLineDecision,
+) *rgPrintGnuOutput {
 	delimiter := byte('\n')
 	if args.NullData {
 		delimiter = 0
@@ -106,7 +112,7 @@ func newRgPrintGnuOutput(ctx context.Context, args *rgGnuArgs, patterns []string
 	// GNU fills ordinary files in reads of its minimum buffer size rounded up to the system page size.
 	pageByteCount := os.Getpagesize()
 	return &rgPrintGnuOutput{
-		ctx: ctx, args: args, machine: machine, visit: visit, delimiter: delimiter,
+		ctx: ctx, args: args, machine: machine, redact: redact, visit: visit, delimiter: delimiter,
 		contextGroups: contextRequested || args.BeforeContextLineCount > 0 || args.AfterContextLineCount > 0,
 		skipOperands:  skipOperands,
 		unlimited:     args.MaxCount == nil || *args.MaxCount >= math.MaxInt64,
@@ -379,15 +385,31 @@ func (self *rgPrintGnuFile) contextLine(line rgPatternLine) (bool, error) {
 }
 
 // Visits each nonempty leftmost-longest span. Empty spans still settle selection,
-// but advance by one byte in the C locale without printing a record.
+// but advance by one byte in the C locale without printing a record. The check of the whole output could not tell a part
+// of a value the person hid, so a line that holds one shows whole, with its marker.
 func (self *rgPrintGnuFile) printMatches(kind rgPrintGnuKind, line rgPatternLine, span rgPatternSpan) (bool, error) {
 	output := self.output
 	body := self.body(line)
+	checked, hidden := false, false
 	for {
 		if span.Start < span.End {
-			absolute := rgPatternSpan{Start: line.text.Start + span.Start, End: line.text.Start + span.End}
-			if !self.printRecord(kind, line.number, absolute) {
-				return false, nil
+			record := rgPrintGnuRecord{
+				Kind: kind, LineNumber: line.number, Text: rgPatternSpan{Start: line.text.Start + span.Start, End: line.text.Start + span.End},
+				content: body[span.Start:span.End],
+			}
+			if !checked {
+				shown, err := output.redact(body)
+				if err != nil {
+					return false, err
+				}
+				checked, hidden = true, !bytes.Equal(shown, body)
+				record.read, record.shown = body, shown
+				if hidden {
+					record.Text, record.content = rgPatternSpan{Start: line.text.Start, End: line.text.Start + len(body)}, shown
+				}
+			}
+			if keepGoing := self.emitRecord(record); !keepGoing || hidden {
+				return keepGoing, nil
 			}
 		}
 		start := max(span.End, span.Start+1)
@@ -402,22 +424,25 @@ func (self *rgPrintGnuFile) printMatches(kind rgPrintGnuKind, line rgPatternLine
 	}
 }
 
-// Applies filename, 1-based record number, and 0-based byte offset in GNU's fixed field order.
+// Prints the file's own bytes at span.
 func (self *rgPrintGnuFile) printRecord(kind rgPrintGnuKind, number uint64, span rgPatternSpan) bool {
+	return self.emitRecord(rgPrintGnuRecord{Kind: kind, LineNumber: number, Text: span, content: self.text[span.Start:span.End]})
+}
+
+// Applies filename, 1-based record number, and 0-based byte offset in GNU's fixed field order.
+func (self *rgPrintGnuFile) emitRecord(record rgPrintGnuRecord) bool {
 	output := self.output
 	separator := byte(':')
-	if kind == rgPrintGnuContext {
+	if record.Kind == rgPrintGnuContext {
 		separator = '-'
 	}
-	record := rgPrintGnuRecord{
-		Kind: kind, LineNumber: number, Text: span, content: self.text[span.Start:span.End], terminator: output.delimiter,
-	}
+	record.terminator = output.delimiter
 	record.fields = self.prefix(self.fields[:0], separator, &record.filename)
 	if output.args.LineNumber {
-		record.fields = append(strconv.AppendUint(record.fields, number, 10), separator)
+		record.fields = append(strconv.AppendUint(record.fields, record.LineNumber, 10), separator)
 	}
 	if output.args.ByteOffset {
-		record.fields = append(strconv.AppendUint(record.fields, uint64(span.Start), 10), separator)
+		record.fields = append(strconv.AppendUint(record.fields, uint64(record.Text.Start), 10), separator)
 	}
 	return output.emit(record)
 }

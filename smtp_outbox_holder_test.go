@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // D-SMTP-24's hand-off and a desktop's own sends on Community (STORAGE-814 T76; owner decision 816), on
 // testSenderWorld's MX world, the member's mailbox a store another device holds (sidecartest.FakeSmtpMailbox's holder

@@ -8,8 +8,8 @@
 //	          with the role: the group with nobody in it, the tag for the Team's admins to give. A person_add after the
 //	          role_add finds that group
 //	id        the caller draws it, so that the plan the person reads and its save are about the same document
-//	range     "16.0/22" as written, "/22" for the next free one of that size, "" for none. A role that has one of the size
-//	          asked for keeps it
+//	range     "16.0/22" as written, "" for none, "/22" for one of that size: the one that the role has, else one around it,
+//	          else a free one where the fewest devices stand (aclRoleRangeFree)
 //	rights    are not the policy's. A role that still gives some isn't removed (aclPolicyEditRoleRights, by the plan)
 //	taking    a role out leaves its group and tag, whose rules go on as they were
 
@@ -31,6 +31,8 @@ const (
 	AclPolicyEditRoleRemove = "role_remove"
 	// a built-in role's range of addresses
 	AclPolicyEditRoleRange = "role_range"
+	// the provider's group that a role follows, an own role's or a built-in one's, and nothing else of the role
+	AclPolicyEditRoleDirectory = "role_directory"
 )
 
 // Why an edit of a role can't be made (AclPolicyEditRefusal.Reason).
@@ -142,14 +144,14 @@ func (self *aclPolicyEditor) roles() (*aclPolicyEditList, []*AclOwnRole, error) 
 	return list, roles, nil
 }
 
-// Adds, changes or takes out one role, or a built-in role's range.
+// Adds, changes or takes out one role, or what the document says of a built-in one.
 func (self *aclPolicyEditor) applyRole(i int, edit *AclPolicyEdit) error {
 	list, roles, err := self.roles()
 	if err != nil {
 		return err
 	}
 	place := slices.IndexFunc(roles, func(role *AclOwnRole) bool {
-		if edit.Act == AclPolicyEditRoleRange {
+		if edit.Act == AclPolicyEditRoleRange || edit.BuiltIn != "" {
 			return edit.BuiltIn != "" && role.BuiltIn == edit.BuiltIn
 		}
 		return role.BuiltIn == "" && edit.RoleId != nil && role.Id == *edit.RoleId
@@ -163,13 +165,31 @@ func (self *aclPolicyEditor) applyRole(i int, edit *AclPolicyEdit) error {
 		}
 		self.takeRole(i, edit, list, place, roles[place])
 		return nil
-	case AclPolicyEditRoleRange:
+	case AclPolicyEditRoleRange, AclPolicyEditRoleDirectory:
+		if edit.Act == AclPolicyEditRoleDirectory && edit.BuiltIn == "" {
+			if place < 0 {
+				// somebody took it out meanwhile
+				self.conflict(i)
+				return nil
+			}
+			*wanted = *roles[place]
+			wanted.Directory = edit.Directory
+			break
+		}
 		if _, found := aclRoleBuiltIns[edit.BuiltIn]; !found {
 			self.refuse(i, "built_in", edit.BuiltIn, AclPolicyRefusedText, aclPolicyRefusal("not a built-in role"))
 			return nil
 		}
-		wanted.BuiltIn, wanted.Range = edit.BuiltIn, edit.Range
-		if edit.Range == "" {
+		wanted.BuiltIn = edit.BuiltIn
+		if 0 <= place {
+			wanted.Range, wanted.Directory = roles[place].Range, roles[place].Directory
+		}
+		if edit.Act == AclPolicyEditRoleRange {
+			wanted.Range = edit.Range
+		} else {
+			wanted.Directory = edit.Directory
+		}
+		if wanted.Range == "" && wanted.Directory == "" {
 			if 0 <= place {
 				self.takeRole(i, edit, list, place, roles[place])
 			}
@@ -202,7 +222,7 @@ func (self *aclPolicyEditor) applyRole(i int, edit *AclPolicyEdit) error {
 	if place < 0 {
 		item := list.add(len(list.items), aclPolicyRoleText(wanted), true, self.indentation)
 		list.changed, list.writers[item] = true, i
-		self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: aclPolicyRoleShown(wanted), After: item.shown()})
+		self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: wanted.shown(), After: item.shown()})
 		return nil
 	}
 	item := list.items[place]
@@ -216,26 +236,18 @@ func (self *aclPolicyEditor) applyRole(i int, edit *AclPolicyEdit) error {
 	before := item.shown()
 	item.text = text
 	list.changed, list.writers[item] = true, i
-	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: aclPolicyRoleShown(wanted), Before: before, After: item.shown()})
+	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: wanted.shown(), Before: before, After: item.shown()})
 	return nil
-}
-
-// The name that a change names a role by: its own, or a built-in role's.
-func aclPolicyRoleShown(role *AclOwnRole) string {
-	if role.BuiltIn != "" {
-		return role.BuiltIn
-	}
-	return role.Name
 }
 
 // Takes the entry at place out.
 func (self *aclPolicyEditor) takeRole(i int, edit *AclPolicyEdit, list *aclPolicyEditList, place int, role *AclOwnRole) {
 	taken := list.take(place)
 	list.changed = true
-	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: aclPolicyRoleShown(role), Before: taken.shown()})
+	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: role.shown(), Before: taken.shown()})
 }
 
-// Gives wanted a range where it asks for a size alone: the one it has where that is of the size, else the next free one.
+// Gives wanted a range where it asks for a size alone: the one it has where that is of the size, else aclRoleRangeFree's.
 // False where there is none, which is noted.
 func (self *aclPolicyEditor) roleRange(i int, wanted *AclOwnRole, roles []*AclOwnRole, place int) bool {
 	size, asks := strings.CutPrefix(wanted.Range, "/")
@@ -255,7 +267,11 @@ func (self *aclPolicyEditor) roleRange(i int, wanted *AclOwnRole, roles []*AclOw
 	if 0 <= place {
 		others = slices.Delete(others, place, place+1)
 	}
-	free, err := AclRoleRangeFree(&AclPolicy{Roles: others}, bits)
+	own := ""
+	if 0 <= place {
+		own = roles[place].Range
+	}
+	free, err := aclRoleRangeFree(others, bits, own, self.held)
 	if err != nil {
 		self.refuse(i, "range", wanted.Range, AclPolicyRefusedLimit, err)
 		return false
@@ -360,4 +376,30 @@ func aclPolicyEditRoleRights(state *ConfigState, edits []*AclPolicyEdit) []*AclP
 		}
 	}
 	return refusals
+}
+
+// Whom the plan adds to the group of a role that the log lets follow a group at the sign-in provider: the devices take the
+// role again from whoever left that group (directory_roles_leave.go). One warning for each such role.
+func aclPolicyFollowWarnings(state *ConfigState, policy *AclPolicy, plan *AclPolicyEditPlan) []*AclPolicyWarning {
+	warnings := []*AclPolicyWarning{}
+	for _, role := range policy.Roles {
+		if role.BuiltIn != "" || role.Group == "" || !state.RoleFollowsGroup(ConfigFollowRole{RoleId: role.Id}, role.Directory) {
+			continue
+		}
+		memberIds := []Id{}
+		for _, change := range plan.Changes {
+			if change.Act != AclPolicyEditPersonAdd || change.Group != role.Group {
+				continue
+			}
+			for _, person := range plan.People {
+				if strings.EqualFold(person.Email, change.Email) && !slices.Contains(memberIds, person.MemberId) {
+					memberIds = append(memberIds, person.MemberId)
+				}
+			}
+		}
+		if len(memberIds) != 0 {
+			warnings = append(warnings, &AclPolicyWarning{Id: AclPolicyWarnFollows, Members: memberIds, Texts: []string{DirectoryGroupShown(role.Directory)}})
+		}
+	}
+	return warnings
 }

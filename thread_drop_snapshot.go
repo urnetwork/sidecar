@@ -20,14 +20,20 @@ import (
 	"strings"
 )
 
-// A complete Git object closure for each named ref. A receipt's SHA-256 binds the entire serialized
-// snapshot including names, modes, presence, staged state, ordered stashes and ignored-file sizes.
+// About what the encoded archive adds to each object: its id, its kind and their marks.
+const threadDropObjectByteCount = 80
+
+// A complete Git object closure for each named ref, but for what the repository holds of a large one
+// (thread_drop_held.go). A receipt's SHA-256 binds the entire serialized snapshot including names, modes, presence,
+// staged state, ordered stashes and ignored-file sizes.
 type threadDropSnapshot struct {
-	HasEmptyRefs  bool
-	Loss          ThreadDropPreview
-	What          ThreadWhat
-	Refs          map[string]EvsGitOid
-	Objects       map[string]threadDropObject
+	HasEmptyRefs bool
+	Loss         ThreadDropPreview
+	What         ThreadWhat
+	Refs         map[string]EvsGitOid
+	Objects      map[string]threadDropObject
+	// The objects left with the repository, whose other refs hold them.
+	Held          []EvsGitOid `json:",omitempty"`
 	Index         []byte
 	Work          []threadDropPath
 	Metadata      map[string][]byte
@@ -102,14 +108,20 @@ func threadDropChildren(obj threadDropObject) ([]EvsGitOid, error) {
 	}
 }
 
-// Iterative walk with a shared set across all refs. A short or changed object prevents removal.
+// Iterative walk with a shared set across all refs, down to what visit answers the repository holds. A short or changed
+// object prevents removal.
 func (self *threadDropSnapshot) walkObjects(visit func(oid EvsGitOid) (threadDropObject, error)) error {
 	seen := map[EvsGitOid]bool{}
+	held := 0
 	pending := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return seen[oid] }, slices.Collect(maps.Values(self.Refs))...)
 	for 0 < pending.count() {
 		oid := pending.takeLast()
 		seen[oid] = true
 		obj, err := visit(oid)
+		if errors.Is(err, errThreadDropHeld) {
+			held++
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -122,7 +134,7 @@ func (self *threadDropSnapshot) walkObjects(visit func(oid EvsGitOid) (threadDro
 		}
 		pending.push(next...)
 	}
-	if len(seen) != len(self.Objects) {
+	if len(seen)-held != len(self.Objects) {
 		return ErrThreadInvalid
 	}
 	return nil
@@ -145,7 +157,16 @@ func readThreadDropSnapshot(data []byte, t *Thread) (*threadDropSnapshot, error)
 			return nil, ErrThreadInvalid
 		}
 	}
+	held := map[EvsGitOid]bool{}
+	for _, oid := range snapshot.Held {
+		held[oid] = true
+	}
+	met := 0
 	if err := snapshot.walkObjects(func(oid EvsGitOid) (threadDropObject, error) {
+		if held[oid] {
+			met++
+			return threadDropObject{}, errThreadDropHeld
+		}
 		obj, ok := snapshot.Objects[oid.String()]
 		if !ok {
 			return obj, ErrThreadVaultUnavailable
@@ -154,9 +175,13 @@ func readThreadDropSnapshot(data []byte, t *Thread) (*threadDropSnapshot, error)
 	}); err != nil {
 		return nil, err
 	}
+	if met != len(snapshot.Held) {
+		return nil, ErrThreadInvalid
+	}
 	seen := map[string]bool{}
 	for _, file := range snapshot.Work {
-		if seen[file.Path] || !threadDropPathSafe(file.Path) || !file.Mode.IsRegular() || snapshot.Objects[file.Oid.String()].Kind != evsGitBlobKind {
+		obj, ok := snapshot.Objects[file.Oid.String()]
+		if seen[file.Path] || !threadDropPathSafe(file.Path) || !file.Mode.IsRegular() || !ok && met == 0 || ok && obj.Kind != evsGitBlobKind {
 			return nil, ErrThreadInvalid
 		}
 		seen[file.Path] = true
@@ -169,19 +194,44 @@ type threadDropLocal struct {
 	member   threadDropMemberAccess
 	local    threadFoldersLocal
 	settings *ThreadSettings
+	// The root of the agents' container whose worker this is (thread_container_work.go), where nobody registered a
+	// folder and its daemon named the work. Empty on a device.
+	container string
+	// Only reads the work, for a Finish: a branch some worktree has checked out can be read, and its stashes are not.
+	reads bool
 }
 
-// Resolve the original registered folder again and refuse paths through replacement links.
+// Resolve the original registered folder, or the attached session's repository, again and refuse paths through
+// replacement links. What a run of the person's filed there is the folder's work as any other (§36.13's who).
 func (self *threadDropLocal) registered(ctx context.Context, t *Thread) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// Read the sealed registration directly. Never reenter the monitor from a store callback.
-	monitor := &ThreadMonitor{local: self.local, clock: clockOrReal(nil), folders: map[string]map[string]threadFolderFinding{}}
-	if err := monitor.loadFolders(); err != nil {
-		return err
+	held := func(name string) bool {
+		relative, err := filepath.Rel(self.container, name)
+		return err == nil && relative != "." && filepath.IsLocal(relative)
 	}
-	folders := slices.Collect(maps.Keys(monitor.folders))
+	if self.container == "" {
+		// Read the sealed registration directly. Never reenter the monitor from a store callback.
+		monitor := &ThreadMonitor{local: self.local, clock: clockOrReal(nil), folders: map[string]map[string]threadFolderFinding{}}
+		if err := monitor.loadFolders(); err != nil {
+			return err
+		}
+		folders := slices.Collect(maps.Keys(monitor.folders))
+		if t.Source.Kind == ThreadSourceSession {
+			folders = append(folders, threadSessionRoots(ctx, t, self.settings.Scan)...)
+		}
+		held = func(name string) bool {
+			return slices.ContainsFunc(folders, func(folder string) bool {
+				checked, err := threadMonitorFolder(folder)
+				if err != nil || checked != folder {
+					return false
+				}
+				relative, err := filepath.Rel(folder, name)
+				return err == nil && filepath.IsLocal(relative)
+			})
+		}
+	}
 	for _, name := range []string{t.Where.Repository, t.Where.Worktree} {
 		if name == "" {
 			continue
@@ -191,28 +241,59 @@ func (self *threadDropLocal) registered(ctx context.Context, t *Thread) error {
 		}
 		checked, err := filepath.EvalSymlinks(name)
 		if errors.Is(err, fs.ErrNotExist) && t.State == ThreadStateDropped && name == t.Where.Worktree {
-			parent, err := filepath.EvalSymlinks(filepath.Dir(name))
-			if err != nil || parent != filepath.Dir(name) {
-				return ErrThreadFolderRefused
+			// the folders above it may have gone too, and come back with it
+			for parent := filepath.Dir(name); ; parent = filepath.Dir(parent) {
+				resolved, err := filepath.EvalSymlinks(parent)
+				if errors.Is(err, fs.ErrNotExist) && filepath.Dir(parent) != parent {
+					continue
+				}
+				if err != nil || resolved != parent {
+					return ErrThreadFolderRefused
+				}
+				break
 			}
 		} else if err != nil || checked != name {
 			return ErrThreadFolderRefused
 		}
-		if !slices.ContainsFunc(folders, func(folder string) bool {
-			checked, err := threadMonitorFolder(folder)
-			if err != nil || checked != folder {
-				return false
+		if !held(name) {
+			if self.container == "" {
+				return ErrThreadFolderUnwatched
 			}
-			relative, err := filepath.Rel(folder, name)
-			return err == nil && filepath.IsLocal(relative)
-		}) {
 			return ErrThreadFolderRefused
 		}
 	}
-	if t.Where.Repository == "" || t.Source.Kind == ThreadSourceRun {
+	if t.Where.Repository == "" {
 		return ErrThreadNeedsOwner
 	}
 	return nil
+}
+
+// The repository the attached session of t works in, which the scanner reads though nobody added its folder (§36.8), and
+// with it the linked worktree the session is in. None where t names another repository, one inside the session's
+// included, since only an added folder covers those.
+func threadSessionRoots(ctx context.Context, t *Thread, settings *ThreadScanSettings) []string {
+	directories, err := threadSessionRepositories(ctx, t.Source.Folder)
+	if err != nil || len(directories) != 1 || t.Where.Repository == "" {
+		return nil
+	}
+	directory := directories[0]
+	if directory == t.Where.Repository {
+		return directories
+	}
+	view, err := openThreadGitFileSystem(directory, settings)
+	if err != nil {
+		return nil
+	}
+	defer view.Close()
+	if view.commonPath != filepath.Join(t.Where.Repository, ".git") || filepath.Dir(view.gitDirPath) != filepath.Join(view.commonPath, "worktrees") {
+		return nil
+	}
+	// a .git file can name any repository, so the repository must name this worktree too
+	named, err := threadReadSmall(view.gitDir, "gitdir", settings.GitDirFileByteCount)
+	if err != nil || strings.TrimSpace(string(named)) != filepath.Join(directory, ".git") {
+		return nil
+	}
+	return []string{t.Where.Repository, directory}
 }
 
 // Read-only proof of the branch, the unmerged commits found nowhere else and the original stash order.
@@ -251,34 +332,58 @@ func (self *threadDropLocal) inspect(ctx context.Context, t *Thread) (*threadDro
 	}
 	tip := *t.Where.Oid
 	out.Loss.Tip = tip.String()
+	branch := GitBranchPrefix + t.Where.Branch
+	refs, err := repo.refs.List("refs/")
+	if err != nil {
+		return nil, err
+	}
+	// a stash is popped as people work, so an archive leaves nothing with it
+	var others, beside []EvsGitOid
+	for _, ref := range refs {
+		if ref.Name == branch {
+			continue
+		}
+		others = append(others, ref.Oid)
+		if ref.Name != threadStashRef {
+			beside = append(beside, ref.Oid)
+		}
+	}
+	if others, err = scan.peelAll(others); err != nil {
+		return nil, err
+	}
+	if beside, err = scan.peelAll(beside); err != nil {
+		return nil, err
+	}
 	if t.What != ThreadWhatStash {
 		out.Refs["refs/archive/branch"] = tip
-		branch := GitBranchPrefix + t.Where.Branch
 		if t.Where.Branch != "" {
 			current, err := repo.refs.Read(branch)
 			if err != nil || current == nil || *current != tip {
 				return nil, ErrThreadReviewChanged
 			}
 		}
-		refs, err := repo.refs.List("refs/")
-		if err != nil {
-			return nil, err
-		}
-		var others []EvsGitOid
-		for _, ref := range refs {
-			if ref.Name != branch {
-				others = append(others, ref.Oid)
+		if !self.reads {
+			// a Finish takes the branch whole, and its inventory names what the person saw: which other refs hold the
+			// commits changes as soon as the branch is pushed
+			unique, _, err := scan.revList([]EvsGitOid{tip}, others)
+			if err != nil {
+				return nil, err
+			}
+			for _, oid := range unique {
+				out.Loss.Commits = append(out.Loss.Commits, oid.String())
 			}
 		}
-		unique, _, err := scan.revList([]EvsGitOid{tip}, others)
-		if err != nil {
-			return nil, err
-		}
-		for _, oid := range unique {
-			out.Loss.Commits = append(out.Loss.Commits, oid.String())
+	}
+	what := t.What
+	if self.reads {
+		switch what {
+		case ThreadWhatUnmerged, ThreadWhatUnpushed, ThreadWhatChildBranch:
+			return out, out.collect(ctx, repo, self.settings.ArchiveByteCount)
+		case ThreadWhatStash:
+			return nil, ErrThreadNeedsOwner
 		}
 	}
-	switch t.What {
+	switch what {
 	case ThreadWhatUnmerged, ThreadWhatUnpushed:
 		if t.Where.Branch == "" || t.Where.Worktree != "" {
 			return nil, ErrThreadNeedsOwner
@@ -300,7 +405,7 @@ func (self *threadDropLocal) inspect(ctx context.Context, t *Thread) (*threadDro
 	default:
 		return nil, ErrThreadNeedsOwner
 	}
-	if t.What == ThreadWhatStash || t.What == ThreadWhatWorktree || t.What == ThreadWhatUncommitted {
+	if !self.reads && (what == ThreadWhatStash || what == ThreadWhatWorktree || what == ThreadWhatUncommitted) {
 		stashes, err := scan.stashes()
 		if err != nil {
 			return nil, err
@@ -319,24 +424,33 @@ func (self *threadDropLocal) inspect(ctx context.Context, t *Thread) (*threadDro
 			return nil, ErrThreadReviewChanged
 		}
 	}
-	return out, out.collect(ctx, repo, self.settings.ArchiveByteCount)
+	if self.reads {
+		// a Finish on another device takes all of it, whose own repository may hold none
+		return out, out.collect(ctx, repo, self.settings.ArchiveByteCount)
+	}
+	return out, out.gather(ctx, repo, scan, beside, self.settings.ArchiveByteCount)
 }
 
 // Read the same bounded and authenticated closure from a checkout or a replayed EVS run.
 func (self *threadDropSnapshot) collect(ctx context.Context, repo *GitRepository, remaining int64) error {
 	return self.walkObjects(func(oid EvsGitOid) (threadDropObject, error) {
-		kind, data, err := repo.objects.ReadGitObject(ctx, oid)
-		if err != nil {
-			return threadDropObject{}, err
-		}
-		remaining -= int64(len(data))
-		if remaining < 0 {
-			return threadDropObject{}, ErrGitWorkspaceFull
-		}
-		obj := threadDropObject{Kind: kind, Data: data}
-		self.Objects[oid.String()] = obj
-		return obj, nil
+		return self.take(ctx, repo, oid, &remaining)
 	})
+}
+
+// Reads one object into the archive, its contents taken from remaining.
+func (self *threadDropSnapshot) take(ctx context.Context, repo *GitRepository, oid EvsGitOid, remaining *int64) (threadDropObject, error) {
+	kind, data, err := repo.objects.ReadGitObject(ctx, oid)
+	if err != nil {
+		return threadDropObject{}, err
+	}
+	*remaining -= int64(len(data) + threadDropObjectByteCount)
+	if *remaining < 0 {
+		return threadDropObject{}, ErrGitWorkspaceFull
+	}
+	obj := threadDropObject{Kind: kind, Data: data}
+	self.Objects[oid.String()] = obj
+	return obj, nil
 }
 
 // Commit the two temporary indexes to independent archive refs. A stable author and timestamp make the
@@ -405,8 +519,12 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 					return ErrThreadNeedsOwner
 				}
 				self.Metadata["logs/HEAD"], err = threadReadSmall(view.gitDir, "logs/HEAD", settings.Scan.Git.ReflogByteCount)
-			case "HEAD", "ORIG_HEAD", "gitdir", "commondir":
+			case "HEAD", "ORIG_HEAD", "AUTO_MERGE", "gitdir", "commondir":
+				// AUTO_MERGE names the tree git's last merge made, also that of a stash taken back, and stays after it
 				self.Metadata[entry.Name()], err = threadReadSmall(view.gitDir, entry.Name(), settings.Scan.GitDirFileByteCount)
+			case "COMMIT_EDITMSG", "FETCH_HEAD":
+				// what git leaves beside the worktree once a person commits or fetches in it
+				self.Metadata[entry.Name()], err = threadReadSmall(view.gitDir, entry.Name(), settings.Scan.Git.ReflogByteCount)
 			default:
 				return fmt.Errorf("%w: unexpected registration data", ErrThreadNeedsOwner)
 			}
@@ -430,11 +548,13 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 		return err
 	}
 	tracked := map[string]bool{}
+	stagedOids := map[string]EvsGitOid{}
 	for _, entry := range staged.Entries {
 		if entry.Unwritten || entry.Mode == EvsGitModeGitlink || !threadDropPathSafe(entry.Path) {
 			return fmt.Errorf("%w: unsafe staged path", ErrThreadNeedsOwner)
 		}
 		tracked[entry.Path] = true
+		stagedOids[entry.Path] = entry.Oid
 	}
 	changes := map[string]string{}
 	for _, f := range status.Files {
@@ -510,21 +630,24 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 				}
 				copy(stat.Digest[:], hash.Sum(nil))
 				if t.What == ThreadWhatWorktree {
-					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: "Ignored, will be deleted without an archive", Change: "ignored"})
+					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: threadDropIgnoredState, Change: "ignored"})
 				}
 			} else {
-				remaining -= info.Size()
-				if remaining < 0 {
-					return ErrGitWorkspaceFull
-				}
 				body, err := gitReadFile(view, name, info.Size())
 				if err != nil || int64(len(body)) != info.Size() {
 					return ErrThreadReviewChanged
 				}
 				stat.Digest = sha256.Sum256(body)
-				oid, err := repo.objects.WriteGitObject(evsGitBlobKind, body)
-				if err != nil {
-					return err
+				oid := evsGitObjectOid(evsGitBlobKind, body)
+				if stagedOids[name] != oid || len(body) == 0 {
+					// the repository holds what is staged, but for a file only announced, so the rest counts
+					remaining -= info.Size()
+					if remaining < 0 {
+						return ErrGitWorkspaceFull
+					}
+					if _, err := repo.objects.WriteGitObject(evsGitBlobKind, body); err != nil {
+						return err
+					}
 				}
 				self.Work = append(self.Work, threadDropPath{Path: name, Mode: info.Mode().Perm(), Oid: oid})
 				mode := EvsGitModeFile

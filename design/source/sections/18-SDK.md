@@ -53,9 +53,9 @@ Two roles (owner decisions 87, 197). The forwarding role is all of sidecar that 
 | CLI, cloud VM | none | `ur daemon` | top-level, §20.8 (cloud: tagged, ephemeral, by ReaderWraps) | §5.9 | 128 MiB; 192 MiB designated for search (§5.4) |
 | Extension, ur.io pages | none | Worker (18.8) | top-level, declared no-egress (§20.8) | non-extractable WebCrypto key and IndexedDB, in 18.8's key origin (quick burner: memory) | 64 MiB heap above wasm data |
 
-**Phone and browser values (owner decision 815).** iOS and Android builds apply the design's phone values over `DefaultSidecarSettings()`, as sdk narrows connect's defaults for mobile: evs diffs files only up to 1 MiB, uploads 2 segments and 2 path-map parts at once and closes map parts at 1 MiB, signing a part holding it about twice, near 2.2 MiB at the peak (§11.11); search takes this section's phone values, as sidecartest's phone hosts model them; §6.6's mobile values hold, the process's reassembly at 2 MiB and its stream credit at 8 MiB among them; Argon2id runs at 19 MiB for new wraps (§5.9); `MemoryBudgetByteCount` is the Budget column's 32 MiB on iOS and 16 MiB on Android; on Community the cache of a store another device holds, `Storage.CacheByteCount`, is 2 GiB, a hosted store's mirror keeping §11.11's rules (owner decision 816); and mail's settings come through `ApplyMobileMailSettings` (§15.7). Desktop hosts keep their own values, the cache uncapped among them. Every js leg takes §6.6's mobile values, a 32 MiB `MemoryBudgetByteCount`, the phones' 2 GiB `Storage.CacheByteCount`, `Search.MemoryByteCount` at the page Worker's 8 MiB plus 256 KiB of version-table pages, `Search.DaemonSearchCount` 1, so its searches fit that 8 MiB, `Search.SyncRoundCount` 1, as on phones and in DESIGN-DETAILS.md 7.2.1, and Argon2id at 19 MiB, t=2, for new wraps, so every js default fits the Worker's heap budget in the table above and M13a's connect-in-Worker leg starts inside it; its evs values stay the desktop's, but a Worker runs one upload of each kind at a time (18.8).
+**Phone and browser values (owner decision 815).** iOS and Android builds apply the design's phone values over `DefaultSidecarSettings()`, as sdk narrows connect's defaults for mobile: evs diffs files only up to 1 MiB, uploads 2 segments and 2 path-map parts at once and closes map parts at 1 MiB, signing a part holding it about twice, near 2.2 MiB at the peak (§11.11); search takes this section's phone values, as sidecartest's phone hosts model them; §6.6's mobile values hold, the process's reassembly at 2 MiB and its stream credit at 8 MiB among them; Argon2id runs at 19 MiB for new wraps (§5.9); `MemoryBudgetByteCount` is the Budget column's 32 MiB on iOS and 16 MiB on Android; on Community the cache of a store another device holds, `Storage.CacheByteCount`, is 2 GiB, a hosted store's mirror keeping §11.11's rules (owner decision 816); and mail's settings come through `ApplyMobileMailSettings` (§15.7). Desktop hosts keep their own values, the cache uncapped among them. Every js leg takes §6.6's mobile values, a 32 MiB `MemoryBudgetByteCount`, the phones' 2 GiB `Storage.CacheByteCount`, `Search.MemoryByteCount` at the page Worker's 8 MiB plus 256 KiB of version-table pages, `Search.DaemonSearchCount` 1, so its searches fit that 8 MiB, `Search.SyncRoundCount` 1, as on phones and in DESIGN-DETAILS.md 7.2.1, and Argon2id at 19 MiB, t=2, for new wraps, so every js default fits the Worker's heap budget in the table above and M13a's connect-in-Worker leg starts inside it; its evs values stay the desktop's, but a Worker runs one upload of each kind at a time (18.8). The Worker's main holds the heap to that budget with Go's soft memory limit, 64 MiB of what the runtime maps, which leaves the wasm's data out as the budget does: linear memory never shrinks, and the collector alone lets a heap double before its next cycle, so one save of 4 MB could leave a tab over 100 MiB of heap. The limit refuses nothing: a heap that needs more takes it, the collector then using at most half of the Worker's time, and §6.6's stream windows open at their minimum under pressure above half of it.
 
-**Storage (owner decision 816; D-SDK-34).** On Community, and on Pro without a compute plan (CO-125), each device holds or reaches its network's local store as §11.13.1 says; on compute plans and Team the store stays hosted, as designed. An iOS or Android app holds its island in its own container under its `StateDir`'s `store/<network_id>/` (§5.9), in the phone's iCloud or Google backup, sealed objects only, while the person's switch is on, the default (18.7's storage hosts), its storage service running in the sidecar role, its in-process state within `Storage.MemoryByteCount`'s 4 MiB inside the Budget column (§5.4), and serving the island only while the app is open (§3.6), so the agents and tagged servers it admitted, and the devices paired with it, reach it only then; it never holds the network store. Two islands' devices may pair (§7.9's pairing; owner decision 816's answer 19), each reaching the other's listed services, bridge entries and Harness under the other's policy, never its storage, a device paired with the mail receiver reading its mail live through it (§15.4); an app pairs, and is reached, only while open, a desktop app's pairing being its daemon's, and a browser's island does not pair (D-SDK-40). A desktop app's island, or the network store where its daemon is the store indexer, is `ur daemon`'s, which the app reaches in remote mode (§5.8); a browser's island is 18.8's; and the network store may instead sit on the network's indexer enclave, on its provider's persistent volume (DESIGN-COMPUTE.md §11.10), which every app reaches over `evs/store` as it reaches a daemon. A device that does not hold its store keeps the cache, §11.4's sealed mirror extended, which `Storage.CacheByteCount` (§5.4) caps at 2 GiB on phones and every js leg and leaves uncapped on desktops, evicting clean, unpinned content least recently used first and never a queued write; a store a device holds is unbounded unless its own cap, `Storage.CapByteCount`, is set, a browser's also within its quota (18.8). Both are each device's own settings, over its host class's default as `Search.AllPolicy` is: set in the app's storage settings (`SetCap`, `SetCacheCap`, 18.5) or by `ur storage cap` and `ur storage cache`, sealed in §5.9's state and never in the config repo.
+**Storage (owner decision 816; D-SDK-34).** On Community, and on Pro without a compute plan (CO-125), each device holds or reaches its network's local store as §11.13.1 says; on compute plans and Team the store stays hosted, as designed. An iOS or Android app holds its island in its own container under its `StateDir`'s `store/<network_id>/` (§5.9), in the phone's iCloud or Google backup, sealed objects only, while the person's switch is on, the default (18.7's storage hosts), its storage service running in the sidecar role, its in-process state within `Storage.MemoryByteCount`'s 4 MiB inside the Budget column (§5.4), and serving the island only while the app is open (§3.6), so the agents and tagged servers it admitted, and the devices paired with it, reach it only then; it never holds the network store but for that island while it gives it to the store indexer it named (§11.13.1). Two islands' devices may pair (§7.9's pairing; owner decision 816's answer 19), each reaching the other's listed services, bridge entries and Harness under the other's policy, never its storage, a device paired with the mail receiver reading its mail live through it (§15.4); an app pairs, and is reached, only while open, a desktop app's pairing being its daemon's, and a browser's island does not pair (D-SDK-40). A desktop app's island, or the network store where its daemon is the store indexer, is `ur daemon`'s, which the app reaches in remote mode (§5.8); a browser's island is 18.8's; and the network store may instead sit on the network's indexer enclave, on its provider's persistent volume (DESIGN-COMPUTE.md §11.10), which every app reaches over `evs/store` as it reaches a daemon. A device that does not hold its store keeps the cache, §11.4's sealed mirror extended, which `Storage.CacheByteCount` (§5.4) caps at 2 GiB on phones and every js leg and leaves uncapped on desktops, evicting clean, unpinned content least recently used first and never a queued write; a store a device holds is unbounded unless its own cap, `Storage.CapByteCount`, is set, a browser's also within its quota (18.8). Both are each device's own settings, over its host class's default as `Search.AllPolicy` is: set in the app's storage settings (`SetCap`, `SetCacheCap`, 18.5) or by `ur storage cap` and `ur storage cache`, sealed in §5.9's state and never in the config repo.
 
 Phones mirror `mailcfg`, `vault/` and `i/` in full and head-read `m/` (§11.13) of a store they do not hold, the mirror being the cache on Community, while a phone holding its island holds all of it (owner decision 816), and keep MLS trees on disk, one loaded at a time (≤2.83 MB at 1,000 leaves; D-KEYS-14). Of §7.9's authorization log, every sidecar, phones, page Workers and agents included, keeps what §7.9's `retain` row says, every entry from the log's retention point included on member devices running `ur daemon` (desktop and CLI hosts): api's, which a site loss resumes from (§19.10), or on Community the point of its store's holder, which sequences the log (owner decision 816). A config writer folds once the unfolded tail spans 1,024 entries or 24 h, at its next start if it was offline (§7.9's fold), so while one runs, kept tails stay within about 2,048 entries and a new device, a page Worker included, re-applies at most about 1,024. Marks: fg, foreground; VPN, whenever the app's VPN component runs (owner decision 197); awake, Firefox event page alive; outbox, D-SMTP-18; C4, §4's browser carrier.
 
@@ -155,8 +155,10 @@ metered     a "search more" whose missing all exceeds 25 MiB on a metered link w
 caps        phones keep all only below 256 MiB per network and 10% of free space, else on_demand, and evict
             all shards unused for 30 days, sdk's host reading free bytes by statfs on StateDir at start and
             before each RunBackgroundSync and passing min(256 MiB, free / 10) in settings, as the core reads
-            no platform API; the page Worker keeps 128 MiB per person of a network; a "search more" past a
-            cap searches each all shard as it lands and keeps the youngest within the cap; desktops and
+            no platform API, the bytes of all already kept counting as free and a read that fails leaving
+            the cap as it was; the page Worker keeps 128 MiB per person of a network; a "search more" past a
+            cap searches each all shard as it lands and keeps the youngest within the cap, and every
+            "search more" also searches the shards already here that its snapshot leaves out; desktops and
             indexers keep §5.9's Search.CacheByteCount (4 GiB by default; 16 GiB on a daemon designated for
             search, which evicts no all of a repo it serves while under it)
 holder      a device holding its Community store, its island or the network store as the store indexer,
@@ -220,6 +222,10 @@ remote      tap to the first remote page, pre-warmed, on an indexer's warm cache
 ### 18.5 `sdk/sidecar.go`
 
 **Mail status (QD-1749, QD-1750).** Below search in B1 show Outbox only while something needs attention or is on its way. A tap opens a draft, an approval in progress, a failed send or delivery in progress. Offer continued editing, a retry or the available outcomes by domain as appropriate. Say when a draft lives in memory alone. A device with sealed state keeps drafts itself (AN-74, `mail_draft.go`): one file each under the mail component’s `drafts/`, this device’s and this member’s alone, never in a repo, never an agent’s, and never sent but by the person’s next press of Send. The app has a message kept a second after the typing rests and before each send, so one that was being sent as the app closed opens as one that may have gone. A draft that answers an erased message goes with it, and only an ERASE takes it, not a message that this device cannot find. A file the person attaches is copied beside its draft at once (`mail_draft_file.go`, `draft-files/`), sealed, and goes with it: at most 50 files of 35 MB together. The message is then multipart/mixed, the approval’s digest covers each file’s name, type, size and SHA-256, and the preview names the files before the text. No harness and no paired device sends files, and ur daemon takes them in parts from the person’s own app alone. **Search (B5, Q-UI-82).** `MailClient.Find` answers one search’s best 200 messages in one reply. On a device paired with the mail receiver it is the remote call `find`: the receiver runs it on its own engine, over its member’s repos alone whatever the call names, and asks no other device. While the receiver is away it looks through what the paired device kept of its lists and messages, without spam and trash, and says so. Neither end keeps or logs what was typed, and ur daemon serves it (`mail.find`) to the person’s own app alone. Once AN-73 too supplies its capability, show Drafts in the inbox and outcomes on the copy in Sent. Outbox then keeps only work still on its way. Keep B1’s offline and B14’s current-address rules. Use the §15.10 send rule and existing `mail_send` outcome. The screen introduces no event or new storage contract.
+
+**The list of sends (AN-73, NOTICE-12).** `SidecarMail.Inbox().Sends` gives both views of it from what the mailbox already keeps, over `MailClient.ListSends` or `ur daemon`'s `mail.sends`. A page is the Sent folder's copies, newest first, each with its outcome at every recipient domain as `or/` holds it now. A copy names its send by its own Message-ID, so nothing new is stored. With `open` it answers only the sends on their way or needing the person, for B1's row and Outbox, a send with no copy among them. Each send's state is the worst of its domains': `needs_attention` for too_large, refused, tls_refused or failed, then `on_its_way` for queued or deferred, then `sent`. A send whose record can't be read now is `unread`, and the answer says that something is untold; neither claims delivery or failure. Mail inside the network and a send past `or/`'s 30 days have no state. What a mail app wrote is listed as a draft is, since it leaves under its send's Message-ID (§15.10's step 4). While the mailbox's holder is away a page is withheld where the Sent folder is; where the cache answers that folder, a page that lacks a send whose copy still waits on this device says something is untold, and `open` tells of it. Moving a failed send's copy to Trash takes it out of the open list, since the person has seen to it; a send on its way stays, because moving a copy stops nothing. A paired device asks the receiver each time and caches no answer. Drafts (AN-74) are still kept by no device, so until they are, Outbox shows its drafts from the app's memory and says so.
+
+**Saving an attachment (B12).** `Read` lists a message's attachments, each with its name, type, size and place, and never its bytes. `SidecarMail.Inbox().SaveAttachment(id, index, directory)` writes one of them to a new file in a folder the app or the person names, over `MailClient.SaveAttachment` or `ur daemon`'s `mail.attachment`, a Confirm method for a person outside the Harness's runs. It streams from the message's Blob to the file, so a phone never holds a large one in memory, and on a device paired with the mail receiver the receiver decodes it and streams it in the reply of `POST /mail/v1/remote/attachment`, which is never cached. A large attachment over a slow line takes minutes: the call's 30 s bound the wait for the receiver's answer and then for each further part of it, `mail.attachment` is a Long method, and a remote-mode app calls it on a session of its own, so the app's other calls go on. The sender's name is made a plain file name, "report (2).pdf" where the folder holds "report.pdf", and no file is written over. A save that fails leaves nothing behind, and a file whose encoding was broken is kept as far as it goes and answered `damaged`. On macOS and Windows the file is marked as one from outside, as a browser's download is, so the system asks before a program in it runs. An agent's tools list attachments and open none (DESIGN-COMPUTE.md §23.4).
 
 When the corresponding screens are ready, `HarnessRuns()` supplies offers, start, list, steer, stop, answer and a listener for T4 and T19–T22. Multiple matches require a choice. Show where a prompt waits and preserve the full harness disclosure. A planned screen or controller cannot qualify an adapter.
 
@@ -296,6 +302,8 @@ func (self *Sidecar) SignEdgeLogin(origin string, nonceBase64 string, callback S
 	// the app's UI; an unconfirmed call signs nothing (owner decision 489)
 func (self *Sidecar) CheckClock() // never blocks; at the app's foreground and at a clock change, the core's check
 	// ends the role's streams whose grants lapsed while the device slept (§13.17, §17.8; owner decision 803)
+func (self *Sidecar) DeviceClock() (string, error) // whether this device's clock is wrong, by how much, and the text
+	// (urnetwork/localizations' key) to show in place of "can't reach" or of a write that waits (DESIGN-MCP.md 51.27)
 func (self *Sidecar) GetSidecarId() *Id
 func (self *Sidecar) GetEvs() *SidecarEvs   // nil unless registered
 func (self *Sidecar) Storage() *SidecarStorage // nil unless evs is registered: where this network's store lives, its
@@ -322,6 +330,10 @@ func (self *SidecarEvs) CreateRepo(kind string, displayName string, private bool
 	// the result names its repo_id; in a team network a general or record repo is announced at creation unless
 	// private, which writes the private marker instead (owner decision 181); a log statement, so on Community it
 	// needs its store's holder, the log's sequencer, answering EVS_HOLDER_OFFLINE while that is unreachable
+func (self *SidecarEvs) RepoName(repoId *Id) string // §11.12's display name, from the network's encrypted config;
+	// empty where it gives none, and before this device has read the config
+func (self *SidecarEvs) SetRepoName(repoId *Id, name string, callback SidecarResultCallback) // names the repo in the
+	// config, or takes its name back with an empty one: an Owner's or Admin's device, the person's confirmed act
 func (self *SidecarEvs) ReadHead(repoId *Id, path string, callback SidecarBytesCallback) // §11; tokens derived and decrypted here;
 	// a versionless file replaced mid-read is read again from the new head (§11.7)
 func (self *SidecarEvs) ReadVersion(repoId *Id, path string, version int64, callback SidecarBytesCallback) // an older
@@ -334,7 +346,8 @@ func (self *SidecarEvs) Write(repoId *Id, path string, data []byte, versioning s
 	// owner decision 167); a versionless path's 409 is surfaced, never retried by rebasing (§11.7);
 	// EVS_GIT_REF on a git-mode ref (§11.7)
 // Away from the holder (owner decision 816; D-SDK-37): on Community, while the holder of a store this device does
-// not hold is unreachable, ReadHead, ReadVersion and History answer from the cache, content the cache lacks
+// not hold is unreachable, ReadHead, ReadVersion and History answer from the cache, ReadHead with this device's own
+// waiting change of the path where it has one, marked queued, content the cache lacks
 // answering EVS_HOLDER_OFFLINE with the holder's name, which the app shows as on <holder>, offline, reading again
 // once a storage event says the holder is back; Write's push waits in the write queue (§11.11's journal), its
 // result's Value queued, and lands once the holder is back, a newer version there answering PATH_CONFLICT at
@@ -363,7 +376,18 @@ func (self *SidecarEvs) Erasures(repoId *Id, callback SidecarErasuresCallback) /
 	// sets list or this device runs, as a SidecarErasure (§5.4): any reader sees fenced, done or stalled, and the
 	// eraser's device, or one that may finish it (§11.12's reconcile row), also its rekey objects and bytes left,
 	// its next try and its finish by §11.13's wait row, so an app shows one message's erasure across a UTC day
-	// and a restart
+	// and a restart; each with when and by which device, a file's with its path, the devices that may still hold a
+	// copy and, beside every such list, the words that a copy made outside UR cannot be known (§11.12's holders row)
+// Erase one file (§11.12's file row): a repo admin's act in the app's UI, by D-SDK-29's check while no lock stands
+func (self *SidecarEvs) FileErasePreview(repoId *Id, path string, callback SidecarFileErasePreviewCallback)
+	// changes nothing: the versions it destroys, the bytes the store deletes a day later or keeps sealed, the
+	// devices that keep a copy until they sync, the path and word the person types, preview_id
+func (self *SidecarEvs) EraseFile(repoId *Id, previewId *Id, confirmPath string, confirmWord string,
+	callback SidecarFileErasedCallback)
+	// what the person typed, as typed: refused EVS_ERASE_CONFIRM unless both are the preview's, and EVS_ERASE_STALE
+	// where the file changed since, nothing erased; answers the erasure's SidecarErasure; EVS_ERASE_UNFINISHED: the
+	// file is removed and its versions stand, this device going on by itself while the app runs its Sidecar, and
+	// erasing the path again at once
 // Storage (owner decision 816; D-SDK-33, D-SDK-34): Community's store, and Pro's without a compute plan, is
 // local, held by this device (its island) or by the store indexer (the network store, §11.13.1);
 // a compute plan's or Team's is hosted. A remote-mode Sidecar calls §5.8's storage method for each call below, so a desktop app shows and drives its daemon's, the
@@ -374,6 +398,10 @@ func (self *SidecarStorage) SetCap(byteCount int64, callback SidecarResultCallba
 	// it holds, now or later: 0 none, the default; past it the holder refuses pushes that add payload as §20.7's
 	// over-limit list does, maintenance, erasure, closure and config pushes passing, and deletes nothing; the
 	// person's act; remote: storage.cap, confirmed
+func (self *SidecarStorage) SetFormat2(on bool, purge bool, drop bool, callback SidecarResultCallback) // whether the
+	// store this device holds takes storage format 2 (§11.13.1's Format 2 table), off until the person who holds it
+	// turns it on; on alone deletes nothing, and purge and drop delete for good, so the app asks first and names each;
+	// the call says the whole choice; the person's act, never an agent's; remote: storage.format2, confirmed
 func (self *SidecarStorage) SetCacheCap(byteCount int64, callback SidecarResultCallback) // this device's cache of a
 	// store another device holds, Community's alone (§11.11): 0 none, -1 the host class's default (18.4); a lower cap
 	// evicts clean, unpinned content
@@ -394,16 +422,33 @@ func (self *SidecarStorage) SetStoreIndexer(sidecarId *Id, enclaveId *Id, callba
 	// app's own included, or enclaveId the network's indexer enclave (DESIGN-COMPUTE.md §11.10), only on a provider
 	// that reattaches a persistent volume to each incarnation; with no store indexer yet it files the IndexerSet with
 	// store, this device's island seeding the network store as its first migration; with one, it lists the store's
-	// move to that subject, and with neither set the store indexer's removal, migrations whose Start signs the
-	// designations and names any destination (§11.13.1); STORAGE_REFUSED for any other subject, as no app, browser,
+	// move to that subject, and with neither set the store indexer's removal, which this device, a ur daemon, keeps
+	// the store of; migrations whose Start signs the designations (§11.13.1), a removal's Notice saying what each
+	// device keeps and loses; STORAGE_REFUSED for any other subject, as no app, browser,
 	// ephemeral or read_only sidecar holds the network store
 func (self *SidecarStorage) Export(dir string, callback SidecarResultCallback) // the store this device holds, sealed,
 	// with its manifest (§11.13.1's export), into dir: a path the core opens (a daemon's host), else a folder the
 	// host's SidecarStorageFolders opens; resumable, a second Export into the same folder writing only what it lacks;
 	// progress as storage events, the result's Value the bytes written; remote: storage.export
-func (self *SidecarStorage) Import(dir string, callback SidecarResultCallback) // checks an export's manifest in dir
-	// and lists it as a migration source, which raises the bar and which the wizard restores, reading nothing more
-	// before its Start; the person's act; remote: storage.import, confirmed
+func (self *SidecarStorage) Import(dir string, callback SidecarResultCallback) // brings the export in dir back,
+	// checked whole before any write (§11.13.1's import on a new device): the store of devices that are gone beside this
+	// device's own, Value what it waits for, "words"; one of the store in use answers STORAGE_REFUSED; the person's act;
+	// remote: storage.import, confirmed
+func (self *SidecarStorage) GiveUpImport(callback SidecarResultCallback) // deletes the store Import brought back, until
+	// the 12 words took it into use; the person's act; remote: storage.import with give_up, confirmed
+func (self *SidecarStorage) ExportLeft(dir string, callback SidecarResultCallback) // writes what stays on this device
+	// for a store that left it (§11.13.1's left row) into a new folder under dir, Value that folder, "" with nothing to
+	// write, Message how many items could not be read and so are not there; the person's act; remote:
+	// storage.left.export, confirmed
+func (self *SidecarStorage) GetStoreJoin(refresh bool, callback SidecarResultCallback) // this device's join of the
+	// store the network uses (§7.9's D-TEAM-37; DESIGN-UI ST7's first step), Value its JSON: the stage, each store found
+	// with its holder and the safety number to compare, the network's hosted storage marked, and whose store was joined;
+	// refresh looks again now; no digest and no key; remote: storage.join_status
+func (self *SidecarStorage) ConfirmStoreJoin(holderId *Id, safetyNumber string, callback SidecarResultCallback) // the
+	// person's yes in the app's UI, with the number they compared: the store is taken once it admits this device, and
+	// another number than the one shown declines it, STORAGE_REFUSED; remote: storage.join, confirmed
+func (self *SidecarStorage) DeclineStoreJoin(holderId *Id, callback SidecarResultCallback) // the person's no: nothing of
+	// that store is joined while the app runs; remote: storage.join with decline, confirmed
 func (self *SidecarStorage) SetFolders(folders SidecarStorageFolders) // app hosts, at each start (18.7's storage hosts)
 func (self *SidecarStorage) SetBackupHost(host SidecarStorageBackupHost) // phones, at each start: SetBackup's switch
 	// applied to the island's directory at once and at each change (18.7's storage hosts; QD-1563)
@@ -415,17 +460,21 @@ func (self *SidecarStorage) SetBackup(enabled bool, callback SidecarResultCallba
 func (self *SidecarStorage) Migrations() *SidecarMigrations
 func (self *SidecarMigrations) List(callback SidecarMigrationListCallback) // the bar's and the wizard's: each
 	// migration whose source this device holds or whose holder it drives, pending, waiting on a clash, running or
-	// paused, and each done or failed in the last 7 days; remote: storage.migrations
+	// paused, or failed until it is resumed, and each done in the last 7 days; remote: storage.migrations
 func (self *SidecarMigrations) Start(migrationId *Id, destinationId *Id, callback SidecarResultCallback) // the
 	// wizard's Move, once every clash is answered, else STORAGE_CLASH_OPEN; destinationId one of the migration's
 	// Choices where it lists them (a downgrade with no store indexer, a store indexer's removal), else nil; a device
 	// whose store is held elsewhere drives its holder's daemon, which moves it (§11.13.1); remote: storage.migrate,
 	// confirmed
 func (self *SidecarMigrations) Resolve(clashId *Id, choice string, callback SidecarResultCallback) // keep-both | merge
-	// | skip, one of the clash's Choices; remote: storage.migrate's resolve for the clash's migration, confirmed
+	// | skip, one of the clash's Choices; while the inventory's review waits, a repo's id with skip leaves it out of the
+	// move and with retry takes it in again; remote: storage.migrate's resolve for the clash's migration, confirmed
+func (self *SidecarMigrations) ApproveSettings(clashId *Id, itemIds *StringList, callback SidecarResultCallback)
+	// the review's answer where the clash says Review: the ReviewItems to sign, an empty list for none; remote:
+	// storage.migrate's approve, confirmed
 func (self *SidecarMigrations) Pause(migrationId *Id, callback SidecarResultCallback)  // remote: storage.pause, confirmed
-func (self *SidecarMigrations) Resume(migrationId *Id, callback SidecarResultCallback) // where it stopped; remote:
-	// storage.resume, confirmed
+func (self *SidecarMigrations) Resume(migrationId *Id, callback SidecarResultCallback) // where it stopped, by a
+	// pause, a kill or an error (failed); remote: storage.resume, confirmed
 func (self *SidecarStorage) Pairings() *SidecarPairings // a Community island's pairings with other islands of its
 	// network (owner decision 816's answer 19; D-SDK-40): each island admits the other device in its own config for
 	// reach alone, its services, bridge entries and Harness under its own policy, never its storage, once the person
@@ -453,6 +502,7 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	Holder             string // the holder's config device name; "" when hosted
 	HolderThis         bool   // this device holds the store
 	HolderReachable    bool   // the holder answers now; hosted: evs does
+	HolderUnasked      bool   // nobody asked the holder since the app started: not shown as offline yet
 	HolderEnclave      bool   // the network's indexer enclave holds it, on its provider's persistent volume
 	                          // (DESIGN-COMPUTE.md §11.10)
 	HolderProvider     string // that enclave's provider, by its catalog label; "" otherwise
@@ -479,6 +529,13 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	CacheCapByteCount  int64  // 0 none
 	QueuedCount        int32  // the write queue: pushes waiting for the holder
 	QueuedByteCount    int64
+	LeftCount          int32  // changes made for a store that left this device, which the storage it uses now
+	                          // does not hold; ExportLeft writes them out
+	RefusedCount       int32  // §5.4's Refused: queued files and messages that ended refused in the last 7 days with
+	                          // nobody waiting for the answer; the newest's repo, path ("": a message) and code follow
+	RefusedRepo        string
+	RefusedPath        string
+	RefusedCode        string
 	MigrationPending   bool   // the bar: local content outside the network's current store that this device holds,
 	                          // or whose holder it drives
 	MigrationCount     int32
@@ -486,6 +543,8 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	PairedCount        int32  // islands paired with this one, for reach alone (§7.9's pairing); 0 on a hosted and a
 	                          // network store
 	PairingPending     bool   // a pairing waits for the person to compare its safety number on both devices
+	Restored             string // the store an export brought back, as §5.4's Restored: "" | unfinished | words | window
+	RestoredExportMillis int64  // when that export was taken
 	GraceKind          string // "" | chosen (a chosen downgrade: 30 days) | lapse (a payment lapsed: 90 days),
 	                          // the hosted store read-only meanwhile (§20.7); paying or upgrading at any point restores everything:
 	                          // the hosted store current, read-only lifted and the deletion cancelled, GraceKind ""
@@ -514,6 +573,8 @@ type SidecarMigration struct { // json in the C ABI and js; §11.13.1's migratio
 	                                   // destination's config
 	GraceEndMillis  int64  // a downgrade's or a lapse's, as Status gives it
 	Code            string // failed: a STORAGE_ or EVS_ code
+	Notice          string // store_removed: what moves, what each device keeps and loses and what stays readable, a
+	                       // line each, in the words ur storage migrate prints
 }
 type SidecarMigrationRepo struct { // json in the C ABI and js: the wizard's inventory row
 	RepoId    *Id
@@ -533,6 +594,7 @@ type SidecarMigrationClash struct { // json in the C ABI and js: a source repo t
 	Choice       string // "" until answered
 	Review       bool   // config's merge: waiting for a config writer to review the source's device names, tags
 	                    // and rules before they are signed into the destination's config
+	ReviewItems  *SidecarMigrationReviewItemList // what that review offers, each {ItemId, Kind name | tag | rule, Label}
 }
 type SidecarMigrationListCallback connect.ApiCallback[*SidecarMigrationList]
 type SidecarPairing struct { // json in the C ABI and js; §5.8's storage.pairings row
@@ -544,6 +606,10 @@ type SidecarPairing struct { // json in the C ABI and js; §5.8's storage.pairin
 	Number       string // confirming: the pairing number, 60 digits in 12 groups of 5, as both devices show it
 	                    // (§5.6's pairing row); "" otherwise
 	Confirmed    bool   // this island has signed its admission of the peer
+	FilingPending bool  // confirming: both persons confirmed, and that admission has not landed in this island's log,
+	                    // so the devices are not paired yet
+	NotFiled     bool   // ended: that admission was refused or lapsed before it landed, so they never paired here
+	NotFiledByPeer bool // with NotFiled: the peer's island never recorded it, and this one refuses the peer meanwhile
 	Receiver     bool   // the peer is the network's mail receiver, whose mail this device reads through it (§15.4)
 	SinceMillis  int64
 }
@@ -631,9 +697,15 @@ func (self *SidecarCloudSetup) Resume(resourceId *Id, listener SidecarCloudListe
 	// Interrupted enclave provisioning starts over (QD-1669).
 func (self *SidecarCloudSetup) Status(callback SidecarCloudResourceListCallback) // each resource this device created
 	// or holds a credential for, with its state and the cloud's own reason for a stop it made
-func (self *SidecarCloudSetup) Start(resourceId *Id, callback SidecarResultCallback)
+func (self *SidecarCloudSetup) Start(resourceId *Id, callback SidecarResultCallback) // an enclave's is its next
+	// incarnation (DESIGN-COMPUTE.md §11.7), whose steps Resume follows; one that runs is left alone
+func (self *SidecarCloudSetup) Update(resourceId *Id, callback SidecarResultCallback) // cloud.update, where the
+	// resource's UpdateOffered says so: the enclave moved to the newest image, make before break, on gcp alone
+	// (DESIGN-COMPUTE.md §11.11). Answers once begun; Resume follows it. CLOUD_SIGN_IN asks for SignInTo first,
+	// CLOUD_HOLDS_STORE for the store to be moved, CLOUD_NOT_OFFERED for a cloud or kind with no such move
 func (self *SidecarCloudSetup) Stop(resourceId *Id, callback SidecarResultCallback) // a store holder's devices then work
-	// from their caches and write queues (§11.11)
+	// from their caches and write queues (§11.11). An enclave's incarnation is revoked first (DESIGN-COMPUTE.md §11.11);
+	// CLOUD_HOLDS_STORE for one that holds the store
 func (self *SidecarCloudSetup) Resize(resourceId *Id, size string, diskByteCount int64, callback SidecarResultCallback)
 	// another of the kind's sizes, priced first by Plan, and a larger disk, 0 keeping it: stops, resizes and starts
 	// the VM
@@ -691,6 +763,7 @@ type SidecarCloudResource struct { // json in the C ABI and js
 	SidecarId     *Id    // once enrolled
 	EnclaveId     *Id    // an enclave's (DESIGN-COMPUTE.md §11)
 	HoldsStore    bool
+	UpdateOffered bool   // this device may move the enclave to a newer image (Update)
 	MonthlyMicros int64  // its plan's estimate
 	Code          string // failed: a CLOUD_ code
 }
@@ -817,6 +890,9 @@ type SidecarBlockEntry struct {
 }
 type SidecarBlockHistoryCallback connect.ApiCallback[*SidecarBlockHistory]
 func (self *SidecarSockets) Dial(address string, timeoutMillis int64) (*Socket, error) // §9
+func (self *SidecarSockets) DialPaired(sidecarId *Id, address string, timeoutMillis int64) (*Socket, error)
+	// a name the paired device sidecarId listens on and lets this one dial, by the token path of its reach answer
+	// (§9.9's Pairing); Dial never reaches one, a paired island blinding its names under its own K_sock
 func (self *SidecarSockets) Listen(address string, weight int32) (*SidecarSocketListener, error)
 func (self *SidecarSockets) ListenExpires(address string, weight int32, expiresMillis int64) (*SidecarSocketListener, error)
 	// Listen whose tls/ or smtp/ grant asks to last expiresMillis from now, as Dial's timeout and the daemon's expires_ms
@@ -837,7 +913,14 @@ func (self *SidecarApprovals) GetPending() *SidecarApprovalList // §16.8 reques
                                                                  // AdminSet devices, another AdminSet member's device
                                                                  // revocation proposal this device may cosign (§5.6);
                                                                  // on admin devices, admissions_near_cap's cleanup list
-                                                                 // (§7.10's cleanup row)
+                                                                 // (§7.10's cleanup row); proposal: an act this device's
+                                                                 // person signed that waits for other Owners or Admins, or
+                                                                 // how it ended (§5.6's waits row), deny taking the
+                                                                 // notice away
+func (self *SidecarApprovals) GetPendingUnread() bool // whether that list, or a listener's last, may lack requests: they
+	// could not be read in time, as while a device catches up with a busy record. It then holds those of the last whole
+	// read, a Decide of one that can't be checked signs nothing and answers UNAVAILABLE, and a listener's next read
+	// comes in 2 s, then ever later up to its usual minute
 func (self *SidecarApprovals) AddPendingListener(listener SidecarApprovalListener) Sub
 func (self *SidecarApprovals) CreateRecoveryCode(callback SidecarResultCallback) // §5.9's recovery setup for apps: runs
 	// in process, draws the code, signs RecoveryBind or RecoveryRebind through the sidecar and hands the 12 words
@@ -880,13 +963,17 @@ func (self *SidecarApprovals) Decide(approvalId *Id, decision string, callback S
 // RevokeDevice first returns the act's countersigned bytes (§7.9's presence row), which the app signs by
 // SignWithPresence and sends back in a second call before the daemon signs anything
 func (self *SidecarApprovals) GetDevices() *SidecarDeviceList // this member's admitted devices, this one first
+func (self *SidecarApprovals) NameDevice(sidecarId *Id, name string, callback SidecarResultCallback)
+	// §7.7's client name of any of the network's devices, empty to take it back; Value the name the network shows
 func (self *SidecarApprovals) PreviewRevokeDevice(sidecarId *Id, reason string, lostAtMillis int64, sinceN int64,
 	callback SidecarRevokePlanCallback) // §5.6's plan; reason lost | compromise; sinceN 0: the proposed position
 func (self *SidecarApprovals) RevokeDevice(planId *Id, revokeKeys *SidecarRevokeItemList, callback SidecarResultCallback)
 	// after the plan's copy (below) and the person's confirmation: SignWithPresence over the act's bytes where
 	// Presence, then §5.6's statements, each with its countersignature (owner decisions 185, 187); revokeKeys:
 	// the plan's key items the person left selected; the result names
-	// the entry, or authority_pending:<proposal_id> while other AdminSet devices' cosigns are due; refusals carry
+	// the entry, or authority_pending:<proposal_id> while other AdminSet devices' cosigns are due, its Message then
+	// saying for whom it waits and until when (§5.6's waits row), as Decide's does for a revoke answer, a cleanup's
+	// naming each waiting revocation's id, with commas between them, and what was done; refusals carry
 	// §5.6's REVOKE_ codes
 type SidecarDevice struct { // json in the C ABI and js; §5.4's MemberDevice
 	SidecarId        *Id
@@ -952,6 +1039,11 @@ type SidecarSearchProgress struct { // json in the C ABI and js
 	Remote                           string          // "" | notice | asking | answered | partial | fallback | off
 	RemoteBy                         *SidecarIndexer // the indexer asked, or the one a notice names
 	FallbackReason                   string          // "" | none | offline | busy | refused | unreachable | off | notice
+	Excluded                         *SidecarSearchExclusionList // the repos and refs left out; nil for none
+}
+type SidecarSearchExclusion struct { // json in the C ABI and js
+	RepoId, RefId *Id    // RefId nil: the whole repo
+	Reason        string // no_index | deposit_only | consent_pending | index_off | unbuilt | receipt | update
 }
 type SidecarSearchStatus struct { // json in the C ABI and js
 	IndexOn, FormatSupported                 bool
@@ -1132,6 +1224,9 @@ confirmed 401 for generation g    -> unenrolled(session_ended if its cause is se
 strict_exp passed unrefreshed     -> unenrolled(expired)
 parent client removed or reaped   -> the child's confirmed 401 above, unenrolled(parent_lost): no server signal
                                      tells it from a refusal, and the remedy is the same
+a confirmed 401 for generation g  -> ask for the log once more with the refused credential, whose refusal carries the
+  not of an expired credential         signed entry that removed this device (D-CORE-29): revoked(signed) only if it
+                                       verifies, else as below
 a core revocation hint, or a bind -> fetch the config: revoked(signed) only if a SidecarRevoke{sidecar_id}
   refused with sidecar_revoked       verifies against it, else unenrolled(refused) and an alarm
 re-enrollment (EnrollWithDevice,  -> offline, binding generation n+1 under the same sidecar_id
@@ -1210,7 +1305,9 @@ S5 mint     S mints its forwarding client F: POST /network/auth-client {source_c
             confines their tokens (§7.4, §7.8)
 S6 hand off S returns ForwardingHandOff: Pending {network_id, genesis_sha256, sidecar_id, identity public key,
             forward_delegation_id}, the key_set_id, F's id and token with its strict_exp, the config repo's
-            and group's ids, the Signed Delegation as filed and the AuthPin that carried it; no key of S
+            and group's ids, the Signed Delegation as filed, the AuthPin that carried it, and the zones C's
+            names answer under (§12.9), the network's label's and its alias's, none before the label is known;
+            no key of S
 C7 check    C requires the Delegation's pubkey, reader key and, where set, host client to equal slot next's
             and this device's, its forward to name Pending's sidecar_id and its signature to verify under
             Pending's identity key, else refuses and keeps current; then it stores the token and the hand-off,
@@ -1255,13 +1352,28 @@ witness     while the sidecar role runs, it sends its witnessed AuthPin (§6.4) 
             a fork the sidecar role finds, a full reader that re-compiles each base's rows, forces the
             forwarding role pending until a later witness clears it; between the app's runs its view is
             unwitnessed (§17.17)
+names       beside each witness, and at once when the network's label lands or its alias is chosen, changed or
+            released (§12.5), the sidecar role sends the zones the names answer under (§12.9) where they differ
+            from those the component took last, on a paired desktop from the daemon's witness: the forwarding
+            role keeps them with its hand-off, across its restarts, and compiles again under them, so an alias
+            that retires stops answering; zones over its bound or of another form are refused, and none, or a
+            hand-off that names none, leaves the ones held
 community   a Community network's log and config live only in its local store, which api neither holds nor
             projects (owner decision 816), so its VPN component follows that store through its sidecar role:
             whenever the role runs (the app while open, a desktop app relaying its ur daemon's), it sends the
             component, by an additive device RPC method beside the witness hint (Mirror, below), the log
             entries past the component's pin and the head each new base names, read from its store or cache,
             which the component verifies against its anchor and compiles exactly as it does api's pages,
-            trusting nothing more; between the role's runs it keeps its last verified state, so a policy
+            trusting nothing more, and every device the island is paired with, in one page, each with the
+            PairedReach it signed for this device (§7.9), which the component checks under the key its own
+            row names. The role runs every 5 minutes, at once when its log applies an entry or the number of
+            devices the island is paired with changes, and after a run that left a part behind, as a paired
+            device that did not answer, 2 seconds later, twice as long each time up to the 5 minutes; an
+            answer that states the same as the last compiles nothing. A desktop app takes its daemon's pages
+            by bridge.forwarding.community (§5.8's control mode, the paired app alone), a page a call, each
+            call carrying where the component stands after the page before, and waits in
+            bridge.forwarding.changes for the moment the daemon's log applies an entry, so it runs then too.
+            Between the role's runs the component keeps its last verified state, so a policy
             narrowing signed on another device applies at the role's next run, as owner decision 816 accepts
             for Community, while a revocation cuts off at once, the revoking device removing the revoked
             device's clients at api, which every gate then refuses (§7.10, §8.9; D-SDK-35)
@@ -1373,7 +1485,7 @@ control     a remote-mode Sidecar forwards Search, GetStatus and SetPolicy over 
             answer refused
 ```
 
-**Paired mail (v1, QD-1684, QD-1995).** The vendor's evs wake carries no sender, subject, count or message id. On wake the app calls `GetMail().Inbox().Wake` to poll the receiver for changes once and read the unread count (§18.5). It can notify only from a fresh inbox result. A later successful call, including an online `mail.place`, cannot make an earlier cached count fresh.
+**Paired mail (v1, QD-1684, QD-1995).** The vendor's evs wake carries no sender, subject, count or message id. On wake the app calls `GetMail().Inbox().Wake` to poll the receiver for changes once and read the unread count (§18.5). A push may open the app itself, so the call first waits for the mail to be bound, within `WakeTimeout` (HOME-9). It can notify only from a fresh inbox result. A later successful call, including an online `mail.place`, cannot make an earlier cached count fresh.
 
 **Wake pushes (owner decisions 17, 88; D-SDK-16).** Apps call `SetPushToken` at every launch, posting `{platform, token}` to `POST /sidecar/push-token`; the server keeps one per client in `sidecar_push_token`, with a revision that each change raises, projected as `tok` below in revision order (step 0, WK5). The queue and the sentinels aside, every key below sits in the client's slot `{scp_<C>}`, and no command spans two slots:
 
@@ -1491,8 +1603,8 @@ store:     hosted: §10 and §11 over HTTPS | local (Community, Pro): an island 
 ```
 
 - **Phasing (owner decisions 15, 26, 76, 794, 820).** HTTPS-only needs neither C4 nor C17, so the page Worker, on 18.10's `sidecar_http` leg, serves ur.io/app from RS1 (M4) and the team console from RS2 (M6), for compute plans and Team: a Community network's store, and Pro's without a compute plan, is held on its devices, which only C4's sockets reach, or in the browser itself, so the page Worker and the quick burner serve Community from M13a (owner decision 816). In the release being built, a phone and a browser hold their own store on the free plan too, so M8 and M13a here give the order of the work, not what the release may leave out (owner decision 1148; built, in no released app, 2026-12-26; 18.17 lists what is missing). From M13a ur.io works fully like the apps (owner decision 794): its page Worker, a full member device (identity, below), runs the apps' Harness, its runs recorded in EVS (DESIGN-COMPUTE.md §7.5, §7.7), and reaches over C4, with the full connect client on 18.10's `sidecar_page` leg, both brought forward to M13a for it, what the apps reach beyond URnetwork's own hosts, its tools and direct providers and, from M14, its attach to the person's remote harnesses; URnetwork's own hosts, evs, the api and the broker, it reaches over HTTPS. Its local models run in the browser itself, in the engine Worker (key origin, below; owner decision 793). The extension's Worker stays Later.
-- **Uploads (owner decision 815).** Go's js/wasm HTTP transport, which sends through the browser's fetch, reads a request's whole body into memory before it sends it, so each upload a Worker makes holds its body in the Worker's heap however §11.13's upload streams it: a segment up to 8 MiB, a path-map part up to about 7 MiB and a push part up to 1 MiB. A Worker therefore runs one upload of each kind at a time, `UploadConcurrency`, `MapUploadCount` and `PartConcurrency` each 1, about 16 MiB at worst within its heap budget (18.4); a gate across kinds waits for a Worker heap measurement that calls for one (§11.11). A Community Worker's pushes go to its own island or over C4's socket to the holder, where Go's own HTTP transport, dialing that socket, streams them (owner decision 816).
-- **Carrier.** C4's `GOOS=js` WebSocket carrier, templated on sdk/device_rpc_platform_js.go, needs the server to admit `chrome-extension://` ids, the `moz-extension:` scheme (per-install UUID origins, https://bugzilla.mozilla.org/show_bug.cgi?id=1372288) and the key origin `https://sidecar.ur.io`, safe since auth is a bearer frame. At M13a, for ur.io's page Worker, the platform admits the key origin's Origin; the extensions' ids and scheme come with the extension's Worker (owner decision 794).
+- **Uploads (owner decision 815).** Go's js/wasm HTTP transport, which sends through the browser's fetch, reads a request's whole body into memory before it sends it, so each upload a Worker makes holds its body in the Worker's heap however §11.13's upload streams it: a segment up to 8 MiB, a path-map part up to about 7 MiB and a push part up to 1 MiB. A Worker therefore runs one upload of each kind at a time, `UploadConcurrency`, `MapUploadCount` and `PartConcurrency` each 1, about 16 MiB at worst within its heap budget (18.4); a gate across kinds waits for a Worker heap measurement that calls for one (§11.11). ur.io's page Worker hands a body of known length to the browser in 64 KiB pieces instead, into a buffer of the browser's own that is freed with the upload, so its heap holds one piece: read by Go's transport, an 8 MiB segment took nearly three times its size. One upload of each kind at a time stays. A Community Worker's pushes go to its own island or over C4's socket to the holder, where Go's own HTTP transport, dialing that socket, streams them (owner decision 816).
+- **Carrier.** C4's `GOOS=js` WebSocket carrier, templated on sdk/device_rpc_platform_js.go, needs the server to admit `chrome-extension://` ids, the `moz-extension:` scheme (per-install UUID origins, https://bugzilla.mozilla.org/show_bug.cgi?id=1372288) and the key origin `https://sidecar.ur.io`, safe since auth is a bearer frame. At M13a, for ur.io's page Worker, the platform admits the key origin's Origin; the extensions' ids and scheme come with the extension's Worker (owner decision 794). Where the socket is refused the page works over its requests, hearing what moved from `versions` while a tab is visible (§6.8's pages in place of hints).
 - **Identity (owner decisions 112, 114, 126, 144, 794).** Each Worker but the quick burner is an untagged member device, admitted per §5.6 with the member's consent (§8.5) and counted in `config_admissions` (§20.4). Until M13a the page Worker reads records, receipts and the config's names, tags, groups and policy (owner decisions 46, 67), a hosted network's alone, as it reaches no local store (owner decision 816); it is admitted `read_only` (§7.9), so every verifier refuses what it signs but its sign-out `SidecarRevoke`, its own ReaderKeys, KeyPackages and leaf's MLS maintenance under its r scopes (§10.6), read receipts and, from §4.6's C4, HeadCheck replies, and it is never approval-capable (§16.6) or a key deliverer; without C4 it runs no HeadCheck, so a page's view is unwitnessed and shows no `witnessed_at` (§7.9's read_only row). From M13a ur.io's page Worker is a full member device, as an app is (owner decision 794): admitted without `read_only`, it is approval-capable (§16.6) and a config signer, signs admissions, consent and config and counts toward k of n, and writes and deposits where the apps do, owner decision 704 no longer binding it; approvals and admissions reach it through §16.6's channels while a page of its member is open, and it runs HeadCheck over C4. The extension's service worker, or on ur.io the key origin by its sign-in hand-off (owner decision 219), mints one `admin_refused`, `strict_exp` top-level client declaring no egress (§20.8), re-minted under its `sidecar_id` after expiry (§5.5); the Worker gets only its token, listens for nothing but its network's mail on ur.io (owner decision 1150; built, in no released app, 2026-12-26), and serves only its own pages. While a page of ur.io/app is open, its Worker is to keep this browser's member keys in memory, also when nobody is at the computer: there is no idle lock, since mail arrives only while the page is open (§15.6). Closing the page, signing out or being removed from the network ends it. `nativeMessaging`, which warns of "cooperating native applications", stays optional (Firefox 87+, https://bugzil.la/1630415).
 - **Key origin (D-SDK-18).** ur.io pages frame it and message it by exact origin:
 
@@ -1522,7 +1634,12 @@ key origin  https://sidecar.ur.io/v1/, served direct from the lb, never through 
             tools reach (owner decision 794), and, once it receives mail (§15.6; owner decision 1150; not
             built, 2026-12-24), the apps' three DNS resolvers by name, https://cloudflare-dns.com,
             https://dns10.quad9.net and https://doh.dns.sb; frame-ancestors https://ur.io, worker-src
-            falling back to script-src, and its framing rests on that frame-ancestors alone: the lb sends it
+            falling back to script-src; beside the build it serves ur.io's own files of the signed compute
+            policy and its released tickets, at ur.io's path for them, https://sidecar.ur.io/compute/policy/v1,
+            the one place that connect-src lets the page Worker fetch them from (DESIGN-COMPUTE.md §5.4;
+            settled for the build, 2026-12-25): data no browser runs, sent as application/octet-stream with
+            nosniff, trusted by its signature and never by the origin; and its framing rests on that
+            frame-ancestors alone: the lb sends it
             no X-Frame-Options, warp's services.yml listing it among the exact hosts the lb sends none for,
             checked as no_access_log's are, while every other host keeps SAMEORIGIN (owner decision 486); its
             Worker holds IndexedDB, the non-extractable WebCrypto root key and its token
@@ -1554,9 +1671,18 @@ messages    postMessage, accepted only when event.origin is exactly https://ur.i
             lists; never localhost or http:); requests name an operation (hello, sign-in, list, read view, record
             view, directory view, drop states, search, search more, search cancel, search status, search
             policy, from M13a storage status, storage caps, export, import, migrations and a migration's
-            start, answer, pause and resume (owner decision 816), sign-out); replies carry plaintext views
+            start, answer, pause and resume, and the person's word, same or different, on a store found on
+            another device, named by its number alone, from a member's page and from a quick burner's (owner
+            decision 816), the files' find, card, mentions, open,
+            status, draft, save, discard, leave, export and disclose (DESIGN-COMPUTE.md §39.20), sign-out); a
+            file's text travels beside the request's JSON and an exported file's bytes come back as a Blob,
+            only after the person's Share or Export; replies carry plaintext views
             only, search hits as display fields and states, and an export's sealed files, which the page writes
             (Islands, below); GetSecret's strings never leave the Worker
+private     from M13a the frame's document draws one thing, ur's own dialog for a human-only input
+input       (DESIGN-COMPUTE.md §37.15), over the ur.io page while one is open: no message from the page reaches
+            it, what is typed goes to the frame's own Worker alone and never over the channel, and the page
+            hears only that a dialog is open and the presence ceremony to run
 storage     one IndexedDB database per person of a network, urnetwork-sidecar-v1-<instance>, <instance> being
             §5.9's name of that member in that network, as in the apps, each its own sidecar instance with its
             own instance document and WebCrypto root key, so two people's page Workers share nothing and the
@@ -1714,8 +1840,8 @@ Known limits. No frame can stop a page of ur.io's that somebody else has changed
 
 **Other pages' windows (owner decision 1262; not joined yet, 2026-12-24).** ur.io/app sends `Cross-Origin-Opener-Policy: same-origin-allow-popups`, so no other page can reach into an /app window. It joins only once every sign-in, paying, the extension and links into /app were tried in a browser with it.
 
-- **Islands (owner decision 816; D-SDK-36).** From M13a, when ur.io's page Worker is a full member device, a Community network with no store indexer gives it an island of its own, the storage service's local backend over the origin private file system (storage, above), and one with a store indexer has it reach the network store over C4's `evs/store` socket (D-SOCK-18), keeping the cache, 2 GiB by `Storage.CacheByteCount` (18.4), where its mirror is, in its IndexedDB database; before M13a an HTTPS-only Worker reaches no Community store. An island's room is the smaller of its cap and what `navigator.storage.estimate()` leaves the origin, at which the service refuses as at its cap, and the browser may clear it whole, under storage pressure or by Safari's seven-day rule (storage, above), so `Status` reports it `Clearable` and the storage screen says that this browser holds the data and may clear it, whether `navigator.storage.persisted()` granted persistence, and that an export or a store indexer keeps a copy, ur.io saying the same wherever the browser device is listed. No export can be brought back yet (§11.13.1), so none is called a backup. Somebody who clears the site's data removes the island and the keys that open it together. A browser can make a file's bytes durable but has no call that does so for its name. So a store whose tab or browser is killed keeps every write it answered, while after a power cut the names written in the last moments may be missing. Export streams the island's sealed files from the frame to the page over a `MessagePort`; the page writes them into a folder by `showDirectoryPicker()` where the browser has it (Chromium), else downloads them as tar parts of at most 256 MiB, each staged in the origin private file system and deleted once saved, so an export needs at most one part's room beside the island; Import reads a folder the person picks (`<input webkitdirectory>`) or those parts, whose files are the folder's, as `ur storage import` reads them once unpacked. The page sees only sealed bytes, as evs does. The extension's own Worker (Later) takes the same rule in its origin. **Not built (2026-12-23), and one point is open.** An island is sealed under its network's keys, so it can stay one per network. But the instance row's lock is one person's, and two members in one browser each have a Worker that holds one, so the island's writes need a lock of the network's own.
-- **Quick burner (Q-SDK-4).** An ephemeral sidecar: a memory-only keychain (§5.6) on an `ephemeral` client (§7.7), never a genesis signer, reading the member's mailbox by ReaderWraps through an `EvsShare` (§8.8, §15.7) that the consented device admitting it signs, and reaped 30-36 min after its last poll (the lease below, §7.10); with no consented device of its member online, the page waits. It searches the mailbox's two buckets in memory only and never fetches all. On Community the mailbox lives in a local store, so a quick burner reaches it only over C4's `evs/store`, from M13a (D-SOCK-18), while its holder is online (owner decision 816).
+- **Islands (owner decision 816; D-SDK-36).** From M13a, when ur.io's page Worker is a full member device, a Community network with no store indexer gives it an island of its own, the storage service's local backend over the origin private file system (storage, above), and one with a store indexer has it reach the network store over C4's `evs/store` socket (D-SOCK-18), its sockets component answering every other dial and every listen but its mail's unavailable, keeping the cache, 2 GiB by `Storage.CacheByteCount` (18.4), where its mirror is, in its IndexedDB database; before M13a an HTTPS-only Worker reaches no Community store. The page of a full member device makes its island's Genesis at first use (§7.9's Bootstrap) in its own browser's store and nowhere else: never at api, never in a store another device holds, and never as a quick burner or a page without member operations, which hold no island. Its member has no vault then, so the first session it starts makes one (§11.12) before it claims the run there (§24.7), as on any device that is its member's first and files a vault by itself. Where the network has a store on another device, the browser stands on its own island until the person joins it to that store, as any device does (§11.13.1): its storage screen shows the store it found by number, and a quick burner, which holds no island, shows it while it waits. The browser's disk keeps `StorageFs`'s contract but for a directory's sync, which no browser offers: a name is as durable as the browser makes its own record of it, and one lost to a power cut reads as a write that never landed. A name missing under a store the browser cleared is an error, never a missing object, so nothing the browser took reads as deleted. A browser without `createSyncAccessHandle` or `move`, or one that gives a page no files of its own, as some do in a private window, holds no island and says so: while it waits its `admission_status` carries `no_island`, for that cause alone and never for a full disk, and the page asks the person for another browser in place of an approval that could not let it in, unless a store on another device was found, which it may still join. The store's own jobs run there as on any device's island (§11.13.1); what they spool goes to the Worker's memory, since a browser has no temporary directory. An evacuation run takes no further minute once it spooled 32 MiB of records, and what it leaves waits for the next; a path map's part is at most 8 MiB; an epoch copy's index grows with the repo's paths and has no bound of its own there. An island's room is the smaller of its cap and what `navigator.storage.estimate()` leaves the origin, at which the service refuses as at its cap, and the browser may clear it whole, under storage pressure or by Safari's seven-day rule (storage, above), so `Status` reports it `Clearable` and the storage screen says that this browser holds the data and may clear it, whether `navigator.storage.persisted()` granted persistence, and that an export or a store indexer keeps a copy, ur.io saying the same wherever the browser device is listed. No export can be brought back yet (§11.13.1), so none is called a backup. Somebody who clears the site's data removes the island and the keys that open it together. A browser can make a file's bytes durable but has no call that does so for its name. So a store whose tab or browser is killed keeps every write it answered, while after a power cut the names written in the last moments may be missing. Export streams the island's sealed files from the frame to the page over a `MessagePort`; the page writes them into a folder by `showDirectoryPicker()` where the browser has it (Chromium), else downloads them as tar parts of at most 256 MiB, each staged in the origin private file system and deleted once saved, so an export needs at most one part's room beside the island; Import reads a folder the person picks (`<input webkitdirectory>`) or those parts, whose files are the folder's, as `ur storage import` reads them once unpacked. Until the key origin has a dialog of its own for the member's 12 words, the page checks an export and imports none, and says so: a restored store opens with those words alone (§11.13.1), they outlast every page and every device, and they are never typed into the page or sent through it. The page sees only sealed bytes, as evs does. A move into another store (11.13.1; D-SDK-33) runs in the open page as an app's does, stops with it, and goes on from its record once the person continues it; a settings merge's review stays with a device's app or `ur`. The extension's own Worker (Later) takes the same rule in its origin. **Not built (2026-12-23), and one point is open.** An island is sealed under its network's keys, so it can stay one per network. But the instance row's lock is one person's, and two members in one browser each have a Worker that holds one, so the island's writes need a lock of the network's own.
+- **Quick burner (Q-SDK-4).** An ephemeral sidecar: a memory-only keychain (§5.6) on an `ephemeral` client (§7.7), never a genesis signer, reading the member's mailbox by ReaderWraps through an `EvsShare` (§8.8, §15.7) that the consented device admitting it signs, and reaped 30-36 min after its last poll (the lease below, §7.10); with no consented device of its member online, the page waits. It searches the mailbox's two buckets in memory only and never fetches all. It runs no mail client, so its search reads the shared mailbox's own flags (§15.7) for itself, and passes over a message the mailbox only refers to in a group's repo, which its share does not open. That search reads the mailbox's index alone (§16.10's receipts), and an index is written in storage format 2 (§11.14): in a held store whose person has not turned format 2 on (§11.13.1) it finds nothing and says that it left the mailbox out, while the page still opens each message. On Community the mailbox lives in a local store, so a quick burner reaches it only over C4's `evs/store`, from M13a (D-SOCK-18), while its holder is online (owner decision 816). It then has the page's client generation and that one dial, no engine, no disk, no island and no other page operation; it checks the holder's heads against its witness as any follower does (§4.6; I-16). While it waits it shows the stores it found, each by its safety number, which the device that admits the burner shows too, and never the holder's identity; the person's word on one, the same or different, chooses the store to follow and grants nothing, since the burner is still admitted and the mailbox still shared by that device's signature. A page that finds no holder online shows no store and goes on waiting.
 - **Lease (D-SDK-17).** No resident measures an HTTPS-only host's disconnect, so its polls carry its liveness, in a narrow table rather than `network_client.auth_time`, whose every write updates that table's ~10 indexes, so `ConnectNetworkClient` refreshes it at most hourly (server/model/network_client_model.go:3625-3634):
 
 ```text
@@ -1884,7 +2010,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
             gate, a size ur.io already serves, and Gn-in records the slip; never a hosted sidecar
 ```
 
-- **ur.io's page Worker from M13a (owner decision 794).** Running the apps' Harness, its tools and its attach, the page Worker builds a leg of its own, `GOOS=js GOARCH=wasm -tags sidecar_page`, not `sidecar_http`, with the full connect client over C4, which its tools need: their egress is a userspace TCP/IP stack over the network's NAT path, which C17, a build without gVisor or the IP stack, leaves out, so it would carry only sidecar streams (the compute plan's answer QD-1410). The compute families link as on the apps' leg, no constraint changed, and the server engines' hosts (`host_*.go`) and anything else that cannot run in a page carry `!sidecar_page` beside `!sidecar_http`. For a Community island it also links the storage service's local backend over the origin private file system (18.8's Islands; owner decision 816), which the size spike measures with the rest. The 2026-12-21 development measurement (QD-2252) accounts for the added program and file checks, imports and remote Harness attachment. With the full C4 client and gVisor, the go1.27.5 build measured 141.2 MB unstripped and 137.4 MB stripped. This program, and the one with the storage engines that takes its place while a storage moves (`sidecar-whole.wasm`), may each have up to 200 MB (200,000,000 bytes), packed as a release serves it and not compressed, and only the owner raises that (owner decision 1492). Until 2026-12-26 the gate was that stripped size plus 10%, 151.1 MB. A program beside it keeps a gate of its own, what it measured plus 10%, so that what doesn't belong in it shows. A release serves the program packed (owner decision 1206; built, in no released app, 2026-12-26). On wasm Go's linker writes sixteen equal entries for each function into `runtime.findfunctab`, and the runtime reads the first. sdk's `js/cmd/packwasm` leaves the other fifteen out after the build, and writes the data section again in at most 100,000 segments, the most a browser takes. No code, name or feature goes. It stops the build for another version of Go than the one whose linker and runtime were read, or for a table that isn't as expected. The gate then counts the bytes and the segments of the packed file. The same step is to shorten Go's line tables, and one shared sort takes the place of many, about 9.6 MB together (owner decision 1270; not joined yet). Function names, 4 MB more, go only if the measured total needs it. Each release keeps the unpacked file, so that errors can be read. Across five starts on Node v24.19.0, the median was 313.3 ms and linear memory at boot reached 63.7 MB. The scripted tool turn ended at 62.9 MB of linear memory. The integrated release candidate needs a separate recorded measurement at M13a's entry. The size spike at M13a's entry measures the leg stripped and unstripped, with its start time in Node and a tool-using turn's linear memory, and `make size` holds the limit (§4.7). The screens' shared view controllers run in this Worker too, beside the core (below; owner decision 1096). The extension's Worker keeps the `sidecar_http` leg, and C17 stays its streaming Worker's. QD-1723 calls for a new measurement with the additional parts and again at M13a entry. Record the reason and the measured size each time. Use the verifier and local silent logger from §4.7.
+- **ur.io's page Worker from M13a (owner decision 794).** Running the apps' Harness, its tools and its attach, the page Worker builds a leg of its own, `GOOS=js GOARCH=wasm -tags sidecar_page`, not `sidecar_http`, with the full connect client over C4, which its tools need: their egress is a userspace TCP/IP stack over the network's NAT path, which C17, a build without gVisor or the IP stack, leaves out, so it would carry only sidecar streams (the compute plan's answer QD-1410). The compute families link as on the apps' leg, no constraint changed, and what cannot run in a page carries `!sidecar_page` beside `!sidecar_http`. For a Community island it links the storage service, its hosts among it (`storage_*.go`, `host_*.go`), exactly as the apps' js leg does, which `make check` holds, while its `evs` and `gkm` engines and its disk, a `StorageFs` over the origin private file system (18.8's Islands; owner decision 816), are the page Worker main's alone, handed to a full member device's Sidecar as an app's host hands its own; the size spike measures them with the rest. The 2026-12-21 development measurement (QD-2252) accounts for the added program and file checks, imports and remote Harness attachment. With the full C4 client and gVisor, the go1.27.5 build measured 141.2 MB unstripped and 137.4 MB stripped. This program, and the one with the storage engines that takes its place while a storage moves (`sidecar-whole.wasm`), may each have up to 200 MB (200,000,000 bytes), packed as a release serves it and not compressed, and only the owner raises that (owner decision 1492). Until 2026-12-26 the gate was that stripped size plus 10%, 151.1 MB. A program beside it keeps a gate of its own, what it measured plus 10%, so that what doesn't belong in it shows. A release serves the program packed (owner decision 1206; built, in no released app, 2026-12-26). On wasm Go's linker writes sixteen equal entries for each function into `runtime.findfunctab`, and the runtime reads the first. sdk's `js/cmd/packwasm` leaves the other fifteen out after the build, and writes the data section again in at most 100,000 segments, the most a browser takes. No code, name or feature goes. It stops the build for another version of Go than the one whose linker and runtime were read, or for a table that isn't as expected. The gate then counts the bytes and the segments of the packed file. The same step is to shorten Go's line tables, and one shared sort takes the place of many, about 9.6 MB together (owner decision 1270; not joined yet). Function names, 4 MB more, go only if the measured total needs it. Each release keeps the unpacked file, so that errors can be read. Across five starts on Node v24.19.0, the median was 313.3 ms and linear memory at boot reached 63.7 MB. The scripted tool turn ended at 62.9 MB of linear memory. The integrated release candidate needs a separate recorded measurement at M13a's entry. The size spike at M13a's entry measures the leg stripped and unstripped, with its start time in Node and a tool-using turn's linear memory, and `make size` holds the limit (§4.7). The screens' shared view controllers run in this Worker too, beside the core (below; owner decision 1096). The extension's Worker keeps the `sidecar_http` leg, and C17 stays its streaming Worker's. QD-1723 calls for a new measurement with the additional parts and again at M13a entry. Record the reason and the measured size each time. Use the verifier and local silent logger from §4.7.
 - **Where a screen's view controller opens (owner decision 1120).** A controller of a sidecar screen opens from the `Sidecar`, `OpenMemoryViewController` for one, and not from a device's `ViewControllerManager`, since the desktop apps and ur.io have no device. One that also shows without a Sidecar opens from the `Api`. It holds the screen's logic for every app, whose view draws its snapshots and sends its actions. Its performance tests run in package sdk, against the controller itself. DESIGN-UI.md's "How a screen is built" has the list by screen.
 - **Long sessions (owner decision 1121).** The session thread's controller keeps a window with a bound in bytes and reads older text from the session's record in EVS a page at a time, so a session's length changes neither the memory it takes nor how soon new text shows.
 - **On a computer, ur.io suggests the desktop app (owner decision 1138).** The web app can still be used there, on Mac, Windows and Linux. “Remember my choice” ends the question, and the last answer holds from then on. Not built yet (2026-12-23). DESIGN-UI.md owns the page and its words.
@@ -2001,11 +2127,11 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-34 (proposed; its backup rule decided by owner decision 816).** An iOS or Android app holds its Community island in its own container and serves it only while open; the island alone goes into the phone's iCloud or Google backup, sealed objects only, while the person's `SetBackup` switch is on, the default, applied through the host seam `SidecarStorageBackupHost.ApplyBackup(storeRoot, included) int32` at each start and change (QD-1563), its keys staying out but for what the platform's own keychain backup carries, so a restore opens it with that or the member's recovery code and otherwise leaves it unreadable, as `Status` and the storage screen say, Android's Google cloud backup taking it only within Auto Backup's 25 MB an app; a device that does not hold its store caches it within `Storage.CacheByteCount`, 2 GiB on phones and js legs and uncapped on desktops, over the host class's default, as each device sets; exports and imports pass through the host's `SidecarStorageFolders`, file descriptors in the folder the person picked in Files or the Storage Access Framework. *Why:* owner decision 816's answers 4, 9 and 16, the last reversing this item's first form, which kept islands out of OS backups; the core reads no platform API; and a staging copy would double an island on the phone that holds it.
 
-**D-SDK-35 (proposed).** On Community a VPN component follows its network's store through its sidecar role, which hands it the log entries past its pin and each new base's head over an additive device RPC method that it verifies against its anchor and compiles as it does api's pages, and also the config repo's gkm objects and each paired peer's reach answer, each verified as gkm's and the pairing route's answers are (QD-1579); between the role's runs it keeps its last verified state, a policy narrowing signed elsewhere applying at the role's next run, which owner decision 816 accepts for Community, while a revocation cuts off at once through api's removal of the revoked device's clients (§7.10); compute plans and Team keep owner decision 197 as it stands, through their gates, and the trust page says so. *Why:* a Community network's api holds no log or projection (owner decision 816), the extension can link neither sockets nor the sidecar subprotocol within its budget, and the hand-off trusts the role with nothing the component does not verify.
+**D-SDK-35 (proposed).** On Community a VPN component follows its network's store through its sidecar role, which hands it the log entries past its pin and each new base's head over an additive device RPC method that it verifies against its anchor and compiles as it does api's pages, and also the config repo's gkm objects and each paired peer's reach answer, each verified as gkm's and the pairing route's answers are (QD-1579), the latter by the statement the paired device signed for this one (§7.9's PairedReach), since the pairing stream proves nothing past the app; between the role's runs it keeps its last verified state, a policy narrowing signed elsewhere applying at the role's next run, which owner decision 816 accepts for Community, while a revocation cuts off at once through api's removal of the revoked device's clients (§7.10); compute plans and Team keep owner decision 197 as it stands, through their gates, and the trust page says so. *Why:* a Community network's api holds no log or projection (owner decision 816), the extension can link neither sockets nor the sidecar subprotocol within its budget, and the hand-off trusts the role with nothing the component does not verify.
 
 **D-SDK-36 (proposed).** A browser's Community island is the store's place names in the origin private file system, in the bucket that holds the network's keys, written by one Worker at a time under a lock of the network's own (18.8's Islands); its room is the smaller of its cap and the origin's quota; the storage screen says the browser may clear it and that an export or a store indexer keeps a copy; exports go to a picked folder or as tar parts staged one at a time; and a page Worker before M13a, HTTPS-only, reaches no Community store. *Why:* owner decision 816 puts a browser device's island in browser storage the browser may clear; the origin private file system reads and writes file-shaped objects in place; one bucket evicts the island with the keys that open it, never one without the other.
 
-**D-SDK-37 (proposed).** On Community, `SidecarEvs` reads the cache while the holder is unreachable, answering `EVS_HOLDER_OFFLINE` with the holder's name for content it lacks; `Write` queues, its result `queued`; and log statements, `CreateRepo` among them, need the holder, the log's sequencer. *Why:* owner decision 816's answer 3, work locally and sync later, with the words `on <indexer>, offline` and `N changes waiting for <indexer>` the app shows; a repo exists only once the holder has placed its `RepoCreate` in the log, so pushes queued into one it has not placed would have nothing to be checked against.
+**D-SDK-37 (proposed).** On Community, `SidecarEvs` reads the cache while the holder is unreachable, answering `EVS_HOLDER_OFFLINE` with the holder's name for content it lacks, or saying that a repo on its way to the hosted store is still moving (§11.13.1's joined row); `Write` queues, its result `queued`; and log statements, `CreateRepo` among them, need the holder, the log's sequencer. *Why:* owner decision 816's answer 3, work locally and sync later, with the words `on <indexer>, offline` and `N changes waiting for <indexer>` the app shows; a repo exists only once the holder has placed its `RepoCreate` in the log, so pushes queued into one it has not placed would have nothing to be checked against. A device that knows it is out, removed or refused by the platform, reads nothing of its cache and queues nothing; one that is only away, even past its sign-in's end, does both.
 
 **D-SDK-38 (proposed).** The apps' cloud setup wizard runs on `Sidecar.CloudSetup()` (18.5): `Clouds`, `SignIn`, `SignInTo`, `Projects`, `SignInProject`, `Plan`, `Create` and `Resume` with a listener, `Resource`, `Status`, `Start`, `Stop`, `Resize`, `Delete` and `SetCloudKeyHost`, bound types under gomobile and JSON in the C ABI, nil on js legs but the page Worker's (18.10). `Create` is one act from the priced plan to the designation: a one-time invite in the VM's startup metadata or user data, single-use and expiring in minutes, the daemon's first-boot enrollment, a member device's admission after an enclave's verified evidence, and the IndexerSet. `Delete` refuses a store holder until its store moves or the person deletes the store too after an export offer. A remote-mode app drives its daemon's through §5.8's cloud methods, every act on the account confirmed, a start or a stop included. *Why:* owner decision 817's wizard (the clouds, sign-in, a priced plan, create with progress and status, lifecycle); gobind's limits; and a store must not vanish with a VM the person deletes in passing (owner decision 816).
 

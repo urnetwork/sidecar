@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 // Only the isolated temporary repository is reachable. No model, shell,
@@ -319,12 +321,16 @@ func newThreadAttachedCheckout(t *testing.T, change string) (*Harness, *ThreadSt
 		t.Fatal(err)
 	}
 	store, log := newThreadTestStore(dispatch.host.clock)
-	log.writer = target.Device
+	log.writer, log.held = target.Device, true
 	approvals := new(int)
 	h := &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{runner: runner, approve: threadTestGate(approvals)}}}
 	source := ThreadSource{Kind: ThreadSourceSession, Session: target.Session, Harness: target.Harness, Folder: root}
 	if change == "folder" {
 		source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
+	}
+	if change == "run" {
+		run, agent := NewId(), NewId()
+		source = ThreadSource{Kind: ThreadSourceRun, RunId: &run, AgentId: &agent, SidecarId: &target.Device, Harness: "ur"}
 	}
 	thread := &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "work", Source: source, OpenedMillis: store.Now().UnixMilli() - 1,
 		Where: ThreadWhere{Repository: root, Branch: "work", Oid: &oid}}
@@ -352,6 +358,42 @@ func TestThreadAttachedFinishFolder(t *testing.T) {
 }
 
 // A fresh session still has to complete the approved command sequence.
+func TestThreadAttachedFinishOfARunsBranch(t *testing.T) {
+	checkThreadAttachedFinish(t, "run")
+}
+
+// A run's work with no folder of this device behind it has no session to go to.
+func TestThreadAttachedTargetOfARun(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, agent, device, other := NewId(), NewId(), NewId(), NewId()
+	oid, err := evsGitOidDecodeHex([]byte(strings.Repeat("a", 40)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name       string
+		repository string
+		holder     Id
+		err        error
+	}{
+		{name: "a folder of this device", repository: root, holder: device},
+		{name: "a folder that is gone", repository: filepath.Join(root, "gone"), holder: device, err: ErrThreadNoSession},
+		{name: "a repository in EVS", repository: "ur://home/app", holder: device, err: ErrThreadNoSession},
+		{name: "another device's folder", repository: root, holder: other, err: ErrThreadNoSession},
+	} {
+		target, err := threadAttachedTarget(&ThreadVersion{EntryId: NewId(), WriterSidecarId: device, Thread: &Thread{Id: NewId(), Kind: ThreadKindWork,
+			What: ThreadWhatUnmerged, State: ThreadStateOpen, Title: "work",
+			Source: ThreadSource{Kind: ThreadSourceRun, RunId: &run, AgentId: &agent, SidecarId: &test.holder, Harness: "ur"},
+			Where:  ThreadWhere{Repository: test.repository, Branch: "work", Oid: &oid}}})
+		if !errors.Is(err, test.err) || err == nil && (target.Repository != root || target.Session != "" || target.Harness != "" || target.Device != device) {
+			t.Errorf("%s: %+v, %v", test.name, target, err)
+		}
+	}
+}
+
 func TestThreadAttachedFinishFreshSession(t *testing.T) {
 	checkThreadAttachedFinish(t, "fresh")
 }
@@ -481,7 +523,7 @@ func checkThreadAttachedFinish(t *testing.T, name string) {
 		t.Fatal("missing guarded execution", getErr, *approvals, driver.starts, driver.stops, err)
 	}
 	switch name {
-	case "single", "batch", "folder", "fresh", "drifted", "save changes":
+	case "single", "batch", "folder", "run", "fresh", "drifted", "save changes":
 		if err != nil || final.Thread.State != ThreadStateFinished || driver.pushes != 1 || driver.checksRun != 2 ||
 			(driver.approvals == 0) != (name == "batch") || len(driver.commands) != len(step.Commands()) {
 			t.Fatal("unverified finish", driver.pushes, driver.checksRun, driver.approvals, err)
@@ -780,5 +822,150 @@ func checkThreadAttachedOrderedBatch(t *testing.T, name string) {
 	started := driver.starts
 	if h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed) == nil || started != driver.starts || *approvals != 1 {
 		t.Fatal("batch replay")
+	}
+}
+
+// A session's branch with commits and with uncommitted files: the batch merges the older of the two threads and says that
+// the other stays open. The two once had the sheet of all the person's work refused.
+func TestThreadAttachedBatchOfABranchWithUncommittedFiles(t *testing.T) {
+	h, store, first, driver, _ := newThreadAttachedCheckout(t, "batch")
+	threadTestWrite(t, driver.repo, "draft.txt", "added by nobody yet\n")
+	threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUncommitted, Title: "files", Source: first.Thread.Source,
+		Where: ThreadWhere{Repository: driver.repo, Branch: "work", Worktree: driver.repo, Oid: first.Thread.Where.Oid}})
+	sheet, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, All: true, Repository: driver.repo, Practice: ThreadFinishMerge})
+	if err != nil || sheet.Blocked != "" || sheet.Digest == "" || sheet.Plan == nil || len(sheet.Plan.Items) != 1 ||
+		sheet.Plan.Items[0].Thread != threadReviewId(first.Thread.Id) || sheet.Plan.Items[0].After != "" {
+		t.Fatalf("the sheet %+v, %v", sheet, err)
+	}
+	if want := "Stays open: " + driver.repo + "  work. Other work is merged into main first. Finish this after it"; !slices.Contains(sheet.Lines, want) {
+		t.Errorf("the sheet does not say %q:\n%s", want, strings.Join(sheet.Lines, "\n"))
+	}
+}
+
+// Work that a session never takes, a linked worktree's changes, files uncommitted on the default branch and a repository
+// outside the source's folder, stays open with a line of its own, and the rest is finished. Each once had the sheet of
+// all the person's work refused.
+func TestThreadAttachedBatchLeavesOutWorkNoSessionTakes(t *testing.T) {
+	h, store, first, driver, approvals := newThreadAttachedCheckout(t, "batch")
+	base := driver.heads.Target.Commit
+	left := []*ThreadVersion{}
+	for _, work := range []*Thread{
+		{What: ThreadWhatWorktree, Title: "worktree side", Where: ThreadWhere{Branch: "side", Worktree: driver.repo + "-side", Oid: first.Thread.Where.Oid}},
+		{What: ThreadWhatUncommitted, Title: "main", Where: ThreadWhere{Branch: "main", Worktree: driver.repo, Oid: &base}},
+		{What: ThreadWhatUnmerged, Title: "elsewhere", Where: ThreadWhere{Branch: "elsewhere", Oid: first.Thread.Where.Oid}},
+	} {
+		work.Kind, work.Source, work.Where.Repository = ThreadKindWork, first.Thread.Source, driver.repo
+		if work.Title == "elsewhere" {
+			work.Source.Folder = t.TempDir()
+		}
+		left = append(left, threadActionFixture(t, store, work))
+	}
+	choice := &ThreadChoice{Verb: ThreadFinish, All: true, Repository: driver.repo, Practice: ThreadFinishMerge}
+	sheet, err := h.PreviewThread(t.Context(), choice)
+	if err != nil || sheet.Blocked != "" || sheet.Digest == "" || sheet.Plan == nil || len(sheet.Plan.Items) != 1 ||
+		sheet.Plan.Items[0].Thread != threadReviewId(first.Thread.Id) {
+		t.Fatalf("the sheet %+v, %v", sheet, err)
+	}
+	for branch, why := range map[string]string{
+		"side":      "Commit this on a branch of its own in " + driver.repo + "-side, then finish that branch",
+		"main":      "Commit this on a branch of its own in " + driver.repo + ", then finish that branch",
+		"elsewhere": "This work can't be finished from here now",
+	} {
+		if want := "Stays open: " + driver.repo + "  " + branch + ". " + why; !slices.Contains(sheet.Lines, want) {
+			t.Errorf("the sheet does not say %q:\n%s", want, strings.Join(sheet.Lines, "\n"))
+		}
+		// finished on its own, the sheet says the same, where it once was refused with an error; what no words of its own
+		// are for is still refused
+		i := slices.IndexFunc(left, func(version *ThreadVersion) bool { return version.Thread.Where.Branch == branch })
+		alone, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Practice: ThreadFinishMerge, Id: threadReviewId(left[i].Thread.Id)})
+		if branch == "elsewhere" {
+			if !errors.Is(err, ErrThreadFolderRefused) {
+				t.Errorf("%s alone: %+v, %v", branch, alone, err)
+			}
+		} else if err != nil || alone.Blocked != why || alone.Plan != nil {
+			t.Errorf("%s alone: %+v, %v; want %q", branch, alone, err, why)
+		}
+	}
+	if err := h.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); err != nil || *approvals != 1 {
+		t.Fatalf("finish: %v after %d approvals", err, *approvals)
+	}
+	if held, err := store.Get(t.Context(), first.Thread.Id); err != nil || held.Thread.State != ThreadStateFinished {
+		t.Errorf("the branch is left %+v, %v", held, err)
+	}
+	for _, version := range left {
+		if held, err := store.Get(t.Context(), version.Thread.Id); err != nil || held.EntryId != version.EntryId {
+			t.Errorf("%s is left %+v, %v", version.Thread.Title, held, err)
+		}
+	}
+}
+
+// A sheet opened for other work of the repository while a Finish still holds its session: the first row closed on its
+// evidence, and its run checks the merge once more. The sheet waits for the session, and where the run keeps it, it says
+// so and not that the person should open a harness, since one is open.
+func TestThreadAttachedPreviewWhileFinishing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	h, store, first, driver, _ := newThreadAttachedCheckout(t, "folder")
+	clock := newHarnessTestClock()
+	runner := h.threads.work.runner.(*threadAttachedRunner)
+	runner.clock = clock
+	repo := driver.git
+	if _, err := repo.Switch(ctx, "follow", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	threadTestWrite(t, driver.repo, "next", "different\n")
+	if err := repo.Add(ctx, &GitAddArgs{Paths: []string{"next"}}); err != nil {
+		t.Fatal(err)
+	}
+	follow, err := repo.Commit(ctx, &GitCommitArgs{Messages: []string{"change"}, Committer: driver.identity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Switch(ctx, "work", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	second := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "follow", Source: first.Thread.Source,
+		Where: ThreadWhere{Repository: driver.repo, Branch: "follow", Oid: &follow.Oid}})
+	type sheet struct {
+		preview *ThreadPreview
+		err     error
+	}
+	open := func() <-chan sheet {
+		opened := make(chan sheet, 1)
+		go func() {
+			preview, err := h.PreviewThread(ctx, &ThreadChoice{Verb: ThreadFinish, Practice: ThreadFinishMerge, Id: threadReviewId(second.Thread.Id)})
+			opened <- sheet{preview: preview, err: err}
+		}()
+		return opened
+	}
+	var kept sheet
+	var waiting <-chan sheet
+	driver.afterFirst = func() error {
+		if closed, err := store.Get(ctx, first.Thread.Id); err != nil || closed.Thread.State != ThreadStateFinished {
+			return errors.Join(errors.New("the row is not closed before the last check"), err)
+		}
+		opened := open()
+		if err := clock.AwaitTimers(ctx, 1); err != nil {
+			return err
+		}
+		clock.Advance(runner.settings.SessionReleaseWait)
+		kept = <-opened
+		waiting = open()
+		return clock.AwaitTimers(ctx, 1)
+	}
+	choice := &ThreadChoice{Verb: ThreadFinish, Practice: ThreadFinishMerge, Id: threadReviewId(first.Thread.Id)}
+	preview, err := h.PreviewThread(ctx, choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if want := "The harness on the device holding " + driver.repo + " is still finishing other work in this repository"; kept.err != nil ||
+		kept.preview.Blocked != want || kept.preview.Digest != "" {
+		t.Fatalf("a sheet of a session that stays at other work: %+v, %v", kept.preview, kept.err)
+	}
+	if freed := <-waiting; freed.err != nil || freed.preview.Blocked != "" || freed.preview.Plan == nil || len(freed.preview.Plan.Items) != 1 {
+		t.Fatalf("a sheet that waited for the session: %+v, %v", freed.preview, freed.err)
 	}
 }

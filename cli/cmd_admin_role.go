@@ -2,7 +2,9 @@
 // admin's signature (DESIGN.md §7.5, §7.9; DESIGN-UI TM6, TM7).
 //
 //	ur admin members role <member> <role>   gives a person a role. Among the admins' roles it takes as many admins as a
-//	                                        change of the admins does, and waits for the others 3 days at the most
+//	                                        change of the admins does, and waits for the others 3 days at the most. One
+//	                                        that would lose the admin inbox's or the Team record's keys, or what was
+//	                                        moved into a repo, is held, unless --lose-inboxes says to lose them
 //	ur admin changes [list]                 what waits, what it does, who signed, and whether this computer's signature counts
 //	ur admin changes sign <change>          signs one, by the digest of what was shown
 //
@@ -45,6 +47,9 @@ func parseUrTeamRole(text string) (string, error) {
 	}
 	return role, nil
 }
+
+// A role change nothing was done for: a line of the plan says what to do first.
+var errUrMemberRoleInboxHeld = errors.New("nothing changed: the admin inbox or the Team's record would lose its keys with the role, or a repo what was moved into it, as a line above says; do what it says and run this again, or change the role all the same with --lose-inboxes")
 
 // ur admin members role.
 func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -98,14 +103,31 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 			lines = append(lines, names.roleChangeLines(change, addresses)...)
 		}
 	}
+	lines = append(lines, urFollowedGroupLines(plan.FollowsGroup)...)
 	lines = append(lines, urTeamNeededLines(plan.Needed, plan.NeedsOwner, plan.NeededBefore, plan.NeededAfter)...)
 	if plan.Replaces != "" {
 		lines = append(lines, "It takes the place of the change that waits now, "+plan.Replaces+".")
 	}
+	for _, inbox := range plan.Inboxes {
+		if inbox != nil {
+			lines = append(lines, inbox.Notice)
+		}
+	}
 	for _, line := range lines {
 		cli.printf("%s\n", sidecar.ApprovalPrintable(line))
 	}
-	confirmed, err := confirmOnTty(cli, "sign this?")
+	question := "sign this?"
+	if slices.ContainsFunc(plan.Inboxes, func(inbox *sidecar.InboxKeysAnswer) bool { return inbox != nil && inbox.Holds }) {
+		if !urOptionBool(options, "--lose-inboxes") {
+			return errUrMemberRoleInboxHeld
+		}
+		params.LoseInboxes = true
+		question = "change the role and lose what the admin inbox holds?"
+		if urHeldForMore(plan.Inboxes) {
+			question = "change the role and lose what the lines above name?"
+		}
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}
@@ -296,7 +318,7 @@ func runUrAdminChanges(ctx context.Context, cli *urCli, options docopt.Opts) err
 
 // The changes that ur admin changes sign takes, as the core's CosignTeamProposal does. A device's goes by ur approve.
 var urTeamSignedHere = []string{sidecar.TeamAccessChangeRoles, sidecar.TeamAccessChangeMemberAdmit, sidecar.TeamAccessChangeMemberRemove, sidecar.TeamAccessChangeRoleRights,
-	sidecar.TeamAccessChangeRecoveryCode, sidecar.TeamAccessChangeEnclaveAdmit}
+	sidecar.TeamAccessChangeRoleFollow, sidecar.TeamAccessChangeRecoveryCode, sidecar.TeamAccessChangeEnclaveAdmit}
 
 // Signs the waiting change that <change> names.
 func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, network string) error {
@@ -345,6 +367,19 @@ func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, 
 		return err
 	}
 	lines, _ := names.proposalLines(proposal, people.addresses, true)
+	if proposal.Change == sidecar.TeamAccessChangeRoleFollow && proposal.Follows {
+		// whom it takes the role from at once stands in no statement: the provider's groups say it
+		read, err := (&urDirectoryRolesActor{cli: cli, network: network}).DirectoryRoles(ctx)
+		if err != nil {
+			return fmt.Errorf("the groups at the sign-in provider couldn't be read, so nobody can say who loses the role by it, and it isn't signed: %w", err)
+		}
+		lines = append(lines, urGroupRolesLosingLines(read.Losing(read.RoleOf(proposal.RoleId, proposal.Role), proposal.FollowGroup))...)
+		if slices.ContainsFunc(read.Groups, func(group *sidecar.DirectoryRoleGroup) bool {
+			return group.Group == proposal.FollowGroup && group.Source == sidecar.DirectoryGroupSignIn
+		}) {
+			lines = append(lines, urGroupBySignInLine)
+		}
+	}
 	for _, line := range lines {
 		cli.printf("%s\n", sidecar.ApprovalPrintable(line))
 	}
@@ -448,7 +483,7 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 	case sidecar.TeamAccessChangeRoleRights:
 		role := "one of the team's roles"
 		if proposal.RoleId != nil {
-			role = "the role " + proposal.RoleId.String()
+			role = "the role " + self.ownRole(*proposal.RoleId)
 		}
 		lines = append(lines, "changes what people may manage in the team by "+role)
 		lines = append(lines, urTeamRightsLines(proposal.RightsBefore, proposal.RightsAfter)...)
@@ -456,6 +491,17 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 			if change != nil {
 				lines = append(lines, self.rightsChangeLines(change, addresses, asked)...)
 			}
+		}
+	case sidecar.TeamAccessChangeRoleFollow:
+		role := urTeamRoleText(proposal.Role)
+		if proposal.RoleId != nil {
+			role = self.ownRole(*proposal.RoleId)
+		}
+		if proposal.Follows {
+			lines = append(lines, "lets the role "+role+" follow the group "+proposal.FollowGroup+" at your sign-in provider",
+				"whoever leaves the group there loses the role, with no question. Nobody gets it without one")
+		} else {
+			lines = append(lines, "lets the role "+role+" follow no group at your sign-in provider any more. Whoever has it keeps it")
 		}
 	case sidecar.TeamAccessChangeMemberRemove:
 		lines = append(lines, "removes "+who)
@@ -493,6 +539,12 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 		lines = append(lines, "ends the suspension of "+device)
 	default:
 		lines, said = append(lines, "a change that this ur can't show: update ur to read it"), false
+	}
+	for _, inbox := range proposal.Inboxes {
+		if inbox != nil {
+			// whoever proposed it was held for it, and went on all the same
+			lines = append(lines, inbox.Notice)
+		}
 	}
 	if proposal.NeededAfter != 0 && proposal.NeededAfter != proposal.NeededBefore {
 		lines = append(lines, urTeamNeededLines(0, false, proposal.NeededBefore, proposal.NeededAfter)...)

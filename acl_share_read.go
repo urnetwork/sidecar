@@ -36,7 +36,7 @@ func (self *AclEngine) ReadRequiresReceipt(repoId Id, now time.Time) AclShareRea
 	if installed == nil {
 		return AclShareRead{AclDecision: aclDeny(AclReasonNoState)}
 	}
-	return installed.state.shareRead(installed.self, repoId, time.UnixMilli(self.checkMs(now)))
+	return installed.state.shareRead(installed.self, repoId, time.UnixMilli(self.checkRepoMs(installed.state, installed.self, now)))
 }
 
 // The read gate over an AclEngine, called before a read's objects are decrypted (EvsPreDecryptFunction): each read judged

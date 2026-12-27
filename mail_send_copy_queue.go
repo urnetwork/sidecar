@@ -48,7 +48,7 @@ type mailSentChange struct {
 }
 
 // The initial or/ record. A zero update time means no prover has claimed the entry, so the holder can
-// grant a first claim immediately. Raw submissions keep their own Message-ID and name no composed send.
+// grant a first claim immediately.
 func mailSentQueuedOutcomes(args *MailOutboxQueueArgs) ([]byte, error) {
 	queued := []*SmtpDomainOutcome{}
 	for _, recipient := range args.Recipients {
@@ -247,7 +247,7 @@ func (self *MailClient) pendingSentResult(ctx context.Context, mailbox *mailSmtp
 					}
 				}
 			}
-		case EvsQueueConflict:
+		case EvsQueueConflict, EvsQueueRefused:
 			change, message, err := self.openSentChange(file.Name)
 			if errors.Is(err, ErrSidecarStoreAbsent) {
 				continue
@@ -257,6 +257,9 @@ func (self *MailClient) pendingSentResult(ctx context.Context, mailbox *mailSmtp
 			}
 			message.Close()
 			named, outcomes, err := mailDecodeSendOutcomes(change.Outcomes)
+			if err == nil && entry.State == EvsQueueRefused {
+				outcomes, err = change.refusedOutcomes(self.clock.Now())
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -265,12 +268,16 @@ func (self *MailClient) pendingSentResult(ctx context.Context, mailbox *mailSmtp
 			}
 		}
 	}
-	return nil, nil
+	return self.refusedSentResult(sendId)
 }
 
 // One pass of the existing send watch, including the first pass after a restart. Keep transient failures
-// for the next wake. A permanent refusal or a lost waiting record must never be retried as a conflict.
+// for the next wake. A permanent refusal or a lost waiting record must never be retried as a conflict: it is
+// told as failed (mail_send_copy_refused.go).
 func (self *MailClient) followSentChanges(ctx context.Context) error {
+	if err := self.sweepSentRefused(); err != nil {
+		return err
+	}
 	files, err := self.store.List(mailSentChangePrefix)
 	if err != nil || len(files) == 0 {
 		return err
@@ -297,7 +304,11 @@ func (self *MailClient) followSentChanges(ctx context.Context) error {
 		case err != nil:
 		case entry != nil && entry.State == EvsQueueRefused && entry.Kept:
 			// the person decides about it (evs_queue_again.go), and a try of it may meet a conflict that this plans again
-		case entry == nil || entry.State == EvsQueueCommitted || entry.State == EvsQueueRefused:
+		case entry == nil:
+			err = self.loseSentChange(ctx, file.Name, store, binding)
+		case entry.State == EvsQueueRefused:
+			err = self.refuseSentChange(file.Name, binding)
+		case entry.State == EvsQueueCommitted:
 			err = self.store.Remove(file.Name)
 		case entry.State == EvsQueueConflict:
 			err = self.retrySentChange(ctx, file.Name, mailboxId, store, binding, parts)
@@ -325,7 +336,7 @@ func (self *MailClient) retrySentChange(ctx context.Context, name string, mailbo
 	client := store.repo.client
 	ctx, endpoint := client.http.withQueueEndpoint(ctx)
 	source, err := client.queueSource(endpoint)
-	if err != nil || source != change.Source || mailboxId != change.MailboxId {
+	if err != nil || !source.sameStore(change.Source) || mailboxId != change.MailboxId {
 		return ErrMailSendUncertain
 	}
 	authority := MailSendAuthority(&MailSendAclAuthority{Engine: binding.Engine, Clock: self.clock})

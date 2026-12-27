@@ -9,6 +9,8 @@ package device_test
 import (
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/device"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -145,8 +147,8 @@ func TestMeasuredEnclaveBridgeTakesItsDaemonsMode(t *testing.T) {
 				}
 			}
 			closed()
-			if err := measured.bridge.SetEnclaveEgress(test.set); err != nil {
-				t.Fatal(err)
+			if !measured.bridge.SetEnclaveEgress(test.set) {
+				t.Fatal("a measured enclave's bridge refused its daemon's word")
 			}
 			if mode := measured.bridge.Status().EgressMode; mode != test.want {
 				t.Fatalf("%v is in force, want %v", mode, test.want)
@@ -163,21 +165,20 @@ func TestMeasuredEnclaveBridgeTakesItsDaemonsMode(t *testing.T) {
 			default:
 				closed()
 			}
-			if err := measured.bridge.SetEnclaveEgress(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE); err != nil {
-				t.Fatal(err)
+			if !measured.bridge.SetEnclaveEgress(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE) {
+				t.Fatal("a measured enclave's bridge refused to close")
 			}
 			closed()
 		})
 	}
 	ordinary := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE), nil)
-	if err := ordinary.bridge.SetEnclaveEgress(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO); err == nil ||
+	if ordinary.bridge.SetEnclaveEgress(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO) ||
 		ordinary.bridge.Status().EgressMode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE {
-		t.Fatalf("an ordinary bridge took a mode: %v %+v", err, ordinary.bridge.Status())
+		t.Fatalf("an ordinary bridge took a mode: %+v", ordinary.bridge.Status())
 	}
 }
 
-// The daemon's own fetches have the exits that its agents have, whatever exit they are asked for, and only while exits
-// is in force.
+// The daemon's own fetches have the exits that its agents have (EnclaveExitLinks), and only while exits is in force.
 func TestMeasuredEnclaveBridgeFetchesByItsEgress(t *testing.T) {
 	measured := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS), func(settings *device.BridgeSettings) {
 		settings.EnclaveEgressNone = true
@@ -190,17 +191,133 @@ func TestMeasuredEnclaveBridgeFetchesByItsEgress(t *testing.T) {
 		{bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, 0}, {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, 1},
 		{bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, 0},
 	} {
-		if err := measured.bridge.SetEnclaveEgress(step.mode); err != nil {
-			t.Fatal(err)
+		if !measured.bridge.SetEnclaveEgress(step.mode) {
+			t.Fatal("a measured enclave's bridge refused its daemon's word")
 		}
-		for _, selector := range []string{"", "tag:elsewhere"} {
-			if links := measured.bridge.ComputeExitLinks(selector); len(links) != step.count {
-				t.Errorf("under %s, %q has %d exits, want %d", step.mode, selector, len(links), step.count)
-			}
+		if links := measured.bridge.EnclaveExitLinks(); len(links) != step.count {
+			t.Errorf("under %s its fetches have %d exits, want %d", step.mode, len(links), step.count)
 		}
 	}
 	ordinary := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS), nil)
-	if links := ordinary.bridge.ComputeExitLinks("tag:elsewhere"); len(links) != 0 {
+	if links := append(ordinary.bridge.EnclaveExitLinks(), ordinary.bridge.ComputeExitLinks("tag:elsewhere")...); len(links) != 0 {
 		t.Errorf("an ordinary bridge answers its default egress for a selector: %v", links)
+	}
+}
+
+// §11.8 on the enclave's own bridge: its default egress opens only by its daemon, at the mode the rules in force carry
+// and no other, closes at once when a state moves the rules to another mode, and closes again on the daemon's word.
+// An ordinary bridge takes no such word.
+func TestMeasuredEnclaveBridgeOpensOnlyTheRulesOwnMode(t *testing.T) {
+	const auto, exits, none = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS,
+		bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	public := routeTestUdp(routeTestSource, "203.0.113.9", 443)
+	measuredTest := func(fixture *sidecartest.BridgeRulesFixture) *routeTest {
+		return newRouteTest(t, fixture, func(settings *device.BridgeSettings) {
+			settings.EnclaveEgressNone = true
+		})
+	}
+	open := func(test *routeTest, mode bridge.BridgeEgressMode) {
+		t.Helper()
+		if !test.bridge.SetEnclaveEgress(mode) {
+			t.Fatal("a measured enclave's bridge refused its daemon's word")
+		}
+	}
+	checkClosed := func(test *routeTest, when string) {
+		t.Helper()
+		if status := test.bridge.Status(); status.EgressMode != none || status.EgressExitCount != 0 {
+			t.Fatalf("%s the status reads %+v", when, status)
+		}
+		if client, ok := test.bridge.Route(public).(*device.BridgeRejectClient); !ok {
+			t.Fatalf("%s a public packet took %T", when, client)
+		}
+	}
+
+	// a config that names no egress is auto, every subject's default: today's route, the tun's own destination
+	quiet := measuredTest(routeTestFixture())
+	checkClosed(quiet, "at the start")
+	open(quiet, exits)
+	checkClosed(quiet, "opened for exits under auto rules")
+	open(quiet, none)
+	checkClosed(quiet, "opened for none")
+	open(quiet, auto)
+	if status := quiet.bridge.Status(); status.EgressMode != auto {
+		t.Fatalf("opened for auto the status reads %v", status.EgressMode)
+	}
+	if client := quiet.bridge.Route(public); client != nil {
+		t.Fatalf("opened for auto a public packet took %T, want the tun's destination", client)
+	}
+
+	// the config moves to exits: the auto gate closes with the state that says so, before the daemon has read it
+	moved := proto.CloneOf(quiet.bridge.Decision().BridgeState)
+	moved.Rules = egressSpecTestFixture(exits).Bytes()
+	if err := quiet.bridge.SetState(moved, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkClosed(quiet, "after the rules moved to exits")
+	open(quiet, exits)
+	if link := quiet.awaitLink(public); link.Target != sidecartest.BridgeFixtureClientId(8) {
+		t.Fatalf("opened for exits a public packet reached %v", link.Target)
+	}
+	links := quiet.bridge.EnclaveExitLinks()
+	if len(links) != 1 {
+		t.Fatalf("opened for exits its fetches have %d exits", len(links))
+	}
+	if target, ok := device.BridgeComputeExitTarget(links[0]); !ok || target.ClientId != sidecartest.BridgeFixtureClientId(8) {
+		t.Fatalf("opened for exits its fetches leave by %+v", target)
+	}
+	open(quiet, none)
+	checkClosed(quiet, "after the daemon closed it")
+	if links := quiet.bridge.EnclaveExitLinks(); len(links) != 0 {
+		t.Fatalf("closed, its fetches have %d exits", len(links))
+	}
+
+	ordinary := newRouteTest(t, egressSpecTestFixture(none), nil)
+	if ordinary.bridge.SetEnclaveEgress(auto) {
+		t.Fatal("an ordinary device's bridge took an enclave daemon's word")
+	}
+	checkClosed(ordinary, "on an ordinary device under none")
+	if links := newRouteTest(t, egressSpecTestFixture(exits), nil).bridge.EnclaveExitLinks(); len(links) != 0 {
+		t.Fatalf("an ordinary device's bridge gave an enclave's fetches %d exits", len(links))
+	}
+}
+
+// No mode takes an enclave's packet to what is no internet: not auto's public exit, which would report the person for it, and
+// not an exit's own local network. An ordinary bridge leaves that to its exit, as before.
+func TestMeasuredEnclaveBridgeNeverSendsInside(t *testing.T) {
+	inside := [][]byte{
+		routeTestIpv6Udp("fd00::2", "fe80::1", 53), routeTestIpv6Udp("fd00::2", "fd12::1", 53),
+		routeTestIpv6Udp("fd00::2", "64:ff9b::a9fe:a9fe", 80), routeTestIpv6Udp("fd00::2", "::ffff:169.254.169.254", 80),
+	}
+	for _, address := range []string{
+		"169.254.169.254", "168.63.129.16", "10.9.8.7", "172.16.0.1", "192.168.1.1", "100.100.100.200", "127.0.0.1", "198.18.0.1", "192.0.0.192",
+		"224.0.0.251", "255.255.255.255", "0.0.0.0",
+	} {
+		inside = append(inside, routeTestUdp(routeTestSource, address, 80))
+	}
+	inside = append(inside, inside[0][:8])
+	for _, mode := range []bridge.BridgeEgressMode{bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS} {
+		measured := newRouteTest(t, egressSpecTestFixture(mode), func(settings *device.BridgeSettings) {
+			settings.EnclaveEgressNone = true
+		})
+		if !measured.bridge.SetEnclaveEgress(mode) {
+			t.Fatalf("%s was not taken", mode)
+		}
+		for i, packet := range inside {
+			if _, ok := measured.bridge.Route(packet).(*device.BridgeRejectClient); !ok {
+				t.Errorf("under %s packet %d was not rejected", mode, i)
+			}
+		}
+		if mode == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO {
+			if client := measured.bridge.Route(routeTestIpv6Udp("fd00::2", "2001:db8::1", 443)); client != nil {
+				t.Errorf("a public address went to %T", client)
+			}
+		}
+		if link := measured.awaitLink(routeTestUdp(routeTestSource, "100.80.1.4", 9)); link.Target != sidecartest.BridgeFixtureClientId(4) {
+			t.Errorf("under %s the network's own device reached %v", mode, link.Target)
+		}
+	}
+	ordinary := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO), nil)
+	if client := ordinary.bridge.Route(routeTestUdp(routeTestSource, "192.168.1.1", 80)); client != nil {
+		t.Errorf("an ordinary device's packet went to %T", client)
 	}
 }

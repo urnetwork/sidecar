@@ -11,7 +11,9 @@
 //	         highest free /32 of the upper /17; never x.y.z.0 or x.y.z.255 (AllocateBridgeAddress). An address a
 //	         person chooses lies in the lower /17 (ValidateBridgeAddress). The block holds 64,770
 //	upper    aliases and exposed prefixes fill the upper /17 first-fit from its bottom, aligned, while spilled hosts
-//	         take its top, and the two never overlap (AllocateBridgeUpperBlock; D-BRIDGE-20)
+//	         take its top, and the two never overlap (AllocateBridgeUpperBlock; D-BRIDGE-20). An exposed prefix whose
+//	         route drains is given to no other until the drain ends: its host still serves it, so a second route there
+//	         would share an address with a device its person stopped sharing
 //	renumber a host keeps its host bits across a block change while the old block drains (RenumberBridgeAddress)
 //	first    a network's first block, drawn at its bootstrap into its first config head, and for a head that holds
 //	         none, an older network's or one bootstrapped before the bridge shipped, by any config writer's next head
@@ -40,7 +42,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -195,26 +197,6 @@ type BridgeAddressPlan struct {
 	block    bridgePrefix
 	previous *bridgePrefix
 	ledger   *BridgeLedger
-	// The ranges of the network's roles (acl_policy_roles.go), and the one the next draw is for, nil for a device of no
-	// role with one.
-	roleRanges []aclRoleRange
-	roleRange  *aclRoleRange
-}
-
-// The plan with its draws for sidecarId at state, by the roles block that local compiled; nil has none.
-func (self *BridgeAddressPlan) drawFor(state *ConfigState, local *AclLocalPolicy, sidecarId Id) *BridgeAddressPlan {
-	if local == nil {
-		return self
-	}
-	for i := range local.Roles {
-		if hosts := local.Roles[i].hosts; hosts != nil {
-			self.roleRanges = append(self.roleRanges, *hosts)
-		}
-	}
-	if role := aclRoleOfDevice(state, local.Roles, sidecarId); role != nil {
-		self.roleRange = role.hosts
-	}
-	return self
 }
 
 // The plan of a block over a ledger. block is the one a reader holds from ReadBridgeBlock, so it has passed
@@ -281,40 +263,13 @@ func (self *BridgeAddressPlan) lowerHostFree(hostBits uint32) bool {
 	return bridgeHostBitsValid(hostBits) && hostBits < bridgeUpperHostBits && !self.ledger.HostBitsTaken(hostBits)
 }
 
-// An address to propose for a host that holds none: a free /32 of its role's range, else of the lower /17 outside every
-// role's range, else of the whole lower /17, drawn evenly with random (crypto/rand's reader when nil); once the lower /17 is full, the highest free /32 of the upper /17 that no alias or
-// exposed prefix holds. ErrBridgeAddressesExhausted when the block has none. The log decides: the caller files it
-// and reads the ledger again.
+// An address to propose for a host that holds none: a free /32 of the lower /17, drawn evenly with random (crypto/rand's
+// reader when nil); once the lower /17 is full, the highest free /32 of the upper /17 that no alias or exposed prefix
+// holds. ErrBridgeAddressesExhausted when the block has none. The log decides: the caller files it and reads the ledger
+// again. Where a Team's roles have ranges, its address policy says which of them (teamBridgeAddressPolicy).
 func AllocateBridgeAddress(plan *BridgeAddressPlan, random io.Reader) (uint32, error) {
-	if random == nil {
-		random = rand.Reader
-	}
-	places := []func(hostBits uint32) bool{}
-	if plan.roleRange != nil {
-		places = append(places, plan.roleRange.has)
-	}
-	if len(plan.roleRanges) != 0 {
-		places = append(places, func(hostBits uint32) bool {
-			return !slices.ContainsFunc(plan.roleRanges, func(hosts aclRoleRange) bool { return hosts.has(hostBits) })
-		})
-	}
-	places = append(places, func(hostBits uint32) bool { return true })
-	for _, place := range places {
-		free := []uint32{}
-		for hostBits := uint32(0x100); hostBits < bridgeUpperHostBits; hostBits += 1 {
-			if place(hostBits) && plan.lowerHostFree(hostBits) {
-				free = append(free, hostBits)
-			}
-		}
-		if len(free) == 0 {
-			continue
-		}
-		// an even draw over the free hosts
-		index, err := bridgeRandomBelow(random, uint32(len(free)))
-		if err != nil {
-			return 0, err
-		}
-		return plan.block.address | free[index], nil
+	if ipv4, free, err := allocateBridgeAddressWhere(plan, random, func(hostBits uint32) bool { return true }); err != nil || free {
+		return ipv4, err
 	}
 	for hostBits := uint32(0xffff); bridgeUpperHostBits <= hostBits; hostBits -= 1 {
 		if plan.upperHostFree(hostBits) {
@@ -322,6 +277,28 @@ func AllocateBridgeAddress(plan *BridgeAddressPlan, random io.Reader) (uint32, e
 		}
 	}
 	return 0, ErrBridgeAddressesExhausted
+}
+
+// A free /32 of the lower /17 whose host bits holds takes, drawn evenly with random (crypto/rand's reader when nil);
+// false where there is none.
+func allocateBridgeAddressWhere(plan *BridgeAddressPlan, random io.Reader, holds func(hostBits uint32) bool) (uint32, bool, error) {
+	if random == nil {
+		random = rand.Reader
+	}
+	free := []uint32{}
+	for hostBits := uint32(0x100); hostBits < bridgeUpperHostBits; hostBits += 1 {
+		if holds(hostBits) && plan.lowerHostFree(hostBits) {
+			free = append(free, hostBits)
+		}
+	}
+	if len(free) == 0 {
+		return 0, false, nil
+	}
+	index, err := bridgeRandomBelow(random, uint32(len(free)))
+	if err != nil {
+		return 0, false, err
+	}
+	return plan.block.address | free[index], true, nil
 }
 
 // Whether a person may choose address for a host (`ur tun ip <ip>`): in the block, in its lower /17, outside its
@@ -355,21 +332,21 @@ func RenumberBridgeAddress(address uint32, block *bridge.BridgeIpv4Prefix) (uint
 
 // A prefix of the block's upper /17 for an alias (BRIDGE-M6-03) or an exposed_prefix (plan-BRIDGE-small-readings #14),
 // of the length asked, /17 to /32: first aligned fit from the upper /17's bottom. A /32 must be a usable host
-// address. Skip any candidate that overlaps an alias, an exposed prefix, a live host or a host's tombstone.
+// address. Skip any candidate that overlaps an alias, an exposed prefix, one whose route still drains at the ledger's
+// time (bridgeUpperMap), a live host or a host's tombstone.
 // ErrBridgeUpperBlockNoSpace when none fits, and ErrBridgeAddressInvalid for a length the upper /17 cannot hold.
 func AllocateBridgeUpperBlock(plan *BridgeAddressPlan, length uint32) (*bridge.BridgeIpv4Prefix, error) {
+	return AllocateBridgeUpperBlockAt(plan, length, time.UnixMilli(plan.ledger.TimeMs()))
+}
+
+// AllocateBridgeUpperBlock with the drains read at now, a filer's clock, or at the ledger's time where that is later.
+func AllocateBridgeUpperBlockAt(plan *BridgeAddressPlan, length uint32, now time.Time) (*bridge.BridgeIpv4Prefix, error) {
 	if length < 17 || 32 < length {
 		return nil, fmt.Errorf("%w: a /%d does not fit the upper /17", ErrBridgeAddressInvalid, length)
 	}
-	size := uint32(1) << (32 - length)
-	for first := bridgeUpperHostBits; first <= 0xffff; first += size {
-		if length == 32 && !bridgeHostBitsValid(first) {
-			continue
-		}
-		last := first + size - 1
-		if plan.ledger.upperRangeHolding(first, last) == nil && !plan.ledger.hostIn(first, last) {
-			return &bridge.BridgeIpv4Prefix{Address: plan.block.address | first, Length: length}, nil
-		}
+	first, ok := newBridgeUpperMapAt(plan.ledger, now.UnixMilli()).firstFit(length)
+	if !ok {
+		return nil, ErrBridgeUpperBlockNoSpace
 	}
-	return nil, ErrBridgeUpperBlockNoSpace
+	return &bridge.BridgeIpv4Prefix{Address: plan.block.address | first, Length: length}, nil
 }

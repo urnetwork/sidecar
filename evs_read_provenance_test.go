@@ -13,6 +13,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -153,6 +154,60 @@ func TestEvsReadGivesTheWritingRunsTaint(t *testing.T) {
 	}
 	if 0 < len(reader.eventsOf(SidecarEventEvsAlarm)) {
 		t.Fatal("a provenance read alarmed")
+	}
+}
+
+// Opening every file of one push reads the push's record once, however many the push brought; another push's files are
+// their own push's still, and a client that keeps nothing (evs_read_shared.go's memory row) reads again rather than guess.
+func TestEvsProvenanceOfOnePushIsReadOnce(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	ctx := context.Background()
+	writes := func(tainted bool, names ...string) {
+		t.Helper()
+		paths := []*EvsPathWrite{}
+		for _, name := range names {
+			paths = append(paths, &EvsPathWrite{Path: name, Content: strings.NewReader("the text of " + name)})
+		}
+		if _, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Tainted: tainted, Writes: paths}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imported, own := []string{"a.md", "b.md", "c.md", "d.md"}, []string{"mine.md"}
+	writer.server.know(append(slices.Clone(imported), own...)...)
+	writes(true, imported...)
+	writes(false, own...)
+	reader := writer.provenanceReader(t, "one push reader")
+	pushReads := &evsTestPushReads{handler: writer.server}
+	reader.client.args.Transport = &evsTestTransport{handler: pushReads}
+	reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
+	repo := reader.client.Repo(writer.world.repoId)
+	open := func(name string, tainted bool) {
+		t.Helper()
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: name, Provenance: true}, io.Discard)
+		if err != nil || info.Provenance == nil || info.Provenance.Tainted != tainted {
+			t.Fatalf("%s: %+v %v, tainted %t wanted", name, info, err, tainted)
+		}
+		// what one reader does with its answer is no other's
+		info.Provenance.Tainted = !tainted
+	}
+	for range 2 {
+		for _, name := range imported {
+			open(name, true)
+		}
+		open(own[0], false)
+	}
+	if count := pushReads.pushReads(); count != 2 {
+		t.Fatalf("%d push reads for the files of two pushes", count)
+	}
+
+	reader.client.settings.ReadShareValueByteCount = 1
+	reader.client.sharing = newEvsReadSharing(reader.client)
+	writes(false, "a.md")
+	open("a.md", false)
+	open("b.md", true)
+	open("mine.md", false)
+	if count := pushReads.pushReads(); count != 5 {
+		t.Fatalf("%d push reads, wanted one more for each of three reads with none kept", count)
 	}
 }
 
@@ -345,7 +400,6 @@ func TestEvsReadGivesTheTaintOfAPushWithADroppedEntry(t *testing.T) {
 	writer.world.elides(t, "notes.md", writer.newest("notes.md"))
 
 	reader := writer.provenanceReader(t, "a reader after the drop")
-	reader.client.EnableFormat2Reader()
 	repo := reader.client.Repo(writer.world.repoId)
 	for _, version := range []uint64{0, 1} {
 		out := &bytes.Buffer{}

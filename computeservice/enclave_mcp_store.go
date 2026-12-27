@@ -24,7 +24,8 @@ func NewMcpEnclaveStore(env operator.Env) McpEnclaveStore {
 }
 
 const mcpEnclaveColumns = `network_id, enclave_id, incarnation, sidecar_id, agent_only, idle_stopped,
-	successor_enclave_id, successor_sidecar_id, birth_key, last_session_time, create_time`
+	successor_enclave_id, successor_sidecar_id, birth_key, last_session_time, create_time,
+	predecessor_enclave_id, predecessor_incarnation`
 
 func mcpEnclaveRowQuery(ctx context.Context, db operator.DbQuerier, sql string, args ...any) (*McpEnclaveRow, error) {
 	rows, err := mcpEnclaveRowsQuery(ctx, db, sql, args...)
@@ -44,10 +45,12 @@ func mcpEnclaveRowsQuery(ctx context.Context, db operator.DbQuerier, sql string,
 	for rows.Next() {
 		row := &McpEnclaveRow{}
 		var incarnation int64
-		var successorEnclaveId, successorSidecarId *sidecar.Id
+		var successorEnclaveId, successorSidecarId, predecessorEnclaveId *sidecar.Id
+		var predecessorIncarnation *int64
 		var birthKey []byte
 		err := rows.Scan(&row.NetworkId, &row.EnclaveId, &incarnation, &row.SidecarId, &row.AgentOnly, &row.IdleStopped,
-			&successorEnclaveId, &successorSidecarId, &birthKey, &row.LastSessionTime, &row.CreateTime)
+			&successorEnclaveId, &successorSidecarId, &birthKey, &row.LastSessionTime, &row.CreateTime,
+			&predecessorEnclaveId, &predecessorIncarnation)
 		if err != nil {
 			return nil, err
 		}
@@ -57,6 +60,9 @@ func mcpEnclaveRowsQuery(ctx context.Context, db operator.DbQuerier, sql string,
 		row.Incarnation = uint64(incarnation)
 		if successorEnclaveId != nil && successorSidecarId != nil {
 			row.SuccessorEnclaveId, row.SuccessorSidecarId = *successorEnclaveId, *successorSidecarId
+		}
+		if predecessorEnclaveId != nil && predecessorIncarnation != nil {
+			row.PredecessorEnclaveId, row.PredecessorIncarnation = *predecessorEnclaveId, uint64(*predecessorIncarnation)
 		}
 		if birthKey != nil {
 			row.BirthKey = [sha256.Size]byte(birthKey)
@@ -74,6 +80,15 @@ func mcpEnclaveNullId(id sidecar.Id) *sidecar.Id {
 		return nil
 	}
 	return &id
+}
+
+// A nullable incarnation: nil for none.
+func mcpEnclaveNullIncarnation(incarnation uint64) *int64 {
+	if incarnation == 0 {
+		return nil
+	}
+	value := int64(incarnation)
+	return &value
 }
 
 // A nullable birth key: nil for none.
@@ -94,7 +109,7 @@ func (self *mcpEnclavePostgresStore) Claim(ctx context.Context, row *McpEnclaveR
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		inserted, err := tx.Exec(ctx, `
 			INSERT INTO compute_mcp_enclave (`+mcpEnclaveColumns+`)
-			VALUES ($1, $2, $3, $4, $5, false, NULL, NULL, $6, $7, $8)
+			VALUES ($1, $2, $3, $4, $5, false, NULL, NULL, $6, $7, $8, NULL, NULL)
 			ON CONFLICT (network_id) DO NOTHING
 		`, row.NetworkId, row.EnclaveId, int64(row.Incarnation), row.SidecarId, row.AgentOnly,
 			mcpEnclaveNullKey(row.BirthKey), row.LastSessionTime, row.CreateTime)
@@ -161,11 +176,13 @@ func (self *mcpEnclavePostgresStore) Update(ctx context.Context, networkId sidec
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE compute_mcp_enclave SET enclave_id = $2, incarnation = $3, sidecar_id = $4, agent_only = $5,
-				idle_stopped = $6, successor_enclave_id = $7, successor_sidecar_id = $8, last_session_time = $9
+				idle_stopped = $6, successor_enclave_id = $7, successor_sidecar_id = $8, last_session_time = $9,
+				predecessor_enclave_id = $10, predecessor_incarnation = $11
 			WHERE network_id = $1
 		`, networkId, current.EnclaveId, int64(current.Incarnation), current.SidecarId, current.AgentOnly,
 			current.IdleStopped, mcpEnclaveNullId(current.SuccessorEnclaveId), mcpEnclaveNullId(current.SuccessorSidecarId),
-			current.LastSessionTime); err != nil {
+			current.LastSessionTime, mcpEnclaveNullId(current.PredecessorEnclaveId),
+			mcpEnclaveNullIncarnation(current.PredecessorIncarnation)); err != nil {
 			return err
 		}
 		row = current
@@ -180,7 +197,16 @@ func (self *mcpEnclavePostgresStore) Remove(ctx context.Context, networkId sidec
 		return err
 	}
 	return db.Tx(ctx, func(tx operator.DbTx) error {
-		_, err := tx.Exec(ctx, `DELETE FROM compute_mcp_enclave WHERE network_id = $1 AND enclave_id = $2`, networkId, enclaveId)
+		removed, err := tx.Exec(ctx, `DELETE FROM compute_mcp_enclave WHERE network_id = $1 AND enclave_id = $2
+			AND successor_enclave_id IS NULL AND predecessor_enclave_id IS NULL`, networkId, enclaveId)
+		if err != nil || removed.RowsAffected == 1 {
+			return err
+		}
+		kept, err := mcpEnclaveRowQuery(ctx, tx, `SELECT `+mcpEnclaveColumns+` FROM compute_mcp_enclave WHERE network_id = $1`,
+			networkId)
+		if err == nil && kept != nil {
+			err = ErrEnclaveConflict
+		}
 		return err
 	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone)
 }
@@ -194,8 +220,14 @@ func (self *mcpEnclavePostgresStore) Idle(ctx context.Context, before time.Time,
 	err = db.Db(ctx, func(conn operator.DbConn) error {
 		var err error
 		rows, err = mcpEnclaveRowsQuery(ctx, conn, `SELECT `+mcpEnclaveColumns+` FROM compute_mcp_enclave
-			WHERE NOT agent_only AND NOT idle_stopped AND last_session_time < $1
-			ORDER BY last_session_time LIMIT $2`, before, limit)
+			WHERE NOT agent_only AND last_session_time < $1 AND EXISTS (
+				SELECT 1 FROM compute_enclave
+				WHERE compute_enclave.enclave_id = compute_mcp_enclave.enclave_id
+					AND compute_mcp_enclave.incarnation <= compute_enclave.incarnation
+					AND compute_enclave.network_id = compute_mcp_enclave.network_id AND compute_enclave.state = $3
+					AND compute_enclave.create_time < $1
+			)
+			ORDER BY last_session_time LIMIT $2`, before, limit, int16(enclaveRunning))
 		return err
 	}, operator.DbReadOnly, operator.DbRetryNone)
 	return rows, err

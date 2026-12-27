@@ -76,7 +76,56 @@ func testDocumentStore(name string, content string) *testFileEditorStore {
 func (self *testFileEditorStore) openDocument() *fileEditorSession {
 	session := self.open()
 	session.settings.Documents = testFileDocuments{}
+	session.resume(session.base, self.edit, self.waiting)
 	return session
+}
+
+// A save of steps that got through without an answer isn't made twice, and the steps made since aren't in conflict with
+// the person's own save.
+func TestFileDocumentSaveWithoutAnAnswer(t *testing.T) {
+	steps := func(lines string) *fileEditorChange { return &fileEditorChange{steps: []byte(lines)} }
+	for _, next := range []string{"retry", "restart", "save", "more", "twice", "theirs"} {
+		store := testDocumentStore("a.xlsx", "PK:one\n")
+		session := store.openDocument()
+		store.unanswered = true
+		if view, err := session.saveChange(t.Context(), steps(`["two"]`), ""); err != nil || view.State != "waiting" || store.saved != 1 {
+			t.Fatalf("%s: a save without an answer: %+v, %v", next, view, err)
+		}
+		store.unanswered = false
+		var view *FileEditorResult
+		var err error
+		text, settled, state := "PK:one\ntwo\n", []string{"1 to saved"}, "saved"
+		switch next {
+		case "retry":
+			view, err = session.retry(t.Context())
+		case "restart":
+			view, err = store.openDocument().retry(t.Context())
+		case "save":
+			view, err = session.saveChange(t.Context(), steps(`["two"]`), "")
+		case "more":
+			text = "PK:one\ntwo\nthree\n"
+			view, err = session.saveChange(t.Context(), steps(`["two","three"]`), "")
+		case "twice":
+			store.unanswered = true
+			if view, err := session.saveChange(t.Context(), steps(`["two","three"]`), ""); err != nil || view.State != "waiting" {
+				t.Fatalf("a second save without an answer: %+v, %v", view, err)
+			}
+			store.unanswered = false
+			text, settled = "PK:one\ntwo\nthree\nfour\n", append(settled, "saved to saved 2")
+			view, err = session.saveChange(t.Context(), steps(`["two","three","four"]`), "")
+		case "theirs":
+			// somebody else saved after it, in another place
+			store.version = &fileEditorVersion{path: "a.xlsx", token: "4", data: []byte("PK:one\nhers\n")}
+			text, settled, state = "PK:one\nhers\ntwo\n", nil, "merged"
+			view, err = session.saveChange(t.Context(), steps(`["two"]`), "")
+		}
+		if err != nil || view.State != state || string(store.version.data) != text || string(view.Content) != text || !slices.Equal(store.settled, settled) || store.edit != nil {
+			t.Fatalf("%s: %+v, %v, saved %d times as %q, recorded %q", next, view, err, store.saved, store.version.data, store.settled)
+		}
+		if view.RemovedCount != 0 || view.AddedCount == 0 {
+			t.Errorf("%s: the save counts %d and %d lines", next, view.AddedCount, view.RemovedCount)
+		}
+	}
 }
 
 func TestFileDocumentStepsAreTheDraft(t *testing.T) {

@@ -3,12 +3,15 @@
 //
 //	RepoCreate      general or record: a member device that is not read_only, or a tagged or ephemeral sidecar
 //	                under a rule giving it admin on evs:* or that repo, within §8.6's ceiling; team_record: a
-//	                config writer; mailcfg: a config writer while no network mailcfg stands, whose mailcfg is the
+//	                config writer, one live a network (owner decision 303), and at api alone the team tier; mailcfg: a config writer while no network mailcfg stands, whose mailcfg is the
 //	                network's and names no owner, else a consented device of the signer's member, whose mailcfg is
 //	                that member's Team scope's own, owner-bound to it: a device that writes no config heads always
 //	                (QD-1093), a config writer once the network's stands (QD-1108; aclNetworkMailcfgStands); vault,
 //	                mailbox and secret, and the agent_repos feature's agents and agent (DESIGN-COMPUTE §20.4): a
-//	                consented device of the owner, its member; directory: a config writer, once per network, and at
+//	                consented device of the owner, its member, and for an agent repo an agents' enclave too, while
+//	                it reads its sponsor's vault, the repo its sponsor's and administered by the sponsor's devices
+//	                alone, one standing for each label of an incarnation's (DESIGN-COMPUTE §16.6); directory: a
+//	                config writer, once per network, and at
 //	                api alone the team tier (AclStatementNeedsTeamTier); listeners, the listeners feature's
 //	                (DESIGN-COMPUTE §26.6): a config writer, once per network, deleted or not, in a personal network
 //	                as in a Team, only past the base that turns the feature on (configAclListenersFeature), which
@@ -34,10 +37,8 @@
 //	                format 1 folds the lock and skips its rules (D-PHASE-9)
 //	RepoPrefixRules a repo admin or a config writer, by RepoVersioning's test, only in a general repo that is not
 //	                deleted; sealed_rules 48 B and a positive multiple of 256 B, at most SealedMaxByteCount, read by
-//	                its length alone; fewer than SetMaxCount sets in the repo's rows (DESIGN-DETAILS 16.2.2). Code
-//	                from M2 checks it and folds its row (D-PHASE-9; QD-212). Deferred to Later (QD-1032): the log
-//	                refuses it at its position before this rule is asked while its prefix rules are dark, the launch
-//	                default (acl_statement.go), and the rule stays here for their return
+//	                its length alone; fewer than SetMaxCount sets in the repo's rows (DESIGN-DETAILS 16.2.2). The
+//	                log folds its row, and readers enforce the rules (evs_prefix.go)
 //
 // A repo admin counts while it stands, and in an owner-bound repo while it is a consented device of the owner, in
 // the directory while it is consented, either way not read_only. In the listeners repo the config writers alone are
@@ -159,13 +160,17 @@ func (self *AclState) statementRepo(repoIdBytes []byte) (*aclRepoState, error) {
 	return repo, nil
 }
 
-// Whether the signer counts as the repo's admin at position: in its admins and standing, and in the directory, where
-// every config writer is one too, consented; in an owner-bound repo, a Team scope's own mailcfg included (QD-1107), a
-// consented device of the owner (§8.8).
+// Whether the signer counts as the repo's admin at position: in its admins and standing; in the directory every config
+// writer, consented, and nobody else; in the Team record an Owner's or Admin's device too, consented
+// (teamRecordRoleAdmin); in an owner-bound repo, a Team scope's own mailcfg included (QD-1107), a
+// consented device of the owner (§8.8); in the network's admin inbox a device of an Owner or Admin (administeredBy).
 func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarState, position uint64) bool {
 	switch {
 	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY:
-		return (repo.admins[signer.id] || signer.configWriter) && self.consentedSignerAt(signer, signer.memberId, position)
+		return signer.configWriter && self.consentedSignerAt(signer, signer.memberId, position)
+	case repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD:
+		return repo.administeredBy(signer) && !signer.readOnly ||
+			self.teamRecordRoleAdmin(signer) && self.consentedSignerAt(signer, signer.memberId, position)
 	case aclRepoKindListeners(repo.kind):
 		// the config writers by its kind (DESIGN-COMPUTE §26.6), never a RepoAdmin row alone
 		return signer.configWriter && self.consentedSignerAt(signer, signer.memberId, position)
@@ -174,7 +179,7 @@ func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarStat
 	case repo.kind == protocol.RepoKind_REPO_KIND_CONFIG:
 		return false
 	}
-	return repo.admins[signer.id] && !signer.readOnly
+	return repo.administeredBy(signer) && !signer.readOnly
 }
 
 // Whether a rule in force gives the sidecar admin on the repo or on evs:*, within §8.6's ceiling: what lets a tagged
@@ -221,7 +226,7 @@ func (self *AclState) consentedSidecarIds(memberId Id) []Id {
 }
 
 // Whether api alone must refuse a statement outside the team tier (§8.8; §20.5's NetworkTierOf): a RepoCreate of the
-// directory, one per team network, which readers, who know no tier, do not judge. signed is the Signed as received;
+// directory or of the team record, a team network's own, which readers, who know no tier, do not judge. signed is the Signed as received;
 // anything else, a malformed one included, is false, and the log's own check judges it.
 func AclStatementNeedsTeamTier(signed []byte) bool {
 	message := &bridge.Signed{}
@@ -232,7 +237,19 @@ func AclStatementNeedsTeamTier(signed []byte) bool {
 	if err != nil {
 		return false
 	}
-	return body.(*protocol.RepoCreate).GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY
+	kind := body.(*protocol.RepoCreate).GetKind()
+	return kind == protocol.RepoKind_REPO_KIND_DIRECTORY || kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD
+}
+
+// Whether a repo of kind, one of a Team's own two (EvsRepoKindTeams), other than repoId is live: neither deleted nor
+// shredded.
+func (self *AclState) teamRepoStands(kind protocol.RepoKind, repoId Id) bool {
+	for id, repo := range self.repos {
+		if repo.kind == kind && !repo.deleted && id != repoId {
+			return true
+		}
+	}
+	return false
 }
 
 // Whether a signed inbox role is defined for a repo's kind: group and admin, the mail inboxes, and team, the agent_repos
@@ -291,7 +308,7 @@ func aclRepoLabelMacFits(kind protocol.RepoKind, labelMac []byte) bool {
 
 // RepoCreate: who may create this kind and inbox role, becoming its admin.
 func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.RepoCreate) (*AclStatementVerdict, error) {
-	signer, err := self.statementSigner(statement)
+	signer, err := self.repoCreateSigner(statement, create.GetKind())
 	if err != nil {
 		return nil, err
 	}
@@ -338,6 +355,10 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 		if !signer.configWriter {
 			return nil, fmt.Errorf("%w: only a config writer creates a %s repo", ErrConfigAuthority, kind)
 		}
+		// one live in a network (owner decision 303); a deleted one leaves room for the next
+		if self.teamRepoStands(kind, repoId) {
+			return nil, fmt.Errorf("%w: a second live team record in one network", ErrConfigRule)
+		}
 	case protocol.RepoKind_REPO_KIND_MAILCFG:
 		// a config writer's while no network mailcfg stands is the network's and names no owner; any other, a member
 		// device's that writes no config heads (QD-1093) or a config writer's once the network's stands (QD-1108), is
@@ -354,8 +375,19 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 	case protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_SECRET,
 		protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT:
 		// an agents or agent repo is its creator's member's, as a mailbox is (DESIGN-COMPUTE §20.4): the member's first
-		// agents repo in log order is its agents repo (AclState.AgentsRepo). A tagged creator's agent repo, a cloud
-		// agent's or an enclave's, waits for the enclaves feature's evs_member (CACL-M14-01)
+		// agents repo in log order is its agents repo (AclState.AgentsRepo). An agents' enclave creates its own agents'
+		// repos too, bound to its sponsor, whose devices administer them (§16.6's evs_member; D-CACL-7)
+		if kind == protocol.RepoKind_REPO_KIND_AGENT && configRowEnclave(signer.facts.Row) {
+			if !self.bindEnclaveAgentRepo(verdict, signer) {
+				return nil, fmt.Errorf("%w: no device of the enclave's sponsor administers the repo", ErrConfigAuthority)
+			}
+			// one standing repo for each agent it runs: two sends at once, or a daemon restarted before it read its own
+			// entry back, file a second RepoCreate, which would leave the sponsor a repo no card names
+			if standingId, found := self.EnclaveAgentRepo(signer.id, create.GetLabelMac()); found {
+				return nil, fmt.Errorf("%w: the enclave's agent has its repo %s", ErrConfigRule, standingId)
+			}
+			return verdict, nil
+		}
 		if signer.class != AclSubjectClassMemberDevice || !self.consentedSignerAt(signer, signer.memberId, statement.N) {
 			return nil, fmt.Errorf("%w: only a consented device of its owner creates a %s repo", ErrConfigAuthority, kind)
 		}
@@ -365,10 +397,10 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 		if !signer.configWriter {
 			return nil, fmt.Errorf("%w: only a config writer creates the directory", ErrConfigAuthority)
 		}
-		for _, repo := range self.repos {
-			if repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
-				return nil, fmt.Errorf("%w: a second directory in one network", ErrConfigRule)
-			}
+		// one live in a network (§8.8); a deleted one leaves room for the next, so a directory whose first key died with
+		// the device that made it does not leave the Team without one for good
+		if self.teamRepoStands(kind, repoId) {
+			return nil, fmt.Errorf("%w: a second live directory in one network", ErrConfigRule)
 		}
 	case protocol.RepoKind_REPO_KIND_LISTENERS:
 		if !signer.configWriter || signer.class != AclSubjectClassMemberDevice {
@@ -383,6 +415,38 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 		return nil, fmt.Errorf("%w: a RepoCreate of kind %d", ErrConfigRule, kind)
 	}
 	return verdict, nil
+}
+
+// A RepoCreate's signer: statementSigner's, and for an agent repo an agents' enclave too (DESIGN-COMPUTE §16.6, §20.5;
+// D-CACL-7), the one access-log statement its row signs. It signs one while it reads and writes its sponsor's repos
+// itself: inside its signed interval, standing, and admitted by a device of its sponsor whose consent still counts.
+func (self *AclState) repoCreateSigner(statement *AclStatement, kind protocol.RepoKind) (*aclSidecarState, error) {
+	if kind != protocol.RepoKind_REPO_KIND_AGENT || len(statement.Signers) != 1 || statement.Signers[0].Kind != ConfigSignerSidecar {
+		return self.statementSigner(statement)
+	}
+	sidecar := self.sidecarState(statement.Signers[0].SidecarId)
+	if sidecar == nil || !configRowEnclave(sidecar.facts.Row) {
+		return self.statementSigner(statement)
+	}
+	if !sidecar.holdsSponsorVault(statement.TimeMs) {
+		return nil, fmt.Errorf("%w: an enclave creates an agent repo only while its sponsor's admission stands", ErrConfigAuthority)
+	}
+	return sidecar, nil
+}
+
+// Binds an enclave's agent repo to its sponsor: the owner, the owner's consented devices, and as admins those of them
+// whose admission is config_signer's (§16.6). A suspended one is among them, its acts waiting for its Unsuspend as
+// every admin's do. False where there is none. The check and its re-application over a base both ask it.
+func (self *AclState) bindEnclaveAgentRepo(verdict *AclStatementVerdict, enclave *aclSidecarState) bool {
+	verdict.MemberId = enclave.memberId
+	verdict.ConsentedSidecarIds = self.consentedSidecarIds(enclave.memberId)
+	verdict.AdminSidecarIds = []Id{}
+	for _, sidecarId := range verdict.ConsentedSidecarIds {
+		if aclConfigSignerAdmission(self.sidecarState(sidecarId)) {
+			verdict.AdminSidecarIds = append(verdict.AdminSidecarIds, sidecarId)
+		}
+	}
+	return enclave.memberId != (Id{}) && 0 < len(verdict.AdminSidecarIds)
 }
 
 // RepoAdmin{repo_id, sidecar_id, add | remove}.
@@ -496,7 +560,9 @@ func (self *AclState) checkRepoRevoke(statement *AclStatement, revoke *protocol.
 		if subjectId == repo.ownerId {
 			return nil, fmt.Errorf("%w: a RepoRevoke of an owner-bound repo's owner", ErrConfigRule)
 		}
-		if subject := self.sidecarState(subjectId); subject != nil && subject.memberId == repo.ownerId && self.sidecarConsented(subject) {
+		// nor their agents' enclave, which reads the repo as one of their devices with no share a revoke could end
+		// (DESIGN-COMPUTE §11.4): folded, such a revoke would say it ended what goes on
+		if subject := self.sidecarState(subjectId); subject != nil && subject.memberId == repo.ownerId && self.sidecarEvsConsented(subject, repo) {
 			return nil, fmt.Errorf("%w: a RepoRevoke of a consented device of an owner-bound repo's owner", ErrConfigRule)
 		}
 	}
@@ -561,6 +627,14 @@ func (self *AclState) checkRepoRestore(statement *AclStatement, restore *protoco
 	}
 	if !self.repoAdminSigner(repo, signer, statement.N) {
 		return nil, fmt.Errorf("%w: only a repo admin restores a repo", ErrConfigAuthority)
+	}
+	if EvsRepoKindTeams(repo.kind) && self.teamRepoStands(repo.kind, Id(restore.GetRepoId())) {
+		return nil, fmt.Errorf("%w: a RepoRestore of a %s repo while another is live", ErrConfigRule, repo.kind)
+	}
+	if AclRepoIsTeamInbox(repo.row) && aclTeamInboxStands(self.rows.GetRepos()) {
+		// one made since the deletion stands: two would leave rows no reader builds, and no later statement or base would
+		// land in this network again
+		return nil, fmt.Errorf("%w: a RepoRestore of a Team inbox while another stands", ErrConfigRule)
 	}
 	return &AclStatementVerdict{Signer: signer.id}, nil
 }

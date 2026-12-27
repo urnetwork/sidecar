@@ -22,6 +22,11 @@ type FileEditorCall struct {
 	Content   []byte `json:"content,omitempty"`
 	// The new file of the choice "beside", for an edited picture that can't be written under its own name.
 	Name string `json:"name,omitempty"`
+	// The name of the person's own editor that a terminal gives the file to, for the file's card.
+	OpenIn string `json:"open_in,omitempty"`
+
+	// The terminal that asks, which the daemon knows from its connection. Never read from a request.
+	exited func() bool
 }
 
 // What the call changes in the file.
@@ -32,6 +37,7 @@ func (self *FileEditorCall) change() *fileEditorChange {
 // One result envelope for local and paired clients.
 type FileEditorAnswer struct {
 	Card        *FileCardResult   `json:"card,omitempty"`
+	Mentions    []*FileMention    `json:"mentions,omitempty"`
 	Editor      *FileEditorResult `json:"editor,omitempty"`
 	Export      *FileExportData   `json:"export,omitempty"`
 	Destination *FileDestination  `json:"destination,omitempty"`
@@ -55,6 +61,8 @@ func (self *Sidecar) FileEditorCall(ctx context.Context, method string, args *Fi
 	switch method {
 	case "files.card":
 		answer.Card, err = self.FileCards(ctx, args.FileOpenArgs)
+	case "files.mentions":
+		answer.Mentions, err = self.FileMentions(ctx, args.Run)
 	case "files.open":
 		answer.Editor, err = self.FileOpen(ctx, args.FileOpenArgs)
 	case "files.status":
@@ -67,6 +75,9 @@ func (self *Sidecar) FileEditorCall(ctx context.Context, method string, args *Fi
 		err = self.FileDiscard(ctx, args.SessionId)
 	case "files.external", "files.written":
 		answer.Editor, err = self.fileExternal(ctx, args.SessionId, method == "files.written")
+		if err == nil && method == "files.external" {
+			self.fileOpenedIn(args.SessionId, args.OpenIn, args.exited)
+		}
 	case "files.leave":
 		err = self.FileLeave(args.SessionId)
 	case "files.export":
@@ -76,8 +87,15 @@ func (self *Sidecar) FileEditorCall(ctx context.Context, method string, args *Fi
 	default:
 		return nil, errHarnessDesignNotAllowed
 	}
-	if answer.Editor != nil && !args.Documents {
-		answer.Editor.withoutDocument(self.fileEditorSettings())
+	if !args.Documents {
+		if answer.Editor != nil {
+			answer.Editor.withoutDocument(self.fileEditorSettings())
+		}
+		if answer.Card != nil {
+			for _, card := range answer.Card.Cards {
+				card.withoutDocument()
+			}
+		}
 	}
 	return answer, err
 }

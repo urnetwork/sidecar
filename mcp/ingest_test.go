@@ -12,6 +12,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -326,6 +327,19 @@ func TestEveryCutIsAGap(t *testing.T) {
 				env.t.Errorf("the cut line: %d entries %+v", len(transcripts), transcripts)
 			}
 		}},
+		{"a transcript line cut inside a token", sidecar.RecordCoverageGapTruncation, func(env *ingestTestEnv, harness *sidecartest.FakeHarness) {
+			line := "{\"long\":\"" + strings.Repeat("y", 990) + " "
+			env.writeTranscript("s1", line+"ur_sk_"+strings.Repeat("A7", 40)+"\"}\n")
+			env.server.settings.Ingest.PayloadByteCount = 1024
+			harness.Hook(harness.Payload("s1", "Stop", nil))
+			transcripts := env.writer.of(sidecar.RecordKindTranscript)
+			if len(transcripts) != 1 {
+				env.t.Fatalf("the cut line: %d entries %+v", len(transcripts), transcripts)
+			}
+			if body := transcripts[0].Body.(*protocol.TranscriptBody); !body.Truncated || strings.Contains(string(body.Lines), "ur_sk_") || !strings.HasPrefix(string(body.Lines), line) {
+				env.t.Errorf("the line cut inside a token is recorded as %q", body.Lines)
+			}
+		}},
 		{"a missed event while Locked", sidecar.RecordCoverageGapMissedEvent, func(env *ingestTestEnv, harness *sidecartest.FakeHarness) {
 			env.network.setState(sidecar.SidecarStateLocked)
 			harness.Hook(harness.Payload("s1", "Stop", nil))
@@ -376,6 +390,40 @@ func TestEveryCutIsAGap(t *testing.T) {
 		if !found {
 			t.Errorf("%s: the coverage does not name %s", c.name, c.code)
 		}
+	}
+}
+
+// A call that Claude Code says failed is a tool call with the error the model read for output, redacted, and exit code 1,
+// and one that ended has 0.
+func TestFailedToolCallIsRecorded(t *testing.T) {
+	env := newIngestTestEnv(t)
+	env.writeTranscript("s1", "{}\n")
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	if err := harness.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	input := map[string]any{"command": "make test"}
+	for _, payload := range [][]byte{
+		harness.Payload("s1", "PreToolUse", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": "toolu_1"}),
+		harness.Payload("s1", "PostToolUseFailure", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": "toolu_1",
+			"error": "Exit code 2\nkey=" + ingestTestSecret, "is_interrupt": false, "duration_ms": 12}),
+		harness.Payload("s1", "PostToolUse", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_response": "ok", "tool_use_id": "toolu_2"}),
+	} {
+		if err := harness.Hook(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := env.writer.of(sidecar.RecordKindToolCall)
+	if len(calls) != 2 {
+		t.Fatalf("%d tool calls recorded, want the failed one and the other", len(calls))
+	}
+	failed, ended := calls[0].Body.(*protocol.ToolCallBody), calls[1].Body.(*protocol.ToolCallBody)
+	if failed.ExitCode != 1 || !bytes.Contains(failed.Output, []byte("Exit code 2")) || !bytes.Contains(failed.Output, []byte("[REDACTED:")) ||
+		bytes.Contains(failed.Output, []byte(ingestTestSecret)) || !bytes.Contains(failed.Input, []byte("make test")) {
+		t.Errorf("the call that failed: exit code %d, input %s, output %s", failed.ExitCode, failed.Input, failed.Output)
+	}
+	if ended.ExitCode != 0 || !bytes.Contains(ended.Output, []byte("ok")) {
+		t.Errorf("the call that ended: exit code %d, output %s", ended.ExitCode, ended.Output)
 	}
 }
 
@@ -450,6 +498,39 @@ func TestTailResumesAfterRestart(t *testing.T) {
 	}
 }
 
+// A closed ingest waits for no run, whose wait would hold the network's Sidecar until it is due: not for one whose
+// network answers no more, as after a sign-out, nor for an event that comes later.
+func TestClosedIngestWaitsForNoRun(t *testing.T) {
+	env := newIngestTestEnv(t)
+	env.writeTranscript("s1", "{}\n")
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	harness.SessionStart("s1", "startup")
+	waits := func(timeout time.Duration) bool {
+		return slices.ContainsFunc(env.clock.PendingTimers(), env.clock.Now().Add(timeout).Equal)
+	}
+	idle, tail := sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout, env.server.settings.Ingest.TranscriptTailInterval
+	if !waits(idle) || !waits(tail) {
+		t.Fatalf("a run at work waits at %v, not for its idle coverage and its tail", env.clock.PendingTimers())
+	}
+	redactors := env.ingest.redactors
+	env.ingest.redactors = func(network McpNetwork) (*sidecar.Redactor, error) { return nil, errors.New("signed out") }
+	env.ingest.Close(t.Context())
+	if waits(idle) || waits(tail) {
+		t.Errorf("a closed ingest waits for a run at %v", env.clock.PendingTimers())
+	}
+	harness.Hook(harness.Payload("s1", "Stop", nil))
+	if waits(idle) || waits(tail) {
+		t.Errorf("an event after the close armed a wait at %v", env.clock.PendingTimers())
+	}
+	// nor for a session that starts after it, though its network answers
+	env.ingest.redactors = redactors
+	env.writeTranscript("s2", "{}\n")
+	harness.SessionStart("s2", "startup")
+	if waits(idle) || waits(tail) {
+		t.Errorf("a session begun after the close armed a wait at %v", env.clock.PendingTimers())
+	}
+}
+
 // A run with no SessionEnd is covered after CoverageIdleTimeout, and a later event re-opens it: its next coverage
 // supersedes, and the run file's note moves to it.
 func TestIdleCoverageThenContinues(t *testing.T) {
@@ -474,8 +555,18 @@ func TestIdleCoverageThenContinues(t *testing.T) {
 	if firstMillis == 0 {
 		t.Fatal("the run file does not note the coverage")
 	}
+	live := func() bool {
+		_, ok := env.ingest.threadSource(env.networkId, runId)
+		return ok
+	}
+	if live() || env.ingest.Capture(env.networkId, runId).EndedMillis == 0 {
+		t.Error("an idle run has not ended")
+	}
 	env.clock.Advance(time.Minute)
 	harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "again"}))
+	if !live() || env.ingest.Capture(env.networkId, runId).EndedMillis != 0 {
+		t.Error("a run that went on after an idle end still reads ended")
+	}
 	harness.SessionEnd("s1", "exit")
 	coverages = env.writer.of(sidecar.RecordKindCoverage)
 	if len(coverages) != 2 {
@@ -486,6 +577,208 @@ func TestIdleCoverageThenContinues(t *testing.T) {
 	}
 	if first, second := coverages[0].Body.(*protocol.Coverage), coverages[1].Body.(*protocol.Coverage); second.LastSeq <= first.LastSeq {
 		t.Errorf("the later coverage's range: %+v then %+v", first, second)
+	}
+}
+
+// The one coverage entry of the env's writer; fails when there is another count.
+func (self *ingestTestEnv) coverage() *protocol.Coverage {
+	self.t.Helper()
+	coverages := self.writer.of(sidecar.RecordKindCoverage)
+	if len(coverages) != 1 {
+		self.t.Fatalf("%d coverages", len(coverages))
+	}
+	return coverages[0].Body.(*protocol.Coverage)
+}
+
+// The hook events of a Claude Code session that has read nothing untrusted: its start and one prompt.
+func (self *ingestTestEnv) startedSession(sessionId string) (*sidecartest.FakeHarness, sidecar.Id) {
+	self.t.Helper()
+	self.writeTranscript(sessionId, "{}\n")
+	harness := self.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	if err := harness.SessionStart(sessionId, "startup"); err != nil {
+		self.t.Fatal(err)
+	}
+	if err := harness.Hook(harness.Payload(sessionId, "UserPromptSubmit", map[string]any{"prompt": "Fix the build"})); err != nil {
+		self.t.Fatal(err)
+	}
+	return harness, self.runOf("claude", sessionId)
+}
+
+// A coverage entry names every gap (M3's exit), so none is sealed while the run's file, which holds them, does not open:
+// the run idling while its network is Locked waits, and is covered once the file reads, the events the lock lost named
+// though no later event of the session came.
+func TestCoverageWaitsWhileTheRunFileIsLocked(t *testing.T) {
+	env := newIngestTestEnv(t)
+	harness, runId := env.startedSession("s1")
+	idle := sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout
+
+	runs := env.network.runs
+	env.network.setState(sidecar.SidecarStateLocked)
+	env.network.runs = nil
+	if err := harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "and then the tests"})); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(3*idle + time.Second)
+	if coverages := env.writer.of(sidecar.RecordKindCoverage); len(coverages) != 0 {
+		t.Fatalf("a run whose file does not open was covered: %+v", coverages[0].Body)
+	}
+
+	env.network.runs = runs
+	env.network.setState(sidecar.SidecarStateOnline)
+	env.clock.Advance(idle + time.Second)
+	coverage := env.coverage()
+	if !slices.Contains(coverage.Gaps, sidecar.RecordCoverageGapMissedEvent) {
+		t.Errorf("the coverage names no event the lock lost: %v", coverage.Gaps)
+	}
+	if env.runFile(runId).CoverageMillis == 0 {
+		t.Error("the run file does not note the coverage")
+	}
+}
+
+// A daemon closing while its network is Locked covers no run it cannot read: the run's next event finds it uncovered
+// and counts the downtime.
+func TestCloseLeavesARunWhoseFileIsLocked(t *testing.T) {
+	env := newIngestTestEnv(t)
+	_, runId := env.startedSession("s1")
+	runs := env.network.runs
+	env.network.runs = nil
+	env.ingest.Close(context.Background())
+	if coverages := env.writer.of(sidecar.RecordKindCoverage); len(coverages) != 0 {
+		t.Fatalf("a run whose file does not open was covered: %+v", coverages[0].Body)
+	}
+	env.network.runs = runs
+	env.restartIngest()
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	if err := harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "again"})); err != nil {
+		t.Fatal(err)
+	}
+	if !env.hasGap(runId, sidecar.RecordCoverageGapDowntime) {
+		t.Errorf("the run's gaps after the restart: %v", env.runFile(runId).Gaps)
+	}
+}
+
+// A run that lost its file lost the gaps in it, so its coverage names that one.
+func TestCoverageNamesALostRunFile(t *testing.T) {
+	env := newIngestTestEnv(t)
+	_, runId := env.startedSession("s1")
+	if err := env.network.store.Root().Remove("runs/" + runId.String()); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout + time.Second)
+	if coverage := env.coverage(); !slices.Equal(coverage.Gaps, []string{sidecar.RecordCoverageGapRunFileMissing}) {
+		t.Errorf("the coverage of a run with no file names %v", coverage.Gaps)
+	}
+}
+
+// An entry the record did not take covers nothing: the run is covered when the record takes one.
+func TestCoverageIsTriedAgainUntilItSeals(t *testing.T) {
+	env := newIngestTestEnv(t)
+	refused := errors.New("the record takes nothing")
+	var writerErr error
+	env.ingest = NewIngest(&IngestArgs{
+		Server:    env.server,
+		Writers:   func(network McpNetwork) (sidecar.RecordWriter, error) { return env.writer, writerErr },
+		Redactors: func(network McpNetwork) (*sidecar.Redactor, error) { return env.redactor, nil },
+		Record:    sidecar.DefaultSidecarSettings().Record,
+	})
+	harness, runId := env.startedSession("s1")
+	writerErr = refused
+	if err := harness.SessionEnd("s1", "exit"); err != nil {
+		t.Fatal(err)
+	}
+	if env.runFile(runId).CoverageMillis != 0 {
+		t.Error("the run file notes a coverage no record holds")
+	}
+	if ended := env.ingest.Capture(env.networkId, runId).EndedMillis; ended != 0 {
+		t.Errorf("a run whose coverage no record holds ended at %d", ended)
+	}
+	writerErr = nil
+	env.clock.Advance(sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout + time.Second)
+	if coverage := env.coverage(); !slices.ContainsFunc(coverage.Gaps, func(gap string) bool {
+		code, _, _ := sidecar.RecordCoverageGapParse(gap)
+		return code == sidecar.RecordCoverageGapMissedEvent
+	}) {
+		t.Errorf("the coverage names no entry the record refused: %v", coverage.Gaps)
+	}
+	if env.runFile(runId).CoverageMillis == 0 {
+		t.Error("the run file does not note the coverage")
+	}
+}
+
+// A run idling while nothing can be redacted is not forgotten: it is covered once the redactor is there.
+func TestIdleRunWaitsForItsRedactor(t *testing.T) {
+	env := newIngestTestEnv(t)
+	var redactorErr error
+	env.ingest = NewIngest(&IngestArgs{
+		Server:    env.server,
+		Writers:   func(network McpNetwork) (sidecar.RecordWriter, error) { return env.writer, nil },
+		Redactors: func(network McpNetwork) (*sidecar.Redactor, error) { return env.redactor, redactorErr },
+		Record:    sidecar.DefaultSidecarSettings().Record,
+	})
+	env.startedSession("s1")
+	idle := sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout
+	redactorErr = ErrIngestNoRedactor
+	env.clock.Advance(idle + time.Second)
+	if coverages := env.writer.of(sidecar.RecordKindCoverage); len(coverages) != 0 {
+		t.Fatal("covered with nothing to redact its last lines")
+	}
+	redactorErr = nil
+	env.clock.Advance(idle + time.Second)
+	env.coverage()
+}
+
+// The events of a session seen while Locked are counted at its run's first event after the unlock, which on a harness
+// that reports no start is the event that opens the run.
+func TestLockedEventsCountAtARunsFirstEvent(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		env := newIngestTestEnv(t)
+		codex := env.harnessIn(sidecartest.FakeHarnessCodex)
+		prompt := func(text string) {
+			t.Helper()
+			if err := codex.Hook(codex.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": text})); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if locked {
+			env.network.setState(sidecar.SidecarStateLocked)
+			prompt("Fix the build")
+			env.network.setState(sidecar.SidecarStateOnline)
+		}
+		prompt("and then the tests")
+		if counted := env.hasGap(env.runOf("codex", "s1"), sidecar.RecordCoverageGapMissedEvent); counted != locked {
+			t.Errorf("with events seen while Locked %t, the run's gaps are %v", locked, env.runFile(env.runOf("codex", "s1")).Gaps)
+		}
+	}
+}
+
+// An ingest state that does not read ends no capture: the run starts over, its transcript from the first line, and the
+// gap says so.
+func TestUnreadableIngestStateStartsOver(t *testing.T) {
+	env := newIngestTestEnv(t)
+	_, runId := env.startedSession("s1")
+	env.ingest.detach()
+	writer, err := env.network.store.Root().Create("ingest/" + runId.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte("no state")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	env.restartIngest()
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	before := len(env.writer.of(sidecar.RecordKindTranscript))
+	if err := harness.Hook(harness.Payload("s1", "Stop", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if transcripts := env.writer.of(sidecar.RecordKindTranscript); len(transcripts) != before+1 {
+		t.Errorf("%d transcript entries after the state was lost, %d before", len(transcripts), before)
+	}
+	if !env.hasGap(runId, sidecar.RecordCoverageGapDowntime) {
+		t.Errorf("the run's gaps: %v", env.runFile(runId).Gaps)
 	}
 }
 
@@ -580,6 +873,96 @@ func TestMcpCallObserved(t *testing.T) {
 	}
 }
 
+// A call of ur's that the daemon recorded is one tool_call, the daemon's: the hook that reports it writes no other, in
+// any harness's words, and a call the daemon did not record is the hook's (RECORD.md section 6.3).
+func TestObservedCallIsRecordedOnce(t *testing.T) {
+	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessGrok, sidecartest.FakeHarnessGemini,
+		sidecartest.FakeHarnessCopilot, sidecartest.FakeHarnessAgy} {
+		env := newIngestTestEnv(t)
+		env.server.settings.Ingest.ObservedCallCount = 2
+		harness := env.harnessIn(kind)
+		if err := harness.SessionStart("s1", "startup"); err != nil {
+			t.Fatal(err)
+		}
+		call := env.call(env.server.newSession(harness.RelayHello("")))
+		write := func(path string, reported bool) {
+			env.ingest.RecordMcpCall(t.Context(), call, "evs_write", []byte(`{"repo":"notes", "path":"`+path+`"}`), []byte(`{}`), 1, 2, nil)
+			if !reported {
+				return
+			}
+			if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": path, "repo": "notes"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(what string, want ...sidecar.RecordSource) {
+			t.Helper()
+			sources := []sidecar.RecordSource{}
+			for _, draft := range env.writer.of(sidecar.RecordKindToolCall) {
+				sources = append(sources, draft.Source)
+			}
+			if !slices.Equal(sources, want) {
+				t.Fatalf("%s: %s is recorded from %v, not %v", kind, what, sources, want)
+			}
+		}
+		const observed, hook = sidecar.RecordSourceObserved, sidecar.RecordSourceHook
+		write("a.md", true)
+		check("a write", observed)
+		write("a.md", true)
+		check("the same write again", observed, observed)
+		if capture := env.ingest.Capture(env.networkId, env.runOf(kind, "s1")); capture == nil || capture.ToolCounts["ur/evs_write"] != 2 {
+			t.Fatalf("%s: the run's card counts %+v", kind, capture)
+		}
+		if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": "b.md", "repo": "notes"}); err != nil {
+			t.Fatal(err)
+		}
+		check("a write the daemon did not record", observed, observed, hook)
+		// the oldest of three unreported calls is past the bound
+		write("c.md", false)
+		write("d.md", false)
+		write("e.md", true)
+		if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": "d.md", "repo": "notes"}); err != nil {
+			t.Fatal(err)
+		}
+		check("calls within the bound", observed, observed, hook, observed, observed, observed)
+		if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": "c.md", "repo": "notes"}); err != nil {
+			t.Fatal(err)
+		}
+		check("a call past the bound", observed, observed, hook, observed, observed, observed, hook)
+	}
+}
+
+// A session whose hooks nobody trusted is on the record all the same: its calls' coverage names the harness, with mcp
+// its one source, once it idles, and again after a later call. It is what ur doctor finds untrusted hooks by.
+func TestMcpCallWithoutHooks(t *testing.T) {
+	env := newIngestTestEnv(t)
+	harness := env.harnessIn(sidecartest.FakeHarnessCodex)
+	session := env.server.newSession(harness.RelayHello(""))
+	idle := sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout
+	var runId []byte
+	for count := 1; count <= 2; count += 1 {
+		env.ingest.RecordMcpCall(t.Context(), env.call(session), "evs_write", []byte(`{"repo":"notes"}`), nil, 1, 2, nil)
+		env.clock.Advance(idle / 2)
+		if coverages := env.writer.of(sidecar.RecordKindCoverage); len(coverages) != count-1 {
+			t.Fatalf("%d coverages before the session idled, want %d", len(coverages), count-1)
+		}
+		env.clock.Advance(idle/2 + time.Second)
+		coverages := env.writer.of(sidecar.RecordKindCoverage)
+		if len(coverages) != count {
+			t.Fatalf("%d coverages after the session idled, want %d", len(coverages), count)
+		}
+		coverage := coverages[count-1].Body.(*protocol.Coverage)
+		if coverage.Harness != "codex" || !slices.Equal(coverage.Sources, []string{sidecar.RecordCoverageSourceMcp}) {
+			t.Errorf("the coverage names harness %q and sources %q", coverage.Harness, coverage.Sources)
+		}
+		if count == 1 {
+			runId = coverage.RunId
+		}
+		if !bytes.Equal(coverage.RunId, runId) {
+			t.Errorf("a later call of the session is another run's: %x, not %x", coverage.RunId, runId)
+		}
+	}
+}
+
 // A hook's scan of the restore point writes a change entry with hashes and attribution, and a blob of the after
 // bytes, once per hash.
 func TestScanWritesChangeAndBlob(t *testing.T) {
@@ -621,6 +1004,38 @@ func TestScanWritesChangeAndBlob(t *testing.T) {
 	harness.SessionEnd("s1", "exit")
 	if coverage := env.writer.of(sidecar.RecordKindCoverage); len(coverage) != 1 || !slices.Contains(coverage[0].Body.(*protocol.Coverage).Sources, sidecar.RecordCoverageSourceScan) {
 		t.Errorf("the coverage's sources: %+v", coverage)
+	}
+}
+
+// A change entry names the commit its interval started from and the commits made in it, so whoever holds it can tell the
+// fix from what it was made on (RECORD.md's ChangeBody).
+func TestChangeNamesTheCommitItStartedFrom(t *testing.T) {
+	restoreEnv := newRestoreTestEnv(t)
+	env := newIngestTestEnv(t)
+	env.cwd = restoreEnv.dir
+	env.restore = NewRestorePoints(&RestorePointsArgs{Clock: env.clock, Ingest: env.server.settings.Ingest})
+	env.install()
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	harness.SessionStart("s1", "startup")
+	head := func() string { return strings.TrimSpace(restoreEnv.git("rev-parse", "HEAD")) }
+	want := []*protocol.ChangeBody{}
+	for _, content := range []string{"one\n2\nthree\n", "one\n2\n3\n"} {
+		base := head()
+		harness.ToolCall("s1", true, "Bash", map[string]any{"command": "git commit"})
+		restoreEnv.write("committed.txt", content)
+		restoreEnv.git("commit", "-q", "-a", "-m", content)
+		harness.ToolCall("s1", false, "Bash", map[string]any{"command": "git commit"})
+		want = append(want, &protocol.ChangeBody{BaseCommit: base, Commits: []string{head()}})
+	}
+	changes := env.writer.of(sidecar.RecordKindChange)
+	if len(changes) != len(want) {
+		t.Fatalf("%d change entries, want %d", len(changes), len(want))
+	}
+	for index, entry := range changes {
+		change := entry.Body.(*protocol.ChangeBody)
+		if change.BaseCommit != want[index].BaseCommit || !slices.Equal(change.Commits, want[index].Commits) {
+			t.Errorf("change %d is %v on %s, want %v on %s", index, change.Commits, change.BaseCommit, want[index].Commits, want[index].BaseCommit)
+		}
 	}
 }
 
@@ -678,6 +1093,12 @@ func TestInstructionsLoadedRestatesContext(t *testing.T) {
 	if len(contexts) != 2 || contexts[0].Body.(*protocol.ContextBody).HarnessVersion != "9.9.9-test" || contexts[1].Body.(*protocol.ContextBody).HarnessVersion != "9.9.9-test" {
 		t.Errorf("Cursor's version: %+v", contexts)
 	}
+	// its run file names it too, for an agent's report of a failure
+	if runs, err := cursorEnv.network.Runs(); err != nil {
+		t.Fatal(err)
+	} else if files, err := runs.List(t.Context()); err != nil || len(files) != 1 || files[0].HarnessVersion != "9.9.9-test" {
+		t.Errorf("the run file of Cursor's session: %+v, %v", files, err)
+	}
 }
 
 // A changed file past Ingest.FileByteCount goes in the change row by its path alone, with no hash, since its bytes are
@@ -720,9 +1141,9 @@ func (self *ingestTestRunView) RunTainted(runId sidecar.Id) bool {
 	return self.network.runs.Tainted(runId)
 }
 
-// RECORD's own writer onto sidecartest.FakeRecordStreams, its journal in store, and the member's vault it writes. A nil
-// spool is a device's that stays unlocked, so no draft spools.
-func newIngestTestRecord(t *testing.T, clock sidecar.Clock, store sidecar.SidecarStore, spool sidecar.RecordSpool, runs sidecar.RecordRunView) (*sidecar.SidecarRecord, sidecar.Id) {
+// What RECORD's own writer runs on in a test, over sidecartest.FakeRecordStreams, its journal in store, and the
+// member's vault it writes. A nil spool is a device's that stays unlocked, so no draft spools.
+func newIngestTestRecordArgs(t *testing.T, clock sidecar.Clock, store sidecar.SidecarStore, spool sidecar.RecordSpool, runs sidecar.RecordRunView) (*sidecar.SidecarRecordArgs, sidecar.Id) {
 	t.Helper()
 	streams := sidecartest.NewFakeRecordStreams(clock, nil, nil)
 	vaultId, err := streams.NewRepo(t.Context())
@@ -753,7 +1174,7 @@ func newIngestTestRecord(t *testing.T, clock sidecar.Clock, store sidecar.Sideca
 		}},
 		Vaults: map[sidecar.Id]sidecar.Id{memberId: vaultId},
 	})
-	record, err := sidecar.OpenSidecarRecord(t.Context(), &sidecar.SidecarRecordArgs{
+	return &sidecar.SidecarRecordArgs{
 		SidecarId:         sidecarId,
 		IdentityPublicKey: publicKey,
 		Store:             store,
@@ -771,11 +1192,29 @@ func newIngestTestRecord(t *testing.T, clock sidecar.Clock, store sidecar.Sideca
 		Auth:     func() sidecar.RecordAuthView { return auth.Tip() },
 		Clock:    clock,
 		Settings: sidecar.DefaultSidecarSettings().Record,
-	})
+	}, vaultId
+}
+
+// RECORD's own writer on newIngestTestRecordArgs.
+func newIngestTestRecord(t *testing.T, clock sidecar.Clock, store sidecar.SidecarStore, spool sidecar.RecordSpool, runs sidecar.RecordRunView) (*sidecar.SidecarRecord, sidecar.Id) {
+	t.Helper()
+	args, vaultId := newIngestTestRecordArgs(t, clock, store, spool, runs)
+	record, err := sidecar.OpenSidecarRecord(t.Context(), args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return record, vaultId
+}
+
+// newIngestTestRecordArgs of env's network, with no spool: a record opened ready for direct writes on an unlocked device
+// spools nothing.
+func (self *ingestTestEnv) recordArgs(t *testing.T) (*sidecar.SidecarRecordArgs, sidecar.Id) {
+	t.Helper()
+	store, err := self.network.LocalStore().Directory("record", "record")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newIngestTestRecordArgs(t, self.clock, store, nil, &ingestTestRunView{network: self.network})
 }
 
 // A scripted run through RECORD's own writer onto sidecartest.FakeRecordStreams: every draft Ingest makes passes
@@ -784,11 +1223,11 @@ func newIngestTestRecord(t *testing.T, clock sidecar.Clock, store sidecar.Sideca
 func TestIngestOnRecordStreams(t *testing.T) {
 	env := newIngestTestEnv(t)
 	ctx := context.Background()
-	store, err := env.network.LocalStore().Directory("record", "record")
+	recordArgs, vaultId := env.recordArgs(t)
+	record, err := sidecar.OpenSidecarRecord(ctx, recordArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, vaultId := newIngestTestRecord(t, env.clock, store, nil, &ingestTestRunView{network: env.network})
 	env.ingest = NewIngest(&IngestArgs{
 		Server:    env.server,
 		Writers:   func(network McpNetwork) (sidecar.RecordWriter, error) { return record.Writer(), nil },
@@ -850,8 +1289,8 @@ func TestIngestOnRecordStreams(t *testing.T) {
 		}
 		if kind == sidecar.RecordKindCoverage {
 			coverage = &protocol.Coverage{}
-			if err := proto.Unmarshal(entry.Body, coverage); err != nil {
-				t.Fatal(err)
+			if err := proto.Unmarshal(entry.Body, coverage); err != nil || coverage.GetRulesVersion() != sidecar.ScrubRulesVersion {
+				t.Fatalf("the coverage names version %d of the rules: %v", coverage.GetRulesVersion(), err)
 			}
 			continue
 		}
@@ -924,15 +1363,54 @@ func TestScrubAttachedSessionUsesList(t *testing.T) {
 	if len(env.writer.of(sidecar.RecordKindTranscript)) == 0 {
 		t.Fatal("missing transcript")
 	}
-	for _, draft := range env.writer.drafts {
-		body, err := proto.Marshal(draft.Body)
-		if err != nil || bytes.Contains(body, []byte(value)) || bytes.Contains(body, []byte(envValue)) {
-			t.Fatalf("unredacted session data in %s", draft.Kind)
+	kinds := func(drafts []*sidecar.RecordDraft, value string) map[sidecar.RecordKind]bool {
+		held := map[sidecar.RecordKind]bool{}
+		for _, draft := range drafts {
+			body, err := proto.Marshal(draft.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(body, []byte(value)) {
+				held[draft.Kind] = true
+			}
 		}
+		return held
+	}
+	if held := kinds(env.writer.drafts, value); len(held) != 0 {
+		t.Fatalf("a redacted value is sealed as written in %v", held)
+	}
+	if held := kinds(env.writer.drafts, envValue); !held[sidecar.RecordKindTranscript] || !held[sidecar.RecordKindContext] {
+		t.Fatalf("a value nobody answered for is sealed as written in %v alone", held)
 	}
 	view, err := list.List()
 	if err != nil || len(view.Asks) != 1 || view.Asks[0].RunId == nil || *view.Asks[0].RunId != env.runOf("claude", "s1") {
 		t.Fatal("the question did not belong to the attached run")
+	}
+
+	// once the person redacts it, no session's entries hold it
+	decisions := []*sidecar.RedactionDecision{}
+	for _, entry := range view.Entries {
+		if entry.State == sidecar.RedactionStateAsked {
+			decisions = append(decisions, &sidecar.RedactionDecision{EntryId: entry.Id, Answer: sidecar.RedactionAnswerRedact})
+		}
+	}
+	if _, err := list.Decide(decisions); err != nil || len(decisions) != 1 {
+		t.Fatalf("%d values were asked about: %v", len(decisions), err)
+	}
+	before := len(env.writer.drafts)
+	env.writeTranscript("s2", `{"text":"`+value+" "+envValue+`"}`+"\n")
+	harness.SessionStart("s2", "startup")
+	harness.Hook(harness.Payload("s2", "UserPromptSubmit", map[string]any{"prompt": "use " + value + " " + envValue}))
+	harness.SessionEnd("s2", "exit")
+	after := env.writer.drafts[before:]
+	if !slices.ContainsFunc(after, func(draft *sidecar.RecordDraft) bool { return draft.Kind == sidecar.RecordKindTranscript }) {
+		t.Fatal("missing the second session's transcript")
+	}
+	if held := kinds(after, envValue); len(held) != 0 {
+		t.Fatalf("a value the person redacted is sealed as written in %v", held)
+	}
+	if view, err := list.List(); err != nil || len(view.Asks) != 1 || view.Asks[0].Open() {
+		t.Fatalf("an answered value was asked about again: %+v, %v", view, err)
 	}
 	if raw, err := os.ReadFile(path); err != nil || !bytes.Contains(raw, []byte(value)) {
 		t.Fatal("changed a harness-owned transcript without consent")

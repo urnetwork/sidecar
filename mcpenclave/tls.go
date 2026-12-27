@@ -29,8 +29,8 @@ type TlsKey struct {
 	spkiSha256 [sha256.Size]byte
 }
 
-// A new P-384 key from random (nil is crypto/rand's), made in this process, as every published name's key is (DESIGN.md
-// §2.6's Algorithms).
+// A new P-384 key from random (nil is crypto/rand's), made in this process, as every published name's key is: its certificate
+// rests on no 256-bit curve (DESIGN.md §2.6's Algorithms, owner decision 821).
 func NewTlsKey(random io.Reader) (*TlsKey, error) {
 	if random == nil {
 		random = cryptorand.Reader

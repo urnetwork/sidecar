@@ -108,16 +108,24 @@ func (self *Sidecar) Pair(ctx context.Context, childJwt string) error {
 // The generation the keychain's identity record names now, which a pairing or an enrollment just bound and the run
 // loop moves to; 0 before an identity or while the keychain cannot be read.
 func (self *Sidecar) BoundGeneration() int64 {
+	if identity := self.boundIdentity(); identity != nil {
+		return identity.Generation
+	}
+	return 0
+}
+
+// The identity the keychain names now, which the run loop may not have moved to; nil where BoundGeneration answers 0.
+func (self *Sidecar) boundIdentity() *SidecarIdentity {
 	networkId := self.enrolledNetworkId()
 	if self.instance == nil || networkId == nil || self.isStartingOver(networkId) {
-		return 0
+		return nil
 	}
 	record, err := loadSidecarIdentity(self.instance.secrets(*networkId, sidecarCoreSecretsNamespace))
 	if err != nil {
-		return 0
+		return nil
 	}
 	defer record.keys.erase()
-	return record.identity.Generation
+	return record.identity.clone()
 }
 
 // Pair's work, answering the generation bound.
@@ -131,6 +139,9 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	}
 	if self.isStartingOver(self.enrolledNetworkId()) {
 		return self.pairNewDevice(ctx, childJwt)
+	}
+	if err := self.awaitUnlockReconciled(ctx); err != nil {
+		return 0, err
 	}
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
@@ -213,7 +224,9 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	childApi := self.sidecarApi.withByJwt(childJwt)
 	// keeps nothing, removes the child best effort with its own token, and answers cause
 	abandon := func(cause error) (int64, error) {
-		if err := childApi.RemoveClient(ctx, clientId); err != nil {
+		removeCtx, cancel := self.abandonContext(ctx)
+		defer cancel()
+		if err := childApi.RemoveClient(removeCtx, clientId); err != nil {
 			self.log.Warningf("[identity]an abandoned pairing's child was not removed: %s", err)
 		}
 		return 0, cause
@@ -230,11 +243,7 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 		return abandon(err)
 	}
 	if previous != nil {
-		err := self.changeBinding(ctx, previous, keys, signedBinding, childJwt, previousByJwt, source, false, nil)
-		if err != nil {
-			return 0, err
-		}
-		return generation, nil
+		return self.changeBinding(ctx, previous, keys, signedBinding, childJwt, previousByJwt, source, false, nil)
 	}
 	testHookBarrier("identity.pair.bind.before", sidecarId.String())
 	boundGeneration, err := childApi.Bind(ctx, signedBinding)
@@ -246,37 +255,15 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 		return abandon(fmt.Errorf("%w: api bound generation %d, not %d", ErrSidecarApiReply, boundGeneration, generation))
 	}
 
-	// the binding recorded: the keychain first, sidecar.json last of all
-	if _, err := self.instance.createKeychain(networkId); err != nil {
-		return abandon(err)
-	}
-	secrets := self.instance.secrets(networkId, sidecarCoreSecretsNamespace)
-	if _, err := persistSidecarIdentity(secrets, keys, signedBinding); err != nil {
-		return abandon(err)
-	}
-	if err := persistSidecarByJwt(secrets, childJwt); err != nil {
-		return abandon(err)
-	}
-	if readerKeySeed != nil {
-		if err := secrets.Put(sidecarReaderKeyRecordName, readerKeySeed); err != nil {
-			return abandon(err)
-		}
-	}
-	connectInstanceId, ok := self.connectInstanceIdOf(networkId)
-	if !ok {
-		connectInstanceId = NewId()
-	}
-	memberId, _ := sidecarClientMemberId(childJwt, networkId)
 	testHookBarrier("identity.pair.record.before", sidecarId.String())
-	err = self.instance.commitEnrollment(SidecarNetworkRecord{
-		NetworkId:         networkId,
-		ClientId:          clientId,
-		SidecarId:         sidecarId,
-		ConnectInstanceId: connectInstanceId,
-		Child:             true,
-		Generation:        generation,
-		MemberId:          memberId,
-	}, false, nil)
+	// the binding recorded: the keychain first, sidecar.json last of all, over what an enrollment that was cut off left
+	err = self.persistFirstEnrollment(ctx, &sidecarFirstEnrollment{
+		record: SidecarNetworkRecord{
+			NetworkId: networkId, ClientId: clientId, SidecarId: sidecarId, Generation: generation, Child: true,
+		},
+		keys: keys, binding: signedBinding, byJwt: childJwt, readerKeySeed: readerKeySeed,
+		knownNetwork: knownNetworkId != nil,
+	})
 	testHookBarrier("identity.pair.record.after", sidecarId.String())
 	if err != nil {
 		return abandon(err)

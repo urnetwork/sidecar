@@ -181,15 +181,17 @@ type storageProgramKeeper struct {
 
 // What the store's side opens a store with.
 type storageProgramStoreArgs struct {
-	Id        Id                      `json:"id"`
-	Place     string                  `json:"place"`
-	NetworkId Id                      `json:"network_id"`
-	PlaceId   Id                      `json:"place_id"`
-	Settings  *SidecarStorageSettings `json:"settings"`
-	AppHost   bool                    `json:"app_host"`
-	Network   bool                    `json:"network"`
-	ReadOnly  bool                    `json:"read_only"`
-	Host      *storageProgramHostNow  `json:"host"`
+	Id        Id     `json:"id"`
+	Place     string `json:"place"`
+	NetworkId Id     `json:"network_id"`
+	PlaceId   Id     `json:"place_id"`
+	// See StorageHeldArgs.GenesisSha256.
+	GenesisSha256 []byte                  `json:"genesis_sha256,omitempty"`
+	Settings      *SidecarStorageSettings `json:"settings"`
+	AppHost       bool                    `json:"app_host"`
+	Network       bool                    `json:"network"`
+	ReadOnly      bool                    `json:"read_only"`
+	Host          *storageProgramHostNow  `json:"host"`
 }
 
 // What a store reads of its Sidecar with no wait, sent again whenever it may have changed.
@@ -207,7 +209,7 @@ func newStorageProgramHostNow(storeId Id, host StorageHeldHost) *storageProgramH
 	return now
 }
 
-// See StorageKeeper.
+// See StorageKeeper. The support log is this program's: of the store's events it hears that it did not open.
 func (self *storageProgramKeeper) OpenHeld(ctx context.Context, args *StorageHeldArgs) (StorageHeld, error) {
 	settings := *args.Settings
 	store := &storageProgramHeldStore{
@@ -216,11 +218,12 @@ func (self *storageProgramKeeper) OpenHeld(ctx context.Context, args *StorageHel
 	// the store asks its host as it opens
 	self.page.hosts.set(store.id, store)
 	hold, err := self.page.side.hold(ctx, "open", &storageProgramStoreArgs{
-		Id: store.id, Place: self.place, NetworkId: args.NetworkId, PlaceId: args.PlaceId, Settings: args.Settings,
+		Id: store.id, Place: self.place, NetworkId: args.NetworkId, PlaceId: args.PlaceId, GenesisSha256: args.GenesisSha256, Settings: args.Settings,
 		AppHost: args.AppHost, Network: args.Network, ReadOnly: args.ReadOnly, Host: newStorageProgramHostNow(store.id, args.Host),
 	}, &store.directory, nil)
 	if err != nil {
 		self.page.hosts.remove(store.id)
+		SupportLogOrNone(args.SupportLog).Event(SupportLogCodeStorageOpenFailed)
 		return nil, err
 	}
 	store.hold = hold
@@ -845,7 +848,7 @@ func (self *storageProgramHeldStore) Export(ctx context.Context, args *StorageHe
 	})
 	defer self.page.folders.remove(ref.Id)
 	exported := &storageProgramExported{}
-	err := self.page.side.call(ctx, "export", &storageProgramStoreCall{Id: self.id, Folder: ref}, exported, storageProgramProgress(args.Progress))
+	err := self.page.side.call(ctx, "export", &storageProgramStoreCall{Id: self.id, SidecarId: args.ExporterId, Folder: ref}, exported, storageProgramProgress(args.Progress))
 	if err != nil {
 		return nil, err
 	}

@@ -144,6 +144,19 @@ func TestRenderApprovalRequestNamesTheRefilePredecessor(t *testing.T) {
 		fields["publish_generation"] != hex.EncodeToString(action.GetPublishGeneration()) {
 		t.Errorf("the card shows %v", fields)
 	}
+	if fields["open_routes"] != "false" || fields["visitor_pays"] != "0 (off)" {
+		t.Errorf("the card hides what the re-file clears: %v", fields)
+	}
+	set := testRefilePublishAction()
+	set.Audience, set.OpenRoutes, set.VisitorPays = uint32(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS), true, uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK)
+	setRequest, err := ParseStoredApprovalRequest(testSignInRenderRequest(t, set))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := RenderApprovalRequest(setRequest).Text(); strings.Count(text, "open_routes: ") != 1 || !strings.Contains(text, "open_routes: true") ||
+		strings.Count(text, "visitor_pays: ") != 1 || !strings.Contains(text, "visitor_pays: 2 (ask)") {
+		t.Errorf("the card of a re-file that sets both:\n%s", text)
+	}
 	if render.Version != canonicalActionVersionTlsRefile || render.KindName != "publish" || !render.Whole() {
 		t.Errorf("version %d, kind %s, whole %t", render.Version, render.KindName, render.Whole())
 	}

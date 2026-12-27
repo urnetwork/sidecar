@@ -128,6 +128,8 @@ type DelegationState struct {
 	// For a forwarding Delegation (§7.9's forwarding row), the sidecar it forwards for, else nil: it has no tags, no
 	// agents and no admission authority, and its NotAfter is zero.
 	ForwardSidecarId []byte
+	// It lets in what a Go app runs on, and is no auth key's.
+	GoApp bool
 	// The position of that sidecar's newer forwarding Delegation, which superseded this one; 0 for none.
 	SupersededAt uint64
 }
@@ -163,14 +165,18 @@ func (self *ConfigState) AgentRevokePlan(agentId Id, act AgentAct, compromise bo
 	}
 	switch act {
 	case AgentActRevoke:
-		if plan.Revoked {
-			return nil, ErrAgentPlanNothing
-		}
 		reason := bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED
 		if compromise {
 			reason = bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE
 			if sinceN == 0 {
 				plan.SinceN = row.GetAdmittedAt()
+			}
+		}
+		// as for a member's own device (deriveDeviceRevoke), an agent already revoked, an enclave that stopped for one, is
+		// revoked again only as compromised, and only from an earlier entry than its compromise that stands
+		if plan.Revoked {
+			if standing := deviceRevokeStandingSince(row); !compromise || standing != 0 && standing <= plan.SinceN {
+				return nil, ErrAgentPlanNothing
 			}
 		}
 		revoke := &bridge.SidecarRevoke{SidecarId: agentId.Bytes(), Reason: reason}
@@ -264,6 +270,7 @@ func (self *ConfigState) DelegationStates() []*DelegationState {
 			KeyDroppedAt: delegation.GetKeyDroppedAt(),
 			EndedAt:      delegation.GetEndedAt(),
 			SupersededAt: delegation.GetSupersededAt(),
+			GoApp:        configDelegationRowGoApp(delegation),
 		}
 		if ConfigDelegationRowForwards(delegation) {
 			state.ForwardSidecarId = bytes.Clone(delegation.GetForwardSidecarId())
@@ -312,6 +319,8 @@ func (self *ConfigState) DelegationRevokeStatement(delegationId []byte, leaked b
 }
 
 // The position of the first entry this state retains at or after at, for a --since given as a time; false when none.
+// Where it retains none older, the log may have folded entries from then away, so it is the position after the newest
+// one known to be older, as a stolen device's is (ConfigLog.proposedSince).
 func (self *ConfigState) positionSince(at time.Time) (uint64, bool) {
 	if self.history == nil {
 		return 0, false
@@ -320,10 +329,18 @@ func (self *ConfigState) positionSince(at time.Time) (uint64, bool) {
 	if view == nil {
 		return 0, false
 	}
+	olderKept := false
 	for _, kept := range view.entries {
-		if kept != nil && at.UnixMilli() <= kept.entry.GetTimeMs() {
+		if kept == nil {
+			continue
+		}
+		if at.UnixMilli() <= kept.entry.GetTimeMs() {
+			if !olderKept {
+				return min(kept.n, self.positionAfterOlder(at.UnixMilli())), true
+			}
 			return kept.n, true
 		}
+		olderKept = true
 	}
 	return 0, false
 }

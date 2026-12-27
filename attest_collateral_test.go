@@ -704,7 +704,7 @@ func TestCollateralRefsAreCanonical(t *testing.T) {
 		method string
 		url    string
 	}{
-		{vendor: ComputePolicyVendorIntel, name: AttestCollateralIntelTdxQeIdentity, params: nil, method: http.MethodGet, url: "https://pcs.intel.example/tdx/certification/v4/qe/identity"},
+		{vendor: ComputePolicyVendorIntel, name: AttestCollateralIntelTdxQeIdentity, params: nil, method: http.MethodGet, url: "https://pcs.intel.example/tdx/certification/v4/qe/identity?update=early"},
 		{vendor: ComputePolicyVendorIntel, name: AttestCollateralIntelPckCrl, params: map[string]string{AttestCollateralParamCa: AttestCollateralIntelCaProcessor}, method: http.MethodGet, url: "https://pcs.intel.example/sgx/certification/v4/pckcrl?ca=processor&encoding=der"},
 		{vendor: ComputePolicyVendorIntel, name: AttestCollateralIntelRootCaCrl, params: nil, method: http.MethodGet, url: "https://certificates.intel.example/IntelSGXRootCA.der"},
 		{vendor: ComputePolicyVendorAmd, name: AttestCollateralAmdVlekCrl, params: map[string]string{AttestCollateralParamProduct: ComputePolicyAmdGenoa}, method: http.MethodGet, url: "https://kds.amd.example/vlek/v1/Genoa/crl"},

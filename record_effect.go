@@ -12,6 +12,7 @@
 //	evs        agent_config_write and _delete, alias_create, _delete  EVS1-M3-01's EvsRepo.Lookup
 //	restore    restore                                                MCP-M3-22
 //	sender     mail_tls_unauthenticated                               SmtpTlsPolicy.Lookup, registered by SMTP-M9-07
+//	harness    threads_finish                                         Harness.threadFinishLookup
 //
 // A kind with no registered Lookup is refused before its Reserve, so no use is taken that a restart could not
 // reconcile. A gate kind's effect is presented to §8.10's server gate, which consumes the use in the effect's own
@@ -93,6 +94,8 @@ type ApprovalSpend struct {
 	Decisions [][]byte
 	// The action the decisions hash, as stored: the use's own, or the template it falls inside.
 	Action []byte
+	// The request they decide, as stored, which another device needs to hold them to it (git_host_device.go).
+	Request []byte
 	// What the approved request binds beside its action, the socket name, local port, weight and ALPNs every decision's
 	// request_sha256 covers (QD-740, QD-772), which the effect applies; nil for none.
 	Detail *SidecarActionDetail
@@ -107,7 +110,7 @@ type approvalSpendContextKey struct{}
 
 // ctx carrying spend, a copy.
 func withApprovalSpend(ctx context.Context, spend *ApprovalSpend) context.Context {
-	copied := &ApprovalSpend{ApprovalId: spend.ApprovalId, Action: bytes.Clone(spend.Action), Detail: spend.Detail.clone(), Retry: spend.Retry, Last: spend.Last}
+	copied := &ApprovalSpend{ApprovalId: spend.ApprovalId, Action: bytes.Clone(spend.Action), Request: bytes.Clone(spend.Request), Detail: spend.Detail.clone(), Retry: spend.Retry, Last: spend.Last}
 	for _, decision := range spend.Decisions {
 		copied.Decisions = append(copied.Decisions, bytes.Clone(decision))
 	}

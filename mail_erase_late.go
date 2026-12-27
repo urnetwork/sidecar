@@ -314,7 +314,12 @@ func (self *MailIngestor) reconcileErased(ctx context.Context) error {
 		}
 	}
 	steps, err := self.eraser.Resume(ctx)
-	if err == nil && !slices.ContainsFunc(steps, func(step *MailErasure) bool { return step.State != MailErasureDone }) {
+	if err != nil || slices.ContainsFunc(steps, func(step *MailErasure) bool { return step.State != MailErasureDone }) {
+		return err
+	}
+	// An erasure the pass left journaled moves neither ref when it can go on, so the next pass has to try it.
+	waits, err := self.eraser.journal.waits()
+	if err == nil && !waits {
 		self.reconciledMain, self.reconciledErasure = mainVersion, erasureVersion
 	}
 	return err

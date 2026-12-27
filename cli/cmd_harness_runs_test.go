@@ -23,6 +23,8 @@ type testUrHarnessRunsTarget struct {
 	asked          []*sidecar.HarnessRunsParams
 	expiries       []bool
 	switches       []bool
+	planned        []*sidecar.SessionPruneSpec
+	pruned         []*sidecar.SessionPruneSpec
 	underHarness   bool
 	ancestryChecks int
 }
@@ -59,6 +61,33 @@ func (self *testUrHarnessRunsTarget) harnessRunsAutoExpire(ctx context.Context, 
 	defer self.stateLock.Unlock()
 	self.switches = append(self.switches, params.On && confirmed)
 	return nil
+}
+
+func (self *testUrHarnessRunsTarget) harnessRunsPrunePlan(_ context.Context, _ *sidecar.Sidecar, spec *sidecar.SessionPruneSpec) (*sidecar.SessionPrunePlan, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.planned = append(self.planned, spec)
+	return &sidecar.SessionPrunePlan{}, nil
+}
+
+func (self *testUrHarnessRunsTarget) harnessRunsPrune(_ context.Context, _ *sidecar.Sidecar, spec *sidecar.SessionPruneSpec) (*sidecar.SessionPruned, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.pruned = append(self.pruned, spec)
+	return &sidecar.SessionPruned{Erased: spec.EntryIds}, nil
+}
+
+// A hosted network can near its cap by bytes no expiry frees: the warning still names the largest run, and offers none.
+func TestUrHarnessRunsOffersNoEmptyExpiry(t *testing.T) {
+	cli, stdout, _ := newTestUrCli("")
+	run := &sidecar.SessionRunSize{RunId: sidecar.NewId(), NodeCount: 1, NodeByteCount: 1024}
+	printUrHarnessRuns(cli, &sidecar.SessionSizes{Runs: []*sidecar.SessionRunSize{run}, Largest: []*sidecar.SessionRunSize{run}, Caps: &sidecar.SessionCapState{
+		StorageLimit: 8 * 1024 * 1024, NetworkCap: 7 * 1024 * 1024, NetworkUsed: 7 * 1024 * 1024, MemberShare: 1, MemberCap: 8 * 1024 * 1024, MemberUsed: 1024 * 1024, Warning: sidecar.SessionCapNetwork}})
+	out := stdout.String()
+	if !strings.Contains(out, "warning: history is near the network cap; the largest runs:\n  "+run.RunId.String()) ||
+		!strings.Contains(out, "expiring blobs frees nothing") || strings.Contains(out, "frees 0 B") {
+		t.Fatalf("the view:\n%s", out)
+	}
 }
 
 // The runs print their nodes' and blobs' bytes apart, what is held back, the totals and the warning naming the largest
@@ -150,7 +179,7 @@ func TestUrHarnessRunsSearchRefusesHookAndHarnessBeforeReading(t *testing.T) {
 
 // A confirmed native app call reaches the selected member's Sidecar and searches a held run.
 func TestUrHarnessRunsSearchReadsSelectedMemberVault(t *testing.T) {
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	runs, err := running.Runs()
 	if err != nil {
@@ -224,5 +253,34 @@ func TestUrHarnessRunsSearchReadsSelectedMemberVault(t *testing.T) {
 	var refusal *sidecar.DaemonRpcError
 	if !errors.As(err, &refusal) || refusal.Code != sidecar.DaemonRpcFailedPrecondition || strings.Contains(err.Error(), text) {
 		t.Fatalf("another selected network returned %v", err)
+	}
+}
+
+// A prune or its plan that waits for the network's log gets no record once its caller has left, so it goes no further.
+func TestUrHarnessRunsRecordAnswersNoCallerThatLeft(t *testing.T) {
+	world := newTestUrFollowWorldWithSettings(t, 1, func() *sidecar.SidecarSettings {
+		return testUrHostedDaemonSettings(sidecar.DefaultSidecarSettings())
+	})
+	api, err := world.net.Api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the log is not read while the test runs
+	held := make(chan struct{})
+	defer close(held)
+	api.SetRouteGate(func(method string, path string) bool {
+		if strings.HasPrefix(path, "/network/config/") {
+			select {
+			case <-held:
+			case <-world.ctx.Done():
+			}
+		}
+		return true
+	})
+	running := world.host(world.networks[0], nil)
+	ctx, leave := context.WithCancel(t.Context())
+	leave()
+	if record, err := urHarnessRunsRecord(ctx, running); record != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a caller that left has the record %t: %v", record != nil, err)
 	}
 }

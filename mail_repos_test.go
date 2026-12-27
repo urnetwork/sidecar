@@ -79,6 +79,16 @@ func (self *mailReposTestWorld) serveRepo(writer http.ResponseWriter, request *h
 		evsTestRefuse(writer, &evsTestRefusal{status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}})
 		return
 	}
+	refusals := map[protocol.EvsRepoState]protocol.EvsRefusalCode{
+		protocol.EvsRepoState_EVS_REPO_DELETED:   protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED,
+		protocol.EvsRepoState_EVS_REPO_SHREDDING: protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING,
+		protocol.EvsRepoState_EVS_REPO_SHREDDED:  protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING,
+		protocol.EvsRepoState_EVS_REPO_MOVED:     protocol.EvsRefusalCode_EVS_REFUSAL_MOVED,
+	}
+	if code, refused := refusals[state]; refused {
+		evsTestRefuse(writer, &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: code}})
+		return
+	}
 	body, _ := proto.Marshal(&protocol.EvsRepoObject{RepoId: repoId, State: state})
 	writer.Write(body)
 }
@@ -806,6 +816,7 @@ func newMailGroupReplacementTest(t *testing.T) *mailGroupReplacementTest {
 			t.Fatal(err)
 		}
 		authority.own(repoId, adminDeviceId)
+		world.setKeyed(adminDeviceId, repoId, true)
 	}
 	fixture.putGroup(t, fixture.groupRepoId, nil)
 	return fixture
@@ -1330,5 +1341,40 @@ func TestMailReposCreationThatFoldedAsTheOtherMailcfgIsNotReadAsAsked(t *testing
 	}
 	if _, err := otherRepos.EnsureMailConfig(ctx); !errors.Is(err, ErrMailReposConfigWriter) {
 		t.Fatalf("a network mailcfg from a device that writes no config heads: %v", err)
+	}
+}
+
+// A daemon's evs client files nothing by itself, so its repos make a mailbox only filed by a person's confirmed act,
+// whose poster files the RepoCreate; what that act made, the daemon's own repos take up again.
+func TestMailReposFiledByAConfirmedAct(t *testing.T) {
+	world := newMailReposTestWorld(t)
+	ownerId := world.fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	device := world.fixture.invitedDevice(ownerId)
+	world.rebuild()
+	ctx := context.Background()
+	repos := world.repos(device)
+	repos.fileStatement = nil
+	if repos.FiledBy(nil) != repos {
+		t.Fatal("repos filed by nothing are other repos")
+	}
+	filed := repos.FiledBy(func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error {
+		return world.file(device, signedType, body)
+	})
+	world.failCreation = errors.New("the process stopped before the repo was keyed")
+	if _, err := filed.EnsureMailbox(ctx, ownerId); err == nil {
+		t.Fatal("a creation cut short answered a repo")
+	}
+	mailbox, err := filed.EnsureMailbox(ctx, ownerId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, creation := range world.creations {
+		if creation.FileStatement == nil || !creation.Confirmed {
+			t.Fatal("the creation goes to the evs client's own poster")
+		}
+	}
+	again, err := repos.EnsureMailbox(ctx, ownerId)
+	if err != nil || again.RepoId() != mailbox.RepoId() || world.filedCount(bridge.SignedType_SIGNED_REPO_CREATE) != 1 {
+		t.Fatalf("the daemon's own repos made another mailbox: %v", err)
 	}
 }

@@ -20,6 +20,14 @@ func (self *FakeComputePolicy) Verifier(staging bool) (*sidecar.ComputePolicyVer
 	return sidecar.NewComputePolicyVerifierOfBothForTest(self.settings.Attest, self.keys.Release.Public(), self.keys.Builder.Public(), staging), nil
 }
 
+// The fake's AttestSettings, a copy, for a service's policy follower to run under (sidecar.NewComputePolicyFollower):
+// one built with them pins the test release keys and carries no release's copy.
+func (self *FakeComputePolicy) FollowerSettings(staging bool) (*sidecar.AttestSettings, error) {
+	settings := *self.settings.Attest
+	settings.SetTestReleaseForTest(self.keys.Release.Public(), staging, nil, nil)
+	return &settings, nil
+}
+
 // A device's policy store, gate and fetcher over args, verifying under the test release keys: the store's release copy
 // is args.Release, or none; the gate's refresh is the fetcher's pass over args.Sources; its early-ticket alarms are
 // kept (FakePolicyDevice.Alarms).

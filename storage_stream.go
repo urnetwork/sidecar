@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -172,6 +173,9 @@ func (self *StorageService) ServeStream(ctx context.Context, conn net.Conn, peer
 		return nil
 	default:
 		defer conn.Close()
+		if peer.moved {
+			return fmt.Errorf("%w: a store that moved gives no hints", ErrStoragePeerRefused)
+		}
 		return self.serveHints(ctx, conn, peer)
 	}
 }
@@ -188,14 +192,23 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 	if err != nil {
 		return err
 	}
-	defer stream.Close()
+	var lost atomic.Bool
+	defer func() {
+		if lost.Load() {
+			stream.Lose()
+		} else {
+			stream.Close()
+		}
+	}()
 	// Closing the connection also wakes a write blocked on a slow subscriber.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	// the dialer writes nothing: a read returns only once it closed
+	// the dialer writes nothing: a read returns only once it closed, or once its silence or a failure ended the stream
 	go func() {
 		var discard [1]byte
-		_, _ = conn.Read(discard[:])
+		if _, err := conn.Read(discard[:]); err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil {
+			lost.Store(true)
+		}
 		cancel()
 	}()
 	for {
@@ -211,6 +224,9 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 			message = frame.Reset
 		}
 		if err := writeStorageHintFrame(conn, message); err != nil {
+			if ctx.Err() == nil {
+				lost.Store(true)
+			}
 			return err
 		}
 		if frame.Reset.GetComplete() {

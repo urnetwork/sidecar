@@ -315,7 +315,7 @@ func TestUrMailVaultPutChangesOnlyWhatItNames(t *testing.T) {
 	control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
 	ctx := context.Background()
 	reply := &urMailVaultEntryReply{}
-	if err := control.Call(ctx, urMethodMailVaultPut, map[string]any{"entry_id": sidecar.Id{0x31}, "title": "a new title", "notes": ""}, true, reply); err != nil {
+	if err := control.Call(ctx, urMethodMailVaultPut, map[string]any{"entry_id": sidecar.Id{0x31}, "title": "a new title", "notes": "", "rotate": true}, true, reply); err != nil {
 		t.Fatal(err)
 	}
 	if len(target.client.updates) != 1 {
@@ -323,7 +323,7 @@ func TestUrMailVaultPutChangesOnlyWhatItNames(t *testing.T) {
 	}
 	update := target.client.updates[0]
 	if update.EntryId != (sidecar.Id{0x31}) || update.Title == nil || *update.Title != "a new title" || update.Notes == nil || *update.Notes != "" ||
-		update.Password != nil || update.Address != nil || update.Username != nil || update.Urls != nil || update.Totp != nil || update.ClearTotp {
+		!update.Rotate || update.Password != nil || update.Address != nil || update.Username != nil || update.Urls != nil || update.Totp != nil || update.ClearTotp {
 		t.Fatalf("the update %+v", update)
 	}
 	if reply.Entry == nil || reply.Entry.Title != "a new title" {
@@ -436,14 +436,16 @@ func TestUrIdGroupCreateTakesADisplayName(t *testing.T) {
 // A MailClient with the inbox calls, as a test sets it: what each answers, and what it was asked.
 type testUrMailInboxClient struct {
 	testUrMailClient
-	inboxLock         sync.Mutex
-	page              *sidecar.MailInboxPage
-	read              *sidecar.MailInboxRead
-	unread            *sidecar.MailInboxUnread
-	selections        []*sidecar.MailInboxSelect
-	lists             []*sidecar.MailListArgs
-	reads             []sidecar.MailMessageRef
-	heads             []bool
+	inboxLock  sync.Mutex
+	page       *sidecar.MailInboxPage
+	read       *sidecar.MailInboxRead
+	unread     *sidecar.MailInboxUnread
+	selections []*sidecar.MailInboxSelect
+	lists      []*sidecar.MailListArgs
+	reads      []sidecar.MailMessageRef
+	heads      []bool
+	// what Find answers, nil for one hit that names what was asked
+	found             *sidecar.MailFindResult
 	flagRefs          [][]sidecar.MailMessageRef
 	flags             []*sidecar.MailInboxFlags
 	preferences       map[string]*sidecar.MailInboxPreference
@@ -457,7 +459,7 @@ type testUrMailInboxClient struct {
 	// each file attached, by its draft, its name and its bytes
 	files     map[sidecar.Id]string
 	attachErr error
-	found     []*sidecar.MailFindArgs
+	finds     []*sidecar.MailFindArgs
 	// what LoadSentPictures answers
 	loadId sidecar.Id
 }
@@ -465,7 +467,10 @@ type testUrMailInboxClient struct {
 func (self *testUrMailInboxClient) Find(ctx context.Context, args *sidecar.MailFindArgs) (*sidecar.MailFindResult, error) {
 	self.inboxLock.Lock()
 	defer self.inboxLock.Unlock()
-	self.found = append(self.found, args)
+	self.finds = append(self.finds, args)
+	if self.found != nil {
+		return self.found, nil
+	}
 	return &sidecar.MailFindResult{Hits: []*sidecar.MailFindHit{{Id: "202612/a", Subject: args.Text}}, Limited: true, Kept: true,
 		LeftOut: &sidecar.SearchLeftOut{Text: true, BeforeMillis: 7}}, nil
 }
@@ -1059,6 +1064,9 @@ func TestUrMailFlagsCheckAllHostedRuns(t *testing.T) {
 	}
 	if recorded, err := selectedRuns.List(ctx); err != nil || len(recorded) != 0 || !other.Sidecar().HarnessAncestor(ctx, pid) {
 		t.Fatalf("the recorded fixture run does not belong solely to the other network: %d, %v", len(recorded), err)
+	}
+	if own, err := selected.Sidecar().HarnessAncestorKnown(ctx, pid); err != nil || own {
+		t.Fatalf("the recorded fixture run does not belong solely to the other network: %v", err)
 	}
 	if client, err := target.mailFlagsClient(ctx, selected.NetworkId().String(), pid); client != nil || !errors.Is(err, errUrMailFlagsPersonOnly) {
 		t.Fatalf("a run from another hosted network reached the selected Mail component: %v", err)

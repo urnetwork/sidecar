@@ -56,11 +56,13 @@ type epochWorld struct {
 	memberId  sidecar.Id
 	kind      protocol.RepoKind
 	inbox     protocol.RepoInbox
-	log       *FakeGkmAuthLog
-	gkm       *FakeGkm
-	engine    *evsservice.EvsEngine
-	gate      *epochGateViews
-	signers   map[string]*FakeGkmSigner
+	// the repo's versioning lock from the next position advance appends
+	lock    protocol.RepoVersioningLock
+	log     *FakeGkmAuthLog
+	gkm     *FakeGkm
+	engine  *evsservice.EvsEngine
+	gate    *epochGateViews
+	signers map[string]*FakeGkmSigner
 	// the engine's purge sink, which queues nothing until a test starts a purge (evs_erase_versionless_test.go)
 	purge *epochPurgeSink
 
@@ -68,8 +70,12 @@ type epochWorld struct {
 	view      *FakeGkmAuthView
 	config    func() sidecar.GkmAuthView
 	devices   []*epochDevice
+	// the devices' clock where a test wants their waits on the world's time, nil for epochDeviceClock
+	deviceClock sidecar.Clock
 	// called before a device's request is served, nil for none; an error fails the request as a transport would
 	intercept func(device *epochDevice, request *http.Request) error
+	// called with each answer before the device has it, nil for none
+	answered func(device *epochDevice, request *http.Request, response *http.Response)
 }
 
 // evs's view of the authorization state, the world's newest.
@@ -80,6 +86,8 @@ type epochGateViews struct {
 	view      sidecar.GkmAuthView
 	// what a world adds to the state that evs reads, nil for nothing
 	with func(view sidecar.GkmAuthView) sidecar.GkmAuthView
+	// a real log's newest state, nil for view
+	config func() sidecar.GkmAuthView
 }
 
 func (self *epochGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, evsservice.EvsAuthAnswer) {
@@ -88,10 +96,14 @@ func (self *epochGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, evs
 	if networkId != self.networkId {
 		return nil, evsservice.EvsAuthUnknown
 	}
-	if self.with != nil {
-		return self.with(self.view), evsservice.EvsAuthAllowed
+	view := self.view
+	if self.config != nil {
+		view = self.config()
 	}
-	return self.view, evsservice.EvsAuthAllowed
+	if self.with != nil {
+		view = self.with(view)
+	}
+	return view, evsservice.EvsAuthAllowed
 }
 
 // One device: a signer's sidecar with its own gkm client, store and evs client.
@@ -103,6 +115,16 @@ type epochDevice struct {
 	store  sidecar.SidecarStore
 	client *sidecar.EvsClient
 	repo   *sidecar.EvsRepo
+
+	stateLock sync.Mutex
+	alarms    []sidecar.SidecarEvsAlarm
+}
+
+// The alarms its client raised so far.
+func (self *epochDevice) raised() []sidecar.SidecarEvsAlarm {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.alarms)
 }
 
 // A device's clock: the world's time, every wait answered at once, and AfterFunc on the world's clock.
@@ -213,7 +235,7 @@ func newEpochWorldWithInbox(t *testing.T, kind protocol.RepoKind, inbox protocol
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: world.repoId.Bytes(), Kind: kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: world.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: world.networkId.Bytes(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +252,7 @@ func newEpochWorldWithInbox(t *testing.T, kind protocol.RepoKind, inbox protocol
 func (self *epochWorld) advance(readers []string, shrunkAt uint64, expiries map[string]time.Time) *FakeGkmAuthView {
 	fixture := &FakeGkmAuthFixture{
 		Rows: FakeGkmAuthRows(&protocol.AclRepo{
-			RepoId: self.repoId.Bytes(), Kind: self.kind, Inbox: self.inbox, HoldersShrunkAt: shrunkAt,
+			RepoId: self.repoId.Bytes(), Kind: self.kind, Inbox: self.inbox, Lock: self.lock, HoldersShrunkAt: shrunkAt,
 			Admins: []*protocol.AclRepoAdminRow{{SidecarId: self.signers["w"].SidecarId.Bytes()}},
 		}),
 		IdentityKeys:       map[sidecar.Id][]byte{},
@@ -300,6 +322,10 @@ func (self *epochWorld) deviceOn(label string, store sidecar.SidecarStore, mutat
 	if config == nil {
 		config = func() sidecar.GkmAuthView { return self.currentView() }
 	}
+	clock := self.deviceClock
+	if clock == nil {
+		clock = &epochDeviceClock{clock: self.clock}
+	}
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
 		NetworkId: self.networkId,
 		EvsUrl:    "https://evs.example",
@@ -316,7 +342,14 @@ func (self *epochWorld) deviceOn(label string, store sidecar.SidecarStore, mutat
 		Gkm:      device.gkm,
 		Store:    store,
 		Config:   config,
-		Clock:    &epochDeviceClock{clock: self.clock},
+		Emit: func(event sidecar.SidecarEvent) {
+			if event.Kind == sidecar.SidecarEventEvsAlarm {
+				device.stateLock.Lock()
+				defer device.stateLock.Unlock()
+				device.alarms = append(device.alarms, event.EvsAlarm)
+			}
+		},
+		Clock:    clock,
 		Log:      sidecar.NewNoopLogger(),
 		Settings: settings,
 	})
@@ -340,7 +373,7 @@ type epochTransport struct {
 
 func (self *epochTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	self.world.stateLock.Lock()
-	intercept := self.world.intercept
+	intercept, answered := self.world.intercept, self.world.answered
 	self.world.stateLock.Unlock()
 	if intercept != nil {
 		if err := intercept(self.device, request); err != nil {
@@ -358,7 +391,11 @@ func (self *epochTransport) RoundTrip(request *http.Request) (*http.Response, er
 			<-changed
 		}
 	}
-	return recorder.Result(), nil
+	response := recorder.Result()
+	if answered != nil {
+		answered(self.device, request, response)
+	}
+	return response, nil
 }
 
 // Sets the request hook, nil to clear it.
@@ -366,6 +403,13 @@ func (self *epochWorld) setIntercept(intercept func(device *epochDevice, request
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.intercept = intercept
+}
+
+// Sets what happens to each answer before a device has it, nil for nothing.
+func (self *epochWorld) setAnswered(answered func(device *epochDevice, request *http.Request, response *http.Response)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.answered = answered
 }
 
 // The main ref's id.

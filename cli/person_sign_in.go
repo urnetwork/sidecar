@@ -1,8 +1,8 @@
 // A person's own sign-in on ur's terminal, for the few acts that the server takes from nobody else: making a team,
 // deleting the account, changing its name and allowing the mail host of an own domain (owner decision 1430). It is the
 // apps' sign-in by the same routes: an email address or a phone number with its password, and the code that the server
-// sends where it wants one; or a sign-in code from an app or ur.io, for who signs in with Google, Apple or a wallet; or
-// a seed phrase.
+// sends where it wants one; ur.io's page, for who signs in with Google, Apple, Microsoft, X or a wallet
+// (person_sign_in_page.go); a sign-in code from an app or ur.io; or a seed phrase.
 //
 // The sign-in is for one command. It is kept in memory alone, never written, printed or given to the daemon as its own,
 // and its session ends with the command. What is typed is read from /dev/tty, a secret with echo off, never from an
@@ -38,16 +38,18 @@ const urSignInAgainCode = "sign_in_again"
 const urTeamSsoRequiredCode = "team_sso_required"
 
 var (
-	errUrPersonStopped  = errors.New("nothing changed: nobody signed in")
-	errUrPersonHarness  = errors.New("this is yours alone: run it yourself at a terminal, never through an agent")
-	errUrPersonNoAnswer = errors.New("the server answered no sign-in")
+	errUrPersonStopped    = errors.New("nothing changed: nobody signed in")
+	errUrPersonHarness    = errors.New("this is yours alone: run it yourself at a terminal, never through an agent")
+	errUrPersonNoAnswer   = errors.New("the server answered no sign-in")
+	errUrPersonNoPassword = errors.New("this account signs in with Google, Apple or a wallet. Make a sign-in code in the app or on ur.io, run this again and press Enter to type it")
 	// the server's urSignInAgainCode
 	errUrPersonOldSignIn = errors.New("this needs a sign-in from today, and that code was made by an older one. Sign in again in the app or on ur.io, make a new code there and run this again")
 )
 
 type urPersonSignIn struct {
-	client *http.Client
-	apiUrl string
+	client   *http.Client
+	settings *urSignupSettings
+	apiUrl   string
 	// a secret
 	byJwt string
 	// what the sign-in's own claims say, for the person to read: the server decides by the token
@@ -81,7 +83,7 @@ func newUrPersonSignIn(cli *urCli) (*urPersonSignIn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &urPersonSignIn{apiUrl: apiUrl, client: &http.Client{
+	return &urPersonSignIn{settings: cli.settings.Signup, apiUrl: apiUrl, client: &http.Client{
 		Timeout: cli.settings.CallTimeout,
 		// what is typed here goes to the api alone
 		CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
@@ -90,6 +92,11 @@ func newUrPersonSignIn(cli *urCli) (*urPersonSignIn, error) {
 
 // Asks the person to sign in on the terminal, after why, a sentence that says what for. The caller closes it.
 func signInUrPerson(ctx context.Context, cli *urCli, why string) (*urPersonSignIn, error) {
+	return signInUrPersonBy(ctx, cli, why, true)
+}
+
+// signInUrPerson, with ur.io's page among the ways where page says so (urPersonSignIn.ask).
+func signInUrPersonBy(ctx context.Context, cli *urCli, why string, page bool) (*urPersonSignIn, error) {
 	if under, err := urInstallUnderHarness(ctx, cli); err != nil || under {
 		return nil, errUrPersonHarness
 	}
@@ -103,21 +110,17 @@ func signInUrPerson(ctx context.Context, cli *urCli, why string) (*urPersonSignI
 	}
 	defer tty.Close()
 	fmt.Fprintf(tty, "%s\nur keeps none of what you type here, and signs out again when it is done.\n", why)
-	fmt.Fprint(tty, "Email address or phone number, or Enter for a sign-in code or a seed phrase: ")
-	userAuth, err := tty.readLine()
-	if err != nil {
-		return nil, err
-	}
-	if userAuth = strings.TrimSpace(userAuth); userAuth == "" {
-		err = person.signInWithCode(ctx, tty)
-	} else {
-		err = person.signInWithPassword(ctx, tty, userAuth)
-	}
-	if err != nil {
+	if err := person.ask(ctx, cli, tty, page); err != nil {
 		return nil, err
 	}
 	fmt.Fprintf(tty, "Signed in to %s.\n", person.name())
 	return person, nil
+}
+
+// One line typed at the terminal, without the spaces around it.
+func urReadTtyWord(tty urTty) (string, error) {
+	line, err := tty.readLine()
+	return strings.TrimSpace(line), err
 }
 
 // The network's name, or its id where the sign-in names none.
@@ -152,11 +155,10 @@ func (self *urPersonSignIn) signInWithPassword(ctx context.Context, tty urTty, u
 	case len(allowed.AuthAllowed) == 0:
 		return errors.New("no account has this address: nothing changed")
 	case !slices.Contains(allowed.AuthAllowed, "password"):
-		return errors.New("this account signs in with Google, Apple or a wallet. Make a sign-in code in the app or on ur.io, run this again and press Enter to type it")
+		return errUrPersonNoPassword
 	}
 	for try := 1; ; try += 1 {
-		fmt.Fprint(tty, "Password: ")
-		password, err := tty.readSecretLine()
+		password, err := tty.readSecretLine("Password: ")
 		fmt.Fprintln(tty)
 		if err != nil {
 			return err
@@ -230,8 +232,7 @@ func (self *urPersonSignIn) signInWithSentCode(ctx context.Context, tty urTty, u
 
 // A sign-in code, which an app or ur.io shows, or a seed phrase, which is told by its spaces.
 func (self *urPersonSignIn) signInWithCode(ctx context.Context, tty urTty) error {
-	fmt.Fprint(tty, "Sign-in code (in the app or on ur.io: Account, Settings, Create auth code) or seed phrase: ")
-	typed, err := tty.readSecretLine()
+	typed, err := tty.readSecretLine("Sign-in code (in the app or on ur.io: Account, Settings, Create auth code) or seed phrase: ")
 	fmt.Fprintln(tty)
 	if err != nil {
 		return err
@@ -364,9 +365,10 @@ func (self *urPersonSignIn) showOnce(cli *urCli, what string, secret string) err
 // One call of the api as the person, whose answer goes to out. An answer that says no is an error with the server's
 // words; one that needs a more recent sign-in says so.
 func (self *urPersonSignIn) send(ctx context.Context, method string, path string, body any, out any) error {
+	self.asks(method, path)
 	status, answer, err := 0, []byte(nil), error(nil)
 	if method == http.MethodPost {
-		status, answer, err = urApiPost(ctx, self.client, self.apiUrl, path, self.byJwt, body, out)
+		status, answer, err = urApiPost(ctx, self.client, self.settings, self.apiUrl, path, self.byJwt, body, out)
 	} else {
 		status, answer, err = urApiGet(ctx, self.client, self.apiUrl, path, self.byJwt, out)
 	}
@@ -389,7 +391,7 @@ func (self *urPersonSignIn) send(ctx context.Context, method string, path string
 	if status == http.StatusForbidden && refused.Code == urSignInAgainCode {
 		return errUrPersonOldSignIn
 	}
-	return &urPersonApiError{status: status, code: refused.Code, repair: refused.Repair, err: urApiRefusal(path, status, answer)}
+	return &urPersonApiError{status: status, code: refused.Code, repair: refused.Repair, err: urApiRefusal(self.settings, path, status, answer)}
 }
 
 // The server's no, with its status and its code, "" where it has none.

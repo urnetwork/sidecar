@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 )
 
 // Reject imports, new versions, standing work and selected entries.
@@ -21,6 +22,15 @@ func childPromptVersion(version *ProgramVersion, program, peer Id, name AgentNam
 		p.Agents[0].Spec.Name == p.Entry && p.startingPrompt != ""
 }
 
+// The same records as an agents' enclave reads them. It is no device of its
+// sponsor's, whom the personal view asks for, and reads their vault by its
+// admission, as its schedules do (programEnclaveBinding.store).
+func (self *ProgramStore) admittedReads() *ProgramStore {
+	reads := *self
+	reads.scheduleReader = self.record.writer.sidecarId
+	return &reads
+}
+
 // Authenticate the original root and every selected session entry
 // against that writer's sealed history. The definition must follow
 // this run's own native system root, excluding subsequent invocations.
@@ -30,9 +40,8 @@ func (self *ProgramStore) childPromptRoot(ctx context.Context, version *ProgramV
 		return err
 	}
 	run := *origin.RunId
-	fetch := map[[sha256.Size]byte]bool{}
-	verify := func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
-		if root.State == RecordEntryDeferred && fetch != nil {
+	verify := func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry, fetch map[[sha256.Size]byte]bool) error {
+		if root.State == RecordEntryDeferred {
 			fetch[root.Leaf] = true
 			for _, entry := range entries {
 				if entry.State == RecordEntryDeferred {
@@ -41,9 +50,16 @@ func (self *ProgramStore) childPromptRoot(ctx context.Context, version *ProgramV
 			}
 			return nil
 		}
-		if root.State != RecordEntryLive || root.Header.Header.GetSeq() >= version.Seq ||
-			root.AgentProvenance != RecordAgentProvenanceVerified {
+		if root.State != RecordEntryLive || root.Header.Header.GetSeq() >= version.Seq {
 			return ErrProgramRunUnavailable
+		}
+		if root.AgentProvenance != RecordAgentProvenanceVerified {
+			// an entry that no agent signed is told apart from one whose signature fails its check
+			why := "is not signed by its agent"
+			if root.AgentProvenance == RecordAgentProvenanceInvalid {
+				why = "has a signature of its agent that does not verify"
+			}
+			return fmt.Errorf("%w: its first entry %s", ErrProgramRunUnavailable, why)
 		}
 		body, err := programRootBody(run, root)
 		if err != nil || len(body.GetParentRunId()) != 0 || SessionNodeType(body.GetType()) != SessionNodeMessage {
@@ -61,17 +77,12 @@ func (self *ProgramStore) childPromptRoot(ctx context.Context, version *ProgramV
 		}
 		return nil
 	}
-	if err := self.viewProgramWriter(ctx, vault, peer, run, verify); err != nil {
+	if err := self.viewFetched(ctx, vault, func(fetch map[[sha256.Size]byte]bool) error {
+		return self.viewProgramWriter(ctx, vault, peer, run, func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
+			return verify(log, root, entries, fetch)
+		})
+	}); err != nil {
 		return err
-	}
-	if len(fetch) > 0 {
-		if _, err := self.record.Reader().FetchBodies(ctx, vault, func(entry *RecordReadEntry) bool { return fetch[entry.Leaf] }); err != nil {
-			return err
-		}
-		fetch = nil
-		if err := self.viewProgramWriter(ctx, vault, peer, run, verify); err != nil {
-			return err
-		}
 	}
 	current, err := self.Get(ctx, version.Program.Id)
 	if err != nil || current == nil || current.EntryId != version.EntryId {
@@ -92,7 +103,10 @@ func (self *Harness) childProgram(ctx context.Context, offer *harnessChildOffer,
 		return nil, ErrHarnessRpcRefused
 	}
 	view, err := client.Card(ctx, offer.ParentName)
-	if err != nil || view == nil || view.AgentCardRead == nil || view.Card == nil ||
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
+	}
+	if view == nil || view.AgentCardRead == nil || view.Card == nil ||
 		view.Card.AgentId != offer.Card || view.Card.Name != offer.ParentName || view.Card.IsRetired() ||
 		view.Card.SidecarId != peer || view.WriterSidecarId != peer || view.Version == 0 || view.Version != view.Newest || len(view.PassedOver) != 0 {
 		return nil, ErrHarnessRpcRefused
@@ -109,15 +123,35 @@ func (self *Harness) childProgram(ctx context.Context, offer *harnessChildOffer,
 	if err != nil || store == nil {
 		return nil, ErrHarnessRpcRefused
 	}
+	if self.profile() == HarnessProfileEnclave {
+		store = store.admittedReads()
+	}
 	version, err := store.Get(ctx, id)
-	if err != nil || !childPromptVersion(version, id, peer, offer.ParentName) || store.childPromptRoot(ctx, version, peer, origin) != nil {
-		return nil, ErrHarnessRpcRefused
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
+	}
+	if !childPromptVersion(version, id, peer, offer.ParentName) {
+		return nil, fmt.Errorf("%w: it is not the record of the parent's first prompt alone", ErrHarnessRpcRefused)
+	}
+	if err := store.childPromptRoot(ctx, version, peer, origin); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
 	}
 	return &id, ctx.Err()
 }
 
 // A change of group or proof loss terminates this operation.
 func (self *Harness) childGroupCurrent(ctx context.Context, offer *harnessChildOffer, origin *HarnessOrigin, peer Id, group *Id) bool {
+	return self.childGroupRefusal(ctx, offer, origin, peer, group) == nil
+}
+
+// Why the parent is not in group now, for this device's own log.
+func (self *Harness) childGroupRefusal(ctx context.Context, offer *harnessChildOffer, origin *HarnessOrigin, peer Id, group *Id) error {
 	current, err := self.childProgram(ctx, offer, origin, peer)
-	return err == nil && (group == nil && current == nil || group != nil && current != nil && *current == *group)
+	if err != nil {
+		return err
+	}
+	if (group == nil) != (current == nil) || group != nil && *current != *group {
+		return fmt.Errorf("%w: the parent is in another program", ErrHarnessRpcRefused)
+	}
+	return nil
 }

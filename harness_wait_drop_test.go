@@ -35,8 +35,8 @@ func (self *threadTestDevice) read(ctx context.Context, settings *ThreadSettings
 	return versions, syncErr, err
 }
 
-func (self *threadTestDevice) append(ctx context.Context, thread *Thread, replaces *Id, source RecordSource) (Id, Id, error) {
-	entryId, _, err := self.threadTestLog.append(ctx, thread, replaces, source)
+func (self *threadTestDevice) append(ctx context.Context, thread *Thread, replaces *Id, joins []Id, source RecordSource) (Id, Id, error) {
+	entryId, _, err := self.threadTestLog.append(ctx, thread, replaces, joins, source)
 	if err != nil {
 		return Id{}, Id{}, err
 	}
@@ -83,6 +83,8 @@ type harnessDropWorld struct {
 	laptop *harnessTestWorld
 	agent  *harnessAgent
 	events *harnessEventLog
+	// the laptop's open runs, which stay for its next start
+	openRuns *harnessTestOpenRuns
 
 	phone     *Harness
 	phoneView *threadTestDevice
@@ -94,7 +96,7 @@ type harnessDropWorld struct {
 // The laptop's agent has asked and settled, and its action waits.
 func newHarnessDropWorld(t *testing.T) *harnessDropWorld {
 	t.Helper()
-	self := &harnessDropWorld{t: t, clock: newHarnessTestClock(), approval: newTestApprovalWorld(t)}
+	self := &harnessDropWorld{t: t, clock: newHarnessTestClock(), approval: newTestApprovalWorld(t), openRuns: newHarnessTestOpenRuns()}
 	spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{
 		name: "held", tier: HarnessToolTierOutward,
 		outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) {
@@ -137,7 +139,7 @@ func newHarnessDropWorld(t *testing.T) *harnessDropWorld {
 func (self *harnessDropWorld) start() {
 	self.t.Helper()
 	self.laptop = newHarnessTestWorld(self.t, nil, self.tools, &HarnessArgs{Gate: self.approval.gate,
-		Approvals: &harnessGateApprovals{gate: self.approval.gate}, Threads: newThreadStoreOn(self.vault, nil, self.clock)})
+		Approvals: &harnessGateApprovals{gate: self.approval.gate}, Threads: newThreadStoreOn(self.vault, nil, self.clock), OpenRuns: self.openRuns})
 	// kept from its first use on
 	self.laptop.harness.threadLog()
 }
@@ -264,12 +266,11 @@ func TestHarnessDropElsewhereOfAnActionThatStillWaits(t *testing.T) {
 	}
 }
 
-// The laptop's app ended while the action waited, and starts again after the Drop: nothing waits there any more, but the
-// request does, and is taken back all the same.
+// The laptop's app ended while the action waited, and starts again after the Drop: until it takes the run up nothing waits
+// there, but the request does, and is taken back all the same.
 func TestHarnessDropElsewhereAcrossARestart(t *testing.T) {
 	world := newHarnessDropWorld(t)
-	world.agent.lifeCancel()
-	world.agent.parkedWorkers.Wait()
+	world.laptop.harness.Close()
 	if row := world.row(world.phone); row.State != "open" {
 		t.Fatalf("the action's thread is %s once the app ended, and its request still waits", row.State)
 	}
@@ -446,8 +447,7 @@ func TestHarnessWaitingActionLeavesWithItsRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 		world.shown("open", "", false)
-		world.agent.lifeCancel()
-		world.agent.parkedWorkers.Wait()
+		world.laptop.harness.Close()
 		world.approval.open()
 		world.start()
 		status, err := world.approval.inbox.Status(world.approvalId)

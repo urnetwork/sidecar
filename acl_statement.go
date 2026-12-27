@@ -21,14 +21,9 @@
 //	EvsShare        a consented device of the owner-bound repo's owner, consented before the share's position
 //	OwnerConfirm    a consented device of the confirmed sidecar's member
 //	the access log  acl_statement_repo.go, RepoPrefixRules among them (DESIGN-DETAILS 16.2.2)
-//
-// RepoPrefixRules is dark at launch (QD-1032): the client-checked prefix write rules moved to Later, and the log's
-// wiring below refuses each at its position, before ACL's rule is asked and again before any fold, by config_apply.go's
-// rule for a type whose rule this release does not carry (ErrConfigRuleMissing), unless the log's
-// ConfigLogSettings.AclPrefix runs the rules. No other rule fits: the type is one this release parses, since its number
-// stays reserved, and a refused statement keeps its position, so api and every reader refuse it alike and the log goes
-// on (FS-102), where a fork would stop it. CheckStatement's rule for it stays on the branch for Later, and its tests
-// call it directly.
+//	ApprovalDelivery
+//	                an approval-capable device, to another sidecar the rows admit; it folds nothing
+//	                (acl_statement_delivery.go)
 //
 // Every signer is a sidecar the state admits, standing at the entry's time (not revoked, expired, parked or
 // suspended, an untagged one's member still a member) and not read_only (D-TEAM-24). A k-of-n statement, a completed
@@ -93,6 +88,9 @@ type AclStatementVerdict struct {
 	// devices consented there, AclRepo.consented_sidecar_ids. OwnerConfirm: the confirmed sidecar's member.
 	MemberId            Id
 	ConsentedSidecarIds []Id
+	// RepoCreate of an agent repo by an agents' enclave: its admins, the sponsor's devices (bindEnclaveAgentRepo). Nil
+	// for every other RepoCreate, whose signer is its one admin.
+	AdminSidecarIds []Id
 	// OwnerConfirm: the sidecar it confirms.
 	TargetId Id
 	// Unsuspend: whether it lifts a Suspend in force; a stale id lifts nothing.
@@ -192,6 +190,10 @@ func (self *AclState) CheckStatement(statement *AclStatement, spendCheck AclSpen
 	case *protocol.RepoPrefixRules:
 		if statement.Type == bridge.SignedType_SIGNED_REPO_PREFIX_RULES {
 			return self.checkRepoPrefixRules(statement, body)
+		}
+	case *protocol.ApprovalDelivery:
+		if statement.Type == bridge.SignedType_SIGNED_APPROVAL_DELIVERY {
+			return self.checkApprovalDelivery(statement, body)
 		}
 	case *protocol.AuditOptIn:
 		if statement.Type == bridge.SignedType_SIGNED_AUDIT_OPT_IN {
@@ -304,7 +306,11 @@ func (self *AclState) reapplyVerdict(statement *AclStatement, verdict *AclStatem
 			derived.ConfigWriter = signer != nil && signer.configWriter
 			ownerBound = !derived.ConfigWriter || aclNetworkMailcfgStands(self.rows.GetRepos())
 		}
-		if ownerBound {
+		if ownerBound && signer != nil && body.GetKind() == protocol.RepoKind_REPO_KIND_AGENT && configRowEnclave(signer.facts.Row) {
+			if !self.bindEnclaveAgentRepo(derived, signer) {
+				return nil, fmt.Errorf("%w: an enclave's agent repo whose sponsor these rows hold no device of", ErrConfigRule)
+			}
+		} else if ownerBound {
 			if signer == nil || signer.tagged || signer.memberId == (Id{}) {
 				return nil, fmt.Errorf("%w: an owner-bound RepoCreate whose signer these rows hold no member device of", ErrConfigRule)
 			}
@@ -378,6 +384,8 @@ func aclFoldStatement(rows *protocol.AclRows, statement *AclStatement, verdict *
 		return next, effect, err
 	case *protocol.AuditOptOut:
 		return aclFoldAuditOptOut(rows), effect, nil
+	case *protocol.ApprovalDelivery:
+		return rows, effect, nil
 	case *protocol.OwnerConfirm:
 		effect.OwnerConfirmed = &AclOwnerConfirmed{SidecarId: verdict.TargetId, Signer: verdict.Signer}
 	case *protocol.EvsShare, *protocol.RepoCreate, *protocol.RepoAdmin, *protocol.RepoGrant, *protocol.RepoRevoke,
@@ -507,23 +515,9 @@ func configAclStatement(statement *configStatement) *AclStatement {
 	}
 }
 
-// The log's verdict on a RepoPrefixRules while its prefix rules are dark (QD-1032; the file header): refused at its
-// position as a type whose rule this release does not carry, the closed direction, so no repo's rows gain a set. Nil
-// for every other type, and for a RepoPrefixRules where state's log runs the rules.
-func configAclPrefixRulesDark(state *ConfigState, statement *configStatement) error {
-	if statement.signedType != bridge.SignedType_SIGNED_REPO_PREFIX_RULES || state.aclPrefixSettings().Enabled {
-		return nil
-	}
-	return fmt.Errorf("%w: %s is deferred to Later (QD-1032), and this release takes no prefix rule set", ErrConfigRuleMissing, statement.signedType)
-}
-
-// CheckStatement at state, keeping the verdict on the statement. A RepoPrefixRules is refused first while the log's
-// prefix rules are dark, a RepoCreate of the agent_repos feature's kinds or marker before that feature's base, and one
+// CheckStatement at state, keeping the verdict on the statement. Refused first are a RepoCreate of the agent_repos feature's kinds or marker before that feature's base, and one
 // of the listeners repo before the listeners feature's.
 func (self configAclStatementRules) check(state *ConfigState, statement *configStatement) error {
-	if err := configAclPrefixRulesDark(state, statement); err != nil {
-		return err
-	}
 	if err := configAclAgentReposFeature(state, statement); err != nil {
 		return err
 	}
@@ -555,13 +549,8 @@ func (self configAclStatementRules) reapply(next *configStateBuilder, statement 
 // Writes a statement's fold to next's AclRows and its effect to next's rows: ApplyStatement's fold on the verdict its
 // check found, or, over a new base, ReapplyStatement's on the state being rebuilt, which derives there what the body's
 // verdict lacks. A statement a base's re-application reaches through a proposal, a cosign or a tick that completes or
-// activates it applies rather than re-applies, so its verdict, the body's, says which. A RepoPrefixRules folds nothing
-// while the log's prefix rules are dark, whatever verdict a base's tail_verdicts gave it: the error drops its effect
-// there and keeps the verdict, so a new device starting at such a base gains no set either.
+// activates it applies rather than re-applies, so its verdict, the body's, says which.
 func (self configAclStatementRules) fold(next *configStateBuilder, statement *configStatement, reapply bool) error {
-	if err := configAclPrefixRulesDark(next.state, statement); err != nil {
-		return err
-	}
 	verdict := statement.aclVerdict
 	if verdict == nil {
 		return fmt.Errorf("%w: %s applied without its check", ErrConfigRule, statement.signedType)
@@ -662,14 +651,6 @@ func (self *ConfigState) aclSpendCheck() AclSpendCheck {
 		return AclSpendCheckUnbuilt{}
 	}
 	return self.history.settings.AclSpendCheck
-}
-
-// The prefix rules' settings this state's log runs: its settings', else the defaults, whose rules are off (QD-1032).
-func (self *ConfigState) aclPrefixSettings() *AclPrefixSettings {
-	if self.history == nil || self.history.settings == nil || self.history.settings.AclPrefix == nil {
-		return DefaultAclPrefixSettings()
-	}
-	return self.history.settings.AclPrefix
 }
 
 // The time entry k was sequenced at, from the states this state's log keeps, false when k is above this state or

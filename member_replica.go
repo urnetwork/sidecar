@@ -9,6 +9,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -78,7 +79,20 @@ type memberReplicaStoreJoin struct {
 // The join owns replica construction while it changes the selected store.
 var memberReplicaJoinPending func(*Sidecar) bool
 
-// Reports whether a verified join is replacing this Sidecar's store clients.
+// AwaitStoreClients' refusal, an ErrStorageStoreUnreachable that says so in a person's words alone.
+type storeClientsAwaitedError struct{}
+
+// What a person reads while the change of storage is under way.
+func (self storeClientsAwaitedError) Error() string {
+	return "this device is still changing over to the storage it uses now, try again in a moment"
+}
+
+// The store cannot be reached yet, which is how a caller handles it.
+func (self storeClientsAwaitedError) Unwrap() error {
+	return ErrStorageStoreUnreachable
+}
+
+// Reports whether a verified join is replacing this Sidecar's store clients, or a store that left it.
 func (self *Sidecar) StorageJoinRebinding() bool {
 	return memberReplicaJoinPending != nil && memberReplicaJoinPending(self)
 }
@@ -149,6 +163,37 @@ func memberReplicaHostsApprovals(browserSignIn bool, pageConfigWrites bool) bool
 	return !browserSignIn || pageConfigWrites
 }
 
+// Waits while this device goes over to another store, whose clients are being made: for a second or two the store in use
+// is the new one already and nothing can be asked of it. A call a person made then goes on as soon as the clients stand,
+// and is refused past Storage.Device.StoreClientsTimeout in words for a person. It returns at once at any other time. The
+// going over itself never calls it.
+func (self *Sidecar) AwaitStoreClients(ctx context.Context) error {
+	var timeout <-chan time.Time
+	for {
+		// armed before the look, so what lands between them wakes the wait
+		replica, changed := self.WatchMemberReplica()
+		if !self.StorageJoinRebinding() && (timeout == nil || replica == nil || replica.Evs() != nil) {
+			return nil
+		}
+		if timeout == nil {
+			bound := DefaultSidecarStorageSettings().Device.StoreClientsTimeout
+			if device := self.storageSettings().Device; device != nil && 0 < device.StoreClientsTimeout {
+				bound = device.StoreClientsTimeout
+			}
+			timeout = self.clock.After(bound)
+		}
+		select {
+		case <-changed:
+		case <-timeout:
+			return storeClientsAwaitedError{}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.ctx.Done():
+			return ErrSidecarClosed
+		}
+	}
+}
+
 // Closes when the replica retires so callers can stop work tied to its store.
 func (self *MemberReplica) Done() <-chan struct{} {
 	return self.ctx.Done()
@@ -195,8 +240,8 @@ func (self *Sidecar) MemberReplica() *MemberReplica {
 // A closed app replica still identifies the host as a member. Its components
 // cannot fall back to a previously attached raw EVS client while closing.
 func (self *Sidecar) registeredMemberReplica() *MemberReplica {
-	self.memberReplicaLock.Lock()
-	defer self.memberReplicaLock.Unlock()
+	self.memberReplicaLock.RLock()
+	defer self.memberReplicaLock.RUnlock()
 	replica, _ := self.memberReplica.(*MemberReplica)
 	return replica
 }
@@ -363,6 +408,7 @@ func (self *MemberReplica) open() error {
 	groupArgs.ReaderPrivateKey = self.upkeep.ReaderPrivateKey
 	groupArgs.ReaderKeySha256 = self.upkeep.CurrentReaderKeySha256
 	groupArgs.PublishReaderKey = self.upkeep.Refresh
+	groupArgs.CheckReaderKey = self.upkeep.CheckReaderKey
 	keys := &memberReplicaKeys{replica: self, api: api}
 	groupArgs.ReaderRepoIds = keys.readerRepos
 	group, err := NewGkmGroupClient(groupArgs)
@@ -388,7 +434,7 @@ func (self *MemberReplica) open() error {
 	}
 	// a move while the clients took their endpoints: each takes the newest store the listener heard
 	self.keepStoreClients(moves, nil, self.evs)
-	running.BindEvsFormat2(self.evs)
+	running.BindEvs(self.evs)
 	// a new file is versioned as the repo's, the network's or the platform's rules say
 	running.BindEvsVersioningRules(self.evs)
 	self.evs.EnablePrefixRules(running.EvsPrefixRulesArgs())
@@ -402,23 +448,23 @@ func (self *MemberReplica) open() error {
 	if err := running.BindSearchWrites(self.evs); err != nil {
 		return err
 	}
-	// A signed-in member without an invitation may have no stored anchor. The follower records the
-	// first self-verified genesis of this network for its admitter's safety-number comparison.
-	settings := DefaultSidecarConfigFollowerSettings()
-	settings.TrustFirstUse = self.trustFirstUse
-	settings.ConfigClient = DefaultConfigClientSettings()
-	settings.ConfigClient.LogSettings = DefaultConfigLogSettings()
-	settings.ConfigClient.LogSettings.AclSpendCheck = NewSpendCheck(nil)
 	self.follower, err = running.FollowConfig(&SidecarConfigFollowerArgs{
 		Heads:     self,
 		Gkm:       keys,
 		Hints:     self.hints,
-		Settings:  settings,
+		Settings:  self.followerSettings(),
 		RecordEvs: func() (*EvsClient, error) { return self.evs, nil },
 		HeadCheckClients: func() (*GkmGroupClient, *EvsClient) {
 			return self.group, self.evs
 		},
 		HostApprovals: self.hostApprovals,
+		// an app's device may be its network's first, which signs the Genesis at its first use, or its own island's
+		// (§7.9); a store join anchors the replica it opens to the joined store, whose Genesis is its holder's
+		BootstrapFirstOwner: self.running.Paired(),
+		// but an app's starts one only as its person asked, who may restore an export in its place
+		PairedWaits: true,
+		// a full member page signs no network's Genesis but its own browser island's
+		BootstrapOwnIsland: self.pageConfigWrites,
 	})
 	if err != nil {
 		return err
@@ -427,6 +473,19 @@ func (self *MemberReplica) open() error {
 		return err
 	}
 	return self.bindSearchRequester()
+}
+
+// A signed-in member without an invitation may have no stored anchor. The follower records the first self-verified
+// genesis of this network for its admitter's safety-number comparison. How much of the log it keeps is its host's
+// (SidecarSettings.RetainFullAuthLog).
+func (self *MemberReplica) followerSettings() *SidecarConfigFollowerSettings {
+	settings := DefaultSidecarConfigFollowerSettings()
+	settings.TrustFirstUse = self.trustFirstUse
+	settings.ConfigClient = DefaultConfigClientSettings()
+	settings.ConfigClient.RetainFullTail = self.running.settings.RetainFullAuthLog
+	settings.ConfigClient.LogSettings = DefaultConfigLogSettings()
+	settings.ConfigClient.LogSettings.AclSpendCheck = NewSpendCheck(nil)
+	return settings
 }
 
 // A config head's verifier may need its previously verified rows while the initial anchor check is in progress.
@@ -492,7 +551,7 @@ func (self *MemberReplica) headReader(genesis *bridge.Genesis) (*EvsConfigHeadRe
 		}
 		return self.heads, nil
 	}
-	self.heads, err = NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: self.evs.Repo(repoId)})
+	self.heads, err = NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: self.evs.Repo(repoId), KeepHeads: true})
 	self.configRepoId = repoId
 	return self.heads, err
 }

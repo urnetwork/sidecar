@@ -72,8 +72,14 @@ type sidecarTransition struct {
 	// Set only by the code that verified a SidecarRevoke against the config (CORE-M2-07), and read
 	// only for a move to Revoked, which it alone allows.
 	verifiedRevocation bool
+	// The sidecar a verified SidecarRevoke, or a refusal, is about, nil for an input that names none. The move is dropped
+	// once it is not this one's identity, as after a logout: the generations of the next enrollment bear the same numbers.
+	sidecarId *Id
 	// Set when the paused app's stored credential and committed network row match its restored identity.
 	verifiedPausedEnrollment bool
+	// What a generation's client reports of itself while the generation runs. A refusal leaves the client up until the
+	// run loop ends it, and what it reports in between must not undo the refusal and its reason.
+	clientReport bool
 	// A loss observed while reconciling this record may outlast a concurrent start-over.
 	lostNetworkRecord *SidecarNetworkRecord
 	// To Locked, by the idle time.
@@ -86,8 +92,8 @@ type sidecarTransitionResult int
 const (
 	// The move is not in the machine: the lifecycle stands, and nothing may act as if it happened.
 	sidecarTransitionRefused sidecarTransitionResult = iota
-	// A stale input from an older client generation, ignored as D-SDK-14 says. Not an error: it
-	// reports on a client that is gone.
+	// A stale input from an older client generation, ignored as D-SDK-14 says, or from a client whose
+	// generation a refusal has ended. Not an error: it reports on a client that is gone.
 	sidecarTransitionDropped
 	// Already there.
 	sidecarTransitionUnchanged
@@ -96,13 +102,17 @@ const (
 )
 
 // The machine. An older generation's input is dropped before anything else is read, so a stale
-// callback cannot end a new pairing, whatever it claims. Revoked is left only by staying.
+// callback cannot end a new pairing, whatever it claims. Revoked is left only by staying;
+// the logout that wipes the identity ends Unenrolled outside the machine.
 //
 // A newer generation only ever begins at Offline: a re-enrollment or a pairing binds generation n+1
 // and goes offline (§18.5), from wherever the old client was short of Locked. Anything else naming a
 // generation this sidecar has not bound is refused.
 func nextSidecarLifecycle(current sidecarLifecycle, transition sidecarTransition) (sidecarLifecycle, sidecarTransitionResult) {
 	if transition.generation < current.generation {
+		return current, sidecarTransitionDropped
+	}
+	if transition.clientReport && current.state == SidecarStateUnenrolled {
 		return current, sidecarTransitionDropped
 	}
 	reasonFits := func() bool {
@@ -195,6 +205,7 @@ func newSidecarBase(host SidecarHost, settings *SidecarSettings) *Sidecar {
 		memberAskTurn:           make(chan struct{}, 1),
 		passes:                  NewMonitorValue(sidecarPass{}),
 		runningGenerationNumber: NewMonitorValue[int64](0),
+		reconciledInstanceState: NewMonitorValue[SidecarInstanceState](""),
 		clock:                   settings.ClockOrReal(),
 		hostStores:              hostStores,
 		lifecycle:               sidecarLifecycle{state: SidecarStateLocked},
@@ -218,6 +229,10 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 				result = sidecarTransitionDropped
 				return
 			}
+		}
+		if sidecarId := transition.sidecarId; sidecarId != nil && (self.identity == nil || self.identity.SidecarId != *sidecarId) {
+			result = sidecarTransitionDropped
+			return
 		}
 		current = self.lifecycle
 		next, result = nextSidecarLifecycle(current, transition)

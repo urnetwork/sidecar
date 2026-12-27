@@ -16,18 +16,7 @@ import (
 // the file goes from its cache with the wrapped key, with no search and no `ur search sync` asked for it. On the code
 // before, nothing in the daemon applied an ERASE to that cache.
 func TestDaemonSearchDropsTheIndexFilesAnEraseNames(t *testing.T) {
-	world, running, evs, record, vault, ref := hostedRecordNote(t, true)
-	for {
-		_, changed := world.net.Clock().WatchTimers()
-		if on, known := evs.Format2Gate(); known && on {
-			break
-		}
-		select {
-		case <-changed:
-		case <-world.ctx.Done():
-			t.Fatalf("waiting for the daemon's format-2 gate: %v", world.ctx.Err())
-		}
-	}
+	world, running, evs, record, vault, ref := hostedRecordNote(t)
 	result, err := record.Eraser().Erase(world.ctx, &sidecar.RecordEraseArgs{
 		LogId: vault, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
 	})

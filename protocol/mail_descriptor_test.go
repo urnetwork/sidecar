@@ -89,6 +89,7 @@ var testMailMessageFields = map[string][]string{
 	"MailBurner": {
 		"1 bytes mailbox", "2 MailBurnerState state", "3 bool replying", "4 uint64 created", "5 bytes effect_key",
 		"6 string name", "7 string predecessor", "8 string successor", "9 uint64 rotated", "10 uint64 ends",
+		"11 bytes spare",
 	},
 	"MailBurned": {"1 bytes network_id", "2 bytes sidecar_id", "3 repeated string labels", "4 bool taken_back"},
 	"IndexEntry": {
@@ -126,8 +127,12 @@ var testMailMessageFields = map[string][]string{
 	"VaultTotp": {
 		"1 bytes secret", "2 VaultTotpAlgorithm algorithm", "3 uint32 digits", "4 uint32 period",
 	},
-	"VaultUsedAt":      {"1 string registrable_domain", "2 uint64 first", "3 uint64 last"},
-	"MailForward":      {"1 string address", "2 repeated string burners", "3 uint64 verified_time_ms"},
+	"VaultUsedAt": {"1 string registrable_domain", "2 uint64 first", "3 uint64 last"},
+	"MailForward": {
+		"1 string address", "2 repeated string burners", "3 uint64 verified_time_ms", "4 repeated string addresses",
+		"5 uint32 day", "6 uint32 day_count", "7 uint32 day_left_count", "8 repeated bytes recent",
+		"9 MailForwardPause pause", "10 uint64 pause_time_ms",
+	},
 	"MailReverseAlias": {"1 string original_sender", "2 string burner_address"},
 	// QD-1095's and QD-1094's answers
 	"MailBlockKey":          {"1 bytes key"},
@@ -136,6 +141,7 @@ var testMailMessageFields = map[string][]string{
 	"SmtpOutboxEntry": {
 		"1 bytes effect_key", "2 bytes message_sha256", "3 string sender", "4 repeated string recipients",
 		"5 uint32 flags", "6 repeated string tl4_domains", "7 uint64 create_time_ms", "8 uint64 approval_not_after",
+		"9 uint64 send_before_ms",
 	},
 	"MailOutcome": {
 		"1 string domain", "2 MailSendMode mode", "3 uint64 byte_count", "4 uint64 cap_byte_count",
@@ -150,10 +156,11 @@ var testMailMessageFields = map[string][]string{
 		"7 uint64 envelope_group_count", "8 bytes key_set_id", "9 repeated uint32 ready_suites",
 	},
 	"MailSpamModel":        {"1 uint32 version", "2 repeated uint32 counts"},
-	"MailInboxPreferences": {"1 repeated MailInboxPreferenceEntry entries"},
+	"MailInboxPreferences": {"1 repeated MailInboxPreferenceEntry entries", "2 MailReportPreferences reports"},
 	"MailInboxPreferenceEntry": {
 		"1 string address", "2 string display_name", "3 bool exclude_from_all", "4 bool mute_notifications",
 	},
+	"MailReportPreferences": {"1 bool network_off", "2 bool provider_on", "3 uint64 notice_time_ms"},
 }
 
 // The widest value of each field a bound test fills, keyed message.field: a string or bytes field's width in bytes, a
@@ -512,6 +519,13 @@ func TestMailEnumNumbersStable(t *testing.T) {
 				"MAIL_OUTCOME_DEFERRED": 3, "MAIL_OUTCOME_TOO_LARGE": 4, "MAIL_OUTCOME_REFUSED": 5,
 				"MAIL_OUTCOME_TLS_REFUSED": 6, "MAIL_OUTCOME_FAILED": 7, "MAIL_OUTCOME_CANCELLED": 8,
 				"MAIL_OUTCOME_UNCONFIRMED": 9,
+			},
+		},
+		{
+			name: "MailForwardPause",
+			got:  MailForwardPause_value,
+			want: map[string]int32{
+				"MAIL_FORWARD_PAUSE_UNSPECIFIED": 0, "MAIL_FORWARD_PAUSE_REFUSED": 1, "MAIL_FORWARD_PAUSE_STOPPED": 2,
 			},
 		},
 	}

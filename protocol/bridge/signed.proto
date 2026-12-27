@@ -41,15 +41,19 @@ message WebAuthnEvidence {
 enum SignedType {
   SIGNED_TYPE_NONE = 0;
 
-  // 0x10xx §9 in §6.11's order: purposes socket-registration and socket-ticket.
+  // 0x10xx §9 in §6.11's order: purposes socket-registration and socket-ticket. Then what the pairing route's
+  // stream hands on (§7.9's pair row, §9.9): a paired device's reach, purpose paired-reach, and its SSH key, purpose
+  // paired-ssh-key, each by its identity key and bound to the pairing number's digest (§5.6).
   SIGNED_SOCKET_REGISTRATION = 0x1001;
   SIGNED_SOCKET_TICKET = 0x1002;
+  SIGNED_PAIRED_REACH = 0x1003;
+  SIGNED_PAIRED_SSH_KEY = 0x1004;
 
   // 0x11xx §8 acl statements in §8.8's row order, GrantActivate first: purpose acl, but for AuditOptIn
   // and AuditOptOut, which are purpose authority. RepoVersioning's type is reserved at M2: format-1
   // code verifies it and folds its lock (D-PHASE-9). RepoPrefixRules' is too (QD-212; DESIGN-DETAILS
-  // 16.2.2): code from M2 checks it and folds its row, and M6 enforces it; 0x1110 stays QD-013's
-  // ApprovalDelivery, unused.
+  // 16.2.2): code from M2 checks it and folds its row, and M6 enforces it. ApprovalDelivery folds no row
+  // (§16.8; owner decision 447).
   SIGNED_GRANT_ACTIVATE = 0x1101;
   SIGNED_GRANT_REVOKE = 0x1102;
   SIGNED_SUSPEND = 0x1103;
@@ -65,6 +69,7 @@ enum SignedType {
   SIGNED_REPO_VERSIONING = 0x110D;
   SIGNED_AUDIT_OPT_IN = 0x110E;
   SIGNED_AUDIT_OPT_OUT = 0x110F;
+  SIGNED_APPROVAL_DELIVERY = 0x1110;
   SIGNED_REPO_PREFIX_RULES = 0x1111;
 
   // 0x12xx §7 config records and log statements in §7.9's row order: purpose authority. VersioningRules'
@@ -92,6 +97,10 @@ enum SignedType {
   SIGNED_RECOVERY_VETO = 0x1214;
   SIGNED_PROJECTION_HEADER = 0x1215;
   SIGNED_ROLE_RIGHTS = 0x1216;
+  SIGNED_ROLE_FOLLOW = 0x1217;
+  SIGNED_ROLE_LEAVE = 0x1218;
+  // No log statement: what api takes before it ends a member's access or gives it back (§7.10), purpose member-act.
+  SIGNED_MEMBER_ACT = 0x1219;
 
   // 0x13xx §10 in §6.11's order: purposes gen-rotate, reader-key, and reader-wrap for both wraps (§10.5). Then
   // the two §6.11's list omits: GroupForm, purpose group-form, and UrMlsCredential, purpose mls-credential, whose
@@ -161,7 +170,8 @@ enum SignedType {
   SIGNED_HUMAN_INPUT = 0x180C;
 
   // 0x19xx §17: 17.8's statements in row order (purpose bridge), then WindowDelegation and ShareCert
-  // (purpose window-delegation).
+  // (purpose window-delegation), and what a network says of a share it gives or takes (purpose bridge), which is no
+  // statement of a log and never folds into one.
   SIGNED_BRIDGE_BLOCK = 0x1901;
   SIGNED_BRIDGE_ADDRESS = 0x1902;
   SIGNED_BRIDGE_ROUTE = 0x1903;
@@ -171,4 +181,5 @@ enum SignedType {
   SIGNED_BRIDGE_WITHDRAW = 0x1907;
   SIGNED_WINDOW_DELEGATION = 0x1908;
   SIGNED_SHARE_CERT = 0x1909;
+  SIGNED_SHARE_STATEMENT = 0x190A;
 }

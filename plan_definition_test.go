@@ -22,7 +22,10 @@ const testPlanChatGptDefinition = `{
 		"client_id": "synthetic-browser-registration",
 		"pkce": "S256",
 		"register_at_first_use": true,
-		"name_hint": "Test Client"
+		"name_hint": "URnetwork",
+		"scopes": ["openid", "email", "offline_access", "plan:use"],
+		"plan_scope": "plan:use",
+		"resource": "https://api.browser.example/v1"
 	},
 	"hosts": {"issuer": "https://issuer.browser.example", "api": "https://api.browser.example"},
 	"api": {
@@ -43,7 +46,9 @@ const testPlanGrokDefinition = `{
 	"signin": {
 		"kind": "device_code",
 		"client_id": "synthetic-device-id",
-		"scopes": ["identity:read", "offline_access"],
+		"name_hint": "URnetwork",
+		"scopes": ["openid", "identity:read", "offline_access"],
+		"plan_scope": "identity:read",
 		"referrer": "test-client"
 	},
 	"hosts": {"issuer": "https://issuer.device.example", "api": "https://api.device.example:443"},
@@ -79,14 +84,16 @@ func TestPlanDefinitionGolden(t *testing.T) {
 	browser, device := list[0], list[1]
 	if browser.Name != "ChatGPT" || !*browser.On || browser.SignIn.Kind != PlanSignInBrowser ||
 		browser.SignIn.ClientId != "synthetic-browser-registration" || browser.SignIn.Pkce != "S256" ||
-		!browser.SignIn.RegisterAtFirstUse || browser.SignIn.NameHint != "Test Client" ||
+		!browser.SignIn.RegisterAtFirstUse || browser.SignIn.NameHint != "URnetwork" ||
+		browser.SignIn.PlanScope != "plan:use" || browser.SignIn.Resource != "https://api.browser.example/v1" ||
 		browser.Renewal.Kind != "strict" || browser.Renewal.GraceSeconds != 0 || browser.Renewal.AccessTokenSeconds != 3600 ||
 		browser.Disclosure != "plan:chatgpt" {
 		t.Errorf("browser plan %+v", browser)
 	}
 	if device.Name != "Grok" || !*device.On || device.SignIn.Kind != PlanSignInDeviceCode ||
 		device.SignIn.ClientId != "synthetic-device-id" || device.SignIn.Referrer != "test-client" ||
-		!slices.Equal(device.SignIn.Scopes, []string{"identity:read", "offline_access"}) ||
+		device.SignIn.NameHint != "URnetwork" || device.SignIn.PlanScope != "identity:read" || device.SignIn.Resource != "" ||
+		!slices.Equal(device.SignIn.Scopes, []string{"openid", "identity:read", "offline_access"}) ||
 		device.Renewal.Kind != "strict" || device.Renewal.GraceSeconds != 0 || device.Renewal.AccessTokenSeconds != 0 ||
 		device.Disclosure != "plan:grok" {
 		t.Errorf("device plan %+v", device)
@@ -118,13 +125,13 @@ func TestPlanDefinitionCopies(t *testing.T) {
 	device.Errors.Revoked[0] = "different"
 	list[1] = nil
 	again := definitions.Get(PlanIdGrok)
-	if again == nil || !*again.On || again.SignIn.Scopes[0] != "identity:read" ||
+	if again == nil || !*again.On || again.SignIn.Scopes[0] != "openid" ||
 		again.Errors.Limit[0] != "device_test_limit" || again.Errors.NotAllowed[0] != "device_test_tier" ||
 		again.Errors.Revoked[0] != "device_test_revoked" {
 		t.Fatalf("a returned copy altered the definitions: %+v", again)
 	}
 	again.SignIn.Scopes[0] = "different"
-	if definitions.List()[1].SignIn.Scopes[0] != "identity:read" {
+	if definitions.List()[1].SignIn.Scopes[0] != "openid" {
 		t.Fatal("Get shared the scopes it returned")
 	}
 }
@@ -141,7 +148,7 @@ func TestPlanDefinitionRefusesInvalidLine(t *testing.T) {
 		{name: "unknown nested member", old: `"referrer":`, new: `"secret": "synthetic-unused-value", "referrer":`},
 		{name: "duplicate member", old: `"referrer":`, new: `"referrer": "test-client", "referrer":`},
 		{name: "null nested member", old: `"referrer": "test-client"`, new: `"referrer": null`},
-		{name: "null list entry", old: `"identity:read"`, new: `null`},
+		{name: "null list entry", old: `"identity:read", "off`, new: `null, "off`},
 		{name: "missing on", old: `"on": true,`, new: ""},
 		{name: "on as a number", old: `"on": true,`, new: `"on": 1,`},
 		{name: "empty public client id", old: "synthetic-device-id", new: ""},
@@ -165,9 +172,21 @@ func TestPlanDefinitionRefusesInvalidLine(t *testing.T) {
 		{name: "static device lifetime", old: `"grace_seconds": 0}`, new: `"grace_seconds": 0, "access_token_seconds": 3600}`},
 		{name: "plain PKCE", old: `"pkce": "S256"`, new: `"pkce": "plain"`},
 		{name: "no browser registration", old: `"register_at_first_use": true`, new: `"register_at_first_use": false`},
-		{name: "fixed browser client without a name hint", old: `"name_hint": "Test Client"`, new: `"name_hint": ""`},
-		{name: "bad scope", old: "identity:read", new: "identity read"},
-		{name: "repeated scope", old: "identity:read", new: "offline_access"},
+		{name: "no name at the company", old: `"name_hint": "URnetwork"`, new: `"name_hint": ""`},
+		{name: "another program's name", old: `"name_hint": "URnetwork"`, new: `"name_hint": "Other Program"`},
+		{name: "another program's name on the device plan", old: `"name_hint": "URnetwork",
+		"scopes": ["openid", "identity:read"`, new: `"name_hint": "Other Program",
+		"scopes": ["openid", "identity:read"`},
+		{name: "no scope for the plan", old: `"plan_scope": "plan:use",`, new: ""},
+		{name: "a plan scope never asked", old: `"plan_scope": "plan:use"`, new: `"plan_scope": "plan:other"`},
+		{name: "no account asked", old: `"openid", "identity:read"`, new: `"profile", "identity:read"`},
+		{name: "no API for the tokens", old: `"plan_scope": "plan:use",
+		"resource": "https://api.browser.example/v1"`, new: `"plan_scope": "plan:use"`},
+		{name: "tokens for another API", old: `"resource": "https://api.browser.example/v1"`, new: `"resource": "https://api.other.example/v1"`},
+		{name: "tokens for a longer host", old: `"resource": "https://api.browser.example/v1"`, new: `"resource": "https://api.browser.example.other.example/v1"`},
+		{name: "a plan no build knows", old: `"id": "grok"`, new: `"id": "google"`},
+		{name: "bad scope", old: `"identity:read", "off`, new: `"identity read", "off`},
+		{name: "repeated scope", old: `"identity:read", "off`, new: `"identity:read", "offline_access", "off`},
 		{name: "missing error group", old: `["device_test_revoked"]`, new: `[]`},
 		{name: "ambiguous error code", old: "device_test_revoked", new: "device_test_limit"},
 		{name: "other disclosure", old: "plan:grok", new: "plan:chatgpt"},

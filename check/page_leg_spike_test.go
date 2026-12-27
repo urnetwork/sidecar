@@ -4,9 +4,10 @@
 // Worker's main, sdk's cmd/sidecarwasm on the sidecar_page leg, built once with the full connect client and once with a
 // C17-shaped one, each measured unstripped and stripped and started in Node, and a tool-using turn of the root's
 // Harness on the same leg, its linear memory read once it ends. make page-leg-spike runs it, needing node and the
-// sibling sdk and connect; with SIDECAR_REGENERATE_PAGE_LEG_SPIKE=1 it writes check/testdata/page_leg_spike.json, whose
-// full build's stripped size plus the margin is the gate check's settings hold (size_page_test.go). Without it, it
-// measures, logs how far each figure moved from the record, and writes nothing.
+// sibling sdk and connect; with SIDECAR_REGENERATE_PAGE_LEG_SPIKE=1, and the reason for a new baseline in
+// SIDECAR_PAGE_LEG_SPIKE_REASON, it writes check/testdata/page_leg_spike.json, the baseline that says what the main
+// weighed and why it was measured. The main's limit is the owner's 200 MB (decision 1492; size_page_test.go), and no
+// record sets it. Without the variable the spike measures, logs how far each figure moved from the record, and writes nothing.
 //
 // C17, a js connect build without gVisor or the IP stack, does not exist (DESIGN-DEFER's C17 is the extension's
 // streaming Worker's, Later). Its overlay keeps tun.go's settings and address pools and refuses every Tun.
@@ -109,6 +110,10 @@ func TestPageLegSpike(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := repository.settings
+	regenerate, reason := os.Getenv("SIDECAR_REGENERATE_PAGE_LEG_SPIKE") == "1", strings.TrimSpace(os.Getenv("SIDECAR_PAGE_LEG_SPIKE_REASON"))
+	if regenerate && reason == "" {
+		t.Fatal("a new baseline needs its reason: say in SIDECAR_PAGE_LEG_SPIKE_REASON what changed since the last one")
+	}
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal("the spike starts each build in Node, which this host lacks")
@@ -145,6 +150,7 @@ func TestPageLegSpike(t *testing.T) {
 		Version:             pageLegSpikeVersion,
 		Date:                time.Now().UTC().Format(time.DateOnly),
 		Go:                  strings.TrimSpace(string(goVersion)),
+		Reason:              reason,
 		Main:                sdkBasePath + "/js/cmd/sidecarwasm",
 		Goos:                "js",
 		Goarch:              "wasm",
@@ -197,7 +203,7 @@ func TestPageLegSpike(t *testing.T) {
 			c.name, build.UnstrippedByteCount, build.StrippedByteCount, build.GvisorPackageCount, build.StartMedianMilliseconds,
 			build.StartMilliseconds, build.BootLinearMemoryByteCount)
 	}
-	if full, c17 := spike.build("full"), spike.build("c17"); full.GvisorPackageCount == 0 || c17.GvisorPackageCount != 0 {
+	if full, c17 := spike.Build("full"), spike.Build("c17"); full.GvisorPackageCount == 0 || c17.GvisorPackageCount != 0 {
 		t.Fatalf("the full build links %d gVisor packages and the C17-shaped %d: the overlay did not take the stack out", full.GvisorPackageCount, c17.GvisorPackageCount)
 	}
 	spike.Turn = repository.pageLegSpikeTurn(t, node, runScript, wasmExecPath, string(goEnvJson))
@@ -205,10 +211,10 @@ func TestPageLegSpike(t *testing.T) {
 		"(compute-plan-page-worker-leg, QD-1410; owner decision 794), since its tools' egress through URnetwork's network is " +
 		"the userspace TCP/IP stack C17 leaves out"
 	t.Logf("turn: %+v", spike.Turn)
-	t.Logf("the full build: %s stripped", megabytes(spike.build("full").StrippedByteCount))
+	t.Logf("the full build: %s stripped", megabytes(spike.Build("full").StrippedByteCount))
 
 	recordPath := filepath.Join(repository.moduleDirectory, filepath.FromSlash(settings.sidecarPageSpikePath))
-	if os.Getenv("SIDECAR_REGENERATE_PAGE_LEG_SPIKE") == "1" {
+	if regenerate {
 		encoded, err := json.MarshalIndent(spike, "", "  ")
 		if err != nil {
 			t.Fatal(err)
@@ -224,7 +230,7 @@ func TestPageLegSpike(t *testing.T) {
 		t.Fatalf("no record to compare with: %v", err)
 	}
 	for _, build := range spike.Builds {
-		if was := recorded.build(build.Name); was != nil {
+		if was := recorded.Build(build.Name); was != nil {
 			t.Logf("%s moved %+d B stripped and %+d B unstripped since %s", build.Name, build.StrippedByteCount-was.StrippedByteCount,
 				build.UnstrippedByteCount-was.UnstrippedByteCount, recorded.Date)
 		}

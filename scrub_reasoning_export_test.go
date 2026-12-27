@@ -173,3 +173,77 @@ func TestScrubHistoryReasoningPieces(t *testing.T) {
 	original(piece, false)
 
 }
+
+// An opening is the exact original, so a body with a value the person
+// redacted is refused rather than masked (SCRUB-15, QD-2050). The entry
+// itself stays, and goes as a header once it is erased.
+func TestScrubRedactedOriginalIsRefused(t *testing.T) {
+	world := newTestRecordBodyWorld()
+	env := testRecordSealEnv(t, world.writerId, world.key, nil)
+	run := NewId()
+	seal := func(text string) *RecordReadEntry {
+		t.Helper()
+		item, err := json.Marshal(map[string]any{"role": "user", "content": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sessionItemSha256(item)
+		chain := sessionChainSha256(nil, sum[:])
+		message := &protocol.SessionEntryBody{NodeId: NewId().Bytes(), Type: 1, Item: item, ItemSha256: sum[:], ChainSha256: chain[:]}
+		sealed, err := RecordSeal(env, &RecordSealArgs{
+			LogId: world.auth.logId, RunId: &run, Kind: RecordKindSessionEntry, Source: RecordSourceObserved,
+			TimeMillis: 1762387200000, PolicyVersion: 7, Body: message,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		header, err := sealed.Header()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &RecordReadEntry{
+			LogId: world.auth.logId, EntryId: recordIdOf(header.Header.GetEntryId()), Header: header,
+			Body: body, SignedBytes: sealed.Signed, Salt: sealed.Salt, Version: sealed.Version, State: RecordEntryLive,
+		}
+	}
+	list, redactor := newTestRedactionList(t, nil, 117), newTestRedactor(t)
+	redactor.SetList(list, func() bool { return true })
+	record := &SidecarRecord{writer: &recordWriter{spool: &testScrubDisclosureSpool{redactor: redactor}}}
+	holding, plain := seal("ask the violet desk"), seal("ask the front desk")
+	allowed := func(entry *RecordReadEntry) bool { return recordDisclosureBodyAllowed(world.auth, entry, record) }
+	if !allowed(holding) || !allowed(plain) {
+		t.Fatal("refused an original before any redaction")
+	}
+	if _, err := list.Redact([]byte("violet")); err != nil {
+		t.Fatal(err)
+	}
+	if allowed(holding) {
+		t.Error("opened an original with a redacted value")
+	}
+	if !allowed(plain) {
+		t.Error("refused an original without it")
+	}
+	holding.State = RecordEntryErased
+	if !allowed(holding) {
+		t.Error("refused the header of an erased entry")
+	}
+
+	// a value the person has not answered for stands in the entry as written, so its opening waits for them to keep it
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 117)
+	asked, _ := redactor.RedactKind(RecordKindSessionEntry, []byte("push with "+token))
+	if string(asked) != "push with "+token {
+		t.Fatalf("sealed as %q", asked)
+	}
+	waiting := seal(string(asked))
+	if allowed(waiting) {
+		t.Error("opened an original with a value nobody answered for")
+	}
+	testAnswerAll(t, list, RedactionAnswerKeep)
+	if !allowed(waiting) {
+		t.Error("refused an original with a value the person kept")
+	}
+}

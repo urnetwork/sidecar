@@ -228,17 +228,29 @@ func (self *indexRecordReaderStream) Entries(ctx context.Context, refVersion uin
 	return entries, nil
 }
 
+// Every copy's key row of entry, in every stream: what an ERASE names.
+func recordEntrySlotKeys(entry *RecordReadEntry) []RecordSlotKey {
+	slotKeys := []RecordSlotKey{}
+	for _, entryCopy := range entry.Copies {
+		if entryCopy.SlotId != (Id{}) {
+			slotKeys = append(slotKeys, RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex})
+		}
+	}
+	return slotKeys
+}
+
 // Each visible copy in R carries every key of the entry, including keys
 // outside R and after this pin. A reserved reader supplies metadata only.
 func (self *indexRecordReaderStream) appendCopies(entries []*indexRecordEntry, entry *RecordReadEntry, refVersion uint64) []*indexRecordEntry {
 	if entry.State == RecordEntryLost || entry.Header == nil {
 		return entries
 	}
-	slotKeys := []RecordSlotKey{}
-	for _, entryCopy := range entry.Copies {
-		if entryCopy.SlotId != (Id{}) {
-			slotKeys = append(slotKeys, RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex})
-		}
+	slotKeys := recordEntrySlotKeys(entry)
+	body := entry.Body
+	if entry.State == RecordEntryRedacted {
+		// a document says the same on every device, and not every builder holds a replacement: an entry a redaction
+		// rewrote leaves the index as an erased one does, and the devices' own searches find its replacement
+		body = nil
 	}
 	for _, entryCopy := range entry.Copies {
 		if entryCopy.StreamSidecarId != self.streamSidecarId || refVersion < entryCopy.Version {
@@ -250,7 +262,7 @@ func (self *indexRecordReaderStream) appendCopies(entries []*indexRecordEntry, e
 			path:       entryCopy.Path,
 			version:    entryCopy.Version,
 			slotKeys:   slotKeys,
-			body:       entry.Body,
+			body:       body,
 			unreadable: entry.BodyInvalid || entry.BodyGeneric,
 			keyGone:    entry.State.TextGone(),
 		})
@@ -292,7 +304,8 @@ func indexRecordIndexesEntry(logKind protocol.RepoKind, kind RecordKind) bool {
 // Whether erasures, as this device holds them, have a CUT below the push's epoch (15.2.2's erased at E), and what each
 // names. Built from the log's ERASEs and the index's erasure set at the push's base, which together fix E's side: an
 // erasure the set lists had its CUT below E, and one the set does not list had its CUT below E only if it is complete,
-// since a CUT drops only a complete erasure.
+// since a CUT drops only a complete erasure; one of several CUTs had its first below E where the set lists a part of it
+// or an ERASE ended one (evs_index_parts.go).
 type indexRecordErasures struct {
 	// The erasures, by id, that have a CUT below E.
 	cut map[Id]bool
@@ -314,8 +327,9 @@ func newIndexRecordErasures(erasures []*RecordStreamErasure, set *protocol.Index
 		}
 	}
 	complete := recordEraseCompleteByNewest(erasures, (*RecordStreamErasure).completionState)
+	parts := indexErasuresInParts(erasures, listed)
 	for _, erasure := range erasures {
-		if listed[erasure.ErasureId] || complete[erasure.ErasureId] {
+		if listed[erasure.ErasureId] || complete[erasure.ErasureId] || parts[erasure.ErasureId] {
 			self.cut[erasure.ErasureId] = true
 		}
 		for _, key := range erasure.destroyedKeys() {
@@ -335,17 +349,19 @@ func newIndexRecordErasures(erasures []*RecordStreamErasure, set *protocol.Index
 // Whether entry is erased at the build's epoch: an ERASE this device holds names it and that ERASE's erasure has a CUT
 // below E.
 func (self *indexRecordErasures) erasedAtEpoch(entry *indexRecordEntry) bool {
-	if self == nil {
-		return false
-	}
+	return self != nil && self.names(entry, self.cut)
+}
+
+// Whether an ERASE this device holds names entry for one of erasureIds.
+func (self *indexRecordErasures) names(entry *indexRecordEntry, erasureIds map[Id]bool) bool {
 	for _, erasureId := range self.entryErasureIds[entry.entryId] {
-		if self.cut[erasureId] {
+		if erasureIds[erasureId] {
 			return true
 		}
 	}
 	for _, key := range entry.slotKeys {
 		for _, erasureId := range self.keyErasureIds[key] {
-			if self.cut[erasureId] {
+			if erasureIds[erasureId] {
 				return true
 			}
 		}
@@ -794,7 +810,8 @@ func indexRecordTitleAndText(entry *indexRecordEntry, settings *IndexRecordSetti
 		text = indexRecordLines(body.GetHost(), strconv.FormatUint(uint64(body.GetAudience()), 10))
 	case *protocol.ReachReceipt:
 		title = indexRecordEnum(indexRecordReachKinds, body.GetKind())
-		lines := slices.Clone(body.GetRelays())
+		// a relay the endpoint did not prove is no relay of the receipt's, so no search finds it by one
+		lines := RecordReachRelays(body)
 		lines = append(lines, strconv.FormatUint(body.GetStreamCount(), 10), strconv.FormatUint(body.GetByteCount(), 10))
 		text = indexRecordLines(lines...)
 	case *protocol.RestoreBody:

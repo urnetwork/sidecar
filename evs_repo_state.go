@@ -14,7 +14,9 @@
 //	keying    -> active                         activate, once KF1's group has its first generation
 //	active    -> deleted{id, time, signer}      DELETE with its projected RepoDelete
 //	active    -> shredding{id, time}            DELETE with its projected RepoDelete{now}
-//	deleted   -> active                         restore with a projected RepoRestore of its deletion id
+//	deleted   -> active                         restore with a projected RepoRestore of its deletion id, or of a later one
+//	deleted   -> deleted{id, time, signer}      DELETE with a later RepoDelete, the RepoRestore between the two never
+//	                                            having reached repo/
 //	deleted   -> shredding{id, time}            the 7-day start, or DELETE under a newer RepoDelete{now}
 //	shredding -> shredded{id, time}             the shred's last step: a tombstone kept with place/
 //
@@ -160,7 +162,7 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 	if EvsRepoWholeArrival(state) {
 		migrationId, err := IdFromBytes(object.GetMigrationId())
 		awaitingSource := state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING &&
-			len(object.GetMigrationGroupForms()) == 0 && object.GetMovedGkmFloor() == 0 &&
+			len(object.GetMigrationGroupForms()) == 0 &&
 			object.GetMigrationWitnessRevision() == 0 && updateSize == 0
 		if err != nil || migrationId == (Id{}) || len(object.GetMigrationSourceGenesis()) != 0 ||
 			object.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED || len(object.GetDeletionId()) != 0 ||
@@ -240,7 +242,7 @@ func MarshalEvsRepoObject(object *protocol.EvsRepoObject) ([]byte, error) {
 // Whether next is a write the state machine takes over prior (see the file header): the same repo id, kind, owner
 // and network; a format that does not fall; and a state change on its edges, each state past active naming its
 // deletion id, a deleted one its signer too, keying and active naming none. Equal states are a write that changes
-// no state (a format rising), which keeps the deletion fields.
+// no state (a format rising), which keeps the deletion fields, but for a deleted repo a later deletion took again.
 func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRepoObject) error {
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s", ErrEvsRepoTransition, fmt.Sprintf(format, args...))
@@ -298,8 +300,16 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		}
 		return nil
 	}
+	// a deleted repo under a later deletion: its StateMs is each RepoDelete's own entry time, so one only ever follows
+	isDeletedAgain := from == protocol.EvsRepoState_EVS_REPO_DELETED && from == to &&
+		!bytes.Equal(prior.GetDeletionId(), next.GetDeletionId()) && prior.GetStateMs() < next.GetStateMs()
+	if isDeletedAgain {
+		if err := deletionFields(); err != nil {
+			return err
+		}
+	}
 	if from == to {
-		if !bytes.Equal(prior.GetDeletionId(), next.GetDeletionId()) || prior.GetStateMs() != next.GetStateMs() ||
+		if !isDeletedAgain && (!bytes.Equal(prior.GetDeletionId(), next.GetDeletionId()) || prior.GetStateMs() != next.GetStateMs()) ||
 			!bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) || prior.GetMovedTo() != next.GetMovedTo() ||
 			!bytes.Equal(prior.GetMigrationSourceGenesis(), next.GetMigrationSourceGenesis()) ||
 			!bytes.Equal(prior.GetMigrationActivationReceipt(), next.GetMigrationActivationReceipt()) &&

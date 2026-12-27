@@ -34,6 +34,8 @@ type EvsRepoRefusal struct {
 	MovedTo protocol.EvsStoreMode
 	// BUSY's wait where it is known, else 0.
 	RetryAfter time.Duration
+	// REPO_KEYING of a repo that the move of its whole store brings here.
+	Arriving bool
 }
 
 // The code and why.
@@ -52,8 +54,9 @@ var ErrEvsRepoBusy = errors.New("evs repo transition busy")
 
 // The refusal §11.12's refused row gives a route that works only on an active repo, for a repo/ in another state:
 // keying 409 REPO_KEYING, deleted 409 REPO_DELETED, shredding and shredded 409 SHREDDING; and §11.12's Migration's:
-// arriving 409 REPO_KEYING, as keying's (every route but the migration's), moving 409 MOVING (a write's; its reads are
-// served as before, which the guard passes), and moved 409 MOVED naming the destination's mode. nil for active.
+// arriving 409 REPO_KEYING, as keying's (every route but the migration's), a whole move's saying so, moving 409 MOVING (a
+// write's; its reads are served as before, which the guard passes), and moved 409 MOVED naming the destination's mode. nil
+// for active.
 func repoStateRefusal(object *protocol.EvsRepoObject) *EvsRepoRefusal {
 	switch object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE:
@@ -64,7 +67,9 @@ func repoStateRefusal(object *protocol.EvsRepoObject) *EvsRepoRefusal {
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, "repo/ deleted")
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
 		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
-		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, "repo/ arriving")
+		refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, "repo/ arriving")
+		refusal.Arriving = sidecar.EvsRepoWholeArrival(object.GetState())
+		return refusal
 	case protocol.EvsRepoState_EVS_REPO_MOVING:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_MOVING, "repo/ moving")
 	case protocol.EvsRepoState_EVS_REPO_MOVED:
@@ -89,6 +94,15 @@ func evsRepoDeletionId(object *protocol.EvsRepoObject) (sidecar.Id, bool) {
 func evsRepoNamesDeletion(object *protocol.EvsRepoObject, deletionId sidecar.Id) bool {
 	named, ok := evsRepoDeletionId(object)
 	return ok && named == deletionId
+}
+
+// Whether repo/ is deleted under a RepoDelete whose entry precedes deletion's. The log takes a RepoDelete without now
+// only of a repo that is not deleted, so the RepoRestore of the one repo/ shows stands between the two and never
+// reached repo/. False for a deletion the projection does not date, and for one no later than repo/'s, which a
+// projection that trails repo/ holds.
+func evsRepoDeletedBefore(object *protocol.EvsRepoObject, deletion *EvsRepoDeletionFacts) bool {
+	return object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && !deletion.Time.IsZero() &&
+		!evsRepoNamesDeletion(object, deletion.DeletionId) && object.GetStateMs() < deletion.Time.UnixMilli()
 }
 
 // A copy of a repo/ object to build the next write on.
@@ -171,11 +185,11 @@ func decideActivate(groupReady func() (bool, error), at time.Time) repoDecide {
 //	to moving   active to moving{migrationId}; moving under it done; moving under another, or moved, refused
 //	to moved    moving under it to moved{migrationId, movedTo}; moved under it done; active refused 409 BUSY, since the
 //	            completion follows the cut-over, never skips it. At the destination an arrival under it that never
-//	            opened is given up (takeBackArrival)
+//	            opened is given up (takeBackArrival): the move left the repo where it was, in the store of mode movedTo
 //	to active   moving under it back to active (the abort); active done; moved refused MOVED, the completion final
 //
-// A state no migration moves (keying, deleted, shredding, shredded, arriving) answers its own refusal: a deleted repo
-// moves deleted by the migration engine's copy, never by a cut, and a shredding one does not move.
+// A state no migration moves (keying, deleted, shredding, shredded, any other arrival) answers its own refusal: a deleted
+// repo moves deleted by the migration engine's copy, never by a cut, and a shredding one does not move.
 func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protocol.EvsStoreMode, at time.Time) repoDecide {
 	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
 		object := read.Object
@@ -192,6 +206,7 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 			case state == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 				next.State = protocol.EvsRepoState_EVS_REPO_MOVING
 				next.MigrationId = migrationId.Bytes()
+				next.MoveProof = nil
 				return next, nil
 			case state == protocol.EvsRepoState_EVS_REPO_MOVING && sameMigration:
 				return nil, nil
@@ -201,6 +216,9 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 		case protocol.EvsRepoState_EVS_REPO_MOVED:
 			switch {
 			case state == protocol.EvsRepoState_EVS_REPO_MOVING && sameMigration:
+				if err := evsMoveProven(object, migrationId, movedTo); err != nil {
+					return nil, err
+				}
 				next.State = protocol.EvsRepoState_EVS_REPO_MOVED
 				next.MovedTo = movedTo
 				return next, nil
@@ -220,7 +238,7 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 			case state == protocol.EvsRepoState_EVS_REPO_MOVING && sameMigration:
 				next.State = protocol.EvsRepoState_EVS_REPO_ACTIVE
 				next.MigrationId = nil
-				next.MigrationSourceCut = nil
+				next.MigrationSourceCut, next.MoveProof = nil, nil
 				return next, nil
 			case state == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 				return nil, nil
@@ -303,7 +321,7 @@ func decideArriveAgain(migrationId sidecar.Id, whole bool, at time.Time) repoDec
 			}
 			next.MigrationId = migrationId.Bytes()
 			next.MovedTo = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
-			next.MigrationSourceCut = nil
+			next.MigrationSourceCut, next.MoveProof = nil, nil
 			next.StateMs = at.UnixMilli()
 			return next, nil
 		}
@@ -335,6 +353,7 @@ func decideMergeArriveAgain(migration evsMigrationPlacement, at time.Time) repoD
 		next.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED
 		next.MovedTo = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
 		next.MigrationId = migration.id.Bytes()
+		next.MoveProof = nil
 		next.MigrationSourceGenesis = migration.sourceGenesis
 		next.StateMs = at.UnixMilli()
 		return next, nil
@@ -374,9 +393,11 @@ func decideMovedFrees(migrationId sidecar.Id, frees protocol.EvsMovedFrees) repo
 
 // DELETE's decision (§11.12's delete and refused rows) on the projection's newest RepoDelete, which the route has held
 // to its own now: an active repo goes to deleted{its id, its entry's time and signer}, or with now straight to
-// shredding{its id, at}; a deleted one under a newer RepoDelete{now} to shredding; the deletion repo/
-// already shows is done, a retry's answer; a keying repo refuses REPO_KEYING, a deleted one under any other RepoDelete
-// REPO_DELETED, and a repo shredding or shredded for another deletion SHREDDING. An active repo's deleted state names
+// shredding{its id, at}; a deleted one under a newer RepoDelete{now} to shredding, and under a later one without now to
+// deleted{that one's id, time and signer}, since the log takes such a statement only once the deletion before it was
+// restored, which repo/ then never heard of; the deletion repo/ already shows is done, a retry's answer; a keying repo
+// refuses REPO_KEYING, a deleted one under an earlier RepoDelete, which a projection that trails repo/ holds,
+// REPO_DELETED, and a repo shredding or shredded for another deletion SHREDDING. A repo's deleted state names
 // the entry's time and signer, which rows carry on any day (QD-743, QD-798), the signer from the log's entry or else
 // the row's, so a RepoDelete whose entry the gate's log no longer keeps, or never held, is applied all the same, as
 // taskworker's reconciler applies one the route never got; a projection that tells neither, from a row no fold writes,
@@ -390,20 +411,24 @@ func decideDelete(deletion *EvsRepoDeletionFacts, at time.Time) repoDecide {
 		// shredding's time is the transition's, which step 1's wait counts from
 		next.StateMs = at.UnixMilli()
 		next.StateSigner = nil
+		// deleted under this deletion, from the entry's own time and signer
+		deleted := func() (*protocol.EvsRepoObject, error) {
+			if deletion.Time.IsZero() || deletion.SignerSidecarId == (sidecar.Id{}) {
+				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING, "neither the projection's log nor its row names the RepoDelete's time and signer")
+			}
+			next.State = protocol.EvsRepoState_EVS_REPO_DELETED
+			next.StateMs = deletion.Time.UnixMilli()
+			next.StateSigner = deletion.SignerSidecarId.Bytes()
+			return next, nil
+		}
 		switch object.GetState() {
 		case protocol.EvsRepoState_EVS_REPO_KEYING:
 			return nil, repoStateRefusal(object)
 		case protocol.EvsRepoState_EVS_REPO_ACTIVE:
-			if deletion.Now {
-				next.State = protocol.EvsRepoState_EVS_REPO_SHREDDING
-			} else {
-				if deletion.Time.IsZero() || deletion.SignerSidecarId == (sidecar.Id{}) {
-					return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING, "neither the projection's log nor its row names the RepoDelete's time and signer")
-				}
-				next.State = protocol.EvsRepoState_EVS_REPO_DELETED
-				next.StateMs = deletion.Time.UnixMilli()
-				next.StateSigner = deletion.SignerSidecarId.Bytes()
+			if !deletion.Now {
+				return deleted()
 			}
+			next.State = protocol.EvsRepoState_EVS_REPO_SHREDDING
 			return next, nil
 		case protocol.EvsRepoState_EVS_REPO_DELETED:
 			switch {
@@ -412,6 +437,8 @@ func decideDelete(deletion *EvsRepoDeletionFacts, at time.Time) repoDecide {
 			case deletion.Now:
 				next.State = protocol.EvsRepoState_EVS_REPO_SHREDDING
 				return next, nil
+			case evsRepoDeletedBefore(object, deletion):
+				return deleted()
 			}
 			return nil, repoStateRefusal(object)
 		}
@@ -423,9 +450,10 @@ func decideDelete(deletion *EvsRepoDeletionFacts, at time.Time) repoDecide {
 }
 
 // restore's decision (§11.12's restore row) on the projection's newest RepoDelete, which the route has held to a
-// projected RepoRestore of it: deleted under that deletion to active at at; active done, the restore having landed; a repo
-// past deleted 409 SHREDDING; keying REPO_KEYING; deleted under another deletion STATEMENT_MISSING, since no restore
-// of the deletion repo/ shows is projected.
+// projected RepoRestore of it: deleted under that deletion, or under an earlier one, to active at at, since the log
+// takes a RepoDelete without now only once the deletion before it was restored; active done, the restore having landed;
+// a repo past deleted 409 SHREDDING; keying REPO_KEYING; deleted under a later deletion STATEMENT_MISSING, since the
+// projection trails repo/ and holds no restore of the deletion it shows.
 func decideRestore(deletion *EvsRepoDeletionFacts, at time.Time) repoDecide {
 	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
 		object := read.Object
@@ -436,7 +464,7 @@ func decideRestore(deletion *EvsRepoDeletionFacts, at time.Time) repoDecide {
 		default:
 			return nil, repoStateRefusal(object)
 		}
-		if !evsRepoNamesDeletion(object, deletion.DeletionId) {
+		if !evsRepoNamesDeletion(object, deletion.DeletionId) && !evsRepoDeletedBefore(object, deletion) {
 			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING, "no RepoRestore of the deletion repo/ shows")
 		}
 		next := cloneEvsRepoObject(object)

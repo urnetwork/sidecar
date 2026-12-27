@@ -48,6 +48,7 @@ var testComputeSettingsComponents = []struct {
 	{field: "Listeners", typeName: "ListenersSettings", file: "listeners_settings.go"},
 	{field: "Safety", typeName: "SafetySettings", file: "safety_settings.go"},
 	{field: "Support", typeName: "SupportSettings", file: "support_settings.go"},
+	{field: "Plan", typeName: "PlanSettings", file: "plan_settings.go"},
 }
 
 // Every compute component's settings is a field of the defaults, set, of its own type, and survives a JSON round trip

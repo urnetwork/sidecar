@@ -67,6 +67,28 @@ func (self *FileEditorSettings) projection(name string, content []byte) string {
 	return text
 }
 
+// The same as bytes: a text's own, not a second copy.
+func (self *FileEditorSettings) projected(name string, content []byte) []byte {
+	if !fileKindIsBinary(self.kind(name, content)) {
+		return content
+	}
+	return []byte(self.projection(name, content))
+}
+
+// What the record holds of a version, its text for whoever is told of it, and whether that covers a secret. One in a
+// packed file is found in the file's text, and then the record holds that text without it.
+func (self *FileEditorSettings) recorded(redactor *Redactor, version *fileEditorVersion) (held []byte, text []byte, isRedacted bool) {
+	held, isRedacted = recordedFileText(redactor, version.data)
+	if !fileKindIsBinary(self.kind(version.path, version.data)) {
+		return held, held, isRedacted
+	}
+	text, isFound := recordedFileText(redactor, self.projected(version.path, version.data))
+	if isFound {
+		return text, text, true
+	}
+	return held, text, isRedacted
+}
+
 // A card's first lines. A large file isn't unpacked for them.
 func (self *FileEditorSettings) preview(name string, content []byte) string {
 	if !fileKindIsBinary(self.kind(name, content)) {
@@ -139,6 +161,25 @@ func (self *fileEditorSession) mergeDocument(edit []byte, current *fileEditorVer
 	return self.settings.Documents.Merge(path.Base(self.base.path), self.base.data, edit, current.data)
 }
 
+// The file that a save of edit writes, where the open file or the current one isn't text. No output where the person has
+// to choose.
+func (self *fileEditorSession) documentOutput(edit []byte, choice string, current *fileEditorVersion) (output []byte, state string, err error) {
+	isSteps := fileEditIsSteps(self.settings.kind(self.base.path, self.base.data), edit)
+	// their own steps made the current version of base, and these are the same ones and more
+	isBase := self.base.token == current.token || self.own != "" && self.own == current.token
+	if choice != "" || isBase || !isSteps {
+		if output, err = self.fileOf(self.base, edit); err != nil || choice != "" || isBase || bytes.Equal(output, current.data) {
+			return output, "saved", err
+		}
+	}
+	// steps on a file that changed since are made on that one
+	merged, ok := self.mergeDocument(edit, current)
+	if !ok {
+		return nil, "", nil
+	}
+	return merged, "merged", nil
+}
+
 // The bytes that an app needs of a file that isn't text: the version itself and what isn't saved of it.
 func (self *fileEditorSession) documentResult(out *FileEditorResult, version *fileEditorVersion, edit []byte) {
 	out.Text, out.ReadOnly = "", version.viewOnly
@@ -161,6 +202,13 @@ func (self *FileEditorResult) withoutDocument(settings *FileEditorSettings) {
 		if self.ReadOnly == "" {
 			self.ReadOnly = fileNotEditableReason
 		}
+	}
+}
+
+// A terminal shows no picture, so it hands that over from the card.
+func (self *FileCard) withoutDocument() {
+	if self.Kind != "" && self.ReadOnly == "" {
+		self.HandOver, self.ReadOnly = true, fileNotEditableReason
 	}
 }
 

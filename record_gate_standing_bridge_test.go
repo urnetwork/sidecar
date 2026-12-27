@@ -132,6 +132,34 @@ func TestStockGatePassesAStandingExposureWithNothingAsked(t *testing.T) {
 	}
 }
 
+// A filing whose origin asks for a person waits for one where the same exposure would stand on its own, and once
+// approved lands under that decision.
+func TestStockGateAsksForAnExposureThatWantsAPerson(t *testing.T) {
+	world := newTestBridgeEffectWorld(t)
+	world.grants = world.engine
+	world.open()
+	expose := func() (*DaemonBridgeFilingReply, error) {
+		origin := &BridgeFileOrigin{Act: SidecarActUnconfirmed, AsksPerson: true}
+		return world.bridges.Expose(t.Context(), world.net.networkId, world.sidecar, origin, &DaemonBridgeExposeParams{Port: 8443, TargetPort: 443, Target: "192.168.9.20"})
+	}
+	request := world.pendingRequest(expose())
+	if request.Request.GetTainted() || world.api.postCount() != 0 {
+		t.Fatalf("a waiting map: tainted %t, %d posts", request.Request.GetTainted(), world.api.postCount())
+	}
+	world.approve(request)
+	filed, err := expose()
+	if err != nil || filed.RuleId == "" || filed.ApprovalId == nil || *filed.ApprovalId != request.ApprovalId() {
+		t.Fatalf("the approved map: %+v, %v", filed, err)
+	}
+	ruleId, err := hex.DecodeString(filed.RuleId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule := world.ledger().Rule(ruleId); rule == nil || !rule.Active() || rule.Standing || rule.ApprovalId != request.ApprovalId() {
+		t.Fatalf("the approved map's rule: %+v", rule)
+	}
+}
+
 // Under a document the stock gate passes what its standing rules cover and asks a person for the rest: a route inside
 // the route rule's prefix lands standing, naming that rule; a route outside it and an exit file requests; the host's
 // first map on a port the dial rule covers lands standing after its address, and maps on a port outside it or of

@@ -98,7 +98,7 @@ func newEvsTestDropDevice(t *testing.T, now bool, relist func(values [][]byte) [
 			t.Fatal(err)
 		}
 	}
-	pushed, err := writer.repo.dropPush(ctx, EvsMainRefName, batch, now)
+	pushed, err := writer.repo.dropPush(ctx, EvsMainRefName, batch, &EvsDropHistoryArgs{Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func (self *evsTestDropDevice) enroll(t *testing.T, label string) {
 	reader.client.args.Transport = &evsTestTransport{handler: server}
 	reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
 	device.reader = reader
-	device.host.sidecar.BindEvsFormat2(reader.client)
+	device.host.sidecar.BindEvs(reader.client)
 	device.copies = &evsTestDropCopies{store: evsTestMirror(t, newEvsTestStore(t), writer.world.repoId)}
 	for _, id := range append(slices.Clone(device.listedOnly), device.live...) {
 		writer.world.stateLock.Lock()
@@ -805,7 +805,7 @@ func TestDropStoppedPartWayIsFinishedByTheNextSync(t *testing.T) {
 	device.sync(t, "the sync that stops", 0)
 	device.holds(t, "stopped part way", 3)
 	device.reader.client.SetDropApplier(nil)
-	device.host.sidecar.BindEvsFormat2(device.reader.client)
+	device.host.sidecar.BindEvs(device.reader.client)
 	device.open(t)
 	device.sync(t, "the sync after it", 1)
 	device.holds(t, "finished", 0)
@@ -865,7 +865,7 @@ func TestDropAppliesThroughItsOwnHostAlone(t *testing.T) {
 	identity := *device.host.sidecar.identity
 	identity.SidecarId = evsTestId("another device")
 	another.sidecar.identity = &identity
-	another.sidecar.BindEvsFormat2(client)
+	another.sidecar.BindEvs(client)
 	device.meets(t)
 	device.sync(t, "bound to another device's host", 0)
 	device.holds(t, "bound to another device's host", 4)
@@ -873,12 +873,12 @@ func TestDropAppliesThroughItsOwnHostAlone(t *testing.T) {
 	own.sidecar.identity, own.clock.current = device.host.sidecar.identity, device.host.clock.Now()
 	ctx, cancel := context.WithCancel(t.Context())
 	own.sidecar.ctx = ctx
-	own.sidecar.BindEvsFormat2(client)
+	own.sidecar.BindEvs(client)
 	cancel()
 	device.sync(t, "on a closed host", 0)
 	device.holds(t, "on a closed host", 4)
 	client.SetDropApplier(nil)
-	device.host.sidecar.BindEvsFormat2(client)
+	device.host.sidecar.BindEvs(client)
 	device.sync(t, "on its own host", 1)
 	device.holds(t, "on its own host", 0)
 }

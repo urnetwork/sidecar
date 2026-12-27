@@ -23,22 +23,129 @@
     "month_nano_usd": 40000000000,
     "checks": [
       {
-        "language": "Any",
-        "tool": "Inspect",
-        "version": "0.3.296",
+        "language": "Go",
+        "tool": "Go",
+        "version": "1.27.5",
+        "licence": "BSD-3-Clause",
+        "command": [
+          "go",
+          "test",
+          "-json",
+          "-shuffle=on",
+          "-count=1",
+          "./..."
+        ],
+        "reader": "test2json",
+        "config": [],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Vitest",
+        "version": "5.1.2",
         "licence": "MIT",
         "command": [
-          "inspect",
-          "eval"
+          "vitest",
+          "run",
+          "--reporter=json",
+          "--retry=0"
         ],
-        "reader": "json",
+        "reader": "vitest",
         "config": [],
-        "whole": false,
+        "whole": true,
         "seconds": 600,
-        "holds": false
+        "holds": true
+      },
+      {
+        "language": "Python",
+        "tool": "pytest",
+        "version": "9.2.0",
+        "licence": "MIT",
+        "command": [
+          "uv",
+          "run",
+          "--locked",
+          "pytest",
+          "--junitxml=tests.xml"
+        ],
+        "reader": "junit",
+        "config": [
+          "pytest.toml"
+        ],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Rust",
+        "tool": "cargo-nextest",
+        "version": "0.9.152",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "cargo",
+          "nextest",
+          "run",
+          "--profile",
+          "ci",
+          "--locked"
+        ],
+        "reader": "nextest",
+        "config": [
+          ".config/nextest.toml"
+        ],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Swift",
+        "tool": "Swift",
+        "version": "6.4.3",
+        "licence": "Apache-2.0",
+        "command": [
+          "swift",
+          "test",
+          "--parallel",
+          "--xunit-output",
+          "tests.xml"
+        ],
+        "reader": "junit",
+        "config": [],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Kotlin",
+        "tool": "Gradle",
+        "version": "9.9.3",
+        "licence": "Apache-2.0",
+        "command": [
+          "./gradlew",
+          "test"
+        ],
+        "reader": "junit",
+        "config": [],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
       }
     ],
     "install": [
+      {
+        "language": "Rust",
+        "path": ".config/nextest.toml",
+        "strategy": "merge",
+        "content": "[profile.ci]\nflaky-result = \"fail\"\n[profile.ci.junit]\npath = \"junit.xml\"\n"
+      },
+      {
+        "language": "Python",
+        "path": "pytest.toml",
+        "strategy": "beside",
+        "content": "[pytest]\nstrict = true\n"
+      },
       {
         "language": "Any",
         "path": ".ur/evals/env",
@@ -49,10 +156,10 @@
         "language": "Any",
         "path": ".ur/evals/pins.json",
         "strategy": "adopt",
-        "content": "{\n  \"Inspect\": \"0.3.296\"\n}\n"
+        "content": "{\n  \"Go\": \"1.27.5\",\n  \"Vitest\": \"5.1.2\",\n  \"pytest\": \"9.2.0\",\n  \"cargo-nextest\": \"0.9.152\",\n  \"Swift\": \"6.4.3\",\n  \"Gradle\": \"9.9.3\"\n}\n"
       }
     ],
     "evals": []
   },
-  "checks": "Inspect."
+  "checks": "Go, Vitest, pytest, cargo-nextest, Swift, Gradle."
 }

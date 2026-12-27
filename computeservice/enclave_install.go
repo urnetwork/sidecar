@@ -8,10 +8,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"net/url"
 	"strings"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
@@ -27,9 +31,10 @@ type EnclaveDeploymentCheck func(context.Context, *ComputeCaller, EnclaveBrokerC
 // All inputs must come from the installation, never an HTTP caller.
 // The immutable charge source is independent of admission evidence.
 type ComputeEnclaveInstallation struct {
-	// The newest verified policy. Given with no Authority, the engine fills the four below with its own
-	// (enclave_authority.go): what a deployment gives, which opens nothing until the provider is enabled and gated, its
-	// credentials stand and the policy pins its host, chip and images.
+	// The newest verified policy. Given with no Authority, for a deployment without a compute_enclaves.yml, the engine
+	// fills the four below: a ComputeEnclaveAuthority, whose rooms are made where the policy itself says
+	// (cathedralPolicyPlacement). It opens nothing until the provider is enabled and gated, its credentials stand and the
+	// policy pins its host, chip and images.
 	Policy func() *sidecar.ComputePolicy
 
 	Authority   EnclaveBrokerAuthority
@@ -37,6 +42,12 @@ type ComputeEnclaveInstallation struct {
 	// A blank deployment or missing check cannot authorize a new room.
 	Cathedral           *CathedralEnclaveProviderSettings
 	AuthorizeDeployment EnclaveDeploymentCheck
+	// The orchestrator's timeouts, limits and loops. Nil is
+	// DefaultEnclaveOrchestratorSettings.
+	Settings *EnclaveOrchestratorSettings
+	// What the networks' own MCP enclaves ask of their accounts
+	// (DESIGN-MCP.md §51.6, §51.7). Nil keeps no MCP enclave here.
+	Mcp *ComputeMcpEnclaveInstallation
 }
 
 // A provider and registry belonging to this block. Existing VMs can
@@ -46,12 +57,26 @@ type enclaveBrokerInstallation struct {
 	provider            *CathedralEnclaveProvider
 	settings            *ComputeBrokerSettings
 	authorizeDeployment EnclaveDeploymentCheck
-	formats             *sidecar.EnclaveFormatSettings
+	// Nil admits no launch of an agent-only network's own.
+	agentOffers EnclaveAgentOffers
+	formats     *sidecar.EnclaveFormatSettings
 	// A test's price list over synthetic reads, in place of the engine's database.
 	testPrices *ComputePriceListSource
 	// A test's answer for a hosted caller's own rows, in place of hostedPermission, which a test of the root's rules
 	// holds (config_enclave_test.go).
 	testPermission func(caller *ComputeCaller, check EnclaveBrokerCheck) bool
+	// What an offer reads of the engine's database.
+	records enclaveOfferRecords
+	// The newest verified policy, nil for a block that was given none.
+	policy func() *sidecar.ComputePolicy
+}
+
+// The terms a block gives an agent-only network's own launch (DESIGN-MCP
+// §51.6), which no approval names: the machine and price, the network's
+// tier, a new account's limit and what its charges name but the member. An
+// EnclaveBrokerAuthority without it admits no such launch.
+type EnclaveAgentOffers interface {
+	AgentEnclaveOffer(ctx context.Context, networkId sidecar.Id, shapeId string) (*EnclaveBrokerOffer, error)
 }
 
 // The C3 group never gates unrelated services. Independent link checks
@@ -86,28 +111,50 @@ func enclaveDeploymentCopy(settings *CathedralEnclaveProviderSettings) *Cathedra
 	return &clone
 }
 
-// The installation with the engine's own authority over the policy where it gives only that. Reads nothing.
+// The installation with an authority over the policy where it gives only that. Reads nothing.
 func (engine *ComputeEngine) completedEnclaveInstallation(installation *ComputeEnclaveInstallation) *ComputeEnclaveInstallation {
 	if installation == nil || installation.Policy == nil || installation.Authority != nil || !engine.enclaveHostReady(installation) {
 		return installation
 	}
-	settings := engine.settings.Broker
-	if settings == nil {
-		settings = DefaultComputeBrokerSettings()
+	authority, authorityErr := NewComputeEnclaveAuthority(engine.enclaveConfigTier, nil)
+	charges, chargesErr := NewEnclaveChargeRows(engine.Env())
+	deploymentCheck, checkErr := NewCathedralDeploymentCheck(installation.Policy, engine.clock)
+	if errors.Join(authorityErr, chargesErr, checkErr) != nil {
+		return installation
 	}
-	store := NewEnclaveStore(engine.Env())
-	authority := &enclavePolicyAuthority{engine: engine, policy: installation.Policy, settings: settings,
-		records: &enclaveAuthorityDbRecords{engine: engine, settings: settings, store: store}, spend: computeBudgetRaiseConfigState}
 	completed := *installation
 	completed.Authority = authority
-	completed.Attribution = store.Attribution
-	completed.AuthorizeDeployment = authority.authorizeDeployment
+	completed.Attribution = charges.Attribution
+	completed.AuthorizeDeployment = deploymentCheck
 	completed.Cathedral = enclaveDeploymentCopy(installation.Cathedral)
 	if completed.Cathedral == nil {
 		completed.Cathedral = DefaultCathedralEnclaveProviderSettings()
 	}
-	completed.Cathedral.Placement = authority.placement
+	completed.Cathedral.Placement = cathedralPolicyPlacement(installation.Policy, engine.clock)
 	return &completed
+}
+
+// The tier of the network's own signed configuration (ComputeEnclaveTierSource): a Team, or else Pro. A Community
+// network's launch never comes this far.
+func (engine *ComputeEngine) enclaveConfigTier(ctx context.Context, networkId sidecar.Id) (string, error) {
+	state, ok := engine.deps.AuthState.(computeNetworkCallers)
+	if !ok {
+		return "", errors.New("enclave offer: no network's configuration is read here")
+	}
+	callers, _, answer := state.Callers(ctx, networkId)
+	if answer != ComputeAuthAllowed {
+		return "", errors.New("enclave offer: the network's configuration does not read")
+	}
+	for caller := range callers {
+		if caller.Snapshot == nil || caller.Community {
+			continue
+		}
+		if caller.Snapshot.Config.TeamNetwork() {
+			return enclaveTierTeam, nil
+		}
+		return enclaveTierPro, nil
+	}
+	return "", errors.New("enclave offer: the network's configuration names no device")
 }
 
 // A missing installation disables only the C3 handlers. Construction
@@ -137,14 +184,34 @@ func (engine *ComputeEngine) installedEnclaveBroker(installation *ComputeEnclave
 	rooms, err := NewEnclaveOrchestrator(&EnclaveOrchestratorArgs{
 		Env: env, Redis: engine.host.Redis, Provider: provider, FirstHold: first, MonthReserve: month, Clock: engine.clock,
 		DeviceRoom: engine.deps.DeviceRoom,
+		Settings:   installation.Settings,
 	})
 	if err != nil {
 		return nil
 	}
-	rooms.installation = &enclaveBrokerInstallation{engine: engine, provider: provider, settings: settings, authorizeDeployment: installation.AuthorizeDeployment, formats: rooms.settings.Enclave.Formats}
-	broker, err := NewEnclaveBroker(rooms, installation.Authority)
+	rooms.admitted = engine.enclaveAdmitted
+	rooms.installation = &enclaveBrokerInstallation{engine: engine, provider: provider, settings: settings, authorizeDeployment: installation.AuthorizeDeployment, formats: rooms.settings.Enclave.Formats,
+		records: &enclaveOfferDbRecords{engine: engine, settings: settings}, policy: installation.Policy}
+	if rooms.installation.policy == nil {
+		rooms.installation.policy = engine.deps.Policy
+	}
+	authorizer := installation.Authority
+	if authority, ok := authorizer.(*ComputeEnclaveAuthority); ok && authority != nil {
+		// one engine's, so an authority two blocks were given reads each one's own seller
+		bound := *authority
+		bound.installation = rooms.installation
+		authorizer = &bound
+	}
+	if offers, ok := authorizer.(EnclaveAgentOffers); ok {
+		rooms.installation.agentOffers = offers
+	}
+	broker, err := NewEnclaveBroker(rooms, authorizer)
 	if err != nil {
 		return nil
+	}
+	if err := broker.installMcp(engine, installation.Mcp); err != nil {
+		// the other enclaves' routes stand without it
+		engine.log.Errorf("[compute] no MCP enclave is kept here: %v", err)
 	}
 	return broker
 }
@@ -163,77 +230,210 @@ func (self *enclaveBrokerInstallation) reachable(ctx context.Context) bool {
 // stored retail read. The cheapest price of another seller cannot be
 // used for an explicitly selected offer.
 func (self *enclaveBrokerInstallation) accepts(ctx context.Context, request *EnclaveLaunchRequest) bool {
+	return self.unaccepted(ctx, request) == nil
+}
+
+// Whether this block's groups are linked, without which it sells no room.
+func (self *enclaveBrokerInstallation) linked() bool {
+	engine := self.engine
+	return engine.GroupLinked(ComputeMigrationGroupC1) && engine.GroupLinked(ComputeMigrationGroupC2) && engine.GroupLinked(ComputeMigrationGroupC3)
+}
+
+// Why this block does not accept request now, for its own log: a fixed
+// word and the cause of a read that failed. Nil where it accepts it.
+func (self *enclaveBrokerInstallation) unaccepted(ctx context.Context, request *EnclaveLaunchRequest) error {
 	if self == nil {
-		return true
+		return nil
 	}
-	if request == nil || request.Shape == nil || request.recheck == nil || ctx.Err() != nil ||
-		!self.sells(ctx, request.Spec, request.Shape, request.PricePerHourNanoUsd) {
-		return false
+	if request == nil || request.Spec == nil || request.Shape == nil || request.recheck == nil || ctx.Err() != nil || !self.linked() {
+		return errors.New("enclave launch: the request or the block is incomplete")
 	}
-	return request.recheck(ctx) == nil && ctx.Err() == nil
+	if request.birthKey != ([sha256.Size]byte{}) {
+		if err := self.admitsAgentLaunch(ctx, request); err != nil {
+			return errors.Join(errEnclaveAgentLaunch, err)
+		}
+	}
+	if err := self.unsold(ctx, request.Spec, request.Shape, request.PricePerHourNanoUsd); err != nil {
+		return err
+	}
+	if err := request.recheck(ctx); err != nil {
+		return errors.Join(errors.New("enclave launch: the launch no longer stands"), err)
+	}
+	return ctx.Err()
 }
 
 // Whether the reviewed seller makes spec's room now, on shape at rate an hour.
 func (self *enclaveBrokerInstallation) sells(ctx context.Context, spec *ComputeVmSpec, shape *ComputeProviderShape, rate int64) bool {
-	engine := self.engine
-	if !engine.GroupLinked(ComputeMigrationGroupC1) || !engine.GroupLinked(ComputeMigrationGroupC2) || !engine.GroupLinked(ComputeMigrationGroupC3) {
-		return false
+	return self.unsold(ctx, spec, shape, rate) == nil
+}
+
+// Why the seller does not make it, as unaccepted says it; nil where it does.
+func (self *enclaveBrokerInstallation) unsold(ctx context.Context, spec *ComputeVmSpec, shape *ComputeProviderShape, rate int64) error {
+	if !self.linked() {
+		return errors.New("enclave launch: the block is incomplete")
 	}
+	engine := self.engine
 	provider, err := engine.providers.Enabled(ctx, ComputeProviderIdCathedral)
 	if err != nil || provider != self.provider {
-		return false
+		return errors.Join(errors.New("enclave launch: the seller takes no new work"), err)
 	}
 	deployment, err := self.provider.deployment()
-	if err != nil || !enclaveImageConfigured(deployment, spec) {
-		return false
+	if err != nil {
+		return fmt.Errorf("enclave launch: %w", err)
+	}
+	if !enclaveImageConfigured(deployment, spec) {
+		return errors.New("enclave launch: the shape or image is not configured")
+	}
+	if _, err := self.provider.pinnedRoom(spec.ImageVersion); err != nil {
+		return fmt.Errorf("enclave launch: %w", err)
 	}
 	catalog, err := provider.Catalog(ctx)
 	if err != nil || catalog == nil || catalog.Provider != provider.Id() {
-		return false
+		return errors.Join(errors.New("enclave launch: the seller's catalog does not read"), err)
 	}
-	prices := self.testPrices
-	if prices == nil {
-		db, err := engine.Env().Db()
-		if err != nil || db == nil {
-			return false
+	prices, err := self.prices()
+	if err != nil {
+		return fmt.Errorf("enclave launch: %w", err)
+	}
+	if !enclaveSellerTerms(ctx, prices, catalog, shape, rate) {
+		return errors.New("enclave launch: the offer is not the seller's current machine and price")
+	}
+	return nil
+}
+
+// The stored prices this block sells by.
+func (self *enclaveBrokerInstallation) prices() (*ComputePriceListSource, error) {
+	if self.testPrices != nil {
+		return self.testPrices, nil
+	}
+	db, err := self.engine.Env().Db()
+	if err != nil || db == nil {
+		return nil, errors.Join(errors.New("no database"), err)
+	}
+	return NewComputePriceListSource(&ComputePriceListSourceArgs{
+		Db: db, Registry: self.engine.providers, Settings: self.settings, Clock: self.engine.clock,
+	})
+}
+
+// The chip a room is made on now, which the enclave's next keeper's start is held to. Empty where none is named.
+func (self *enclaveBrokerInstallation) chipId() string {
+	if self == nil || self.provider == nil {
+		return ""
+	}
+	deployment, err := self.provider.deployment()
+	if err != nil {
+		return ""
+	}
+	return deployment.ChipId
+}
+
+// An agent-only network's own launch this block does not admit, by the
+// checks its device's launch would have met on the way in.
+var errEnclaveAgentLaunch = errors.New("enclave launch: an agent-only network's launch is not admitted")
+
+// What the guard and permits ask of a device's launch, asked of an
+// agent-only network's own, which no route of theirs brought here: the
+// compute gate, the network's standing and holds, the block's own offer,
+// the deployment's check, and for a successor the running incarnation's
+// authority as it is now and its network's own policy. A birth's caller names the launch's network and
+// sponsor alone, since no member's session stands behind it and its network
+// has no policy before its enclave makes one. The agent's region is the MCP
+// front's to check, which alone sees its address.
+func (self *enclaveBrokerInstallation) admitsAgentLaunch(ctx context.Context, request *EnclaveLaunchRequest) error {
+	gate := self.engine.host.GatesOrClosed().Service(sidecar.ServiceGateCompute)
+	if !gate.Admits(connect.Id(request.NetworkId)) || !gate.Writes() {
+		return errors.New("the compute gate is closed")
+	}
+	if refusal := self.engine.networkAbuseRefusal(ctx, request.NetworkId); refusal != nil {
+		return fmt.Errorf("the network's compute is %s", refusal.Code)
+	}
+	if self.authorizeDeployment == nil {
+		return errors.New("no deployment check")
+	}
+	if err := self.agentTerms(ctx, request); err != nil {
+		return err
+	}
+	check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, EffectKey: request.Authorization.EffectKey, Launch: &protocol.EnclaveCreateRequest{
+		Bootstrap: bytes.Clone(request.Spec.Bootstrap), BootstrapSha256: bytes.Clone(request.Spec.BootstrapSha256),
+		Shape: request.Shape.ShapeId, Role: request.Role,
+	}}
+	caller := &ComputeCaller{NetworkId: request.NetworkId, SidecarId: request.SidecarId}
+	if running := request.successorOf; running != nil {
+		// read again at each step, so one revoked since its call launches nothing
+		caller = (&ComputeRequest{engine: self.engine, Principal: running.Principal, Caller: running}).currentEnclaveManager(ctx, request.Role)
+		if caller == nil || caller.NetworkId != request.NetworkId || caller.SidecarId != request.SidecarId {
+			return errors.New("the running incarnation's authority ended")
 		}
-		prices, err = NewComputePriceListSource(&ComputePriceListSourceArgs{
-			Db: db, Registry: engine.providers, Settings: self.settings, Clock: engine.clock,
-		})
-		if err != nil {
-			return false
+		if !self.hostedPermission(caller, check) {
+			return errors.New("the network's policy refuses it")
 		}
 	}
-	return enclaveSellerTerms(ctx, prices, catalog, shape, rate)
+	deployment, err := self.provider.deployment()
+	if err != nil {
+		return errors.Join(errors.New("the deployment does not read"), err)
+	}
+	if err := self.authorizeDeployment(ctx, caller, check, enclaveDeploymentCopy(deployment)); err != nil {
+		return errors.Join(errors.New("the deployment refuses it"), err)
+	}
+	return nil
+}
+
+// An agent-only network's launch brings its own terms, from a call and not
+// from this block's offer as a device's do, so a tier, a limit or a cost
+// it names is one the block gives it now or the launch is refused.
+func (self *enclaveBrokerInstallation) agentTerms(ctx context.Context, request *EnclaveLaunchRequest) error {
+	if self.agentOffers == nil || !request.Charge.valid() ||
+		request.successorOf != nil && request.Charge.MemberId != request.successorOf.MemberId {
+		return errors.New("no terms of this block")
+	}
+	offer, err := self.agentOffers.AgentEnclaveOffer(ctx, request.NetworkId, request.Shape.ShapeId)
+	if err != nil || offer == nil || offer.Shape == nil || offer.Charge == nil {
+		return errors.Join(errors.New("this block offers it nothing"), err)
+	}
+	charge := *offer.Charge
+	charge.MemberId = request.Charge.MemberId
+	if *offer.Shape != *request.Shape || offer.PricePerHourNanoUsd != request.PricePerHourNanoUsd || offer.Tier != request.Tier ||
+		offer.AccountCpuMaxCount != request.AccountCpuMaxCount || charge != *request.Charge {
+		return errors.New("other terms than this block's offer")
+	}
+	return nil
 }
 
 // Require one current CPU template and one matching unexpired stored
 // offer. The signed price includes the existing markup and rounding.
 func enclaveSellerTerms(ctx context.Context, prices *ComputePriceListSource, catalog *ComputeProviderCatalog, shape *ComputeProviderShape, rate int64) bool {
-	if prices == nil || catalog == nil || catalog.Provider != ComputeProviderIdCathedral || shape == nil || rate <= 0 ||
+	current, _, ok := enclaveSellerRate(ctx, prices, catalog, shape)
+	return ok && 0 < rate && current == rate
+}
+
+// The retail price an hour of the seller's one machine that is shape, and
+// what the seller charges URNetwork for it. False where the catalog and
+// the stored read do not agree on one.
+func enclaveSellerRate(ctx context.Context, prices *ComputePriceListSource, catalog *ComputeProviderCatalog, shape *ComputeProviderShape) (int64, int64, bool) {
+	if prices == nil || catalog == nil || catalog.Provider != ComputeProviderIdCathedral || shape == nil ||
 		shape.ShapeId == "" || shape.Label != sidecar.ComputeLabelNone || shape.GpuCount != 0 || shape.GpuModel != "" ||
 		shape.CapacityKnown && shape.Capacity <= 0 {
-		return false
+		return 0, 0, false
 	}
 	found := false
 	for _, machine := range catalog.Shapes {
 		if machine != nil && machine.ShapeId == shape.ShapeId {
 			if found || *machine != *shape {
-				return false
+				return 0, 0, false
 			}
 			found = true
 		}
 	}
 	if !found {
-		return false
+		return 0, 0, false
 	}
 	hourly, err := computeNanoGammaToNanoUsd(shape.HourNanoGamma, catalog.GammaNanoUsd)
 	if err != nil || hourly <= 0 {
-		return false
+		return 0, 0, false
 	}
 	offers, err := prices.shapes(ctx, prices.clock.Now(), true)
 	if err != nil {
-		return false
+		return 0, 0, false
 	}
 	var seller *model.ComputePriceListShapeOffer
 	for _, offer := range offers {
@@ -241,15 +441,18 @@ func enclaveSellerTerms(ctx context.Context, prices *ComputePriceListSource, cat
 			continue
 		}
 		if seller != nil || offer.Gpu || offer.HourNanoUsd != hourly {
-			return false
+			return 0, 0, false
 		}
 		seller = offer
 	}
 	if seller == nil {
-		return false
+		return 0, 0, false
 	}
 	rows := model.ComputePriceListEnclaves([]*model.ComputePriceListShapeOffer{seller}, prices.settings.ledger(), prices.sourceSettings.List)
-	return len(rows) == 1 && rows[0].ShapeId == shape.ShapeId && rows[0].Provider == seller.Provider && rows[0].HourNanoUsd == rate
+	if len(rows) != 1 || rows[0].ShapeId != shape.ShapeId || rows[0].Provider != seller.Provider || rows[0].HourNanoUsd <= 0 {
+		return 0, 0, false
+	}
+	return rows[0].HourNanoUsd, hourly, true
 }
 
 // This checks configured inputs only. The host must independently
@@ -282,6 +485,16 @@ func enclaveImageConfigured(settings *CathedralEnclaveProviderSettings, spec *Co
 	}
 	_, err = hex.DecodeString(digest)
 	return err == nil
+}
+
+// Why the newest verified policy pins no room this deployment can make of imageVersion, whoever asks (QD-1698); nil
+// where it pins one.
+func (self *enclaveBrokerInstallation) unpinned(imageVersion string) error {
+	if self == nil || self.provider == nil {
+		return nil
+	}
+	_, err := self.provider.pinnedRoom(imageVersion)
+	return err
 }
 
 // A broker's operation proof is an additional restriction. The hosted
@@ -336,6 +549,10 @@ func (self *enclaveBrokerInstallation) permits(ctx context.Context, caller *Comp
 		!bytes.Equal(b.NetworkId, caller.NetworkId[:]) || !bytes.Equal(b.SidecarId, caller.SidecarId[:]) ||
 		b.GetCloud() != "" || (row == nil) != (b.Incarnation == 1) || row != nil && !bytes.Equal(b.EnclaveId, row.Ref.EnclaveId[:]) ||
 		!enclaveImageConfigured(deployment, &ComputeVmSpec{ShapeId: launch.Shape, ImageVersion: b.GetImageVersion()}) {
+		return false
+	}
+	// the settings name what this deployment has, and the policy's own pins what may run on it (QD-1698)
+	if _, err := self.provider.pinnedRoom(b.GetImageVersion()); err != nil {
 		return false
 	}
 	return self.authorizeDeployment(ctx, caller, check, enclaveDeploymentCopy(deployment)) == nil && ctx.Err() == nil

@@ -95,9 +95,8 @@ type EvsVerifiedPath struct {
 	// removal of it or of a prefix holding it (QD-979).
 	Absent bool
 	// For a path served absent: that removal, the walk's newest change of the path, when the walk holds one; nil for
-	// a walk that changes neither the path nor a prefix holding it in a way the reader can show. The prefix judge does
-	// not rule on it yet: QD-1042's reading (evs_prefix.go's effective takes it as v) waits with the prefix rules,
-	// which QD-1032 defers.
+	// a walk that changes neither the path nor a prefix holding it in a way the reader can show. The prefix judge
+	// takes it as the path's version (evs_prefix_removed.go; QD-1042).
 	WalkedRemoval *EvsWalkedRemoval
 	// A directory's folded table as of NamesThrough, and its deltas after it, each verified as a version is.
 	Names        *protocol.EvsNameTable

@@ -26,9 +26,10 @@ func (self *Sidecar) TeamAgentRequestFacts(ctx context.Context, request *StoredA
 	facts.DeviceName = names.devices[facts.DeviceId]
 	if agent := self.sharedHarnessAgent(terms.agentId); agent != nil {
 		if row, open := agent.manageListRow(); open {
-			facts.AgentName = row.Name
+			facts.AgentName, facts.HarnessName = self.teamAgentShownAs(terms.agentId, row.Name)
 		}
 	}
+	facts.Copied = teamAgentCopied(facts.HarnessName)
 	state, _ := self.verifiedConfigState()
 	if state == nil {
 		return facts
@@ -38,9 +39,14 @@ func (self *Sidecar) TeamAgentRequestFacts(ctx context.Context, request *StoredA
 	if facts.AgentName == "" {
 		// asked on another of the person's devices: the name that the session's own device shows
 		if device, ok := teamAgentRequestDevice(action); ok {
-			facts.AgentName = self.shownSessionName(TeamAgentRef{DeviceId: device, AgentId: terms.agentId})
+			ref := TeamAgentRef{DeviceId: device, AgentId: terms.agentId}
+			facts.AgentName = self.shownSessionName(ref)
+			if item := self.shownTeamAgents()[ref]; item != nil {
+				facts.HarnessName = item.Announcement.GetWho().GetHarness()
+			}
 		}
 	}
+	facts.Copied = teamAgentCopied(facts.HarnessName)
 	target, _ := teamAgentRequestDevice(action)
 	if acl, err := state.Acl(); err == nil {
 		now := clockOrReal(self.clock).Now()

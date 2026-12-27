@@ -21,19 +21,13 @@ func (self *testComputeApprovalHost) Authorize(ctx context.Context, action *Side
 	return self.world.gate.Authorize(ctx, action, decision)
 }
 
-func (self *testComputeApprovalHost) FiledActionDetail5(clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5, runId *Id, agentId *Id) (*StoredCanonicalAction, error) {
-	key := evsTestRepoKey(evsTestId("compute config repo"), 1)
-	return self.world.inbox.filedActionDetail5(clear, detail, runId, agentId, self.networkId, func(generation uint64) *EvsRepoKey {
-		if generation != key.Generation() {
-			return nil
-		}
-		return key
-	})
+func (self *testComputeApprovalHost) filedBudgetRaises(args *ComputeBudgetRaiseArgs) []*StoredCanonicalAction {
+	return self.world.gate.filedBudgetRaises(args)
 }
 
 // A raise asked again stands by the request it filed, over a restart, though its detail seals differently each time: the
-// person's yes lets it go once, their no refuses it, another raise is another request, and so is the same one once it is
-// done or its refusal's time is over.
+// person's yes lets it go once and answers it from then on while it holds, their no refuses it once and their next press
+// asks anew, and another raise is another request.
 func TestARaiseAskedAgainUsesItsRequest(t *testing.T) {
 	registered := computeBudgetRaiseEffectSource
 	t.Cleanup(func() { computeBudgetRaiseEffectSource = registered })
@@ -84,8 +78,12 @@ func TestARaiseAskedAgainUsesItsRequest(t *testing.T) {
 	if status := world.status(first); status != ApprovalStatusSpent {
 		t.Fatalf("the approval is %s", status)
 	}
-	if again := waits(ask(2)); again == first {
-		t.Fatal("one approval for two raises")
+	// it holds, so asked again it is done, and the broker is asked for no second one
+	if result, err := client.RaiseBudget(t.Context(), ask(2)); err != nil || result.Outcome != ComputeBudgetRaiseDone {
+		t.Fatalf("asked again while it holds: %+v, %v", result, err)
+	}
+	if _, effectCount := world.effect.counts(); effectCount != 1 {
+		t.Fatalf("one approval for %d raises", effectCount)
 	}
 
 	answer(other, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
@@ -94,6 +92,21 @@ func TestARaiseAskedAgainUsesItsRequest(t *testing.T) {
 			t.Fatalf("refused: %v", err)
 		}
 		world.open()
+	}
+	// a press of the person's own hears that no once, and the next asks them anew
+	pressed := WithPersonStart(t.Context(), SidecarActionComputeBudgetRaise)
+	if _, err := client.RaiseBudget(pressed, ask(3)); !errors.Is(err, ErrApprovalDenied) {
+		t.Fatalf("the first press after the refusal: %v", err)
+	}
+	next, err := client.RaiseBudget(pressed, ask(3))
+	if err != nil || next.Outcome != ComputeBudgetRaisePending || next.ApprovalId == nil || *next.ApprovalId == other {
+		t.Fatalf("pressed again after the refusal: %+v, %v", next, err)
+	}
+	// whoever still waits on the refused one hears it
+	named := ask(3)
+	named.ApprovalId = &other
+	if _, err := client.RaiseBudget(pressed, named); !errors.Is(err, ErrApprovalDenied) {
+		t.Fatalf("the refused one: %v", err)
 	}
 }
 

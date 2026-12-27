@@ -379,9 +379,9 @@ func fileChangeOfHost(by string, writer string, device string) fileChange {
 
 // The names a person's typing goes over, as one read of the repos and folders gave them. Immutable once built.
 type fileTypedNames struct {
-	deviceId   Id
-	read       time.Time
-	candidates []*fileCandidate
+	deviceId Id
+	read     time.Time
+	sets     []*fileNameSet
 }
 
 // The files and folders that a typed name may mean, read once for a while.
@@ -398,15 +398,15 @@ func (self *Sidecar) fileTypedNames(ctx context.Context) (*fileTypedNames, error
 		return held, nil
 	}
 	// the holder is asked once for all that is typed; whether the person may read a name is asked at every letter
-	candidates, _, err := fileRepoCandidates(ctx, FileFindArgs{}, harnessFindRepos(context.WithoutCancel(ctx), &harnessSidecarNetwork{sidecar: self}, self.clock))
+	sets, _, err := fileRepoSets(ctx, FileFindArgs{}, harnessFindRepos(context.WithoutCancel(ctx), &harnessSidecarNetwork{sidecar: self}, self.clock))
 	if err != nil {
 		return nil, err
 	}
-	folders, _, err := self.folderCandidates(ctx, FileFindArgs{})
+	folders, _, err := self.folderSets(ctx, FileFindArgs{})
 	if err != nil {
 		return nil, err
 	}
-	held = &fileTypedNames{deviceId: identity.SidecarId, read: now, candidates: append(candidates, folders...)}
+	held = &fileTypedNames{deviceId: identity.SidecarId, read: now, sets: append(sets, folders...)}
 	editors.stateLock.Lock()
 	editors.typed = held
 	editors.stateLock.Unlock()
@@ -424,7 +424,7 @@ func (self *Sidecar) fileTypedCards(ctx context.Context, query string, settings 
 	if err != nil {
 		return nil, err
 	}
-	found, err := findFileNames(ctx, FileFindArgs{Query: query, Limit: 2 * settings.CardCount}, DefaultFileFindSettings(), self.clock.Now(), held.candidates, nil, false)
+	found, err := findFileNames(ctx, FileFindArgs{Query: query, Limit: 2 * settings.CardCount}, DefaultFileFindSettings(), self.clock.Now(), held.sets, &fileFindAccess{person: true})
 	if err != nil {
 		return nil, err
 	}
@@ -436,7 +436,7 @@ func (self *Sidecar) fileTypedCards(ctx context.Context, query string, settings 
 		if match.Kind != "file" || candidate == nil || matcher([]byte(match.Path)) {
 			continue
 		}
-		if candidate.repo != nil && (!candidate.repo.Allow("") || !candidate.repo.Allow(candidate.relative)) {
+		if candidate.repo != nil && (!candidate.repo.Allow("") || !candidate.repo.Allow(candidate.file.Path)) {
 			continue
 		}
 		if settings.CardCount <= len(result.Cards) {
@@ -447,13 +447,13 @@ func (self *Sidecar) fileTypedCards(ctx context.Context, query string, settings 
 		card := &FileCard{Name: path.Base(match.Path), Path: match.Path, Location: "This device", Why: match.Why, Size: file.Size, ChangedSeconds: file.ChangedSeconds}
 		var change fileChange
 		if candidate.repo != nil {
-			card.Location = strings.TrimSuffix(match.Path, "/"+candidate.relative)
-			change = changes.repo(candidate.scope.repoId, candidate.scope.refId, file.FileId, candidate.relative, file.WriterId, file.Version, file.ChangedSeconds)
+			card.Location = strings.TrimSuffix(match.Path, "/"+file.Path)
+			change = changes.repo(match.scope.repoId, match.scope.refId, file.FileId, file.Path, file.WriterId, file.Version, file.ChangedSeconds)
 			if candidate.repo.Remote.RefMode == "git" {
 				card.ReadOnly = "Read only"
 			}
 		} else {
-			change = changes.disk(fileIdentity{scope: candidate.scope, id: file.FileId}, candidate.relative, candidate.digest, file.ChangedSeconds)
+			change = changes.disk(fileIdentity{scope: match.scope, id: file.FileId}, file.Path, candidate.digest, file.ChangedSeconds)
 		}
 		if uint64(settings.ReadByteCount) < file.Size {
 			card.ReadOnly = fileTooLargeReason

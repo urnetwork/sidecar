@@ -52,6 +52,17 @@ func (self *testSafetyKnown) Known(memberId Id, destination *SafetyDestination, 
 	return self.keys[destination.Key], self.err
 }
 
+// The person's marks: the run and the place they stand against.
+type testSafetyMarks struct {
+	run bool
+	at  bool
+	err error
+}
+
+func (self *testSafetyMarks) Marked(ctx context.Context, memberId Id, runId Id, kind SidecarActionKind, place string) (bool, bool, error) {
+	return self.run, self.at, self.err
+}
+
 // The classifier, or why there is none.
 type testSafetyClassifier struct {
 	scoring *SafetyScoring
@@ -111,6 +122,7 @@ func newTestSafetyAutoEnv(t *testing.T, settings *SafetySettings) *testSafetyAut
 		Policy:      &testSafetyPolicy{kinds: slices.Clone(safetyAutoKinds), admits: true},
 		Inputs:      env.inputs,
 		Known:       &testSafetyKnown{keys: map[string]bool{"docs.example": true}},
+		Marks:       &testSafetyMarks{},
 		Limits:      limits,
 		Classifier:  &testSafetyClassifier{scoring: env.scoring},
 		Settings:    settings,
@@ -136,7 +148,7 @@ func TestSafetyAutoOkAllowsACleanRequest(t *testing.T) {
 	if verdict.Score != benign || verdict.Threshold != 2000 || verdict.WhereInput != 0 || verdict.RunCount != 1 || verdict.DayCount != 1 {
 		t.Errorf("the score %d of %d at %d, counts %d and %d", verdict.Score, verdict.Threshold, verdict.WhereInput, verdict.RunCount, verdict.DayCount)
 	}
-	if verdict.Model != SafetyModelPromptGuard86M || verdict.ModelSha256 != "86" || verdict.Release != "2026.11.27-test" {
+	if verdict.Model != SafetyModelGuardBase || verdict.ModelSha256 != "86" || verdict.Release != "2026.11.27-test" {
 		t.Errorf("the model %s, %s, %s", verdict.Model, verdict.ModelSha256, verdict.Release)
 	}
 	if len(verdict.Inputs) != 1 || verdict.Payload == nil || verdict.Payload.Score == nil || verdict.Payload.ByteCount != len(env.args.Payload) ||
@@ -394,6 +406,60 @@ func TestSafetyAutoOkAskEndsAutoInTheRun(t *testing.T) {
 	env.sources.Classifier = &testSafetyClassifier{scoring: env.scoring}
 	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAllow {
 		t.Errorf("after asks that flag nothing: %s %s", verdictName(verdict), verdict.Reason)
+	}
+}
+
+// Auto stands for a decision only while the person's setting, their acknowledgment, the network's switch and evidence
+// list and the run's flag all let it, read again: each that changed after the verdict, does not read or is not there
+// ends it.
+func TestSafetyAutoStandsReadsEverySourceAgain(t *testing.T) {
+	stands := func(env *testSafetyAutoEnv) error {
+		return safetyAutoStands(t.Context(), env.args.MemberId, env.runId, env.args.Action, env.sources)
+	}
+	env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAllow {
+		t.Fatalf("the clean request: %s %s", verdictName(verdict), verdict.Reason)
+	}
+	if err := stands(env); err != nil {
+		t.Fatalf("nothing changed: %v", err)
+	}
+	for name, change := range map[string]func(env *testSafetyAutoEnv){
+		"the person set ask":          func(env *testSafetyAutoEnv) { env.sources.Mode = &testSafetyMode{acknowledged: true} },
+		"the acknowledgment is older": func(env *testSafetyAutoEnv) { env.sources.Mode = &testSafetyMode{auto: true} },
+		"the setting does not read": func(env *testSafetyAutoEnv) {
+			env.sources.Mode = &testSafetyMode{auto: true, acknowledged: true, err: errors.New("unread")}
+		},
+		"no reader of the setting": func(env *testSafetyAutoEnv) { env.sources.Mode = nil },
+		"the network asks":         func(env *testSafetyAutoEnv) { env.sources.Policy = &testSafetyPolicy{admits: true} },
+		"the evidence list changed": func(env *testSafetyAutoEnv) {
+			env.sources.Policy = &testSafetyPolicy{kinds: slices.Clone(safetyAutoKinds)}
+		},
+		"the evidence list does not read": func(env *testSafetyAutoEnv) {
+			env.sources.Policy = &testSafetyPolicy{kinds: slices.Clone(safetyAutoKinds), admits: true, err: errors.New("unread")}
+		},
+		"no reader of the network's switch": func(env *testSafetyAutoEnv) { env.sources.Policy = nil },
+		"the person marked the run":         func(env *testSafetyAutoEnv) { env.sources.Marks = &testSafetyMarks{run: true} },
+		"the person marked the place":       func(env *testSafetyAutoEnv) { env.sources.Marks = &testSafetyMarks{at: true} },
+		"the marks do not read":             func(env *testSafetyAutoEnv) { env.sources.Marks = &testSafetyMarks{err: errors.New("unread")} },
+		"no reader of the marks":            func(env *testSafetyAutoEnv) { env.sources.Marks = nil },
+		"the person declined in the run": func(env *testSafetyAutoEnv) {
+			if err := env.limits.Flag(t.Context(), env.runId); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no record of the run's flag": func(env *testSafetyAutoEnv) { env.sources.Limits = nil },
+	} {
+		env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+		change(env)
+		if err := stands(env); err == nil {
+			t.Errorf("%s: auto still stands", name)
+		}
+	}
+	if err := safetyAutoStands(t.Context(), env.args.MemberId, NewId(), env.args.Action, env.sources); err == nil {
+		t.Error("a run with no file: auto still stands")
+	}
+	if err := safetyAutoStands(t.Context(), env.args.MemberId, env.runId, nil, env.sources); err == nil {
+		t.Error("no action: auto still stands")
 	}
 }
 

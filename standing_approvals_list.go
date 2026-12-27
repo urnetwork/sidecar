@@ -178,6 +178,8 @@ type StandingApproval struct {
 	// A template's uses, and those left; 0 for every other kind.
 	Uses     uint32 `json:"uses,omitempty"`
 	UsesLeft uint32 `json:"uses_left,omitempty"`
+	// What an assistant outside URnetwork may do; nil for every other kind.
+	Assistant *AssistantUse `json:"assistant,omitempty"`
 	// Whether agents on the person's cloud computers may use a repository too.
 	CloudComputers bool `json:"cloud_computers,omitempty"`
 	// The device of the person's that can take it back, nil where this one can.
@@ -455,6 +457,13 @@ func standingApprovalDescribe(approval *StandingApproval, fact *standingApproval
 	case StandingApprovalRepository:
 		if use, err := parseGitRepositoryUse(device); err == nil {
 			approval.Name = use.Repository
+		}
+	case StandingApprovalAssistant:
+		if use, err := parseAssistantUse(device); err == nil {
+			approval.Name, approval.SidecarId, approval.Assistant = use.Name, use.SidecarId, use
+			if fact.usedMs != 0 {
+				approval.ExpiresMs = assistantUseEnd(use, fact.usedMs)
+			}
 		}
 	case StandingApprovalFinish:
 		if plan, err := readThreadFinishAction(device); err == nil {

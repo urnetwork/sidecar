@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"math/big"
 	"slices"
@@ -127,8 +128,10 @@ func newTestGcePki(t *testing.T, name string, key crypto.Signer, parent *testGce
 
 // A golden measurement as the test writes it.
 type testGceGolden struct {
-	signer   *testGcePki
-	bundle   []*testGcePki
+	signer *testGcePki
+	bundle []*testGcePki
+	// the bundle in PEM, as Google's file says
+	pem      bool
 	digest   []byte
 	seconds  uint64
 	tdxMrtds [][]byte
@@ -154,6 +157,10 @@ func (self *testGceGolden) bytes() []byte {
 	message = appendBytes(message, testGceProtoDigest, self.digest)
 	bundle := []byte{}
 	for _, certificate := range self.bundle {
+		if self.pem {
+			bundle = append(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.certificate.Raw})...)
+			continue
+		}
 		bundle = append(bundle, certificate.certificate.Raw...)
 	}
 	if 0 < len(bundle) {
@@ -291,6 +298,11 @@ func TestAttestGceEndorsementChain(t *testing.T) {
 		!endorsed.SignedAt.Equal(testAttestNow.Add(-24*time.Hour)) {
 		t.Fatalf("the endorsement's provenance %+v", endorsed)
 	}
+	inPem := *golden
+	inPem.pem, inPem.bundle = true, []*testGcePki{endorser.root, endorser.intermediate}
+	if fromPem, err := endorser.verify(ComputePolicyCpuTdx, endorser.endorse(t, &inPem)); err != nil || len(fromPem.TdxMrtds) != 2 {
+		t.Fatalf("a bundle in PEM, the root first, as Google's file says: %v", err)
+	}
 
 	// the root held by the device instead of carried in the bundle
 	carriedNoRoot := endorser.golden()
@@ -412,11 +424,14 @@ func TestAttestGceEndorsementRefusesOtherMrtd(t *testing.T) {
 }
 
 // The SEV-SNP world's report as a Google n2d VM's: the endorsement's measurement for the VM's vCPU count stands in for
-// the profile's. The guest supplies both its report data and the final PCR extension through the real boot path.
+// the profile's. The guest supplies its report data, the final PCR extension and its vTPM's quote through the real boot
+// path, and the answer it writes to the console is what passes.
 // The device must derive the same H for both independently, even if a caller's binding check accepts anything.
 func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	endorser := newTestGceEndorser(t)
-	vtpm := newTestGceVtpm(t, false)
+	bootstrap := testEnclaveCloudBootstrap(t, EnclaveProviderGcp, testConfigId("report and vTPM"))
+	guest := newTestEnclaveGuestCloudWorld(t, bootstrap, testEnclaveCloudGcpMetadata, EnclaveProviderGcp)
+	vtpm := guest.google
 	world := newTestSnpWorld(t)
 	// The guest holds keys. Disable simultaneous multithreading in both the policy and the platform.
 	world.report.Policy &^= 1 << 16
@@ -436,8 +451,6 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	golden.snp[2] = measurement
 	golden.snp[4] = bytes.Repeat([]byte{0x44}, sevabi.MeasurementSize)
 	endorsement := endorser.endorse(t, golden)
-	bootstrap := testEnclaveCloudBootstrap(t, EnclaveProviderGcp, testConfigId("report and vTPM"))
-	guest := newTestEnclaveGuestCloudWorld(t, bootstrap, testEnclaveCloudGcpMetadata, EnclaveProviderGcp)
 	quoter := &testEnclaveSnpQuoter{world: world}
 	guest.guest.guest.args.Quoter = quoter
 	stop := errors.New("stop at enrollment")
@@ -447,15 +460,20 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	}
 	answer := guest.answer(t, EnclaveProviderGcp)
 	asked := quoter.asked()
-	if len(asked) != 1 || guest.vtpm.commands != 1 {
-		t.Fatalf("report requests %d, PCR extensions %d", len(asked), guest.vtpm.commands)
+	extends := guest.vtpm.GuestExtends()
+	if len(asked) != 1 || len(extends) != 1 {
+		t.Fatalf("report requests %d, PCR extensions %d", len(asked), len(extends))
 	}
+	extended := extends[0].Digest[:]
 	world.reportData = asked[0]
 	world.report.ReportData = slices.Clone(world.reportData[:])
 	nonce := guest.nonce
 	bootstrapSha256 := EnclaveBootstrapSha256(bootstrap)
+	// the guest sends its attestation key's certificate alone, the chain being the release's
+	googleRoots := [][]byte{vtpm.intermediate.certificate.Raw, vtpm.root.certificate.Raw}
 	args := func(vcpus uint32, evidence *AttestGceVtpmEvidence) *attestGceSnpArgs {
 		return &attestGceSnpArgs{
+			VtpmRoots:       googleRoots,
 			Snp:             world.args(answer.GetEvidence(), nil),
 			Vcpus:           vcpus,
 			Endorsement:     endorsement,
@@ -465,7 +483,10 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 			BootstrapSha256: bootstrapSha256[:],
 		}
 	}
-	evidence := vtpm.quote(t, nonce, guest.vtpm.digest[:])
+	evidence, err := attestGceVtpmEvidenceOf(answer.GetVtpmQuote())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	claims, vtpmClaims, err := attestVerifyGceSnp(context.Background(), args(2, evidence))
 	if err != nil {
@@ -474,7 +495,7 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	if claims.SmtAllowed || claims.SmtEnabled {
 		t.Fatal("the key-holding guest allowed or enabled SMT")
 	}
-	if claims.Profile != world.profile || vtpmClaims == nil || len(vtpmClaims.Pcrs) != 3 || vtpmClaims.AttestSha256 != sha256.Sum256(evidence.Attest) {
+	if claims.Profile != world.profile || vtpmClaims == nil || len(vtpmClaims.Pcrs) != 16 || vtpmClaims.AttestSha256 != sha256.Sum256(evidence.Attest) {
 		t.Fatalf("the claims %+v, %+v", claims.Profile, vtpmClaims)
 	}
 	if len(world.profile.Replayed) != 3 || world.profile.Measurement != "" {
@@ -498,13 +519,13 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 		"raw H":                        vtpm.quote(t, nonce, keysSha256[:]),
 		"bootstrap only":               vtpm.quote(t, nonce, oldTail[:]),
 		"another key set in the quote": vtpm.quote(t, nonce, otherTail[:]),
-		"bootstrap before H":           vtpm.quote(t, nonce, oldTail[:], guest.vtpm.digest[:]),
-		"H twice":                      vtpm.quote(t, nonce, guest.vtpm.digest[:], guest.vtpm.digest[:]),
+		"bootstrap before H":           vtpm.quote(t, nonce, oldTail[:], extended),
+		"H twice":                      vtpm.quote(t, nonce, extended, extended),
 	} {
 		_, _, err := attestVerifyGceSnp(context.Background(), args(2, quote))
 		testGceWantCheck(t, label, err, AttestTeeCheckReplay)
 	}
-	_, _, err = attestVerifyGceSnp(context.Background(), args(2, vtpm.quote(t, bytes.Repeat([]byte{0x71}, len(nonce)), guest.vtpm.digest[:])))
+	_, _, err = attestVerifyGceSnp(context.Background(), args(2, vtpm.quote(t, bytes.Repeat([]byte{0x71}, len(nonce)), extended)))
 	testGceWantCheck(t, "another nonce in the quote", err, AttestTeeCheckBinding)
 	badKeys := proto.Clone(answer.GetKeys()).(*protocol.EnclavePublicKeys)
 	badKeys.IdentityPublicKey = badKeys.IdentityPublicKey[:31]
@@ -535,7 +556,7 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	admission := &CloudEnclaveEvidenceArgs{
 		Cloud: CloudReleaseCloudGcp, Cpu: ComputePolicyCpuSnp, MachineType: "n2d-standard-2", Vcpus: 2,
 		Policy: world.policy, ReleaseVersion: testCloudReleaseVersion, Release: release.files, ReleaseKeys: release.keys,
-		Endorsement: endorsement, Vtpm: evidence, Answer: answer, Nonce: nonce, BootstrapSha256: bootstrapSha256[:],
+		Endorsement: endorsement, GoogleRoots: googleRoots, Vtpm: evidence, Answer: answer, Nonce: nonce, BootstrapSha256: bootstrapSha256[:],
 		SnpBinding: world.args(nil, nil).Binding, Collateral: testCloudEgressCollateral{AttestCollateralClient: world.client},
 		Now: world.clock.Now(), Settings: world.settings,
 	}
@@ -641,7 +662,26 @@ func TestAttestGcePolicyEndorsementFormat(t *testing.T) {
 	if err != nil || bytes.Contains(plain, []byte(`"endorsement":`)) {
 		t.Fatalf("a policy without an endorsement wrote one: %v", err)
 	}
+	bindingAlone := &ComputePolicyReplayed{Register: "pcr15", Events: []string{}}
+	parsed, _, err = parse(policy(func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+		snp.Replayed = append(snp.Replayed, bindingAlone)
+	}))
+	if err != nil {
+		t.Fatalf("a binding register that nothing else is measured into: %v", err)
+	}
+	if replayed := parsed.Provider("gcp").Profile("gcp-snp-1").Replayed; len(replayed) != 2 || len(replayed[1].Events) != 0 {
+		t.Fatalf("the binding register came back with other events: %+v", replayed)
+	}
 	for label, edit := range map[string]func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile){
+		"the binding register with nothing that shows what was booted": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			snp.Replayed = []*ComputePolicyReplayed{bindingAlone}
+		},
+		"another register without an event": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			snp.Replayed = append(snp.Replayed, &ComputePolicyReplayed{Register: "pcr9", Events: []string{}})
+		},
+		"a binding register without an event on TDX": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			tdx.Replayed = []*ComputePolicyReplayed{{Register: "pcr4", Events: []string{register}}, bindingAlone}
+		},
 		"no gce-endorsement root": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
 			provider.Roots = provider.Roots[1:]
 		},
@@ -688,14 +728,12 @@ func TestAttestGceEndorsementUrl(t *testing.T) {
 	}
 }
 
-// QD-1538's profile marker isn't signed until a real endorsement of Google's was read (lead's decision 1448): with the
-// pipeline's default settings Build and CheckSignable refuse a policy whose profile takes Google's endorsement, naming the profile
-// and its provider; with CloudEndorsementSignable set the same policy builds and checks as signable on the staging
-// pipeline; a policy without one builds either way.
-func TestPolicyBuilderRefusesCloudEndorsementUntilReadersShip(t *testing.T) {
-	if DefaultComputePolicyBuildSettings().CloudEndorsementSignable {
-		t.Fatal("the default settings sign a cloud endorsement")
-	}
+// QD-1538's profile marker is signed only on proof: Build and CheckSignable refuse a policy whose profile takes Google's
+// endorsement, naming the profile and its provider, where the builder was given no endorsement, one under another root,
+// one of another CPU alone, or may sign none. With one that a device reads under the policy's own root the policy builds
+// and is signable, on both pipelines' settings; a policy without such a profile needs none.
+func TestPolicyBuilderSignsCloudEndorsementOnProof(t *testing.T) {
+	endorser, other := newTestGceEndorser(t), newTestGceEndorser(t)
 	register := testAttestMeasured("register", attestRtmrByteCount)
 	changes := func(endorsed bool) *ComputePolicyChangeSet {
 		profile := &ComputePolicyProfile{
@@ -709,31 +747,49 @@ func TestPolicyBuilderRefusesCloudEndorsementUntilReadersShip(t *testing.T) {
 		first := testAttestFirstChanges()
 		return &ComputePolicyChangeSet{Roots: first.Roots, Tcb: first.Tcb, Providers: []*ComputePolicyProvider{{
 			Id: "gcp", Cpus: []string{ComputePolicyCpuTdx}, Schemes: []string{ComputePolicySchemeEnclave}, Label: ComputeLabelA1,
-			Roots:    []*ComputePolicyProviderRoot{{Name: ComputePolicyRootGceEndorsement, Sha256: testAttestMeasured("google root", 32)}},
+			Roots:    endorser.provider().Roots,
 			Profiles: []*ComputePolicyProfile{profile},
 		}}}
 	}
-	builder := func(signable bool) *ComputePolicyBuilder {
+	mrtd := bytes.Repeat([]byte{7}, attestRtmrByteCount)
+	tdxOf := func(endorser *testGceEndorser) []byte {
+		golden := endorser.golden()
+		golden.tdxMrtds = [][]byte{mrtd}
+		return endorser.endorse(t, golden)
+	}
+	snpGolden := endorser.golden()
+	snpGolden.snp[2] = mrtd
+	snpAlone := endorser.endorse(t, snpGolden)
+	builder := func(signable bool, endorsements ...[]byte) *ComputePolicyBuilder {
 		settings := DefaultComputePolicyBuildSettings()
 		settings.CloudEndorsementSignable = signable
-		return NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Settings: settings, Staging: true, Clock: newTestAttestClock(testAttestNow)})
+		return NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Settings: settings, Staging: true,
+			Clock: newTestAttestClock(testAttestNow), CloudEndorsements: endorsements})
 	}
-	guarded, enabled := builder(false), builder(true)
-	refused, err := guarded.Build(&ComputePolicyBuildArgs{Changes: changes(true)})
-	testAttestWantBuildRefused(t, "build", err, errComputePolicyBuildCloudEndorsement)
-	if refused != nil || err == nil || !strings.Contains(err.Error(), "profile gcp-tdx-1 of gcp") {
-		t.Fatalf("the refusal %v names no profile, or a policy came back", err)
+	if !DefaultComputePolicyBuildSettings().CloudEndorsementSignable {
+		t.Fatal("the default settings sign no cloud endorsement")
 	}
-	built, err := enabled.Build(&ComputePolicyBuildArgs{Changes: changes(true)})
+	proven := builder(true, tdxOf(other), tdxOf(endorser))
+	built, err := proven.Build(&ComputePolicyBuildArgs{Changes: changes(true)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enabled.CheckSignable(built.Document); err != nil {
+	if _, err := proven.CheckSignable(built.Document); err != nil {
 		t.Fatal(err)
 	}
-	_, err = guarded.CheckSignable(built.Document)
-	testAttestWantBuildRefused(t, "check signable", err, errComputePolicyBuildCloudEndorsement)
-	if _, err := guarded.Build(&ComputePolicyBuildArgs{Changes: changes(false)}); err != nil {
+	for label, refusing := range map[string]*ComputePolicyBuilder{
+		"no endorsement": builder(true), "another root's": builder(true, tdxOf(other)), "another CPU's": builder(true, snpAlone),
+		"none signable": builder(false, tdxOf(endorser)),
+	} {
+		refused, err := refusing.Build(&ComputePolicyBuildArgs{Changes: changes(true)})
+		testAttestWantBuildRefused(t, label, err, errComputePolicyBuildCloudEndorsement)
+		if refused != nil || err == nil || !strings.Contains(err.Error(), "profile gcp-tdx-1 of gcp") {
+			t.Fatalf("%s: the refusal %v names no profile, or a policy came back", label, err)
+		}
+		_, err = refusing.CheckSignable(built.Document)
+		testAttestWantBuildRefused(t, label+", check signable", err, errComputePolicyBuildCloudEndorsement)
+	}
+	if _, err := builder(true).Build(&ComputePolicyBuildArgs{Changes: changes(false)}); err != nil {
 		t.Fatalf("a policy without an endorsement: %v", err)
 	}
 }
@@ -766,7 +822,7 @@ func TestEnclaveVerifyGcpSnpNeedsShieldedVmQuote(t *testing.T) {
 	if verified != nil || !slices.Equal(AttestChecksOf(err), []string{AttestCheckRelease}) || tdx.attest.Passes().Len() != 0 {
 		t.Fatalf("Google TDX with no release beside it: admitted %t, err %v", verified != nil, err)
 	}
-	args.Cloud = release.beside()
+	args.cloud = release.beside(t, args, "c3-standard-4")
 	verified, err = tdx.verifier.Verify(context.Background(), args)
 	if err != nil || verified == nil || verified.Result.GetCpu() != ComputePolicyCpuTdx {
 		t.Fatalf("Google TDX with SNP listed first: %v", err)

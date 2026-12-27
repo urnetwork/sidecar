@@ -13,8 +13,7 @@
 // file is sealed under §11 like every mailbox file, so a bucket's count says nothing to a server. Only its newest
 // version is ever used, so it is written versionless, versioning 1, by the mail component's reserved writer (§15.7's
 // s/model row, §11.7's choose row; MAIL-M10-01): each write is mailSpamModelWrite's, which the store over evs writes
-// "off" in the format2 gate, so a model a format-1 writer left versioned turns versionless at its next write, and
-// versioned (0) in a locked mailbox, where §11.7 refuses a 1; outside the gate every version is 0, as format 1 writes.
+// "off", and versioned (0) in a locked mailbox, where §11.7 refuses a 1.
 //
 // Features are the subject's and the first text part's words, the From domain and the attachments' media types,
 // lowercased, each counted once a message. A feature's bucket is FNV-1a over its text, so every leg puts it in the

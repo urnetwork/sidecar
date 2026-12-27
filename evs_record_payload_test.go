@@ -170,6 +170,47 @@ func TestEvsRecordChecksTakeSectionSevenAbsentAndAPushsDoNot(t *testing.T) {
 	}
 }
 
+// evs sends a record's entry version that a drop took as zeros of its length. A reader of the push's paths or metadata
+// takes the record so, that change alone without its entry; every other reader refuses it, and an entry changed in any
+// other way is refused by both.
+func TestEvsRecordWithADroppedEntryKeepsItsPathsAndMetadata(t *testing.T) {
+	signer := newEvsTestSigner("elided")
+	built, pushed := evsTestBuildAndCheck(t, signer, evsTestSlotPlan(t, signer, "elided", 3, 2))
+	record, err := EvsRecordPayload(built.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropped := pushed.Changes[1].EntryVersion
+	if len(dropped) < 2 || bytes.Count(record, dropped) != 1 {
+		t.Fatalf("the record holds the entry of %d bytes %d times", len(dropped), bytes.Count(record, dropped))
+	}
+	check := func(entry []byte, elided bool) (*EvsCheckedPayload, error) {
+		served := bytes.Replace(record, dropped, entry, 1)
+		return evsCheckPayloadOf(built.Statement, served, &evsPayloadCheck{format2: true, stored: true, elided: elided})
+	}
+	zeros := make([]byte, len(dropped))
+	if _, err := check(zeros, false); !errors.Is(err, ErrEvsPushInvalid) {
+		t.Errorf("a reader of entries took a withheld one: %v", err)
+	}
+	checked, err := check(zeros, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, change := range checked.Changes {
+		if whole := pushed.Changes[index]; !slices.Equal(change.TokenPath, whole.TokenPath) || !change.WritesEntry() ||
+			(index == 1) != (change.EntryVersion == nil) || index != 1 && !bytes.Equal(change.EntryVersion, whole.EntryVersion) {
+			t.Errorf("change %d reads %+v, wanted %+v", index, change, whole)
+		}
+	}
+	if !bytes.Equal(checked.SealedMetadata, pushed.SealedMetadata) || checked.CreatesPath != pushed.CreatesPath {
+		t.Error("the push's metadata changed with its entry")
+	}
+	zeros[len(zeros)-1] = 1
+	if _, err := check(zeros, true); !errors.Is(err, ErrEvsPushInvalid) {
+		t.Errorf("a changed entry was taken for a withheld one: %v", err)
+	}
+}
+
 // The new slots the checked payload lists.
 func evsTestSlotCount(checked *EvsCheckedPayload) int {
 	count := 0

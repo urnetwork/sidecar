@@ -19,6 +19,9 @@ const HarnessStopPlanPending = "plan_pending"
 // effective tier before approvals and execution.
 var errHarnessPlanning = errors.New("planning is read-only. Report the plan with work_plan and wait for Go")
 
+// What a prompt ends with where the wait for Go can't be kept.
+var errHarnessPlanUnrecorded = errors.New("this device could not record that the plan waits for your Go, so the run stopped")
+
 // Set by the owner of the turn and observed by the turn's tool batch.
 type harnessPlanning struct {
 	required bool
@@ -100,6 +103,11 @@ func (self *harnessAgent) currentPlan() (uint64, string) {
 		}
 		card.WriteByte('\n')
 	}
+	for _, row := range current.steps {
+		if row.cut != nil {
+			card.WriteString(row.cut.Line() + "\n")
+		}
+	}
 	return work.revision, HarnessSanitize(card.String())
 }
 
@@ -110,11 +118,89 @@ func (self *harnessAgent) setPlanning(plan harnessPlanning) {
 	self.planning = plan
 }
 
+// The run writes nothing from here on, until its person's Go to a later plan
+// than revision. The open run's record says so first, since a restart lifts no
+// wait: where it can't, the prompt ends, as a run that went on would write
+// without Go once the daemon restarted.
+func (self *harnessAgent) startPlanning(revision uint64) error {
+	if err := self.harness.openRunPlanningUpdate(self, &harnessOpenPlanning{Revision: revision}); err != nil {
+		return fmt.Errorf("%w: %w", errHarnessPlanUnrecorded, err)
+	}
+	self.setPlanning(harnessPlanning{required: true, revision: revision})
+	return nil
+}
+
+// The run waits for no Go. Where its record can't say so, a restart asks for
+// Go once more.
+func (self *harnessAgent) endPlanning() {
+	if err := self.harness.openRunPlanningUpdate(self, nil); err != nil {
+		self.harness.log.Warningf("[harness]the end of a plan's wait for Go was not recorded: %v", err)
+	}
+	self.setPlanning(harnessPlanning{})
+}
+
 // A start or revision stays read-only across all calls in the same batch.
 func (self *harnessAgent) beginPlan(ctx context.Context, messages *[]*HarnessPiMessage) error {
 	revision, _ := self.currentPlan()
-	self.setPlanning(harnessPlanning{required: true, revision: revision})
+	if err := self.startPlanning(revision); err != nil {
+		return err
+	}
 	return self.steerAmplifier(ctx, nil, "Plan first. Read what you need and report work_plan with the intent and steps. Wait for Go before writing.", messages)
+}
+
+// A plan's card while the person has it. The run's deadline ends the wait
+// with nothing written (K-96).
+type harnessPlanCard struct {
+	revision uint64
+	answered chan harnessPlanAnswer
+	close    func()
+}
+
+// What came of a card: a choice, or why there is none.
+type harnessPlanAnswer struct {
+	choice *HarnessUiResponse
+	err    error
+}
+
+// Shows the plan's card. The answer waits on its own, so the run may read on.
+func (self *harnessAgent) showPlan(ctx context.Context, revision uint64, card string) *harnessPlanCard {
+	askCtx, cancel := context.WithCancel(ctx)
+	limit := self.watchLater(cancel)
+	shown := &harnessPlanCard{revision: revision, answered: make(chan harnessPlanAnswer, 1), close: func() {
+		limit.close()
+		cancel()
+	}}
+	request := &HarnessUiRequest{waitRow: "K-96", waitHolds: HarnessWaitHoldsRun, Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{HarnessPlanGo, HarnessPlanSteer, HarnessPlanStop},
+		Purpose: HarnessUiPurposePlanReview, Facts: &HarnessUiFacts{PlanRevision: revision}}
+	go func() {
+		choice, err := self.harness.ui.Ask(askCtx, self.run.Id(), self.id, request)
+		shown.answered <- harnessPlanAnswer{choice: choice, err: err}
+	}()
+	return shown
+}
+
+// Withdraws the card on show, where there is one.
+func (self *harnessAgent) closePlanCard() {
+	if self.planCard != nil {
+		self.planCard.close()
+		self.planCard = nil
+	}
+}
+
+// Whether the first pass's reads go on while the card waits: a run whose
+// person or program set its deadline has no time to spend on the wait (§33.11).
+func (self *harnessAgent) readsBeforeGo() bool {
+	reading := self.deadlineSnapshot(self.harness.clock.Now())
+	return !reading.Due.IsZero() && (reading.Source == HarnessDeadlinePerson || reading.Source == HarnessDeadlineProgram)
+}
+
+// Whether the next request asks the agent to cut this plan, which its card waits for.
+func (self *harnessAgent) refitDue() bool {
+	state := &self.deadline
+	state.lock.Lock()
+	due := state.reviewNeeded
+	state.lock.Unlock()
+	return due && !self.weakHarness() && self.controls.DeadlineReminders.enabled(true) && !self.deadlineFit(self.harness.clock.Now()).Fits
 }
 
 // Review only a newly accepted work_plan. An absent person, a declined
@@ -122,7 +208,10 @@ func (self *harnessAgent) beginPlan(ctx context.Context, messages *[]*HarnessPiM
 func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *[]*HarnessPiMessage) *harnessRunEnd {
 	stop := &harnessRunEnd{stopReason: HarnessStopPlanPending, errorMessage: "Waiting for the person to approve a plan."}
 	revision, card := self.currentPlan()
-	if revision <= self.planning.revision || card == "" {
+	if self.planCard != nil && self.planCard.revision != revision {
+		self.closePlanCard()
+	}
+	if self.planCard == nil && (revision <= self.planning.revision || card == "") {
 		if !final {
 			return nil
 		}
@@ -135,9 +224,36 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		}
 		return nil
 	}
-	choice, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{HarnessPlanGo, HarnessPlanSteer, HarnessPlanStop},
-		Purpose: HarnessUiPurposePlanReview, Facts: &HarnessUiFacts{PlanRevision: revision}})
-	if err != nil || choice == nil || choice.Cancelled || choice.Value == nil {
+	first := self.planCard == nil
+	if first && !final && self.refitDue() {
+		return nil
+	}
+	if first {
+		self.planCard = self.showPlan(ctx, revision, card)
+	}
+	var answer harnessPlanAnswer
+	if !final && self.readsBeforeGo() {
+		select {
+		case answer = <-self.planCard.answered:
+		default:
+			if !first {
+				return nil
+			}
+			if err := self.steerAmplifier(ctx, nil, "The plan waits for your person's Go. Go on with the first pass's reads meanwhile. Write nothing before Go.", messages); err != nil {
+				return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+			}
+			return nil
+		}
+	} else {
+		answer = <-self.planCard.answered
+	}
+	self.closePlanCard()
+	if ctx.Err() != nil {
+		// Stop withdrew the review: the run ends as one the person stopped, not as a plan left waiting
+		return self.aborted()
+	}
+	choice := answer.choice
+	if answer.err != nil || choice == nil || choice.Cancelled || choice.Value == nil {
 		return stop
 	}
 	switch *choice.Value {
@@ -150,7 +266,8 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		if err := self.steerAmplifier(ctx, nil, "The person selected Go. Follow the approved plan. All ordinary permissions and approval checks still apply.", messages); err != nil {
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
-		self.setPlanning(harnessPlanning{})
+		self.endPlanning()
+		self.approveProgramWork()
 		if err := self.startReadySteps(ctx); err != nil {
 			if ctx.Err() != nil {
 				return self.aborted()
@@ -159,6 +276,9 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		}
 	case HarnessPlanSteer:
 		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiInput, Title: "How should the plan change?", Purpose: HarnessUiPurposePlanSteer})
+		if ctx.Err() != nil {
+			return self.aborted()
+		}
 		if err != nil || answer == nil || answer.Cancelled || answer.Value == nil || strings.TrimSpace(*answer.Value) == "" {
 			return stop
 		}

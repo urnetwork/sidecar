@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// Keep fixture clients and the only opt-in to sign-in in the test binary.
+// Sign-ins and ends of a test's device, over fixture clients alone.
 package sidecar
 
 import (
@@ -20,7 +20,6 @@ func (self *PlanDeviceForTest) TestSignin(settings *PlanSettings, clock Clock, e
 	signin, err := newPlanSignin(&planSigninArgs{
 		Store: self.Plans, Settings: settings, Http: self.Renewal.http, Clock: clock,
 		ApprovalCapable: device.Connector.approvalCapable,
-		Notes:           func() (SidecarStore, error) { return device.Notes, nil },
 		Disclosures:     func() (PlanConnectDisclosure, error) { return device.world.disclosures, nil },
 	})
 	if err != nil {
@@ -32,4 +31,25 @@ func (self *PlanDeviceForTest) TestSignin(settings *PlanSettings, clock Clock, e
 	}
 	lifecycle.lifecycle.leave.plans = func() (*PlanEnd, error) { return end, nil }
 	return signin, end
+}
+
+// Fails every read of the member's repos on this device with err, nil to read them again.
+func (self *ConnectDeviceForTest) FailVaultForTest(err error) {
+	if err == nil {
+		self.repos.failReads(nil)
+		return
+	}
+	self.repos.failReads(func(repoId Id) error { return err })
+}
+
+// Runs then once this device's next Leave has held the person's logins against what it showed them, before it ends them.
+func (self *PlanDeviceForTest) AfterLeaveCheckForTest(then func()) {
+	lifecycle := self.Device.Lifecycle().lifecycle
+	plans, askCount := lifecycle.leave.plans, 0
+	lifecycle.leave.plans = func() (*PlanEnd, error) {
+		if askCount += 1; askCount == 2 {
+			then()
+		}
+		return plans()
+	}
 }

@@ -134,7 +134,7 @@ func (self *ProviderKeyStore) CheckTyped(ctx context.Context, args *ProviderKeyS
 	if args == nil || !args.Confirmed {
 		return nil, ErrProviderKeyUnconfirmed
 	}
-	if _, err := self.member(true); err != nil {
+	if _, err := self.decider(); err != nil {
 		return nil, err
 	}
 	source, key, err := self.draft(ctx, args)

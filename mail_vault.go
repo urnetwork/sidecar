@@ -75,9 +75,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/net/publicsuffix"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/fill"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -108,6 +108,8 @@ const mailVaultSlotKeyIndex = 0
 type MailVaultSettings struct {
 	// The mailbox's shared Block Wizard settings. Nil uses its defaults.
 	Block *MailBlockSettings
+	// The spam model's bounds (mail_spam_choice.go). Nil uses their defaults.
+	SpamChoice *MailSpamChoiceSettings
 	// Account summaries in one page of an OS chooser: 64.
 	FillMaxCount int
 	// Entries one page may inspect before it answers with what it has and a cursor: 4096.
@@ -227,6 +229,8 @@ type MailVault struct {
 	log           Logger
 	settings      *MailVaultSettings
 	progress      func(erasure *SidecarErasure)
+	// the addresses that came to another network (mail_fill_moved.go), nil for none
+	fillMoved *mailFillMoved
 
 	stateLock sync.Mutex
 	// Each vault path a committed ERASE named, with that erasure's id, read through erasuresThrough of the erasure ref.
@@ -245,6 +249,10 @@ type MailVault struct {
 	// zero before the first.
 	addressEntryIds  map[string][]Id
 	addressIndexTime time.Time
+	// Block Wizard's decisions as the last whole read left them; nil before the first and without consent.
+	heldBlocks *mailBlockHeld
+	// The decisions this device wrote since, by the version of their push and then by path.
+	savedBlocks map[uint64]map[string]*mailBlockDecision
 }
 
 // The vault of args.Repo's mailbox.
@@ -1280,25 +1288,7 @@ func mailVaultNoteUse(entry *protocol.VaultEntry, registrableDomain string, atMi
 // The registrable domain of a sender's domain, the public suffix list's eTLD+1, in lowercase: false for a name that is
 // not an LDH host name, ends in a numeric label, or is a public suffix itself.
 func mailRegistrableDomain(domain string) (string, bool) {
-	domain = strings.TrimSuffix(dnsAsciiLower(domain), ".")
-	if domain == "" || dnsDomainMaxByteCount < len(domain) {
-		return "", false
-	}
-	labels := strings.Split(domain, ".")
-	for _, label := range labels {
-		if !isDnsLowerLdhLabel(label) {
-			return "", false
-		}
-	}
-	if strings.Trim(labels[len(labels)-1], "0123456789") == "" {
-		// an address, not a name
-		return "", false
-	}
-	registrableDomain, err := publicsuffix.EffectiveTLDPlusOne(domain)
-	if err != nil {
-		return "", false
-	}
-	return registrableDomain, true
+	return fill.Domain(domain)
 }
 
 // Each vault path note names, one per line, as this file's ERASEs write it: none for a note of another shape.
@@ -1379,7 +1369,7 @@ func (self *mailVaultEvsStore) ErasePortion() (int, int) {
 
 // A removal through evs, held to ifVersion.
 func (self *mailVaultEvsStore) Remove(ctx context.Context, path string, ifVersion uint64) error {
-	_, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: []*EvsPathWrite{{Path: path, Remove: true, IfVersion: &ifVersion}}})
+	_, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: []*EvsPathWrite{{Path: path, Remove: true, IfVersion: &ifVersion}}, insists: true})
 	if errors.Is(err, ErrEvsPathMoved) || evsCreationConflict(err) {
 		return &MailStoreConflictError{Paths: []string{path}}
 	}

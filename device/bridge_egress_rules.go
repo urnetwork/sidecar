@@ -165,8 +165,10 @@ type bridgePolicyState struct {
 	previousBlock           netip.Prefix
 	previousBlockDrainUntil time.Time
 	hostedAddrs             []netip.Addr
-	maps                    []*bridgePolicyMap
-	served                  []*bridgePolicyServed
+	// where device SSH alone is answered (BridgeRules.paired_ssh_address); invalid for none
+	pairedSshAddr netip.Addr
+	maps          []*bridgePolicyMap
+	served        []*bridgePolicyServed
 
 	// Only private direct SSH admission consults these tables. They never
 	// participate in service, alias, discovery or ordinary reach.
@@ -326,6 +328,9 @@ func newBridgePolicyState(input *BridgePolicyInput, generation uint64, settings 
 	}
 	for _, address := range rules.GetAddresses() {
 		self.hostedAddrs = append(self.hostedAddrs, bridgeRuleAddr(address))
+	}
+	if address := rules.GetPairedSshAddress(); address != 0 && (settings.DeviceSsh == nil || !settings.DeviceSsh.Agents) {
+		self.pairedSshAddr = bridgeRuleAddr(address)
 	}
 	for _, ruleMap := range rules.GetMaps() {
 		match, _ := bridgeRulePrefix(ruleMap.GetMatchPrefix())
@@ -700,6 +705,12 @@ func (self *bridgePolicyState) hosted(addr netip.Addr, now time.Time) bool {
 	return slices.Contains(self.hostedAddrs, addr) && !self.lapsedInPreviousBlock(addr, now)
 }
 
+// Whether device SSH is answered at the address at now: one of this host's, or the one it states to its paired devices
+// alone.
+func (self *bridgePolicyState) answersSsh(addr netip.Addr, now time.Time) bool {
+	return self.hosted(addr, now) || self.pairedSshAddr.IsValid() && addr == self.pairedSshAddr
+}
+
 // Whether the address may be this device's own, for rule 0.
 func (self *bridgePolicyState) localAddress(addr netip.Addr) bool {
 	if addr.IsLoopback() || addr.IsUnspecified() || !self.localAddrsKnown {
@@ -742,29 +753,50 @@ func (self *bridgePolicyState) matchMap(addr netip.Addr, port uint16, protocolNu
 	return nil
 }
 
-// The first served subnet whose exposed prefix holds the address at now, and the address it remaps to.
+// The served subnet whose exposed prefix holds the address at now, and the address it remaps to: the first in force,
+// else the first that drains. A range withdrawn may be given to another route while the old one still drains, so a new
+// flow to it is the new route's, never the device's behind the old; and a flow opened under a draining row ends with
+// its drain, which one opened beside a route in force must not.
 func (self *bridgePolicyState) matchExposed(addr netip.Addr, now time.Time) (*bridgePolicyServed, netip.Addr) {
 	if self.lapsedInPreviousBlock(addr, now) {
 		return nil, netip.Addr{}
 	}
+	var match *bridgePolicyServed
 	for _, served := range self.served {
 		if served.exit || !served.exposed.IsValid() || !served.exposed.Contains(addr) || !served.admits(now) {
 			continue
 		}
-		offset := bridgeAddrUint32(addr) - bridgeAddrUint32(served.exposed.Addr())
-		return served, bridgeRuleAddr(bridgeAddrUint32(served.prefix.Addr()) + offset)
-	}
-	return nil, netip.Addr{}
-}
-
-// The first served subnet whose prefix holds the address at now; nil for none.
-func (self *bridgePolicyState) matchServed(addr netip.Addr, now time.Time) *bridgePolicyServed {
-	for _, served := range self.served {
-		if !served.exit && served.prefix.Contains(addr) && served.admits(now) {
-			return served
+		if served.drainEnd.IsZero() {
+			match = served
+			break
+		}
+		if match == nil {
+			match = served
 		}
 	}
-	return nil
+	if match == nil {
+		return nil, netip.Addr{}
+	}
+	offset := bridgeAddrUint32(addr) - bridgeAddrUint32(match.exposed.Addr())
+	return match, bridgeRuleAddr(bridgeAddrUint32(match.prefix.Addr()) + offset)
+}
+
+// The served subnet whose prefix holds the address at now, the first in force, else the first that drains, as
+// matchExposed takes one; nil for none.
+func (self *bridgePolicyState) matchServed(addr netip.Addr, now time.Time) *bridgePolicyServed {
+	var draining *bridgePolicyServed
+	for _, served := range self.served {
+		if served.exit || !served.prefix.Contains(addr) || !served.admits(now) {
+			continue
+		}
+		if served.drainEnd.IsZero() {
+			return served
+		}
+		if draining == nil {
+			draining = served
+		}
+	}
+	return draining
 }
 
 // Whether this host serves an exit at now.
@@ -823,7 +855,7 @@ func (self *bridgePolicyState) resolve(
 	deviceSsh := settings.DeviceSsh
 	attach := deviceSsh != nil && profile == BridgePolicyProfileHost &&
 		flow.Protocol == connect.IpProtocolTcp && flow.To.Port() == BridgeDeviceSshPort &&
-		self.hosted(flow.To.Addr().Unmap(), now)
+		self.answersSsh(flow.To.Addr().Unmap(), now)
 	if attach && (mode != protocol.ProvideMode_Network || forwardDelegationId != nil ||
 		!flow.SourceSubjectSidecarHeld || flow.SourceSubject == (connect.Id{}) || flow.SourceNetwork != self.networkId ||
 		deviceSsh.Endpoint == nil) {

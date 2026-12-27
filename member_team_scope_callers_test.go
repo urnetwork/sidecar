@@ -1,7 +1,9 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
-// Which callers may take the member scope over ur daemon's own follower: its team.read.* and member.review.* methods, by
-// name, and no other. Everything else an app calls keeps the refusal it has where no member replica is registered.
+// Which callers may take the member scope over ur daemon's own follower, by name, and no other: its team.read.* and
+// member.review.* methods, its listing of the member's other devices, its search of the member's sessions, and its
+// program.export and program.share methods, each once it checked the person's control session. Everything else an app
+// calls keeps the refusal it has where no member replica is registered.
 
 package sidecar
 
@@ -112,7 +114,8 @@ func TestMemberTeamScopeRefusesEnclaveToolsWithoutAReplica(t *testing.T) {
 	}
 }
 
-// A program's export stops at the scope without a member replica: what follows it reads the vault's rights again.
+// A program's export stops at the scope without a member replica: what follows it reads the vault's rights again. The
+// daemon's own methods, which checked the person's control session, go past it there.
 func TestMemberTeamScopeRefusesProgramExportWithoutAReplica(t *testing.T) {
 	fixture := newTestProgramExport(t, true, nil)
 	core, state := fixture.host, fixture.scope.state
@@ -125,13 +128,14 @@ func TestMemberTeamScopeRefusesProgramExportWithoutAReplica(t *testing.T) {
 		count += 1
 		return NewRecordAuthView(state)
 	})
-	read := func() int {
+	readUnder := func(ctx context.Context) int {
 		count = 0
-		if source, err := core.programExportRead(t.Context(), NewId()); source != nil || err == nil {
+		if source, err := core.programExportRead(ctx, NewId()); source != nil || err == nil {
 			t.Fatal("a program nobody wrote was read")
 		}
 		return count
 	}
+	read := func() int { return readUnder(t.Context()) }
 	if count := read(); count < 2 {
 		t.Fatalf("with a member replica the vault's rights were read %d times", count)
 	}
@@ -142,6 +146,9 @@ func TestMemberTeamScopeRefusesProgramExportWithoutAReplica(t *testing.T) {
 	}
 	if _, err := core.programExportRead(t.Context(), NewId()); !errors.Is(err, ErrProgramVaultUnavailable) {
 		t.Fatalf("an export without a member replica: %v", err)
+	}
+	if count := readUnder(withDaemonMemberTeamScope(t.Context())); count < 2 {
+		t.Fatalf("for the daemon's own export the vault's rights were read %d times", count)
 	}
 }
 
@@ -184,7 +191,9 @@ func TestMemberTeamScopeRefusesInProcessReviewsWithoutAReplica(t *testing.T) {
 // Only the daemon's own reads name the forms that work without a member replica.
 func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 	want := map[string][]string{
-		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go"},
+		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_device_continue.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go", "session_search_member_daemon.go"},
+		"withDaemonMemberTeamScope":    {"member_team_scope.go", "program_export_daemon.go", "program_share_daemon.go"},
+		"memberTeamScopeCaptureOf":     {"member_team_scope.go", "program_export_sheet.go"},
 		"memberTeamFollower":           {"member_team_scope.go"},
 		"safetyApprovalSourceHere":     {"member_review_daemon.go", "safety_modes_native.go"},
 	}

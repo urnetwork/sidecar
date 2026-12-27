@@ -313,6 +313,52 @@ func TestGkmMigrateWholeFormRangeIsImmutable(t *testing.T) {
 	}
 }
 
+// A whole move files a group's form and marker before its generations. A device that reads the ladder in between is
+// asked to come back, since an empty ladder would be a fork to it, and reads all of it once the repo is active.
+func TestGkmWholeArrivalServesNoPartOfTheLadder(t *testing.T) {
+	world := newGkmMigrateWorld(t, protocol.EvsRepoState_EVS_REPO_ACTIVE)
+	fixture := world.fixture
+	fixture.fileForm(world.repoId, "meta-2", 1, world.groupId)
+	depositor := fixture.newSidecar("sc-depositor", &GkmSidecarFacts{})
+	fixture.auth.grant(depositor.sidecarId, world.repoId, sidecar.AclEvsDeposit)
+	depositToken := fixture.token(depositor.sidecarId, repoScope(world.repoId, "deposit"))
+	// a member's read and a depositor's, which answer alike
+	read := func() int {
+		ladder := fixture.serve(http.MethodGet, "/gkm/groups/"+sidecar.EvsKeyId(world.groupId)+"/gen?since=0", world.token, nil).Code
+		dropKey := fixture.serve(http.MethodGet, "/gkm/repos/"+sidecar.EvsKeyId(world.repoId)+"/drop-key?since=0", depositToken, nil).Code
+		if ladder != dropKey {
+			t.Fatalf("the ladder answers %d and the drop key %d", ladder, dropKey)
+		}
+		return ladder
+	}
+	migrationId := testId("whole migration")
+	forms := sidecar.NewGkmWholeFormsInventory(world.repoId)
+	if err := forms.Add(GkmFormKey(world.repoId, 1), sha256.Sum256(world.sourceForm())); err != nil {
+		t.Fatal(err)
+	}
+	// the store gave the repo away and still remembers that as the repo comes back
+	world.setRepoState(protocol.EvsRepoState_EVS_REPO_MOVED, migrationId)
+	if status := read(); status != http.StatusOK {
+		t.Fatalf("the ladder of a repo given away: %d", status)
+	}
+	repo := &protocol.EvsRepoObject{
+		MigrationId: migrationId.Bytes(), State: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, MigrationGroupForms: forms.Bytes(),
+	}
+	world.writeRepoObject(repo)
+	if status := read(); status != http.StatusServiceUnavailable {
+		t.Fatalf("the ladder of an arriving repo: %d", status)
+	}
+	repo.State = protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED
+	world.writeRepoObject(repo)
+	if status := read(); status != http.StatusServiceUnavailable {
+		t.Fatalf("the ladder of a sealed arrival: %d", status)
+	}
+	world.setRepoState(protocol.EvsRepoState_EVS_REPO_ACTIVE, sidecar.Id{})
+	if status := read(); status != http.StatusOK {
+		t.Fatalf("the ladder of the repo once it is active: %d", status)
+	}
+}
+
 func (self *gkmMigrateWorld) setRepoState(state protocol.EvsRepoState, migrationId sidecar.Id) {
 	self.writeRepoObject(&protocol.EvsRepoObject{State: state, MigrationId: migrationId.Bytes()})
 }

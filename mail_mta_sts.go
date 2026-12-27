@@ -16,7 +16,10 @@
 //	          no tls_endpoints unit or expiry) once mail is on, this device's receiver holds its smtp/25/mx listen
 //	          and the device holds a §13 certificate answering mta-sts.<label>.<root>, never on its self-signed leaf;
 //	          the sockets service admits it only for a verified network with a mail_network row (§13.9's
-//	          ValidateListen). The receiver's end, the listen grant's above all, ends it, as does mail turning off.
+//	          ValidateListen). The receiver's end, the listen grant's above all, ends it, as does mail turning off. It
+//	          answers the names the network had when it began, so an alias claimed since is served by one begun again,
+//	          once the device holds a certificate for the alias's host too, and one whose registration the sockets
+//	          service ended is begun again at the next pass.
 //	          A Team scope's receiver serves none: §13.9 names no scope publish
 //
 // Nothing here logs a host or a zone (I-13). Safe for concurrent use.
@@ -194,11 +197,18 @@ func (self *MailClient) passMtaSts(run *mailComponentRun, binding *MailBinding) 
 	if self.settings.Receive != nil {
 		settings = self.settings.Receive.MtaSts
 	}
-	receiver, serving, retryTime := func() (*MailReceiver, bool, time.Time) {
+	receiver, publish, served, retryTime := func() (*MailReceiver, io.Closer, []string, time.Time) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return run.receiver, run.mtaSts != nil, run.mtaStsRetryTime
+		return run.receiver, run.mtaSts, run.mtaStsZones, run.mtaStsRetryTime
 	}()
+	serving := publish != nil
+	if serving && systemPublishOver(publish) {
+		// the sockets service ended the registration, as while the network was not verified: nobody reads the policy
+		// from it any more, and it is served anew where its conditions hold
+		self.stopMtaSts(run)
+		serving = false
+	}
 	row := self.mtaStsNetwork(binding)
 	publisher := self.mtaStsPublisher()
 	hold := settings != nil && publisher != nil && receiver != nil && self.Enabled() && row.Label != "" && row.Root != "" &&
@@ -209,7 +219,16 @@ func (self *MailClient) passMtaSts(run *mailComponentRun, binding *MailBinding) 
 		}
 		return
 	}
-	if serving || self.clock.Now().Before(retryTime) {
+	began := mailMtaStsZones(row)
+	if serving {
+		added := slices.DeleteFunc(slices.Clone(began), func(zone string) bool { return slices.Contains(served, zone) })
+		uncertified := func(zone string) bool { return !publisher.Certified(mailMtaStsHostLabel + "." + zone) }
+		if len(added) == 0 || slices.ContainsFunc(added, uncertified) {
+			return
+		}
+		self.stopMtaSts(run)
+	}
+	if self.clock.Now().Before(retryTime) {
 		return
 	}
 	zones := func() []string {
@@ -235,7 +254,7 @@ func (self *MailClient) passMtaSts(run *mailComponentRun, binding *MailBinding) 
 		if run.receiver != receiver || run.ctx.Err() != nil {
 			return false
 		}
-		run.mtaSts = closer
+		run.mtaSts, run.mtaStsZones = closer, began
 		return true
 	}()
 	if !kept {

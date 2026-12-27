@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -330,6 +331,82 @@ func TestPlan401RenewsOnce(t *testing.T) {
 	}
 }
 
+// Another call of the device renews the login after this one read its token and before it leaves. This one takes the newer
+// token instead of failing, and the older one never leaves.
+func TestPlanCallTakesANewerToken(t *testing.T) {
+	path := newTestPlanPath(t)
+	device := path.deviceA
+	reads := 0
+	path.router.AfterEachToken(func() {
+		reads += 1
+		if reads != 1 {
+			return
+		}
+		// The router's goroutine runs this, so a failure lets the call go on to its own end.
+		shared, err := device.Renewal.PlanToken(t.Context(), sidecar.PlanIdGrok)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := device.Renewal.PlanUnauthorized(t.Context(), shared); err != nil {
+			t.Error(err)
+			return
+		}
+		if renewed := testPlanToken(t.Context(), device); renewed.err != nil || !renewed.fresh {
+			t.Errorf("the other call's renewal: %v", renewed.err)
+		}
+	})
+	path.answer()
+	if reads != 2 || path.transport.Renewals() != 1 || len(path.api.Requests()) != 2 {
+		t.Fatalf("%d token reads, %d renewals and %d requests", reads, path.transport.Renewals(), len(path.api.Requests()))
+	}
+}
+
+// A call under a login the company ended asks for a new sign-in, and one whose plan it does not let in never does.
+func TestPlanRefusalSaysWhetherToSignIn(t *testing.T) {
+	refused := func(path *testPlanPath) string {
+		t.Helper()
+		events, err := path.router.Infer(t.Context(), path.request)
+		if err == nil {
+			for event := range events {
+				if event.Kind == sidecar.InferEventError {
+					err = event.Error
+				}
+			}
+		}
+		var failure *sidecar.InferError
+		if !errors.As(err, &failure) || failure.Code != sidecar.InferErrorPlanNotAllowed {
+			t.Fatalf("a call without the company's leave: %v", err)
+		}
+		return failure.Message
+	}
+	ended := newTestPlanPath(t)
+	for _, grant := range ended.issuer.Oauth().Grants() {
+		if err := ended.issuer.Oauth().EndGrant(grant.RefreshToken); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if text := refused(ended); text != "your grok login ended: sign in again" {
+		t.Fatalf("an ended login: %s", text)
+	}
+	const outside = "the company does not let your grok plan in, and signing in again does not change that"
+	renewal := newTestPlanPath(t)
+	if err := renewal.issuer.SetTierAllowed(testPlanPerson, false); err != nil {
+		t.Fatal(err)
+	}
+	renewal.world.Advance(6 * time.Hour)
+	if text := refused(renewal); text != outside {
+		t.Fatalf("a renewal the company refused: %s", text)
+	}
+	call := newTestPlanPath(t)
+	if err := call.api.Script(computetest.FakePlanTurn{Model: "plain", Status: http.StatusForbidden}); err != nil {
+		t.Fatal(err)
+	}
+	if text := refused(call); text != outside {
+		t.Fatalf("a call the company refused: %s", text)
+	}
+}
+
 // Scan what the fake API saw, including its raw body.
 func TestPlanRequestNamesNoOne(t *testing.T) {
 	path := newTestPlanPath(t)
@@ -389,6 +466,34 @@ func (self *testPlanRedirect) RoundTrip(request *http.Request) (*http.Response, 
 	return &http.Response{Request: request, StatusCode: http.StatusTemporaryRedirect, Header: http.Header{"Location": []string{"https://elsewhere.example/secret"}}, Body: io.NopCloser(strings.NewReader("company text"))}, nil
 }
 
+// An answer whose connection breaks in its middle.
+type testPlanBreak struct{}
+
+// Half an event, then the broken connection.
+func (self *testPlanBreak) RoundTrip(request *http.Request) (*http.Response, error) {
+	half := io.MultiReader(strings.NewReader("event: response.created\ndata: {"), iotest.ErrReader(errors.New("connection reset by a private address")))
+	return &http.Response{Request: request, StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(half)}, nil
+}
+
+// A person whose exit goes away in the middle of an answer reads which one it was, and nothing of the network's words.
+func TestPlanBrokenAnswerNamesItsExit(t *testing.T) {
+	path := newTestPlanPath(t)
+	path.transport.base = &testPlanBreak{}
+	events, err := path.router.Infer(t.Context(), path.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failure *sidecar.InferError
+	for event := range events {
+		if event.Kind == sidecar.InferEventError {
+			failure = event.Error
+		}
+	}
+	if failure == nil || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "the call left by device") || strings.Contains(failure.Error(), "private address") {
+		t.Fatalf("a broken answer reads %v", failure)
+	}
+}
+
 // The access token stays on the signed origin and a provider failure stays private.
 func TestPlanRedirectNotFollowed(t *testing.T) {
 	path := newTestPlanPath(t)
@@ -406,5 +511,281 @@ func TestPlanRedirectNotFollowed(t *testing.T) {
 	}
 	if redirect.calls != 1 || failure == nil || strings.Contains(failure.Error(), "company text") {
 		t.Fatal("followed a redirect or copied an error")
+	}
+}
+
+// A release that prices two of Grok's models, and none of ChatGPT's that the fixture's policy leaves out.
+func testPlanPickerTable(t *testing.T) *sidecar.PickerTable {
+	t.Helper()
+	price := sidecar.PickerPrice{NanoUsd: sidecar.PickerClasses{Fresh: 10, Output: 100}}
+	model := func(id, route, provider string) sidecar.PickerModel {
+		return sidecar.PickerModel{Id: id, Route: route, Provider: provider, Serving: "one", Price: price}
+	}
+	release := sidecar.PickerRelease{Version: "fixture", Analysis: "fixture", Baseline: "baseline", BaselineName: "Opus 5.5",
+		BaselineSetup: sidecar.PickerSetup{Provider: "test", Serving: "one", Quantization: "test", Effort: "high", Strength: "weak"},
+		PriceDate:     "2026-12-01", PriceSource: "fixture", Rates: sidecar.PickerReferenceRates(price.NanoUsd, 100_000_000),
+		Models: []sidecar.PickerModel{model("baseline", "direct", "test"), model("grok-plain-off", "plan", sidecar.PlanIdGrok),
+			model("grok-larger-high", "plan", sidecar.PlanIdGrok), model("chatgpt-plain-off", "plan", sidecar.PlanIdChatGpt)}}
+	for id, tokens := range map[string]int64{"baseline": 4000, "grok-plain-off": 1000} {
+		estimate := sidecar.PickerEstimate{SuccessPpm: 900_000, Counts: sidecar.PickerCounts{Passed: true, ElapsedMs: 1000,
+			Worker: sidecar.PickerUsage{Tokens: sidecar.PickerClasses{Fresh: tokens}, ActiveMs: 700},
+			Useful: sidecar.PickerUseful{Tokens: sidecar.PickerClasses{Fresh: 1000}, Calls: 1, ActiveMs: 700}}}
+		release.Projections = append(release.Projections, sidecar.PickerProjection{Task: sidecar.PickerFiles, Combination: id, Source: "fixture",
+			Low: estimate, Central: estimate, High: estimate})
+	}
+	table, err := sidecar.NewPickerTable(release, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return table
+}
+
+// Before a sign-in, Show all lists what the plan would bring with the sign-in as its one fix, and the plain list nothing.
+// A team that leaves the plan out says so in the fix's place. The company's own list then takes the offer's place, and a
+// model of it carries the release's tag where the release prices it by name.
+func TestPlanModelsInPicker(t *testing.T) {
+	fixture, table := newTestPlanFixture(t), testPlanPickerTable(t)
+	if _, err := computetest.NewFakePlanApi(&computetest.FakePlanApiArgs{Issuer: fixture.issuer,
+		Models: []computetest.FakePlanModel{{Id: "plain", Visible: true, ContextWindow: 8192}, {Id: "unpriced", Visible: true, ContextWindow: 8192}}}); err != nil {
+		t.Fatal(err)
+	}
+	// the signed definition marks the plan's larger model, whose exact id has a capital
+	marked := bytes.Replace(testPlanLine(testPlanIssuerHost(t, fixture.issuer), fixture.issuer.DeviceClientId(), true),
+		[]byte(`"id":"grok"`), []byte(`"id":"grok","model_strengths":[{"model_id":"Larger","frontier":true}]`), 1)
+	var err error
+	if fixture.definitions, err = sidecar.NewPlanDefinitionsForTest(marked, testPlanPolicyVersion); err != nil {
+		t.Fatal(err)
+	}
+	device := fixture.device(nil)
+	router := device.RouterForTest(t, testPlanPolicyVersion, nil)
+	plans := func(view *sidecar.InferPicker) map[string]*sidecar.InferPickerRow {
+		rows := map[string]*sidecar.InferPickerRow{}
+		for _, row := range view.Rows {
+			if row.Worker != nil && row.Worker.Kind == sidecar.InferCatalogKindPlan {
+				rows[row.Id] = row
+			}
+		}
+		return rows
+	}
+	const offer = "Sign in to Grok to use it"
+	if rows := plans(router.Picker(t, table, false, "")); len(rows) != 0 {
+		t.Fatalf("a plan nobody signed in to is listed: %+v", rows)
+	}
+	rows := plans(router.Picker(t, table, true, ""))
+	if len(rows) != 2 {
+		t.Fatalf("Show all offers %d models of the plan", len(rows))
+	}
+	for id, row := range rows {
+		if row.Disabled != offer || row.Connect != sidecar.PlanIdGrok || row.Group != "Your plans" || row.Worker.RefusedBy != "" || row.Rank != 0 {
+			t.Errorf("%s is offered as %+v", id, row)
+		}
+		// and says how strong a harness the model would run in
+		want := sidecar.HarnessStrengthStrong
+		if id == "grok-larger-high" {
+			want = sidecar.HarnessStrengthWeak
+		}
+		if row.Worker.HarnessStrength != want || row.Worker.Measured || row.Worker.Frontier != (want == sidecar.HarnessStrengthWeak) {
+			t.Errorf("%s is offered in a %q harness, frontier %t, want %s", id, row.Worker.HarnessStrength, row.Worker.Frontier, want)
+		}
+	}
+	// the person's own pick stays in sight, greyed with the same reason
+	if rows := plans(router.Picker(t, table, false, "grok-plain-off")); len(rows) != 1 || rows["grok-plain-off"] == nil || rows["grok-plain-off"].Disabled != offer {
+		t.Errorf("a pick of the plan reads %+v", rows)
+	}
+	// the router knows no such model until then, and names the rule where one refuses it whatever the person signs in to
+	refused := func() string {
+		_, err := router.Infer(t.Context(), &sidecar.InferRequest{Model: "grok-plain-off"})
+		var refusal *sidecar.InferError
+		if !errors.As(err, &refusal) || refusal.Code != sidecar.InferErrorModelRefused || refusal.Model != "grok-plain-off" {
+			t.Fatalf("a call to a plan nobody signed in to: %v", err)
+		}
+		return refusal.Reason
+	}
+	if reason := refused(); reason != "" {
+		t.Errorf("an allowed plan's unlisted model is refused by the rule %q", reason)
+	}
+	allowed := router.Network.Providers
+	router.Network.Providers = []string{"chutes"}
+	if reason := refused(); reason != string(sidecar.ComputeModelRuleProvider) {
+		t.Errorf("the router refuses a plan the team leaves out by the rule %q", reason)
+	}
+	for id, row := range plans(router.Picker(t, table, true, "")) {
+		if row.Disabled != "Your team doesn't allow Grok" || row.Connect != "" || row.Worker.RefusedBy != sidecar.ComputeModelRuleProvider {
+			t.Errorf("%s is refused as %+v", id, row)
+		}
+	}
+	router.Network.Providers = allowed
+
+	fixture.signIn(device, testPlanHostIdA)
+	view := router.Picker(t, table, true, "")
+	rows = plans(view)
+	tagged, unpriced := rows["grok-plain-off"], rows["grok-unpriced-off"]
+	if len(rows) != 2 || tagged == nil || unpriced == nil {
+		t.Fatalf("the signed-in plan lists %+v", rows)
+	}
+	if tagged.Disabled != "" || tagged.Connect != "" || !tagged.Worker.Signed || tagged.Tag.Display != "4.0× · projected" || len(view.Recommendations) == 0 || view.Recommendations[0] != tagged.Id {
+		t.Errorf("the priced model reads %+v, recommended %v", tagged, view.Recommendations)
+	}
+	if unpriced.Disabled != "" || unpriced.Worker.Signed || unpriced.Tag.Display != "" || unpriced.Tag.Status != "No tag yet" {
+		t.Errorf("a model the release does not know reads %+v", unpriced)
+	}
+}
+
+// Starts a call whose answer the company holds after its first words, once those have come.
+func (self *testPlanPath) stalled(turn computetest.FakePlanTurn) (<-chan *sidecar.InferEvent, *computetest.ScriptedStall) {
+	self.t.Helper()
+	turn.Stall = computetest.NewScriptedStall(1)
+	self.t.Cleanup(turn.Stall.Release)
+	if err := self.api.Script(turn); err != nil {
+		self.t.Fatal(err)
+	}
+	events, err := self.router.Infer(self.t.Context(), self.request)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for event := range events {
+		if event.Kind == sidecar.InferEventText {
+			break
+		}
+	}
+	<-turn.Stall.Reached()
+	return events, turn.Stall
+}
+
+// The text and the failure of what is left of events.
+func testPlanRest(events <-chan *sidecar.InferEvent) (string, *sidecar.InferError, bool) {
+	var text strings.Builder
+	var failure *sidecar.InferError
+	end := false
+	for event := range events {
+		switch event.Kind {
+		case sidecar.InferEventText:
+			text.WriteString(event.Text)
+		case sidecar.InferEventError:
+			failure = event.Error
+		case sidecar.InferEventEnd:
+			end = true
+		}
+	}
+	return text.String(), failure, end
+}
+
+// A model that reasons answers for minutes: a plan's call has the nine a direct one has, and one that reaches them says so
+// instead of reading as one the person stopped.
+func TestPlanLongAnswerHasItsNineMinutes(t *testing.T) {
+	path := newTestPlanPath(t)
+	turn := computetest.FakePlanTurn{Model: "plain", TextDeltas: []string{"slow ", "answer"}, Usage: computetest.FakeInferenceUsage{InputTokens: 1, OutputTokens: 2}}
+	events, stall := path.stalled(turn)
+	path.world.Advance(9*time.Minute - time.Second)
+	stall.Release()
+	if text, failure, end := testPlanRest(events); text != "answer" || failure != nil || !end {
+		t.Fatalf("an answer of almost nine minutes: %q, %v", text, failure)
+	}
+	events, _ = path.stalled(turn)
+	path.world.Advance(9 * time.Minute)
+	if _, failure, _ := testPlanRest(events); failure == nil || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "9m0s") {
+		t.Fatalf("an answer past nine minutes: %v", failure)
+	}
+}
+
+// An answer the company cut at its output limit arrives, and is not asked for again.
+func TestPlanCutAnswerArrives(t *testing.T) {
+	path := newTestPlanPath(t)
+	if err := path.api.Script(computetest.FakePlanTurn{Model: "plain", TextDeltas: []string{"half"}, Cut: true, Usage: computetest.FakeInferenceUsage{InputTokens: 1, OutputTokens: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := path.router.Infer(t.Context(), path.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, failure, end := testPlanRest(events); text != "half" || failure != nil || !end || len(path.api.Requests()) != 2 {
+		t.Fatalf("a cut answer: %q, %v after %d requests", text, failure, len(path.api.Requests()))
+	}
+}
+
+// Holds the company's list of models until the test lets it go.
+type testPlanSlowList struct {
+	base    http.RoundTripper
+	asked   chan struct{}
+	release chan struct{}
+}
+
+// See http.RoundTripper.
+func (self *testPlanSlowList) RoundTrip(request *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(request.URL.Path, "/models") {
+		self.asked <- struct{}{}
+		select {
+		case <-self.release:
+		case <-request.Context().Done():
+			return nil, request.Context().Err()
+		}
+	}
+	return self.base.RoundTrip(request)
+}
+
+// A company slow with its daily list holds no picker and no run: the last list shows after five seconds, and the new one
+// once it has come.
+func TestPlanModelsSlowListShowsTheLast(t *testing.T) {
+	path := newTestPlanPath(t)
+	slow := &testPlanSlowList{base: path.transport.base, asked: make(chan struct{}, 1), release: make(chan struct{})}
+	path.transport.base = slow
+	if err := path.api.SetModels([]computetest.FakePlanModel{{Id: "changed", Visible: true, ContextWindow: 4096}}); err != nil {
+		t.Fatal(err)
+	}
+	path.world.Advance(24 * time.Hour)
+	waits := path.world.WaitCount()
+	models := make(chan *sidecar.InferCatalogEntry, 1)
+	go func() {
+		catalog, err := path.router.Catalog(t.Context())
+		if err != nil {
+			t.Error(err)
+			models <- nil
+			return
+		}
+		for _, entry := range catalog.Entries() {
+			if entry.Kind == sidecar.InferCatalogKindPlan {
+				models <- entry
+				return
+			}
+		}
+		models <- nil
+	}()
+	<-slow.asked
+	for due, set := path.world.WaitDue(waits, 5*time.Second); !due; due, set = path.world.WaitDue(waits, 5*time.Second) {
+		<-set
+	}
+	path.world.Advance(5 * time.Second)
+	if entry := <-models; entry == nil || entry.Model != "plain" {
+		t.Fatalf("the picker beside a slow list: %+v", entry)
+	}
+	close(slow.release)
+	for entry := path.model(); entry == nil || entry.Model != "changed"; entry = path.model() {
+		if t.Context().Err() != nil {
+			t.Fatal("the new list never showed")
+		}
+		runtime.Gosched()
+	}
+}
+
+// A list the company did not give is asked for again after a minute, not at each look at the picker.
+func TestPlanModelsFailedListWaitsAMinute(t *testing.T) {
+	path := newTestPlanPath(t)
+	path.world.Advance(24 * time.Hour)
+	if err := path.api.SetModels([]computetest.FakePlanModel{{Id: "bad\nmodel", Visible: true, ContextWindow: 4096}}); err != nil {
+		t.Fatal(err)
+	}
+	asked := len(path.api.Requests())
+	for range 3 {
+		if entry := path.model(); entry == nil || entry.Model != "plain" {
+			t.Fatalf("a failed list: %+v", entry)
+		}
+	}
+	if requests := len(path.api.Requests()) - asked; requests != 1 {
+		t.Fatalf("three looks asked a failing company %d times", requests)
+	}
+	path.world.Advance(time.Minute)
+	path.model()
+	if requests := len(path.api.Requests()) - asked; requests != 2 {
+		t.Fatalf("a minute later the company was asked %d times in all", requests)
 	}
 }

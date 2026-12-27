@@ -15,7 +15,9 @@
 //	   DESIGN-COMPUTE §27.9); expired past not_after, or for a gate kind past not_after minus §8.6's skew,
 //	   so a prompt presentation meets the gate's clock; a kind with no registered Lookup; on Community, an effect
 //	   whose store's holder is unreachable (SidecarEffectHolder), refused retryably with its *EvsHolderOfflineError,
-//	   EVS_HOLDER_OFFLINE, so no use waits reserved on a holder the push could not reach
+//	   EVS_HOLDER_OFFLINE, so no use waits reserved on a holder the push could not reach. An effect that a private input
+//	   of the person's still has to fill asks for it here, after the mutex, and steps 1 to 3 run again once it is
+//	   answered (SidecarAskingEffect), so a call that waits for the person reserves nothing
 //	4  Reserve{use_index = the count}, fsynced, the action's bytes kept in it: the linearization point of a local use
 //	5  after the mutex: the effect under effect_key, the spend on its context (ApprovalSpendFromContext), record.effect's
 //	   barriers around it. On Community a holder lost after step 4 leaves the push in the write queue under its
@@ -44,9 +46,15 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The private input an approved effect asks for ahead of its use was not given, or is waited for: the approval stands,
+// with nothing used (SidecarAskingEffect). The effect's own error is joined to it.
+var errApprovalInputOwed = errors.New("the approved call lacks the private input it asks for")
+
 // What the mutex's steps decided for one use.
 type approvalSpendPlan struct {
 	request *StoredApprovalRequest
+	// what the request's card rested on beside its action (SidecarRestingEffect)
+	rests []byte
 	// the use's Reserve, taken now or before
 	reserve *ApprovalReserve
 	// this action's use was reserved before this call: the retry path
@@ -60,6 +68,8 @@ type approvalSpendPlan struct {
 	automatic *approvalAutoReceipt
 	// step 3's stale: the run is tainted and the request was not
 	stale bool
+	// step 3 passed, or the use is reserved already, and the effect asks the person for its private input before it runs
+	asks bool
 }
 
 // The action a reserved use acts on: the bytes its Reserve keeps, else its request's own.
@@ -95,11 +105,19 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 		return nil, err
 	}
 	enclave := self.enclaveSpend(ctx, action, approvalId)
-	plan, err := func() (*approvalSpendPlan, error) {
+	take := func() (*approvalSpendPlan, error) {
 		hold := self.args.Ledger.Hold(approvalId)
 		defer hold.Release()
 		return self.planWithHold(ctx, hold, action, stored, approvalId, actionId, effectKey, tainted, standing, enclave)
-	}()
+	}
+	plan, err := take()
+	for err == nil && plan.asks {
+		if err := action.Effect.(SidecarAskingEffect).Ask(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", errApprovalInputOwed, err)
+		}
+		// the approval may have been cancelled or used while the person was asked
+		plan, err = take()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +132,7 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 			return nil, err
 		}
 		filed, filedStored := approvalFiledAction(action, stored, template)
-		request, err := self.router.findOrFile(ctx, filed, filedStored, true)
+		request, err := self.router.findOrFile(ctx, filed, filedStored, true, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -125,10 +143,9 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 		return &SidecarOutcome{State: plan.outcome.State, EffectRef: bytes.Clone(plan.outcome.EffectRef),
 			RecordedTime: time.UnixMilli(plan.outcome.Millis)}, nil
 	}
-	completeBy := time.UnixMilli(plan.notAfterMillis).Add(self.args.Settings.ApprovalCompleteTimeout)
-	last := plan.retry && self.args.Clock.Now().After(completeBy)
+	last := plan.retry && self.args.Clock.Now().After(self.completeBy(plan))
 	spendCtx := withApprovalSpend(ctx, &ApprovalSpend{
-		ApprovalId: approvalId, Decisions: plan.decisions, Action: plan.request.Action.Bytes, Detail: plan.request.Detail(), Retry: plan.retry, Last: last,
+		ApprovalId: approvalId, Decisions: plan.decisions, Action: plan.request.Action.Bytes, Request: plan.request.Bytes, Detail: plan.request.Detail(), Retry: plan.retry, Last: last,
 	})
 	spendCtx = approvalCommandContext(spendCtx, plan.request)
 	// QD-2111. An unanswered command has no retry interval. The
@@ -139,7 +156,15 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 	if last {
 		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
 	}
+	if resting, ok := action.Effect.(SidecarRestingEffect); ok {
+		resting.HeldTo(plan.rests)
+	}
 	return self.runEffect(spendCtx, action, approvalId, plan, kind)
+}
+
+// Until when a retry of the plan's use may run its effect again; past it, it only reconciles.
+func (self *ApprovalGate) completeBy(plan *approvalSpendPlan) time.Time {
+	return time.UnixMilli(plan.notAfterMillis).Add(self.args.Settings.ApprovalCompleteTimeout)
 }
 
 // Steps 1 to 4 under the approval's mutex: the request binds this requester, run, agent and action; spendable; the
@@ -178,7 +203,7 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		// decision spends on no other
 		return nil, fmt.Errorf("%w: a decision on another socket name, local port, weight or alpn", ErrApprovalRefused)
 	}
-	plan := &approvalSpendPlan{request: request}
+	plan := &approvalSpendPlan{request: request, rests: state.Rests}
 	kept, denied := approvalKeptDecisions(state)
 	existing := state.FindReserve(actionId[:])
 	if existing != nil {
@@ -205,6 +230,7 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		return nil, err
 	}
 	now := self.args.Clock.Now()
+	kept, setAside := approvalSpendDecisions(states, state, request, now)
 	decisions := make([]*StoredApprovalDecision, 0, len(kept))
 	for _, decision := range kept {
 		decisions = append(decisions, decision.decision)
@@ -219,6 +245,15 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	}
 	budget, err := spendableLocalSet(decisions, input, states, self.args.spendSettings().decisionSkew(), request, standing)
 	if err != nil {
+		if existing != nil {
+			return nil, err
+		}
+		err = self.inbox.lackingRefusal(state, request, now, err)
+		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) && tainted && !request.Request.GetTainted() {
+			// no approver still to come makes it one this run may spend, as below
+			plan.stale = true
+			return plan, nil
+		}
 		return nil, err
 	}
 	plan.notAfterMillis = budget.NotAfterMillis
@@ -228,8 +263,12 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		return nil, fmt.Errorf("%w: a decision on a request that does not name what may already have been done", ErrApprovalRefused)
 	}
 
-	// 2: the retry path
+	// 2: the retry path. A use reserved before a crash lost what the person typed with it, so it is asked for again here:
+	// asked for by the effect itself, the wait would end the use not_done
 	if existing != nil {
+		if asking, ok := action.Effect.(SidecarAskingEffect); ok && !now.After(self.completeBy(plan)) {
+			plan.asks = asking.Asks(ctx, existing.EffectKey)
+		}
 		return plan, nil
 	}
 
@@ -280,6 +319,10 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 			return nil, err
 		}
 	}
+	if asking, ok := action.Effect.(SidecarAskingEffect); ok && asking.Asks(ctx, nil) {
+		plan.asks = true
+		return plan, nil
+	}
 
 	// Serialize the last chance to withdraw with claiming this exact action, after holder and authority checks.
 	if completion != nil && !completion.claim(ctx) {
@@ -291,7 +334,7 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		return nil, ErrApprovalRefused
 	}
 	payloadSha256 := stored.PayloadSha256()
-	reserve, created, err := hold.ReserveUse(stored.Bytes, actionId[:], payloadSha256[:], effectKey[:], budget.Uses)
+	reserve, created, err := hold.reserveUse(stored.Bytes, actionId[:], payloadSha256[:], effectKey[:], budget.Uses, setAside)
 	if err != nil {
 		return nil, err
 	}

@@ -15,6 +15,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -30,6 +31,13 @@ var (
 	// or its drop key has lapsed, and a writer's rotation must come first (§10.5's depositor rule).
 	ErrGkmWait = errors.New("gkm: waiting for a covering generation")
 )
+
+// The end of a call sent as often as its settings allow, none of whose answers came: ErrGkmUnavailable, which other
+// causes give too, and ErrGkmNoAnswer, by which a caller knows that what it sent may go again later. It may have been
+// done as well (actOutcomeUnknown).
+func gkmUnanswered(format string, args ...any) error {
+	return fmt.Errorf("%w: %s %w: %w", ErrGkmUnavailable, fmt.Sprintf(format, args...), errAnswerLost, ErrGkmNoAnswer)
+}
 
 // The drop key of a repo's newest generation, which a depositor seals to and cannot read back (D-KEYS-8,
 // D-KEYS-17).
@@ -54,6 +62,20 @@ type GkmCreateGroupArgs struct {
 	Inbox protocol.RepoInbox
 	// The member an owner-bound repo belongs to, nil for any other.
 	OwnerMemberId *Id
+	// A group another device formed is as good, once this device holds its key: any admin's device finishes a Team's
+	// directory or record (team_repos.go). ErrGkmGroupFormed while it holds none.
+	FormedByAny bool
+}
+
+// A key client that says whether it holds a key of a repo and when it next takes one, as GkmConfigJoiner does.
+type gkmRepoKeyHolder interface {
+	RepoKeyHeld(repoId Id) (bool, <-chan struct{})
+}
+
+// Whether a key client's error is one a device just enrolled outgrows: the key, the log entry it waits for or the repo's
+// row is still on its way.
+func gkmKeyOnItsWay(err error) bool {
+	return errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrGkmUnavailable) || errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrGkmNoRepo)
 }
 
 // One sidecar's client of gkm (§10.14). A delivery is judged at its own pin, gen/<g>'s for a staged one and its
@@ -62,15 +84,16 @@ type GkmCreateGroupArgs struct {
 // (§10.9's late row), and this sidecar's own state never stands in for that one.
 type GkmClient interface {
 	// The newest generation of the repo this sidecar holds, checked against gen/<g>'s C_g (§10.5), for reads. It
-	// commits and rotates nothing. ErrGkmAuthAhead when every delivery it holds waits for the log.
+	// commits and rotates nothing. ErrGkmAuthAhead when every delivery it holds waits for a log that did not come.
 	CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error)
 	// Generation g of the repo, reached through the ladder from one this sidecar holds. ErrGkmKeyMissing when it
-	// holds none at or above g: never defaulted (§10.5). ErrGkmAuthAhead when the one it holds waits for the log.
+	// holds none at or above g: never defaulted (§10.5). ErrGkmAuthAhead when the one it holds waits for a log that
+	// did not come.
 	RepoKey(ctx context.Context, repoId Id, generation uint64) (*EvsRepoKey, error)
 	// The generation new content seals to, §8.12's primary control: it first commits the pending changes this
 	// device may, then rotates when the newest generation does not cover the repo's holders_shrunk_at or an expiry,
 	// or is over 30 days old, and refuses to return a key any non-reader holds, a live Delegation's key aside. It
-	// acts only on the newest generation, never an older one: ErrGkmAuthAhead while this sidecar's state is below
+	// acts only on the newest generation, never an older one: ErrGkmAuthAhead where this sidecar's log did not reach
 	// that generation's pin, and ErrGkmKeyMissing while it holds no delivery of it.
 	EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error)
 	// The newest generation's drop key, under §10.5's depositor rule: its GenRotate verifies, it is gkm's newest,

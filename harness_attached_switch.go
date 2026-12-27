@@ -42,10 +42,8 @@ func (self *attachedCard) withdrawnBy(opening *AgentMessageRead) bool {
 // A different permission, model set, session, agent, release or enrollment
 // requires fresh review. A refresh of the same file does not.
 func (self *AttachedModelChoice) switchReview(network Id, generation int64, place *agentsPlace) (string, error) {
-	session := *self.offer.session
-	session.Idle, session.Queued = false, 0
 	data, err := json.Marshal([]any{network, generation, place.memberId, place.sidecarId, self.offer.hostId, self.offer.agentId,
-		self.Device, session, self.Disclosure, self.Effort, self.Name, self.WhenBusy})
+		self.Device, self.offer.session.reviewed(), self.Disclosure, self.Effort, self.Name, self.WhenBusy})
 	return string(data), err
 }
 
@@ -87,7 +85,7 @@ func (self *attachedVault) awaitWithdrawal(ctx context.Context, opening *AgentMe
 	// Bound only the local observation. The queued task stays pending
 	// until its own session signs an exact withdrawal or start.
 	wait := &HarnessWait{Row: "K-35", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsCall,
-		On: "the attached session's withdrawal receipt", Deadline: deadline}
+		On: "the connected harness's withdrawal receipt", Deadline: deadline}
 	read := func(ctx context.Context) (time.Duration, error) {
 		thread, err := self.agents.Thread(ctx, opening.RepoId, opening.Message.Thread)
 		if err != nil {

@@ -21,10 +21,8 @@ func (self *pushAttempt) recordTail() (*sidecar.EvsBatchRecordTail, error) {
 		return nil, nil
 	}
 	if self.purge == nil {
-		base := sidecar.EvsBatchRecordHeaderByteCount + len(self.batchRecord().Body)
-		if 0 < len(self.staged) {
-			base += 4 + len(self.staged)
-		}
+		// a record that lists candidates carries its staged item too, empty when it stages nothing
+		base := sidecar.EvsBatchRecordHeaderByteCount + len(self.batchRecord().Body) + 4 + len(self.staged)
 		room := evsPurgeListRoom(base)
 		if self.seal != nil && self.reseed == nil {
 			self.purge = evsSealPurge(self.reads.view, self.seal.partLists, room)
@@ -33,8 +31,21 @@ func (self *pushAttempt) recordTail() (*sidecar.EvsBatchRecordTail, error) {
 			// change the view holds (reseed_format2.go)
 			self.purge = evsPushPurge(self.reads.view, room)
 		}
+		self.engine.countReplaced(self.purge)
 	}
 	return evsRecordTail(self.staged, self.purge)
+}
+
+// 400 INVALID, refusing nothing, for a record with its tail past the 1 MiB a batch holds (§11.8's batches), nil for one
+// that fits. A statement, a payload or part, its receipts and its staged bytes each within their own bounds may pass it
+// together. A client's builder leaves the record its room (evs_statement.go's buildOnePart and buildParts), so only
+// another's request comes here. It is refused before its budget and its slots: an append that can never fit, answered
+// 503 as a store out of reach is, would be sent again without end.
+func (self *pushAttempt) refuseOversized(record *sidecar.EvsBatchRecord, tail *sidecar.EvsBatchRecordTail) *pushOutcome {
+	if sidecar.EvsBatchRecordFits(record, tail) {
+		return nil
+	}
+	return refusedOutcome(newEvsCheckRefusal(EvsCheckReasonInvalid, "a record past 1 MiB with its statement").Reply(self.pushId))
 }
 
 // A record's tail from its staged bytes and its purge list; nil when it carries neither.

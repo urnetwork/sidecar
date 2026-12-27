@@ -193,6 +193,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "SupportFields", 1, protowire.MaxValidNumber, []string{
 		"1 product string", "2 entry string", "3 kind uint32", "4 text string", "5 bundle BundleManifest",
 		"6 files repeated FileFields", "7 client_ref bytes", "8 readers uint32", "9 reader_scope bytes",
+		"10 rating uint32", "11 worked uint32",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "BundleManifest", 1, protowire.MaxValidNumber, []string{
 		"1 events uint32", "2 first int64", "3 last int64", "4 bytes uint64", "5 sha256 bytes", "6 codes repeated BundleCodeCount",
@@ -203,7 +204,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 		"1 name string", "2 role uint32", "3 harness string", "4 grant_id bytes", "5 import ImportFields",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "ImportFields", 1, protowire.MaxValidNumber, []string{
-		"1 source string", "2 ref string", "3 commit string", "4 tree_sha256 bytes", "5 formats repeated string", "6 harness string", "7 model string", "8 size string", "9 setup_hosts repeated string", "10 egress string", "11 runtime_hosts repeated string", "12 env repeated ImportEnv", "13 repo string", "14 on repeated string", "15 off repeated string", "16 idle_stop uint32", "17 budget_month uint64", "18 featured FeaturedRef", "19 licences repeated ImportLicence", "20 update_of string",
+		"1 source string", "2 ref string", "3 commit string", "4 tree_sha256 bytes", "5 formats repeated string", "6 harness string", "7 model string", "8 size string", "9 setup_hosts repeated string", "10 egress string", "11 runtime_hosts repeated string", "12 env repeated ImportEnv", "13 repo string", "14 on repeated string", "15 off repeated string", "16 idle_stop uint32", "17 budget_month uint64", "18 featured FeaturedRef", "19 licences repeated ImportLicence", "20 update_of string", "21 setup_minutes uint32",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "ImportEnv", 1, protowire.MaxValidNumber, []string{"1 name string", "2 value string"})
 	testComputeMessageFields(t, testRecordProtoPath, "ImportLicence", 1, protowire.MaxValidNumber, []string{"1 path string", "2 spdx string"})
@@ -235,13 +236,15 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 		32: "SIDECAR_ACTION_KIND_THREADS_FINISH",
 		33: "SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE",
 		34: "SIDECAR_ACTION_KIND_GIT_PUSH",
+		35: "SIDECAR_ACTION_KIND_ASSISTANT_USE",
+		36: "SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE",
 	}
 	for number, name := range wantKinds {
 		if SidecarActionKind_name[number] != name {
 			t.Errorf("kind %d is %q", number, SidecarActionKind_name[number])
 		}
 	}
-	if len(SidecarActionKind_name) != 35 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
+	if len(SidecarActionKind_name) != 37 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
 		t.Errorf("SidecarActionKind holds %d values", len(SidecarActionKind_name))
 	}
 }

@@ -24,6 +24,8 @@ type testCalendarLinkRepos struct {
 	*testDeviceSealDevice
 	// whether the world's evs takes versionless files; true unless a test says otherwise
 	versionless bool
+	// what a wait for that answer gives in its place, nil for the answer
+	awaitVersionless func(ctx context.Context, timeout time.Duration) (bool, error)
 	// the repos this device created
 	created []Id
 }
@@ -47,10 +49,6 @@ func (self *testCalendarLinkRepos) deleteRepo(ctx context.Context, repoId Id) er
 	repo.deleted = true
 	repo.files = map[string]*testDeviceSealFile{}
 	return nil
-}
-
-func (self *testCalendarLinkRepos) versionlessAdmitted() bool {
-	return self.versionless
 }
 
 // Records which member's repos were scanned and lets a test supersede a read after it has fetched a record.
@@ -278,6 +276,88 @@ func TestCalendarLinksForMemberUsesAdmission(t *testing.T) {
 	}
 }
 
+// Another of the member's devices makes or deletes a secret repo at this moment, or stopped halfway: it can hold no link,
+// so the person's links are listed and a new one is saved beside it. A repo that is still settling is read again, and one
+// that may hold a link and stays unreadable ends the list after its waits.
+func TestCalendarLinksBesideAHalfMadeRepo(t *testing.T) {
+	unformed, unkeyed, _, deleted := testPlanRepoErrors()
+	for _, row := range []struct {
+		err error
+		// the reads that answer err before the repo's file is served; 0 for every read
+		count int
+		// the waits of the list and of the save after it
+		listWaits int
+		saveWaits int
+		lists     bool
+	}{
+		{err: unformed, lists: true},
+		{err: deleted, lists: true},
+		{err: unkeyed, count: 2, listWaits: 2, lists: true},
+		{err: unkeyed, listWaits: 3, saveWaits: 3},
+	} {
+		world, member := newTestDeviceSealWorld(t), NewId()
+		device := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+		if _, err := device.store.Save(t.Context(), testCalendarLinkCaldavArgs("personal", "a synthetic app password")); err != nil {
+			t.Fatal(err)
+		}
+		device.store.settings.LinkListRepoWaitCount = 3
+		world.clock.firesWaits = true
+		device.store.repos = &testCalendarLinkBrokenRepo{calendarLinkRepos: device.repos, repoId: world.newRepo(member), err: row.err, count: row.count}
+		// runs act, firing the waits it is due
+		during := func(waits int, act func()) {
+			waited := world.clock.waitCount.Value()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				act()
+			}()
+			for wait := range waits {
+				world.clock.awaitWaitCount(waited + wait + 1)
+				world.clock.Advance(device.store.settings.LinkListRepoWait)
+			}
+			<-done
+			if waitCount := world.clock.waitCount.Value() - waited; waitCount != waits {
+				t.Errorf("beside a repo that answers %v: %d waits, want %d", row.err, waitCount, waits)
+			}
+		}
+		var links []*CalendarLinkEntry
+		var err error
+		during(row.listWaits, func() {
+			links, err = device.store.List(t.Context())
+		})
+		if (err == nil) != row.lists || row.lists && len(links) != 1 || !row.lists && !errors.Is(err, row.err) {
+			t.Errorf("beside a repo that answers %v: %d links, %v", row.err, len(links), err)
+		}
+		during(row.saveWaits, func() {
+			_, err = device.store.Save(t.Context(), testCalendarLinkCaldavArgs("work", "another synthetic app password"))
+		})
+		if (err == nil) != row.lists {
+			t.Errorf("a link saved beside a repo that answers %v: %v", row.err, err)
+		}
+	}
+}
+
+// Repos of which one answers err to each read, or to its first count.
+type testCalendarLinkBrokenRepo struct {
+	calendarLinkRepos
+	repoId Id
+	err    error
+	// 0 for every read
+	count int
+	reads int
+}
+
+// Fails for the one repo.
+func (self *testCalendarLinkBrokenRepo) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
+	if repoId == self.repoId {
+		self.reads += 1
+		if self.count == 0 || self.reads <= self.count {
+			return nil, self.err
+		}
+	}
+	return self.calendarLinkRepos.readFile(ctx, repoId, path, maxByteCount)
+}
+
 // A native core and its calendar store with a locally committed identity and no running network calls. The test
 // advances the binding and starts its successor independently, as pairing and the run loop do.
 func newTestCalendarLinkReadCore(t *testing.T, device *testCalendarLinkDevice) (*Sidecar, func(generation int64, start bool)) {
@@ -383,8 +463,8 @@ func testCalendarLinksForMemberFencesGeneration(t *testing.T, change string) {
 	}
 }
 
-// A saved link is listed with its clear fields, opens to its secret on the device that saved it, and on another of the
-// member's devices once that device asked and the first device's keeper sealed it an entry; a save under a label that
+// A saved link is listed with its clear fields, opens to its secret on each of the member's devices at once, and on one
+// that joined meanwhile once that device asked and the first device's keeper sealed it an entry; a save under a label that
 // stands replaces the link in place, its repo and salt kept, its secret sealed anew for both; an ics link keeps its
 // scheme and host in the clear and opens to its whole address; an OAuth link opens to no secret of its own.
 func TestCalendarLinkStoreSaveListOpen(t *testing.T) {
@@ -393,6 +473,9 @@ func TestCalendarLinkStoreSaveListOpen(t *testing.T) {
 	member := NewId()
 	desktop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
 	phone := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformIos}, nil)
+	laptop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	// the phone joins as the links are saved
+	world.unseen(phone.id)
 
 	saved, err := desktop.store.Save(ctx, func() *CalendarLinkSaveArgs {
 		args := testCalendarLinkCaldavArgs("personal", "first app password")
@@ -406,9 +489,15 @@ func TestCalendarLinkStoreSaveListOpen(t *testing.T) {
 		saved.Link.Saved.SidecarId != desktop.id || saved.Version == 0 || desktop.pokes != 1 {
 		t.Fatalf("saved %+v at version %d after %d pokes", saved.Link, saved.Version, desktop.pokes)
 	}
-	if holders := saved.Link.Secret.Holders(); len(holders) != 1 || holders[0] != desktop.id {
+	if holders := saved.Link.Secret.Holders(); len(holders) != 2 || !slices.Contains(holders, desktop.id) || !slices.Contains(holders, laptop.id) {
 		t.Fatalf("a new link's secret sealed for %v", holders)
 	}
+	// the member's other device opens it at once
+	laptopOpened, err := laptop.store.Open(ctx, saved.RepoId)
+	if err != nil || string(laptopOpened.Secret()) != "first app password" {
+		t.Fatalf("the laptop opened the new link: %v", err)
+	}
+	laptopOpened.Clear()
 	if !bytes.Contains(world.file(saved.RepoId, calendarLinkFileName), []byte(`"label":"personal"`)) {
 		t.Fatal("link.json does not stand in the link's repo")
 	}
@@ -801,6 +890,8 @@ func TestCalendarLinkSecretNeverLogged(t *testing.T) {
 	member := NewId()
 	desktop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
 	laptop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	// the laptop joins as the links are saved, so it holds no entry
+	world.unseen(laptop.id)
 	canaryPassword := "canary-password-7f3a9c"
 	canaryToken := "canary-ics-token-91b2"
 	canaryAddress := "https://feeds.calendar.example/" + canaryToken + "/basic.ics"
@@ -878,8 +969,7 @@ func TestCalendarLinkSecretNeverLogged(t *testing.T) {
 	}
 }
 
-// A read_only device lists and opens but changes nothing; a network whose evs takes no versionless file saves no link,
-// so no repo is made.
+// A read_only device lists and opens but changes nothing, and a refused save makes no repo.
 func TestCalendarLinkStoreRefusals(t *testing.T) {
 	world := newTestDeviceSealWorld(t)
 	ctx := context.Background()
@@ -902,15 +992,7 @@ func TestCalendarLinkStoreRefusals(t *testing.T) {
 	if _, err := desktop.store.SetDefault(ctx, personal.RepoId, false); !errors.Is(err, ErrCalendarLinkUnconfirmed) {
 		t.Fatalf("an unconfirmed default: %v", err)
 	}
-	desktop.repos.versionless = false
 	created := len(desktop.repos.created)
-	if _, err := desktop.store.Save(ctx, testCalendarLinkCaldavArgs("work", "an app password")); !errors.Is(err, errCalendarLinkVersionless) {
-		t.Fatalf("a save on a network without versionless files: %v", err)
-	}
-	if len(desktop.repos.created) != created {
-		t.Fatal("a refused save made a repo")
-	}
-	desktop.repos.versionless = true
 	if _, err := desktop.store.Save(ctx, &CalendarLinkSaveArgs{Confirmed: true, Label: "feed", Form: CalendarLinkFormIcs, Url: "https://feeds.calendar.example", Calendar: &CalendarLinkCalendar{Name: "Feed"}}); !errors.Is(err, ErrCalendarLinkInvalid) {
 		t.Fatalf("an ics address in the URL: %v", err)
 	}

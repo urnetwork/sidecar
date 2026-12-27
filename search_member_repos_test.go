@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,18 +24,25 @@ func newTestMemberRepos(t *testing.T) (*memberSearchSource, Id, *recordReadLog) 
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: net.header(), RepoId: directoryId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY,
 	})
+	source, log := newTestMemberReposOf(t, net, net.owner, directoryId)
+	return source, directoryId, log
+}
+
+// The search source of one of net's devices, and the directory's log as its reader holds it.
+func newTestMemberReposOf(t *testing.T, net *testConfigNet, device testConfigDevice, directoryId Id) (*memberSearchSource, *recordReadLog) {
+	t.Helper()
 	host := newSearchTestSidecar(t, nil)
 	running := host.sidecar
 	if _, err := host.instance.createKeychain(net.networkId); err != nil {
 		t.Fatal(err)
 	}
 	running.networkId = &net.networkId
-	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()}
+	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: device.sidecarId, IdentityPublicKey: device.publicKey()}
 	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
 	client.configLog.Store(net.log)
 	running.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
 	authority := newTestActAuthority()
-	authority.sidecars[net.owner.sidecarId] = net.log.State().Sidecar(net.owner.sidecarId)
+	authority.sidecars[device.sidecarId] = net.log.State().Sidecar(device.sidecarId)
 	t.Cleanup(running.InstallAuthority(authority))
 	member := &memberSearchHost{running: running, ctx: t.Context()}
 	search := running.searchOf()
@@ -45,11 +53,237 @@ func newTestMemberRepos(t *testing.T) (*memberSearchSource, Id, *recordReadLog) 
 	source := &memberSearchSource{
 		host: member, evs: &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId}},
 		record: &SidecarRecord{
-			writer: &recordWriter{sidecarId: net.owner.sidecarId, authFunc: func() RecordAuthView { return NewRecordAuthView(net.log.State()) }},
+			writer: &recordWriter{sidecarId: device.sidecarId, authFunc: func() RecordAuthView { return NewRecordAuthView(net.log.State()) }},
 			reader: &RecordReader{logs: map[Id]*recordReadLog{directoryId: log}},
 		},
 	}
-	return source, directoryId, log
+	return source, log
+}
+
+// A device another member's admin admitted for Dana reads none of her vault until a device of hers confirms it, and
+// says so: the vault is listed as waiting for consent. Her secrets are never listed, nor is anybody else's vault.
+func TestMemberSearchListsAParkedDevicesOwnVaultAsConsentPending(t *testing.T) {
+	net := newTestConfigNet(t)
+	dana, laptop := net.consentedMember("dana")
+	_, benLaptop := net.consentedMember("ben")
+	create := func(signer testConfigDevice, label string, kind protocol.RepoKind) Id {
+		repoId := testConfigId(label)
+		net.mustPost(signer, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: kind})
+		return repoId
+	}
+	vault := create(laptop, "dana vault", protocol.RepoKind_REPO_KIND_VAULT)
+	secret := create(laptop, "dana secret", protocol.RepoKind_REPO_KIND_SECRET)
+	benVault := create(benLaptop, "ben vault", protocol.RepoKind_REPO_KIND_VAULT)
+	phone := net.device("dana phone", dana)
+	net.admitDevice(net.owner, phone, 0)
+	source, _ := newTestMemberReposOf(t, net, phone, testConfigId("directory repo"))
+	repos, err := source.Repos(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending *SearchScopeRepo
+	for _, repo := range repos {
+		switch repo.RepoId {
+		case vault:
+			pending = repo
+		case secret, benVault:
+			t.Fatalf("a parked phone lists %+v", repo)
+		}
+	}
+	if pending == nil || !pending.ConsentPending || pending.Readable || len(pending.Refs) != 0 || !pending.valid() {
+		t.Fatalf("the parked phone's own vault is %+v of %d repos", pending, len(repos))
+	}
+	scoped, excluded := searchResolveScope(repos, &SearchRequest{})
+	reasons := map[Id]string{}
+	for _, exclusion := range excluded {
+		reasons[exclusion.RepoId] = exclusion.Reason
+	}
+	if len(scoped) != 0 || reasons[vault] != SearchExcludedConsentPending || reasons[secret] != "" || reasons[benVault] != "" {
+		t.Fatalf("its search covers %d refs and leaves out %+v", len(scoped), excluded)
+	}
+
+	// an entry about something else leaves it waiting, and ends no search that says so
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(net.owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false))
+	if !pending.valid() {
+		t.Fatal("the choice of an indexer ended the parked phone's search")
+	}
+	net.mustPost(laptop, bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{Header: net.header(), SidecarId: phone.sidecarId.Bytes()})
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !acl.ConsentedFor(phone.sidecarId, dana) || memberSearchConsentPending(acl, phone.sidecarId, acl.Repo(vault)) || pending.valid() {
+		t.Fatal("the vault still waits for consent once Dana confirmed her phone")
+	}
+}
+
+// A search open while the config moves goes on unless the entry changes what this device may see of the repo it reads
+// (D-MCP-25): the choice of an indexer, another device's admission, another repo and a grant to somebody else end none,
+// and a lost read or a new set of path rules ends the search of its own repo alone.
+func TestMemberSearchOutlastsConfigEntriesAboutSomethingElse(t *testing.T) {
+	net := newTestConfigNet(t)
+	dana, phone := net.consentedMember("dana")
+	ben, benLaptop := net.consentedMember("ben")
+	create := func(signer testConfigDevice, label string, kind protocol.RepoKind) Id {
+		repoId := testConfigId(label)
+		net.mustPost(signer, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: kind})
+		return repoId
+	}
+	grant := func(repoId Id, subject Id, role protocol.RepoGrantRole) {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{Header: net.header(), RepoId: repoId.Bytes(), Subject: subject.Bytes(), Role: role})
+	}
+	farm := create(net.owner, "farm", protocol.RepoKind_REPO_KIND_GENERAL)
+	ruled := create(net.owner, "ruled", protocol.RepoKind_REPO_KIND_GENERAL)
+	inbox := create(net.owner, "drop box", protocol.RepoKind_REPO_KIND_GENERAL)
+	vault := create(phone, "dana vault", protocol.RepoKind_REPO_KIND_VAULT)
+	grant(farm, dana, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+	grant(ruled, dana, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+	grant(inbox, dana, protocol.RepoGrantRole_REPO_GRANT_ROLE_DEPOSIT)
+	source, _ := newTestMemberReposOf(t, net, phone, testConfigId("directory repo"))
+	// what a search opened now holds of each repo
+	opened := map[Id]*SearchScopeRepo{}
+	for _, repoId := range []Id{farm, ruled, inbox, vault} {
+		opened[repoId] = testMemberRepoListed(t, source, repoId)
+	}
+	if !opened[farm].Readable || !opened[ruled].Readable || !opened[inbox].DepositOnly || !opened[vault].Readable {
+		t.Fatalf("the phone lists %+v", opened)
+	}
+	stand := func(what string, want ...Id) {
+		t.Helper()
+		for repoId, repo := range opened {
+			if repo.valid() != slices.Contains(want, repoId) {
+				t.Errorf("after %s the search of %s goes on: %t", what, repoId, repo.valid())
+			}
+		}
+	}
+	stand("nothing", farm, ruled, inbox, vault)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(net.owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false))
+	stand("the choice of an indexer", farm, ruled, inbox, vault)
+	net.admitDevice(phone, net.device("dana laptop", dana), 0)
+	stand("the admission of another device", farm, ruled, inbox, vault)
+	create(benLaptop, "ben vault", protocol.RepoKind_REPO_KIND_VAULT)
+	stand("another repo", farm, ruled, inbox, vault)
+	grant(farm, ben, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+	stand("a grant to somebody else", farm, ruled, inbox, vault)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_PREFIX_RULES, net.prefixRules(ruled))
+	stand("rules for the paths of one", farm, inbox, vault)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{Header: net.header(), RepoId: farm.Bytes(), Subject: dana.Bytes()})
+	stand("a lost read", inbox, vault)
+	grant(inbox, dana, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+	stand("a repo it can read now", vault)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	stand("the phone's own revocation")
+}
+
+// The search source of a device that has the keys of a general repo and never read it: the source, the repo, its ref key
+// and the sync that follows its indexes.
+func newTestMemberUnreadRepo(t *testing.T) (*memberSearchSource, Id, *EvsRefKey, *SearchSync) {
+	t.Helper()
+	net := newTestConfigNet(t)
+	keys, generations := gkmTestLadder(t, newGkmTestSigner("search"))
+	repoId := keys[0].RepoId()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
+	source, _ := newTestMemberReposOf(t, net, net.owner, testConfigId("directory repo"))
+	held, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.host.running.instance.secrets(net.networkId, gkmUpkeepSecretsNamespace).Put(gkmGenerationRecordName(repoId, 1), held); err != nil {
+		t.Fatal(err)
+	}
+	source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	source.evs.args.NetworkId = net.networkId
+	source.syncer, source.policy = newTestSyncWorld(t, false).sync, newTestEngineWorld(t, nil).policy
+	refKey, err := NewEvsRefKey(keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return source, repoId, refKey, source.syncer
+}
+
+// The repo as source lists it.
+func testMemberRepoListed(t *testing.T, source *memberSearchSource, repoId Id) *SearchScopeRepo {
+	t.Helper()
+	repos, err := source.Repos(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(repos, func(repo *SearchScopeRepo) bool { return repo.RepoId == repoId })
+	if index < 0 {
+		t.Fatalf("the repo is not among %d repos", len(repos))
+	}
+	return repos[index]
+}
+
+// A repo's git main is searched through ur/index from the time a round has read its mode: the index the device follows
+// is that ref's, main counts its own versions past what it covers, and the index of main itself, which never exists, is
+// followed no more. Before, a query leaves main out as not indexed.
+func TestMemberSearchReadsAGitRepoThroughItsCompanionIndex(t *testing.T) {
+	source, repoId, refKey, syncer := newTestMemberUnreadRepo(t)
+	source.host.learned = make(chan struct{}, 1)
+	mainRefId, err := EvsRefId(refKey, EvsMainRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexRefId, err := EvsRefId(refKey, EvsIndexRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.evs.pins.Raise(&EvsPin{RepoId: repoId, RefId: mainRefId, Version: 3, Chain: [32]byte{3}}); err != nil {
+		t.Fatal(err)
+	}
+	if refs := testMemberRepoListed(t, source, repoId).Refs; len(refs) != 1 || refs[0].Companion || !refs[0].Unbuilt || refs[0].indexId() != mainRefId {
+		t.Fatalf("before a round read its mode: %+v", refs)
+	}
+	source.learnGit(repoId, mainRefId)
+	<-source.host.learned
+	source.learnGit(repoId, mainRefId)
+	select {
+	case <-source.host.learned:
+		t.Fatal("one ref's mode is learned twice")
+	default:
+	}
+	refs := testMemberRepoListed(t, source, repoId).Refs
+	if len(refs) != 1 || refs[0].RefId != mainRefId || !refs[0].Default || !refs[0].Companion || !refs[0].git || refs[0].heldWhole || !refs[0].Unbuilt ||
+		refs[0].indexId() != indexRefId || source.indexId(repoId, mainRefId) != indexRefId {
+		t.Fatalf("once a round read its mode: %+v", refs)
+	}
+	refs[0].indexedThrough = 2
+	if covered := refs[0].coveredVersion(SearchSyncPin{Version: 40}); covered != 2 || source.uncovered(repoId, mainRefId, covered) != 1 {
+		t.Fatalf("main at 3 whose index covers 2: %d not yet searchable past %d", source.uncovered(repoId, mainRefId, covered), covered)
+	}
+	if syncer.refs[[2]Id{repoId, mainRefId}] != nil {
+		t.Fatal("the index of main itself is still followed")
+	}
+	if followed := syncer.refs[[2]Id{repoId, indexRefId}]; followed == nil || !followed.args.companion {
+		t.Fatalf("ur/index is followed as %+v", followed)
+	}
+}
+
+// A repo the device has keys of and has never read is followed and leased, with no ref a query could scan yet.
+func TestMemberSearchFollowsARepoThisDeviceHasNotRead(t *testing.T) {
+	source, repoId, refKey, syncer := newTestMemberUnreadRepo(t)
+	mainRefId, err := EvsRefId(refKey, EvsMainRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leased := []Id{}
+	source.lease = func(repoId Id, ref *SearchScopeRef) *memberSearchLease {
+		leased = append(leased, repoId, ref.indexId())
+		return &memberSearchLease{cancel: func() {}}
+	}
+	for range 2 {
+		if refs := testMemberRepoListed(t, source, repoId).Refs; len(refs) != 0 {
+			t.Fatalf("the unread repo lists %+v", refs)
+		}
+	}
+	if !slices.Equal(leased, []Id{repoId, mainRefId}) || syncer.refs[[2]Id{repoId, mainRefId}] == nil {
+		t.Fatalf("leased %v, want the main ref %s once", leased, mainRefId)
+	}
 }
 
 // The directory as the source lists it, failing the test where it lists none.
@@ -106,5 +340,182 @@ func TestMemberSearchReposWaitOutASyncOfTheDirectory(t *testing.T) {
 	log.syncLock.Unlock()
 	if repo := testSyncWaitAnswer(t, listed); repo == nil || repo.SearchableAge != want || !repo.valid() {
 		t.Fatalf("the directory once its sync ended: %+v", repo)
+	}
+}
+
+// A mailbox stays in its member's searches after a message lands and after its table's age: a round of its index and a
+// search that names it each read the member's mail table again first. A search of another repo reads no mail.
+func TestMemberSearchReadsTheMailTableAgain(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, laptop := net.consentedMember("dana")
+	create := func(label string, kind protocol.RepoKind) Id {
+		repoId := testConfigId(label)
+		net.mustPost(laptop, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: kind})
+		return repoId
+	}
+	mailboxId, notesId := create("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX), create("dana notes", protocol.RepoKind_REPO_KIND_GENERAL)
+	source, _ := newTestMemberReposOf(t, net, laptop, testConfigId("directory repo"))
+	month, mailbox := MailYearMonth(202611), newMailTestStore()
+	testMailAppend(t, mailbox, testMailSearchEntry(1, testMailDayMillis(month, 1), 0, ""))
+	view := NewMailView(&MailViewArgs{MailboxId: mailboxId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(laptop.sidecarId, nil, nil, nil)
+	if err := engine.Install(acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	source.host.running.mail.Store(&MailClient{
+		networkId: net.networkId, sidecarId: laptop.sidecarId, clock: source.host.running.clock, settings: DefaultMailSettings(),
+		views: map[Id]*MailView{mailboxId: view}, binding: &MailBinding{Evs: source.evs, Engine: engine},
+	})
+	join := source.mailJoin()
+	if join == nil {
+		t.Fatal("the member's mail has no search table")
+	}
+	index := &memberIndexSource{member: source, store: newIndexEvsStore(&EvsRepo{repoId: mailboxId}, nil, false), kind: protocol.RepoKind_REPO_KIND_MAILBOX}
+	if index.readable() {
+		t.Fatal("a mailbox no table names was read")
+	}
+	if err := source.syncMail(t.Context(), notesId); err != nil || join.fresh() {
+		t.Fatalf("a round of another repo read the mail table: %v", err)
+	}
+	if err := source.syncMail(t.Context(), mailboxId); err != nil || source.heldMail(mailboxId) == nil || !index.readable() {
+		t.Fatalf("the mailbox's round did not read the mail table: %v", err)
+	}
+	// a message lands: what the round answers must not refuse it
+	join.Invalidate()
+	if source.heldMail(mailboxId) != nil || !index.readable() {
+		t.Fatal("a landed message ended the round of its mailbox's index")
+	}
+
+	search := &SearchEngine{args: SearchEngineArgs{Scope: source}, clock: source.host.running.clock}
+	ctx := withSearchSyncWait(t.Context(), search.clock, DefaultSidecarSettings().Search.RecordSyncWaitTimeout)
+	search.refreshMail(ctx, []Id{notesId})
+	if join.fresh() {
+		t.Fatal("a search of another repo read the mail table")
+	}
+	search.refreshMail(ctx, []Id{notesId, mailboxId})
+	if source.heldMail(mailboxId) == nil {
+		t.Fatal("a search that names the mailbox did not wait for its table")
+	}
+	join.Invalidate()
+	search.refreshMail(ctx, nil)
+	if source.heldMail(mailboxId) == nil {
+		t.Fatal("a search of everything did not wait for the mail table")
+	}
+	// a read that has waited for the store as long as a search may holds no later search of everything up
+	join.Invalidate()
+	func() {
+		source.host.mailSyncLock.Lock()
+		defer source.host.mailSyncLock.Unlock()
+		source.host.mailSynced, source.host.mailSyncStartedAt = make(chan struct{}), search.clock.Now().Add(-time.Minute)
+	}()
+	search.refreshMail(withSearchSyncWait(t.Context(), search.clock, time.Second), nil)
+	if source.heldMail(mailboxId) != nil {
+		t.Fatal("the mail table was read while another read of it ran")
+	}
+}
+
+// An indexer's other devices are served its member's mail under the last whole table, and a local search only within the
+// table's age: an indexer nobody searches on reads its table no more, and refused every remote search of the mailbox a
+// refresh interval after each sync.
+func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, laptop := net.consentedMember("dana")
+	keys, generations := gkmTestLadder(t, newGkmTestSigner("search"))
+	mailboxId := keys[0].RepoId()
+	net.mustPost(laptop, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: mailboxId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
+	})
+	source, _ := newTestMemberReposOf(t, net, laptop, testConfigId("directory repo"))
+	running := source.host.running
+	held, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := running.instance.secrets(net.networkId, gkmUpkeepSecretsNamespace).Put(gkmGenerationRecordName(mailboxId, 1), held); err != nil {
+		t.Fatal(err)
+	}
+	refKey, err := NewEvsRefKey(keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainRefId, err := EvsRefId(refKey, EvsMainRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the mailbox's index as a round left it, at the pin of the ref it covers
+	world := newTestSyncWorld(t, true)
+	world.repoId, world.refId = mailboxId, mainRefId
+	world.source = newTestSyncSource(t, world.head.ref, mailboxId, mainRefId)
+	world.restart(t)
+	world.head.push(t, evsTestId("writer"), testEngineDocument(t, "doc", 1, 1, "notes/plan.md", "Plan\nthe rollout window"))
+	world.round(t)
+	pin := world.snapshot(t).Pin()
+	source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	source.evs.args.NetworkId = net.networkId
+	if err := source.evs.pins.Raise(&EvsPin{RepoId: mailboxId, RefId: mainRefId, Version: pin.Version, Chain: pin.Chain}); err != nil {
+		t.Fatal(err)
+	}
+	source.syncer = world.sync
+	source.policy = testNewSearchPolicy(t, world.cache.settings, nil, world.cache.clock, &SearchConditions{DaemonHost: true})
+	source.followed = map[[2]Id]bool{{mailboxId, mainRefId}: false}
+
+	month, mailbox := MailYearMonth(202611), newMailTestStore()
+	testMailAppend(t, mailbox, testMailSearchEntry(1, testMailDayMillis(month, 1), 0, ""))
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(laptop.sidecarId, nil, nil, nil)
+	if err := engine.Install(acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultMailSettings()
+	running.mail.Store(&MailClient{
+		networkId: net.networkId, sidecarId: laptop.sidecarId, clock: running.clock, settings: settings,
+		views:   map[Id]*MailView{mailboxId: NewMailView(&MailViewArgs{MailboxId: mailboxId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})},
+		binding: &MailBinding{Evs: source.evs, Engine: engine},
+	})
+	// the mailbox as another device of the member's is served it, or as a search here lists it
+	listed := func(served bool) *SearchScopeRepo {
+		t.Helper()
+		var seats map[Id]memberSearchMailboxSeat
+		if served {
+			seats = map[Id]memberSearchMailboxSeat{}
+		}
+		repos, err := source.repos(t.Context(), seats)
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(repos, func(repo *SearchScopeRepo) bool { return repo.RepoId == mailboxId })
+		if index < 0 || len(repos[index].Refs) != 1 || repos[index].Refs[0].RefId != mainRefId {
+			t.Fatalf("the mailbox and its main ref are not among %d repos", len(repos))
+		}
+		return repos[index]
+	}
+	if !listed(true).Refs[0].Unbuilt {
+		t.Fatal("mail was served before its table was read")
+	}
+	if err := source.mailJoin().Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if listed(true).Refs[0].Unbuilt || listed(false).Refs[0].Unbuilt {
+		t.Fatal("a table just read leaves the mailbox out")
+	}
+	running.clock.(*searchTestClock).advance(settings.Search.RefreshInterval)
+	served := listed(true)
+	if served.Refs[0].Unbuilt || !served.valid() {
+		t.Fatal("the member's other devices are refused the mailbox once its table is old")
+	}
+	if !listed(false).Refs[0].Unbuilt {
+		t.Fatal("a search here takes a table past its age")
+	}
+	running.mail.Store((*MailClient)(nil))
+	if served.valid() || !listed(true).Refs[0].Unbuilt {
+		t.Fatal("the mailbox is served with no mail client to say what its flags are")
 	}
 }

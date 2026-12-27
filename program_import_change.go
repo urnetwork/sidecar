@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,6 +25,13 @@ import (
 
 // The expected licence changed, so the previous review cannot be reused.
 var ErrProgramImportLicence = errors.New("the licence changed and needs a fresh review")
+
+// A release featured another commit and signed a licence that commit's files don't carry. No review can accept it, and the
+// installed commit stays.
+var ErrProgramImportUpdateLicence = errors.New("This update doesn't match its reviewed licence, so it wasn't installed.")
+
+// The update is published and runs. Only the end of the enclave it replaced failed, so nothing is to be tried again.
+var ErrProgramImportReplaced = errors.New("The update is installed, but the enclave it replaced could not be ended and may still run. Stop it under Enclaves.")
 
 // A public comparison of the two exact Git commits. The device displays
 // upstream text as untrusted data and never follows instructions in it.
@@ -50,6 +58,15 @@ type ProgramImportLicenceChange struct {
 	After  string `json:"after,omitempty"`
 }
 
+// One host the setup may reach, or names without being let through, that the installed commit did not have or no longer
+// has. A link import's new host stays closed until the person keeps it with "host:" and its name (§43.16).
+type ProgramImportHostChange struct {
+	Host    string `json:"host"`
+	Added   bool   `json:"added"`
+	Allowed bool   `json:"allowed"`
+	Reason  string `json:"reason,omitempty"`
+}
+
 // The review's digest covers the previous incarnation, all values, the new
 // commit and every public change, including unselected scripts and hooks.
 type ProgramImportUpdate struct {
@@ -59,9 +76,12 @@ type ProgramImportUpdate struct {
 	After              *ProgramPackReview           `json:"after"`
 	Commits            []ProgramImportCommit        `json:"commits"`
 	Files              []ProgramImportFileChange    `json:"files"`
+	Hosts              []ProgramImportHostChange    `json:"hosts"`
 	Licences           []ProgramImportLicenceChange `json:"licences"`
 	NeedsLicenceReview bool                         `json:"needs_licence_review"`
-	Digest             ProgramSha256                `json:"digest"`
+	// What a link import's changed licence stops the update on. Empty where nothing stops it.
+	Stop   string        `json:"stop,omitempty"`
+	Digest ProgramSha256 `json:"digest"`
 }
 
 // Each request is for the member's installed name. Archive and site updates
@@ -152,10 +172,98 @@ func importLicenceChanges(before, after []*protocol.ImportLicence) []ProgramImpo
 	return result
 }
 
+// Say what each distinct change is, once, however many folders share it.
+func importLicenceStop(changes []ProgramImportLicenceChange) string {
+	var lines []string
+	for _, change := range changes {
+		line := "The licence changed: " + change.Before + " to " + change.After + "."
+		switch {
+		case change.Before == "":
+			line = "New folder " + change.Folder + " has the licence " + change.After + "."
+		case change.After == "":
+			line = "The folder " + change.Folder + ", licence " + change.Before + ", is gone."
+		}
+		if !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, " ")
+}
+
+// The hosts a setup script's own text downloads from. This is display and a bound on Keep, never a grant: a script
+// can still build a name from parts, and the setup's proxy refuses whatever the review didn't allow.
+var importSetupAddress = &lazyRegexp{expression: `https?://([A-Za-z0-9.-]+)`}
+
+// Every public host the setup files name in an address, in lowercase.
+func (self importTree) namedSetupHosts() map[string]bool {
+	hosts := map[string]bool{}
+	for name, file := range self {
+		if importChangeArea(name) != "setup" {
+			continue
+		}
+		for _, match := range importSetupAddress.FindAllSubmatch(file.data, -1) {
+			if host := strings.ToLower(string(match[1])); importPublicHost(host, false) {
+				hosts[host] = true
+			}
+		}
+	}
+	return hosts
+}
+
+// Compare what the setups may reach and what they name. An unrecognized host is shown even while it stays closed.
+func importHostChanges(before *protocol.ImportFields, old, next importTree, after *ProgramPackReview) []ProgramImportHostChange {
+	allowed := after.Reference.Fields.SetupHosts
+	was, is := old.namedSetupHosts(), next.namedSetupHosts()
+	known := map[string]bool{}
+	for _, hosts := range [][]string{before.SetupHosts, allowed, slices.Collect(maps.Keys(was)), slices.Collect(maps.Keys(is))} {
+		for _, host := range hosts {
+			known[host] = true
+		}
+	}
+	changes := []ProgramImportHostChange{}
+	for _, host := range slices.Sorted(maps.Keys(known)) {
+		held := slices.Contains(before.SetupHosts, host)
+		open := slices.Contains(allowed, host)
+		added := !held && (open || is[host] && !was[host])
+		if !added && (open || !held && (is[host] || !was[host])) {
+			continue
+		}
+		change := ProgramImportHostChange{Host: host, Added: added, Allowed: open, Reason: after.Hosts[host]}
+		if !open && is[host] {
+			change.Reason = "the setup names it"
+		}
+		changes = append(changes, change)
+	}
+	return changes
+}
+
+// The setup's hosts on the new commit. A recognized host needs no choice. Another host the person allowed before stays
+// open while the setup is the same, or still names it, and a new one opens only by its own Keep on a setup that is on.
+func (self *importCheckout) updateHosts(prior *ProgramImportReference, unchanged, on bool, kept []string) ([]string, error) {
+	recognized := self.setupHosts()
+	named := self.tree.namedSetupHosts()
+	open := maps.Clone(recognized)
+	for _, host := range prior.Fields.SetupHosts {
+		if on && (unchanged || named[host]) {
+			open[host] = cmp.Or(open[host], "person's choice")
+		}
+	}
+	for _, host := range kept {
+		if _, exists := open[host]; exists || !on || !named[host] {
+			return nil, ErrProgramImportChanged
+		}
+		open[host] = "person's choice"
+	}
+	if len(open) == len(recognized) {
+		return nil, nil
+	}
+	return slices.Sorted(maps.Keys(open)), nil
+}
+
 // A new or modified privileged item stays off until an explicit Keep.
 // Unknown or deleted choices never become instructions for another path.
 func (self *importCheckout) updateOptions(ctx context.Context, prior *ProgramImportReference, old importTree, policy ProgramImportPolicy, keep []string) (ProgramImportOptions, error) {
-	found, err := self.tree.detect(policy.ImageSkills(ctx))
+	found, err := self.detect(policy.ImageSkills(ctx))
 	if err != nil {
 		return ProgramImportOptions{}, err
 	}
@@ -163,12 +271,21 @@ func (self *importCheckout) updateOptions(ctx context.Context, prior *ProgramImp
 	choices.Items = map[string]bool{}
 	choices.SetupHosts = nil
 	requested := map[string]bool{}
+	var hosts []string
 	for _, name := range keep {
 		if name == "" || requested[name] {
 			return ProgramImportOptions{}, ErrProgramImportChanged
 		}
+		if host, ok := strings.CutPrefix(name, "host:"); ok {
+			if slices.Contains(hosts, host) {
+				return ProgramImportOptions{}, ErrProgramImportChanged
+			}
+			hosts = append(hosts, host)
+			continue
+		}
 		requested[name] = true
 	}
+	setupOn, setupUnchanged := false, false
 	for _, item := range found.items {
 		wasOn := slices.Contains(prior.Fields.On, item.Path)
 		on := wasOn
@@ -183,13 +300,17 @@ func (self *importCheckout) updateOptions(ctx context.Context, prior *ProgramImp
 				on = true
 				delete(requested, item.Path)
 			}
+			if item.Kind == "setup" {
+				setupOn, setupUnchanged = on, unchanged
+			}
 		}
 		choices.Items[item.Path] = on
 	}
 	if len(requested) != 0 {
 		return ProgramImportOptions{}, ErrProgramImportChanged
 	}
-	return choices, nil
+	choices.SetupHosts, err = self.updateHosts(prior, setupUnchanged, setupOn, hosts)
+	return choices, err
 }
 
 // Never accept a client-supplied digest of its own settings. A fresh
@@ -298,6 +419,9 @@ func (self *ProgramSettings) reviewImportUpdate(ctx context.Context, host Progra
 		return nil, err
 	}
 	review, err := checkout.reviewEntry(ctx, source, host, options, featured)
+	if errors.Is(err, ErrProgramFeaturedLicence) {
+		return nil, ErrProgramImportUpdateLicence
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -310,10 +434,13 @@ func (self *ProgramSettings) reviewImportUpdate(ctx context.Context, host Progra
 	}
 	update := &ProgramImportUpdate{
 		Before: &ProgramImportReference{Name: prior.Name, Task: prior.Task, Fields: proto.Clone(fields).(*protocol.ImportFields), Enclave: prior.Enclave, Snapshot: prior.Snapshot},
-		After:  review, Files: importChanges(old, checkout.tree),
+		After:  review, Files: importChanges(old, checkout.tree), Hosts: importHostChanges(fields, old, checkout.tree, review),
 		Licences: importLicenceChanges(fields.Licences, review.Reference.Fields.Licences),
 	}
 	update.NeedsLicenceReview = featured == nil && len(update.Licences) > 0
+	if update.NeedsLicenceReview {
+		update.Stop = importLicenceStop(update.Licences)
+	}
 	if source.kind == "git" {
 		update.Commits, err = host.ImportCommits(ctx, fields.Source, fields.Commit, checkout.commit)
 		if err != nil {
@@ -403,30 +530,42 @@ func (self *ProgramSettings) UpdatePack(ctx context.Context, name string, keep [
 	if update.NeedsLicenceReview && !licenceReviewed {
 		return nil, ErrProgramImportLicence
 	}
-	ctx, release, err := self.reserveImport(ctx, update.Before)
+	return self.replacePack(ctx, host, update.Before, update.After, update.EntryId)
+}
+
+// Runs the approval and the four phases of after, and puts what they made in the place of before, the installed version
+// entryId names where the person's store holds it.
+func (self *ProgramSettings) replacePack(ctx context.Context, host ProgramImportUpdateHost, before *ProgramImportReference, after *ProgramPackReview, entryId string) (result *ProgramImportProgress, resultErr error) {
+	ctx, release, err := self.reserveImport(ctx, before)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	if follower, ok := self.ImportHost.(programImportSetupHost); ok && after.Offer != nil {
+		track := &programImportSetupTrack{}
+		ended := follower.followImportSetup(after.Reference, *after.Offer, track, true)
+		defer func() { ended(ctx, result, resultErr) }()
+		ctx = context.WithValue(ctx, programImportTrackKey{}, track)
+	}
 	var state *ProgramImportProgress
 	called := false
-	err = host.ReplaceImport(ctx, update.Before, func() (*ProgramImportProgress, error) {
+	err = host.ReplaceImport(ctx, before, func() (*ProgramImportProgress, error) {
 		if called {
 			return nil, ErrProgramImportChanged
 		}
 		called = true
-		version, lookupErr := self.importVersion(ctx, update.Before)
+		version, lookupErr := self.importVersion(ctx, before)
 		if lookupErr != nil {
 			return nil, lookupErr
 		}
-		if version != nil && version.EntryId.String() != update.EntryId {
+		if version != nil && version.EntryId.String() != entryId {
 			return nil, ErrProgramImportChanged
 		}
-		if update.After.Offer == nil {
+		if after.Offer == nil {
 			return nil, ErrProgramImportChanged
 		}
-		gate := &reviewedImportGate{ProgramImportGate: host, shown: *update.After.Offer}
-		fresh, createErr := self.getProgramImport(ctx, gate, host, update.After.Reference, update.Before)
+		gate := &reviewedImportGate{ProgramImportGate: host, shown: *after.Offer}
+		fresh, createErr := self.getProgramImport(ctx, gate, host, after.Reference, before)
 		if createErr != nil {
 			return nil, createErr
 		}
@@ -442,7 +581,7 @@ func (self *ProgramSettings) UpdatePack(ctx context.Context, name string, keep [
 		return nil, err
 	}
 	if state == nil || state.Phase != "ready" || state.Reference == nil ||
-		state.Reference.Enclave == update.Before.Enclave || !proto.Equal(state.Reference.detail(), update.After.Reference.detail()) {
+		state.Reference.Enclave == before.Enclave || !proto.Equal(state.Reference.detail(), after.Reference.detail()) {
 		return nil, ErrProgramImportChanged
 	}
 	return state, nil

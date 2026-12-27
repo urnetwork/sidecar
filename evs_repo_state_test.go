@@ -8,6 +8,8 @@ import (
 	"errors"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -37,6 +39,10 @@ func TestEvsRepoTransitionsTakeOnlyTheMachinesEdges(t *testing.T) {
 	active := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, "")
 	deleted := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_DELETED, "deletion 1")
 	shredding := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDING, "deletion 1")
+	deletedLater := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_DELETED, "deletion 2")
+	deletedLater.StateMs = deleted.GetStateMs() + 1
+	deletedLaterUnsigned := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_DELETED, "deletion 2")
+	deletedLaterUnsigned.StateMs, deletedLaterUnsigned.StateSigner = deletedLater.GetStateMs(), nil
 	shreddingOther := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDING, "deletion 2")
 	shredded := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDED, "deletion 1")
 	shreddedOther := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDED, "deletion 2")
@@ -52,6 +58,9 @@ func TestEvsRepoTransitionsTakeOnlyTheMachinesEdges(t *testing.T) {
 		{name: "restore", prior: deleted, next: active, ok: true},
 		{name: "start", prior: deleted, next: shredding, ok: true},
 		{name: "a newer now", prior: deleted, next: shreddingOther, ok: true},
+		{name: "a later deletion", prior: deleted, next: deletedLater, ok: true},
+		{name: "a later deletion with no signer", prior: deleted, next: deletedLaterUnsigned},
+		{name: "an earlier deletion", prior: deletedLater, next: deleted},
 		{name: "tombstone", prior: shredding, next: shredded, ok: true},
 		{name: "another deletion's tombstone", prior: shredding, next: shreddedOther},
 		{name: "keying to deleted", prior: keying, next: deleted},
@@ -165,6 +174,12 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 	givenUpGenesis := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
 	givenUpGenesis.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
 	givenUpGenesis.MigrationSourceGenesis = bytes.Repeat([]byte{6}, sha256.Size)
+	wholeArriving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m1", 0)
+	registering := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m1", 0)
+	registering.MigrationGroupForms, registering.MigrationWitnessRevision = make([]byte, GkmWholeFormsInventoryByteCount), 1
+	registering.MigrationWitnessUpdate = make([]byte, EvsWholeWitnessUpdateByteCount)
+	sealed := proto.CloneOf(registering)
+	sealed.State, sealed.MigrationWitnessUpdate = protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED, nil
 	cases := []struct {
 		prior, next *protocol.EvsRepoObject
 		ok          bool
@@ -212,6 +227,16 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 		{prior: begun, next: moved},
 		{prior: begun, next: arriving},
 		{prior: done, next: arriving, ok: true},
+		// a whole arrival is given back by its own migration alone, naming the store that keeps the repo, its frees begun
+		{prior: wholeArriving, next: begun, ok: true},
+		{prior: wholeArriving, next: moved},
+		// what a registration that was cut off has still to write goes with the copy, and holds up every other end
+		{prior: registering, next: begun, ok: true},
+		{prior: registering, next: sealed},
+		{prior: sealed, next: moved},
+		{prior: wholeArriving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m3", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
+		{prior: wholeArriving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", 0)},
+		{prior: arriving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
 	}
 	for i, c := range cases {
 		err := CheckEvsRepoTransition(c.prior, c.next)

@@ -315,10 +315,9 @@ func TestHarnessContinuedRenderIsTheWholePaths(t *testing.T) {
 	}
 }
 
-// Work arguments packed as one part, and read back after a reopen, render as the whole path does.
-func TestHarnessPackedWorkRenderIsTheWholePaths(t *testing.T) {
+// Work arguments kept as one part, and read back after a reopen, render as the whole path does.
+func TestHarnessWorkPartRenderIsTheWholePaths(t *testing.T) {
 	session := newHarnessRenderTestSession(t)
-	session.sessions.settings.WorkArgumentParts = true
 	items := []string{}
 	for i := range 500 {
 		items = append(items, fmt.Sprintf(`{"id":"r%d","name":"repository-%d","state":"todo"}`, i, i))
@@ -328,8 +327,8 @@ func TestHarnessPackedWorkRenderIsTheWholePaths(t *testing.T) {
 		Id: "work-1", Name: AgentToolWorkItems, Arguments: arguments})}, Api: HarnessPiApi, Provider: "engy", Model: harnessTestModel,
 		StopReason: HarnessPiStopToolUse}), nil)
 	held, ok := session.journal.heldNode(session.runId, session.leaf)
-	if !ok || !sessionHasPackedWorkArguments(held.journaled.Item) {
-		t.Fatal("the fixture's arguments were not packed")
+	if !ok || len(held.journaled.Parts) != 1 || held.journaled.Parts[0].GetPointer() != "/message/content/0/arguments" {
+		t.Fatal("the fixture's arguments are not one part")
 	}
 	session.check(t, session.args())
 	session.message(t, NewHarnessPiToolResultMessage("work-1", AgentToolWorkItems, []*HarnessPiBlock{NewHarnessPiTextBlock("kept")}, nil, false, 1), nil)

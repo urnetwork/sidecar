@@ -24,6 +24,8 @@ const (
 	// A git repository on the person's list for their agents, or let onto their cloud computers, which the list shows and
 	// removes.
 	StandingApprovalRepository StandingApprovalKind = "repository"
+	// An assistant outside URnetwork that reads through one computer of the person's until its end (assistant_use.go).
+	StandingApprovalAssistant StandingApprovalKind = "assistant"
 )
 
 // The kind under which a yes to action is listed and taken back, false for every action that is over once it ran, that ends
@@ -41,6 +43,8 @@ func StandingApprovalKindOf(action *protocol.CanonicalAction) (StandingApprovalK
 		if use, err := parseGitRepositoryUse(action.GetDeviceAction()); err == nil && !use.Reason.session() {
 			return StandingApprovalRepository, true
 		}
+	case SidecarActionAssistantUse:
+		return StandingApprovalAssistant, true
 	}
 	return "", false
 }

@@ -33,8 +33,7 @@ type EvsSettings struct {
 	Drop *DropSettings
 
 	// The storage format this instance runs as (§11.6's format row, EVS-FORMAT.md; format1_guard.go): 2, which
-	// takes format-2 values from networks in §19.11's format2 gate and raises their repos, refusing them 409
-	// VERSIONING outside it; or 1, a format-1 instance as a rolled-back binary is (FS-72), which refuses every
+	// places every repo at format 2; or 1, a format-1 instance as a rolled-back binary is (FS-72), which refuses every
 	// format-2 construct 409 FORMAT_UNSUPPORTED {needs_format: 2}, answers a format-2 repo's pushes 503 and writes
 	// nothing to it. Validate holds it to 1 or 2; it is a fact of the binary a test stands in for, not a knob.
 	InstanceFormat uint32
@@ -114,6 +113,9 @@ type EvsSettings struct {
 	// The bytes of batch records a process keeps by place (§11.8's cache row), records being immutable.
 	// Non-positive keeps none.
 	RecordCacheByteCount int64
+	// The bytes a process keeps of which paths its recent pushes change, eight a path, by which a read of one path
+	// passes over the window's other pushes without their records, 4 MiB. Non-positive keeps none.
+	ChangedPathsCacheByteCount int64
 	// The overlay chains a process keeps (§11.7's versions row: read at the ref's creation and cached).
 	// Non-positive keeps none, every creation rereading the chain's heads.
 	OverlayCacheCount int
@@ -208,8 +210,11 @@ type EvsSettings struct {
 	// again after another write came first, 4. All positive.
 	ReseedBodyMaxByteCount      int64
 	ReseedStatementMaxByteCount int
-	ReseedRestoreWindow         time.Duration
-	ReseedStatementRetryCount   int
+	// What a migrate call may file of an import, its refs with it (migrate_imported.go): 1 MiB, within
+	// ReseedBodyMaxByteCount.
+	ReseedImportMaxByteCount  int64
+	ReseedRestoreWindow       time.Duration
+	ReseedStatementRetryCount int
 	// §11.8's seal row in §11.13's reseed mode (QD-974): a re-seed's seal refuses 409 PARTS_MISSING, refusing and
 	// recording nothing, a part place whose batch minute began this long before the seal's arrival, 24 h, the push
 	// route's receipt figure, so the device sends those parts again. No seal can then name a part once evacuation,
@@ -264,6 +269,12 @@ type EvsSettings struct {
 	// none. 16,384, 256 log pages: a reading (question evs-read-earlier-lives-scan-bound). Non-negative: 0 reads
 	// no log page.
 	ReadVersionScanCount int
+	// The most versions between a reader's pin and the window whose statements a read looks through for the proofs
+	// that they left a path alone (§11.9's reply row). A reader further behind re-pins at the head past its catch-up
+	// budget (sidecar.EvsSettings.CatchUpByteCount) and checks the window's statements alone, so it is sent the
+	// window's proofs alone. 2,048, 32 log pages: that many statements pass 4 MiB by their signatures. Non-negative:
+	// 0 sends no proof below the window, which a reader that walks the log to its pin then refuses.
+	ReadAbsenceScanCount int
 	// Format 2: how long past the end of the replacing record's batch minute a replaced versionless version still
 	// reads before it answers `collected` (§11.7's reads row; plan-EVS2-small-readings#5), 60 s. Positive.
 	ReadCollectedAfter time.Duration
@@ -305,6 +316,9 @@ type EvsSettings struct {
 	// §11.12's Migration: the objects one page of GET .../objects or GET /evs/v1/store/objects lists, 1,000.
 	// Positive, at most ObjectListMaxCount.
 	ObjectListPageCount int
+	// The bytes that one page of either list reads and hashes before it ends, 256 MiB: a page of large objects would else
+	// take longer than its caller waits for an answer. An object that is larger is a page of its own. Positive.
+	ObjectListHashByteCount int64
 	// The list and store rows' bound on one page (§11.12's Migration), 1,000: the most a page holds, whatever
 	// ObjectListPageCount says. Positive.
 	ObjectListMaxCount int
@@ -317,6 +331,9 @@ type EvsSettings struct {
 	// GET /evs/v1/store/objects and /evs/v1/store/object/<key> are a local store's alone (11.12's store row): false
 	// on the hosted store, which answers them 404 as routes it does not take; a holder's storage service sets it.
 	LocalStoreRoutes bool
+	// How long a store's snapshot stands with no request of the device exporting it (store_snapshot.go): 10 min.
+	// Positive.
+	StoreSnapshotIdleTimeout time.Duration
 	// How long a shred a preservation hold stopped at its step 4 waits before it reads the holds again, when no
 	// hold covering the repo names an end: 24 h. Positive.
 	ShredHoldRecheckInterval time.Duration
@@ -444,6 +461,7 @@ func DefaultEvsSettings() *EvsSettings {
 		BatchLightLoadWindow:        time.Second,
 		BatchWriteInFlightCount:     2,
 		RecordCacheByteCount:        64 * 1024 * 1024,
+		ChangedPathsCacheByteCount:  4 * 1024 * 1024,
 		OverlayCacheCount:           100 * 1000,
 		FoldMaxStaleDeadline:        15 * time.Second,
 		FoldStaleDeadline:           15 * time.Second,
@@ -475,6 +493,7 @@ func DefaultEvsSettings() *EvsSettings {
 		PushBodyMaxByteCount:        2 * 1024 * 1024,
 		ReseedBodyMaxByteCount:      2 * 1024 * 1024,
 		ReseedStatementMaxByteCount: sidecar.DefaultEvsFormatSettings().ReseedStatementMaxByteCount,
+		ReseedImportMaxByteCount:    1024 * 1024,
 		ReseedRestoreWindow:         7 * 24 * time.Hour,
 		ReseedStatementRetryCount:   4,
 		ReseedPartMaxAge:            24 * time.Hour,
@@ -496,6 +515,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadSegmentRangeAlign:           64 * 1024,
 		ReadHeadRetryCount:              2,
 		ReadVersionScanCount:            16 * 1024,
+		ReadAbsenceScanCount:            2 * 1024,
 		ReadCollectedAfter:              60 * time.Second,
 		LogReplyStatementCount:          sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount,
 		RefsListPageCount:               1000,
@@ -513,8 +533,10 @@ func DefaultEvsSettings() *EvsSettings {
 		ShredListPageCount:       1000,
 
 		ObjectListPageCount:        1000,
+		ObjectListHashByteCount:    256 << 20,
 		ObjectListMaxCount:         1000,
 		StoreObjectKeyMaxByteCount: sidecar.DefaultStorageFormatSettings().KeyMaxByteCount,
+		StoreSnapshotIdleTimeout:   10 * time.Minute,
 		ObjectStreamChunkByteCount: 64 * 1024,
 		ShredHoldRecheckInterval:   24 * time.Hour,
 
@@ -666,6 +688,9 @@ func (self *EvsSettings) Validate() error {
 		self.PushAttemptTimeout <= 0 || self.PushBodyMaxByteCount <= 0 {
 		return fmt.Errorf("%w: a push's retry counts, reread count, refusal fence interval, attempt timeout and body bound must be positive", ErrEvsSettings)
 	}
+	if self.ReseedImportMaxByteCount <= 0 || self.ReseedBodyMaxByteCount <= self.ReseedImportMaxByteCount {
+		return fmt.Errorf("%w: an import's bound must be positive and within a re-seed body's", ErrEvsSettings)
+	}
 	if self.ReseedBodyMaxByteCount <= 0 || self.ReseedStatementMaxByteCount <= 0 ||
 		self.ReseedRestoreWindow <= 0 || self.ReseedStatementRetryCount <= 0 || self.ReseedPartMaxAge <= 0 {
 		return fmt.Errorf("%w: a re-seed's body bound, statement bound, restore window, retry count and part age must be positive", ErrEvsSettings)
@@ -687,6 +712,9 @@ func (self *EvsSettings) Validate() error {
 	if self.ReadVersionScanCount < 0 {
 		return fmt.Errorf("%w: a read by number's scan of %d versions", ErrEvsSettings, self.ReadVersionScanCount)
 	}
+	if self.ReadAbsenceScanCount < 0 {
+		return fmt.Errorf("%w: a look for absences through %d versions", ErrEvsSettings, self.ReadAbsenceScanCount)
+	}
 	if frameMax := sidecar.DefaultEvsFormatSettings().ReadFrameMaxByteCount; self.ReadFrameByteCount <= 0 || frameMax <= self.ReadFrameByteCount {
 		return fmt.Errorf("%w: a read frame's body %d, outside (0, %d)", ErrEvsSettings, self.ReadFrameByteCount, frameMax)
 	}
@@ -700,8 +728,8 @@ func (self *EvsSettings) Validate() error {
 		return fmt.Errorf("%w: leases kept %s in a hash that lives %s", ErrEvsSettings, self.LeaseLife, self.LeaseKeyTtl)
 	}
 	if self.ObjectListMaxCount <= 0 || self.ObjectListPageCount <= 0 || self.ObjectListMaxCount < self.ObjectListPageCount ||
-		self.ObjectStreamChunkByteCount <= 0 || self.StoreObjectKeyMaxByteCount <= 0 {
-		return fmt.Errorf("%w: an object list's page outside (0, %d], or a stream chunk or a store key bound not positive", ErrEvsSettings, self.ObjectListMaxCount)
+		self.ObjectListHashByteCount <= 0 || self.ObjectStreamChunkByteCount <= 0 || self.StoreObjectKeyMaxByteCount <= 0 || self.StoreSnapshotIdleTimeout <= 0 {
+		return fmt.Errorf("%w: an object list's page outside (0, %d], or its bytes, a stream chunk, a store key bound or a snapshot's life not positive", ErrEvsSettings, self.ObjectListMaxCount)
 	}
 	if self.RepoTransitionRetryCount <= 0 || self.ShredListPageCount <= 0 || self.ShredHoldRecheckInterval <= 0 {
 		return fmt.Errorf("%w: a transition's retry count, a shred's list page and its hold recheck must be positive", ErrEvsSettings)

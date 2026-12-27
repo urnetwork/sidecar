@@ -449,3 +449,17 @@ func (self *BridgeBodyJudge) Fold(previous *ConfigHead, state *ConfigState, fold
 		State: state, RepoKeyAt: self.RepoKeyAt, EntryTimeMs: entryTimeMs, FormedThrough: formedThrough, Settings: self.Settings,
 	}, foldedThrough)
 }
+
+// Whether a statement unfolded at state waits for a generation the judge does not hold and is old enough that a fold at
+// state's own entry would freeze it void, were that generation never formed: what a writer reads gkm for.
+func (self *BridgeBodyJudge) waitsUnformed(state *ConfigState) bool {
+	waitMs := bridgeLedgerSettingsOrDefault(self.Settings).UnformedVoidWait.Milliseconds()
+	repoKeyAt := self.repoKeyAt()
+	return slices.ContainsFunc(state.Bridge().Statements(), func(statement *BridgeLogStatement) bool {
+		generation, err := ConfigSealedGeneration(statement.SealedBody)
+		if err != nil || state.timeMs < statement.TimeMs || uint64(state.timeMs-statement.TimeMs) < uint64(waitMs) {
+			return false
+		}
+		return repoKeyAt(generation) == nil
+	})
+}

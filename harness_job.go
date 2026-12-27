@@ -9,7 +9,6 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -19,16 +18,19 @@ import (
 // Per-agent job ids and the ordered admission queue. The same lock protects every job in the set.
 type harnessJobs struct {
 	stateLock sync.Mutex
-	active    int
-	queued    []*harnessJob
-	idJobs    map[string]*harnessJob
-	changed   chan struct{}
-	workers   sync.WaitGroup
+	// jobs with a slot; a call still in the foreground is no job and is not counted
+	active  int
+	queued  []*harnessJob
+	idJobs  map[string]*harnessJob
+	changed chan struct{}
+	workers sync.WaitGroup
 }
 
 // A single execution, still tied to its originating tool call after promotion.
 type harnessJob struct {
 	schedule *programScheduledRun
+	entered  bool
+	limited  bool
 	early    *harnessEarlyRead
 	agent    *harnessAgent
 	call     *HarnessPiToolCall
@@ -41,10 +43,14 @@ type harnessJob struct {
 	foreground chan *harnessCallResult
 	done       chan struct{}
 	// All following fields are protected by agent.jobs.stateLock.
-	id           string
-	slot         bool
-	stopped      bool
-	partial      string
+	id      string
+	slot    bool
+	counted bool
+	stopped bool
+	partial string
+	// how many of its crossings wait for the person, and whether its foreground limit ended meanwhile (stay)
+	staying      int
+	limitOver    bool
 	snapshot     func() string
 	stopProgress func() bool
 	lastOutput   string
@@ -55,7 +61,15 @@ type harnessJob struct {
 	finished     time.Time
 	revision     uint64
 	lastStatus   string
-	consumed     bool
+	// the result is in the conversation, and whether the model answered after that
+	consumed bool
+	read     bool
+	// the open thread that keeps the result until the model reads it
+	threadId Id
+	// the completion reached the agent's queue, or could not (harness_agent_rest.go)
+	told bool
+	// the person stopped it (harness_run_act.go)
+	personStopped bool
 }
 
 // The model-visible output, without the tool's private event details.
@@ -66,7 +80,14 @@ type harnessJobView struct {
 	SoFar  string `json:"so_far,omitempty"`
 	Result string `json:"result,omitempty"`
 	Error  bool   `json:"error,omitempty"`
+	// "person": they stopped it themselves (harness_run_act.go), so the agent doesn't start it again by itself
+	StoppedBy string `json:"stopped_by,omitempty"`
+	// The tool whose answer gave the whole result earlier in the run, on a message that leaves it out.
+	GivenBy string `json:"given_by,omitempty"`
 }
+
+// How the message of a completed job opens, before its view.
+const harnessJobNoticePrefix = "Job result\n"
 
 // Wake every observer of the preceding snapshot.
 func (self *harnessJobs) changedWithLock() {
@@ -105,31 +126,110 @@ func (self *harnessJobs) fillWithLock(limit int) {
 		next := self.queued[0]
 		self.queued = slices.Delete(self.queued, 0, 1)
 		if !next.stopped {
-			next.slot = true
-			next.started = next.agent.harness.clock.Now()
-			self.active += 1
-			close(next.ready)
+			next.startWithLock()
+			next.countWithLock()
 		}
 	}
+}
+
+// The call runs from now on.
+func (self *harnessJob) startWithLock() {
+	self.slot = true
+	self.started = self.agent.harness.clock.Now()
+	close(self.ready)
+}
+
+// The running call is one of the agent's jobs from now on.
+func (self *harnessJob) countWithLock() {
+	if self.slot && !self.counted {
+		self.counted = true
+		self.agent.jobs.active += 1
+	}
+}
+
+// The call runs no more, and gives back the slot a job held.
+func (self *harnessJob) leaveWithLock() {
+	if self.counted {
+		self.agent.jobs.active -= 1
+	}
+	self.slot, self.counted = false, false
+}
+
+// A queued or promoted call may outlive the reporting turn. Acquire its
+// reservation once, before publishing an id or admitting work.
+func (self *harnessJob) enter() error {
+	if self.entered {
+		return nil
+	}
+	schedule := self.agent.run.schedule
+	if err := schedule.enter(); err != nil {
+		return err
+	}
+	self.schedule, self.entered = schedule, true
+	return nil
+}
+
+// Publish a call that waits for room on a host, which holds no slot yet, so
+// that a full host holds up neither the batch nor the turn (K-97).
+func (self *harnessJob) hold() error {
+	if err := self.enter(); err != nil {
+		return err
+	}
+	jobs := &self.agent.jobs
+	jobs.stateLock.Lock()
+	if self.queuedAt.IsZero() {
+		self.queuedAt = self.agent.harness.clock.Now()
+	}
+	if self.id == "" {
+		self.why = "queued"
+		self.publishWithLock()
+	}
+	event := self.eventWithLock()
+	jobs.stateLock.Unlock()
+	self.emitUpdate(event)
+	return nil
+}
+
+// Give up the slot of a call its host stopped to recover memory. The same
+// job keeps its keys and waits for room again.
+func (self *harnessJob) requeue() {
+	jobs := &self.agent.jobs
+	limit := self.agent.harness.jobLimit()
+	jobs.stateLock.Lock()
+	if self.slot {
+		self.leaveWithLock()
+		self.ready = make(chan struct{})
+		self.queuedAt, self.started = self.agent.harness.clock.Now(), time.Time{}
+		self.snapshot, self.partial = nil, ""
+		jobs.fillWithLock(limit)
+	}
+	event := self.eventWithLock()
+	jobs.stateLock.Unlock()
+	self.emitUpdate(event)
 }
 
 // This point is reached only after the ordinary approval, tier, profile
 // and key checks, directly before Execute. A parked call never starts a job.
 func (self *harnessJob) begin(ctx context.Context) error {
-	// A queued or promoted call may outlive the reporting turn. Acquire
-	// its reservation before publishing an id or admitting work.
-	schedule := self.agent.run.schedule
-	if err := schedule.enter(); err != nil {
+	if err := self.enter(); err != nil {
 		return err
 	}
-	self.schedule = schedule
 	jobs := &self.agent.jobs
-	settings := self.agent.harness.settings
 	jobs.stateLock.Lock()
-	self.queuedAt = self.agent.harness.clock.Now()
-	limit := self.agent.harness.jobLimit()
-	preempt := jobs.enqueueWithLock(self, limit)
-	jobs.fillWithLock(limit)
+	if self.queuedAt.IsZero() {
+		self.queuedAt = self.agent.harness.clock.Now()
+	}
+	var preempt context.CancelFunc
+	if self.background || self.id != "" {
+		limit := self.agent.harness.jobLimit()
+		preempt = jobs.enqueueWithLock(self, limit)
+		jobs.fillWithLock(limit)
+	} else {
+		// Only jobs are limited (§34.6). A response's calls start together,
+		// however many they are, and one that outlives its foreground limit
+		// is counted then.
+		self.startWithLock()
+	}
 	if !self.slot || self.background {
 		self.why = "background"
 		if !self.slot {
@@ -150,27 +250,84 @@ func (self *harnessJob) begin(ctx context.Context) error {
 		return err
 	}
 	jobs.stateLock.Lock()
-	timed := self.id == ""
+	timed := self.id == "" && !self.limited
+	self.limited = self.limited || timed
 	event = self.eventWithLock()
 	jobs.stateLock.Unlock()
 	self.emitUpdate(event)
 	if timed {
-		deadline := self.started.Add(settings.parallelFor(self.agent.controls).JobForegroundLimit)
-		jobs.workers.Go(func() {
-			_ = self.agent.harness.Wait(ctx, &HarnessWait{Row: "K-21", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: self.call.Name, AgentId: self.agent.id, RunId: self.agent.run.Id(), CallId: self.call.Id, Deadline: deadline}, self.done, func() error {
-				jobs.stateLock.Lock()
-				if self.result == nil && !self.stopped && ctx.Err() == nil {
-					self.why = "foreground_limit"
-					self.publishWithLock()
-				}
-				event := self.eventWithLock()
-				jobs.stateLock.Unlock()
-				self.emitUpdate(event)
-				return nil
-			})
-		})
+		self.limitForeground(ctx, self.started)
 	}
 	return nil
+}
+
+// The foreground call becomes a job JobForegroundLimit after since, unless it has ended.
+func (self *harnessJob) limitForeground(ctx context.Context, since time.Time) {
+	jobs, harness := &self.agent.jobs, self.agent.harness
+	deadline := since.Add(harness.settings.parallelFor(self.agent.controls).JobForegroundLimit)
+	jobs.workers.Go(func() {
+		_ = harness.Wait(ctx, &HarnessWait{Row: "K-21", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: self.call.Name, AgentId: self.agent.id, RunId: self.agent.run.Id(), CallId: self.call.Id, Deadline: deadline}, self.done, func() error {
+			jobs.stateLock.Lock()
+			if self.result == nil && !self.stopped && ctx.Err() == nil {
+				if 0 < self.staying {
+					self.limitOver = true
+					jobs.changedWithLock()
+				} else {
+					self.why = "foreground_limit"
+					self.publishWithLock()
+					self.countWithLock()
+				}
+			}
+			event := self.eventWithLock()
+			jobs.stateLock.Unlock()
+			self.emitUpdate(event)
+			return nil
+		})
+	})
+}
+
+// Whether the call is a job, whose run goes on. Nil is none.
+func (self *harnessJob) published() bool {
+	if self == nil {
+		return false
+	}
+	self.agent.jobs.stateLock.Lock()
+	defer self.agent.jobs.stateLock.Unlock()
+	return self.id != ""
+}
+
+// Keeps the call in the foreground until the answered func it returns is called once, from where its limit starts
+// again. For a crossing (§7.8): the person's yes is for the entry the run stands at, and the run goes on from there
+// when the call becomes a job, which would void a yes they took longer than the limit to give. Nil stays too, for a
+// call no job runs.
+func (self *harnessJob) stay(ctx context.Context) (answered func()) {
+	if self == nil {
+		return func() {}
+	}
+	jobs := &self.agent.jobs
+	jobs.stateLock.Lock()
+	defer jobs.stateLock.Unlock()
+	self.staying += 1
+	return func() {
+		jobs.stateLock.Lock()
+		self.staying -= 1
+		again := self.staying == 0 && self.limitOver
+		if again {
+			self.limitOver = false
+		}
+		jobs.stateLock.Unlock()
+		if again {
+			self.limitForeground(ctx, self.agent.harness.clock.Now())
+		}
+	}
+}
+
+// What of the job's output shows within limit bytes, checked whole before a part of it is left out.
+func (self *harnessJob) excerpt(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	return harnessJobExcerpt(self.agent.run.checkedText(text), limit)
 }
 
 // Keep the head and tail on character boundaries even for a narrow card.
@@ -231,10 +388,16 @@ func (self *harnessJob) viewWithLock() (*harnessJobView, bool) {
 	if self.stopped {
 		view.Status = "stopping"
 	}
+	if self.personStopped {
+		view.StoppedBy = "person"
+	}
 	if self.result == nil {
 		view.SoFar = self.partial
 		if self.snapshot != nil {
 			view.SoFar = self.snapshot()
+		}
+		if !self.stopped {
+			view.SoFar = self.agent.run.checkedSoFar(view.SoFar)
 		}
 		return view, view.SoFar != ""
 	}
@@ -266,7 +429,7 @@ func (self *harnessJob) publishWithLock() {
 	self.id = NewId().String()
 	jobs.idJobs[self.id] = self
 	view, untrusted := self.viewWithLock()
-	view.SoFar = harnessJobExcerpt(view.SoFar, self.agent.harness.settings.JobExcerptByteCount)
+	view.SoFar = self.excerpt(view.SoFar, self.agent.harness.settings.JobExcerptByteCount)
 	data, _ := json.Marshal(view)
 	self.foreground <- &harnessCallResult{toolCall: self.call, keep: true, text: string(data), details: data, untrusted: untrusted, isReceipt: true}
 	jobs.changedWithLock()
@@ -287,7 +450,7 @@ func (self *harnessJob) finish(result *harnessCallResult) {
 		}
 		if self.snapshot != nil {
 			if self.stopped {
-				self.partial = self.snapshot()
+				self.partial = self.agent.run.checkedStart(self.snapshot())
 			}
 			self.snapshot = nil
 		}
@@ -295,8 +458,7 @@ func (self *harnessJob) finish(result *harnessCallResult) {
 		close(self.done)
 		self.finished = self.agent.harness.clock.Now()
 		if self.slot {
-			self.slot = false
-			jobs.active -= 1
+			self.leaveWithLock()
 		} else if i := slices.Index(jobs.queued, self); i >= 0 {
 			jobs.queued = slices.Delete(jobs.queued, i, i+1)
 		}
@@ -320,6 +482,7 @@ func (self *harnessJob) finish(result *harnessCallResult) {
 
 // The tool and the response both permit the completion to reach the model.
 func (self *harnessJob) deliverCompletion() {
+	defer self.tell()
 	// A delivered completion is a message. A cut early job takes the
 	// other path and journals its own sibling before dropping its links.
 	self.result.files.discard()
@@ -330,15 +493,15 @@ func (self *harnessJob) deliverCompletion() {
 	jobs.stateLock.Unlock()
 	self.emitUpdate(event)
 	limit := self.agent.harness.settings.JobExcerptByteCount
-	view.Result = harnessJobExcerpt(view.Result, limit)
-	view.SoFar = harnessJobExcerpt(view.SoFar, limit)
+	view.Result = self.excerpt(view.Result, limit)
+	view.SoFar = self.excerpt(view.SoFar, limit)
 	data, err := json.Marshal(view)
 	if err != nil {
 		return
 	}
 	origin := HarnessRunOrigin(self.agent.run.Id(), self.agent.id, untrusted)
 	origin.work = self.work
-	if err := self.agent.deliverWake(self.agent.lifeCtx, &harnessQueued{wake: true, origin: origin, text: fmt.Sprintf("Job result\n%s", data),
+	if err := self.agent.deliverWake(self.agent.lifeCtx, &harnessQueued{wake: true, origin: origin, text: harnessJobNoticePrefix + string(data),
 		job: self.id, resultOf: []string{self.call.Id}}); err != nil && self.agent.lifeCtx.Err() == nil {
 		self.agent.harness.log.Warningf("[harness]a job result was not delivered: %v", err)
 	}
@@ -371,7 +534,7 @@ func (self *harnessAgent) runJobCall(ctx context.Context, call *HarnessPiToolCal
 	// The inline result already has a persisted read on this exact job.
 	// A published view or independently constructed result has no witness.
 	if result.untrusted && result.taintJob != job {
-		if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+		if err := self.run.taintReading(ctx, result.text); err != nil {
 			return &harnessCallResult{toolCall: call, isError: true, keep: true, text: "The job's untrusted output could not be marked."}
 		}
 	}
@@ -396,7 +559,7 @@ func (self *harnessJob) eventWithLock() *HarnessEvent {
 	if view.Result != "" && (output == "" || !self.stopped) {
 		output = view.Result
 	}
-	output = harnessJobExcerpt(output, self.agent.harness.settings.JobExcerptByteCount)
+	output = self.excerpt(output, self.agent.harness.settings.JobExcerptByteCount)
 	if self.lastStatus == view.Status && self.lastOutput == output {
 		return nil
 	}

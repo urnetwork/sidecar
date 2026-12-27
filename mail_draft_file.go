@@ -14,9 +14,11 @@
 //	            deposit's own bound. A domain's own bound is the check's to say (MailClient.CheckSend)
 //	gone        with the draft: dropped, sent or erased. The component's sweep takes those of a draft that was never kept
 //	browser     a page holds them in memory alone, and they end with it (MailDraftSettings.FilesInMemory)
+//	paired      a paired device keeps them as this one does, and brings them to its receiver when the message is sent
+//	            (mail_remote_files.go)
+//	sent on     the files of a message that is sent on are attached as any other, read from it by the app or by ur
 //
-// No agent attaches one: a harness's send with files is refused, and a paired device's too, since its receiver has none
-// of this device's files.
+// No agent attaches one: a harness's send with files is refused.
 
 package sidecar
 
@@ -41,8 +43,6 @@ var (
 	ErrMailDraftFilesTooLarge = errors.New("mail: the files are more than one message takes")
 	// A file attached to a draft is not here, or not as it was attached.
 	ErrMailDraftFileAbsent = errors.New("mail: a file of the message is not on this device")
-	// A device paired with the mail receiver sends no files yet.
-	ErrMailRemoteSendFiles = errors.New("mail: files are sent on the device that has the mail")
 )
 
 // A file attached to a draft. Never logged.

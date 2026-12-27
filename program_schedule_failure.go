@@ -94,7 +94,7 @@ func programScheduleReasonOf(err error) string {
 	if errors.Is(err, ErrScheduledPlanLimit) {
 		return ProgramScheduleReasonPlanLimit
 	}
-	if errors.Is(err, ErrScheduledPlanEnded) || errors.Is(err, ErrPlanNotConnected) || errors.Is(err, ErrProgramPlanChoice) ||
+	if errors.Is(err, ErrScheduledPlanEnded) || errors.Is(err, ErrScheduledPlanBackground) || errors.Is(err, ErrPlanNotConnected) || errors.Is(err, ErrProgramPlanChoice) ||
 		errors.Is(err, ErrScheduledKeyEnded) || errors.Is(err, ErrScheduledKeyUnbounded) {
 		return ProgramScheduleReasonModel
 	}
@@ -135,8 +135,9 @@ func programScheduleReasonOf(err error) string {
 			return ProgramScheduleReasonProvider
 		case ProgramRunRefusedDisclosure:
 			return ProgramScheduleReasonModel
-		case ProgramRunRefusedBudget:
-			return ProgramScheduleReasonBudget
+		case ProgramRunRefusedCeilings:
+			// nothing started, and the next time may read them
+			return ProgramScheduleReasonUnfinished
 		}
 		return ProgramScheduleReasonProgram
 	}
@@ -192,7 +193,7 @@ func programScheduleInferReason(failure *InferError) string {
 // that ended with its process, and a skipped time are no failures.
 func programScheduleFailed(body *protocol.ProgramScheduleBody) bool {
 	switch body.GetLastOutcome() {
-	case ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+	case ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
 		return body.GetOffReason() != "" && body.GetOffReason() != ProgramScheduleReasonAborted
 	}
 	return false

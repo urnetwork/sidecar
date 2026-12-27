@@ -137,7 +137,7 @@ func TestMailSearchJoinAnswersFromFlagsAndScores(t *testing.T) {
 	if flagsOf(testMailMailboxId, month, 2) != nil {
 		t.Fatal("a join that never synced answered")
 	}
-	if join.pinRepo(testMailMailboxId) != nil {
+	if join.pinRepo(testMailMailboxId) != nil || join.names(testMailMailboxId) {
 		t.Fatal("unopened mailbox accepted as a search view")
 	}
 	if err := join.Sync(ctx); err != nil {
@@ -197,7 +197,18 @@ func TestMailSearchJoinAnswersFromFlagsAndScores(t *testing.T) {
 		t.Fatal("refresh must establish new hits without reopening the previous table")
 	}
 	testMailFlag(t, mailbox, 1, &MailFlagChange{Month: month, MessageId: testMailId(1), Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: false})
+	// an indexer serves its member's other devices from the last whole table, past its age and a write
+	if !join.names(testMailMailboxId) || !join.names(testMailGroupId) || join.names(NewId()) {
+		t.Fatal("the last whole table must name the mailbox and its groups")
+	}
 	clock.now = clock.now.Add(DefaultMailSearchSettings().RefreshInterval)
+	if join.pinRepo(testMailMailboxId) != nil || !join.names(testMailMailboxId) {
+		t.Fatal("age ends the local view and must not end what a remote search is served under")
+	}
+	join.Invalidate()
+	if !join.names(testMailGroupId) {
+		t.Fatal("a write ended what a remote search is served under")
+	}
 	if err := join.Sync(ctx); err != nil || flagsOf(testMailMailboxId, month, 1).Trash {
 		t.Fatalf("a sync past the interval: %v", err)
 	}

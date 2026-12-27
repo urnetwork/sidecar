@@ -103,6 +103,8 @@ type recordEvsWorld struct {
 	ownerId sidecar.Id
 	// run before a filed statement lands, nil for none
 	beforeLand func(signerId sidecar.Id, signedType bridge.SignedType, body proto.Message)
+	// what evs refuses a request with in place of serving it, unspecified to serve it, nil for every one
+	refuse func(request *http.Request, body []byte) protocol.EvsRefusalCode
 	// called after a request is served, before its answer goes back: an error loses the answer, as a crash would
 	afterServe func(request *http.Request) error
 	// every request a device sent, its route alone
@@ -355,7 +357,7 @@ func (self *recordEvsWorld) NewRepo(ctx context.Context) (sidecar.Id, error) {
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: self.networkId.Bytes(), OwnerMemberId: memberId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: self.networkId.Bytes(), OwnerMemberId: memberId.Bytes(),
 	})
 	if err != nil {
 		return sidecar.Id{}, err
@@ -470,6 +472,27 @@ func (self *recordEvsWorld) RoundTrip(request *http.Request) (*http.Response, er
 		defer self.stateLock.Unlock()
 		self.requests = append(self.requests, request.Method+" "+request.URL.Path)
 	}()
+	refuse := func() func(request *http.Request, body []byte) protocol.EvsRefusalCode {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.refuse
+	}()
+	if refuse != nil && request.Body != nil {
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			return nil, err
+		}
+		request.Body = io.NopCloser(bytes.NewReader(body))
+		if code := refuse(request, body); code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+			answer, err := proto.Marshal(&protocol.EvsRefusalReply{Code: code})
+			if err != nil {
+				return nil, err
+			}
+			return &http.Response{
+				StatusCode: http.StatusConflict, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(answer)), Request: request,
+			}, nil
+		}
+	}
 	recorder := httptest.NewRecorder()
 	self.engine.Handler().ServeHTTP(recorder, request)
 	if strings.HasSuffix(request.URL.Path, "/read") {
@@ -1375,6 +1398,60 @@ func TestRecordEvsStreamsRetryAfterALostAnswerSendsTheSameStatement(t *testing.T
 	}
 }
 
+// A push that the store refused as it moves, which is no refusal of the push: it is built anew for the store that
+// answers next, on the head that one has, and commits there once under its push id (HOME-4).
+func TestRecordEvsStreamsBuildsAnewWhatAMovingStoreRefused(t *testing.T) {
+	world := newRecordEvsWorld(t)
+	repoId, err := world.NewRepo(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writerId := sidecar.NewId()
+	if err := world.Grant(repoId, writerId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	streams := world.streamsOn(writerId, world.newClient(writerId, sidecartest.NewFakeStore().Root()), sidecartest.NewFakeStore().Root())
+	push := recordEvsWorldPush(world, writerId, "e/0/0/1", "e/0/0/2")
+	moving := true
+	statements := map[bool][][]byte{}
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.refuse = func(request *http.Request, body []byte) protocol.EvsRefusalCode {
+			if !strings.HasSuffix(request.URL.Path, "/push") {
+				return protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+			}
+			sent := &protocol.EvsPushRequest{}
+			if err := proto.Unmarshal(body, sent); err != nil {
+				t.Error(err)
+			}
+			statements[moving] = append(statements[moving], sent.GetStatement())
+			if moving {
+				return protocol.EvsRefusalCode_EVS_REFUSAL_MOVING
+			}
+			return protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+		}
+	}()
+	if _, err := streams.Append(t.Context(), repoId, push); err == nil || len(statements[true]) == 0 {
+		t.Fatalf("the moving store took the push: %v, %d posts", err, len(statements[true]))
+	}
+	moving = false
+	commit, err := streams.Append(t.Context(), repoId, push)
+	if err != nil || len(statements[false]) != 1 {
+		t.Fatalf("the push at the next store: %v, %d posts", err, len(statements[false]))
+	}
+	if slices.ContainsFunc(statements[true], func(old []byte) bool { return bytes.Equal(old, statements[false][0]) }) {
+		t.Fatal("a push that no store took went as it was built for the store that moved")
+	}
+	versions, err := streams.ReadStream(t.Context(), repoId, writerId, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 1 || versions[0].PushId != push.PushId || versions[0].Version != commit.Version {
+		t.Fatalf("the stream reads %+v", versions)
+	}
+}
+
 // A push of the stream's entries from through to, each at section 5.2's path for its counter, all keyed by one row of
 // the push's slot: what a writer that drew those counters appends.
 func recordEvsWorldCounterPush(world *recordEvsWorld, writerId sidecar.Id, from uint64, to uint64) *sidecar.RecordStreamPush {
@@ -1792,6 +1869,79 @@ func (self *recordEvsWorld) liveVaults() []sidecar.Id {
 		}
 	}
 	return live
+}
+
+// A daemon's evs client files nothing by itself, so the vault's statements are the confirmed command's: without one
+// nothing is filed, and with one the same filing goes on, its losing vault's RepoDelete{now} included. `ur models set`
+// failed on every computer whose daemon is ur's own until another device had made the member's vault.
+func TestRecordVaultEnsureFilesByAConfirmedCommand(t *testing.T) {
+	world := newRecordEvsWorld(t)
+	sidecarId, store := sidecar.NewId(), sidecartest.NewFakeStore().Root()
+	client := world.newClient(sidecarId, sidecartest.NewFakeStore().Root(), func(args *sidecar.EvsClientArgs) { args.FileStatement = nil })
+	filed := []bridge.SignedType{}
+	other := world.vault(sidecar.NewId(), sidecartest.NewFakeStore().Root())
+	var otherVaultId sidecar.Id
+	var otherErr error
+	command := func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+		if len(filed) == 0 {
+			// another device's vault lands first
+			otherVaultId, otherErr = other.Ensure(ctx)
+		}
+		filed = append(filed, kind)
+		return world.fileStatement(sidecarId)(ctx, kind, body)
+	}
+	vault := func(fileStatement sidecar.EvsFileStatementFunction) *sidecar.RecordVault {
+		vault, err := sidecar.NewRecordVault(&sidecar.RecordVaultArgs{
+			SidecarId: sidecarId, Client: client, FileStatement: fileStatement, Auth: func() sidecar.RecordAuthView { return recordEvsWorldAuth{world: world} },
+			Authority: recordEvsWorldVaultAuthority{world: world}, Store: store, Clock: &recordEvsWorldClock{clock: world.clock},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return vault
+	}
+	if _, err := vault(nil).Ensure(t.Context()); !errors.Is(err, sidecar.ErrEvsNoStatementPoster) || len(world.liveVaults()) != 0 {
+		t.Fatalf("with no command: %v, and the vaults are %v", err, world.liveVaults())
+	}
+	vaultId, err := vault(command).Ensure(t.Context())
+	if err != nil || otherErr != nil {
+		t.Fatalf("with a command: %v, and the other device: %v", err, otherErr)
+	}
+	if live := world.liveVaults(); len(live) != 1 || live[0] != otherVaultId || vaultId != otherVaultId {
+		t.Fatalf("the vaults left are %v, the devices answer %s and %s", live, vaultId, otherVaultId)
+	}
+	if !slices.Equal(filed, []bridge.SignedType{bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_DELETE}) {
+		t.Fatalf("the command filed %v", filed)
+	}
+}
+
+// A daemon's device that found no vault and could file none takes the vault another device makes meanwhile, and leaves no
+// filing of its own that a later confirmed command would go on with.
+func TestRecordVaultEnsureWithNoPosterTakesAnotherDevicesVault(t *testing.T) {
+	world := newRecordEvsWorld(t)
+	sidecarId, store := sidecar.NewId(), sidecartest.NewFakeStore().Root()
+	vault, err := sidecar.NewRecordVault(&sidecar.RecordVaultArgs{
+		SidecarId: sidecarId,
+		Client:    world.newClient(sidecarId, sidecartest.NewFakeStore().Root(), func(args *sidecar.EvsClientArgs) { args.FileStatement = nil }),
+		Auth:      func() sidecar.RecordAuthView { return recordEvsWorldAuth{world: world} },
+		Authority: recordEvsWorldVaultAuthority{world: world}, Store: store, Clock: &recordEvsWorldClock{clock: world.clock},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vault.Ensure(t.Context()); !errors.Is(err, sidecar.ErrEvsNoStatementPoster) {
+		t.Fatalf("with no vault and no poster: %v", err)
+	}
+	other, err := world.vault(sidecar.NewId(), sidecartest.NewFakeStore().Root()).Ensure(t.Context())
+	if err != nil {
+		t.Fatalf("the other device: %v", err)
+	}
+	if vaultId, err := vault.Ensure(t.Context()); err != nil || vaultId != other {
+		t.Fatalf("with the other device's vault %s: %s, %v", other, vaultId, err)
+	}
+	if live := world.liveVaults(); len(live) != 1 || live[0] != other {
+		t.Fatalf("the vaults are %v", live)
+	}
 }
 
 // Two devices of one member race to make its vault: the second files its RepoCreate while the first's is on its way,

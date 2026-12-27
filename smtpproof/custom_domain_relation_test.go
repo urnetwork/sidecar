@@ -23,11 +23,13 @@ const (
 	testCustomDomainRelationId       = "aaaaaaaaaaaaaaaaaaaaaaaaaa@" + testCustomDomainRelationDomain
 )
 
-// A selector of the custom domain over the run's key.
-type testCustomDomainRelationSigner struct{}
+// A selector of the custom domain over the run's key, under the name the domain answers.
+type testCustomDomainRelationSigner struct {
+	selector string
+}
 
 func (self testCustomDomainRelationSigner) DkimSelector() string {
-	return testCustomDomainRelationSelector
+	return self.selector
 }
 func (self testCustomDomainRelationSigner) DkimDomain() string { return testCustomDomainRelationDomain }
 func (self testCustomDomainRelationSigner) SignDkim(digest []byte) ([]byte, error) {
@@ -95,6 +97,41 @@ func TestCustomDomainEnvelopeIsProvenAtTheEdgesEnvelopeDomain(t *testing.T) {
 // Z5's literal d= is header_from_domain: the sender's custom-domain message passes Z5 under its own From domain, and
 // the same octets fail it under the network's, since its From and d= are not the network's.
 func TestCustomDomainHeaderBlockSatisfiesZ5UnderItsOwnDomain(t *testing.T) {
+	signed := testCustomDomainRelationSigned(t, testCustomDomainRelationSelector)
+	headerEnd := bytes.Index(signed, []byte("\r\n\r\n")) + 4
+	preamble := testCustomDomainRelationPreamble("b."+testCustomDomainRelationNetwork, uint64(len(signed)))
+	if err := checkHeaderBlock(signed[:headerEnd], preamble); err != nil {
+		t.Fatalf("Z5 under the custom domain: %v", err)
+	}
+	preamble.headerFromDomain = testCustomDomainRelationNetwork
+	if err := checkHeaderBlock(signed[:headerEnd], preamble); err == nil {
+		t.Fatal("Z5 passed a custom-domain message under the network's domain")
+	}
+}
+
+// Z5's literal s= is dkim_selector: a domain that delegates ur._domainkey signs under <sel>.ur, which the preamble
+// declares whole; one naming <sel> alone fails.
+func TestCustomDomainHeaderBlockSatisfiesZ5UnderItsDelegatedSelector(t *testing.T) {
+	selector := testCustomDomainRelationSelector + ".ur"
+	signed := testCustomDomainRelationSigned(t, selector)
+	headerEnd := bytes.Index(signed, []byte("\r\n\r\n")) + 4
+	preamble := testCustomDomainRelationPreamble("b."+testCustomDomainRelationNetwork, uint64(len(signed)))
+	preamble.dkimSelector = selector
+	if err := checkSessionPreamble(preamble); err != nil {
+		t.Fatalf("the preamble naming %s: %v", selector, err)
+	}
+	if err := checkHeaderBlock(signed[:headerEnd], preamble); err != nil {
+		t.Fatalf("Z5 under %s: %v", selector, err)
+	}
+	preamble.dkimSelector = testCustomDomainRelationSelector
+	if err := checkHeaderBlock(signed[:headerEnd], preamble); err == nil {
+		t.Fatal("Z5 passed a message signed under another selector than the preamble's")
+	}
+}
+
+// The custom domain's message as the sender assembles and signs it under selector.
+func testCustomDomainRelationSigned(t *testing.T, selector string) []byte {
+	t.Helper()
 	signTime := time.Date(2026, time.November, 20, 12, 0, 0, 0, time.UTC)
 	message := "From: Brand <news@" + testCustomDomainRelationDomain + ">\nTo: someone@shopping.example\nSubject: The catalog\n" +
 		"Message-ID: <" + testCustomDomainRelationId + ">\n\nIt is out.\n"
@@ -108,7 +145,7 @@ func TestCustomDomainHeaderBlockSatisfiesZ5UnderItsOwnDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 	signed, err := sidecar.SmtpDkimSign(wire, &sidecar.SmtpDkimSignArgs{
-		Signer:        testCustomDomainRelationSigner{},
+		Signer:        testCustomDomainRelationSigner{selector: selector},
 		Issued:        &sidecar.SmtpIssuedHeaders{XUrRef: testAssembleRelationXUrRef, FeedbackId: testAssembleRelationFeedback},
 		SignTime:      signTime,
 		ExpireTimeout: 7 * 24 * time.Hour,
@@ -116,13 +153,5 @@ func TestCustomDomainHeaderBlockSatisfiesZ5UnderItsOwnDomain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	headerEnd := bytes.Index(signed, []byte("\r\n\r\n")) + 4
-	preamble := testCustomDomainRelationPreamble("b."+testCustomDomainRelationNetwork, uint64(len(signed)))
-	if err := checkHeaderBlock(signed[:headerEnd], preamble); err != nil {
-		t.Fatalf("Z5 under the custom domain: %v", err)
-	}
-	preamble.headerFromDomain = testCustomDomainRelationNetwork
-	if err := checkHeaderBlock(signed[:headerEnd], preamble); err == nil {
-		t.Fatal("Z5 passed a custom-domain message under the network's domain")
-	}
+	return signed
 }

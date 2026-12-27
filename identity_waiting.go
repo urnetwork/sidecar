@@ -55,6 +55,8 @@ type SidecarWaiting struct {
 	// With a Recovery whose window runs: who ends it, and when the request runs out if nobody has.
 	Activator   SidecarWaitActivator
 	RequestEnds time.Time
+	// With State waiting: the auth key that would have let it in lets no more devices in (noteAuthKeyRefused).
+	KeyRefused bool
 }
 
 // Has every new authority entry tell whoever watches the waiting state.
@@ -68,6 +70,7 @@ func init() {
 // compares.
 func (self *Sidecar) Waiting() SidecarWaiting {
 	waiting := self.logStanding()
+	waiting.KeyRefused = waiting.State == SidecarWaitWaiting && self.authKeyRefused.Load()
 	if waiting.State != SidecarWaitWaiting && waiting.State != SidecarWaitAdmitted && waiting.State != SidecarWaitRevoked {
 		return waiting
 	}
@@ -196,6 +199,7 @@ type sidecarWaitingTold struct {
 	admission SidecarStartOverAdmission
 	recovery  sidecarRecoveryTold
 	activator SidecarWaitActivator
+	refused   bool
 }
 
 // The part of a recovery whose change is worth telling.
@@ -212,7 +216,7 @@ type sidecarRecoveryTold struct {
 // Tells the host once each time Waiting is another than it heard last.
 func (self *Sidecar) tellWaiting() {
 	waiting := self.Waiting()
-	now := sidecarWaitingTold{state: waiting.State, activator: waiting.Activator}
+	now := sidecarWaitingTold{state: waiting.State, activator: waiting.Activator, refused: waiting.KeyRefused}
 	if waiting.Admission != nil {
 		now.admission = *waiting.Admission
 	}

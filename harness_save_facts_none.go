@@ -7,6 +7,14 @@ func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*Approv
 	return nil
 }
 
+func (self *sidecarAct) facts() []*ApprovalLine {
+	return nil
+}
+
+func (self *sidecarAct) saysLosses() bool {
+	return true
+}
+
 // No page runs on them either.
 func (self *Sidecar) asksInBrowser() bool {
 	return false

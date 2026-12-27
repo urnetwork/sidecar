@@ -542,6 +542,63 @@ func TestIndexViewIgnoresAnErasureSetFromANonAdmin(t *testing.T) {
 	}
 }
 
+// Marks the erasure set at ref's head as the store's listing marks one whose push was a CUT, which evs's reader took from
+// an admin at the push's own auth pin.
+func (self *testIndexRef) testMarkCut(t testing.TB) {
+	t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	versions := self.states[len(self.states)-1].files[indexErasureSetPath(false)]
+	if len(versions) == 0 {
+		t.Fatal("no erasure set at the head")
+	}
+	versions[len(versions)-1].version.cut = true
+}
+
+// §11.14's cut row: the admin whose CUT wrote the set at the head administers the repo no more. The set goes on counting,
+// so builders go on writing, held to what it lists.
+func TestIndexViewReadsAnErasureSetWhoseSignerHasGone(t *testing.T) {
+	world := testNewHeadWorld()
+	a, erased := evsTestId("writer a"), testIndexId("d", 1)
+	world.push(t, a, testLive("d", 1, 1, testHeadKeys(1, 0)))
+	eraser := testNewEraser(t, world.ref.store(evsTestId("eraser")), false, &testIndexWorldClock{world: world}, nil)
+	testCut(t, eraser, "erasure 1", &IndexCutDocument{Key: erased, Version: 1})
+	world.ref.testMarkCut(t)
+	world.admins = nil
+	view := world.view(t, a)
+	if view.erasureSetUnreadable || view.erasureSet == nil || len(view.alarms) != 0 {
+		t.Fatalf("the set of an admin who has gone: unreadable %t, %d alarms", view.erasureSetUnreadable, len(view.alarms))
+	}
+	guard, err := indexNewEpochGuard(view)
+	if err != nil || guard.listed[erased] != 1 {
+		t.Fatalf("a guard over it: %+v, %v", guard, err)
+	}
+}
+
+// §11.14's cut row, for readers: the set of an admin who has gone since goes on masking, on a device that first reads it
+// after that too.
+func TestSearchSyncReadsAnErasureSetWhoseSignerHasGone(t *testing.T) {
+	world := newTestSyncWorld(t, false)
+	world.push(t, evsTestId("writer"), "doc", 2)
+	eraser := testNewEraser(t, world.head.ref.store(evsTestId("eraser")), false, &testIndexWorldClock{world: world.head}, nil)
+	testCut(t, eraser, "erasure 1", &IndexCutDocument{Key: testIndexId("doc", 0), Version: 1})
+	world.head.ref.testMarkCut(t)
+	world.stateLock.Lock()
+	world.forgers = map[Id]bool{evsTestId("eraser"): true}
+	world.stateLock.Unlock()
+	world.round(t)
+	if signer, ok := world.malformed()[indexErasureSetPath(false)]; ok {
+		t.Fatalf("the set alarmed naming %s", signer)
+	}
+	snapshot := world.snapshot(t)
+	if snapshot.Versions() == nil {
+		t.Fatal("no version table")
+	}
+	if probed, err := snapshot.Versions().Probe(testIndexId("doc", 0), nil); err != nil || probed.ErasedThrough != 1 {
+		t.Fatalf("the set of an admin who has gone masks nothing: %+v, %v", probed, err)
+	}
+}
+
 // §11.14's cut row, for readers: a round lists a set version from a signer who may not erase bad, alarms naming that
 // signer, and the last set one who may erase signed keeps masking its documents, so a forged set unmasks nothing.
 func TestSearchSyncIgnoresAForgedErasureSet(t *testing.T) {

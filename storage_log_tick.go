@@ -13,8 +13,11 @@
 //	             one the log goes on refusing
 //	reaps        the ephemeral admissions whose clients api's identity lookup (§5.15) shows gone, asked every five
 //	             minutes while one stands. An admission api shows nothing about, one whose device never enrolled, stays
+//	resume       the store's queue is in memory, so an opened store schedules every open proposal again, at once where its
+//	             window ran while the holder was away. A run that could not read the log yet, or that was cut off, is the
+//	             queue's to repeat
 //
-// Both are jobs of the store's queue (storage_tasks.go), which a restart loses and the next opening schedules again.
+// All are jobs of the store's queue (storage_tasks.go), which a restart loses and the next opening schedules again.
 // An app's or a page's store runs them only while it is open, so a window that ends meanwhile is activated at the next
 // opening, by an entry with that time. A log that waits for a restore takes no tick, nor does one that moved away.
 
@@ -35,6 +38,8 @@ import (
 
 // The jobs' names in the store's queue.
 const (
+	// Schedules what the log holds, once, as the store opens.
+	StorageLogTickResumeTaskName = "config_log.tick_resume"
 	StorageLogActivationTaskName = "config_log.activation"
 	StorageLogReapTaskName       = "config_log.reap"
 )
@@ -83,8 +88,10 @@ type StorageLogTicksArgs struct {
 	NetworkId Id
 	// The store's queue, which the jobs are registered in.
 	Tasks Tasks
-	// nil is real time.
+	// The queue's. nil is real time.
 	Clock Clock
+	// What the log's entries take, the queue's own in every release. nil is Clock.
+	LogClock Clock
 	// nil reaps nothing.
 	ClientsGone StorageLogClientsGone
 	// Whether a proposal may be activated here at all, asked beside the verifier's verdict: a restored store's lock-down
@@ -103,6 +110,7 @@ type StorageLogTicks struct {
 	networkId   Id
 	tasks       Tasks
 	clock       Clock
+	logClock    Clock
 	clientsGone StorageLogClientsGone
 	activates   func(state *ConfigState, proposalId []byte) bool
 	log         Logger
@@ -132,23 +140,37 @@ func NewStorageLogTicks(ctx context.Context, args *StorageLogTicksArgs) *Storage
 
 		refusalCounts: map[string]int{},
 	}
+	ticks.logClock = args.LogClock
+	if ticks.logClock == nil {
+		ticks.logClock = ticks.clock
+	}
 	if ticks.activates == nil {
 		ticks.activates = func(*ConfigState, []byte) bool { return true }
 	}
+	ticks.tasks.Register(StorageLogTickResumeTaskName, ticks.resume)
 	ticks.tasks.Register(StorageLogActivationTaskName, ticks.activate)
 	ticks.tasks.Register(StorageLogReapTaskName, ticks.reap)
 	return ticks
 }
 
-// Schedules what the log holds as its store opens. A log that is not there yet, or cannot be read yet, schedules
-// nothing: its next entry does.
+// Asks for the resume, which reads the log off the opening store's goroutine.
 func (self *StorageLogTicks) Start() {
-	state, err := self.sequencer.State(self.ctx, self.networkId)
+	self.scheduleAt(StorageLogTickResumeTaskName, nil, self.logClock.Now())
+}
+
+// The resume's job: schedules what the log holds. A log not readable yet, mid-adoption say, fails the run, which the queue
+// repeats; one that waits for its restore schedules nothing: the restored run's landing does.
+func (self *StorageLogTicks) resume(ctx context.Context, _ []byte) error {
+	state, err := self.sequencer.State(ctx, self.networkId)
+	if errors.Is(err, ErrConfigRestoreRequired) {
+		self.log.Warningf("[storage]the log's ticks wait for its restore: %s", err)
+		return nil
+	}
 	if err != nil {
-		self.log.Warningf("[storage]the log's ticks wait for its next entry: %s", err)
-		return
+		return err
 	}
 	self.schedule(state)
+	return nil
 }
 
 // The sequencer's Landed hook. It runs under the log's gate, so it only schedules.
@@ -167,15 +189,16 @@ func (self *StorageLogTicks) schedule(state *ConfigState) {
 		self.scheduleAt(StorageLogActivationTaskName, row.GetProposalId(), time.UnixMilli(row.GetWindowTimeMs()).Add(window))
 	}
 	if self.clientsGone != nil && 0 < len(storageLogEphemeralAdmissions(state)) {
-		self.scheduleAt(StorageLogReapTaskName, nil, self.clock.Now().Add(self.settings.ReapInterval))
+		self.scheduleAt(StorageLogReapTaskName, nil, self.logClock.Now().Add(self.settings.ReapInterval))
 	}
 }
 
 // Schedules one job of a proposal, or of the log for nil args. A queue that takes no more is the log's next entry's or
-// opening's to ask again.
+// opening's to ask again. runAt is a time of the log's clock.
 func (self *StorageLogTicks) scheduleAt(name string, args []byte, runAt time.Time) {
 	err := self.tasks.Schedule(self.ctx, &TaskRequest{
-		Name: name, Args: args, OnceKey: storageLogOnceKey(name, args), RunAt: runAt, MaxTime: self.settings.MaxTime,
+		Name: name, Args: args, OnceKey: storageLogOnceKey(name, args), MaxTime: self.settings.MaxTime,
+		RunAt: self.clock.Now().Add(runAt.Sub(self.logClock.Now())),
 	})
 	if err != nil && self.ctx.Err() == nil {
 		self.log.Warningf("[storage]the log's job %s was not scheduled: %s", name, err)
@@ -200,7 +223,7 @@ func (self *StorageLogTicks) activate(ctx context.Context, args []byte) error {
 		self.noteTaken(onceKey)
 	}
 	if errors.Is(err, ErrConfigRestoreRequired) {
-		lookAt, err = self.clock.Now().Add(self.settings.ActivationRecheckInterval), nil
+		lookAt, err = self.logClock.Now().Add(self.settings.ActivationRecheckInterval), nil
 	}
 	if err != nil {
 		return err
@@ -219,7 +242,7 @@ func (self *StorageLogTicks) readActivation(ctx context.Context, proposalId []by
 			return nil
 		}
 		state := log.State()
-		now := self.clock.Now()
+		now := self.logClock.Now()
 		nowMs := now.UnixMilli()
 		window, held := state.RecoveryWindow(proposalId)
 		if !held || window.ClosedAt != 0 || window.Row.GetNotAfterMs() < nowMs {
@@ -293,7 +316,7 @@ func (self *StorageLogTicks) refused(onceKey string, refusal error) time.Time {
 		retryInterval = self.settings.ActivationRecheckInterval
 	}
 	self.log.Warningf("[storage]the log refused a tick, %d in a row, the next look in %s: %s", refusalCount, retryInterval, refusal)
-	return self.clock.Now().Add(retryInterval)
+	return self.logClock.Now().Add(retryInterval)
 }
 
 // Notes that a job's tick landed, or that it has none to append.
@@ -319,7 +342,7 @@ func storageLogEphemeralAdmissions(state *ConfigState) []Id {
 func (self *StorageLogTicks) reap(ctx context.Context, args []byte) error {
 	state, err := self.sequencer.State(ctx, self.networkId)
 	if errors.Is(err, ErrConfigRestoreRequired) {
-		self.scheduleAt(StorageLogReapTaskName, args, self.clock.Now().Add(self.settings.ReapInterval))
+		self.scheduleAt(StorageLogReapTaskName, args, self.logClock.Now().Add(self.settings.ReapInterval))
 		return nil
 	}
 	if err != nil {
@@ -337,11 +360,11 @@ func (self *StorageLogTicks) reap(ctx context.Context, args []byte) error {
 		askedIds = slices.DeleteFunc(slices.Clone(admissionIds), func(sidecarId Id) bool { return sidecarId.Cmp(afterId) <= 0 })
 	}
 	var next []byte
-	lookAt := self.clock.Now().Add(self.settings.ReapInterval)
+	lookAt := self.logClock.Now().Add(self.settings.ReapInterval)
 	if self.settings.ReapMaxCount < len(askedIds) {
 		askedIds = askedIds[:self.settings.ReapMaxCount]
 		next = askedIds[len(askedIds)-1].Bytes()
-		lookAt = self.clock.Now().Add(self.settings.TickInterval)
+		lookAt = self.logClock.Now().Add(self.settings.TickInterval)
 	}
 	tick := &bridge.ApiTick{}
 	for _, sidecarId := range askedIds {

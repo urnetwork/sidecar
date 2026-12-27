@@ -74,6 +74,8 @@ type MailSendOutcomeReader interface {
 var (
 	// An o/ file that is not u32be(length) ‖ Signed ‖ message within the outbox's bounds.
 	ErrMailOutboxFileInvalid = errors.New("mail outbox: an entry not of its format")
+	// An or/ file that does not decode as a record of outcomes.
+	ErrMailOutcomeFileInvalid = errors.New("mail outbox: outcomes not of their format")
 	// A DSN with no bytes, or none that parse as a message.
 	ErrMailOutboxDsnInvalid = errors.New("mail outbox: a dsn that is no message")
 )
@@ -602,11 +604,11 @@ func (self *mailSmtpMailbox) ListQueuedOutbox(ctx context.Context) ([][]byte, er
 func mailDecodeSendOutcomes(content []byte) (Id, []*SmtpDomainOutcome, error) {
 	record := &protocol.MailOutcomeRecord{}
 	if err := proto.Unmarshal(content, record); err != nil {
-		return Id{}, nil, err
+		return Id{}, nil, fmt.Errorf("%w: %w", ErrMailOutcomeFileInvalid, err)
 	}
 	outcomes, err := SmtpMailboxOutcomes(record)
 	if err != nil {
-		return Id{}, nil, err
+		return Id{}, nil, fmt.Errorf("%w: %w", ErrMailOutcomeFileInvalid, err)
 	}
 	// a send_id of another length names no send
 	sendId, err := IdFromBytes(record.GetSendId())

@@ -101,6 +101,33 @@ func TestMemberPendingApprovalsRecoveryRevokeRequiresOwnedTarget(t *testing.T) {
 	}
 }
 
+// A recovery's card says whether this device refuses the recovery, as the pending list does: until the recovered device is
+// revoked the log goes no further here, while a recovery that stands stops nothing.
+func TestMemberPendingApprovalsSaysWhichRecoveryThisDeviceRefuses(t *testing.T) {
+	core, _, net, _ := newTestMemberTeamScope(t)
+	member, recovered := net.consentedMember("pending recovery this device refuses")
+	scope, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusedId, standingId := testConfigId("refused recovery"), testConfigId("recovery that stands")
+	persistTestMemberPendingAlarms(t, scope,
+		&sidecarApprovalRecord{ItemId: refusedId, Kind: SidecarApprovalRecoveryUnseen, MemberId: &member, SidecarId: &recovered.sidecarId,
+			Position: net.n, Refused: true},
+		&sidecarApprovalRecord{ItemId: standingId, Kind: SidecarApprovalRecoveryUnseen, MemberId: &member, SidecarId: &recovered.sidecarId,
+			Position: net.n},
+	)
+	pending, err := scope.ReadPendingApprovals(t.Context(), func() bool { return true })
+	if err != nil || pending == nil || len(pending.Authority) != 2 {
+		t.Fatalf("the recovery alarms were unavailable: %v", err)
+	}
+	for _, row := range pending.Authority {
+		if row.Refused != (row.ApprovalId == refusedId) {
+			t.Errorf("the card of %s says that this device refuses the recovery: %t", row.ApprovalId, row.Refused)
+		}
+	}
+}
+
 // A missing or lagging alarm trace is distinct from a complete empty inventory. A live but unbound directory
 // likewise remains unavailable.
 func TestMemberPendingApprovalsDistinguishesUnavailableFromEmpty(t *testing.T) {

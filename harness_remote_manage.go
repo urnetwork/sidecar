@@ -34,6 +34,13 @@ func harnessDeviceManagement(link HarnessAttachLink) bool {
 	return ok && harnessSponsorPerson(d) && d.grant.enclave == nil && d.grant.login == "" && d.grant.requested == nil
 }
 
+// Require a person's own grant to a computer of theirs for its public names: a device, or their agents' enclave, whose
+// daemon names its container's ports alone (tls_publish_container.go).
+func harnessNamesManagement(link HarnessAttachLink) bool {
+	d, ok := link.(*sshDeviceLink)
+	return ok && harnessSponsorPerson(d) && d.grant.login == "" && d.grant.requested == nil
+}
+
 // Preserve only the opaque id and the activity state to list or wait on
 // another member's agent, and what its device tells this caller of their own
 // work. Even sorting by a private name could reveal it.
@@ -60,6 +67,10 @@ func harnessManageCommand(cmd *HarnessRpcCommand, requested bool) (Id, bool) {
 	switch cmd.Type {
 	case HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp:
 		var text string
+		if _, _, paired := harnessPairedText(cmd); paired && !requested && cmd.Decode("message", &text) && text != "" {
+			// signed for the link itself: only one with a paired device takes it
+			return id, true
+		}
 		if requested && cmd.Type == HarnessRpcFollowUp || len(cmd.fields) != 5 || !cmd.Decode("message", &text) || text == "" {
 			return Id{}, false
 		}
@@ -71,6 +82,11 @@ func harnessManageCommand(cmd *HarnessRpcCommand, requested bool) (Id, bool) {
 			return Id{}, false
 		}
 		if len(cmd.fields) != 1 {
+			return Id{}, false
+		}
+	case HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread:
+		// the run's own person alone, never another member's device
+		if requested || len(cmd.fields) != 2 || cmd.Field("params") == nil {
 			return Id{}, false
 		}
 	default:

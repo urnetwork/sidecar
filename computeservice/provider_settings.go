@@ -75,6 +75,10 @@ type ComputeProviderSettings struct {
 	// G-PROV-any's interval: 90 days (§4.7). `sidecarctl compute provider ls` shows a re-check due past it; a missed
 	// re-check takes no provider out by itself, only a failed one does.
 	GateRecheckInterval time.Duration
+	// From when a pass of the own gate or of G-PROV-any of a provider with anonymous holders needs its written commitment
+	// on its hosts' places (D-TEE-6). Zero, the default, asks for none: URnetwork asks its sellers after launch (Q-TEE-5),
+	// and the release that follows sets the date.
+	PlacesCommitmentTime time.Time
 	// The most entries a provider's history keeps, newest last: 256, more than sixty years of 90-day re-checks. Older
 	// ones are dropped at the next write.
 	HistoryMaxCount int
@@ -130,6 +134,12 @@ func (self *ComputeProviderSettings) Enabled(id ComputeProviderId) bool {
 	}
 	kind, known := ComputeProviderKindOf(id)
 	return known && !computeProviderKindAdapterless(kind)
+}
+
+// Whether a pass id's gates record at at needs its written commitment on its hosts' places.
+func (self *ComputeProviderSettings) placesCommitmentAsked(id ComputeProviderId, at time.Time) bool {
+	spec := computeProviderSpecOf(id)
+	return spec != nil && spec.anonymousHolders && !self.PlacesCommitmentTime.IsZero() && !at.Before(self.PlacesCommitmentTime)
 }
 
 // id's payment setup, a copy, or none.

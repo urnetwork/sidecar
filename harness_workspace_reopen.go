@@ -6,7 +6,9 @@
 //	named     the run's sealed record names the folder by its last part, and it is looked for where workspaces stand now
 //	shared    a child that worked in its parent's workspace does so again
 //	held      a folder another process works in refuses the reopening, and the run stays registered
-//	gone      a folder that isn't there, or isn't this user's own directory, is replaced by an empty one
+//	gone      a folder that isn't there, or isn't this user's own directory, closed to every other account, is replaced by
+//	          an empty one
+//	empty     a folder with nothing in it goes as the app stops, and the record says so
 //	said      before its next model call the agent hears which of the two it is, but for a folder it left empty
 //
 // The browser's workspace is memory, so there it is always gone.
@@ -24,6 +26,9 @@ const (
 	harnessWorkspaceStandsNote = "This session was taken up again after a restart. Your files are still in your working folder, as you left them."
 	harnessWorkspaceGoneNote   = "This session was taken up again after a restart. Your earlier working folder is gone, and with it any files in it and any commits you hadn't pushed. You start with an empty folder."
 )
+
+// What a run's record holds in the place of its folder's name once the folder was left with nothing in it, and went.
+const harnessWorkspaceLeftEmpty = "empty"
 
 // The production registry names each run's workspace folder.
 type harnessWorkspaceRegistry interface {
@@ -60,6 +65,10 @@ func (self *Harness) reopenWorkspace(ctx context.Context, open *harnessOpenRun) 
 		return &harnessReopenedWorkspace{ref: &harnessWorkspaceRef{workspace: workspace, owners: 1}}, nil
 	}
 	named := harnessWorkspaceFolderName(open.Workspace)
+	gone := harnessWorkspaceGoneNote
+	if open.Workspace == harnessWorkspaceLeftEmpty {
+		gone = ""
+	}
 	// the note where the folder stands
 	stands := func(workspace *harnessWorkspace) string {
 		if workspace.empty() {
@@ -68,7 +77,7 @@ func (self *Harness) reopenWorkspace(ctx context.Context, open *harnessOpenRun) 
 		return harnessWorkspaceStandsNote
 	}
 	if ref := self.sharedWorkspace(open); ref != nil {
-		reopened := &harnessReopenedWorkspace{ref: ref, note: harnessWorkspaceGoneNote, shared: true}
+		reopened := &harnessReopenedWorkspace{ref: ref, note: gone, shared: true}
 		if named && ref.workspace.folderName() == open.Workspace {
 			reopened.note = stands(ref.workspace)
 		}
@@ -76,19 +85,23 @@ func (self *Harness) reopenWorkspace(ctx context.Context, open *harnessOpenRun) 
 	}
 	args := self.workspaceArgs()
 	if named {
-		workspace, err := takeHarnessWorkspace(args, open.Workspace)
+		workspace, err := self.watchedWorkspace(takeHarnessWorkspace(args, open.Workspace))
 		if err == nil {
-			return &harnessReopenedWorkspace{ref: &harnessWorkspaceRef{workspace: workspace, owners: 1}, note: stands(workspace), taken: true}, nil
+			if err := workspace.rescanNames("."); err != nil {
+				// a find misses what was not read, until the next scan
+				self.log.Warningf("[harness]the names of a run's files were not all read again")
+			}
+			return &harnessReopenedWorkspace{ref: self.newWorkspaceRef(workspace), note: stands(workspace), taken: true}, nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 	}
-	workspace, err := newHarnessWorkspace(args)
+	workspace, err := self.watchedWorkspace(newHarnessWorkspace(args))
 	if err != nil {
 		return nil, err
 	}
-	return &harnessReopenedWorkspace{ref: &harnessWorkspaceRef{workspace: workspace, owners: 1}, note: harnessWorkspaceGoneNote}, nil
+	return &harnessReopenedWorkspace{ref: self.newWorkspaceRef(workspace), note: gone}, nil
 }
 
 // The workspace of an open agent that open goes on in: the one with the folder its record names, or its parent's where
@@ -120,6 +133,25 @@ func (self *Harness) sharedWorkspace(open *harnessOpenRun) *harnessWorkspaceRef 
 		return nil
 	}
 	return held
+}
+
+// Has the record of every run that goes on in the folder say that nothing was left in it, so that the folder needn't
+// stand. False where a record can't say so.
+func (self *Harness) workspaceLeftEmpty(name string) bool {
+	registry, ok := self.openRuns.(harnessWorkspaceRegistry)
+	if !ok || !harnessWorkspaceFolderName(name) {
+		return false
+	}
+	runs, err := self.openRuns.List()
+	if err != nil {
+		return false
+	}
+	for _, run := range runs {
+		if run.Workspace == name && registry.workspaceUpdate(run.RunId, harnessWorkspaceLeftEmpty) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // Names the folder in the run's record where it is another than the record's.

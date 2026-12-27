@@ -145,6 +145,9 @@ type searchMaskArgs struct {
 	local searchLocalNewestFunc
 	// §16.8's searchable_days as a time: entries before it are masked. 0 masks none.
 	searchableSinceSeconds uint64
+	// Whether this device already knows the path to have changed or gone since version, from reads past the index (a
+	// host's own state, never a fetch); nil where it knows of nothing newer.
+	newer func(path string, version uint64) bool
 	// The device's prefix judge over the repo, one a search (searchPrefixJudgeOf); nil where the repo's rows hold no
 	// rule set, which asks nothing and masks nothing more.
 	prefix searchPrefixJudgeFunc
@@ -251,6 +254,10 @@ func (self *searchMask) judge(candidate *searchMaskCandidate) (searchMaskVerdict
 			return searchMaskSuperseded, nil
 		}
 	}
+	// the device read past the index and saw this document changed or gone: not shown, and read not yet searchable
+	if self.args.newer != nil && candidate.row.flags&indexRowInexact == 0 && self.args.newer(candidate.row.locator, candidate.version) {
+		return searchMaskUnknown, nil
+	}
 
 	if self.args.companion {
 		refRecord, err := self.refRecord(candidate.row.refId)
@@ -329,8 +336,7 @@ type searchPrefixPathKey struct {
 }
 
 // EVS1-M6-04's judge over one repo as its masks ask it (see the file header), from the verdicts this device holds and
-// never a read of evs. Nil where the repo's rows hold no rule set, and on a client whose rules are dark, the launch
-// default (QD-1032), whatever its rows hold. A ruled repo on a client running the rules that no composition gave a
+// never a read of evs. Nil where the repo's rows hold no rule set. A ruled repo on a client that no composition gave a
 // judge answers every candidate unsearchable, as every read of it is refused (EvsRepo.prefixRuled). Else a version is
 // ignored where the head reader's record of its path holds it above the accepted version and at or below
 // IgnoredThrough, or where the mirror's journal holds an ignored write, creation or removal of the path at it. The

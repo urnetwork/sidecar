@@ -143,6 +143,8 @@ type ComputeStatementAnswer struct {
 	Extensions []*ComputeStatementExtensionBody `json:"extensions,omitempty"`
 	// With part=lots, the last month before those answered in which a lot was made, YYYY-MM; empty for none.
 	PreviousLotMonth *string `json:"previous_lot_month,omitempty"`
+	// The enclave months reserved, or ended, in the month.
+	Reserves []*ComputeReserveBody `json:"reserves"`
 }
 
 // The part of a statement ?part= asks for alone.
@@ -290,12 +292,18 @@ func computeStatementMonthOf(text string) (time.Time, bool) {
 	return month, true
 }
 
-// The answer of a month's day rows and lots.
-func ComputeStatementAnswerOf(month time.Time, days []*model.ComputeChargeDay, lots []*model.ComputeLot) *ComputeStatementAnswer {
+// The answer of a month's day rows, lots and reserved enclave months.
+func ComputeStatementAnswerOf(month time.Time, days []*model.ComputeChargeDay, lots []*model.ComputeLot, reserves []*model.ComputeReserve) *ComputeStatementAnswer {
 	answer := &ComputeStatementAnswer{
-		Month: month.UTC().Format(computeStatementMonthLayout),
-		Rows:  []*ComputeStatementRowBody{},
-		Lots:  []*ComputeStatementLotBody{},
+		Month:    month.UTC().Format(computeStatementMonthLayout),
+		Rows:     []*ComputeStatementRowBody{},
+		Lots:     []*ComputeStatementLotBody{},
+		Reserves: []*ComputeReserveBody{},
+	}
+	for _, reserve := range reserves {
+		if body := ComputeReserveBodyOf(reserve); body != nil {
+			answer.Reserves = append(answer.Reserves, body)
+		}
 	}
 	for _, day := range days {
 		row := &ComputeStatementRowBody{
@@ -384,9 +392,10 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 			extensions, err = model.ComputeCreditExtensionsInTx(env, ctx, tx, caller.NetworkId, start, month.AddDate(0, 1, 0))
 			return err
 		}
+		var reserves []*model.ComputeReserve
 		err = db.Tx(ctx, func(tx operator.DbTx) error {
 			var err error
-			lots, refundable, extensions = lots[:0], nil, nil
+			lots, refundable, extensions, reserves = lots[:0], nil, nil, nil
 			if lotsAlone {
 				lots, monthBefore, err = model.ComputeLotsToMonthInTx(env, ctx, tx, caller.NetworkId, month, settings.LotsPageRowCount, settings.AnswerMaxRowCount)
 				if err != nil {
@@ -407,10 +416,14 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 				return err
 			}
 			if memberId != nil {
-				// a Member's statement holds what counts to them, and the lots are the network's credit
+				// a Member's statement holds what counts to them; the lots and reserved months are the network's credit
 				return nil
 			}
 			lots, err = model.ComputeStatementLotsInTx(env, ctx, tx, caller.NetworkId, month, settings.AnswerMaxRowCount-len(days))
+			if err != nil {
+				return err
+			}
+			reserves, err = model.ComputeStatementReservesInTx(ctx, tx, caller.NetworkId, month, settings.AnswerMaxRowCount-len(days)-len(lots))
 			if err != nil {
 				return err
 			}
@@ -425,7 +438,7 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 		if err != nil {
 			return nil, err
 		}
-		answer := ComputeStatementAnswerOf(month, days, lots)
+		answer := ComputeStatementAnswerOf(month, days, lots, reserves)
 		for _, extension := range extensions {
 			answer.Extensions = append(answer.Extensions, &ComputeStatementExtensionBody{
 				DayCount: extension.ExtendedDayCount, StartTimeMs: extension.StartTime.UnixMilli(), EndTimeMs: extension.EndTime.UnixMilli(),

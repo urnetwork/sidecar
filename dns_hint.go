@@ -5,7 +5,8 @@
 // holds is ignored, since a durable topic's lower version is the push's to alarm on (I-16), and the zone's state is
 // read from GET /dns/zone, never from a hint. A resync notice, after a reset or a refetch of the versions, marks the
 // zone stale too. A notice runs on the push's goroutine, so it only marks and wakes; the client's own loop fetches,
-// at most once a HintRefetchMinInterval, and again each ResyncInterval with no hint (§6.8's hourly resync).
+// at most once a HintRefetchMinInterval, and again each ResyncInterval with no hint (§6.8's hourly resync), sooner after
+// a fetch that failed.
 //
 // The subscription is a function value, Subprotocol.Subscribe on a connect leg, so this file stays on every leg but
 // the ios_extension legs. The client also feeds DNS-M2-01's NetworkLabelTable from each zone it fetches, the zone's
@@ -107,18 +108,27 @@ func (self *DnsClient) notice(hints *dnsHints, notice PushNotice) {
 	}
 }
 
-// Fetches the zone at each wake, at most once a HintRefetchMinInterval, and each ResyncInterval with none.
+// Fetches the zone at each wake, at most once a HintRefetchMinInterval, and each ResyncInterval with none; after a fetch
+// that failed sooner, FailedRefetchInterval on and then twice as long each time.
 func (self *DnsClient) runHints(ctx context.Context, hints *dnsHints) {
 	defer close(hints.done)
+	wait, failedWait := self.settings.ResyncInterval, self.settings.FailedRefetchInterval
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-hints.wake:
-		case <-self.clock.After(self.settings.ResyncInterval):
+		case <-self.clock.After(wait):
 		}
-		// a failed fetch leaves the zone stale, so the next wake or Zone fetches again
-		self.fetchZone(ctx)
+		_, err := self.fetchZone(ctx)
+		wait = self.settings.ResyncInterval
+		if err == nil {
+			failedWait = self.settings.FailedRefetchInterval
+		} else if 0 < failedWait {
+			// the zone stays stale, and its custom mail policies rest, until a fetch: no wake or Zone may come
+			wait = min(wait, failedWait)
+			failedWait = 2 * wait
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -135,7 +145,7 @@ func (self *NetworkLabelTable) SetZoneLabel(zone *DnsZone) error {
 	if zone == nil || zone.Label == "" {
 		return nil
 	}
-	row, err := networkLabelAnswerRow(NetworkLabelRow{Root: zone.Root, NetworkId: zone.NetworkId, Label: zone.Label, Alias: zone.Alias}, zone.RetiringAliases)
+	row, err := networkLabelAnswerRow(NetworkLabelRow{Root: zone.Root, NetworkId: zone.NetworkId, Label: zone.Label, Alias: zone.Alias, AliasNoMail: zone.AliasNoMail}, zone.RetiringAliases)
 	if err != nil {
 		return err
 	}

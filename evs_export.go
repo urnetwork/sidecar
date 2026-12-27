@@ -38,8 +38,9 @@
 // erased-version-readers-git-mode-erased-blob, option 1; evs_export_erased.go): the oids D-EVS-22 keeps hold up to the
 // first erased commit. The local tier's sync, which shares applyUpdate, still meets such a blob as ErrEvsErased.
 //
-// Refs are named by the names the caller holds: nil exports main. A source a push names is replayed for its objects
-// whether or not the caller named it, and a cycle of sources refuses the version that closes it.
+// Refs are named by the names the caller holds: nil exports every branch and tag (evs_export_refs.go). A source a push
+// names is replayed for its objects whether or not the caller named it, and a cycle of sources refuses the version that
+// closes it.
 //
 // The bundled git's store asks the replayer for what export never does (GIT-M13-02, evsGitReplayOptions): resuming a
 // ref from the state its worktree kept (.git/ur/refs: the version passed, its chain, tip, last tip, kind, stopped spans
@@ -50,8 +51,8 @@
 // each version's push's provenance before any of its objects is written, so the run is tainted first (§13.6). Export
 // and the local tier set none of them, so their output does not change by a byte.
 //
-// On every leg but the forwarding role's; only a desktop host runs it. Safe for concurrent use with other calls; one
-// export at a time per target.
+// On every leg but the forwarding role's; only a desktop host runs it. Safe for concurrent use with other calls; a second
+// export into a folder is refused until the first one there ended.
 
 package sidecar
 
@@ -63,6 +64,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -76,8 +79,10 @@ var evsExportSkippedRefNames = [][]byte{[]byte("ur/index"), []byte("ur/lfs")}
 const evsExportSkippedDirectory = ".ur-index"
 
 // Rebuilds plain git from the repo's refs into args.Dir. An export that fails or is cancelled takes away what it wrote
-// there: nothing goes on with a part, and a part would pass for the whole.
-func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (_ *EvsExportResult, err error) {
+// there: nothing goes on with a part, and a part would pass for the whole. Where an import or a site loss took history
+// from a ref the export had read, what it wrote may be of two histories: it begins again in a folder made anew, at most
+// EvsSettings.ReadStaleRetryCount times, and git takes the folder for a repository only once a whole export stood.
+func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExportResult, error) {
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
 	}
@@ -90,6 +95,33 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (_ *EvsExp
 			return nil, err
 		}
 	}
+	for staleCount := 0; ; staleCount += 1 {
+		result, err := self.exportOnce(ctx, args)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return result, err
+		}
+	}
+}
+
+// Export's one export.
+func (self *EvsRepo) exportOnce(ctx context.Context, args *EvsExportArgs) (_ *EvsExportResult, err error) {
+	// listed before the target is touched, so a repo this device cannot read makes no folder
+	refNames, leftOut := args.RefNames, []*EvsExportLeftOut{}
+	if refNames == nil {
+		if refNames, leftOut, err = self.exportRefNames(ctx); err != nil {
+			return nil, err
+		}
+	}
+	made, leave, err := evsExportFolders.enter(args.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	defer func() {
+		if err != nil && made {
+			os.Remove(args.Dir)
+		}
+	}()
 	writer, err := newEvsGitObjectWriter(args.Dir)
 	if err != nil {
 		return nil, err
@@ -99,37 +131,50 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (_ *EvsExp
 			writer.discard()
 		}
 	}()
-	refNames := args.RefNames
-	if refNames == nil {
-		refNames = [][]byte{EvsMainRefName}
-	}
 	result, notes, err := self.exportRefs(ctx, writer, refNames)
 	if err != nil {
 		return nil, err
 	}
+	result.LeftOut = append(leftOut, result.LeftOut...)
 	if err := writer.writeNotes(notes); err != nil {
 		return nil, err
 	}
+	// git reads the folder as a repository from here on, and never before
 	if err := writer.finish(); err != nil {
 		return nil, err
 	}
 	return result, nil
 }
 
-// Rebuilds the refs named into writer's repository, their notes for the caller to write or to leave.
+// Rebuilds the refs named into writer's repository, their notes for the caller to write or to leave. Where an import or
+// a site loss took history from a ref it had read it fails with errEvsRoundStale: what it wrote may be of two histories.
 func (self *EvsRepo) exportRefs(ctx context.Context, writer *evsGitObjectWriter, refNames [][]byte) (*EvsExportResult, []*evsExportNote, error) {
 	export := newEvsGitExport(self, writer)
-	// the originals a rewrite over an erased blob kept beside the repository go with the export, whatever its end
+	// the originals a rewrite over an erased blob kept beside the repository's objects go with the export, whatever its end
 	defer export.store.close()
 	defer export.release()
+	result, notes, err := self.exportInto(ctx, export, refNames)
+	if export.fell() {
+		if err == nil {
+			err = errEvsRoundStale
+		} else {
+			err = fmt.Errorf("%w: %w", errEvsRoundStale, err)
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return result, notes, nil
+}
+
+// Writes the refs and their sources into the export's repository, which is no repository to git yet, and answers their
+// notes. The originals are gone once it ends well.
+func (self *EvsRepo) exportInto(ctx context.Context, export *evsGitExport, refNames [][]byte) (*EvsExportResult, []*evsExportNote, error) {
 	result := &EvsExportResult{}
 	notes := []*evsExportNote{}
 	for _, refName := range refNames {
-		skipped := false
-		for _, skip := range evsExportSkippedRefNames {
-			skipped = skipped || bytes.Equal(refName, skip)
-		}
-		if skipped {
+		if reason := evsExportLeftOutReason(refName, true); reason != "" {
+			result.LeftOut = append(result.LeftOut, &EvsExportLeftOut{GitRef: EvsGitRefOfName(refName), Reason: reason})
 			continue
 		}
 		refId, err := self.resolveRefId(ctx, refName, nil)
@@ -143,10 +188,15 @@ func (self *EvsRepo) exportRefs(ctx context.Context, writer *evsGitObjectWriter,
 		}
 		if exported != nil {
 			result.Refs = append(result.Refs, exported)
+		} else {
+			result.LeftOut = append(result.LeftOut, &EvsExportLeftOut{GitRef: gitRef, Reason: "the repo holds no version of it, or its last one deleted it"})
 		}
 		notes = append(notes, refNotes...)
 	}
 	if err := export.finishSources(ctx); err != nil {
+		return nil, nil, err
+	}
+	if err := export.store.close(); err != nil {
 		return nil, nil, err
 	}
 	return result, notes, nil
@@ -181,6 +231,7 @@ func (self *EvsRepo) exportRef(ctx context.Context, export *evsGitExport, refId 
 			if err != nil || verified == nil {
 				return nil, nil, err
 			}
+			export.fileHeads = append(export.fileHeads, verified)
 			return self.exportFileRef(ctx, export.writer, verified, gitRef)
 		default:
 			done()
@@ -206,15 +257,20 @@ func (self *EvsRepo) pinnedHeadFromPin(ctx context.Context, refId Id, reseed boo
 	if err != nil {
 		return nil, err
 	}
-	reply, objects, err := self.client.postRead(ctx, self.repoId, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
+	// evs answers with every statement past the version named, and the head alone is wanted here: a device that follows
+	// a long ref would be sent its whole history at each look
+	fromVersion := uint64(0)
+	if ask.pin != nil {
+		fromVersion = ask.pin.Version
+	}
+	reply, objects, err := self.client.postRead(ctx, self.repoId, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: true})
 	if err != nil {
 		return nil, err
 	}
 	objects.close()
 	head := reply.head
-	if reseed && ask.pin != nil && head.GetVersion() < ask.pin.Version {
-		// this read named no pin, so the statement comes with a second one that does
-		again, err := self.acceptReseedBelowPin(ctx, refId, ask.pin, reply, 0)
+	if reseed && head.GetVersion() < fromVersion {
+		again, err := self.acceptReseedBelowPin(ctx, refId, ask.pin, reply, fromVersion)
 		if err != nil {
 			return nil, err
 		}
@@ -226,7 +282,7 @@ func (self *EvsRepo) pinnedHeadFromPin(ctx context.Context, refId Id, reseed boo
 	if err != nil {
 		return nil, fmt.Errorf("%w: the head's chain", ErrEvsReplyInvalid)
 	}
-	if err := self.client.verifier.checkAsked(self.repoId, refId, ask, head.GetVersion(), headChain); err != nil {
+	if err := self.client.verifier.checkAsked(ctx, self.repoId, refId, ask, head.GetVersion(), headChain); err != nil {
 		return nil, err
 	}
 	return &EvsVerifiedHead{
@@ -293,6 +349,8 @@ type evsGitExport struct {
 	// a committer check for when the client gives none: the push's own client, with no lookup
 	ownClient *SidecarCommitter
 	refs      map[Id]*evsGitExportRef
+	// the head of each file-mode ref the export rebuilds
+	fileHeads []*EvsVerifiedHead
 	// the refs mid-replay, so a source that names one back is a cycle
 	replaying map[Id]bool
 	// each ref's read in flight from its head's ask to its pin, ended with the export (EvsPinStore.beginRead)
@@ -318,6 +376,8 @@ type evsGitReplayOptions struct {
 	// Sees each version's push, its sealed metadata opened, before any of its objects is written; an error ends the
 	// replay there.
 	provenance func(ctx context.Context, refId Id, statement *EvsVerifiedStatement, metadata *protocol.EvsSealedMetadata) error
+	// Keeps the token paths that stopped versions changed, for a store that can set a stopped branch back.
+	keepsTaints bool
 }
 
 // A version applyUpdate writes: its ref, its number and the chains before and at it.
@@ -343,7 +403,10 @@ type EvsGitReplayState struct {
 	Kind      protocol.EvsRefKind
 	StoppedAt uint64
 	Stopped   [][2]uint64
-	Tips      []EvsGitReplayTip
+	// The token paths that the stopped versions changed, as EvsGitRef.Tainted has them, which the push that re-creates
+	// the ref after its DELETE writes or removes.
+	Tainted []EvsTaintedPath
+	Tips    []EvsGitReplayTip
 }
 
 // A version that moved a ref's tip, and the tip it left, nil for none.
@@ -402,6 +465,8 @@ type evsGitExportRef struct {
 	// refused version to the DELETE that ended it (0 while it stands): what a source naming a version reads
 	tips    []evsGitExportTip
 	stopped [][2]uint64
+	// what the stopped versions changed, kept where the options ask (evs_git_reset.go)
+	tainted []EvsTaintedPath
 }
 
 // The tip a ref's version left, nil for none.
@@ -443,6 +508,16 @@ func (self *evsGitExport) next(ctx context.Context, ref *evsGitExportRef) (*EvsV
 		statements, err := client.readLog(ctx, self.repo.repoId, ref.refId, ref.passed+1, through)
 		if err != nil {
 			return nil, err
+		}
+		if ref.head.ask != nil && client.pins.fellSince(self.repo.repoId, ref.refId, ref.head.ask) {
+			// the pin fell since the ref's head was read: the log may be of a history that what was passed is not of
+			lost, err := self.repo.baseLost(ctx, ref.head, ref.passed, ref.chain, statements)
+			if err != nil {
+				return nil, err
+			}
+			if lost {
+				return nil, self.passedLost(ctx, ref)
+			}
 		}
 		walked, err := client.verifier.walk(ctx, self.repo.repoId, ref.refId, ref.passed, ref.chain, statements, through)
 		if err != nil {
@@ -504,6 +579,22 @@ func (self *evsGitExport) release() {
 	self.dones = nil
 }
 
+// Whether the pin of a ref the export read fell since its head was read.
+func (self *evsGitExport) fell() bool {
+	pins := self.repo.client.pins
+	for _, head := range self.fileHeads {
+		if pins.fellSince(self.repo.repoId, head.RefId, head.ask) {
+			return true
+		}
+	}
+	for _, ref := range self.refs {
+		if pins.fellSince(self.repo.repoId, ref.refId, ref.head.ask) {
+			return true
+		}
+	}
+	return false
+}
+
 // An export's replays into writer's repository through its store (evs_export_erased.go), its tree cache bounded by
 // the client's TreeCacheByteCount.
 func newEvsGitExport(repo *EvsRepo, writer *evsGitObjectWriter) *evsGitExport {
@@ -543,7 +634,7 @@ func (self *evsGitExport) ref(head *EvsVerifiedHead) *evsGitExportRef {
 			if kept := self.options.resume[head.RefId]; kept != nil && kept.RefId == head.RefId {
 				ref.name, ref.passed, ref.chain = kept.Name, kept.Passed, kept.Chain
 				ref.tip, ref.exists, ref.lastTip, ref.kind = kept.Tip, kept.Exists, kept.LastTip, kept.Kind
-				ref.stoppedAt, ref.stopped = kept.StoppedAt, kept.Stopped
+				ref.stoppedAt, ref.stopped, ref.tainted = kept.StoppedAt, kept.Stopped, slices.Clone(kept.Tainted)
 				for _, moved := range kept.Tips {
 					ref.tips = append(ref.tips, evsGitExportTip{version: moved.Version, tip: moved.Tip})
 				}
@@ -556,12 +647,50 @@ func (self *evsGitExport) ref(head *EvsVerifiedHead) *evsGitExportRef {
 	return ref
 }
 
+// A replay that would go on from a version that went with a history the ref's pin fell from (EvsRepo.baseLost).
+var errEvsGitResumeLost = errors.New("evs: a ref's replay stands on a history evs no longer has")
+
+// Holds what an earlier replay kept of ref, which this one resumes from, to evs's history: errEvsGitResumeLost where it
+// went with a history the ref's pin fell from, before any version past it is walked. Nil for a ref replayed from its start.
+func (self *evsGitExport) checkResumed(ctx context.Context, ref *evsGitExportRef) error {
+	if self.options == nil || self.options.resume[ref.refId] == nil {
+		return nil
+	}
+	lost, err := self.repo.baseLost(ctx, ref.head, ref.passed, ref.chain, nil)
+	if err == nil && lost {
+		err = self.passedLost(ctx, ref)
+	}
+	return err
+}
+
+// The answer where the version ref passed went with a history its pin fell from: errEvsGitResumeLost where what an earlier
+// replay kept of it went too, else ErrEvsReadStale, as only what this replay passed itself is gone, and another one goes on
+// from what was kept, or from the start.
+func (self *evsGitExport) passedLost(ctx context.Context, ref *evsGitExportRef) error {
+	if self.options != nil {
+		if kept := self.options.resume[ref.refId]; kept != nil {
+			lost := kept.Passed == ref.passed && kept.Chain == ref.chain
+			if !lost {
+				var err error
+				if lost, err = self.repo.baseLost(ctx, ref.head, kept.Passed, kept.Chain, nil); err != nil {
+					return err
+				}
+			}
+			if lost {
+				return errEvsGitResumeLost
+			}
+		}
+	}
+	return fmt.Errorf("%w: an import took versions this read had passed; run it again", ErrEvsReadStale)
+}
+
 // A ref's state as a store keeps it for the next replay to resume from: at the last version applied, which every
 // other field holds to.
 func (self *evsGitExportRef) kept() *EvsGitReplayState {
 	state := &EvsGitReplayState{
 		RefId: self.refId, Name: self.name, Passed: self.applied, Chain: self.appliedChain, Tip: self.tip, Exists: self.exists,
 		LastTip: self.lastTip, Kind: self.kind, StoppedAt: self.stoppedAt, Stopped: self.stopped,
+		Tainted: slices.Clone(self.tainted),
 	}
 	for _, moved := range self.tips {
 		state.Tips = append(state.Tips, EvsGitReplayTip{Version: moved.version, Tip: moved.tip})
@@ -621,9 +750,13 @@ func (self *evsGitExport) replay(ctx context.Context, ref *evsGitExportRef, upTo
 		if err := self.apply(ctx, ref, statement); err != nil {
 			return err
 		}
+		if err := self.noteTaints(ctx, ref, statement); err != nil {
+			return err
+		}
 		ref.pass(statement)
 		ref.applied, ref.appliedChain = ref.passed, ref.chain
 	}
+	self.noteStanding(ref)
 	return nil
 }
 
@@ -636,6 +769,7 @@ func (self *evsGitExport) refuse(ref *evsGitExportRef, statement *EvsVerifiedSta
 		pushId, _ := IdFromBytes(statement.Statement.Push.GetPushId())
 		if judge := self.repo.client.prefixJudge(); judge != nil && signerId != nil {
 			judge.alarm(self.repo.repoId, ref.refId, *signerId, prefixRefusal.Path, statement.Version, &pushId, SidecarEvsAlarmDetailRefused, 1)
+			judge.noteStop(self.repo.repoId, &EvsPrefixStop{RefId: ref.refId, Name: ref.name, Version: statement.Version, SignerSidecarId: *signerId, Path: prefixRefusal.Path})
 		}
 	} else {
 		self.repo.client.alarm(self.repo.repoId, ref.refId, SidecarEvsAlarmVersionRule, "", nil)
@@ -744,9 +878,9 @@ func (self *evsGitExport) apply(ctx context.Context, ref *evsGitExportRef, state
 			return nil
 		},
 		Held:      self.objects.HasGitObject,
-		Committer: self.committer(statement.Statement),
-		Import: func(ctx context.Context, signed []byte, push *protocol.EvsPush) (*protocol.EvsImport, error) {
-			return self.repo.client.verifier.verifyImport(signed, self.repo.repoId, statement.Statement)
+		Committer: self.committer,
+		Import: func(ctx context.Context, signed []byte, statement *EvsStatement) (*protocol.EvsImport, error) {
+			return self.repo.client.verifier.verifyImport(signed, self.repo.repoId, statement)
 		},
 		Parents: self.parents,
 		// the prefix line, with the arguments the sync engine passes, so export judges alike
@@ -787,7 +921,7 @@ func (self *evsGitExport) apply(ctx context.Context, ref *evsGitExportRef, state
 		}
 		return err
 	}
-	ref.tip, ref.exists = checked.NewTip, true
+	ref.tip, ref.exists, ref.tainted = checked.NewTip, true, nil
 	ref.tips = append(ref.tips, evsGitExportTip{version: statement.Version, tip: checked.NewTip})
 	if creating && ref.name == nil {
 		// the name its creating push sealed, which the check held to the ref's id
@@ -1131,6 +1265,9 @@ func (self *evsGitExport) replaySource(ctx context.Context, source *protocol.Evs
 			return fmt.Errorf("%w: a source that is no git-mode ref", ErrEvsGitUpdateRefused)
 		}
 		ref = self.ref(head)
+		if err := self.checkResumed(ctx, ref); err != nil {
+			return err
+		}
 	}
 	if ref.head.Version < source.GetVersion() {
 		return fmt.Errorf("%w: a source past its ref's head", ErrEvsGitUpdateRefused)
@@ -1151,19 +1288,12 @@ func (self *evsGitExport) replaySource(ctx context.Context, source *protocol.Evs
 }
 
 // owner decision 81's rule for a new commit's committer: the client's check, else the push's own client alone.
-func (self *evsGitExport) committer(statement *EvsStatement) func(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error {
-	return func(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error {
-		return self.checkCommitter(ctx, committer, statement)
-	}
-}
-
-// committer for one commit of the statement's.
-func (self *evsGitExport) checkCommitter(ctx context.Context, committer *EvsGitIdent, statement *EvsStatement) error {
-	push := statement.Push
-	identityKey, err := self.repo.client.verifier.signerIdentityKey(statement)
-	if err != nil {
+func (self *evsGitExport) committer(ctx context.Context, committer *EvsGitIdent, statement *EvsStatement) error {
+	identityKey, judged, err := self.repo.client.verifier.signerIdentityKey(statement)
+	if err != nil || !judged {
 		return err
 	}
+	push := statement.Push
 	clientId, err := IdFromBytes(push.GetClientId())
 	if err != nil {
 		return err
@@ -1340,6 +1470,11 @@ func (self *evsGitExport) applyHistoryDiff(ctx context.Context, budget *BlobBudg
 		_, err := self.objects.CopyBlob(ctx, baseOid, writer)
 		return err
 	})
+	if errors.Is(err, ErrEvsGitObjectMissing) && self.store != nil && self.store.erased[baseOid] != nil {
+		// the base is a blob a committed ERASE destroyed: nothing of this version is wrong, and no stub can stand for the
+		// blob it carries, so the export ends as it does at an erased history blob (evs_export_erased.go's closed row)
+		return fmt.Errorf("%w: the base of a history diff", ErrEvsErased)
+	}
 	if errors.Is(err, ErrEvsGitObjectMissing) || errors.Is(err, ErrEvsGitObjectInvalid) || errors.Is(err, ErrEvsExport) {
 		return errors.Join(err, fmt.Errorf("%w: a history diff whose base blob is not held", ErrEvsGitUpdateRefused))
 	}

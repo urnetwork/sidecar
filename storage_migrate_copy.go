@@ -39,6 +39,14 @@ func (self *storageMigrationRun) rename(ctx context.Context, repo *SidecarMigrat
 		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: a group inbox is a singleton", ErrStorageMergeRefused))
 	}
 	rename := self.engine.args.Rename
+	if self.mergeAccess != nil {
+		rename = nil
+		if names := self.mergeAccess.Rename; names != nil {
+			rename = func(ctx context.Context, migrationId Id, destination StorageStoreRef, repoId Id, name string) error {
+				return names(ctx, clash.keptNames())
+			}
+		}
+	}
 	if rename == nil {
 		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: no rename on this engine", ErrStorageMergeRefused))
 	}
@@ -55,6 +63,22 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 	if self.keys == nil && groups == nil {
 		return fmt.Errorf("%w: no source for the whole move's GKM objects", ErrStorageMigrationIncomplete)
 	}
+	if self.mergeAccess != nil && self.mergeAccess.CreateRepo != nil {
+		// the destination places no repo its own log does not name (§7.9's merge row)
+		if err := self.mergeAccess.CreateRepo(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
+			if errors.Is(err, errStorageBringReaders) {
+				return &storageMigrateClashError{reason: SidecarMigrationClashReaders, err: err}
+			}
+			if errors.Is(err, ErrConfigRefused) || errors.Is(err, errStorageMergeRepoDiffers) || errors.Is(err, errStorageMergePresence) {
+				if met := self.meetSingleton(ctx, repo, err); met != nil {
+					return met
+				}
+				// nothing was copied, cut or freed: this repo waits, the others go on
+				return &storageMigrateClashError{reason: SidecarMigrationClashRefused, err: err}
+			}
+			return err
+		}
+	}
 	call := evsPlaceCall(repo.RepoId)
 	id := evsUrlId(self.migration.MigrationId)
 	if self.mergeAccess != nil {
@@ -62,7 +86,8 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 	} else {
 		call.path += "?migration=" + id
 	}
-	if err := self.destination.Repo(repo.RepoId).callLifecycle(ctx, call); err != nil {
+	// a merge's RepoCreate was filed just now, which a hosted store's gate may not hold yet
+	if err := self.destination.Repo(repo.RepoId).callFreshAdmin(ctx, call, storageMergePlaceLagging); err != nil {
 		return err
 	}
 	if self.keys != nil {
@@ -131,12 +156,18 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 	if len(synced.LowerRefIds) != 0 {
 		return 0, fmt.Errorf("%w: ref %s no longer reaches its verified mirror", ErrStorageMigrateCopy, synced.LowerRefIds[0])
 	}
+	if self.keys != nil {
+		// what was just read may be sealed to a generation the source turned to since the last round
+		if err := self.keys.follow(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
+			return 0, err
+		}
+	}
 	destination := self.destination.Repo(repo.RepoId)
 	replay := destination.reseedWholeMigration
 	if self.mergeAccess != nil {
 		replay = destination.reseedMigration
 	}
-	result, err := replay(ctx, mirror.Store(), self.migration.MigrationId, final)
+	result, err := replay(ctx, mirror.Store(), repo.arrivesUnder(self.migration.MigrationId), final)
 	self.arrivedVersionCount = result.ArrivedVersionCount
 	if !result.Whole() {
 		for _, ref := range result.Refs {
@@ -175,13 +206,26 @@ func (self *storageMigrationRun) move(ctx context.Context, client *EvsClient, re
 		}
 		return err
 	}
-	call := &evsCall{
+	migrationId := self.migration.MigrationId
+	if client == self.destination {
+		migrationId = self.migration.repo(repoId).arrivesUnder(migrationId)
+	}
+	return storageMigrateMove(ctx, client, migrationId, repoId, to, movedTo)
+}
+
+// POST .../move on client's store under migrationId, for a move that keeps its source's log.
+func storageMigrateMove(ctx context.Context, client *EvsClient, migrationId Id, repoId Id, to protocol.EvsRepoState, movedTo protocol.EvsStoreMode) error {
+	return client.Repo(repoId).callLifecycle(ctx, storageMigrateMoveCall(migrationId, repoId, to, movedTo))
+}
+
+// storageMigrateMove's call, for one try.
+func storageMigrateMoveCall(migrationId Id, repoId Id, to protocol.EvsRepoState, movedTo protocol.EvsStoreMode) *evsCall {
+	return &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/move",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(repoId) + "/move",
 		repoId: repoId,
 		role:   evsScopeAdmin,
-		body:   &protocol.EvsMoveRequest{MigrationId: self.migration.MigrationId.Bytes(), To: to, MovedTo: movedTo},
+		body:   &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: to, MovedTo: movedTo},
 	}
-	return client.Repo(repoId).callLifecycle(ctx, call)
 }

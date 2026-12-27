@@ -1,5 +1,5 @@
 // ur search, ur search status and ur search sync (§16.10's CLI block, every flag as it prints them; owner decision 166;
-// R-MCP-12, D-MCP-22, D-MCP-23, I-9, FS-80; SEARCH-M10-30): one network's encrypted indexes searched on this device by
+// R-MCP-12, D-MCP-22, D-MCP-23, I-9, FS-80; SEARCH-M10-30): the networks' encrypted indexes searched on this device by
 // the daemon's control-mode search methods, with the MCP tools' arguments (daemon_search.go), so `ur search` and an
 // agent read the same results.
 //
@@ -24,11 +24,18 @@
 //	          the cache first, keeping §5.9's search state; --policy sets this device's all policy (§18.4's modes), or
 //	          "default"
 //
-// Not built yet, each refused rather than narrowed in silence: --include spam,trash, which the daemon's search does not
-// take yet; --verify fetch, which opens candidates as reads through a control method that is not built; --scope all and
-// --ref, which the daemon refuses as not built; and a --cursor from another ur process, whose search session ended with
-// its control session. A query starting with "-" is taken as a flag: quote it with another term. A query is never
-// logged (I-13).
+//	scope     --scope all searches every network this device is in, each hit naming its network: for a person's own
+//	          terminal, since an agent searches one network a call. --ref searches one named branch of the --repo named
+//	include   --include spam,trash also finds the mail that is marked spam or is in the trash, judged and withheld as any
+//	          other mail
+//	verify    --verify fetch opens the possible hits as reads and checks them (cmd_search_verify.go)
+//	cursor    a cursor lives in the control session that gave it, and each ur command has its own, so one that another
+//	          command printed is refused with what to ask instead
+//
+// A subcommand's name with a flag the subcommand does not take is refused: it would read as a query for that word, and
+// the search would answer instead of the status asked for. The word itself is searched for in quotes: '"status"'.
+//
+// A query starting with "-" is taken as a flag: quote it with another term. A query is never logged (I-13).
 
 package cli
 
@@ -60,10 +67,8 @@ func init() {
 	})
 }
 
-var (
-	errUrSearchInclude = errors.New("--include spam,trash is not built yet: the daemon's search leaves out the mail its join marks spam or trash")
-	errUrSearchFetch   = errors.New("--verify fetch is not built yet: verify local or none")
-)
+// A cursor from an earlier ur command.
+var errUrSearchCursor = errors.New("a cursor ends with the ur command that printed it: for more hits run the search again with a higher --limit, or with --format jsonl, which goes on page by page")
 
 // search's control params: the tool's arguments, the network, and whether to stream progress.
 type urSearchParams struct {
@@ -72,6 +77,8 @@ type urSearchParams struct {
 	Progress bool   `json:"progress,omitempty"`
 	// The person's own mail alone, for ur mail search.
 	Mail bool `json:"mail,omitempty"`
+	// --verify fetch: this command's own, which the search is not asked.
+	fetch bool
 }
 
 // search.status's control params.
@@ -89,6 +96,9 @@ func runUrSearch(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "sync"):
 		return urSearchError(runUrSearchSync(ctx, cli, options))
 	}
+	if query := urOptionString(options, "<query>"); query == "status" || query == "sync" {
+		return urSearchError(fmt.Errorf("ur search %s does not take one of these flags; to search for the word %s, quote it: ur search '\"%s\"'", query, query, query))
+	}
 	return runUrSearchQuery(ctx, cli, options)
 }
 
@@ -101,6 +111,14 @@ func urSearchChoice(flag string, text string, choices ...string) (string, error)
 		return "", fmt.Errorf("%s takes %s", flag, strings.Join(choices, ", "))
 	}
 	return text, nil
+}
+
+// Refuses --scope all beside a flag that names one network, or a part of one.
+func urSearchScopeAll(scope string, network string, repos []string, ref string) error {
+	if scope == "all" && (network != "" || 0 < len(repos) || ref != "") {
+		return errors.New("--scope all searches every network this device is in: leave out --network, --repo and --ref")
+	}
+	return nil
 }
 
 // --since or --until as RFC 3339: an RFC 3339 time as it is, or a span back from now (30m, 24h, 7d). Empty is empty.
@@ -168,6 +186,9 @@ func urSearchParamsOf(cli *urCli, options docopt.Opts) (*urSearchParams, string,
 	}
 	args.Repos = urOptionStrings(options, "--repo")
 	args.Ref = urOptionString(options, "--ref")
+	if err := urSearchScopeAll(args.Scope, params.Network, args.Repos, args.Ref); err != nil {
+		return nil, "", err
+	}
 	filters := &sidecar.SearchToolFilters{
 		Agent: urOptionString(options, "--agent"), Sidecar: urOptionString(options, "--sidecar"),
 		Member: urOptionString(options, "--member"), Run: urOptionString(options, "--run"),
@@ -213,7 +234,9 @@ func urSearchParamsOf(cli *urCli, options docopt.Opts) (*urSearchParams, string,
 			return nil, "", errors.New("--limit takes a positive count")
 		}
 	}
-	args.Cursor = urOptionString(options, "--cursor")
+	if urOptionString(options, "--cursor") != "" {
+		return nil, "", errUrSearchCursor
+	}
 	if args.Untrusted, err = urSearchUntrusted(cli, urOptionString(options, "--untrusted")); err != nil {
 		return nil, "", err
 	}
@@ -221,14 +244,19 @@ func urSearchParamsOf(cli *urCli, options docopt.Opts) (*urSearchParams, string,
 	if err != nil {
 		return nil, "", err
 	}
-	if verify == "fetch" {
-		return nil, "", errUrSearchFetch
+	if params.fetch = verify == "fetch"; params.fetch {
+		verify = "local"
 	}
 	if urOptionString(options, "--verify") != "" {
 		args.Verify = verify
 	}
-	if urOptionString(options, "--include") != "" {
-		return nil, "", errUrSearchInclude
+	if include := urOptionString(options, "--include"); include != "" {
+		for _, name := range strings.Split(include, ",") {
+			if name, err = urSearchChoice("--include", strings.TrimSpace(name), "", "spam", "trash"); err != nil || name == "" {
+				return nil, "", errors.New("--include takes spam, trash or spam,trash")
+			}
+			args.Include = append(args.Include, name)
+		}
 	}
 	if args.WaitMs, err = urSearchWaitMs(cli, urOptionString(options, "--wait")); err != nil {
 		return nil, "", err
@@ -284,6 +312,17 @@ func runUrSearchQuery(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		}
 		if explain {
 			fmt.Fprintf(explainOut, "page %d: %d hits in %d ms\n", page, len(result.Hits), elapsed.Milliseconds())
+		}
+		if params.fetch {
+			if err := urSearchVerify(ctx, cli, params.Untrusted, result, func(verify *sidecar.DaemonSearchVerifyParams) (*sidecar.SearchVerifyResult, error) {
+				callCtx, cancel := context.WithTimeout(ctx, cli.settings.CallTimeout)
+				defer cancel()
+				answer := &sidecar.SearchVerifyResult{}
+				err := client.Call(callCtx, sidecar.DaemonMethodSearchVerify, verify, false, answer)
+				return answer, err
+			}); err != nil {
+				return urSearchError(err)
+			}
 		}
 		if err := urSearchWrite(cli.stdout, format, result); err != nil {
 			return urSearchError(err)
@@ -367,6 +406,9 @@ func runUrSearchStatus(ctx context.Context, cli *urCli, options docopt.Opts) err
 	}
 	params := &urSearchStatusParams{Network: urOptionString(options, "--network")}
 	params.Repos = urOptionStrings(options, "--repo")
+	if err := urSearchScopeAll(scope, params.Network, params.Repos, ""); err != nil {
+		return err
+	}
 	switch {
 	case scope == "all":
 		params.Scope = scope

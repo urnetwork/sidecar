@@ -129,6 +129,8 @@ type InferDirectCall struct {
 	// When the call began on the device, and how long it took.
 	StartedAt time.Time
 	Duration  time.Duration
+	// counts the charge in the device's budgets once the broker answers it, nil where none here counts it
+	charge *inferBudgetCharge
 }
 
 // The call's model_call body (§6.8), route direct: InferModelCall's, with the catalog version and the device's request id.
@@ -227,6 +229,18 @@ type InferDirectPath struct {
 
 var _ InferRemotePath = (*InferDirectPath)(nil)
 
+// The form entry's seller takes it in: its half's own word where it has one, else its kind's.
+func (self *InferDirectPath) apiForm(entry *InferCatalogEntry) InferApiForm {
+	if entry != nil && entry.Remote != nil {
+		if half, err := self.halves(entry.Provider, self.settings); err == nil {
+			if forms, ok := half.(inferProviderHalfForms); ok {
+				return forms.ApiForm(entry.Remote.ProviderModelId)
+			}
+		}
+	}
+	return inferApiFormOf(entry)
+}
+
 // A direct path over args.
 func NewInferDirectPath(args *InferDirectPathArgs) (*InferDirectPath, error) {
 	if args == nil || args.Settings == nil || args.Broker == nil || args.Gate == nil || args.Salts == nil || (args.Egress == nil && args.ModelEgress == nil) {
@@ -299,7 +313,7 @@ func (self *InferDirectPath) Infer(ctx context.Context, call *InferCall, emit In
 		return err
 	}
 	for attempt := 0; ; attempt += 1 {
-		result, err := self.attempt(ctx, call, plan, attempt, emit)
+		result, err := self.attempt(ctx, call, plan, emit)
 		if err == nil {
 			// the provider answered, so whatever is wrong with the answer, it may be charged
 			return inferMaybeCharged(self.finish(ctx, call, plan, result, emit, startedAt))
@@ -474,41 +488,56 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 	}
 	usage := end.Usage
 	checkedUsage := false
+	var refused *InferError
 	if end.Receipt != nil || (plan.policyModel.ZeroRetention && end.Complete) {
 		receipt, err := self.checkReceipt(plan, end)
-		if err != nil {
-			refused := inferErrorOf(err)
+		switch {
+		case err != nil:
+			refused = inferErrorOf(err)
 			refused.Model = call.Name
 			if refused.Code == InferErrorModelRefused {
 				refused.Reason = InferRefusedRuleReceipt
 				self.refuseRun(plan.runModelKey)
 				self.report(ctx, call, plan, receipt, refused.Message)
 			}
-			self.keep(ctx, call, plan, result, usage, startedAt)
-			return refused
-		}
-		if receipt.Usage != nil {
+		case receipt.Usage != nil:
 			usage = receipt.Usage
 			checkedUsage = true
 		}
 	}
 	charge := self.keep(ctx, call, plan, result, usage, startedAt)
+	if usage == nil && charge != nil {
+		usage = charge.Usage
+	}
 	if usage != nil {
 		shown := *usage
 		shown.modelExit = call.Egress
+		// the stream says how it ended, which neither the receipt's counts nor the broker's do
+		shown.outputCut = end.CutByLength
 		if charge != nil && charge.Usage != nil {
 			shown.ChargeNanoUsd = charge.Usage.ChargeNanoUsd
 			shown.ProviderChargeNanoUsd = charge.Usage.ProviderChargeNanoUsd
 			shown.CoveredNanoUsd = charge.Usage.CoveredNanoUsd
 			shown.OverrunNanoUsd = charge.Usage.OverrunNanoUsd
+			shown.BindingBudget = charge.Usage.BindingBudget
+			shown.ServedModel = inferDirectServedModel(plan, charge.ServedModelId)
+		} else {
+			shown.chargeUnknown = true
 		}
+		// the version the broker authorized the call under and the id it charges it under, which every recorder of the
+		// usage names (§6.8)
+		shown.catalogVersion, shown.requestId = result.catalogVersion, plan.requestId
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
+	}
+	if refused != nil {
+		// the network pays for the answer it may not use, so its charge is shown first (§44.4)
+		return refused
 	}
 	switch {
 	case result.bounded:
 		return newInferError(InferErrorEngineFailed, "the call reached its bound of %s from its nonce", self.settings.DirectCallMaxDuration)
 	case !end.Complete:
-		return newInferError(InferErrorEngineFailed, "the provider's stream closed before its end")
+		return newInferError(InferErrorEngineFailed, "%s", inferDirectLeftBy(call, "the provider's stream closed before its end"))
 	}
 	if checkedUsage && ctx.Err() == nil {
 		if slot := inferDirectReceiptSlot(ctx); slot != nil {
@@ -590,6 +619,7 @@ func (self *InferDirectPath) keep(ctx context.Context, call *InferCall, plan *in
 		SettlementEpoch: result.settlementEpoch,
 		StartedAt:       startedAt,
 		Duration:        self.clock.Now().Sub(startedAt),
+		charge:          call.charge,
 	}
 	if result.end != nil {
 		directCall.Receipt = slices.Clone(result.end.Receipt)
@@ -734,8 +764,12 @@ func inferDirectBrokerError(call *InferCall, err error, now time.Time) *InferErr
 	case ComputeRefusalPaused:
 		return &InferError{Code: InferErrorPaused, Model: call.Name, RetryAtMs: retryAtMs, Message: "Paid models are paused. Choose a local model or your plan."}
 	case "insufficient_quota":
+		message := "the broker refused the hold: " + refusal.Reason
+		if refusal.Budget != "" {
+			message = inferBudgetRanOut(refusal.Budget, refusal.Period)
+		}
 		return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: refusal.Reason, RetryAtMs: retryAtMs,
-			Message: "the broker refused the hold: " + refusal.Reason}
+			Budget: refusal.Budget, Period: refusal.Period, Message: message}
 	case "held":
 		if refusal.Reason == InferHeldNetworkCalls {
 			return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: InferQuotaReasonHeld, HeldBy: InferHeldNetworkCalls,

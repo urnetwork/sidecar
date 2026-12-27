@@ -154,11 +154,23 @@ func TestInferModelCallTeeRoute(t *testing.T) {
 	if body.GetAttestation().GetProfileId() != "chutes-tdx-7" {
 		t.Error("the body shares the caller's attestation")
 	}
+	if body.GetCatalogVersion() != 41 {
+		t.Errorf("catalog version %d", body.GetCatalogVersion())
+	}
 	if err := RecordBodyValidate(RecordKindModelCall, body); err != nil {
 		t.Errorf("the body breaks the rule: %v", err)
 	}
 	if _, err := InferModelCall(&InferModelCallArgs{Call: testInferResolvedCall(t, tee, InferEffortHigh)}); !errors.Is(err, ErrInferModelCallInvalid) {
 		t.Errorf("a TEE call with no attestation: %v", err)
+	}
+	// where the recorder knows no provider's id, the call's own, which its charge names, is the record's
+	own := NewId()
+	for _, c := range []struct{ reported, want string }{{want: own.String()}, {reported: "chutes-req-9", want: "chutes-req-9"}} {
+		body, err := InferModelCall(&InferModelCallArgs{Call: testInferResolvedCall(t, tee, InferEffortHigh), RequestId: c.reported,
+			Usage: &InferUsage{InputTokens: 10, requestId: own}, Attestation: testInferAttestation()})
+		if err != nil || body.GetRequestId() != c.want {
+			t.Errorf("the record names the request %q, want %q: %v", body.GetRequestId(), c.want, err)
+		}
 	}
 }
 

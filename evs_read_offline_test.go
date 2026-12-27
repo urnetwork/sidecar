@@ -196,6 +196,15 @@ func TestEvsReadOfflineServesTheCacheWhileTheHolderIsAway(t *testing.T) {
 	if read, info, err := evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{Path: "docs/a.txt"}); err != nil || info.Version != 2 || info.CommitVersion != version || string(read) != "second" {
 		t.Fatalf("a.txt away: %q %+v %v", read, info, err)
 	}
+	// a device that knows it is out shows nothing of it, waiting or not
+	out := true
+	reader.client.args.Out = func() bool { return out }
+	for _, noWait := range []bool{true, false} {
+		if read, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{Path: "docs/a.txt", NoWait: noWait}); !errors.Is(err, ErrSidecarServiceTokenNoClient) || len(read) != 0 {
+			t.Fatalf("a removed device reads %q, no wait %t: %v", read, noWait, err)
+		}
+	}
+	out = false
 	// what the cache lacks, and the holder's head, answer at once to a caller that will not wait
 	_, _, err = evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{Path: "docs/unread.txt", NoWait: true})
 	evsReadOfflineTestRequireOffline(t, "a path never read", err, holder)
@@ -373,6 +382,49 @@ func TestEvsReadOfflineServesNoVersionBelowTheRecordOrPastAnErasure(t *testing.T
 	}
 	_, _, err = evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{Path: "b.txt", NoWait: true})
 	evsReadOfflineTestRequireOffline(t, "a version read before an erasure this device learned of", err, holder)
+}
+
+// A mail body this device opened reads from the cache while the holder is away (B4's offline row), as it was checked
+// against the erasures when it was kept, and not once the device learns of another. A raw index segment, which the
+// mail view keeps with its rows still to be masked, waits for the holder.
+func TestEvsReadOfflineServesAnOpenedMailBody(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.nothingErased = true
+	body, segment := MailMessagePath(MailYearMonth(202612), evsTestId("a message")), MailIndexPath(MailYearMonth(202612), 0)
+	unopened := MailMessagePath(MailYearMonth(202612), evsTestId("a message never opened"))
+	for _, path := range []string{body, segment, unopened} {
+		world.push(&evsTestChange{path: path, content: []byte("the bytes of " + path)})
+	}
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	reader := world.reader(t, evsTestId("reader"))
+	handle := storageCurrentRemoteTestUse(t, reader, device)
+	read := func(path string) (string, *EvsFileInfo, error) {
+		content, info, err := evsReadOfflineTestRead(t.Context(), reader, world.repoId, &EvsReadArgs{Path: path, NoWait: true})
+		return string(content), info, err
+	}
+	for _, path := range []string{body, segment} {
+		if content, _, err := read(path); err != nil || content != "the bytes of "+path {
+			t.Fatalf("%s online: %q %v", path, content, err)
+		}
+	}
+
+	holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	if content, info, err := read(body); err != nil || content != "the bytes of "+body || info.Offline == nil {
+		t.Fatalf("an opened body away from the holder: %q %+v %v", content, info, err)
+	}
+	_, _, err := read(segment)
+	evsReadOfflineTestRequireOffline(t, "a raw index segment", err, holder)
+	_, _, err = read(unopened)
+	evsReadOfflineTestRequireOffline(t, "a body never opened", err, holder)
+
+	erasure := &EvsPin{RepoId: world.repoId, RefId: EvsErasureRefId(world.repoId), Version: 1, Chain: [32]byte{1}}
+	if err := reader.client.pins.Raise(erasure); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = read(body)
+	evsReadOfflineTestRequireOffline(t, "a body read before an erasure this device learned of", err, holder)
 }
 
 // Learning an erasure after reconstruction cannot stamp the read with the newer pin.
@@ -691,7 +743,6 @@ func TestEvsReadOfflineRemembersVerifiedDropAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	restarted.EnableFormat2Reader()
 	if err := restarted.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -855,7 +906,6 @@ func TestEvsReadOfflineRestoresFlatDropEvidenceAfterInterruptedUpgrade(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	restarted.EnableFormat2Reader()
 	if err := restarted.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -906,7 +956,6 @@ func TestEvsReadOfflineRechecksDropPublishedBetweenEvidenceScans(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(witness.Close)
-	witness.EnableFormat2Reader()
 	second := newStorageCurrentRemoteTestHolder(t, writer.server)
 	witnessDevice := newStorageCurrentRemoteTestDevice(t, second, nil)
 	if err := witness.SetStoreEndpoint(witnessDevice.CurrentStore().Evs()); err != nil {
@@ -976,7 +1025,6 @@ func TestEvsReadOfflinePendingDropReachesItsCutoffAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	restarted.EnableFormat2Reader()
 	if err := restarted.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -1121,6 +1169,20 @@ func TestEvsReadOfflineKeepsMirrorDropBeforeAMissingTrailingSegment(t *testing.T
 	replacement.genesis = storageCurrentTestGenesis("compatible mirror history")
 	replacementDevice := newStorageCurrentRemoteTestDevice(t, replacement, nil)
 	replacementHandle := storageCurrentRemoteTestUse(t, world.reader, replacementDevice)
+	if _, _, err := read(); err != nil {
+		t.Fatal(err)
+	}
+	replacement.goAway()
+	storageCurrentRemoteTestCloseIdle(replacementHandle)
+	// the DROP stands in the new Genesis's history too, and the read through it took what the version held out of the cache;
+	// nothing calls the version dropped, since what the mirror proved of the first Genesis is no word of this one's
+	if content, info, err := read(); !errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, ErrEvsDropped) || len(content) != 0 {
+		t.Fatalf("the version whose DROP a read through the new Genesis applied: %d bytes, %+v, %v", len(content), info, err)
+	}
+	replacement.comeBack()
+	if err := replacementDevice.RetryStoreHolder(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := read(); err != nil {
 		t.Fatal(err)
 	}
@@ -2015,7 +2077,6 @@ func TestEvsReadOfflineRequiresLegacyPathImportAfterMirrorReplay(t *testing.T) {
 	base := reader.client
 	adapter := evsReadOfflineAdapterClient(t, base)
 	reader.client = adapter
-	adapter.EnableFormat2Reader()
 	if err := adapter.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -2039,7 +2100,6 @@ func TestEvsReadOfflineRequiresLegacyPathImportAfterMirrorReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(importer.Close)
-	importer.EnableFormat2Reader()
 	if err := importer.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -2115,7 +2175,7 @@ func evsReadOfflineReenterOnUpgrade(t *testing.T, client *EvsClient, repoId Id, 
 func TestEvsReadOfflineVerifiesCancelTargetsThroughTheFullMirror(t *testing.T) {
 	for _, scenario := range []string{
 		"wrong version", "wrong digest", "empty marker", "old proof", "lost statement",
-		"exact guard", "unplaced exact guard", "reentrant upgrade",
+		"exact guard", "unplaced exact guard", "reentrant upgrade", "moved history",
 	} {
 		func(t *testing.T) {
 			ctx := t.Context()
@@ -2197,9 +2257,16 @@ func TestEvsReadOfflineVerifiesCancelTargetsThroughTheFullMirror(t *testing.T) {
 				if err := evsCacheWriteJson(store, key, &guard); err != nil {
 					t.Fatal(err)
 				}
-			case "empty marker", "lost statement", "reentrant upgrade":
+			case "empty marker", "lost statement", "reentrant upgrade", "moved history":
 				if err := evsCacheWriteBytes(store, name, nil); err != nil {
 					t.Fatal(err)
+				}
+				if scenario == "moved history" {
+					// a merge moved the ref here since, to a store that admits the source's writer nowhere
+					headVersion, _ := writer.world.head()
+					admin := evsMovedTestAdmin(writer.world)
+					evsMovedTestUnadmit(writer.world)
+					evsMovedTestAccept(t, writer.world, admin, world.reader, headVersion)
 				}
 				if scenario == "lost statement" {
 					if err := mirror.Store().Remove(EvsMirrorStatementKey(refId, target)); err != nil {

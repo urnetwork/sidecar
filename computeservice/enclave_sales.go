@@ -24,14 +24,13 @@ func init() {
 }
 
 // Whether one of the network's devices may create the room check names, as its own create would be judged.
-func computeEnclavePermitted(question *computeSalesQuestion, installation *enclaveBrokerInstallation, authority *enclavePolicyAuthority, check EnclaveBrokerCheck) bool {
+func computeEnclavePermitted(question *computeSalesQuestion, installation *enclaveBrokerInstallation, check EnclaveBrokerCheck) bool {
 	permission := installation.hostedPermission
 	if installation.testPermission != nil {
 		permission = installation.testPermission
 	}
 	for caller := range question.callers {
-		if enclaveManager(caller, check.Launch.GetRole()) && permission(caller, check) &&
-			authority.AuthorizeEnclave(question.ctx, caller, check) == nil {
+		if enclaveMayLaunch(caller, check.Launch.GetRole()) == nil && permission(caller, check) {
 			return true
 		}
 	}
@@ -48,21 +47,20 @@ func computeEnclavePlanSales(question *computeSalesQuestion) computeSalesVerdict
 	if !question.engine.salesSettings().EnclaveMail {
 		return computeSalesClosed("mail_off")
 	}
-	return computeEnclaveRuns(question, func(*computeSalesQuestion, *enclaveBrokerInstallation, *enclavePolicyAuthority, EnclaveBrokerCheck) bool {
+	return computeEnclaveRuns(question, func(*computeSalesQuestion, *enclaveBrokerInstallation, EnclaveBrokerCheck) bool {
 		return true
 	})
 }
 
 // See the file header. permitted is whether the network's rules let a device of its create the room.
-func computeEnclaveRuns(question *computeSalesQuestion, permitted func(*computeSalesQuestion, *enclaveBrokerInstallation, *enclavePolicyAuthority, EnclaveBrokerCheck) bool) computeSalesVerdict {
+func computeEnclaveRuns(question *computeSalesQuestion, permitted func(*computeSalesQuestion, *enclaveBrokerInstallation, EnclaveBrokerCheck) bool) computeSalesVerdict {
 	engine := question.engine
 	broker := engine.deps.enclaves
 	if broker == nil || broker.rooms == nil || broker.rooms.installation == nil {
 		return computeSalesClosed("not_installed")
 	}
 	installation := broker.rooms.installation
-	authority, ok := broker.authority.(*enclavePolicyAuthority)
-	if !ok || installation.provider == nil {
+	if _, ok := broker.authority.(*ComputeEnclaveAuthority); !ok || installation.provider == nil || installation.policy == nil {
 		return computeSalesClosed("not_installed")
 	}
 	caller := question.caller()
@@ -75,8 +73,9 @@ func computeEnclaveRuns(question *computeSalesQuestion, permitted func(*computeS
 	if broker.rooms.paused(question.ctx) {
 		return computeSalesClosed(string(ComputeRefusalPaused))
 	}
-	policy := authority.policy()
-	if policy == nil {
+	policy := installation.policy()
+	versions, err := cathedralRoomVersions(policy, engine.clock.Now())
+	if err != nil {
 		return computeSalesClosed("policy")
 	}
 	deployment, err := installation.provider.deployment()
@@ -94,29 +93,25 @@ func computeEnclaveRuns(question *computeSalesQuestion, permitted func(*computeS
 		}
 		launch := &protocol.EnclaveCreateRequest{Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, Shape: shape.ShapeId, StartAuthority: sidecar.EnclaveStartApproved}
 		check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: launch}
-		if !permitted(question, installation, authority, check) {
+		if !permitted(question, installation, check) {
 			verdict = computeSalesClosed("network_rules")
 			continue
 		}
-		priced, err := authority.priced(question.ctx, shape.ShapeId)
+		offer, err := installation.sellerOffer(question.ctx, shape.ShapeId)
 		if err != nil {
-			verdict = computeSalesClosed("policy_gate_or_price")
+			verdict = computeSalesClosed("gate_or_price")
 			continue
 		}
-		imageVersions := []string{}
-		for imageVersion := range priced.placement.ImageSha256s {
-			imageVersions = append(imageVersions, imageVersion)
-		}
-		pinned := slices.IndexFunc(imageVersions, func(imageVersion string) bool {
-			return enclaveDeploymentPinned(deployment, priced.placement, imageVersion) &&
-				enclaveImageConfigured(deployment, &ComputeVmSpec{ShapeId: shape.ShapeId, ImageVersion: imageVersion})
+		pinned := slices.IndexFunc(versions, func(imageVersion string) bool {
+			_, err := installation.provider.pinnedRoom(imageVersion)
+			return err == nil && enclaveImageConfigured(deployment, &ComputeVmSpec{ShapeId: shape.ShapeId, ImageVersion: imageVersion})
 		})
 		if pinned < 0 {
 			verdict = computeSalesClosed("image")
 			continue
 		}
-		spec := &ComputeVmSpec{ShapeId: shape.ShapeId, ImageVersion: imageVersions[pinned]}
-		if !installation.sells(question.ctx, spec, priced.shape, priced.hourNanoUsd) {
+		spec := &ComputeVmSpec{ShapeId: shape.ShapeId, ImageVersion: versions[pinned]}
+		if !installation.sells(question.ctx, spec, offer.shape, offer.pricePerHourNanoUsd) {
 			verdict = computeSalesClosed("seller")
 			continue
 		}

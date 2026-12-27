@@ -30,10 +30,12 @@
         "command": [
           "gremlins",
           "unleash",
-          "--diff"
+          "--output=mutants.json"
         ],
-        "reader": "mutation",
-        "config": [],
+        "reader": "gremlins",
+        "config": [
+          ".gremlins.yaml"
+        ],
         "whole": false,
         "seconds": 600,
         "holds": false
@@ -45,10 +47,13 @@
         "licence": "Apache-2.0",
         "command": [
           "stryker",
-          "run"
+          "run",
+          "--reporters=clear-text,json"
         ],
         "reader": "mutation",
-        "config": [],
+        "config": [
+          "stryker.config.json"
+        ],
         "whole": false,
         "seconds": 600,
         "holds": false
@@ -60,13 +65,30 @@
         "licence": "Apache-2.0",
         "command": [
           "cosmic-ray",
-          "exec"
+          "dump",
+          "ur-session.sqlite"
         ],
-        "reader": "mutation",
-        "config": [],
+        "reader": "cosmic-ray",
+        "config": [
+          "cosmic-ray.toml"
+        ],
         "whole": false,
         "seconds": 600,
-        "holds": false
+        "holds": false,
+        "setup": [
+          [
+            "cosmic-ray",
+            "init",
+            "cosmic-ray.toml",
+            "ur-session.sqlite"
+          ],
+          [
+            "cosmic-ray",
+            "exec",
+            "cosmic-ray.toml",
+            "ur-session.sqlite"
+          ]
+        ]
       },
       {
         "language": "Rust",
@@ -76,9 +98,24 @@
         "command": [
           "cargo",
           "mutants",
-          "--in-diff"
+          "--no-shuffle"
         ],
-        "reader": "mutation",
+        "reader": "cargo-mutants",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "Kotlin",
+        "tool": "PIT",
+        "version": "1.30.2",
+        "licence": "Apache-2.0",
+        "command": [
+          "./gradlew",
+          "pitest"
+        ],
+        "reader": "pit",
         "config": [],
         "whole": false,
         "seconds": 600,
@@ -86,6 +123,30 @@
       }
     ],
     "install": [
+      {
+        "language": "Go",
+        "path": ".gremlins.yaml",
+        "strategy": "merge",
+        "content": "# A changed, covered line with a surviving mutant fails the run (its own defaults never do).\nunleash:\n  threshold:\n    efficacy: 100\n    mutant-coverage: 0\n"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "path": "stryker.config.json",
+        "strategy": "beside",
+        "content": "{\n  \"checkers\": [\n    \"typescript\"\n  ],\n  \"incremental\": true,\n  \"incrementalFile\": \".ur/mutation/stryker-incremental.json\",\n  \"thresholds\": {\n    \"high\": 100,\n    \"low\": 100,\n    \"break\": 100\n  }\n}\n"
+      },
+      {
+        "language": "Python",
+        "path": "cosmic-ray.toml",
+        "strategy": "beside",
+        "content": "[cosmic-ray]\nmodule-path = \".\"\ntimeout = 60.0\nexcluded-modules = [\"**/test_*.py\", \"**/*_test.py\", \"**/tests/**\", \"**/conftest.py\", \"**/.venv/**\"]\ntest-command = \"uv run --locked pytest -x -q\"\n\n[cosmic-ray.distributor]\nname = \"local\"\n\n# A pull request mutates only the lines it changes. Its check fills in the branch.\n[cosmic-ray.filters.git-filter]\nbranch = \"main\"\n"
+      },
+      {
+        "language": "Rust",
+        "path": ".config/nextest.toml",
+        "strategy": "merge",
+        "content": "[profile.ci]\nflaky-result = \"fail\"\n[profile.ci.junit]\npath = \"junit.xml\"\n"
+      },
       {
         "language": "Any",
         "path": ".ur/mutation/env",
@@ -96,10 +157,10 @@
         "language": "Any",
         "path": ".ur/mutation/pins.json",
         "strategy": "adopt",
-        "content": "{\n  \"Gremlins\": \"0.8.0\",\n  \"StrykerJS\": \"10.1.1\",\n  \"Cosmic Ray\": \"8.9.0\",\n  \"cargo-mutants\": \"27.1.0\"\n}\n"
+        "content": "{\n  \"Gremlins\": \"0.8.0\",\n  \"StrykerJS\": \"10.1.1\",\n  \"Cosmic Ray\": \"8.9.0\",\n  \"cargo-mutants\": \"27.1.0\",\n  \"PIT\": \"1.30.2\"\n}\n"
       }
     ],
     "evals": []
   },
-  "checks": "Gremlins, StrykerJS, Cosmic Ray, cargo-mutants."
+  "checks": "Gremlins, StrykerJS, Cosmic Ray, cargo-mutants, PIT."
 }

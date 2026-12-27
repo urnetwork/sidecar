@@ -21,13 +21,18 @@
 // whoever reads it, so the sweep skips it, and a push in parts is swept by its seal's list, which subtracts every
 // part's versions. Nothing deletes while §19.11's purge mode is
 // observe, on a build that has not passed §19.6's settle cases, or for a repo whose repo/ names no network. A clock
-// unsure, a key held or a store that did not answer is a retry: the caller's minute waits.
+// unsure, a key held or a store that did not answer is a retry: the caller's minute waits. hold/ is of that store: what a
+// read of it that failed, or came back past its bound, keeps is asked again, since no hold's end would delete it.
 //
 // Two one-off passes reread a repo's versions flagged with window bit 4 (log pages, then records, through pidx/ once
 // evacuated): at a hold's end, those whose minute falls from 26 h before its placement to its end, deleting what the
 // hold kept (HoldEndPass); and when the purge turns on from observe, those since the repo's migration, deleting what
 // observe mode kept (TurnOnPass). Both need SettlePassed and delete with the header, as the sweep does; taskworker
-// runs them as evs.sweep jobs (sweep_task.go).
+// runs them as evs.sweep jobs (sweep_task.go). Neither takes what a reader in flight may still read: a version replaced
+// under the readers' allowance ago, by the time the read route answers it `collected` from (read_collected.go), stays,
+// and the result says from which on and until when, for the job to pass once more over those. So does what another hold
+// keeps: that one's own pass rereads from 26 h before its placement alone, and what was replaced before then, under the
+// hold that ended or while the purge observed, would stay for good.
 //
 // The deletes series names the pass that judged each candidate (QD-855): pass="evacuation" for evacuation's sweep of
 // a record before its batch goes (SweepList), "hold_end" and "turn_on" for the two passes. What observe mode keeps
@@ -64,6 +69,9 @@ const (
 // A sweep that must be tried again: a key held, a store that did not answer, a clock unsure. Nothing was decided on it.
 var ErrSweepRetry = errors.New("evs sweep: try again later")
 
+// The retry owed to an unsure clock alone. A held store waits for its clock instead of failing the run (local_jobs.go).
+var errSweepClockUnsure = fmt.Errorf("%w: the clock unsure", ErrSweepRetry)
+
 // Settings a sweep cannot work with.
 var ErrSweepSettings = errors.New("evs sweep settings invalid")
 
@@ -99,7 +107,7 @@ func (self *SweepSettings) Validate() error {
 
 // What a Sweep runs on beyond its host.
 type SweepDeps struct {
-	// §19.11's purge mode. nil reads observe: nothing deletes.
+	// §19.11's purge mode. nil: the host's own; a host without gates is refused.
 	Format2 Format2Gate
 	// The path's newest version. nil reads it through a head store and record cache of the sweep's own.
 	Newest PurgeNewestReader
@@ -112,7 +120,8 @@ type SweepDeps struct {
 	// Alarms. nil discards.
 	Log sidecar.Logger
 	// D-TEST-12's checker (purge_observe.go), which under purge: observe reads every retained version that could name a
-	// kept list's candidate. nil checks nothing.
+	// kept list's candidate, and under purge: on a sample before the DELETEs, keeping a list whose candidate a retained
+	// version names. nil checks nothing.
 	Observe *PurgeObserveCheck
 	// a test's: called at each barrier, an error stopping the sweep there as a kill would
 	atStep func(name string, key string) error
@@ -148,8 +157,19 @@ type SweepResult struct {
 	RecordCount int
 	// marked lists recomputed
 	RecomputedCount int
+	// The versions a pass left for readers: the start of the first minute that replaced one, and when the last leaves
+	// their allowance (read_collected.go's T). Both zero for none.
+	ReadableFrom  time.Time
+	ReadableUntil time.Time
+	// The versions a pass left to a hold: the start of the first minute that replaced one, and when the first of their
+	// candidates is out of every hold that keeps it. One list's result names the time alone. Both zero for none.
+	HeldFrom  time.Time
+	HeldUntil time.Time
+	// a candidate was kept by a hold/ object whose end cannot be read
+	heldOpen bool
 }
 
+// Adds what sweeping one record's list did, in counts: which versions are left, and until when, is the pass's to say.
 func (self *SweepResult) add(other *SweepResult) {
 	self.CandidateCount += other.CandidateCount
 	self.DeletedCount += other.DeletedCount
@@ -160,6 +180,43 @@ func (self *SweepResult) add(other *SweepResult) {
 	self.FreedByteCount += other.FreedByteCount
 	self.RecordCount += other.RecordCount
 	self.RecomputedCount += other.RecomputedCount
+}
+
+// Counts versions replaced from the minute that starts at from on, which readers may read until then.
+func (self *SweepResult) leave(from time.Time, until time.Time) {
+	if self.ReadableUntil.IsZero() || from.Before(self.ReadableFrom) {
+		self.ReadableFrom = from
+	}
+	if self.ReadableUntil.Before(until) {
+		self.ReadableUntil = until
+	}
+}
+
+// Counts a version replaced in the minute that starts at from, of which a hold keeps content until then.
+func (self *SweepResult) leaveHeld(from time.Time, until time.Time) {
+	if self.HeldUntil.IsZero() || from.Before(self.HeldFrom) {
+		self.HeldFrom = from
+	}
+	self.keepUntil(until)
+}
+
+// Notes that a hold keeps content until then, the first such time standing.
+func (self *SweepResult) keepUntil(until time.Time) {
+	if self.HeldUntil.IsZero() || until.Before(self.HeldUntil) {
+		self.HeldUntil = until
+	}
+}
+
+// What a pass left, for the pass that comes next: the first version of it, and when to pass. What readers may read comes
+// first, since that pass judges the held again. false where nothing was left.
+func (self *SweepResult) next() (from time.Time, runAt time.Time, left bool) {
+	switch {
+	case self.ReadableUntil.IsZero():
+		return self.HeldFrom, self.HeldUntil, !self.HeldUntil.IsZero()
+	case !self.HeldUntil.IsZero() && self.HeldFrom.Before(self.ReadableFrom):
+		return self.HeldFrom, self.ReadableUntil, true
+	}
+	return self.ReadableFrom, self.ReadableUntil, true
 }
 
 // See the file header.
@@ -212,9 +269,9 @@ func NewSweep(host *sidecar.ServiceHost, deps *SweepDeps) (*Sweep, error) {
 	if log == nil {
 		log = sidecar.NewNoopLogger()
 	}
-	format2 := deps.Format2
-	if format2 == nil {
-		format2 = ClosedFormat2Gate{}
+	format2, err := jobFormat2Gate(host, deps.Format2)
+	if err != nil {
+		return nil, err
 	}
 	clock := host.ClockOrReal()
 	holds := deps.Holds
@@ -339,6 +396,17 @@ func (self *Sweep) sweepList(ctx context.Context, cluster sidecar.BlobCluster, t
 		result.CandidateCount = purgeListIdCount(recomputed)
 		candidates = recomputed.GetCandidates()
 	}
+	if self.deps.Observe != nil {
+		pass, err := self.deps.Observe.Sample(ctx, cluster, target, candidates)
+		if err != nil {
+			return result, err
+		}
+		if !pass {
+			// a version that stays names one, or the sample could not be read: nothing of the list goes
+			result.KeptCount += result.CandidateCount
+			return result, nil
+		}
+	}
 	err = self.sweepCandidates(ctx, cluster, segmentCluster, target, networkId, candidates, rank, funded, due, passLabel, result)
 	return result, err
 }
@@ -383,7 +451,11 @@ func (self *Sweep) sweepCandidates(ctx context.Context, cluster sidecar.BlobClus
 				continue
 			}
 			if !self.clockSure() {
-				return fmt.Errorf("%w: the clock unsure", ErrSweepRetry)
+				return errSweepClockUnsure
+			}
+			if self.format2.PurgeMode() != sidecar.Format2On {
+				// turned back to observe under a long list (owner decision 1586): the list runs again, and is kept then
+				return errSweepPurgeOff
 			}
 			cover, err := self.holds.Covering(ctx, networkId, target.RepoId)
 			if err != nil {
@@ -426,6 +498,27 @@ func (self *Sweep) coverAtDelete(ctx context.Context, networkId sidecar.Id, repo
 	return atDelete
 }
 
+// One candidate that cover keeps, created at createTime: result notes when the last of the holds that keep it ends, any
+// covering one for a staged one. A cover that no read of hold/ gave is a store that did not answer, ErrSweepRetry: the
+// candidate may be under no hold, whose end then never comes for it.
+func keptByHold(cover *sidecar.HoldCover, createTime time.Time, staged bool, result *SweepResult) error {
+	if cover.Unknown {
+		if cover.ReadTime.IsZero() {
+			return fmt.Errorf("%w: hold/ did not answer", ErrSweepRetry)
+		}
+		result.heldOpen = true
+		return nil
+	}
+	until := time.Time{}
+	for _, record := range cover.Holds {
+		if (staged || !createTime.After(record.PlaceTime)) && until.Before(record.ExpireTime) {
+			until = record.ExpireTime
+		}
+	}
+	result.keepUntil(until)
+	return nil
+}
+
 // One candidate segment at seg/: HEAD, then a DELETE naming its LastModified, judged on the cover held to its bound
 // after the HEAD. outcome is deleted, absent, or "" for one a hold keeps.
 func (self *Sweep) sweepSegment(ctx context.Context, segmentCluster sidecar.BlobCluster, networkId sidecar.Id, repoId sidecar.Id, id []byte, staged bool, cover *sidecar.HoldCover, barrierKey string, result *SweepResult) (string, error) {
@@ -443,7 +536,7 @@ func (self *Sweep) sweepSegment(ctx context.Context, segmentCluster sidecar.Blob
 	// the HEAD may have stalled past the bound: nothing more is waited on after this read
 	cover = self.coverAtDelete(ctx, networkId, repoId, cover)
 	if (staged && cover.Covered()) || cover.Keeps(info.LastModified) {
-		return "", nil
+		return "", keptByHold(cover, info.LastModified, staged, result)
 	}
 	testHookBarrier(BarrierSweepDeleteBefore, barrierKey)
 	if err := self.step(BarrierSweepDeleteBefore, barrierKey); err != nil {
@@ -489,7 +582,7 @@ func (self *Sweep) sweepSlot(ctx context.Context, cluster sidecar.BlobCluster, n
 		return "", fmt.Errorf("%w: %v", ErrSweepRetry, err)
 	}
 	if cover.Keeps(info.LastModified) {
-		return "", nil
+		return "", keptByHold(cover, info.LastModified, false, result)
 	}
 	byteCount, err := self.priceTable.Price(WriteOperation{Kind: WriteOperationDelete, Count: 1})
 	if err != nil {
@@ -501,8 +594,8 @@ func (self *Sweep) sweepSlot(ctx context.Context, cluster sidecar.BlobCluster, n
 	}
 	defer grant.Close()
 	// the HEAD and the budget's turn may have outlasted the bound: nothing more is waited on after this read
-	if self.coverAtDelete(ctx, networkId, repoId, cover).Keeps(info.LastModified) {
-		return "", nil
+	if cover = self.coverAtDelete(ctx, networkId, repoId, cover); cover.Keeps(info.LastModified) {
+		return "", keptByHold(cover, info.LastModified, false, result)
 	}
 	testHookBarrier(BarrierSweepDeleteBefore, barrierKey)
 	if err := self.step(BarrierSweepDeleteBefore, barrierKey); err != nil {
@@ -531,7 +624,12 @@ func (self *Sweep) HoldEndPass(ctx context.Context, clusterId string, repoId sid
 // format 2, each record's list swept, deleting what observe mode kept. A zero migrationTime takes every flagged
 // version, which only format 2 sets. Its DELETEs count under pass="turn_on", which §19.8's turn-on row looks for.
 func (self *Sweep) TurnOnPass(ctx context.Context, clusterId string, repoId sidecar.Id, migrationTime time.Time) (*SweepResult, error) {
-	return self.pass(ctx, clusterId, repoId, migrationTime, self.clock.Now(), versionlessSweepPassTurnOn)
+	return self.turnOnPass(ctx, clusterId, repoId, migrationTime, self.clock.Now())
+}
+
+// TurnOnPass over what was replaced through a time.
+func (self *Sweep) turnOnPass(ctx context.Context, clusterId string, repoId sidecar.Id, migrationTime time.Time, through time.Time) (*SweepResult, error) {
+	return self.pass(ctx, clusterId, repoId, migrationTime, through, versionlessSweepPassTurnOn)
 }
 
 // The batch minute of at, minute 0 for a time before the Unix epoch, such as the zero time.
@@ -571,7 +669,8 @@ func (self *Sweep) entryAt(ctx context.Context, cluster sidecar.BlobCluster, rep
 // Every flagged version of the repo's refs whose record's minute falls in [from, to]: the heads listed, then each
 // ref's versions oldest first, from its log pages and its window, each flagged record read by its place (its batch,
 // else through pidx/) and its list swept, its DELETEs counted under passLabel. Nothing deletes while a build has not
-// passed the settle cases or the clock is unsure.
+// passed the settle cases or the clock is unsure. ErrSweepRetry too while a hold/ object that cannot be read keeps any of
+// it, since nothing says when to pass again.
 func (self *Sweep) pass(ctx context.Context, clusterId string, repoId sidecar.Id, from time.Time, to time.Time, passLabel string) (*SweepResult, error) {
 	result := &SweepResult{}
 	cluster, err := self.blobs.Cluster(clusterId)
@@ -582,8 +681,11 @@ func (self *Sweep) pass(ctx context.Context, clusterId string, repoId sidecar.Id
 	if err != nil {
 		return result, err
 	}
-	if !cluster.SettlePassed() || !segmentCluster.SettlePassed() || !self.clockSure() {
-		return result, fmt.Errorf("%w: a build that has not passed the settle cases, or the clock unsure", ErrSweepRetry)
+	if !cluster.SettlePassed() || !segmentCluster.SettlePassed() {
+		return result, fmt.Errorf("%w: a build that has not passed the settle cases", ErrSweepRetry)
+	}
+	if !self.clockSure() {
+		return result, errSweepClockUnsure
 	}
 	repoRead, err := self.repos.Read(ctx, cluster, repoId)
 	if err != nil {
@@ -629,6 +731,11 @@ func (self *Sweep) pass(ctx context.Context, clusterId string, repoId sidecar.Id
 			if minute := entry.Place.GetMinute(); minute < fromMinute || toMinute < minute {
 				continue
 			}
+			minuteStart := batchMinuteTime(entry.Place.GetMinute())
+			if until := collectedFrom(entry.Place, self.evsSettings.ReadCollectedAfter); self.clock.Now().Before(until) {
+				result.leave(minuteStart, until)
+				continue
+			}
 			// the version's push or seal record, which alone lists its candidates: a seal's over every part, a part's
 			// record only what its versions replaced (DESIGN-DETAILS 10.2.6), so no part is read
 			recordBytes, err := self.locator.ReadRecord(ctx, cluster, repoId, refId, entry.Place)
@@ -662,7 +769,14 @@ func (self *Sweep) pass(ctx context.Context, clusterId string, repoId sidecar.Id
 			if err != nil {
 				return result, err
 			}
+			if !swept.HeldUntil.IsZero() {
+				result.leaveHeld(minuteStart, swept.HeldUntil)
+			}
+			result.heldOpen = result.heldOpen || swept.heldOpen
 		}
+	}
+	if result.heldOpen {
+		return result, fmt.Errorf("%w: a hold whose end cannot be read keeps content", ErrSweepRetry)
 	}
 	return result, nil
 }

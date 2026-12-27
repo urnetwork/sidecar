@@ -208,3 +208,69 @@ func TestScrubSessionExportReasoning(t *testing.T) {
 		t.Fatal("export changed sealed replay")
 	}
 }
+
+// The gateway records a plan's private item under its own name. No export and no shown tree holds it, and the answer
+// beside it stays.
+func TestScrubSessionExportGatewayReasoning(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	run := testSessionRun()
+	carry := base64.StdEncoding.EncodeToString([]byte(`{"type":"reasoning","encrypted_content":"opaque response","summary":[{"text":"private summary"}]}`))
+	reasoning := &sidecar.SessionNode{Key: "a", Type: sidecar.SessionNodeMessage,
+		Item: []byte(`{"type":"reasoning","id":"rs_a","summary":[],"sidecar_plan_carry":{"provider":"chatgpt","items":["` + carry + `"]}}`)}
+	world.journalNodes(run, reasoning, testSessionMessage("b", "a", "assistant", "the visible answer"))
+	nodes, _, _ := world.stored()
+	kept := 0
+	for _, node := range nodes {
+		if bytes.Contains(node.GetItem(), []byte(carry)) {
+			kept++
+		}
+	}
+	if len(nodes) != 2 || kept != 1 {
+		t.Fatalf("the sealed journal holds %d nodes, %d with the private item", len(nodes), kept)
+	}
+	private := func(text string) bool {
+		return strings.Contains(text, "sidecar_plan_carry") || strings.Contains(text, carry)
+	}
+	pi, err := world.record.SessionPiExport().Export(t.Context(), &sidecar.SessionPiExportArgs{RunId: run.RunId, Confirmed: true, Redactor: testSessionExportRedactor(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(bytes.Join(pi.Lines, []byte("\n"))); private(text) || !strings.Contains(text, "the visible answer") {
+		t.Errorf("the Pi export holds the private item or lost the answer: %s", text)
+	}
+	exported, err := world.record.Export().Export(t.Context(), &sidecar.RecordExportArgs{
+		LogId: world.world.vaultId, RunId: &run.RunId, Format: sidecar.RecordExportFormatJsonl, Bodies: true, Confirmed: true,
+		Redactor: testSessionExportRedactor(t), Kinds: []sidecar.RecordKind{sidecar.RecordKindSessionEntry, sidecar.RecordKindSessionBlob},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := ""
+	for _, data := range exported.Lines {
+		var line struct {
+			Body   []byte         `json:"body"`
+			Fields map[string]any `json:"fields"`
+		}
+		if err := json.Unmarshal(data, &line); err != nil {
+			t.Fatal(err)
+		}
+		encoded, _ := line.Fields["item"].(string)
+		item, err := hex.DecodeString(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines += string(line.Body) + string(item) + "\n"
+	}
+	if len(exported.Lines) != 2 || private(lines) || !strings.Contains(lines, "the visible answer") {
+		t.Errorf("the record export holds the private item or lost the answer: %q", lines)
+	}
+	_, _, view := world.openOn(t, run.RunId)
+	shown := sidecar.HarnessShowReplyOf(view, &sidecar.HarnessShowParams{Terminal: true}, nil)
+	texts := ""
+	for _, node := range shown.Nodes {
+		texts += node.Item + "\n"
+	}
+	if len(shown.Nodes) != 2 || private(texts) || !strings.Contains(texts, `"rs_a"`) || !strings.Contains(texts, "the visible answer") {
+		t.Errorf("the person's screen shows the private item or lost the rest: %s", texts)
+	}
+}

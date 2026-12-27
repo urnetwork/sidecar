@@ -9,8 +9,8 @@
 //     instance's engine and model directories (SetRuntime; SafetyEngineScorer, SafetyModelStore). With none set every
 //     decision asks, unavailable.
 //   - The files (SafetyModelStore) are checked against the release's pins at the first scoring, without the network,
-//     and fetched only by Fetch, which the person's mode and the bot tab's first local model call (§27.5's shipping;
-//     SAFE-M13-10), never at install and never on the component's own; until the store verifies them every scoring is
+//     and fetched by Fetch, which the component calls at the device's first tainted run in auto mode (§27.5's shipping,
+//     SAFE-M13-10; safety_component_fetch.go), never at install; until the store verifies them every scoring is
 //     unavailable.
 //   - The model is loaded into the runtime at the first scoring, once its file is this device's verified one, and again
 //     whenever the runtime or the verified file changes, the one before unloaded.
@@ -24,7 +24,8 @@
 //     verified config head, this sidecar's auto_capable through its verified state (CACL-M13-01's
 //     Sidecar.AutoCapable), the member's known destinations over its record's vault, and the person's approvals key
 //     and acknowledgment (SafetyModes, SAFE-M13-10) over the member's vault as this Sidecar reads it, its native
-//     replica or the daemon's follower; the calendar's facts (MAILCAL), not built yet, stay unset and ask.
+//     replica or the daemon's follower. A calendar write's facts reach the decision from the calendar component
+//     (calendar_safety.go).
 //
 // Safe for concurrent use. loadLock orders the check and the load of the model; stateLock is never held across one.
 
@@ -33,7 +34,10 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"runtime"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -59,6 +63,8 @@ type SafetyComponent struct {
 	known    *SafetyKnownDestinations
 	// the person's approvals key and acknowledgment, nil where this leg reads none (js), which asks
 	modes SafetyModeSource
+	// what the person said should have been asked, nil where modes is
+	marks SafetyMarkSource
 	// the restart rule, over the member's vault unless SetRestoreRecord sets another record
 	restoreLock sync.Mutex
 	restore     *SafetyRestore
@@ -76,6 +82,25 @@ type SafetyComponent struct {
 	// the model loaded on scorer, nil while none
 	loaded *safetyLoadedModel
 	closed bool
+	// a fetch the component started runs, and the next one starts no sooner than fetchAfter
+	fetching   bool
+	fetchAfter time.Time
+	// that fetch brings files rather than looks whether to, what ends it, that the person did, how much of the files is
+	// here, and why the last one ended without them
+	fetchStarted     bool
+	fetchStop        context.CancelFunc
+	fetchStopped     bool
+	fetchedByteCount int64
+	fetchErr         error
+	// why the verified model didn't start on the runtime, nil once it does
+	loadErr error
+
+	// the fetches the component starts: their lifetime, their end, and whether the check may decide here at all, which
+	// a test sets
+	fetchCtx    context.Context
+	fetchCancel context.CancelFunc
+	fetches     sync.WaitGroup
+	wantsFetch  func(ctx context.Context) bool
 }
 
 // A model loaded on a runtime: which runtime, which file, and the handle.
@@ -97,9 +122,11 @@ func newSafetyComponent(sidecar *Sidecar) (*SafetyComponent, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	component.fetchCtx, component.fetchCancel = context.WithCancel(ctx)
+	component.wantsFetch = component.decidesAlone
 	inputs, err := NewSafetyInputs(&SafetyInputsArgs{
 		Runs:     sidecar.Runs,
-		Scoring:  component.Scoring,
+		Scoring:  component.scoringForRun,
 		Settings: settings,
 		Log:      component.log,
 		Ctx:      ctx,
@@ -130,6 +157,7 @@ func newSafetyComponent(sidecar *Sidecar) (*SafetyComponent, error) {
 	}
 	component.known = known
 	component.modes = component.newModes()
+	component.marks = component.newMarks()
 	record, err := NewSafetyVaultRecord(&SafetyVaultRecordArgs{Record: sidecar.Record, Settings: settings})
 	if err != nil {
 		inputs.Close()
@@ -209,6 +237,7 @@ func (self *SafetyComponent) AutoSources() *SafetyAutoSources {
 	return &SafetyAutoSources{
 		AutoCapable: self.sidecar.AutoCapable,
 		Mode:        self.modes,
+		Marks:       self.marks,
 		Policy:      &sidecarSafetyPolicy{sidecar: self.sidecar},
 		Inputs:      self.inputs,
 		Known:       self.known,
@@ -228,6 +257,12 @@ func (self *SafetyComponent) AutoOk(ctx context.Context, args *SafetyAutoArgs) *
 		}
 	}
 	return SafetyAutoOk(ctx, args, self.AutoSources())
+}
+
+// Why auto may no longer decide action for memberId in runId, nil where it may: read as the decision is signed
+// (safetyAutoStands).
+func (self *SafetyComponent) AutoStands(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction) error {
+	return safetyAutoStands(ctx, memberId, runId, action, self.AutoSources())
 }
 
 // The network's approvals switch at the Sidecar's verified config head.
@@ -285,9 +320,12 @@ func (self *SafetyComponent) SetRuntime(scorer SafetyScorer, store *SafetyModelS
 		}
 		if store != self.store {
 			self.checked = false
+			self.fetchAfter = time.Time{}
+			self.fetchErr, self.fetchedByteCount = nil, 0
 		}
 		self.scorer = scorer
 		self.store = store
+		self.loadErr = nil
 		loaded := self.loaded
 		self.loaded = nil
 		return loaded
@@ -326,17 +364,33 @@ func (self *SafetyComponent) appModelStore() (*SafetyModelStore, error) {
 		return nil, safetyUnavailable("no api client to fetch the classifier's files through")
 	}
 	return NewSafetyModelStore(&SafetyModelStoreArgs{
-		Device:         self.sidecar.inferLocalDevice,
+		Device:         self.appDevice,
 		ModelDirectory: InferModelDirectory(state),
+		ApiUrl:         self.sidecar.settings.ApiUrl,
 		Transport:      self.sidecar.sidecarApi.Transport(),
 		Settings:       self.settings,
+		InferSettings:  self.sidecar.settings.Infer,
 		Clock:          self.clock,
 		Log:            self.log,
 	})
 }
 
-// Fetches this device's files the release pins (§27.5's shipping), reporting progress to listener, which may be nil:
-// at the first tainted run in auto mode, or beside the bot tab's first local model. ErrSafetyUnavailable with no store.
+// The app's device: as its local engine reports it, else as this build knows it, with no memory read, since the check
+// runs where no local model does.
+func (self *SafetyComponent) appDevice(ctx context.Context) (*InferDeviceCapabilities, error) {
+	if device, err := self.sidecar.inferLocalDevice(ctx); err == nil {
+		return device, nil
+	}
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	class := InferDeviceClassDesktop
+	if slices.Contains(inferPhonePlatforms, platform) {
+		class = InferDeviceClassPhone
+	}
+	return &InferDeviceCapabilities{Platform: platform, Class: class}, nil
+}
+
+// Fetches this device's files the release pins (§27.5's shipping), reporting progress to listener, which may be nil.
+// ErrSafetyUnavailable with no store.
 func (self *SafetyComponent) Fetch(ctx context.Context, listener func(*SafetyFetchProgress)) error {
 	store := func() *SafetyModelStore {
 		self.stateLock.Lock()
@@ -376,17 +430,7 @@ func (self *SafetyComponent) Scoring(ctx context.Context) (*SafetyScoring, error
 		return nil, safetyUnavailable("no store for the classifier's files on this device")
 	}
 	if !checked && !store.Ready() {
-		// what is in place, verified without the network once; a store that fails stays failed until a fetch
-		if err := store.Check(ctx); err != nil && self.log.V(1).Enabled() {
-			self.log.Infof("[safety]the classifier's files did not verify: %s", err)
-		}
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if self.store == store {
-				self.checked = true
-			}
-		}()
+		self.verify(ctx, store)
 	}
 	set, err := store.Classifier()
 	if err != nil {
@@ -400,6 +444,13 @@ func (self *SafetyComponent) Scoring(ctx context.Context) (*SafetyScoring, error
 		if !errors.Is(err, ErrSafetyUnavailable) {
 			err = safetyUnavailable("the classifier did not load: %s", err)
 		}
+		if ctx.Err() == nil {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if self.scorer == scorer {
+				self.loadErr = err
+			}
+		}
 		return nil, err
 	}
 	current := &safetyLoadedModel{scorer: scorer, path: set.ModelPath, handle: handle}
@@ -410,7 +461,7 @@ func (self *SafetyComponent) Scoring(ctx context.Context) (*SafetyScoring, error
 			return nil, false
 		}
 		replaced := self.loaded
-		self.loaded = current
+		self.loaded, self.loadErr = current, nil
 		return replaced, true
 	}()
 	if !kept {
@@ -424,6 +475,21 @@ func (self *SafetyComponent) Scoring(ctx context.Context) (*SafetyScoring, error
 	return &SafetyScoring{Set: set, Scorer: scorer, Handle: handle, Settings: self.settings}, nil
 }
 
+// Verifies what is in place of store's files, without the network, once: a store that fails stays failed until a fetch.
+func (self *SafetyComponent) verify(ctx context.Context, store *SafetyModelStore) {
+	if err := store.Check(ctx); err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[safety]the classifier's files did not verify: %s", err)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.store == store {
+		self.checked = true
+	}
+}
+
 // text's score now, through Scoring (safety_score.go): the action's payload at a decision, which is never queued.
 func (self *SafetyComponent) ScoreText(ctx context.Context, text string) (*SafetyScore, error) {
 	scoring, err := self.Scoring(ctx)
@@ -433,9 +499,11 @@ func (self *SafetyComponent) ScoreText(ctx context.Context, text string) (*Safet
 	return SafetyScoreText(ctx, scoring, text)
 }
 
-// Ends the inputs' worker and lets the model go, at the Sidecar's end.
+// Ends the inputs' worker and a fetch under way, and lets the model go, at the Sidecar's end.
 func (self *SafetyComponent) Close() {
+	self.fetchCancel()
 	self.inputs.Close()
+	defer self.fetches.Wait()
 	loaded := func() *safetyLoadedModel {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

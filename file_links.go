@@ -61,6 +61,11 @@ type FileLinkIndex struct {
 	bare  map[string]*fileSpelling
 }
 
+// Whether a word can be a file's bare name: it has no folder, and an extension after a name.
+func fileBareName(name string) bool {
+	return !strings.Contains(name, "/") && path.Ext(name) != "" && path.Ext(name) != name
+}
+
 // A bare name with two matches has a nil row, even when one is at the root.
 func (self *FileLinkIndex) add(scope fileScope, file *FileName, digest []byte) {
 	if file.FileId == (Id{}) || !indexNameAllowed(file.Path) || file.Kind == "folder" {
@@ -210,7 +215,7 @@ func (self *FileLinkIndex) links(words []fileWords, agentId *Id, limit int) []*p
 			name, explicit := strings.CutPrefix(written, "@")
 			row := self.paths[strings.TrimPrefix(name, "./")]
 			if !call && !explicit && !strings.Contains(name, "/") {
-				if path.Ext(name) == "" || path.Ext(name) == name {
+				if !fileBareName(name) {
 					return
 				}
 				row = self.bare[name]
@@ -267,14 +272,19 @@ func (self *FileLinkIndex) LinkTranscript(body *protocol.TranscriptBody) {
 	}
 }
 
-// Tool output is never a source of links.
+// Tool output is never a source of links. A call that failed read and wrote nothing, so the paths it names are no
+// activity (DESIGN-COMPUTE 39.8); what its command mentions, it mentions all the same.
 func (self *FileLinkIndex) LinkToolCall(body *protocol.ToolCallBody) {
 	var input map[string]any
 	_ = json.Unmarshal(body.Input, &input)
 	call := fileCallWords(body.ToolName, input)
-	for _, name := range body.Paths {
-		if !slices.Contains(call.paths, name) {
-			call.paths = append(call.paths, name)
+	if body.ExitCode != 0 {
+		call.paths = nil
+	} else {
+		for _, name := range body.Paths {
+			if !slices.Contains(call.paths, name) {
+				call.paths = append(call.paths, name)
+			}
 		}
 	}
 	body.Links = self.links([]fileWords{call}, nil, DefaultRecordBodySettings().FileLinkCount)

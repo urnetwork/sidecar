@@ -62,6 +62,8 @@ type GitCommitter struct {
 	Person *GitPerson
 	// Why their name isn't known, nil where they set none.
 	personErr error
+	// Reads their name where a commit needs it and Person is nil; nil where Person and personErr say it all.
+	readPerson func() (*GitPerson, error)
 	// Hears that a commit was refused because they set none; nil for nobody.
 	wantPerson func()
 }
@@ -86,6 +88,11 @@ func gitCommandCommits(command string) bool {
 // device's own history alone.
 func (self *GitRepository) committerOf(given *GitCommitter) (*GitCommitter, error) {
 	if gitHostRemote(self.state.Remote) {
+		if given != nil && given.Person == nil && given.readPerson != nil {
+			read := *given
+			read.Person, read.personErr = given.readPerson()
+			given = &read
+		}
 		if given != nil && given.personErr != nil {
 			return nil, ErrGitCommitPersonUnread
 		}

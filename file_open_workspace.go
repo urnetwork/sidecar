@@ -126,31 +126,3 @@ func (self *fileWorkspaceTarget) save(ctx context.Context, base *fileEditorVersi
 	})
 	return saved, err
 }
-
-// Query the selected workspace only. Its names and retained turns are
-// already scoped by the agent's lifetime, including in a page Worker.
-func (self *fileWorkspaceTarget) find(ctx context.Context, args FileFindArgs) (*FileFindResult, error) {
-	scope := args.Path
-	if scope == "" {
-		scope = "."
-	}
-	snapshot := self.agent.workspace.names.snapshot()
-	settings := DefaultFileFindSettings()
-	names, err := snapshot.candidates(scope, settings)
-	if err != nil {
-		return nil, err
-	}
-	result, err := findFileNames(ctx, args, settings, self.owner.clock.Now(), names, snapshot.turns, false)
-	if err != nil {
-		return nil, err
-	}
-	for _, match := range result.Files {
-		if scope != "." {
-			match.Path = scope + "/" + match.Path
-		}
-		if err := self.check(ctx, match.Path); err != nil {
-			return nil, err
-		}
-	}
-	return result, nil
-}

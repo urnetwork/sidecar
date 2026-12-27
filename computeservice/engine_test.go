@@ -107,7 +107,7 @@ func TestComputeGuardRefusesInOrder(t *testing.T) {
 			status: http.StatusServiceUnavailable, code: ComputeRefusalUpgradeRequired,
 		},
 		{
-			name: "an agents' enclave's incarnation",
+			name: "an agents' enclave's incarnation no sponsor pays for",
 			set: func(fixture *computeFixture) string {
 				fixture.authState.load(fixture.networkId, ComputeFeaturesImplemented)
 				incarnationId := testComputeId("incarnation-a")
@@ -436,7 +436,8 @@ func (self teeComputeServiceLog) Write(entry *ComputeServiceLogEntry) {
 	}
 }
 
-// POST /v1/search/authorize leaves no line, whatever it answers, while its counts reach the metrics.
+// GET /v1/search/admission and POST /v1/search/authorize leave no line, whatever they answer, while their counts reach
+// the metrics.
 func TestComputeSearchAuthorizeLeavesNoLogLine(t *testing.T) {
 	counting := &countingComputeHandler{}
 	fixture := newComputeFixture(t, &computeFixtureOptions{handlers: countingComputeHandlers(counting)})
@@ -444,11 +445,17 @@ func TestComputeSearchAuthorizeLeavesNoLogLine(t *testing.T) {
 		t.Fatalf("an authorize: %d %s", recorder.Code, recorder.Body.String())
 	}
 	fixture.serve(http.MethodPost, "/v1/search/authorize", "", "", nil)
+	if recorder := fixture.serve(http.MethodGet, "/v1/search/admission", fixture.token(), "", nil); recorder.Code != http.StatusOK {
+		t.Fatalf("an admission: %d %s", recorder.Code, recorder.Body.String())
+	}
+	fixture.serve(http.MethodGet, "/v1/search/admission", "", "", nil)
 	if lines := fixture.serviceLog.lines(); len(lines) != 0 {
-		t.Fatalf("search authorize left %d lines", len(lines))
+		t.Fatalf("a search's admission and its authorization left %d lines", len(lines))
 	}
 	if fixture.metrics.Value("urnetwork_compute_requests_total", ComputeRouteSearchAuthorize, "200") != 1 ||
-		fixture.metrics.Value("urnetwork_compute_requests_total", ComputeRouteSearchAuthorize, "401") != 1 {
+		fixture.metrics.Value("urnetwork_compute_requests_total", ComputeRouteSearchAuthorize, "401") != 1 ||
+		fixture.metrics.Value("urnetwork_compute_requests_total", ComputeRouteSearchAdmission, "200") != 1 ||
+		fixture.metrics.Value("urnetwork_compute_requests_total", ComputeRouteSearchAdmission, "401") != 1 {
 		t.Fatalf("the metrics did not count the searches: %v", fixture.metrics.Dump())
 	}
 	// any other route leaves its line

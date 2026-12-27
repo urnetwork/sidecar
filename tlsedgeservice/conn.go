@@ -58,8 +58,9 @@ type tlsEdgeConnection struct {
 	target       *TlsEdgeTarget
 	connectionId sidecar.Id
 	stream       TlsEdgeStream
-	// the listening network's lease, held to the end, for a binding's fallback too
-	lease *tlsEdgeLease
+	// the listening network's lease, held to the end, for a binding's fallback too: set once before the splice, and
+	// changed only for a newer lease of the same network (renewLease)
+	lease atomic.Pointer[tlsEdgeLease]
 	// the normalized SNI, which a charge grant's host must equal (§13.7)
 	serverName string
 	// the listener's client, the only caller whose bind reaches this connection, when the stream says it
@@ -284,6 +285,7 @@ func (self *tlsEdgeConnection) serve() string {
 		return tlsConnectionResultSetupFailed
 	}
 	self.stream = stream
+	service.negativeCache.Answered(serverName, self.port)
 	self.listenerClientId, self.listenerKnown = tlsEdgeStreamListener(stream)
 
 	// §13.6: the listening network pays for every byte, the hello's included, until a charge bind moves the rest
@@ -299,8 +301,11 @@ func (self *tlsEdgeConnection) serve() string {
 		self.alert(TlsAlertInternalError)
 		return tlsConnectionResultSetupFailed
 	}
-	self.lease = lease
-	defer service.leases.Release(lease)
+	self.lease.Store(lease)
+	defer func() {
+		// both copies have returned, so the lease held now is the last
+		service.leases.Release(self.lease.Load())
+	}()
 	helloByteCount := len(hello.RawBytes)
 	if !service.leases.Reserve(lease, helloByteCount) {
 		stream.Reset(protocol.StreamResetCode_RST_QUOTA)

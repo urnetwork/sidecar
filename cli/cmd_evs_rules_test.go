@@ -1,8 +1,7 @@
 // ur evs rules and ur evs repair (EVS1-M6-05; DESIGN-DETAILS 16.2.8, 16.2.9): each reaches its method over a target
 // that hosts a Sidecar, with the daemon's refusal printed; a path and a rules file are read before anything is asked;
 // and show's, a filing's, a repair's and status's lines. What the methods do against evs is the root's
-// (evs_prefix_repair_test.go, evs_local_pin_test.go). At launch (QD-1032) the daemon's composition keeps the rules dark,
-// and every form refuses through its method, naming the deferral, before anything is asked.
+// (evs_prefix_repair_test.go, evs_local_pin_test.go, evs_git_reset_test.go).
 
 package cli
 
@@ -25,70 +24,16 @@ type testUrEvsRulesTarget struct {
 	err error
 }
 
-func (self *testUrEvsRulesTarget) evsClient() (*sidecar.EvsClient, error) {
+func (self *testUrEvsRulesTarget) evsClientOf(network string) (*sidecar.EvsClient, error) {
 	return nil, self.err
 }
 
-func (self *testUrEvsRulesTarget) prefixRulesSidecar() (*sidecar.Sidecar, error) {
+func (self *testUrEvsRulesTarget) prefixRulesSidecar(network string) (*sidecar.Sidecar, error) {
 	return nil, self.err
 }
 
-// A daemon target whose evs client and Sidecar are a standing network's, as the daemon composes them.
-type testUrEvsRulesClientTarget struct {
-	testUrDaemonTarget
-	client  *sidecar.EvsClient
-	running *sidecar.Sidecar
-}
-
-func (self *testUrEvsRulesClientTarget) evsClient() (*sidecar.EvsClient, error) {
-	return self.client, nil
-}
-
-func (self *testUrEvsRulesClientTarget) prefixRulesSidecar() (*sidecar.Sidecar, error) {
-	return self.running, nil
-}
-
-// QD-1032's launch configuration: the daemon composes each network's evs client with the client-checked prefix rules
-// dark, so its Sidecar files no set, and every form of ur evs rules and ur evs repair refuses through its method,
-// naming the deferral, before anything is asked: lift, which reads no subject, among them, where a question first would
-// have met this test's missing terminal.
-func TestDaemonRunsThePrefixRulesDarkAtLaunch(t *testing.T) {
-	world := newTestUrFollowWorld(t, 1)
-	network := world.networks[0]
-	running := world.host(network, nil)
-	world.standing(running, network)
-	client, err := urDaemonEvsClient(running)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if client.PrefixRulesEnabled() {
-		t.Fatal("the daemon's evs client runs the prefix rules at launch")
-	}
-	request := &sidecar.AclPrefixRulesRequest{RepoId: sidecar.NewId(), Change: sidecar.AclPrefixRulesLift}
-	if _, err := running.FilePrefixRules(world.ctx, client, request, sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrAclPrefixRulesDeferred) {
-		t.Fatalf("a filing at launch: %v", err)
-	}
-
-	daemon := startTestControlDaemon(t, &testUrEvsRulesClientTarget{client: client, running: running}, nil)
-	repoId := sidecar.NewId()
-	file := filepath.Join(t.TempDir(), "rules.json")
-	if err := os.WriteFile(file, []byte(`{"rules": [{"subject": "tag:ci", "path": "agents/build"}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{
-		{"ur", "evs", "rules", repoId.String(), "show", "--history"},
-		{"ur", "evs", "rules", repoId.String(), "allow", "tag:ci", "agents/build"},
-		{"ur", "evs", "rules", repoId.String(), "deny", "tag:ci"},
-		{"ur", "evs", "rules", repoId.String(), "set", file},
-		{"ur", "evs", "rules", repoId.String(), "lift"},
-		{"ur", "evs", "repair", repoId.String()},
-		{"ur", "evs", "repair", repoId.String(), "src/main.go"},
-	} {
-		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		if code := cli.main(context.Background(), args); code == urExitOk || !strings.Contains(stderr.String(), "deferred past launch:") {
-			t.Errorf("%v: exit %d: %s", args, code, stderr.String())
-		}
-	}
+func (self *testUrEvsRulesTarget) presenceCheck(ctx context.Context, running *sidecar.Sidecar) sidecar.SidecarPresenceCheck {
+	return nil
 }
 
 func TestEvsRulesAndRepairReachTheDaemonsMethods(t *testing.T) {
@@ -98,7 +43,11 @@ func TestEvsRulesAndRepairReachTheDaemonsMethods(t *testing.T) {
 	for _, args := range [][]string{
 		{"ur", "evs", "rules", repoId.String(), "show", "--history"},
 		{"ur", "evs", "rules", repoId.String(), "allow", "tag:ci", "agents/build"},
-		{"ur", "evs", "rules", repoId.String(), "deny", "group:eng"},
+		{"ur", "evs", "rules", repoId.String(), "limit", "group:eng", "design", "notes"},
+		{"ur", "evs", "rules", repoId.String(), "free", "group:eng"},
+		{"ur", "evs", "rules", repoId.String(), "others", "off"},
+		{"ur", "evs", "rules", repoId.String(), "roles"},
+		{"ur", "evs", "rules", repoId.String(), "lift"},
 		{"ur", "evs", "repair", repoId.String()},
 		{"ur", "evs", "repair", repoId.String(), "src/main.go"},
 	} {
@@ -153,10 +102,9 @@ func TestEvsRulePaths(t *testing.T) {
 }
 
 // show's lines: the set in force with each rule's subject and prefix, the history's states, and each ref's binding,
-// a deleted one held at its re-creation; a pending set and no set; a filing's lines with the first-set notice and an
-// admin left out.
+// a deleted one held at its re-creation; a pending set and no set; a filing's lines with an admin left out.
 func TestEvsRulesLines(t *testing.T) {
-	admin, ci, signer := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	admin, ci, signer, designers := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	subjectText := func(id sidecar.Id) string {
 		switch id {
 		case admin:
@@ -165,12 +113,16 @@ func TestEvsRulesLines(t *testing.T) {
 			return "tag:ci"
 		case signer:
 			return "sidecar:filer"
+		case designers:
+			return "group:design"
 		}
 		return "id:" + id.String()
 	}
 	inForce := &sidecar.AclPrefixRuleSet{At: 41, Signer: signer, State: sidecar.AclPrefixSetOpened, Rules: []*protocol.PrefixRule{
 		{Subject: admin.Bytes(), Action: protocol.PrefixAction_PREFIX_ACTION_WRITE},
 		{Subject: ci.Bytes(), Path: [][]byte{[]byte("agents"), []byte("build")}, Action: protocol.PrefixAction_PREFIX_ACTION_WRITE},
+	}, Roles: []*protocol.PrefixRole{
+		{Role: designers.Bytes(), MemberIds: [][]byte{admin.Bytes(), ci.Bytes()}, Paths: []*protocol.PrefixRolePath{{Path: [][]byte{[]byte("design")}}}},
 	}}
 	pushId := sidecar.NewId()
 	status := &sidecar.EvsPrefixRulesStatus{
@@ -191,6 +143,7 @@ func TestEvsRulesLines(t *testing.T) {
 	lines := strings.Join(urEvsRulesStatusLines(status, true, subjectText), "\n")
 	for _, want := range []string{
 		"the set in force at position 41, filed by sidecar:filer:", "sidecar:admin", "every path", "tag:ci", "agents/build/",
+		"group:design (2 people)", "design/", "everybody else                           nothing", "everybody with access can still read all of the repo",
 		"at 12  sidecar:filer  void (seal)", "at 41  sidecar:filer  opened, in force",
 		"refs against the newest set, at position 41:", "bound (its head's pin is 44)", "not bound yet (its head's pin is 30)",
 		"old                      deleted, held at re-creation", "a tag: it holds no file and takes no pin push",
@@ -207,12 +160,12 @@ func TestEvsRulesLines(t *testing.T) {
 	if lines := urEvsRulesStatusLines(pending, false, subjectText); !strings.Contains(lines[0], "position 50 is pending") {
 		t.Errorf("a pending set: %v", lines)
 	}
-	if lines := urEvsRulesStatusLines(&sidecar.EvsPrefixRulesStatus{RepoId: status.RepoId}, false, subjectText); !strings.Contains(lines[0], "no prefix rules") {
+	if lines := urEvsRulesStatusLines(&sidecar.EvsPrefixRulesStatus{RepoId: status.RepoId}, false, subjectText); !strings.Contains(lines[0], "no rules for folders") {
 		t.Errorf("no set: %v", lines)
 	}
 	filing := &sidecar.EvsPrefixRulesFiling{
 		Filed: &sidecar.AclPrefixRulesFiled{
-			Pin: &bridge.AuthPin{Version: 52}, Set: &protocol.PrefixRuleSet{Rules: inForce.Rules}, UnnamedAdmins: []sidecar.Id{admin},
+			Pin: &bridge.AuthPin{Version: 52}, Set: &protocol.PrefixRuleSet{Rules: inForce.Rules, Roles: inForce.Roles}, UnnamedAdmins: []sidecar.Id{admin},
 		},
 		FirstSet: true,
 		Refs: []*sidecar.EvsPrefixRef{
@@ -222,7 +175,7 @@ func TestEvsRulesLines(t *testing.T) {
 	}
 	lines = strings.Join(urEvsRulesFilingLines(filing, subjectText), "\n")
 	for _, want := range []string{
-		"filed the set at position 52, 2 rule(s)", "the repo's first set: devices older than the release",
+		"filed the set at position 52, 3 rule(s)",
 		"the repo's admin sidecar:admin, which writes nothing", "its pin push failed (evs: a refusal); the journal sends it again",
 		"waits for this device's log to hold the set",
 	} {
@@ -247,5 +200,51 @@ func TestEvsRepairAndStatusLines(t *testing.T) {
 	if len(status) != 2 || !strings.Contains(status[0], "src/main.go: version 3 (write) ignored, signed by "+signer.String()) ||
 		!strings.Contains(status[1], "a path this device's mirror holds no name for") {
 		t.Errorf("status prints %v", status)
+	}
+}
+
+// A rule of ur's own word becomes the change that the core files: a role's paths in the role, whoever nothing names as they
+// are held now where nobody says otherwise, and the position that the person was asked over.
+func TestEvsRulesRequest(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	running := world.host(world.networks[0], nil)
+	world.standing(running, world.networks[0])
+	repoId, saw, off := sidecar.NewId(), uint64(41), false
+	owners := &urEvsRuleJson{Subject: "autogroup:owner", Path: "keys"}
+	for name, c := range map[string]struct {
+		params *urEvsRulesParams
+		change sidecar.AclPrefixRulesChange
+		others bool
+		rules  int
+		roles  int
+		paths  int
+	}{
+		"limit":           {params: &urEvsRulesParams{Change: "limit", Subject: "autogroup:member", Paths: []string{"docs", "notes"}}, change: sidecar.AclPrefixRulesLimit, others: true, paths: 2},
+		"allow":           {params: &urEvsRulesParams{Change: "allow", Subject: "autogroup:member", Paths: []string{"/"}}, change: sidecar.AclPrefixRulesAllow, others: true, paths: 1},
+		"free":            {params: &urEvsRulesParams{Change: "free", Subject: "autogroup:member"}, change: sidecar.AclPrefixRulesFree, others: true},
+		"others off":      {params: &urEvsRulesParams{Change: "others", Others: &off}, change: sidecar.AclPrefixRulesOthers},
+		"roles":           {params: &urEvsRulesParams{Change: "roles"}, change: sidecar.AclPrefixRulesRoles, others: true},
+		"lift":            {params: &urEvsRulesParams{Change: "lift"}, change: sidecar.AclPrefixRulesLift, others: true},
+		"set":             {params: &urEvsRulesParams{Change: "set", Rules: []*urEvsRuleJson{owners, {Subject: "autogroup:member", Path: "docs"}, {Subject: "autogroup:owner"}}}, change: sidecar.AclPrefixRulesSet, others: true, rules: 1, roles: 1},
+		"set, others off": {params: &urEvsRulesParams{Change: "set", Rules: []*urEvsRuleJson{owners}, Others: &off}, change: sidecar.AclPrefixRulesSet, roles: 1},
+	} {
+		c.params.SawAt = &saw
+		request, err := urEvsRulesRequest(running, repoId, c.params, true)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if request.Change != c.change || request.OthersWrite != c.others || len(request.Rules) != c.rules || len(request.Roles) != c.roles ||
+			len(request.Paths) != c.paths || request.SawAt != &saw || request.RepoId != repoId {
+			t.Errorf("%s: %+v", name, request)
+		}
+	}
+	for name, params := range map[string]*urEvsRulesParams{
+		"no path": {Change: "limit", Subject: "autogroup:member"}, "neither on nor off": {Change: "others"}, "an empty rule": {Change: "set", Rules: []*urEvsRuleJson{nil}},
+		"no change": {Change: "deny", Subject: "autogroup:member"}, "nobody": {Change: "limit", Subject: "user:nobody@example.com", Paths: []string{"docs"}},
+	} {
+		if request, err := urEvsRulesRequest(running, repoId, params, true); err == nil {
+			t.Errorf("%s: %+v", name, request)
+		}
 	}
 }

@@ -28,8 +28,9 @@
 //	events     a walked statement all of whose inline changes are ignored raises no change event (§11.10)
 //	replay     a reader that holds a push whole, the mirror and export, judges each change with its entry, a
 //	           directory's delta against the table its own fold holds
-//	journal    the mirror's ignored events, {ref, path, version, kind}, in the evs component's sealed store under
-//	           prefix_journal/<repo_id>, which EVS1-M6-05's repair consumes and `ur status` lists
+//	journal    the ignored events of the mirror and of head reads (evs_prefix_seen.go), {ref, path, version, kind}, in the
+//	           evs component's sealed store under prefix_journal/<repo_id>, which EVS1-M6-05's repair consumes and
+//	           `ur status` lists
 //	alarm      evs_alarm with reason prefix_rule (16.2.10): one event for each (repo, ref, signer) in AlarmInterval,
 //	           carrying the first path and the count of the changes it stands for. A batch judged inside the interval
 //	           of an event already raised is counted into the next one. set_void and set_newer are raised once a set
@@ -37,12 +38,6 @@
 //
 // Head mode on a git-mode ref applies the same rule to the one change it reads, and follows no base: a path an
 // overlay holds no entry for answers ErrEvsOverlayBase before anything here is asked (16.2.6; QD-801).
-//
-// Dark at launch (QD-1032): the rules moved to Later. A judge whose settings keep them off, the defaults every
-// composition takes, is held but never asked: prefixJudge answers nil and EvsRepo.prefixRuled nothing, so every read
-// shows evs's newest verified version, no write asks AllowPrefixWrite, the mirror journals nothing, and no alarm,
-// repair or pin push is sent, whatever rows a state holds. The judge runs as written with EvsPrefixRulesArgs.Settings'
-// Enabled on, which the rules' own tests set.
 //
 // A path's plaintext is its device's own: it goes into an event and the sealed journal, never a log or an error's
 // text (I-13). No key is created, derived or unwrapped here but K_path through NewEvsPathKey, which calls
@@ -92,10 +87,10 @@ type EvsPrefixRulesArgs struct {
 	// first round trip. Nil refuses every write to a ruled repo with EVS_PREFIX_RULE, detail pending: a device that
 	// cannot ask does not write under the rules.
 	AllowWrite func(write *AclPrefixWrite) AclPrefixWriteDecision
-	// Whether this device repairs (DESIGN-DETAILS 16.2.8's who): true on a desktop or the daemon, never on a phone
-	// or an ephemeral sidecar. False runs no repair, by timer or by hand.
+	// Whether this device repairs unasked (DESIGN-DETAILS 16.2.8's who): true on a desktop or the daemon, never on a
+	// phone or in a browser. By hand every device repairs that may write the path.
 	Repair bool
-	// Nil: DefaultAclPrefixSettings, whose Enabled keeps the rules dark (QD-1032): the judge is held and never asked.
+	// Nil: DefaultAclPrefixSettings.
 	Settings *AclPrefixSettings
 }
 
@@ -186,8 +181,7 @@ type evsPrefixSetAlarms struct {
 
 // Enables the repo's prefix write rules on this client's reads (DESIGN-DETAILS 16.2.5): from here a repo whose rows
 // hold a rule set is read through the judge. args nil takes the defaults. A client no composition enables refuses
-// every read of such a repo with EVS_PREFIX_RULE, so none shows a version its rules do not allow. With the settings'
-// rules dark, the defaults (QD-1032), the judge is installed and asked nothing: see the file header.
+// every read of such a repo with EVS_PREFIX_RULE, so none shows a version its rules do not allow.
 func (self *EvsClient) EnablePrefixRules(args *EvsPrefixRulesArgs) {
 	if args == nil {
 		args = &EvsPrefixRulesArgs{}
@@ -211,27 +205,12 @@ func (self *EvsClient) EnablePrefixRules(args *EvsPrefixRulesArgs) {
 	self.prefixReads = judge
 }
 
-// The client's prefix judge while its rules run: nil for a client no composition enabled it on, and for one whose
-// judge's settings keep the rules dark (QD-1032), so every caller asks it nothing.
+// The client's prefix judge: nil for a client no composition enabled the rules on.
 func (self *EvsClient) prefixJudge() *evsPrefixJudge {
-	judge := self.installedPrefixJudge()
-	if judge == nil || !judge.settings.Enabled {
-		return nil
-	}
-	return judge
-}
-
-// The judge a composition installed, whether or not its rules run: nil for a client none enabled it on.
-func (self *EvsClient) installedPrefixJudge() *evsPrefixJudge {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	judge, _ := self.prefixReads.(*evsPrefixJudge)
 	return judge
-}
-
-// evsPrefixReader's enabled: the judge's settings.
-func (self *evsPrefixJudge) enabled() bool {
-	return self.settings.Enabled
 }
 
 // The prefix judge of this repo's replays, as prefixRuled gives a read's: nil where the repo's rows hold no set.
@@ -468,6 +447,9 @@ func (self *evsPrefixJudge) effective(ctx context.Context, repo *EvsRepo, path s
 	read := &evsPrefixRead{}
 	refId := result.refId
 	newest := result.replies[0]
+	if newest.Absent && newest.WalkedRemoval != nil {
+		return self.effectiveWalkedRemoval(ctx, repo, path, result)
+	}
 	if newest.Base != nil || newest.Statement == nil {
 		// evs holds no event of the path on this ref: nothing to judge
 		return result, read, nil
@@ -500,6 +482,17 @@ func (self *evsPrefixJudge) effective(ctx context.Context, repo *EvsRepo, path s
 		return self.client.pins.NoteAccepted(repo.repoId, refId, path, accepted, ignoredThrough)
 	}
 	ignoredCount := 0
+	seen := []*EvsPrefixIgnored{}
+	gitMode := result.head.Head.GetRefMode() == protocol.EvsRefMode_EVS_REF_GIT
+	defer func() {
+		if gitMode && 0 < len(seen) {
+			// a git branch isn't repaired path by path: it is set back whole (evs_git_reset.go)
+			oldest := seen[len(seen)-1]
+			self.noteStop(repo.repoId, &EvsPrefixStop{RefId: refId, Version: oldest.CommitVersion, SignerSidecarId: oldest.SignerSidecarId, Path: path})
+			return
+		}
+		self.noteSeen(repo.repoId, seen)
+	}()
 	for {
 		verified := current.replies[0]
 		verdict, err := self.verdictOfPath(ctx, repo, refId, verified, nil)
@@ -518,6 +511,12 @@ func (self *evsPrefixJudge) effective(ctx context.Context, repo *EvsRepo, path s
 			ignoredThrough := uint64(0)
 			if 0 < ignoredCount {
 				ignoredThrough = newestVersion
+			} else if record != nil && 0 < record.IgnoredThrough {
+				if gitMode {
+					self.dropStop(repo.repoId, refId, false)
+				} else {
+					self.dropSeen(repo.repoId, refId, path)
+				}
 			}
 			if err := note(accepted, ignoredThrough); err != nil {
 				return fail(err)
@@ -543,6 +542,7 @@ func (self *evsPrefixJudge) effective(ctx context.Context, repo *EvsRepo, path s
 		pushId, _ := IdFromBytes(verified.Statement.Push.GetPushId())
 		self.alarm(repo.repoId, refId, signerOf(verified), path, verified.CommitVersion, &pushId, SidecarEvsAlarmDetailIgnored, 1)
 		ignoredCount += 1
+		seen = append(seen, self.seenUnit(repo.repoId, refId, path, verified))
 		// what a write over it names (QD-833)
 		read.ignored = append(read.ignored, evsPrefixIgnoredPush{commitVersion: verified.CommitVersion, pushId: pushId})
 		if self.settings.WalkBackVersionCount < ignoredCount {
@@ -1167,10 +1167,10 @@ func (self *evsPrefixJudge) foldPush(ctx context.Context, repo *EvsRepo, refId I
 			unit.Kind, unit.Version = EvsPrefixIgnoredRemove, change.Change.GetBaseEntryVersion()+1
 		case isDirectory:
 			unit.Kind, unit.Version = EvsPrefixIgnoredNames, folded.entry.GetVersion()
-		case change.Elided() && change.Change.GetBaseEntryVersion() == 0:
-			unit.Kind, unit.Version = EvsPrefixIgnoredCreate, change.elidedVersion(push)
-		case change.Elided():
-			unit.Kind, unit.Version = EvsPrefixIgnoredWrite, change.elidedVersion(push)
+		case change.Elided && change.Change.GetBaseEntryVersion() == 0:
+			unit.Kind, unit.Version = EvsPrefixIgnoredCreate, evsElidedVersion(statement.Statement, change)
+		case change.Elided:
+			unit.Kind, unit.Version = EvsPrefixIgnoredWrite, evsElidedVersion(statement.Statement, change)
 		case change.Change.GetBaseEntryVersion() == 0:
 			unit.Kind, unit.Version = EvsPrefixIgnoredCreate, folded.entry.GetVersion()
 		default:

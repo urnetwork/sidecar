@@ -696,6 +696,58 @@ func TestAStaleAllIsNotSearchedWithoutItsBucket(t *testing.T) {
 	}
 }
 
+// A bucket whose copies the cache lost, to its bound or a failed check, is missing from every search of its ref: the next
+// round that has room for it fetches it again, and one without room pays for nothing it could not keep.
+func TestARoundFetchesABucketTheCacheLost(t *testing.T) {
+	world := newTestSyncWorld(t, false)
+	world.push(t, evsTestId("writer"), "first", 3)
+	world.round(t)
+	lost := []SearchCacheKey{}
+	lostByteCount := int64(0)
+	held, err := world.cache.cache.Ref(world.repoId, world.refId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range held.Files {
+		if strings.Contains(file.Key.Path, "/b/") {
+			lost = append(lost, file.Key)
+			lostByteCount += file.ByteCount
+		}
+	}
+	if len(lost) == 0 {
+		t.Fatal("the world holds no bucket")
+	}
+	for _, key := range lost {
+		if err := world.cache.cache.Remove(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.cache.settings.CacheByteCount = world.cache.cache.ByteCount() + lostByteCount/8
+	before := len(world.source.fetched())
+	world.round(t)
+	if fetched := world.source.fetched()[before:]; len(fetched) != 0 {
+		t.Fatalf("with no room to keep them the round fetched %v", fetched)
+	}
+	world.cache.settings.CacheByteCount = 1 << 30
+	world.round(t)
+	for _, key := range lost {
+		if _, kept, err := world.cache.cache.heldFile(key); err != nil || !kept && !isSmallSearchPath(key.Path) {
+			t.Errorf("%s@%d did not come back: %v", key.Path, key.Version, err)
+		}
+	}
+	before = len(world.source.fetched())
+	world.round(t)
+	if fetched := world.source.fetched()[before:]; len(fetched) != 0 {
+		t.Fatalf("a round with nothing lost fetched %v", fetched)
+	}
+}
+
+// Whether an index path is a small file's, which a snapshot reads from its manifest.
+func isSmallSearchPath(path string) bool {
+	parsed, ok := indexParsePath(path, false)
+	return ok && parsed.kind == indexPathBucketManifest
+}
+
 // 7.2.7's listing: past the catch-up budget the round re-pins and lists; a roll-up it did not see joins rolled[] as
 // one entry with no bucket retained, so the stale all is not searched.
 func TestAListingRetainsNothing(t *testing.T) {

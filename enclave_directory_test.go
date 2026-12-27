@@ -18,6 +18,9 @@ type testEnclaveDirectory struct {
 	*testEnclaveVault
 	listing *EvsListing
 	head    uint64
+	// How often the directory was listed, and what a push does between a listing and the reads after it.
+	lists  int
+	pushed func()
 }
 
 // A fresh read of the dedicated directory on main.
@@ -25,7 +28,12 @@ func (self *testEnclaveDirectory) List(ctx context.Context, args *EvsReadArgs) (
 	if args.Path != "enclaves" || !args.Fresh || args.RefId != nil || args.RefName != nil {
 		return nil, errors.New("wrong enclave directory read")
 	}
-	return self.listing, nil
+	self.lists++
+	listing := *self.listing
+	if self.pushed != nil {
+		self.pushed()
+	}
+	return &listing, nil
 }
 
 // The selected version and its writer still come from the vault.
@@ -114,6 +122,58 @@ func TestEnclaveDirectoryRequiresOneHeadAndTheMemberDevice(t *testing.T) {
 		refused, _ := testEnclaveDirectoryStore(t, world, device)
 		if id, err := refused.ResolveName(ctx, "studio"); id != (Id{}) || err == nil || errors.Is(err, ErrEnclaveNameMissing) {
 			t.Fatalf("a different device %s: %s, %v", device, id, err)
+		}
+	}
+}
+
+// A push that lands while a lookup reads the directory moves its head: the lookup reads it again and answers from what
+// the push left, and one under which every reading moved is refused.
+func TestEnclaveDirectoryReadsAgainPastAPush(t *testing.T) {
+	ctx := context.Background()
+	world := newTestEnclaveStoreWorld()
+	store, directory := testEnclaveDirectoryStore(t, world, world.phone)
+	first, second := testConfigId("stopped"), testConfigId("new")
+	directory.save(t, world.phone, first, "studio")
+	directory.pushed = func() {
+		directory.pushed = nil
+		directory.put(EnclaveSettingsPath(first), world.laptop, nil)
+		directory.save(t, world.laptop, second, "studio")
+		directory.head++
+		directory.listing.HeadVersion++
+	}
+	if id, err := store.ResolveName(ctx, "studio"); err != nil || id != second || directory.lists != 2 {
+		t.Fatalf("one push: %s after %d listings, %v", id, directory.lists, err)
+	}
+	directory.lists = 0
+	directory.pushed = func() {
+		directory.head++
+		directory.listing.HeadVersion++
+	}
+	if id, err := store.ResolveName(ctx, "studio"); id != (Id{}) || !errors.Is(err, ErrEnclaveSettingsConflict) ||
+		directory.lists != store.settings.SettingsWalkMaxCount {
+		t.Fatalf("a push under every reading: %s after %d listings, %v", id, directory.lists, err)
+	}
+}
+
+// A reader knows an enclave by its tags alone: they find the member's own file of it, whatever others stand beside it.
+func TestEnclaveDirectoryReadsTheTaggedEnclave(t *testing.T) {
+	ctx := context.Background()
+	world := newTestEnclaveStoreWorld()
+	store, directory := testEnclaveDirectoryStore(t, world, world.phone)
+	first, second := testConfigId("first tagged"), testConfigId("second tagged")
+	directory.save(t, world.laptop, first, "build1")
+	directory.save(t, world.laptop, second, "build2")
+	enclave := &AgentsEnclave{TagIds: []Id{EnclaveTagAtom(), EnclaveIdTagAtom(second)}, SponsorId: world.member}
+	if read, err := store.readTagged(ctx, enclave); err != nil || read.EnclaveId != second || read.File == nil || read.File.Name != "build2" {
+		t.Fatalf("the second enclave's file: %+v, %v", read, err)
+	}
+	for name, unknown := range map[string]*AgentsEnclave{
+		"none":            nil,
+		"another member":  {TagIds: enclave.TagIds, SponsorId: testConfigId("another member")},
+		"no file of ours": {TagIds: []Id{EnclaveTagAtom(), EnclaveIdTagAtom(testConfigId("a third"))}, SponsorId: world.member},
+	} {
+		if read, err := store.readTagged(ctx, unknown); !errors.Is(err, ErrEnclaveNameMissing) {
+			t.Errorf("%s: %+v, %v", name, read, err)
 		}
 	}
 }

@@ -53,7 +53,7 @@ func TestPlaceInARecoveryCreatesARestorableDeletedRepoDeleted(t *testing.T) {
 	object := fixture.repoObject(repoId)
 	if object.GetState() != protocol.EvsRepoState_EVS_REPO_DELETED || sidecar.Id(object.GetDeletionId()) != deletion.DeletionId ||
 		object.GetStateMs() != entryTime.UnixMilli() || sidecar.Id(object.GetStateSigner()) != deletion.SignerSidecarId ||
-		object.GetFormat() != sidecar.EvsRepoFormat1 || object.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL ||
+		object.GetFormat() != sidecar.EvsRepoFormat2 || object.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL ||
 		sidecar.Id(object.GetNetworkId()) != sidecar.Id(fixture.networkId) {
 		t.Fatalf("repo/ %v", object)
 	}

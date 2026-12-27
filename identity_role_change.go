@@ -73,6 +73,12 @@ type SidecarRolePlan struct {
 	NeededAfter  int `json:"needed_after,omitempty"`
 	// The waiting change this one replaces, in hex.
 	Replaces string `json:"replaces,omitempty"`
+	// The group at the sign-in provider that the role given follows, "" for none: whoever left it loses the role again.
+	FollowsGroup string `json:"follows_group,omitempty"`
+	// The admin inbox and the Team's record where their keys may go with the role, and the repos that may lose what was
+	// moved into them, as PlanRoleChangeWithKeys finds them; none in a plan read from the log alone, which can't tell. No
+	// part of Digest: a key that arrives meanwhile makes it no other change.
+	Inboxes []*InboxKeysAnswer `json:"inboxes,omitempty"`
 	// What SignRoleChange takes: SHA-256 of the rest, in hex.
 	Digest string `json:"digest"`
 
@@ -189,6 +195,93 @@ func (self *Sidecar) PlanRoleChange(memberId Id, role bridge.MemberRole, address
 	return self.planRoleChange(memberId, role, map[Id]string{memberId: address})
 }
 
+// PlanRoleChange's plan with what the change takes along (config_inbox_keys.go), having waited a moment for the keys on
+// their way to this device.
+func (self *Sidecar) PlanRoleChangeWithKeys(ctx context.Context, memberId Id, role bridge.MemberRole, address string) (*SidecarRolePlan, error) {
+	return self.planRoleChangeWithKeys(ctx, memberId, role, map[Id]string{memberId: address})
+}
+
+func (self *Sidecar) planRoleChangeWithKeys(ctx context.Context, memberId Id, role bridge.MemberRole, addresses map[Id]string) (*SidecarRolePlan, error) {
+	plan, err := self.planRoleChange(memberId, role, addresses)
+	if err != nil {
+		return nil, err
+	}
+	inboxes, err := self.roleKeysLost(ctx, memberId, role)
+	if err != nil {
+		return nil, err
+	}
+	plan.Inboxes = InboxKeysAnswersOf(inboxes)
+	return plan, nil
+}
+
+// Whether the change waits until the keys are here or the person says to lose them.
+func (self *SidecarRolePlan) Held() bool {
+	return slices.ContainsFunc(self.Inboxes, func(inbox *InboxKeysAnswer) bool { return inbox.Holds })
+}
+
+// The change of the member's role as one move, at state.
+func roleChangeMove(state *ConfigState, memberId Id, role bridge.MemberRole) (MemberRoleMove, error) {
+	member := state.Member(memberId)
+	if member == nil {
+		return MemberRoleMove{}, ErrSidecarRoleMember
+	}
+	return MemberRoleMove{MemberId: memberId, Role: member.GetRole(), NewRole: role}, nil
+}
+
+// The admin inbox and the Team's record whose keys may go with the role, having waited a moment for those on their way to
+// this device, then the repos that may lose what the member's devices moved into them.
+func (self *Sidecar) roleKeysLost(ctx context.Context, memberId Id, role bridge.MemberRole) ([]*InboxKeys, error) {
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil, err
+	}
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	move, err := roleChangeMove(state, memberId, role)
+	if err != nil {
+		return nil, err
+	}
+	var inboxes []*InboxKeys
+	if losing := state.inboxesLosingRoles(identity.SidecarId, move); len(losing) != 0 {
+		if inboxes, err = self.inboxKeysLost(ctx, losing, self.inboxKeyWait()); err != nil {
+			return nil, err
+		}
+	}
+	moved, err := self.movedReposAfter(ctx, state, state.movedRoleChange(move))
+	if err != nil {
+		return nil, err
+	}
+	return append(inboxes, moved...), nil
+}
+
+// Holds a change of a role that would lose what roleKeysLost names, an *InboxKeysError, unless the person said to lose it,
+// and has this device sign for what the member's devices moved in while these still stand (sidecar_moved_again.go).
+func (self *Sidecar) holdRoleChange(ctx context.Context, memberId Id, role bridge.MemberRole, loseInboxes bool) error {
+	if !loseInboxes {
+		inboxes, err := self.roleKeysLost(ctx, memberId, role)
+		if err != nil {
+			return err
+		}
+		if err := inboxKeysHold(inboxes); err != nil {
+			return err
+		}
+	}
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return err
+	}
+	move, err := roleChangeMove(state, memberId, role)
+	if err != nil {
+		return err
+	}
+	if err := self.signMovedAgainBefore(ctx, state, state.movedRoleChange(move)); err != nil && !loseInboxes {
+		return err
+	}
+	return nil
+}
+
 // What the change of the member's role does, for the person to see before they say yes.
 func (self *Sidecar) planRoleChange(memberId Id, role bridge.MemberRole, addresses map[Id]string) (*SidecarRolePlan, error) {
 	state, err := self.memberRevokeState()
@@ -210,6 +303,7 @@ func (self *Sidecar) planRoleChange(memberId Id, role bridge.MemberRole, address
 		MemberId: memberId, Needed: 1, signedType: signedType, statement: body,
 		Roles: []*TeamAccessRoleChange{{MemberId: memberId, Before: teamAccessRoleName(state.Member(memberId).GetRole()), After: teamAccessRoleName(role)}},
 	}
+	plan.FollowsGroup = self.followedGroupShown(state, ConfigFollowRole{BuiltIn: role})
 	nowMs := self.statementTime().UnixMilli()
 	if configRoleGivesMore(state.Member(memberId).GetRole(), role) {
 		checked, err := self.checkTeamAddresses([]Id{memberId}, addresses)
@@ -268,14 +362,40 @@ func (self *Sidecar) memberHasDevice(authority SidecarAuthority, memberId Id) bo
 
 // Signs the change digest names, which PlanRoleChange answered for the same address and the person read:
 // ErrSidecarApprovalChanged, with nothing signed, where the newest state would make it another by the time of the first
-// signature. ErrSidecarActPresence where the log asks a presence check and check is nil.
+// signature. ErrSidecarActPresence where the log asks a presence check and check is nil. A change that would lose the
+// admin inbox's or the Team record's keys, or what was moved into a repo, is an *InboxKeysError, nothing signed:
+// SignRoleChangeWith signs it all the same.
 func (self *Sidecar) SignRoleChange(ctx context.Context, memberId Id, role bridge.MemberRole, address string, digest string, origin SidecarActOrigin,
 	check SidecarPresenceCheck) (*SidecarRoleResult, error) {
-	return self.signRoleChange(ctx, memberId, role, map[Id]string{memberId: address}, digest, origin, check)
+	return self.SignRoleChangeWith(ctx, &SidecarRoleChangeArgs{MemberId: memberId, Role: role, Address: address, Digest: digest, Origin: origin, Check: check})
+}
+
+// One change of a person's role as a person confirmed it.
+type SidecarRoleChangeArgs struct {
+	MemberId Id
+	Role     bridge.MemberRole
+	// The address that was shown for the person, empty where the server's list has none.
+	Address string
+	// The plan that the person read.
+	Digest string
+	Origin SidecarActOrigin
+	// Runs the presence check that the log asks for, nil for none.
+	Check SidecarPresenceCheck
+	// The person read that the admin inbox or the Team's record may lose its keys, and which repos what was moved into
+	// them, and changes the role all the same.
+	LoseInboxes bool
+}
+
+// SignRoleChange's act on args.
+func (self *Sidecar) SignRoleChangeWith(ctx context.Context, args *SidecarRoleChangeArgs) (*SidecarRoleResult, error) {
+	if args == nil {
+		return nil, ErrSidecarActMode
+	}
+	return self.signRoleChange(ctx, args.MemberId, args.Role, map[Id]string{args.MemberId: args.Address}, args.Digest, args.LoseInboxes, args.Origin, args.Check)
 }
 
 // Signs the change that was shown, which digest names, after the person's own check.
-func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridge.MemberRole, addresses map[Id]string, digest string, origin SidecarActOrigin,
+func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridge.MemberRole, addresses map[Id]string, digest string, loseInboxes bool, origin SidecarActOrigin,
 	check SidecarPresenceCheck) (*SidecarRoleResult, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
@@ -291,11 +411,22 @@ func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridg
 	if err != nil {
 		return nil, err
 	}
+	if err := self.holdRoleChange(ctx, memberId, role, loseInboxes); err != nil {
+		return nil, err
+	}
 	act, err := self.newAct(origin)
 	if err != nil {
 		return nil, err
 	}
 	act.lifetime = self.settings.RoleChangeTimeout
+	if loseInboxes && self.asksInBrowser() {
+		// a page's word is no proof that they take the loss, so the key origin's sheet names it, or nothing is signed
+		inboxes, err := self.roleKeysLost(ctx, memberId, role)
+		if err != nil {
+			return nil, err
+		}
+		act.losses = inboxKeysHeld(inboxes)
+	}
 	act.ready = func() error {
 		_, err := shown()
 		return err
@@ -308,6 +439,9 @@ func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridg
 	if err != nil {
 		return nil, err
 	}
+	if !act.saysLosses() {
+		return nil, fmt.Errorf("%w: the sheet can't say which", inboxKeysHold(act.losses))
+	}
 	return self.runRoleAct(ctx, act, check)
 }
 
@@ -316,15 +450,7 @@ func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridg
 // asks nothing, it confirms the act's own countersigned bytes before anything is signed, and a browser without a key
 // signs nothing.
 func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check SidecarPresenceCheck) (*SidecarRoleResult, error) {
-	countersigned, covered, err := act.CountersignedBytes()
-	if err != nil {
-		return nil, err
-	}
-	if covered {
-		if check == nil {
-			return nil, ErrSidecarActPresence
-		}
-	} else if err := self.confirmTeamAct(ctx, countersigned, func() []*ApprovalLine { return self.signedActFacts(act.statements) }); err != nil {
+	if err := act.confirmTeam(ctx, check); err != nil {
 		return nil, err
 	}
 	result := &SidecarRoleResult{ProposalId: hex.EncodeToString(act.proposalId(0))}
@@ -342,6 +468,21 @@ func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check Side
 	return result, nil
 }
 
+// Whether the act may run with check: ErrSidecarActPresence where the log asks for a presence check and there is none. In
+// a browser an act that the log asks none for is confirmed here, by the lines of what it does.
+func (self *sidecarAct) confirmTeam(ctx context.Context, check SidecarPresenceCheck) error {
+	countersigned, covered, err := self.CountersignedBytes()
+	switch {
+	case err != nil:
+		return err
+	case !covered:
+		return self.sidecar.confirmTeamAct(ctx, countersigned, self.facts)
+	case check == nil:
+		return ErrSidecarActPresence
+	}
+	return nil
+}
+
 // Has the person's presence key confirm an act's countersigned bytes where a browser runs this. ErrSidecarActPresence for
 // every answer but their yes. facts makes the lines of what the act does.
 func (self *Sidecar) confirmTeamAct(ctx context.Context, countersigned []byte, facts func() []*ApprovalLine) error {
@@ -356,7 +497,7 @@ func (self *Sidecar) confirmTeamAct(ctx context.Context, countersigned []byte, f
 }
 
 // The changes of people that wait for signatures, as TeamAccess lists them: roles, admissions, removals, the rights of
-// the network's own roles, a person's recovery code, and the admission of a member's enclave.
+// the network's own roles and the group that a role follows, a person's recovery code, and the admission of a member's enclave.
 func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error) {
 	access, err := self.TeamAccess()
 	if err != nil {
@@ -367,8 +508,8 @@ func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error
 			continue
 		}
 		switch proposal.Change {
-		case TeamAccessChangeRoles, TeamAccessChangeMemberAdmit, TeamAccessChangeMemberRemove, TeamAccessChangeRoleRights, TeamAccessChangeRecoveryCode,
-			TeamAccessChangeEnclaveAdmit:
+		case TeamAccessChangeRoles, TeamAccessChangeMemberAdmit, TeamAccessChangeMemberRemove, TeamAccessChangeRoleRights, TeamAccessChangeRoleFollow,
+			TeamAccessChangeRecoveryCode, TeamAccessChangeEnclaveAdmit:
 			return proposal, nil
 		}
 	}

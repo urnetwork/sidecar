@@ -3,7 +3,8 @@
 // A Microsoft calendar on a connection, through Microsoft Graph (DESIGN-COMPUTE §23.7's microsoft row, §23.9's
 // Microsoft row, §25.13; D-MAILCAL-4, R-CONN-11; MAILCAL-M13-12): CalendarGraphClient, Graph's v1.0 calendar
 // endpoints as plain JSON through the call's CalendarOauthDoer. Every request carries Prefer: IdType="ImmutableId", so
-// an event's id survives a move between folders, and outlook.timezone="UTC", so times read as UTC:
+// an event's id survives a move between folders, outlook.timezone="UTC", so times read as UTC, and
+// outlook.body-content-type="text", so a description reads as its text and never as a page's source:
 //
 //	Calendar  GET me/calendars/{id}: its name and canEdit
 //	Audience  unreported: the calendar feature's scope reads no calendar permissions, so a card says that anyone who
@@ -23,7 +24,9 @@
 // An event the daemon added reads back under the daemon's uid by its transactionId; any other under Graph's iCalUId.
 // Not built yet, and so refused with nothing sent: Get by a uid (Graph finds an addition by its transactionId in the
 // addition's window, MAILCAL-M13-12's Lookup rows), and a write naming a recurrence or an occurrence's series, since
-// Graph's patternedRecurrence is not translated from an RRULE yet. A change or removal names its event by the
+// Graph's patternedRecurrence is not translated from an RRULE yet. Graph keeps one reminder an event: a write that names
+// one sets it, one that names none leaves the calendar's, and one that names more is refused with nothing sent, so no
+// reminder the person approved is left out unsaid. A change or removal names its event by the
 // reference a listing gave. Graph's refusals map to §23.11's codes, none echoing a body: 401 link_rejected (the doer
 // refreshed once already); 429 rate_limited with Retry-After; 403 read_only_link; 404 not_found; 400 invalid_event;
 // any other 4xx a refusal that wrote nothing; a 5xx or a lost answer unreachable, which a write's dispatch keeps
@@ -49,16 +52,21 @@ import (
 
 // Graph's words: identifiers of its API.
 const (
-	calendarGraphPrefer          = `IdType="ImmutableId", outlook.timezone="UTC"`
+	calendarGraphPrefer          = `IdType="ImmutableId", outlook.timezone="UTC", outlook.body-content-type="text"`
 	calendarGraphDateTimeLayout  = "2006-01-02T15:04:05"
 	calendarGraphSeriesMaster    = "seriesMaster"
 	calendarGraphResponseNone    = "none"
 	calendarGraphTextContentType = "text"
+	// an attendee's kinds, beside resource, a room or a thing
+	calendarGraphRequired = "required"
+	calendarGraphOptional = "optional"
 )
 
 var (
 	// A write naming a recurrence on a microsoft link, refused with nothing sent (see the file header).
 	errCalendarGraphSeriesUnbuilt = errors.New("calendar: a recurring event on a microsoft link is not written yet")
+	// A write naming more reminders than Graph keeps, refused with nothing sent.
+	errCalendarGraphReminders = errors.New("calendar: an event on a microsoft link has one reminder")
 	// A Get by uid on a microsoft link, refused with nothing sent (see the file header).
 	errCalendarGraphGetUnbuilt = errors.New("calendar: an event on a microsoft link is read by its reference or in a window")
 )
@@ -145,10 +153,13 @@ type calendarGraphEvent struct {
 	ResponseStatus *struct {
 		Response string `json:"response"`
 	} `json:"responseStatus"`
-	Type           string          `json:"type"`
-	SeriesMasterId string          `json:"seriesMasterId"`
-	OriginalStart  string          `json:"originalStart"`
-	Recurrence     json.RawMessage `json:"recurrence"`
+	IsReminderOn bool `json:"isReminderOn"`
+	// its reminder's minutes before the start, set where it is off too
+	ReminderMinutes int             `json:"reminderMinutesBeforeStart"`
+	Type            string          `json:"type"`
+	SeriesMasterId  string          `json:"seriesMasterId"`
+	OriginalStart   string          `json:"originalStart"`
+	Recurrence      json.RawMessage `json:"recurrence"`
 }
 
 // An event's body: its content type and the text.
@@ -202,6 +213,14 @@ func (self *CalendarGraphClient) refusal(response *http.Response) *CalendarError
 
 // Sends one request to target with body as JSON where set; the answer decoded into into where set.
 func (self *CalendarGraphClient) exchange(ctx context.Context, method string, target *url.URL, body any, into any) error {
+	_, err := waitForWork(ctx, nil, calendarAnswerWait(RealClock{}, self.settings), func(callCtx context.Context) (struct{}, error) {
+		return struct{}{}, self.exchangeWithin(callCtx, ctx, method, target, body, into)
+	})
+	return err
+}
+
+// The exchange within callCtx, which ends at the request's time or with ctx, its caller's.
+func (self *CalendarGraphClient) exchangeWithin(callCtx context.Context, ctx context.Context, method string, target *url.URL, body any, into any) error {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -210,8 +229,6 @@ func (self *CalendarGraphClient) exchange(ctx context.Context, method string, ta
 		}
 		reader = bytes.NewReader(data)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, self.settings.RequestTimeout)
-	defer cancel()
 	request, err := http.NewRequestWithContext(callCtx, method, target.String(), reader)
 	if err != nil {
 		return calendarRefusal(CalendarCodeUnreachable, err)
@@ -364,6 +381,9 @@ func calendarGraphEventOf(graph *calendarGraphEvent) (*CalendarEvent, bool) {
 	if graph.Location != nil {
 		event.Location = graph.Location.DisplayName
 	}
+	if graph.IsReminderOn && 0 <= graph.ReminderMinutes {
+		event.Reminders = []int{graph.ReminderMinutes}
+	}
 	if graph.IsCancelled {
 		event.Status = "CANCELLED"
 	}
@@ -378,7 +398,10 @@ func calendarGraphEventOf(graph *calendarGraphEvent) (*CalendarEvent, bool) {
 		if attendee == nil || attendee.EmailAddress.Address == "" {
 			continue
 		}
-		read := &CalendarAttendee{Address: attendee.EmailAddress.Address, Name: attendee.EmailAddress.Name}
+		read := &CalendarAttendee{Address: attendee.EmailAddress.Address, Name: attendee.EmailAddress.Name, Kind: attendee.Type}
+		if attendee.Type == calendarGraphOptional {
+			read.Role = calendarAttendeeOptional
+		}
 		if attendee.Status != nil {
 			read.Answer = calendarGraphAnswer(attendee.Status.Response)
 		}
@@ -515,12 +538,23 @@ func calendarGraphBodyOf(event *CalendarEvent) (map[string]any, error) {
 	if event.Recurrence != "" || 0 < len(event.RecurrenceDates) || 0 < len(event.ExceptionDates) {
 		return nil, calendarRefusal(CalendarCodeInvalidEvent, errCalendarGraphSeriesUnbuilt)
 	}
+	if 1 < len(event.Reminders) {
+		return nil, calendarRefusal(CalendarCodeInvalidEvent, errCalendarGraphReminders)
+	}
 	attendees := []*calendarGraphAttendee{}
 	for _, attendee := range event.Attendees {
-		attendees = append(attendees, &calendarGraphAttendee{Type: "required",
+		kind := attendee.Kind
+		switch {
+		case kind != "":
+		case strings.EqualFold(attendee.Role, calendarAttendeeOptional):
+			kind = calendarGraphOptional
+		default:
+			kind = calendarGraphRequired
+		}
+		attendees = append(attendees, &calendarGraphAttendee{Type: kind,
 			EmailAddress: calendarGraphEmail{Address: attendee.Address, Name: attendee.Name}})
 	}
-	return map[string]any{
+	body := map[string]any{
 		"subject":   event.Title,
 		"body":      &calendarGraphBody{ContentType: calendarGraphTextContentType, Content: event.Description},
 		"location":  map[string]any{"displayName": event.Location},
@@ -528,7 +562,11 @@ func calendarGraphBodyOf(event *CalendarEvent) (map[string]any, error) {
 		"end":       calendarGraphDateTimeOf(event.End, event.AllDay, event.Zone),
 		"isAllDay":  event.AllDay,
 		"attendees": attendees,
-	}, nil
+	}
+	for _, minutes := range event.Reminders {
+		body["isReminderOn"], body["reminderMinutesBeforeStart"] = true, minutes
+	}
+	return body, nil
 }
 
 // See CalendarClient.

@@ -4,9 +4,8 @@
 package computeservice_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -44,16 +43,20 @@ func newPolicyHolderFixture(t *testing.T, versions ...uint64) *policyHolderFixtu
 	return self
 }
 
-// Signs and serves a policy with Cathedral's pins, and a sitting that names it.
-func (self *policyHolderFixture) publish(t *testing.T, version uint64) {
+// The chip of the host that a published policy pins.
+var testPolicyHolderChipId = strings.Repeat("ab", 64)
+
+// Signs and serves a policy with Cathedral's pins and revokedChips, and a sitting that names it.
+func (self *policyHolderFixture) publish(t *testing.T, version uint64, revokedChips ...*sidecar.ComputePolicyChip) {
 	t.Helper()
-	document, err := self.fake.Document(self.fake.NewPolicy(version))
+	policy := self.fake.NewPolicy(version)
+	policy.Enclaves = fmt.Appendf(nil, `{"cathedral":{"dedicated_host":"host-1","amd_chip_id":"%s","room_images":[{"version":"1.4.0","sha256":"%s","payload_root_sha256":"%s","expires_ms":%d}]}}`,
+		testPolicyHolderChipId, strings.Repeat("cd", 32), strings.Repeat("ef", 32), self.clock.Now().Add(30*24*time.Hour).UnixMilli())
+	policy.Revoked.Chips = append(policy.Revoked.Chips, revokedChips...)
+	document, err := self.fake.Document(policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := fmt.Sprintf(`{"optional":{"enclaves":{"cathedral":{"host":"host-1","amd_chip_id":"%s","images":[{"version":"1.4.0","sha256":"%s","expires_ms":%d}]}}},`,
-		strings.Repeat("ab", 64), strings.Repeat("cd", 32), self.clock.Now().Add(30*24*time.Hour).UnixMilli())
-	document = append([]byte(line), bytes.TrimPrefix(document, []byte("{"))...)
 	signature, err := self.fake.SignBytes(document, computetest.FakePolicySignerPolicy)
 	if err != nil {
 		t.Fatal(err)
@@ -111,20 +114,43 @@ func TestComputePolicyHolderTakesTheServedPolicy(t *testing.T) {
 	if policy == nil || policy.Version != 3 {
 		t.Fatalf("held %v, want version 3", policy)
 	}
-	pins, err := policy.EnclavePins(sidecar.EnclaveProviderCathedral, fixture.clock.Now())
-	if err != nil || pins.Host != "host-1" {
+	pins, err := policy.CathedralPins(nil)
+	if err != nil || pins.DedicatedHost != "host-1" || pins.AmdChipId != testPolicyHolderChipId || pins.ImageSha256("1.4.0") != strings.Repeat("cd", 32) {
 		t.Fatalf("pins %+v, %v", pins, err)
 	}
-	images := policy.EnclaveImages(sidecar.EnclaveProviderCathedral, fixture.clock.Now())
-	if digest, err := hex.DecodeString(images[0].Sha256); err != nil || len(images) != 1 || len(digest) != 32 {
-		t.Fatalf("images %+v", images)
+	if image, err := pins.RoomImage(fixture.clock.Now().UnixMilli()); err != nil || image.Version != "1.4.0" {
+		t.Fatalf("image %+v, %v", image, err)
 	}
-	if images := policy.EnclaveImages(sidecar.EnclaveProviderCathedral, fixture.clock.Now().Add(31*24*time.Hour)); len(images) != 0 {
-		t.Fatalf("an expired image is served: %+v", images)
+	if image, err := pins.RoomImage(fixture.clock.Now().Add(31 * 24 * time.Hour).UnixMilli()); !errors.Is(err, sidecar.ErrEnclavePolicyPins) {
+		t.Fatalf("an expired image is served: %+v, %v", image, err)
 	}
 	fixture.clock.Advance(fixture.fake.Settings().PolicyLifetime + time.Hour)
 	if holder.Policy() != nil {
 		t.Fatal("a policy past its not_after is served")
+	}
+}
+
+// The next policy revokes the chip that it still pins: from the pass that takes it on, it pins no host, so the broker
+// makes no room there.
+func TestComputePolicyHolderPinsNoRevokedChip(t *testing.T) {
+	fixture := newPolicyHolderFixture(t, 3)
+	holder := fixture.holder(t, fixture.redis, fixture.host)
+	if err := holder.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.Policy().CathedralPins(nil); err != nil {
+		t.Fatalf("before the revocation: %v", err)
+	}
+	fixture.publish(t, 4, &sidecar.ComputePolicyChip{Kind: sidecar.ComputePolicyChipAmdChipId, Id: testPolicyHolderChipId})
+	fixture.clock.Advance(computeservice.DefaultComputePolicyHolderSettings().RefreshInterval)
+	if err := holder.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if version := holderVersion(holder); version != 4 {
+		t.Fatalf("held version %d", version)
+	}
+	if pins, err := holder.Policy().CathedralPins(nil); pins != nil || !errors.Is(err, sidecar.ErrEnclavePolicyPins) {
+		t.Fatalf("a revoked chip is pinned: %+v, %v", pins, err)
 	}
 }
 

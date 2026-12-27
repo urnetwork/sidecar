@@ -30,6 +30,8 @@ import (
 type zoneAlias struct {
 	apex   string
 	target string
+	// another network received mail here first (zone_alias_mail.go)
+	noMail bool
 }
 
 // name, at or below the alias's apex and canonical, as the label's zone holds it.
@@ -64,7 +66,8 @@ func (self *ZoneView) aliasFor(name string) *zoneAlias {
 	if node == nil || node.aliasRow == nil || len(node.aliasRow.set.Rdata) == 0 || node.withheldOwner() {
 		return nil
 	}
-	return &zoneAlias{apex: apex, target: node.aliasRow.set.Rdata[0]}
+	rdata := node.aliasRow.set.Rdata
+	return &zoneAlias{apex: apex, target: rdata[0], noMail: 1 < len(rdata) && rdata[1] == DnsAliasNoMail}
 }
 
 // What one name answers from: the search's match, in the label's zone under an alias, and under an alias
@@ -87,6 +90,9 @@ func (self *ZoneView) lookup(name string) zoneLookup {
 		return zoneLookup{match: self.match(name)}
 	}
 	lookup := zoneLookup{own: self.names.get(name), alias: alias}
+	if alias.hidesMailName(name) {
+		return lookup
+	}
 	target := alias.toTarget(name)
 	if lookup.own != nil {
 		if node := self.names.get(target); node != nil {
@@ -151,6 +157,8 @@ func (self *zoneLookup) aliasRecords(records []dns.RR) []dns.RR {
 	}
 	for _, record := range records {
 		switch typed := record.(type) {
+		case *dns.TXT:
+			self.alias.refuseSending(typed)
 		case *dns.MX:
 			typed.Mx = self.alias.fromTarget(typed.Mx)
 		case *dns.CNAME:

@@ -140,11 +140,11 @@ func (self *AclState) grantApprover(rule *aclRule, signer *aclSidecarState, time
 // GrantRevoke{grant_id}: the subject, an approver, or an admin, for a grant an active rule carries; an admin alone for
 // an id no active rule carries, spent or never activated (§8.8). A revocation repeats harmlessly.
 func (self *AclState) checkGrantRevoke(statement *AclStatement, revoke *bridge.GrantRevoke) (*AclStatementVerdict, error) {
-	signer, err := self.statementSigner(statement)
+	grantId := revoke.GetGrantId()
+	signer, err := self.grantSigner(statement, func(sidecarId Id) bool { return self.ownPublishGrant(grantId, sidecarId) })
 	if err != nil {
 		return nil, err
 	}
-	grantId := revoke.GetGrantId()
 	if len(grantId) != sha256.Size {
 		return nil, fmt.Errorf("%w: a grant_id of %d bytes", ErrConfigRule, len(grantId))
 	}
@@ -172,11 +172,29 @@ func (self *AclState) suspendClass(signer *aclSidecarState, subjectId Id) uint32
 	if aclSignerAdmin(signer) && !self.adminSetDevice(subject) {
 		return AclSuspendClassAdmin
 	}
-	if subject != nil && subject.valid && subject.hasOwner && signer.class == AclSubjectClassMemberDevice &&
-		!signer.readOnly && signer.memberId == subject.owner {
+	if ownerId, owned := self.suspendOwner(subject); owned && signer.class == AclSubjectClassMemberDevice &&
+		!signer.readOnly && signer.memberId == ownerId {
 		return AclSuspendClassOwner
 	}
 	return 0
+}
+
+// The member who suspends the subject as its owner or sponsor. An agents' enclave's row names its sponsor beside its
+// tags and takes no subject class, so its owner is read from the row: the person whose vault it opens stops it as they
+// stop any other agent of theirs (DESIGN-COMPUTE §11.4; §8.8). Whether the subject is suspended already does not count,
+// so the same member lifts what they suspended.
+func (self *AclState) suspendOwner(subject *aclSidecarState) (Id, bool) {
+	if subject == nil {
+		return Id{}, false
+	}
+	if subject.valid && subject.hasOwner {
+		return subject.owner, true
+	}
+	row := subject.facts.Row
+	if subject.tagged && configRowAgentsShape(row) && bytes.Equal(row.GetSponsor(), subject.memberId.Bytes()) && self.view.Member(subject.memberId) != nil {
+		return subject.memberId, true
+	}
+	return Id{}, false
 }
 
 // The active Suspend of a subject under a suspend_id, or nil.

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 package sidecar
 
@@ -281,7 +281,7 @@ func TestAMergesDestinationOpensNothingByThisDevicesOwnKeys(t *testing.T) {
 	endpoint := StorageEndpoint{Url: "https://store.example", Transport: http.DefaultTransport, PeerAuthenticated: true}
 	open := func(name string, heldKey func(Id, uint64) *EvsRepoKey) *GkmGroupClient {
 		scope := sha256.Sum256([]byte(name))
-		gkm, err := sidecar.storageMigrationGroupClient(endpoint, driver, scope, evsTestId("merge destination config"), scope, heldKey)
+		gkm, err := sidecar.storageMigrationGroupClient(endpoint, driver, scope, evsTestId("merge destination config"), scope, heldKey, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -318,5 +318,55 @@ func TestAMergesDestinationOpensNothingByThisDevicesOwnKeys(t *testing.T) {
 	merge.Destination = destination
 	if _, err := NewStorageMigrateVerifiedGkmKeys(merge); err == nil || errors.Is(err, ErrStorageMigrationIncomplete) {
 		t.Errorf("a merge into a store that takes none of them: %v", err)
+	}
+}
+
+// Every client a move reads or fills a store with reads format 2 as its settings have it, whatever the device's own client
+// is doing.
+func TestStorageMigrationClientReadsFormat2(t *testing.T) {
+	device := newStorageCurrentRemoteTestDevice(t, newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler()), nil)
+	device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusServiceUnavailable, `{}`))
+	for _, maxFormat := range []int{EvsRepoFormat1, EvsRepoFormat2} {
+		current := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+		args := *current.args
+		settings := *args.Settings
+		settings.MaxFormat = maxFormat
+		args.Settings = &settings
+		held, err := NewEvsClient(&args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		device.leg = &sidecarConnectLeg{sidecar: device, components: []SidecarComponent{NewEvsComponent(held)}}
+		moving, err := device.storageMigrationClient(t.Context(), StorageStoreRef{Mode: StorageModeHosted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reads := moving.format2Reader() != nil; reads != (maxFormat == EvsRepoFormat2) {
+			t.Errorf("a move's client of settings for format %d reads format 2: %t", maxFormat, reads)
+		}
+	}
+}
+
+// A store move reads the selected store's log, which this device's own follower does not follow. A key made at an entry the
+// move has yet to read there waits for that log and not for the running network's, where the entry may never come.
+func TestAStoreMovesKeyClientAsksTheLogOfItsStore(t *testing.T) {
+	device, _, _ := newActTestSidecar(t)
+	identity := device.currentIdentity()
+	device.networkId = &identity.NetworkId
+	device.instance, _ = newIdentityTestSecrets(t, identity.NetworkId)
+	asked := []uint64{}
+	group, err := device.storageMigrationGroupClient(
+		StorageEndpoint{Url: "https://gkm.example", Transport: &evsTestTransport{handler: http.NotFoundHandler()}, PeerAuthenticated: true},
+		storageMigrationDriver{ctx: t.Context(), sidecar: device, expected: identity},
+		bridge.GenesisChain(newTestConfigNetOf(t, "a move's own log").signedGenesis), testConfigId("config repo"), [32]byte{1}, nil,
+		func(_ context.Context, n uint64) error {
+			asked = append(asked, n)
+			return nil
+		}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := group.args.AwaitPin(t.Context(), 22); err != nil || len(asked) != 1 || asked[0] != 22 {
+		t.Fatalf("a key made at entry 22 asked the selected store's log for %v: %v", asked, err)
 	}
 }

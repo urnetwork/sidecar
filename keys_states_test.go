@@ -1553,6 +1553,20 @@ func TestAutoLockWaitsOutAKeychainInUse(t *testing.T) {
 	requireState(t, instance, SidecarInstanceOpen)
 }
 
+// The last use was on a clock two hours ahead, which the person then set right: the ten minutes run on from the use.
+func TestAutoLockCountsOnWhenTheClockIsSetBack(t *testing.T) {
+	instance, clock, _ := autoLockInstance(t)
+	instance.lastUseMillis.Add((2 * time.Hour).Milliseconds())
+	clock.advance(9 * time.Minute)
+	fireTimer(clock)
+	if remaining := awaitTimer(t, clock); remaining != 1*time.Minute {
+		t.Fatalf("rearmed for %v", remaining)
+	}
+	clock.advance(1 * time.Minute)
+	fireTimer(clock)
+	awaitState(t, instance, SidecarInstanceLocked)
+}
+
 // A hold keeps it open with no keychain call to show for it, and the idle time runs from its end.
 func TestAHoldKeepsTheKeychainOpen(t *testing.T) {
 	instance, clock, _ := autoLockInstance(t)

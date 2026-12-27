@@ -739,6 +739,26 @@ func TestMailSendQueuesTheInternetPartAtTheOutbox(t *testing.T) {
 	}
 }
 
+// No entry is queued for a recipient a prover host could never send to, whoever asks: a reply relayed to an original
+// sender, whose address no person here typed, among them.
+func TestMailOutboxQueuesNoRecipientAHostCannotSend(t *testing.T) {
+	world, _, _ := newMailSendTestWorld(t)
+	outbox, err := world.client.memberOutbox(testMailOutboxStanding(AbuseStandingStandard, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, address := range testMailUnsendableRecipients() {
+		args := testMailOutboxQueueArgs(bytes.Repeat([]byte{byte(i + 1)}, mailEffectKeyByteCount), testMailOutboxMessage(newMailOutboxSendId()))
+		args.Recipients = []string{"someone@outside.example", address}
+		if queued, err := outbox.Queue(t.Context(), args); !errors.Is(err, ErrMailOutboxInvalid) {
+			t.Errorf("%q: %+v, %v", address, queued, err)
+		}
+	}
+	if count := len(testMailSendOutbox(t, world)); count != 0 {
+		t.Fatalf("%d entries", count)
+	}
+}
+
 // A probation network's send delivers its member part and queues nothing: its internet recipients answer
 // internet_refused.
 func TestMailSendProbationNetworkQueuesNothing(t *testing.T) {

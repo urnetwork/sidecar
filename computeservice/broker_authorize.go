@@ -20,8 +20,9 @@
 //  7. the nonce: within DirectNonceMaxSkew of the broker's clock (invalid, reason nonce), then unused under K_P in the
 //     last DirectNonceReuseWindow, taken here once (invalid, reason nonce_reused);
 //  8. a retry of the request, the same network's same request id: its earlier nonce's window must have passed (held,
-//     with the time it passes) and the provider's lookup must answer it unknown, which releases its hold; in progress or
-//     finished is invalid, reason served, and a lookup that fails capacity, reason lookup (§6.6's retries);
+//     with the time it passes) and the provider's lookup must answer it unknown, which releases its hold; in progress,
+//     finished or charged already, a call since settled and forgotten among them, is invalid, reason served, and a
+//     lookup that fails capacity, reason lookup (§6.6's retries);
 //  9. the settlement key (unavailable where the vault's file does not read);
 //  10. BAL's provider pause (§44.7), then its direct hold against the balance and a budget reservation
 //     up to the provider's costliest worst case in every applicable budget, the exposure rule, and the operation row
@@ -33,7 +34,8 @@
 //     reads, and the request's newest nonce, for DirectCallTtl, so a broker stopped after signing leaves every
 //     liability findable by nonce;
 //  12. the signature over btauth/1's eight lines, and the settlement tag under the epoch's key; a signer that fails
-//     releases the hold and forgets the record.
+//     releases the hold and forgets the record. One that refuses the nonce, which came within its skew and is past it
+//     by now, answers as step 7 does (invalid, reason nonce), so the device asks once more under a new one.
 //
 // The answer carries the six headers, the method and target they sign, the operation key, the settlement tag and its
 // epoch, and the broker's clock. The hash and the nonce live only in {cmpd_<k_p>}: never in a log line, a metric, an
@@ -103,11 +105,15 @@ type ComputeDirectHoldRequest struct {
 	RequestId sidecar.Id
 	SidecarId sidecar.Id
 	AgentId   *sidecar.Id
-	// The member it counts to: an untagged sidecar's, on Community the network's owner (D-CACL-9); nil for a tagged one.
+	// The member it counts to: an untagged sidecar's, on Community the network's owner (D-CACL-9), or an agents'
+	// enclave's sponsor (§9.4); nil for any other tagged one.
 	MemberId *sidecar.Id
 	Tagged   bool
-	// The network's policy names budgets of its own, which only CACL's resolver reads (C§16.4).
-	PolicyNamesBudgets bool
+	// An agents' enclave's other incarnations this month, whose spend its own budget counts too; nil for any other
+	// caller.
+	IncarnationIds []sidecar.Id
+	// The network's policy's budget rows that bind the caller (C§16.4).
+	PolicyBudgets []*protocol.AclComputeBudgetRow
 	// The model, <provider>-<model>, and the catalog version that priced it.
 	CatalogId      string
 	CatalogVersion int64
@@ -161,22 +167,16 @@ func NewComputeDirectLedger(env operator.Env, settings *model.ComputeLedgerSetti
 // See ComputeDirectLedger: controller.ComputeHold on the direct path, which BAL-M12-21's script takes; until it lands
 // the ledger refuses the path (model.ErrComputeHoldPathUnbuilt), never holds it some other way.
 func (self *envComputeDirectLedger) Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error) {
-	budgets := func(ctx context.Context, subjects *controller.ComputeBudgetSubjects) ([]*model.ComputeBudgetLine, error) {
-		return model.ComputeDefaultBudgetLines(self.settings, &model.ComputeBudgetCaller{
-			SidecarId:          subjects.SidecarId,
-			AgentId:            subjects.AgentId,
-			Tagged:             request.Tagged,
-			PolicyNamesBudgets: request.PolicyNamesBudgets,
-		})
-	}
-	lines, err := budgets(ctx, &controller.ComputeBudgetSubjects{
-		NetworkId: request.NetworkId, Kind: model.ComputeChargeKindInference, SidecarId: request.SidecarId,
-		AgentId: request.AgentId, MemberId: request.MemberId,
-	})
-	if errors.Is(err, model.ErrComputeBudgetsUnread) {
-		// a policy's own budgets the ledger cannot read yet: refused budget, as every call is (C§16.4)
-		return &ComputeDirectHoldAnswer{Refusal: &ComputeRefusal{Code: ComputeRefusalInsufficientQuota, Reason: string(controller.ComputeRefusalBudget)}}, nil
-	}
+	budgets := computeCountedBudgets(self.settings)
+	lines, err := (&computeCallBudgets{
+		networkId: request.NetworkId,
+		caller: &model.ComputeBudgetCaller{
+			SidecarId: request.SidecarId, AgentId: request.AgentId, Tagged: request.Tagged,
+		},
+		memberId:       request.MemberId,
+		policy:         request.PolicyBudgets,
+		incarnationIds: request.IncarnationIds,
+	}).lines(self.settings)
 	if err != nil {
 		return nil, err
 	}
@@ -205,8 +205,7 @@ func (self *envComputeDirectLedger) Hold(ctx context.Context, request *ComputeDi
 	}
 	result := &ComputeDirectHoldAnswer{Admitted: answer.Admitted, OpKey: answer.OpKey}
 	if answer.Refusal != nil {
-		reply := controller.ComputeRefusalAnswer(answer.Refusal)
-		result.Refusal = &ComputeRefusal{Code: ComputeRefusalCode(reply.Code), Reason: reply.Reason, RetryAfter: reply.RetryAfter}
+		result.Refusal = computeLedgerRefusal(answer.Refusal)
 	}
 	return result, nil
 }
@@ -421,7 +420,7 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Refuse(refusal)
 		return
 	}
-	target, rows, signer, hotkey, flights := offer.target, offer.rows, offer.signer, offer.hotkey, offer.flights
+	target, signer, hotkey, flights := offer.target, offer.signer, offer.hotkey, offer.flights
 	providerId, providerCode := offer.providerId, offer.providerCode
 	// 7: the nonce, within its skew, then once
 	now := request.Now()
@@ -457,29 +456,30 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Refuse(refusal)
 		return
 	}
-	var memberId *sidecar.Id
-	if !caller.Tagged() && caller.MemberId != (sidecar.Id{}) {
-		id := caller.MemberId
-		memberId = &id
+	incarnationIds, ok := computeEnclaveIncarnationIds(caller, now)
+	if !ok {
+		request.Unavailable()
+		return
 	}
 	if refusal := engine.paymentPause(request.Ctx); refusal != nil {
 		request.Refuse(refusal)
 		return
 	}
 	held, err := self.ledger().Hold(request.Ctx, &ComputeDirectHoldRequest{
-		NetworkId:          caller.NetworkId,
-		RequestId:          call.requestId,
-		SidecarId:          caller.SidecarId,
-		AgentId:            call.agentId,
-		MemberId:           memberId,
-		Tagged:             caller.Tagged(),
-		PolicyNamesBudgets: rows != nil && 0 < len(rows.GetBudgets()),
-		CatalogId:          call.name.Provider + "-" + call.name.Model,
-		CatalogVersion:     int64(version.Version),
-		Provider:           providerCode,
-		PriceRead:          hold.priceRead,
-		HoldNanoUsd:        hold.nanoUsd,
-		CostliestNanoUsd:   hold.costliestNanoUsd,
+		NetworkId:        caller.NetworkId,
+		RequestId:        call.requestId,
+		SidecarId:        caller.SidecarId,
+		AgentId:          call.agentId,
+		MemberId:         caller.ChargedMemberId(),
+		Tagged:           caller.Tagged(),
+		IncarnationIds:   incarnationIds,
+		PolicyBudgets:    computePolicyBudgets(caller, now),
+		CatalogId:        call.name.Provider + "-" + call.name.Model,
+		CatalogVersion:   int64(version.Version),
+		Provider:         providerCode,
+		PriceRead:        hold.priceRead,
+		HoldNanoUsd:      hold.nanoUsd,
+		CostliestNanoUsd: hold.costliestNanoUsd,
 	})
 	switch {
 	case errors.Is(err, model.ErrComputeHoldPathUnbuilt):
@@ -546,6 +546,11 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 	if err != nil {
 		release()
 		flights.forget(context.WithoutCancel(request.Ctx), call.nonce, caller.NetworkId, call.requestId)
+		if errors.Is(err, GammaSignerNonceRefused) {
+			request.Refuse(&ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidNonce})
+			return
+		}
+
 		engine.log.Warningf("[compute] a %s call was not signed, at no charge: %v", providerId, err)
 		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacitySigner, RetryAfter: settings.DirectCapacityRetryAfter})
 		return
@@ -629,6 +634,9 @@ func (self *computeDirectAuthorize) offer(ctx context.Context, caller *ComputeCa
 		}
 		return nil, &ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: reason}
 	}
+	if !computeEnclaveInfers(caller, model, engine.clock.Now()) {
+		return nil, &ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedRule}
+	}
 	// 6: K_P and the provider's lookups
 	signer := engine.deps.HotkeySigner
 	if signer == nil {
@@ -705,11 +713,27 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 	if !found || earlierNonce == call.nonce {
 		return nil
 	}
+	if earlierNonce == computeDirectServedNonce {
+		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidServed}
+	}
 	record, found, err := flights.call(request.Ctx, earlierNonce)
+	if err == nil && !found {
+		// one whose lookups failed is pending, its hold as open as one in flight
+		record, found, err = flights.pendingCall(request.Ctx, earlierNonce)
+	}
 	if err != nil {
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	if !found {
+		// a settlement or another retry of the request may have come between the two reads: what the pointer says now
+		// is judged in its place
+		named, stands, err := flights.requestNonce(request.Ctx, networkId, call.requestId)
+		if err != nil {
+			return NewComputeRefusal(ComputeRefusalUnavailable)
+		}
+		if stands && named != earlierNonce {
+			return self.retire(request, flights, adapter, networkId, call, now)
+		}
 		// gone past its life: compute_op_recover and compute_direct_settle hold its row
 		return nil
 	}
@@ -734,10 +758,28 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 		if err != nil {
 			return NewComputeRefusal(ComputeRefusalUnavailable)
 		}
-		if _, err := self.ledger().Release(request.Ctx, networkId, opKey); err != nil {
+		state, err := self.ledger().Release(request.Ctx, networkId, opKey)
+		if err != nil {
 			return NewComputeRefusal(ComputeRefusalUnavailable)
 		}
+		charged := state == controller.ComputeReleaseSettled
+		if state == controller.ComputeReleaseGone {
+			// booked, or released minutes ago by a broker that stopped before it forgot the call: the charge tells
+			sidecarId, err := sidecar.ParseId(record.SidecarId)
+			if err != nil {
+				return NewComputeRefusal(ComputeRefusalUnavailable)
+			}
+			if charged, err = self.ledger().ChargedTo(request.Ctx, networkId, opKey, sidecarId); err != nil {
+				return NewComputeRefusal(ComputeRefusalUnavailable)
+			}
+		}
+		if charged {
+			// a settlement charged it first: the lookup is behind, or the provider has forgotten the call, and signing
+			// again would have the network pay for the request twice
+			return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidServed}
+		}
 		flights.forget(request.Ctx, earlierNonce, networkId, call.requestId)
+		flights.forgetPending(request.Ctx, earlierNonce)
 		return nil
 	case ComputeUsageInProgress, ComputeUsageFinished:
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidServed}
@@ -765,7 +807,8 @@ type computeDirectRecord struct {
 //	{cmpd_<k_p>}:h:<nonce>                   the body's hash, for DirectHashTtl
 //	{cmpd_<k_p>}:q                           the calls in flight, a hash of nonce to record, each field for
 //	                                         DirectCallTtl: what compute_direct_settle reads
-//	{cmpd_<k_p>}:r:<network_id>:<request_id> the request's newest nonce, for DirectCallTtl
+//	{cmpd_<k_p>}:r:<network_id>:<request_id> the request's newest nonce, for DirectCallTtl; 0 for as long once its call
+//	                                         was served and settled, so no nonce outlives its settlement
 //	{cmpp_<k_p>}:f                           the provider's lookups failing, for DirectLookupFailingHold
 //	{cmpp_<k_p>}:p                           the calls pending while the lookups fail, a hash of nonce to record, no
 //	                                         hash, each field until DirectPendingMaxAge from its nonce
@@ -782,6 +825,10 @@ type computeDirectFlights struct {
 	hotkey   []byte
 	settings *ComputeBrokerSettings
 }
+
+// What a request's pointer holds in a nonce's place once its call was served and settled. A broker of an earlier build
+// finds no call of it, and signs the request as one it knows nothing of.
+const computeDirectServedNonce = 0
 
 // The Redis for keys: the given source's, else the engine's main instance.
 func (self *computeDirectFlights) mainRedis(keys ...string) (sidecar.Redis, error) {
@@ -873,7 +920,25 @@ func (self *computeDirectFlights) forget(ctx context.Context, nonce int64, netwo
 	redis.CompareAndDelete(ctx, requestKey, []byte(strconv.FormatInt(nonce, 10)))
 }
 
-// The request's newest nonce, false for none.
+// Forgets the call of nonce, which the provider served and a settlement ended, but not that its request was served: a
+// device whose answer was lost asks for the same request again, and settling it may come first. The pointer goes over
+// before the call goes, so a retry finds one or the other. Where Redis does not say that it went over, nothing is
+// forgotten and false is answered: the call stands until the settlement's next run finds it charged.
+func (self *computeDirectFlights) forgetServed(ctx context.Context, nonce int64, networkId sidecar.Id, requestId sidecar.Id) bool {
+	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
+	redis, err := self.mainRedis(requestKey)
+	if err != nil {
+		return false
+	}
+	if _, err := redis.CompareAndSet(ctx, requestKey, []byte(strconv.FormatInt(nonce, 10)),
+		[]byte(strconv.FormatInt(computeDirectServedNonce, 10)), self.settings.DirectCallTtl); err != nil {
+		return false
+	}
+	self.forget(ctx, nonce, networkId, requestId)
+	return true
+}
+
+// The request's newest nonce, computeDirectServedNonce once its call was served and settled, false for none.
 func (self *computeDirectFlights) requestNonce(ctx context.Context, networkId sidecar.Id, requestId sidecar.Id) (int64, bool, error) {
 	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
 	redis, err := self.mainRedis(requestKey)

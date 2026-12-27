@@ -99,7 +99,7 @@ func (self *StorageProgramStore) addKeeperCalls() {
 	calls["open"] = storageProgramCallOf(func(ctx context.Context, args *storageProgramStoreArgs, tell *storageProgramTell) (any, error) {
 		host := &storageProgramHost{side: self.side, storeId: args.Id, now: args.Host}
 		held, err := self.keeper(args.Place, args.Settings).OpenHeld(ctx, &StorageHeldArgs{
-			NetworkId: args.NetworkId, PlaceId: args.PlaceId, Settings: args.Settings, AppHost: args.AppHost,
+			NetworkId: args.NetworkId, PlaceId: args.PlaceId, GenesisSha256: args.GenesisSha256, Settings: args.Settings, AppHost: args.AppHost,
 			Network: args.Network, ReadOnly: args.ReadOnly, Host: host,
 		})
 		if err != nil {
@@ -309,7 +309,8 @@ func (self *StorageProgramStore) addStoreCalls() {
 	})
 	calls["export"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
 		result, err := service.Export(ctx, &StorageHeldExportArgs{
-			Folder: self.side.folder(ctx, args.Folder),
+			Folder:     self.side.folder(ctx, args.Folder),
+			ExporterId: args.SidecarId,
 			Sign: func(body []byte) (*bridge.Signed, error) {
 				var data []byte
 				if err := self.side.call(ctx, "sign", &storageProgramSign{FolderId: args.Folder.Id, Body: body}, &data, nil); err != nil {

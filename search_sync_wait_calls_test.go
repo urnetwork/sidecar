@@ -103,8 +103,9 @@ func TestDaemonSearchAllOpensItsNetworksUnderOneSyncWait(t *testing.T) {
 		hosted[shell] = tools
 	}
 	for _, method := range DaemonSearchMethods(&DaemonSearchBackends{
-		Tools:  func(shell *Sidecar) (*SearchTools, error) { return hosted[shell], nil },
-		Secret: func(*Sidecar) (func([]byte) bool, error) { return func([]byte) bool { return false }, nil },
+		Tools:        func(shell *Sidecar) (*SearchTools, error) { return hosted[shell], nil },
+		Secret:       func(*Sidecar) (func([]byte) bool, error) { return func([]byte) bool { return false }, nil },
+		UnderHarness: func(context.Context, *DaemonCall) bool { return false },
 	}) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)

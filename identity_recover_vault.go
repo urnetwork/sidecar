@@ -250,18 +250,15 @@ func (self *Sidecar) openConfigWithCode(ctx context.Context, identity *SidecarId
 	if err != nil {
 		return err
 	}
-	var log *SidecarRecoveryLog
+	anchor := &recoveryAnchor{
+		networkId: identity.NetworkId, memberId: memberId, keys: keys, authority: authority, view: view, heads: recoveryArgs.Heads,
+	}
 	for range recoveryAnchorAttempts {
-		if log, err = view.RecoveryLog(); err != nil {
-			return err
+		gkmArgs, argsErr := anchor.gkmArgs(&GkmRecoveryBinding{MemberId: memberId, PrivateKey: privateKey, KeySha256: keySha256})
+		if argsErr != nil {
+			return argsErr
 		}
-		err = groups.OpenConfigByRecovery(ctx, &GkmRecoverArgs{
-			Binding:      &GkmRecoveryBinding{MemberId: memberId, PrivateKey: privateKey, KeySha256: keySha256},
-			ConfigRepoId: log.ConfigRepoId,
-			Anchor: func(ctx context.Context, key *EvsRepoKey) error {
-				return proveRecoveryAnchor(ctx, key, authority, recoveryArgs.Heads, log, identity.NetworkId, memberId, keys)
-			},
-		})
+		err = groups.OpenConfigByRecovery(ctx, gkmArgs)
 		if !errors.Is(err, errRecoveryAnchorMoved) || ctx.Err() != nil {
 			break
 		}
@@ -269,7 +266,7 @@ func (self *Sidecar) openConfigWithCode(ctx context.Context, identity *SidecarId
 	if errors.Is(err, ErrGkmRecoveryAnchor) {
 		// it keeps no key, and without one it goes on with nothing
 		self.log.Errorf("[identity]the network's config does not chain to the genesis this device's member's code signed")
-		self.emitEvent(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, Evidence: [2][]byte{configPinBytes(log.BasePin), nil}})
+		self.emitEvent(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, Evidence: [2][]byte{configPinBytes(anchor.log.BasePin), nil}})
 		return fmt.Errorf("%w: %w", ErrSidecarRecoveryStopped, err)
 	}
 	return err

@@ -205,3 +205,21 @@ func TestComputeRequestCallers(t *testing.T) {
 		}
 	}
 }
+
+// A network with no plan is marked Community wherever its log is kept, never Pro.
+func TestComputeNetworkPlanMarksNoPlanAsCommunity(t *testing.T) {
+	for _, c := range []struct {
+		caller *ComputeApiCaller
+		plan   string
+	}{
+		{caller: &ComputeApiCaller{NetworkTier: "free"}, plan: "community"},
+		{caller: &ComputeApiCaller{NetworkTier: "free", Community: true}, plan: "community"},
+		{caller: &ComputeApiCaller{NetworkTier: "pro", Community: true}, plan: "network_pro"},
+		{caller: &ComputeApiCaller{NetworkTier: "pro"}, plan: "network_pro"},
+		{caller: &ComputeApiCaller{NetworkTier: "team", Team: true}, plan: "team"},
+	} {
+		if plan, ok := computeNetworkPlanOf(c.caller, 0); !ok || plan != c.plan {
+			t.Errorf("%+v is marked %q, want %q", c.caller, plan, c.plan)
+		}
+	}
+}

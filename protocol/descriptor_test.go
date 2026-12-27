@@ -50,6 +50,7 @@ var testProtoFiles = []string{
 	"protocol/evs.proto",
 	"protocol/evsindex.proto",
 	"protocol/exit_addresses.proto",
+	"protocol/git_host.proto",
 	"protocol/gkm.proto",
 	"protocol/harness.proto",
 	"protocol/infer.proto",
@@ -69,6 +70,7 @@ var testProtoFiles = []string{
 	"protocol/websearch.proto",
 	"protocol/bridge/auth.proto",
 	"protocol/bridge/bridge.proto",
+	"protocol/bridge/share_statement.proto",
 	"protocol/bridge/signed.proto",
 }
 
@@ -256,8 +258,10 @@ func TestEnumNumbersStable(t *testing.T) {
 				"EVS_HEAD_CHANGED": 0x1401, "SEARCH": 0x1404, "SEARCH_RESULT": 0x1405,
 				"EVIDENCE": 0x1406, "EVIDENCE_RESULT": 0x1407, // DESIGN-COMPUTE §11.6 (CARCH-M11-05)
 				"ENCLAVE_SETTINGS": 0x1408, "ENCLAVE_SETTINGS_RESULT": 0x1409, // DESIGN-COMPUTE §11.7 (QD-1543)
-				"ENCLAVE_MODEL_OPEN": 0x140A, // DESIGN-COMPUTE §30.8 (QD-2023)
-				"TLS_EDGE_OPEN":      0x1501, "TLS_HINT": 0x1502,
+				"ENCLAVE_MODEL_OPEN": 0x140A,                            // DESIGN-COMPUTE §30.8 (QD-2023)
+				"GIT_HOST":           0x140B, "GIT_HOST_RESULT": 0x140C, // DESIGN-COMPUTE §57.4 (owner decision 1593)
+				"STORAGE_COPY": 0x140D, "STORAGE_COPY_RESULT": 0x140E, // §11.13 (owner decision 1593)
+				"TLS_EDGE_OPEN": 0x1501, "TLS_HINT": 0x1502,
 				"TLS_CHARGE_BIND": 0x1503, "TLS_CHARGE_BIND_RESULT": 0x1504, // §13.7 (owner decision 812)
 				"SMTP_PREAMBLE": 0x1601, "SMTP_PREAMBLE_RESULT": 0x1602, "SMTP_OUTCOME": 0x1603, "SMTP_STATUS": 0x1604,
 				"SMTP_PROOF": 0x1605, "SMTP_PROOF_RESULT": 0x1606, "SMTP_HANDSHAKE": 0x1607, "SMTP_HANDSHAKE_RESULT": 0x1608,
@@ -486,6 +490,9 @@ func TestPhaseReservations(t *testing.T) {
 		{message: "AclRepo", field: "lock", number: 10},
 		{message: "AclRepo", field: "holders_shrunk_at", number: 11},
 		{message: "CanonicalAction", field: "versioning", number: 37},
+		// owner decision 447 (§8.8, §16.8)
+		{message: "ApprovalDelivery", field: "requester_sidecar_id", number: 2},
+		{message: "ApprovalDelivery", field: "sealed", number: 3},
 		// QD-212's reservation (DESIGN-DETAILS 16.2.2): M2 checks and folds a RepoPrefixRules, M6 enforces it
 		{message: "RepoPrefixRules", field: "repo_id", number: 2},
 		{message: "RepoPrefixRules", field: "sealed_rules", number: 3},
@@ -726,7 +733,7 @@ func TestStatementsOpenWithHeader(t *testing.T) {
 		"IndexerSet", "RecoveryBind", "RecoveryRebind", "KeyRegister", "KeyRevoke", "Delegation", "DelegationRevoke",
 		"AuthorityProposal", "AuthorityCosign", "RecoveryVeto",
 		"GrantActivate", "GrantRevoke", "Suspend", "Unsuspend", "EvsShare", "OwnerConfirm", "RepoCreate", "RepoAdmin",
-		"RepoGrant", "RepoRevoke", "RepoDelete", "RepoRestore", "RepoVersioning", "RepoPrefixRules", "AuditOptIn",
+		"RepoGrant", "RepoRevoke", "RepoDelete", "RepoRestore", "RepoVersioning", "RepoPrefixRules", "ApprovalDelivery", "AuditOptIn",
 		"AuditOptOut",
 		"BridgeAddress", "BridgeRoute", "BridgeMap", "BridgeEgress", "BridgeAlias", "BridgeWithdraw",
 	}
@@ -740,6 +747,22 @@ func TestStatementsOpenWithHeader(t *testing.T) {
 	for _, name := range []string{"Genesis", "ProjectionHeader", "ServiceSettings", "VersioningRules", "BridgeBlock"} {
 		if testMessage(t, name).Fields().ByName("header") != nil {
 			t.Errorf("%s carries a header", name)
+		}
+	}
+}
+
+// §17.4, owner decisions 909 and 911: an address claim's sealed body names what it claims and, for a move, the one address
+// it takes the place of. Every reader voids a body that holds a field it cannot name, so a third field here is one more
+// format a network turns on (§7.9's Authorization features).
+func TestBridgeAddressBodyNamesOneClaimAndOneReplaced(t *testing.T) {
+	want := map[string]int{"ipv4": 1, "replaces": 2}
+	fields := testMessage(t, "BridgeAddressBody").Fields()
+	if fields.Len() != len(want) {
+		t.Fatalf("BridgeAddressBody has %d fields", fields.Len())
+	}
+	for i := range fields.Len() {
+		if field := fields.Get(i); want[string(field.Name())] != int(field.Number()) || field.Kind() != protoreflect.Fixed32Kind {
+			t.Errorf("%s is field %d, a %s", field.Name(), field.Number(), field.Kind())
 		}
 	}
 }
@@ -787,6 +810,8 @@ func TestSealedStatementsShowOnlyIds(t *testing.T) {
 		{message: "RepoVersioning", fields: []string{"header", "lock", "repo_id", "sealed_rules"}},
 		// api-7 sees that a set exists, its signer, position and padded length, never a rule (DESIGN-DETAILS 16.8)
 		{message: "RepoPrefixRules", fields: []string{"header", "repo_id", "sealed_rules"}},
+		// api-7 sees its signer, its requester and the padded length, never whether it approves, denies or cancels (§16.8)
+		{message: "ApprovalDelivery", fields: []string{"header", "requester_sidecar_id", "sealed"}},
 	}
 	for _, c := range cases {
 		messageFields := testMessage(t, c.message).Fields()
@@ -814,6 +839,11 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 		// owner decision 821: SIGNED_AGENT_CERT, withdrawn, an AgentCert carrying no signature of its own (§5.5)
 		"SignedType": {0x1A02},
 	}
+	// The fields a decision took out of a message, as pairs of the first number and the one past the last.
+	decidedMessageReservations := map[protoreflect.Name][][2]protoreflect.FieldNumber{
+		// a Team's own roles, whose one place is the access policy's roles (owner decisions 1286, 1290)
+		"ServiceSettings": {{13, 14}},
+	}
 	for _, path := range []string{"protocol/bridge/auth.proto", "protocol/bridge/signed.proto", "protocol/config.proto"} {
 		file := testFile(t, path)
 		enums := file.Enums()
@@ -826,7 +856,11 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 		messages := file.Messages()
 		for i := range messages.Len() {
 			message := messages.Get(i)
-			if message.ReservedRanges().Len() != 0 || message.ReservedNames().Len() != 0 {
+			reserved := [][2]protoreflect.FieldNumber{}
+			for k := range message.ReservedRanges().Len() {
+				reserved = append(reserved, message.ReservedRanges().Get(k))
+			}
+			if !slices.Equal(reserved, decidedMessageReservations[message.Name()]) || message.ReservedNames().Len() != 0 {
 				t.Errorf("%s reserves numbers no decision lists", message.FullName())
 			}
 		}
@@ -846,7 +880,9 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 			// the seal of the implicit tag inventory an Owner or Admin reviewed (QD-1754, QD-1801)
 			"implicit_tag_inventory_sha256": 12,
 			// whether the members' Go apps join the network (CO-201)
-			"go_apps": 13,
+			"go_apps": 14,
+			// whether the network's own devices reach each other directly (owner decision 296)
+			"direct_links": 15,
 		},
 		"ServiceDirectorySettings": {"runs": 1, "workers": 2},
 		"VersioningRules":          {"rules": 1},

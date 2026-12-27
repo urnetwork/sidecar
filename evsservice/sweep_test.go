@@ -7,8 +7,11 @@ package evsservice
 // keeps counted in ids.
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -205,6 +208,35 @@ func TestSweepGatesKeepContent(t *testing.T) {
 	}
 }
 
+// The switch back to observe stops a list under way (owner decision 1586): no DELETE after it, and the retry keeps the rest.
+func TestSweepTurnedToObserveStopsTheListUnderWay(t *testing.T) {
+	fixture := newSweepFixture(t)
+	path := checkTestPath("x")
+	ids := [][]byte{fixture.segment("s1", 10), fixture.segment("s2", 10), fixture.segment("s3", 10)}
+	stored := func() int {
+		count := 0
+		for _, id := range ids {
+			if fixture.segmentStored(id) {
+				count += 1
+			}
+		}
+		return count
+	}
+	fixture.onStep = func(name string, key string) error {
+		if stored() == 2 {
+			fixture.gate.set(sidecar.Format2Observe)
+		}
+		return nil
+	}
+	list := sweepTestList(path, ids, nil, nil)
+	if result, err := fixture.sweepList(list); !errors.Is(err, errSweepPurgeOff) || !errors.Is(err, ErrSweepRetry) || stored() != 2 {
+		t.Fatalf("%d of 3 stored, %+v %v", stored(), result, err)
+	}
+	if result, err := fixture.sweepList(list); err != nil || result.KeptCount != 3 || stored() != 2 {
+		t.Fatalf("the retry under observe: %d of 3 stored, %+v %v", stored(), result, err)
+	}
+}
+
 // The one-off passes need a build that passed the settle cases and a sure clock, and walk every ref of the repo:
 // a ref whose versions carry no bit 4 rereads no record.
 func TestSweepPassesWalkTheReposRefs(t *testing.T) {
@@ -272,6 +304,91 @@ func sweepTestDeletes(host *sidecartest.FakeHost) map[string]float64 {
 	return counts
 }
 
+// A version replaced just now is still served to a reader in flight, until a minute after the end of the minute that
+// replaced it (read_collected.go). A pass that comes before then deletes the older ones and nothing of it, and its job
+// passes once more when the allowance is over, over what it left alone. The passes end while the path is replaced again
+// and again: what replaces after the first is its own commit's purge's.
+func TestSweepRunLeavesWhatAReaderMayStillRead(t *testing.T) {
+	for _, kind := range []string{evsSweepKindTurnOn, evsSweepKindHoldEnd} {
+		fixture := newEvacuateFixture(t, nil)
+		ref := newRecomputeRef(fixture)
+		x := checkTestPath("x")
+		newest := &fakePurgeNewest{}
+		settings := fixture.settings2()
+		segments := [][]byte{}
+		// one more version of x, whose push lists what the one before it leaves, and when that one reads collected
+		write := func() time.Time {
+			replaced := uint64(len(segments))
+			segment := fixture.recomputeSegment(fmt.Sprintf("s%d", replaced+1), 300)
+			var list *protocol.EvsPurgeList
+			var replacedPushId *sidecar.Id
+			if 0 < replaced {
+				replacedPushId = &ref.pushIds[replaced-1]
+				list = &protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{{TokenPath: x.Components(), ReplacedVersion: replaced, SegmentIds: [][]byte{segments[replaced-1]}}}}
+			}
+			version := ref.push(func(plan *sidecar.EvsPushPlan) []*sidecar.EvsPlannedChange {
+				return []*sidecar.EvsPlannedChange{{TokenPath: x, BaseEntryVersion: replaced,
+					EntryVersion: recomputeTestEntry(t, plan, replaced+1, true, replacedPushId, replaced, recomputeTestKind5(segment))}}
+			}, list)
+			segments = append(segments, segment)
+			newest.name(x, segment)
+			return collectedFrom(ref.places[version-1], settings.ReadCollectedAfter)
+		}
+		stored := func() []bool {
+			kept := []bool{}
+			for _, segment := range segments {
+				kept = append(kept, fixture.recomputeStored(segment))
+			}
+			return kept
+		}
+		placeTime := fixture.clock.Now()
+		write()
+		write()
+		fixture.clock.Advance(time.Hour)
+		readableUntil := write()
+		fixture.clock.Advance(readableUntil.Sub(fixture.clock.Now()) - time.Millisecond)
+
+		host := fixture.host.ServiceHost()
+		tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+		host.Tasks = tasks
+		results := []*EvsSweepRunResult{}
+		tasks.Register(EvsSweepTaskName, func(ctx context.Context, args []byte) error {
+			result, err := RunSweepTask(ctx, host, &SweepDeps{Format2: &testFormat2Gate{purge: sidecar.Format2On}, Newest: newest, EvsSettings: settings}, args)
+			results = append(results, result)
+			return err
+		})
+		pass := &evsSweepArgs{run: evsSweepRunRepo, kind: kind, clusterId: "meta-1", repoIds: []sidecar.Id{fixture.check.repoId}}
+		if kind == evsSweepKindHoldEnd {
+			pass.placeMs, pass.endMs = placeTime.UnixMilli(), fixture.clock.Now().UnixMilli()
+		}
+		if err := tasks.Schedule(fixture.ctx, pass.request()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tasks.RunDue(fixture.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if kept := stored(); !slices.Equal(kept, []bool{false, true, true}) || len(results) != 1 || results[0].Swept.RecordCount != 1 {
+			t.Fatalf("%s: after the first of %d passes the versions stored are %v", kind, len(results), kept)
+		}
+		if waiting := tasks.Pending(); len(waiting) != 1 || !waiting[0].RunAt.Equal(readableUntil) {
+			t.Fatalf("%s: after the pass the queue holds %+v, not one pass at %s", kind, waiting, readableUntil)
+		}
+		// every few seconds from here on, through the pass that was queued and for minutes after it
+		fixture.clock.Advance(time.Millisecond)
+		for range 40 {
+			write()
+			if _, err := tasks.RunDue(fixture.ctx); err != nil {
+				t.Fatal(err)
+			}
+			fixture.clock.Advance(5 * time.Second)
+		}
+		// each has every version after the third by its own commit, which no purge here took
+		if kept := stored(); kept[1] || slices.Contains(kept[2:], false) || len(results) != 2 || results[1].Swept.RecordCount != 1 || len(tasks.Pending()) != 0 {
+			t.Fatalf("%s: after %d passes, the second over %d records, the versions stored are %v and %d passes wait", kind, len(results), results[len(results)-1].Swept.RecordCount, kept, len(tasks.Pending()))
+		}
+	}
+}
+
 // QD-855: each run counts its DELETEs under its own pass, so §19.8's turn-on row tells the turn-on pass from the
 // ordinary sweep: evacuation's sweep of u's record, a hold's end pass and the purge's turn-on pass each delete the same
 // content once it is back, and a rerun of the turn-on finds it absent, under turn_on. A turn-on pass on a host that
@@ -305,6 +422,8 @@ func TestSweepCountsEachRunsDeletesUnderItsPass(t *testing.T) {
 		fixture.recomputeSegment("y1", 500)
 	}
 
+	// the passes leave what a reader may still read
+	fixture.clock.Advance(collectedFrom(ref.places[u-1], fixture.settings2().ReadCollectedAfter).Sub(fixture.clock.Now()))
 	lagging, err := NewSweep(fixture.host.ServiceHost(), &SweepDeps{
 		Format2: &testFormat2Gate{purge: sidecar.Format2Observe}, Newest: newest, EvsSettings: fixture.settings2(),
 	})

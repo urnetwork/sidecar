@@ -8,22 +8,26 @@
 //	cache    the version comes from the cache (evs_mirror_cache.go) as verified when it was fetched and as of this
 //	         device's pins: the version the path's read record names, or the one asked by number, never one below
 //	         the record; and none read before an ERASE this device has since learned of (its erasure ref's pin moved)
-//	         and not yet applied to the cache (evs_mirror_cache_erased.go), none read at a head a reseed lowered the
-//	         ref's pin below, and none of a repo under prefix rules, whose version is the rules' walk. Its chain's
-//	         objects come from the cache and the mirror's own families, and it is reconstructed and checked as an
-//	         online read is, the receipt gate first, so nothing but the holder's answer is taken on trust. A device that
-//	         reads the repo no more, its share ended or its grant taken back since, is refused (evs_read_access.go).
-//	         EvsFileInfo.Offline names the holder and when the version was fetched. A Fresh read asks for the
-//	         holder's head, which no cache answers
+//	         until the cache let go of all that ERASE names (evs_mirror_cache_erased.go), none read before a DROP of the
+//	         ref whose list this device has not applied yet (evs_mirror_cache_destroyed.go), none read at a head a reseed
+//	         lowered the ref's pin below, and none of a repo under prefix rules, whose version is the rules' walk. Its
+//	         chain's objects come from the cache and the mirror's own families, and it is reconstructed and checked as an
+//	         online read is, the receipt gate first, so nothing but the holder's answer is taken on trust. A mail body is
+//	         held to the erasures it was checked against as it was kept (mail_read_erasure.go's cachedMailBodyChecked).
+//	         EvsFileInfo.Offline names the holder and when the version was fetched. A Fresh read asks for the holder's
+//	         head, which no cache answers
 //	no wait  a caller that asks not to wait (EvsReadArgs.NoWait), an MCP tool among them, gets EVS_HOLDER_OFFLINE
 //	         naming the holder at once for content the cache lacks
 //	wait     any other waits for the holder, the apps showing it "on <holder>, offline" (EvsClient.OfflineWaits beside
 //	         the storage status's holder and reachability): it asks again at the holder link's next change of state,
 //	         at an endpoint swap, or every EvsSettings.OfflineReadRetryInterval, until it is answered or its ctx ends
 //
-// These registrations share storage_current_remote.go's build constraints. The sidecar_http, sidecar_page and
-// ios_extension builds leave the hooks nil and pass holder errors through unchanged. Lists and histories
-// always answer EVS_HOLDER_OFFLINE when the holder is away.
+// A device that knows it is out (Sidecar.out) shows nothing of its cache or queue and queues nothing: its reads, lists
+// and writes answer ErrSidecarServiceTokenNoClient, as they do on hosted.
+//
+// These registrations share storage_current_remote.go's build constraints. The sidecar_http and ios_extension builds
+// leave the hooks nil and pass holder errors through unchanged. Lists and histories always answer EVS_HOLDER_OFFLINE
+// when the holder is away.
 
 package sidecar
 
@@ -130,18 +134,24 @@ func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 	if !ok {
 		return nil
 	}
+	unreadCount := client.mirrorCache().unreadCount.Load()
 	erasurePin, _, err := client.pins.Pin(repo.repoId, EvsErasureRefId(repo.repoId))
 	if err != nil {
 		client.log.Warningf("[evs]a read of repo %s left uncached: %v", repo.repoId, err)
 		return nil
 	}
 	return func(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo) {
+		defer func() {
+			if err := client.cacheApplyDestroyed(ctx, repo); err != nil {
+				client.log.Warningf("[evs]the cache of repo %s keeps what was destroyed until its next read: %v", repo.repoId, err)
+			}
+		}()
 		switch {
 		case verified.Entry == nil, verified.Statement == nil, verified.Drop != nil, verified.Collected,
 			result.head == nil, result.searchReceipt != nil, result.objects == nil:
 			return
 		}
-		if err := client.cacheRead(ctx, repo.repoId, result, verified, args, info, store, erasurePin, swapped); err != nil {
+		if err := client.cacheRead(ctx, repo.repoId, result, verified, args, info, store, erasurePin, swapped, unreadCount); err != nil {
 			client.log.Warningf("[evs]a read of repo %s left uncached: %v", repo.repoId, err)
 		}
 	}
@@ -150,6 +160,9 @@ func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 // evsReadOfflineFunction's: see the file header.
 func evsReadOfflineFile(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, error) {
 	for {
+		if err := repo.client.checkNotOut(); err != nil {
+			return nil, err
+		}
 		if !args.Fresh {
 			info, served, err := repo.readCached(ctx, refId, args, out, mailSegment, offline)
 			if err != nil || served {
@@ -173,6 +186,7 @@ func evsReadOfflineFile(ctx context.Context, repo *EvsRepo, refId Id, args *EvsR
 // absence again, after which the caller looks in the cache once more, which a read meanwhile may have filled.
 func (self *EvsRepo) awaitHolder(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, *EvsHolderOfflineError, error) {
 	client := self.client
+	ctx = WithHolderWait(ctx)
 	changed, swapped := client.holderChanged(), client.http.endpointSwapped()
 	info, err := self.readFileOnline(ctx, refId, args, fresh, out, mailSegment)
 	again, ok := EvsHolderOfflineOf(err)
@@ -296,6 +310,12 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 		}
 		return nil, false, nil
 	}
+	if maybe, err := cache.maybeDropped(self.repoId, cached, client.clock.Now()); err != nil || maybe {
+		if err != nil {
+			client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
+		}
+		return nil, false, nil
+	}
 	entry := &protocol.EvsEntryVersion{}
 	if err := proto.Unmarshal(cached.entry, entry); err != nil || entry.GetVersion() != cached.version ||
 		entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
@@ -327,9 +347,12 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	if err == nil {
 		defer content.Close()
 		err = self.checkMailRead(ctx, result, verified, content)
+		if errors.Is(err, ErrEvsHolderOffline) && cachedMailBodyChecked(args.Path) {
+			err = nil
+		}
 	}
 	if errors.Is(err, ErrEvsHolderOffline) {
-		// past the cache: the receipt gate's deposit, a mail read's erasures, a versionless version's gone row
+		// past the cache: the receipt gate's deposit, a raw mail segment's erasures, a versionless version's gone row
 		return nil, false, nil
 	}
 	if err != nil {
@@ -443,6 +466,9 @@ func (self *EvsRepo) cachedPinsMatchWithLock(refId Id, cached *evsCachedVersion,
 	}
 	if record != nil {
 		current := state.reads[evsReadKey{refId: refId, path: cached.path}]
+		if record.EntryVersion == 0 {
+			return current == nil || current.EntryVersion == 0
+		}
 		if current == nil || current.EntryVersion != record.EntryVersion || current.CommitVersion != record.CommitVersion {
 			return false
 		}

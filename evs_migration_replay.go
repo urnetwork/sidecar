@@ -18,11 +18,20 @@ import (
 // A migration keeps a source mirror of its own, including the verified history and copy cursors. A retry opens
 // the same sealed namespace. A different migration starts cold, even where its repo ID is already mirrored.
 func newEvsMigrationMirror(client *EvsClient, repoId Id, migrationId Id, settings *EvsMirrorSettings) (*EvsMirror, error) {
-	store, err := client.args.Store.Directory("migration-replay/"+evsUrlId(migrationId)+"/"+evsUrlId(repoId), "")
+	store, err := evsMigrationMirrorStore(client.args.Store, repoId, migrationId)
 	if err != nil {
 		return nil, err
 	}
-	return &EvsMirror{client: client, repoId: repoId, store: &EvsMirrorStore{repoId: repoId, store: store, migrationReplay: true}, settings: settings}, nil
+	return &EvsMirror{client: client, repoId: repoId, store: store, settings: settings}, nil
+}
+
+// The mirror's own files in store, the evs client's.
+func evsMigrationMirrorStore(store SidecarStore, repoId Id, migrationId Id) (*EvsMirrorStore, error) {
+	directory, err := store.Directory("migration-replay/"+evsUrlId(migrationId)+"/"+evsUrlId(repoId), "")
+	if err != nil {
+		return nil, err
+	}
+	return &EvsMirrorStore{repoId: repoId, store: directory, migrationReplay: true}, nil
 }
 
 // Authenticates the source to each listed head before making any of that ref's objects eligible
@@ -161,7 +170,7 @@ func (self *evsMigrationLog) checkPin(verifier *EvsVerifier, pin *EvsPin, versio
 // Verifies the ref through the exact listed head before making new objects eligible for replay.
 func (self *evsMigrationLog) verify(ctx context.Context, client *EvsClient, ask *evsPinAsk, headVersion uint64, headChain [sha256.Size]byte) error {
 	verifier := client.verifier
-	if err := verifier.checkAsked(self.repoId, self.refId, ask, headVersion, headChain); err != nil {
+	if err := verifier.checkAsked(ctx, self.repoId, self.refId, ask, headVersion, headChain); err != nil {
 		return err
 	}
 	version, chain, err := self.checkpoint()

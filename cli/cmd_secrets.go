@@ -38,7 +38,7 @@ func urSecretsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
-	return append(sidecar.HumanSecretsDaemonMethods(person.redactionsUnderHarness), sidecar.HumanInputDaemonMethods(person.redactionsUnderHarness)...)
+	return sidecar.HumanSecretsDaemonMethods(person.redactionsUnderHarness)
 }
 
 // A saved input may target a service or a particular enclave lifetime.
@@ -65,28 +65,38 @@ func runUrSecrets(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.HumanSecretsMethodList, &sidecar.HumanSecretsParams{Network: network}, false, &entries); err != nil {
 		return err
 	}
+	// Two devices may have saved one name at the same moment, and until one of the two is erased neither is used. Each is
+	// asked about by where it goes and when it was saved.
+	kept := false
 	for _, entry := range entries {
-		where := urSecretDestination(entry.Destination)
+		where, saved := urSecretDestination(entry.Destination), time.UnixMilli(entry.SavedAtMs).Format(time.RFC3339)
 		if !remove {
 			last := "never"
 			if entry.LastUsedAtMs != 0 {
 				last = time.UnixMilli(entry.LastUsedAtMs).Format(time.RFC3339)
 			}
-			cli.printf("%q  %s  saved %s  last used %s\n", entry.Name, where, time.UnixMilli(entry.SavedAtMs).Format(time.RFC3339), last)
+			cli.printf("%q  %s  saved %s  last used %s\n", entry.Name, where, saved, last)
 			continue
 		}
 		if name != entry.Name {
 			continue
 		}
-		ok, err := confirmOnTty(cli, fmt.Sprintf("Erase %q for %s and keep its redaction?", entry.Name, where))
-		if err != nil || !ok {
+		ok, err := confirmOnTty(cli, fmt.Sprintf("Erase %q for %s, saved %s, and keep its redaction?", entry.Name, where, saved))
+		if err != nil {
 			return err
+		}
+		if !ok {
+			kept = true
+			continue
 		}
 		params := &sidecar.HumanSecretRemoveParams{Network: network, Shown: entry}
 		if err := cli.callDaemon(ctx, sidecar.HumanSecretsMethodRemove, params, true, &struct{}{}); err != nil {
 			return err
 		}
 		cli.printf("Erased %q. Its redaction stays in place.\n", entry.Name)
+		return nil
+	}
+	if remove && kept {
 		return nil
 	}
 	if remove {

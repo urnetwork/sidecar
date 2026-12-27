@@ -48,6 +48,9 @@ type InferPickerRow struct {
 	Rank            int                    `json:"rank,omitempty"`
 	Why             string                 `json:"why,omitempty"`
 	SuggestedMentor *InferMentorSuggestion `json:"suggested_mentor,omitempty"`
+	// The plan whose sign-in makes a disabled row pickable, by the id Plans().Connect takes: the one action such a row
+	// has. Empty where there is none.
+	Connect string `json:"connect,omitempty"`
 }
 
 // The visible list and the recommended ids, in their display order.
@@ -60,6 +63,10 @@ type InferPicker struct {
 	// Why no model of this device is among the rows, empty where the device has one.
 	LocalNone InferLocalNone    `json:"local_none,omitempty"`
 	Rows      []*InferPickerRow `json:"rows"`
+	// The independent reviewer beside the chosen combination, never one of the rows.
+	Reviewer *InferPickerReviewer `json:"reviewer,omitempty"`
+	// Why no remote model can be picked, whatever the filter, or empty where one can (§6.3).
+	RemoteUnavailable string `json:"remote_unavailable,omitempty"`
 }
 
 // The group of the models a person picked for their own provider keys (DESIGN-THIRD-PASS §56.5).
@@ -75,15 +82,9 @@ func (self *InferPicker) Entry(id string) *InferPickerRow {
 	return nil
 }
 
-// A managed Google plan takes a whole task on the selected host (§46.15).
-// Its model names do not grant direct inference or mentor rights.
-func (self *InferModelsEntry) wholeTaskPlan() bool {
-	return self.Kind == "plan" && self.Provider == "google"
-}
-
 // An attached session or an unsigned alias cannot inherit a measured model's score.
 func (self *InferModelsEntry) pickerBenchMember() bool {
-	if !self.Signed || self.wholeTaskPlan() {
+	if !self.Signed {
 		return false
 	}
 	switch self.Kind {
@@ -94,7 +95,48 @@ func (self *InferModelsEntry) pickerBenchMember() bool {
 	}
 }
 
-// Names and prices for one member. A plan is visible only when its own catalog adapter lists it.
+// A provider as the person knows it, and who runs it.
+func inferPickerProvider(provider string) (name string, company string) {
+	switch provider {
+	case PlanIdChatGpt:
+		return "ChatGPT", "OpenAI"
+	case PlanIdGrok:
+		return "Grok", "xAI"
+	default:
+		return provider, provider
+	}
+}
+
+// Why the person can't use the model, in the picker's words (§40.13), or empty where they can: which provider their team
+// leaves out, stopped using or has paused after an overrun (§44.6, §44.7), that the team's floor or their own TEE only
+// does, or how much memory the model needs beside what device has.
+// Any other reason stays the router's own.
+func (self *InferModelsEntry) pickerRefusal(device *InferDeviceCapabilities) string {
+	switch {
+	case self.Unavailable == "" && self.Probe.Refuses():
+		// the picker chooses for the Harness, which the router keeps off the pair
+		return "Failed the Harness probe on " + self.Probe.ProbedOn
+	case self.Unavailable == "":
+		return ""
+	case self.RefusedBy == ComputeModelRuleProvider:
+		name, _ := inferPickerProvider(self.Provider)
+		return "Your team doesn't allow " + name
+	case self.RefusedBy == ComputeModelRuleFloor, self.RefusedBy == ComputeModelRuleTeeOnly:
+		return attachedRefusalLabel("", self.RefusedBy)
+	case self.RefusedBy == ComputeModelRuleProviderStopped:
+		return "Your network stopped using " + InferProviderName(self.Provider)
+	case self.RefusedBy == ComputeModelRuleProviderPaused:
+		return InferProviderName(self.Provider) + " is paused for your network"
+	case self.Kind == InferCatalogKindLocal && self.Local != nil && device != nil && 0 < device.MemoryByteCount && device.MemoryByteCount < self.Local.MinMemoryByteCount:
+		gib := func(byteCount int64) string {
+			return strconv.FormatFloat(math.Round(10*float64(byteCount)/inferGibByteCount)/10, 'f', -1, 64)
+		}
+		return "Needs " + gib(self.Local.MinMemoryByteCount) + " GiB of memory; this " + cmp.Or(string(device.Class), "device") + " has " + gib(device.MemoryByteCount)
+	}
+	return self.Unavailable
+}
+
+// Names and prices for one member. A plan is usable only when its own catalog adapter lists it.
 func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, price string) {
 	tokenPrice := "per token"
 	if rates := entry.Remote; entry.Signed && rates != nil && rates.InputNanoUsdPerMillion >= 0 && rates.OutputNanoUsdPerMillion >= 0 {
@@ -105,17 +147,14 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 	case "local":
 		return "On this device", "on this device", "Local · free"
 	case "tee":
-		return "In verified hardware", "In a TEE at " + entry.Provider + " · " + string(entry.Label), tokenPrice
-	case "plan":
-		name, company := entry.Provider, entry.Provider
-		switch entry.Provider {
-		case "chatgpt":
-			name, company = "ChatGPT", "OpenAI"
-		case "google":
-			name, company = "Google AI", "Google"
-		case "grok":
-			name, company = "Grok", "xAI"
+		// No catalog names a holder a device verified, and a seller's region is a claim, which HolderLine shows apart.
+		label := InferHolderLine(entry.Label, nil)
+		if label == "" {
+			label = string(entry.Label)
 		}
+		return "In verified hardware", "In a TEE at " + entry.Provider + " · " + label, tokenPrice
+	case "plan":
+		name, company := inferPickerProvider(entry.Provider)
 		return "Your plans", company + " sees it", "On your " + name + " plan"
 	case "key":
 		if entry.Key == nil {
@@ -126,6 +165,19 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 		return "Providers that see your work", entry.Provider + " sees it", tokenPrice
 	default:
 		return "In your harnesses", entry.Provider + " sees it", "in your harness"
+	}
+}
+
+// Whether the entry is a remote model the person can pick now.
+func (self *InferModelsEntry) pickerRemote() bool {
+	if self == nil || self.Unavailable != "" || self.Attached != nil || self.Probe.Refuses() {
+		return false
+	}
+	switch self.Kind {
+	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -161,7 +213,8 @@ func inferPickerCompare(a *InferPickerRow, b *InferPickerRow) int {
 		return order
 	}
 	if a.Tag.Display == "" && b.Tag.Display == "" {
-		return cmp.Compare(a.Id, b.Id)
+		// by the name the person reads: an attached session's id is a digest
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Id, b.Id))
 	}
 	if order := cmp.Compare(a.Tag.Worker.NanoUsdPerPass, b.Tag.Worker.NanoUsdPerPass); order != 0 {
 		return order
@@ -186,15 +239,11 @@ func inferPickerRank(position int) string {
 }
 
 // Construct a row using only identities in the catalog and approved candidate set.
-func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *InferModelsEntry, own string, tag PickerTag) *InferPickerRow {
+func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *InferModelsEntry, own string, device *InferDeviceCapabilities, tag PickerTag) *InferPickerRow {
 	group, privacy, price := inferPickerMember(worker)
 	local := worker.Kind == InferCatalogKindLocal
 	row := &InferPickerRow{Id: pair.Id(), Name: pair.Worker, Group: group, Privacy: privacy, Price: price, Worker: worker, Mentor: mentor, Role: pair.Role,
-		Tier: inferPickerTier(worker, mentor), Local: local, Free: local && mentor == nil, Own: local && mentor == nil && pair.Worker == own, Disabled: worker.Unavailable, Tag: tag}
-	if worker.wholeTaskPlan() {
-		row.WholeTask = true
-		row.Disabled = cmp.Or(row.Disabled, "Run a whole task with Antigravity on a connected machine.")
-	}
+		Tier: inferPickerTier(worker, mentor), Local: local, Free: local && mentor == nil, Own: local && mentor == nil && pair.Worker == own, Disabled: worker.pickerRefusal(device), Connect: worker.connect, Tag: tag}
 	if worker.Label == ComputeLabelNone && worker.DisclosureId != "" && !worker.onPage {
 		row.Acknowledge = true
 	}
@@ -208,8 +257,10 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 		if inferPickerGroup(other) > inferPickerGroup(group) {
 			row.Group = other
 		}
-		if row.Disabled == "" {
-			row.Disabled = mentor.Unavailable
+		refusal := mentor.pickerRefusal(device)
+		if row.Disabled == "" || row.Connect != "" && refusal != "" && mentor.connect == "" {
+			// the worker's sign-in is no fix where the mentor stays refused after it
+			row.Disabled, row.Connect = refusal, mentor.connect
 		}
 		row.Price += " + " + strings.TrimPrefix(cost, "On ")
 		if worker.Label != mentor.Label || worker.Provider != mentor.Provider {
@@ -222,9 +273,28 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 		}
 	}
 	if tag.Disabled {
-		row.Disabled = tag.Status
+		// no sign-in lifts what the combination can't do
+		row.Disabled, row.Connect = tag.Status, ""
 	}
 	return row
+}
+
+// The plan the row's worker or its mentor runs on, by the name the person knows, or empty for none.
+func (self *InferPickerRow) planName() string {
+	for _, member := range []*InferModelsEntry{self.Worker, self.Mentor} {
+		if member != nil && member.Kind == InferCatalogKindPlan {
+			name, _ := inferPickerProvider(member.Provider)
+			return name
+		}
+	}
+	return ""
+}
+
+// Whether the person may name the row for one run, as ur harness --model does. The picker never runs a combination that
+// can't do the task type, but nothing refuses it to a person who names it (§40.9). A member out of reach stays refused.
+func (self *InferPickerRow) Nameable() bool {
+	return self.Disabled == "" ||
+		self.Tag.Disabled && self.Worker != nil && self.Worker.Unavailable == "" && (self.Mentor == nil || self.Mentor.Unavailable == "")
 }
 
 // Rank only eligible mentor pairs. Test language requires measurements
@@ -251,41 +321,36 @@ func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
 			continue
 		}
 		suggestion.Combination = paired.Id
-		suggestion.Reason = "A mentor can advise the worker when it needs help."
+		suggestion.Reason = "Pairing a more powerful model with a lesser one is a great way to get more from the lesser model at a small cost."
 		with, alone := paired.Tag, worker.Tag
 		if with.Measured == "" || alone.Measured == "" || with.Stale || alone.Stale || with.Source != alone.Source || alone.Worker.NanoUsdPerPass <= 0 {
 			continue
 		}
-		delta := math.Round(100 * (with.Worker.NanoUsdPerPass/alone.Worker.NanoUsdPerPass - 1))
-		change := "at similar cost per finished task"
-		if delta > 0 {
-			change = fmt.Sprintf("at about %.0f%% more per finished task", delta)
-		} else if delta < 0 {
-			change = fmt.Sprintf("at about %.0f%% less per finished task", -delta)
-		}
-		suggestion.Tests = fmt.Sprintf("In our tests, %.0f%% of tasks finished with this mentor and %.0f%% alone, %s.", with.Worker.Success*100, alone.Worker.Success*100, change)
+		suggestion.Tests = inferMentorTests(with.Worker, alone.Worker)
 	}
 }
 
-// The managed plan adapter supplies a canonical machine id and a display-only host name.
-type inferManagedDestination interface {
-	managedPlanDestination() (string, string)
-}
-
-// The same managed model can be offered by multiple computers. Keep its canonical
-// name on the worker while distinguishing the offers without creating model aliases.
-func (self *InferPicker) addWholeTask(entry *InferModelsEntry, machineId string, host string, all bool) {
-	pair := PickerCombination{Worker: entry.Name}
-	row := inferPickerRow(pair, entry, nil, "", PickerTag{Task: self.Task, Status: "No tag yet"})
-	if machineId != "" && host != "" {
-		row.Id += "@" + machineId
-		row.Name += " on " + host
+// What the bench measured of a pair beside its worker alone, rounded as every "In our tests" figure is (DESIGN-UI.md,
+// Amplifiers): the share of tasks done to 5 points and the cost of a finished one to 10%.
+func inferMentorTests(with PickerMetrics, alone PickerMetrics) string {
+	settings := DefaultPickerSettings()
+	rounded := func(share float64, step int) int {
+		return step * int(math.Round(100*share/float64(step)))
 	}
-	if (!all && row.Id != self.Pick) || self.Entry(row.Id) != nil {
-		return
+	done, before := rounded(with.Success, settings.TestsSuccessPoints), rounded(alone.Success, settings.TestsSuccessPoints)
+	text := fmt.Sprintf("In our tests: %d%% of tasks done instead of %d%%, ", done, before)
+	if done == before {
+		text = fmt.Sprintf("In our tests: %d%% of tasks done, as without a mentor, ", done)
 	}
-	row.Tag.Combination = row.Id
-	self.Rows = append(self.Rows, row)
+	cost := rounded(with.NanoUsdPerPass/alone.NanoUsdPerPass-1, settings.TestsCostPercent)
+	switch {
+	case 0 < cost:
+		return text + fmt.Sprintf("for about %d%% more cost.", cost)
+	case cost < 0:
+		return text + fmt.Sprintf("for about %d%% less cost.", -cost)
+	default:
+		return text + "for about the same cost."
+	}
 }
 
 // Share this view between native clients and offline fixtures. Unavailable rows never
@@ -298,6 +363,9 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 		return nil, ErrModelsKeyInvalid
 	}
 	view := &InferPicker{Task: task, Title: "Recommended for " + task.Label(), Pick: selected, Rows: []*InferPickerRow{}, Recommendations: []string{}, LocalNone: listing.LocalNone}
+	if !slices.ContainsFunc(listing.Entries, (*InferModelsEntry).pickerRemote) {
+		view.RemoteUnavailable = listing.RemoteUnavailable
+	}
 	entries := map[string]*InferModelsEntry{}
 	pairs := map[string]PickerCombination{}
 	offers := map[string]int{}
@@ -306,7 +374,7 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 			offers[entry.Attached.Id] += 1
 		}
 	}
-	for _, entry := range listing.Entries {
+	for _, entry := range slices.Concat(listing.Entries, listing.planOffers) {
 		if entry == nil || entry.Name == "" || entry.Kind == InferCatalogKindSearch {
 			continue
 		}
@@ -314,14 +382,6 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 			if entry.Attached != nil && offers[entry.Attached.Id] == 1 {
 				view.addAttached(entry, all)
 			}
-			continue
-		}
-		if entry.wholeTaskPlan() {
-			var machineId, host string
-			if route, ok := any(entry).(inferManagedDestination); ok {
-				machineId, host = route.managedPlanDestination()
-			}
-			view.addWholeTask(entry, machineId, host, all)
 			continue
 		}
 		entries[entry.Name] = entry
@@ -354,7 +414,7 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 			tag = table.Lookup(task, id)
 			view.Baseline = "Tags compare with " + tag.Baseline + " working alone"
 		}
-		row := inferPickerRow(pair, worker, mentor, cmp.Or(listing.deviceModel, listing.Recommended), tag)
+		row := inferPickerRow(pair, worker, mentor, cmp.Or(listing.deviceModel, listing.Recommended), listing.device, tag)
 		if row.Disabled != "" && !all && !row.Own && id != selected {
 			continue
 		}
@@ -374,16 +434,21 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 	for i, row := range ranked {
 		row.Rank = i + 1
 	}
-	if len(ranked) > 0 {
-		best := ranked[0]
+	// Nothing recommends doing less for the money and time than the baseline alone. The device's own model is free, and
+	// stays wherever it passes the gate (§40.13).
+	recommended := slices.DeleteFunc(slices.Clone(ranked), func(row *InferPickerRow) bool { return !row.Own && row.Tag.Ratio < 1 })
+	if len(recommended) > 0 {
+		best := recommended[0]
 		best.Why = "Most work for your money and time"
 		if best.Own {
 			best.Why += " · Local · free"
 		}
 		view.Recommendations = append(view.Recommendations, best.Id)
 		var own, tee, plan *InferPickerRow
-		for _, row := range ranked {
-			if row.Own {
+		for _, row := range recommended {
+			// the device's own model, or else the best of its others that passes: hardware elsewhere is never the
+			// most private while a row that stays on the device is recommended
+			if row.Own || own == nil && row.Local && row.Mentor == nil {
 				own = row
 			}
 			if tee == nil && row.Group == "In verified hardware" {
@@ -401,7 +466,7 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 			view.Recommendations = append(view.Recommendations, tee.Id)
 		}
 		if plan != nil && plan != best {
-			plan.Why = "On your plans · " + plan.Price
+			plan.Why = "On your plans · Uses your " + plan.planName() + " plan"
 			view.Recommendations = append(view.Recommendations, plan.Id)
 		}
 	}
@@ -429,7 +494,7 @@ func (self *Sidecar) pickerTable() (*PickerTable, error) {
 	if err != nil || manifest.ProjectionsSha256 == "" {
 		return nil, err
 	}
-	return manifest.pickerTable(inferProjectionsJson, nil)
+	return manifest.pickerTable(inferReleaseProjections(), nil)
 }
 
 // Check the entire batch before reading a catalog. A blank task would
@@ -461,7 +526,7 @@ func (self *Sidecar) validateModelPicks(ctx context.Context, change *InferModels
 		if id == "" {
 			continue
 		}
-		listing, err := self.InferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
+		listing, err := self.inferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
 		if err != nil {
 			return err
 		}
@@ -503,7 +568,7 @@ func (self *Harness) resolveTask(ctx context.Context, spec *HarnessAgentSpec) (*
 	if settings.Unreadable {
 		return nil, ErrInferPickRequired
 	}
-	listing, err := network.sidecar.InferModels(ctx, &InferModelsFilter{Task: string(task), All: true}, nil)
+	listing, err := network.sidecar.inferModels(ctx, &InferModelsFilter{Task: string(task), All: true}, nil)
 	if err != nil {
 		return nil, err
 	}

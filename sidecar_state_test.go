@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"sync"
 	"testing"
 )
@@ -188,6 +189,75 @@ func TestOlderGenerationTransitionDropped(t *testing.T) {
 				t.Errorf("%s to %s: result %d, at %+v", from, to, result, next)
 			}
 		}
+	}
+}
+
+// A refused generation's client is up until the run loop ends it. What it reports meanwhile is dropped, whatever ended
+// the generation, and only a start moves the sidecar on.
+func TestAClientsReportMovesNoUnenrolledSidecar(t *testing.T) {
+	for _, reason := range []SidecarStateReason{SidecarReasonExpired, SidecarReasonRefused, SidecarReasonParentLost, SidecarReasonSessionEnded} {
+		current := sidecarLifecycle{state: SidecarStateUnenrolled, reason: reason, generation: 3}
+		for _, transition := range []sidecarTransition{
+			{to: SidecarStateOffline, generation: 3, clientReport: true},
+			{to: SidecarStateOnline, generation: 3, clientReport: true},
+			{to: SidecarStateOffline, reason: SidecarReasonSubprotocolStoreFailed, generation: 3, clientReport: true},
+		} {
+			next, result := nextSidecarLifecycle(current, transition)
+			if result != sidecarTransitionDropped || next != current {
+				t.Errorf("%s, %+v: result %d, at %+v", reason, transition, result, next)
+			}
+		}
+		next, result := nextSidecarLifecycle(current, plainTransitionTo(SidecarStateOffline, 3))
+		if result != sidecarTransitionApplied || next != plainLifecycleAt(SidecarStateOffline, 3) {
+			t.Errorf("%s, a start: result %d, at %+v", reason, result, next)
+		}
+	}
+}
+
+// The watch of a client's connection makes its first report as the generation starts, which may come after api refused
+// the generation's token. The refusal and its reason stand.
+func TestAConnectionReportLeavesARefusalStanding(t *testing.T) {
+	sidecar := newTestSidecar(t)
+	for _, transition := range []sidecarTransition{{to: SidecarStateUnenrolled}, {to: SidecarStateOffline, generation: 1}} {
+		if !sidecar.applyTransition(transition) {
+			t.Fatalf("%+v did not move", transition)
+		}
+	}
+	generation := &sidecarGeneration{
+		sidecar:    sidecar,
+		generation: 1,
+		ctx:        context.Background(),
+		core:       sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{})},
+	}
+	refused := sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonRefused, generation: 1}
+	sidecar.tokenRefused(1, SidecarReasonRefused)
+	for _, connected := range []bool{false, true, false} {
+		generation.connectionChanged(connected)
+		if sidecar.lifecycle != refused {
+			t.Fatalf("connected %t: lifecycle %+v", connected, sidecar.lifecycle)
+		}
+	}
+	// nor does the report of a store that failed under that generation's connection
+	sidecar.subprotocolStoreFailed(1)
+	if sidecar.lifecycle != refused {
+		t.Fatalf("after a store failure: lifecycle %+v", sidecar.lifecycle)
+	}
+}
+
+// A refused generation's client may connect again just as the refusal took it Offline. The refusal still ends it.
+func TestARefusalOutlastsAClientThatConnects(t *testing.T) {
+	sidecar := newTestSidecar(t)
+	driveOnline(t, sidecar, 1)
+	reconnects := 2
+	sidecar.AddEventCallback(func(event SidecarEvent) {
+		if event.State == SidecarStateOffline && 0 < reconnects {
+			reconnects--
+			sidecar.applyTransition(sidecarTransition{to: SidecarStateOnline, generation: 1, clientReport: true})
+		}
+	})
+	sidecar.tokenRefused(1, SidecarReasonRefused)
+	if want := (sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonRefused, generation: 1}); sidecar.lifecycle != want || reconnects != 0 {
+		t.Errorf("lifecycle %+v with %d reconnects left", sidecar.lifecycle, reconnects)
 	}
 }
 

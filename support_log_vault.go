@@ -19,7 +19,8 @@ func vaultCountedCode(code SupportLogCode) bool {
 	switch code {
 	case SupportLogCodeEvsSyncStarted, SupportLogCodeEvsCaughtUp, SupportLogCodeEvsBehind, SupportLogCodeEvsConflictRetried,
 		SupportLogCodeGkmGroupJoined, SupportLogCodeGkmRekeyed, SupportLogCodeGkmWelcomeLate, SupportLogCodeGkmDeliveryRefused,
-		SupportLogCodeConfigBaseApplied, SupportLogCodeConfigWithheld, SupportLogCodeRecordJournalAppended, SupportLogCodeDirectoryRefreshed:
+		SupportLogCodeConfigBaseApplied, SupportLogCodeConfigWithheld, SupportLogCodeConfigRolledBack, SupportLogCodeRecordJournalAppended,
+		SupportLogCodeDirectoryRefreshed:
 		return true
 	}
 	return false
@@ -44,12 +45,13 @@ func (self vaultSupport) evsResult(err error, behind bool) {
 		reason := SupportLogEvsRefusalUnavailable
 		refusal, _ := EvsErrorOf(err)
 		switch {
+		case EvsForkFound(err), errors.Is(err, ErrEvsStatementRefused), errors.Is(err, ErrEvsEntryRefused):
+			// before a cancel, which may be joined to it
+			reason = SupportLogEvsRefusalIntegrity
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			reason = SupportLogEvsRefusalCanceled
 		case errors.Is(err, ErrEvsUnauthorized), refusal != nil && refusal.Status == http.StatusForbidden:
 			reason = SupportLogEvsRefusalAccess
-		case errors.Is(err, ErrEvsChainBroken), errors.Is(err, ErrEvsHeadForked), errors.Is(err, ErrEvsStatementRefused), errors.Is(err, ErrEvsEntryRefused):
-			reason = SupportLogEvsRefusalIntegrity
 		}
 		self.log.Event(SupportLogCodeEvsSyncRefused, SupportLogFieldEvsRefusal(reason))
 	}
@@ -88,6 +90,11 @@ func (self vaultSupport) configBase() {
 // The end of the projection fell short of a previously known position.
 func (self vaultSupport) configWithheld() {
 	SupportLogOrNone(self.log).Event(SupportLogCodeConfigWithheld, SupportLogFieldCount(1))
+}
+
+// The holder's log ends below the pin this device held.
+func (self vaultSupport) configRolledBack() {
+	SupportLogOrNone(self.log).Event(SupportLogCodeConfigRolledBack, SupportLogFieldCount(1))
 }
 
 // Distinguish an upgrade hold from a fork, keeping their evidence private.

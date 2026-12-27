@@ -1,14 +1,16 @@
 // ur admin settings (§7.9's Settings fields; owner decisions 302, 305; QD-204; question
 // service-settings-7-9-admin-settings-command, built on its recommendation):
 //
-//	ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>]
+//	ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>] [--self-admit=<self_admit>] [--direct-links=<direct_links>]
 //	ur admin settings --feature=<feature>
 //
 // Each value is on or off. With no option it prints them as this device honors them: mail_strict, §15.4's
 // mail.strict, off unless set; record_cost, whether per-run cost totals go to the team record as well as each
 // member's vault, on unless the Team turns it off; record_required, whether each member's ur install writes
 // fail-closed hooks, off unless set; go_apps, whether the members' Go apps may join the network, on unless the Team
-// turns it off (DESIGN-COMPUTE §58.6; CO-201); and DESIGN-COMPUTE §16.6's authorization features, each on or off with whether this
+// turns it off (DESIGN-COMPUTE §58.6; CO-201); self_admit, whether each member's own approved device lets in that member's new
+// ones, on unless the network turns it off, when an Owner's or Admin's device lets in every one (owner decision 112);
+// and DESIGN-COMPUTE §16.6's authorization features, each on or off with whether this
 // device may turn it on. Otherwise it signs, only after a yes on /dev/tty, through a Confirm method: the daemon files
 // every option given in one ServiceSettings into the config head, the head's other settings kept, from an Owner's or
 // Admin's device that runs the network's config writer (sidecar.SaveServiceSettings), and refuses any other device
@@ -23,6 +25,9 @@
 // not turn on, saying why: this release does not implement it, the services serving the network do not yet, or only the network's Owners and Admins can, whom it names. Otherwise the question says the feature stays
 // on, since no command turns one off, and which of the network's sidecars would pause until they update; on a yes the
 // Confirm method admin.settings.feature files it (sidecar.TurnOnAuthFeature), which the daemon refuses as the root does.
+//
+// --feature=implicit_tag_owners is a review (DESIGN §7.9, §8.8; QD-1754, QD-1801; admin_settings_tags_cmd.go): it
+// prints the tag inventory of the config head and, on a yes to exactly that, activates it.
 //
 // The show, and a change once filed, also list the config head's carried records (D-TEAM-26; owner decision 699;
 // QD-1207): its ServiceSettings and VersioningRules whose signer no longer stands as one who may sign them, each with
@@ -55,7 +60,7 @@ const (
 var _ = registerUrAdminPart(&urAdminPart{
 	word: "settings",
 	usage: []string{
-		"  ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>] [--network=<network>]",
+		"  ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>] [--self-admit=<self_admit>] [--direct-links=<direct_links>] [--network=<network>]",
 		"  ur admin settings --feature=<feature> [--network=<network>]",
 	},
 	run: runUrAdminSettings,
@@ -73,8 +78,12 @@ type urAdminSettingsParams struct {
 	RecordCost     string `json:"record_cost,omitempty"`
 	RecordRequired string `json:"record_required,omitempty"`
 	GoApps         string `json:"go_apps,omitempty"`
+	SelfAdmit      string `json:"self_admit,omitempty"`
+	DirectLinks    string `json:"direct_links,omitempty"`
 	// admin.settings.feature's alone: the feature's name.
 	Feature string `json:"feature,omitempty"`
+	// admin.settings.tags.activate's alone: the review the person confirmed, as admin.settings.tags answered it.
+	ReviewSha256 string `json:"review_sha256,omitempty"`
 }
 
 // The settings as this device honors them, or as a change filed them, each on or off, and the authorization features.
@@ -87,6 +96,11 @@ type urAdminSettingsReply struct {
 	RecordCost     string `json:"record_cost,omitempty"`
 	RecordRequired string `json:"record_required,omitempty"`
 	GoApps         string `json:"go_apps,omitempty"`
+	// Absent from a daemon that could not say, or an older one.
+	SelfAdmit   string `json:"self_admit,omitempty"`
+	DirectLinks string `json:"direct_links,omitempty"`
+	// This device may change them for the person signed in to it.
+	MayChange bool `json:"may_change,omitempty"`
 	// Each authorization feature as this device sees it, in bit order; absent where the daemon could not say.
 	Features []*sidecar.AuthFeatureStatus `json:"features,omitempty"`
 	// The head's records whose signer no longer stands, for an Owner or Admin to file anew (QD-1207); empty while every
@@ -194,6 +208,14 @@ func urAdminSettingsReplyOf(honored *sidecar.ConfigTeamSettings) *urAdminSetting
 		RecordCost:     urAdminSettingsWord(honored.RecordCost),
 		RecordRequired: urAdminSettingsWord(honored.RecordRequired),
 		GoApps:         urAdminSettingsWord(honored.GoApps),
+		DirectLinks:    urAdminSettingsWord(honored.DirectLinks),
+	}
+}
+
+// Adds self_admit to reply as running's verified rows say it; a daemon with none leaves it out.
+func urAdminSettingsSelfAdmit(running *sidecar.Sidecar, reply *urAdminSettingsReply) {
+	if on, err := running.SelfAdmit(); err == nil && !reply.Unknown {
+		reply.SelfAdmit = urAdminSettingsWord(on)
 	}
 }
 
@@ -213,6 +235,12 @@ func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSet
 	if change.GoApps, err = urAdminSettingsValue("--go-apps", params.GoApps); err != nil {
 		return nil, err
 	}
+	if change.SelfAdmit, err = urAdminSettingsValue("--self-admit", params.SelfAdmit); err != nil {
+		return nil, err
+	}
+	if change.DirectLinks, err = urAdminSettingsValue("--direct-links", params.DirectLinks); err != nil {
+		return nil, err
+	}
 	return change, nil
 }
 
@@ -220,7 +248,7 @@ func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSet
 func urAdminSettingsFeatureOf(name string) (sidecar.AuthFeature, error) {
 	feature, err := sidecar.ParseAuthFeature(name)
 	if err != nil {
-		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves, mail_rules, team_roles, enclave_mail or publish_until_ended, not %q", name)
+		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves, implicit_tag_owners, address_moves, mail_rules, team_roles, enclave_mail or publish_until_ended, not %q", name)
 	}
 	return feature, nil
 }
@@ -240,6 +268,10 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				reply := urAdminSettingsReplyOf(honored)
+				urAdminSettingsSelfAdmit(call.Sidecar, reply)
+				if links, err := call.Sidecar.DirectLinks(); err == nil {
+					reply.MayChange = links.MayChange
+				}
 				// the features read the same verified state; a failure leaves them out rather than failing the settings
 				if statuses, err := call.Sidecar.AuthFeatureStatuses(); err == nil {
 					reply.Features = statuses
@@ -277,6 +309,7 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				// the save returns once this device took the base naming the head, so the listing is that head's
 				reply := urAdminSettingsReplyOf(filed)
 				reply.LeftOut = leftOut
+				urAdminSettingsSelfAdmit(call.Sidecar, reply)
 				urAdminSettingsListCarried(ctx, call.Sidecar, reply)
 				return reply, nil
 			},
@@ -324,6 +357,8 @@ func urAdminSettingsParamsOf(options docopt.Opts) (*urAdminSettingsParams, error
 		RecordCost:     urOptionString(options, "--record-cost"),
 		RecordRequired: urOptionString(options, "--record-required"),
 		GoApps:         urOptionString(options, "--go-apps"),
+		SelfAdmit:      urOptionString(options, "--self-admit"),
+		DirectLinks:    urOptionString(options, "--direct-links"),
 		Feature:        urOptionString(options, "--feature"),
 	}
 	if _, err := urAdminSettingsChangeOf(params); err != nil {
@@ -347,10 +382,10 @@ func urAdminSettingsFeatureNote(status *sidecar.AuthFeatureStatus) string {
 	case !status.SupportKnown:
 		return "not offered now: the services' features are not known here, since this device has no current answer from api"
 	case !status.Supported:
-		return "not offered: the services serving this network do not implement it yet"
+		return "not offered: the services serving this network do not implement it"
 	case status.Name == sidecar.AuthFeatureImplicitTagOwners.String():
 		// never by --feature: an Owner's or Admin's activation of the tag inventory they reviewed (QD-1754, QD-1801)
-		return "turns on only when an Owner or Admin activates the tag inventory they reviewed"
+		return "turns on only when an Owner or Admin activates the tag inventory they reviewed: ur admin settings --feature implicit_tag_owners shows it"
 	case !status.MayTurnOn:
 		memberIds := []string{}
 		for _, memberId := range status.AdminMemberIds {
@@ -396,6 +431,15 @@ func printUrAdminSettings(cli *urCli, reply *urAdminSettingsReply) {
 	cli.printf("record_required: %s\n", reply.RecordRequired)
 	if reply.GoApps != "" {
 		cli.printf("go_apps:         %s: whether members' Go apps may join the network\n", reply.GoApps)
+	}
+	switch reply.SelfAdmit {
+	case "on":
+		cli.printf("self_admit:      on: each member's approved device lets in that member's new ones\n")
+	case "off":
+		cli.printf("self_admit:      off: only an Owner's or Admin's device lets in a new one\n")
+	}
+	if reply.DirectLinks != "" {
+		cli.printf("direct_links:    %s: %s\n", reply.DirectLinks, urAdminSettingsDirectLinksText(reply.DirectLinks))
 	}
 	if !reply.Team {
 		cli.printf("this network names no team record or directory: record_cost changes nothing until it does\n")
@@ -469,6 +513,14 @@ func printUrAdminSettingsFeature(cli *urCli, status *sidecar.AuthFeatureStatus) 
 	cli.printf("%s\n", line)
 }
 
+// What direct_links does as it stands.
+func urAdminSettingsDirectLinksText(word string) string {
+	if word == "off" {
+		return "everything between the network's devices goes through relays"
+	}
+	return "the network's devices reach each other directly where they can, which shows each one's internet address to the other"
+}
+
 // Prints the settings, or signs the change after a yes on /dev/tty.
 func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params, err := urAdminSettingsParamsOf(options)
@@ -478,7 +530,8 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if params.Feature != "" {
 		return runUrAdminSettingsFeature(ctx, cli, params)
 	}
-	if params.MailStrict == "" && params.RecordCost == "" && params.RecordRequired == "" && params.GoApps == "" {
+	if params.MailStrict == "" && params.RecordCost == "" && params.RecordRequired == "" && params.GoApps == "" && params.SelfAdmit == "" &&
+		params.DirectLinks == "" {
 		reply := &urAdminSettingsReply{}
 		if err := cli.callDaemon(ctx, urMethodAdminSettingsShow, params, false, reply); err != nil {
 			return err
@@ -498,6 +551,12 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	if params.GoApps != "" {
 		changes = append(changes, "go_apps "+params.GoApps)
+	}
+	if params.SelfAdmit != "" {
+		changes = append(changes, "self_admit "+params.SelfAdmit)
+	}
+	if params.DirectLinks != "" {
+		changes = append(changes, "direct_links "+params.DirectLinks)
 	}
 	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Sign the network's ServiceSettings with %s?", strings.Join(changes, ", ")))
 	if err != nil {
@@ -525,6 +584,9 @@ func runUrAdminSettingsFeature(ctx context.Context, cli *urCli, params *urAdminS
 	status := shown.feature(params.Feature)
 	if status == nil {
 		return fmt.Errorf("the daemon could not say whether %s may be turned on here: nothing was signed", params.Feature)
+	}
+	if status.Name == sidecar.AuthFeatureImplicitTagOwners.String() {
+		return runUrAdminSettingsTags(ctx, cli, params.Network, status)
 	}
 	if status.On {
 		cli.printf("%s is on for this network already\n", status.Name)

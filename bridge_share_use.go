@@ -85,7 +85,7 @@ func (self *BridgeFiler) UseShare(ctx context.Context, origin *BridgeFileOrigin,
 	if origin.Act != SidecarActConfirmed {
 		return nil, fmt.Errorf("%w: a share is a person's confirmed command", ErrBridgeFileRefused)
 	}
-	if err := self.shareStorage(); err != nil {
+	if err := self.shareStorageThere(ctx); err != nil {
 		return nil, err
 	}
 	grants := self.args.Grants
@@ -134,5 +134,6 @@ func (self *BridgeFiler) UseShare(ctx context.Context, origin *BridgeFileOrigin,
 	if err != nil {
 		return nil, err
 	}
+	self.stateSharesNow(ctx)
 	return &BridgeFiling{GrantId: bytes.Clone(grantId), ApprovalId: approvalId}, nil
 }

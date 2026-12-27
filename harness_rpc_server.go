@@ -76,6 +76,7 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 	defer endThreads()
 	sender := &harnessWatchSender{codec: codec, harness: self.harness, authorize: func(ctx context.Context) bool { return self.mayListAgents(ctx, link, peer) }}
 	defer sender.close()
+	works := &harnessThreadWorkReceiver{server: self, codec: codec, peer: peer}
 	for {
 		command, err := codec.ReadCommand()
 		if _, answered := err.(*HarnessRpcRefusal); answered {
@@ -100,8 +101,20 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 			}
 			continue
 		}
+		if command.Type == HarnessRpcAnswerQuestion {
+			if err := sender.answerQuestion(ctx, command); err != nil {
+				return err
+			}
+			continue
+		}
 		if command.Type == HarnessRpcManageSubscribe {
 			if err := sender.subscribe(ctx, command); err != nil {
+				return err
+			}
+			continue
+		}
+		if command.Type == HarnessRpcThreadWork {
+			if err := works.serve(ctx, command); err != nil {
 				return err
 			}
 			continue
@@ -154,8 +167,18 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	if command.Type == HarnessRpcNames {
 		return self.serveNames(ctx, codec, peer, command)
 	}
+	if command.Type == HarnessRpcRunAct {
+		return self.serveRunAct(ctx, codec, peer, command)
+	}
 	if command.Type == HarnessRpcStopAsking {
 		return codec.WriteResponse(self.stopAsking(ctx, codec, peer, command))
+	}
+	if command.Type == HarnessRpcModels {
+		response, err := self.serveModels(ctx, codec, peer, command)
+		if err != nil || response == nil {
+			return refuse(harnessRpcManageRefusal)
+		}
+		return codec.WriteResponse(response)
 	}
 	if command.Field("agent") != nil && sshAgentManagement(codec.link) {
 		response, err := self.manageExisting(ctx, codec.link, peer, command, threads)
@@ -260,7 +283,7 @@ func (self *HarnessRpcServer) serveHosts(ctx context.Context, codec *HarnessRpcC
 		command.Origin.Kind != HarnessOriginPerson && !sshDeviceRunHosts(codec.link, command.Origin) || !self.mayReadHosts(ctx, codec, peer) {
 		return refuse()
 	}
-	sample, err := self.harness.hosts.localSample(ctx)
+	sample, err := self.harness.hostPool().localSample(ctx)
 	if err != nil {
 		return refuse()
 	}

@@ -10,6 +10,9 @@
 //	           calendar's facts. A verdict made in auto mode, allow or ask, is journaled as its kind-56 auto_verdict
 //	           entry (RecordApprovals.FileVerdict) before AutoVerdict returns; one made before auto applies, a rule
 //	           field 70 names or the person's own ask, journals nothing, and the person decides as before
+//	stands     an allowing entry is decided on only while auto still stands (SafetyComponent.AutoStands): the person's
+//	           setting, their acknowledgment, the network's switch and the run's flag, read again as the decision is
+//	           signed, since the check took its time, or a restart lay between. Where one changed, the person decides
 //	decision   on an allowing entry, an ApprovalDecision at version 3, channel 4, auto set, auto_verdict the entry's
 //	           AutoVerdict, approver_member_id the member whose setting applied, evidence_sha256 the SHA-256 of the
 //	           entry's body as stored, requester_sidecar_id this sidecar, one use until the request's own not_after,
@@ -58,6 +61,9 @@ var _ SafetyVerdictFiler = (*RecordApprovals)(nil)
 type SafetyAutoApproverArgs struct {
 	// auto_ok's verdict (SafetyComponent.AutoOk).
 	AutoOk func(ctx context.Context, args *SafetyAutoArgs) *SafetyVerdict
+	// Why auto may no longer decide action for memberId in runId, nil where it may, read as a decision is signed on a
+	// verdict made before (SafetyComponent.AutoStands).
+	Stands func(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction) error
 	// Ends auto in a run (SafetyLimits.Flag); nil flags nothing, and a decline is only logged.
 	Flag   func(ctx context.Context, runId Id) error
 	Signer SafetyDecisionSigner
@@ -81,10 +87,10 @@ type SafetyAutoApprover struct {
 
 var _ ApprovalAutoEvidence = (*SafetyAutoApprover)(nil)
 
-// The approver over args, which must name auto_ok, a signer and a verdict filer.
+// The approver over args, which must name auto_ok, what says it still stands, a signer and a verdict filer.
 func NewSafetyAutoApprover(args *SafetyAutoApproverArgs) (*SafetyAutoApprover, error) {
-	if args == nil || args.AutoOk == nil || args.Signer == nil || args.Verdicts == nil {
-		return nil, errors.New("an automatic approver needs auto_ok, a signer and a record")
+	if args == nil || args.AutoOk == nil || args.Stands == nil || args.Signer == nil || args.Verdicts == nil {
+		return nil, errors.New("an automatic approver needs auto_ok, what says it still stands, a signer and a record")
 	}
 	settings := args.Settings
 	if settings == nil {
@@ -103,6 +109,7 @@ func (self *Sidecar) SafetyAutoApprover() (*SafetyAutoApprover, error) {
 	}
 	return NewSafetyAutoApprover(&SafetyAutoApproverArgs{
 		AutoOk: component.AutoOk,
+		Stands: component.AutoStands,
 		Flag:   component.Limits().Flag,
 		Signer: self,
 		Verdicts: func() (SafetyVerdictFiler, error) {
@@ -116,6 +123,7 @@ func (self *Sidecar) SafetyAutoApprover() (*SafetyAutoApprover, error) {
 			}
 			return approvals, nil
 		},
+		Calendar: self.safetyCalendarFacts,
 		Settings: component.settings,
 		Log:      self.log,
 	})
@@ -195,7 +203,8 @@ func (self *SafetyAutoApprover) AutoVerdict(ctx context.Context, args *ApprovalA
 	return entry.Bytes, nil
 }
 
-// See ApprovalAutoEvidence: on an allowing entry of this request, the channel-4 decision, signed.
+// See ApprovalAutoEvidence: on an allowing entry of this request, the channel-4 decision, signed, while auto still
+// stands for it.
 func (self *SafetyAutoApprover) AutoDecision(ctx context.Context, args *ApprovalAutoArgs, verdict []byte) ([]byte, error) {
 	if err := self.checkRequest(args); err != nil {
 		return nil, err
@@ -220,6 +229,9 @@ func (self *SafetyAutoApprover) AutoDecision(ctx context.Context, args *Approval
 		if !ok || !classifier.checkEnclaveAuto(ctx, args, verdict, nil) {
 			return nil, nil
 		}
+	} else if err := self.args.Stands(ctx, args.MemberId, recordIdOf(request.Request.GetRunId()), request.Action.Action); err != nil {
+		self.log.Infof("[safety]approval %s goes to the person: its check found nothing, and since then %s", request.ApprovalId(), err)
+		return nil, nil
 	}
 	decision, err := self.args.Signer.SignAutoDecision(request, args.MemberId, args.Pin, entry)
 	if err != nil {

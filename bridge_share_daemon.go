@@ -219,6 +219,9 @@ func (self *DaemonBridges) EndShare(ctx context.Context, networkId Id, running *
 	if err != nil {
 		return nil, err
 	}
+	if params.ShareId == (Id{}) {
+		return nil, fmt.Errorf("%w: an end names its share", ErrDaemonBridgeParams)
+	}
 	return shares.EndShare(ctx, origin, params.ShareId)
 }
 

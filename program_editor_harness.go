@@ -190,6 +190,9 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 	}
 	tools.run = agent.Run()
 	tools.stop = agent.Abort
+	if tools.registered != nil && !tools.registered(ctx) {
+		return errProgramEditor
+	}
 	detach := private.ui.AttachPerson(tools.run.Id())
 	defer detach()
 	if !current(ctx) {

@@ -213,7 +213,21 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 		}
 		var plan *MemberRevokePlan
 		if plan, err = self.sidecar.PlanMemberRevoke(memberId); err == nil {
-			_, err = self.sidecar.signMemberRevoke(ctx, plan, nil, nil)
+			// api ended the member's credentials already, so no device of theirs can hand a key on, and nobody is here to
+			// ask: the removal goes on, and what it may lose is told
+			inboxes, inboxErr := self.sidecar.inboxKeysAfter(ctx, state, plan.DeviceIds, &memberId, 0)
+			for _, inbox := range inboxes {
+				if inboxErr == nil && inbox.Holds() {
+					self.sidecar.log.Warningf("[config]the MemberRevoke of %s may lose something: %s", memberId, inbox.Notice())
+				}
+			}
+			if movedErr := self.sidecar.signMovedAgainBefore(ctx, state, state.movedRemoval(plan.DeviceIds, &memberId)); movedErr != nil {
+				self.sidecar.log.Warningf("[config]the MemberRevoke of %s goes before what they moved in is signed for: %v", memberId, movedErr)
+			}
+			// the log may have gone on meanwhile
+			if plan, err = self.sidecar.PlanMemberRevoke(memberId); err == nil {
+				_, err = self.sidecar.signMemberRevoke(ctx, plan, nil)
+			}
 		}
 		switch {
 		case errors.Is(err, ErrSidecarActPresence):
@@ -234,6 +248,13 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 // of such a sidecar alone (QD-829), and the daemon installs the queue's source only on it (sidecar_scim_signer.go).
 func (self *ConfigState) ScimSignerStanding(sidecarId Id, at time.Time) bool {
 	return configScimSignerSigns(self, []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}, at.UnixMilli())
+}
+
+// Whether api tells this sidecar of the groups at the sign-in provider (GET /sidecar/directory-groups): a standing device
+// of an Owner or Admin, whose signature counts, or the scim_signer.
+func (self *ConfigState) DirectoryGroupsReader(sidecarId Id, at time.Time) bool {
+	return self.ScimSignerStanding(sidecarId, at) ||
+		len(self.countedAt([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}, ConfigTargets{}, at.UnixMilli())) == 1
 }
 
 // The members this state holds outside the AdminSet and without a right that changes the network, in id order: those whose MemberRevoke the scim_signer may sign at

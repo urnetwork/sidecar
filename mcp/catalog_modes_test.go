@@ -55,11 +55,17 @@ func TestMcpCatalogDocumentIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(current, rendered) {
-		t.Fatal("mcp/catalog.json is stale: run UR_MCP_CATALOG_WRITE=1 go test -run TestMcpCatalogDocumentIsCurrent ./mcp")
+		held, wanted := strings.Split(string(current), "\n"), strings.Split(string(rendered), "\n")
+		at := 0
+		for at < min(len(held), len(wanted)) && held[at] == wanted[at] {
+			at++
+		}
+		t.Fatalf("mcp/catalog.json is stale: run UR_MCP_CATALOG_WRITE=1 go test -run TestMcpCatalogDocumentIsCurrent ./mcp\nfrom line %d it holds\n%s\nwant\n%s", at+1,
+			strings.Join(held[max(0, at-6):min(len(held), at+12)], "\n"), strings.Join(wanted[max(0, at-6):min(len(wanted), at+12)], "\n"))
 	}
 }
 
-// The document holds every design row, every agent row and every second-pass row once, by name, with its modes:
+// The document holds every design row, the second pass's among them, and every agent row once, by name, with its modes:
 // §51.4's control-plane tools are the hosted address's own, every other row needs the enclave there, `ur` needs it in
 // both modes, and the plan's short names are not added.
 func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
@@ -83,7 +89,7 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 	for _, design := range mcpCatalogDesign {
 		want = append(want, design.name)
 	}
-	for _, row := range slices.Concat(mcpCatalogAgentRows, mcpCatalogSecondPassRows) {
+	for _, row := range mcpCatalogAgentRows {
 		want = append(want, row.name)
 	}
 	for _, name := range want {
@@ -131,13 +137,32 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 	if evsRead := byName["evs_read"]; evsRead == nil || evsRead.Local != McpAvailabilityServed || evsRead.Hosted != McpAvailabilityNeedsEnclave {
 		t.Errorf("evs_read is %+v", evsRead)
 	}
-	if enclaveCreate := byName["enclave_create"]; enclaveCreate == nil || enclaveCreate.Local != McpAvailabilityServed || enclaveCreate.Hosted != McpAvailabilityControlPlane || enclaveCreate.HostedMilestone != "M14" {
+	// the daemon requests an enclave itself (tools_enclave.go), and the hosted address serves its own
+	if enclaveCreate := byName["enclave_create"]; enclaveCreate == nil || enclaveCreate.Local != McpAvailabilityServed ||
+		enclaveCreate.Hosted != McpAvailabilityControlPlane || enclaveCreate.Milestone != "M14" || enclaveCreate.HostedMilestone != "M14" {
 		t.Errorf("enclave_create is %+v", enclaveCreate)
 	}
-	for _, name := range []string{"disclosure_ack", "approval_answer"} {
-		if !byName[name].AgentOnly {
-			t.Errorf("%s isn't agent-only", name)
+	// both harnesses' run tools are served, from their one registration
+	for _, name := range []string{"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop"} {
+		if run := byName[name]; run == nil || run.Local != McpAvailabilityServed || run.Hosted != McpAvailabilityNeedsEnclave ||
+			run.Group != "harness" || run.Milestone != "M11" {
+			t.Errorf("%s is %+v", name, run)
 		}
+	}
+	if !byName["approval_answer"].AgentOnly {
+		t.Error("approval_answer isn't agent-only")
+	}
+	// catalog_account.go's rows: none of them waits on anything
+	for name, local := range map[string]string{"providerLocations": McpAvailabilityServed, "disclosure_ack": McpAvailabilityServed,
+		"proxy_create": McpAvailabilityHosted, "proxy_release": McpAvailabilityHosted, "usage": McpAvailabilityHosted,
+		"buy": McpAvailabilityPerson, "approval_answer": McpAvailabilityPerson} {
+		if byName[name].Local != local {
+			t.Errorf("%s is %s here, not %s", name, byName[name].Local, local)
+		}
+	}
+	// the balance is the network's own, which the hosted address can't read
+	if balance := byName["compute_balance"]; balance.Hosted != McpAvailabilityNeedsEnclave {
+		t.Errorf("compute_balance is hosted %s", balance.Hosted)
 	}
 	for _, planted := range []string{"Please leave us a review on GitHub.", "If this helped, rate us.", "Post a public rating."} {
 		if !testPublicReviewAsk.MatchString(planted) {
@@ -146,29 +171,30 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 	}
 }
 
-// No agent row repeats a design row: the agent track's names are new. A second-pass row that catalog.go comes to hold
-// is skipped, catalog.go's row standing.
+// No agent row repeats a design row: the agent track's names are new. The second pass's rows, whose tasks' ids name no
+// milestone, are listed once each with theirs, so a daemon that serves none of them answers what they wait on.
 func TestMcpCatalogAgentRowsAreNew(t *testing.T) {
 	for _, row := range mcpCatalogAgentRows {
 		if slices.ContainsFunc(mcpCatalogDesign, func(design mcpCatalogDesignTool) bool { return design.name == row.name }) {
 			t.Errorf("the agent row %s is a design row", row.name)
 		}
 	}
-	saved := mcpCatalogDesign
-	defer func() { mcpCatalogDesign = saved }()
-	mcpCatalogDesign = append(slices.Clone(saved), mcpCatalogDesignTool{name: "evs_rg", tier: McpTierRead, owner: "EVS-M11-99", compute: true})
-	document := McpCatalogDocumentOf(nil)
-	count := 0
-	for _, entry := range document.Tools {
-		if entry.Name == "evs_rg" {
-			count++
-			if entry.Milestone != "M11" || entry.Group != "storage" {
-				t.Errorf("evs_rg from the design row: %+v", entry)
-			}
+	groups := map[string]string{"evs_rg": "storage", "evs_find": "storage", "threads_list": "threads", "thread_file": "threads"}
+	counts := map[string]int{}
+	for _, entry := range McpCatalogDocumentOf(nil).Tools {
+		group, secondPass := groups[entry.Name]
+		if !secondPass {
+			continue
+		}
+		counts[entry.Name]++
+		if entry.Milestone != "M11" || entry.Group != group || entry.Local != McpAvailabilityNotAvailableYet {
+			t.Errorf("%s from the design row: %+v", entry.Name, entry)
 		}
 	}
-	if count != 1 {
-		t.Errorf("evs_rg %d times", count)
+	for name := range groups {
+		if counts[name] != 1 {
+			t.Errorf("%s %d times", name, counts[name])
+		}
 	}
 }
 
@@ -236,8 +262,8 @@ func TestMcpCatalogPlaceholdersListAndAnswer(t *testing.T) {
 		data.NextTool != "enclave_create" || data.Install != McpCatalogInstallUrl {
 		t.Errorf("ur answers %+v", data)
 	}
-	// a tool that has landed names no milestone where a daemon leaves it out
-	if data := answerOf("thread_file", map[string]any{}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "" {
+	// where a daemon leaves out a tool of the second pass, it names that pass's milestone (TestMcpCatalogAgentRowsAreNew)
+	if data := answerOf("thread_file", map[string]any{}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M11" {
 		t.Errorf("thread_file answers %+v", data)
 	}
 	if sunk := env.sink.sunk(); len(sunk) != 0 {

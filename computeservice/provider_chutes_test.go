@@ -85,6 +85,7 @@ func TestComputeChutesProviderDoesNotBuildOnTheDefaults(t *testing.T) {
 		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) {
 			settings.CatalogMaxByteCount = 0
 		},
+		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) { settings.Instances = nil },
 		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) { settings.Tee = nil },
 	} {
 		changedArgs := *args

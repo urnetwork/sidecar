@@ -240,7 +240,7 @@ func (self *EvsMounts) ReceiveEnvironment(session *EvsGitReceiveSession) []strin
 
 // Sets what each hook file execs, its hook's name appended, and the variables receive-pack adds for it: the daemon's
 // own ur and git-hook in production (`ur git-hook <name>`), a test binary in tests. Each mount's hook files are
-// written again.
+// written again, one that takes none holding back no other, and Load writes those of the mounts it opens.
 func (self *EvsMounts) SetHookCommand(command []string, environment []string) error {
 	self.stateLock.Lock()
 	self.hookCommand = append([]string{}, command...)
@@ -250,17 +250,30 @@ func (self *EvsMounts) SetHookCommand(command []string, environment []string) er
 		mounts = append(mounts, mount)
 	}
 	self.stateLock.Unlock()
+	failures := []error{}
 	for _, mount := range mounts {
 		if err := mount.writeHooks(command); err != nil {
-			return err
+			failures = append(failures, fmt.Errorf("mount %s: %w", mount.RepoId, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
+}
+
+// Writes the hooks of a mount an earlier daemon made, which name that daemon's ur, where this one was given its own.
+func (self *EvsMounts) renewHooks(mount *EvsLocalRepo) error {
+	self.stateLock.Lock()
+	hookCommand := self.hookCommand
+	self.stateLock.Unlock()
+	if len(hookCommand) == 0 {
+		return nil
+	}
+	return mount.writeHooks(hookCommand)
 }
 
 // Writes the mount's pre-receive and proc-receive files, each execing command with its own name, every word quoted
 // for the shell git runs it with. With no command each refuses every push, so a mount whose host has not set one fails
-// closed rather than letting receive-pack move a ref evs never took.
+// closed rather than letting receive-pack move a ref evs never took. A file that says so already stays, so a full disk
+// is no reason to serve a mount less.
 func (self *EvsLocalRepo) writeHooks(command []string) error {
 	quote := func(word string) string {
 		return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
@@ -275,6 +288,11 @@ func (self *EvsLocalRepo) writeHooks(command []string) error {
 			script = "#!/bin/sh\nexec " + strings.Join(words, " ") + "\n"
 		}
 		path := filepath.Join(self.HooksDir, hook)
+		if held, err := os.ReadFile(path); err == nil && string(held) == script {
+			if info, err := os.Stat(path); err == nil && info.Mode().Perm() == 0o700 {
+				continue
+			}
+		}
 		temp := path + ".tmp"
 		if err := os.WriteFile(temp, []byte(script), 0o700); err != nil {
 			return err

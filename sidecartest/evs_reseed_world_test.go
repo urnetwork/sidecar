@@ -40,7 +40,7 @@ func (self *epochWorld) loseSite() {
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: self.repoId.Bytes(), Kind: self.kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: self.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: self.networkId.Bytes(),
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -56,6 +56,12 @@ func (self *epochWorld) loseSite() {
 // nothing of the repo there yet, neither its placement nor its group, which the groups step returns (§19.10). The
 // answer is the lost site's cluster, which holds what this world's fake gkm kept there.
 func (self *epochWorld) loseSiteUnplaced(authState evsservice.EvsAuthState) sidecar.BlobCluster {
+	self.t.Helper()
+	return self.loseSiteUnplacedTo(authState, evsservice.DefaultEvsSettings(), nil)
+}
+
+// loseSiteUnplaced's site run on settings, its gates gates, nil for a hosted service's.
+func (self *epochWorld) loseSiteUnplacedTo(authState evsservice.EvsAuthState, settings *evsservice.EvsSettings, gates sidecar.ServiceGates) sidecar.BlobCluster {
 	t := self.t
 	t.Helper()
 	hostSettings := DefaultFakeHostSettings()
@@ -87,11 +93,14 @@ func (self *epochWorld) loseSiteUnplaced(authState evsservice.EvsAuthState) side
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := evsservice.DefaultEvsSettings()
 	settings.BatchFlushDelay = 0
 	settings.PushUnknownRereadInterval = 0
 	settings.RepoCacheTtl = 0
-	engine, err := evsservice.NewEvsEngine(self.ctx, host.ServiceHost(), settings, &evsservice.EvsEngineDeps{
+	serviceHost := *host.ServiceHost()
+	if gates != nil {
+		serviceHost.Gates = gates
+	}
+	engine, err := evsservice.NewEvsEngine(self.ctx, &serviceHost, settings, &evsservice.EvsEngineDeps{
 		AuthState: authState,
 		Uploads:   &evsservice.EvsUploadDeps{Keys: receiptKeys, Quota: quota, Usage: usage},
 		GateViews: self.gate,

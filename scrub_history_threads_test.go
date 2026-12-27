@@ -83,6 +83,36 @@ func TestScrubThreadHistory(t *testing.T) {
 	}
 }
 
+// A stash filed before its person hid a word of its message is listed with the word marked, and filed again as the same
+// thread: its commit names it, so no address is put in place of another.
+func TestScrubThreadHistoryShowsAStash(t *testing.T) {
+	list := newTestRedactionList(t, nil, 65)
+	store, log := newThreadTestStore(list.clock)
+	store.history = func() (*RedactionList, error) { return list, nil }
+	stash := &Thread{Kind: ThreadKindWork, What: ThreadWhatStash, Source: ThreadSource{Kind: ThreadSourceFolder, Folder: "/local/fixture", SidecarId: &log.writer},
+		Title: "stash: On main: orchard", Where: ThreadWhere{Repository: "/local/fixture", Oid: &EvsGitOid{1}, Message: "On main: orchard"}}
+	first, err := store.File(t.Context(), &ThreadFileArgs{Thread: stash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := list.Redact([]byte("orchard")); err != nil {
+		t.Fatal(err)
+	}
+	held, err := store.List(t.Context())
+	if err != nil || len(held) != 1 {
+		t.Fatalf("%d threads are listed, %v", len(held), err)
+	}
+	for _, words := range []string{held[0].Thread.Title, held[0].Thread.Where.Message} {
+		if strings.Contains(words, "orchard") || !strings.Contains(words, "On main: [REDACTED:") {
+			t.Errorf("the stash reads %q", words)
+		}
+	}
+	again, err := store.File(t.Context(), &ThreadFileArgs{Thread: stash})
+	if err != nil || again.Opened || again.Version.Thread.Id != first.Version.Thread.Id {
+		t.Errorf("filed again: %+v, %v", again, err)
+	}
+}
+
 // Projecting a filing must not swallow a mandatory first sighting. The
 // ordinary redactor records it once before the thread enters the log.
 func TestScrubThreadFirstSighting(t *testing.T) {

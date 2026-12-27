@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -183,10 +184,11 @@ func TestAgentStatusWriterWritesNothingAfterItCloses(t *testing.T) {
 			written: func(name AgentName, err error) {
 				writeCount.Add(1)
 			},
-			ctx:    ctx,
-			cancel: cancel,
-			wake:   make(chan struct{}, 1),
-			done:   make(chan struct{}),
+			ctx:     ctx,
+			cancel:  cancel,
+			wake:    make(chan struct{}, 1),
+			done:    make(chan struct{}),
+			settled: connect.NewMonitor(),
 			lines: map[AgentName]*agentStatusLine{
 				"builder": {
 					name:    "builder",
@@ -264,7 +266,7 @@ func TestGkmWaitsAnswerTheEndOfTheirContext(t *testing.T) {
 // passed on the dead context, which removes from the sealed journal what it settles with no read, whatever its reads
 // meet.
 func TestEvsPrefixRepairPassesNothingAfterItsContextEnds(t *testing.T) {
-	settings := testAclPrefixSettingsOn()
+	settings := DefaultAclPrefixSettings()
 	test := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t))
 	test.client.EnablePrefixRules(&EvsPrefixRulesArgs{Repair: true, Settings: settings})
 	component := &EvsComponent{client: test.client}

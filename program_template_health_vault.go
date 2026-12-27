@@ -53,8 +53,10 @@ func templateHealthPresent(entry *RecordReadEntry) bool {
 }
 
 // Preserve every mark through an ordinary edit. Changing a rule requires
-// a verified install update. Keep checks with unchanged rule digests.
-func (self *ProgramVersion) carryHealth(program *Program, limit int) ([]byte, error) {
+// a verified install update. Keep checks with unchanged rule digests. A
+// write needs this release's own archive. A replay may meet an update that
+// a later release has moved past, which its approved digest identifies.
+func (self *ProgramVersion) carryHealth(program *Program, replay bool, limit int) ([]byte, error) {
 	prior := self.Program
 	if prior == nil || program == nil || prior.Id != program.Id || program.Kind != ProgramKindTemplate ||
 		prior.Template == nil || program.Template == nil || program.Template.Selection == nil {
@@ -62,7 +64,8 @@ func (self *ProgramVersion) carryHealth(program *Program, limit int) ([]byte, er
 	}
 	template := program.Template
 	verified := template.Selection.Update && program.Source == "" && program.Trusted &&
-		templateNewer(template.Version, prior.Template.Version) && program.matchesTemplateRelease(releaseTemplate(template.Id))
+		templateNewer(template.Version, prior.Template.Version) &&
+		(program.matchesTemplateRelease(releaseTemplate(template.Id)) || replay && program.matchesTemplateInstall())
 	next, err := self.health.carry(prior.Template, template, verified, limit)
 	if err != nil {
 		return nil, err
@@ -157,7 +160,7 @@ func (self *programHistoryEntry) healthTransition(previous *programHistoryEntry,
 	}
 	switch self.source {
 	case RecordSourceApprover:
-		carried, err := before.carryHealth(next.Program, limit)
+		carried, err := before.carryHealth(next.Program, true, limit)
 		if err != nil {
 			return err
 		}
@@ -187,10 +190,26 @@ func (self *programHistory) blockHealth(programId Id) {
 	self.unavailable[programId] = true
 }
 
+// What a replay of the log's check histories would stand on now. A later read
+// of the same log can rely on one that held, where each run reads its program
+// about a thousand times and every step costs signatures and digests. False
+// where none may be kept: a log read in part, or one with a pinned head past
+// what was read, which its revision alone does not show.
+func programHealthProofOf(log *recordReadLog, pins *recordPins, auth RecordAuthView, limit int) (programHealthProof, bool) {
+	if log == nil || auth == nil || !log.complete || log.pinIndex != nil && log.pinIndex.retainedGap || !programDefinitionChainsComplete(log, pins) {
+		return programHealthProof{}, false
+	}
+	pin := auth.Pin()
+	if pin == nil {
+		return programHealthProof{}, false
+	}
+	return programHealthProof{searchRevision: log.searchRevision, authVersion: pin.GetVersion(), authChain: string(pin.GetChain()), byteLimit: limit}, true
+}
+
 // Validate each step against the sealed entry, including old observations.
 // A later closure affects new execution only. Missing proof at an earlier
 // step leaves that program unavailable, even after a subsequent edit.
-func (self *programHistory) verifyHealth(log *recordReadLog, auth RecordAuthView, settings *ProgramSettings) {
+func (self *programHistory) verifyHealth(log *recordReadLog, pins *recordPins, auth RecordAuthView, settings *ProgramSettings) {
 	if log == nil {
 		return
 	}
@@ -219,7 +238,7 @@ func (self *programHistory) verifyHealth(log *recordReadLog, auth RecordAuthView
 		}
 		if !log.complete || lineage[id] != entry || previous == nil || previous.version == nil ||
 			lineage[*entry.replaces] != previous || entry.healthTransition(previous, settings) != nil ||
-			entry.source == RecordSourceObserved && !self.verifiedObservation(log, auth, records, entry, previous) {
+			entry.source == RecordSourceObserved && !self.verifiedObservation(log, pins, auth, records, entry, previous) {
 			if entry.version != nil {
 				self.blockHealth(entry.version.Program.Id)
 			}

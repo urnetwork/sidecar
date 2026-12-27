@@ -1267,6 +1267,27 @@ func (self *ConfigLogSuiteWorld) PostFold(sequencer ConfigLogSequencer, rows []b
 	return pin, nil
 }
 
+// The owner's base-1 rows with each tag owned by the owner, for PostFold: what the log asks of who signs a tag's
+// Delegation.
+func (self *ConfigLogSuiteWorld) TagOwnerRows(tagIds ...sidecar.Id) ([]byte, error) {
+	acl := &protocol.AclRows{}
+	for _, tagId := range tagIds {
+		acl.Atoms = append(acl.Atoms, &protocol.AclAtom{Atom: tagId.Bytes(), TagOwnerMemberIds: [][]byte{self.env.owner.memberId.Bytes()}})
+	}
+	slices.SortFunc(acl.Atoms, func(a *protocol.AclAtom, b *protocol.AclAtom) int {
+		return bytes.Compare(a.GetAtom(), b.GetAtom())
+	})
+	rows := &bridge.ProjectionRows{}
+	if err := proto.Unmarshal(self.env.baseOneRows(self.env.owner, self.env.signedGenesis), rows); err != nil {
+		return nil, err
+	}
+	var err error
+	if rows.Acl, err = (proto.MarshalOptions{Deterministic: true}).Marshal(acl); err != nil {
+		return nil, err
+	}
+	return proto.MarshalOptions{Deterministic: true}.Marshal(rows)
+}
+
 // The owner's MemberAdmit of a fresh member at the tip, through sequencer.
 func (self *ConfigLogSuiteWorld) PostMemberAdmit(sequencer ConfigLogSequencer) (*bridge.AuthPin, error) {
 	return self.env.post(sequencer, self.env.memberAdmit())
@@ -1334,4 +1355,16 @@ func caseConfigLogRead(env *configLogSuiteEnv) error {
 // The double identity key the owner's first device used to sign Genesis, as a route test's caller presents it.
 func (self *ConfigLogSuiteWorld) OwnerIdentityPublicKey() []byte {
 	return IdentityPublicKeyOf(self.env.owner.key)
+}
+
+// act signed by the owner's first device as SignMemberAct signs one, beside the log: what a test's removal carries to api.
+func (self *ConfigLogSuiteWorld) SignMemberActAsOwner(act *protocol.MemberAct) []byte {
+	bodyBytes, _ := proto.MarshalOptions{Deterministic: true}.Marshal(act)
+	signedBytes, _ := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
+		Body:      bodyBytes,
+		SignerId:  self.env.owner.sidecarId.Bytes(),
+		Signature: SigningKeyOf(self.env.owner.key).Sign(sidecar.MemberActPurpose, bridge.SignedType_SIGNED_MEMBER_ACT, bodyBytes),
+		Type:      uint32(bridge.SignedType_SIGNED_MEMBER_ACT),
+	})
+	return signedBytes
 }

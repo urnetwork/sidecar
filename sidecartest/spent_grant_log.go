@@ -11,7 +11,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"net/netip"
 	"time"
 
@@ -128,16 +127,7 @@ func (self *SpentGrantLog) spend(owner *AdmissionDevice, approver *AdmissionDevi
 // An object of the log.
 func (self *SpentGrantLog) read(key string) []byte {
 	self.t.Helper()
-	object, err := self.cluster.Get(self.Admission.Context(), key)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	defer object.Body.Close()
-	data, err := io.ReadAll(object.Body)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return data
+	return self.Admission.stored(self.cluster, key)
 }
 
 // What the store holds of the log: the genesis, every entry in order and each base's rows.
@@ -165,61 +155,14 @@ func (self *SpentGrantLog) Stored() (signedGenesis []byte, entries [][]byte, row
 // The newest base's header, and its entry.
 func (self *SpentGrantLog) newestBase() (*bridge.ProjectionHeader, *bridge.AuthEntry) {
 	self.t.Helper()
-	entry, signed, header := &bridge.AuthEntry{}, &bridge.Signed{}, &bridge.ProjectionHeader{}
-	for _, part := range []struct {
-		data    func() []byte
-		message proto.Message
-	}{
-		{func() []byte { return self.read(sidecar.ConfigEntryKey(self.NetworkId(), self.BaseAt)) }, entry},
-		{func() []byte { return entry.GetBody() }, signed},
-		{func() []byte { return signed.GetBody() }, header},
-	} {
-		if err := proto.Unmarshal(part.data(), part.message); err != nil {
-			self.t.Fatal(err)
-		}
-	}
-	return header, entry
+	return self.Admission.storedBase(self.cluster, self.BaseAt)
 }
 
 // Puts another newest base in the store past api, signed by the owner's first device as the honest one was, after edit
 // changed its header and rows: with an edit that changes nothing, the same base.
 func (self *SpentGrantLog) ReplaceBase(edit func(header *bridge.ProjectionHeader, rows *bridge.ProjectionRows)) {
 	self.t.Helper()
-	ctx := self.Admission.Context()
-	header, entry := self.newestBase()
-	rows := &bridge.ProjectionRows{}
-	if err := proto.Unmarshal(self.read(sidecar.ConfigRowsKey(self.NetworkId(), header.GetRowsSha256())), rows); err != nil {
-		self.t.Fatal(err)
-	}
-	edit(header, rows)
-	rowsBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(rows)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	rowsSha256 := sha256.Sum256(rowsBytes)
-	if !bytes.Equal(rowsSha256[:], header.GetRowsSha256()) {
-		if _, err := self.cluster.PutIfNoneMatch(ctx, sidecar.ConfigRowsKey(self.NetworkId(), rowsSha256[:]), rowsBytes, nil); err != nil {
-			self.t.Fatal(err)
-		}
-	}
-	header.RowsSha256, header.RowsByteCount = rowsSha256[:], uint32(len(rowsBytes))
-	entry.Body = self.Admission.Sign(self.Admission.Owner(), bridge.SignedType_SIGNED_PROJECTION_HEADER, header)
-	entryBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(entry)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	key := sidecar.ConfigEntryKey(self.NetworkId(), self.BaseAt)
-	if err := self.cluster.Delete(ctx, key); err != nil {
-		self.t.Fatal(err)
-	}
-	if _, err := self.cluster.PutIfNoneMatch(ctx, key, entryBytes, nil); err != nil {
-		self.t.Fatal(err)
-	}
-	chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	self.Tip = &bridge.AuthPin{Version: entry.GetN(), Chain: chain[:]}
+	self.Tip = self.Admission.ReplaceStoredBase(self.cluster, self.BaseAt, self.Admission.Owner(), edit)
 }
 
 // What a forged newest base claims, by name, each an edit for ReplaceBase: that every member is an Owner, and that the

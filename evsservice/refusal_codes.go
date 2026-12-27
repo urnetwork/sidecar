@@ -5,10 +5,10 @@
 //     shredding and ref rules, 5d's pins against the head and off evs's chain, 5e's epoch, map source and tail, 5f,
 //     and 5g's path and removal checks;
 //   - recorded: evs first records it in the head by one CAS (EVS1-M2-12's refuse row), so no later attempt of the
-//     push id commits: 5b's time, 5c's scope, keying, deleted state and storage limit, 5d's predicate, 5e's map
-//     parts, EPOCH_SOURCES_FULL and a mapper's block's PATH_EPOCH_DUE, 5g's DIRECTORY_FULL, 5h, and
-//     FORMAT_UNSUPPORTED (plan-EVS1-format-unsupported#2). 5d's rule-set pin (QD-803) went with the prefix rules'
-//     move to Later (QD-1032);
+//     push id commits: 5b's time, 5c's scope, keying, deleted state and storage limit, 5d's predicate and its
+//     rule-set pin (DESIGN-DETAILS 16.2.9: one process's state settles it, not the head), 5e's map parts,
+//     EPOCH_SOURCES_FULL and a mapper's block's PATH_EPOCH_DUE, 5g's DIRECTORY_FULL, 5h, and
+//     FORMAT_UNSUPPORTED (plan-EVS1-format-unsupported#2);
 //   - nothing: a 400, 429 or 503 that refuses nothing, which the client retries with the same statement.
 //
 // A recorded reason's code lies in 1 to 63 and a reason that refuses nothing has one from 128; a final reason's lies
@@ -81,9 +81,6 @@ const (
 	EvsCheckReasonQuotaRate
 	// 5c: the storage limit while the repo's cluster stands at §19.9's cohort limit.
 	EvsCheckReasonClusterFull
-	// 5c: a push carrying a format-2 value from a network outside §19.11's format2 gate (§11.6's format row): 409
-	// VERSIONING, recorded, since a gate can change (plan-EVS2-small-readings#3).
-	EvsCheckReasonFormat2Gate
 	// 5c: versioning 1 or 2 in a config or mailcfg repo, on a git-mode ref or on a creates-only ref (§11.7's refused
 	// row): 409 VERSIONING, final, since repo kinds and ref modes never change (plan-EVS2-small-readings#3).
 	EvsCheckReasonVersioningRef
@@ -100,6 +97,9 @@ const (
 	EvsCheckReasonGateClosed
 	// 5d: a pin below the head's, or at the head's version under another chain or commitment.
 	EvsCheckReasonPinBelowHead
+	// 5d: a push that creates or re-creates a shared ref, its auth pin below the position of the repo's newest prefix
+	// rule set in the state (DESIGN-DETAILS 16.2.9, QD-803).
+	EvsCheckReasonPinBelowRules
 	// 5d: a generation pin whose commitment or group is not gen/<g>'s, or an auth pin off evs's chain.
 	EvsCheckReasonPinForked
 	// 5d: the authorization state or the generation record is not held yet, or the push's pin is above the state.
@@ -239,7 +239,6 @@ var evsCheckReasonRows = map[EvsCheckReason]evsCheckReasonRow{
 	EvsCheckReasonQuota:         {name: "quota", code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, fate: EvsRefusalRecorded},
 	EvsCheckReasonQuotaRate:     {name: "quota_rate", code: protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, fate: EvsRefusalNothing},
 	EvsCheckReasonClusterFull:   {name: "cluster_full", code: protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL, fate: EvsRefusalRecorded},
-	EvsCheckReasonFormat2Gate:   {name: "format2_gate", code: protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, fate: EvsRefusalRecorded},
 
 	EvsCheckReasonVersioningRef:     {name: "versioning_ref", code: protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, fate: EvsRefusalFinal},
 	EvsCheckReasonVersioningLocked:  {name: "versioning_locked", code: protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, fate: EvsRefusalRecorded},
@@ -250,10 +249,11 @@ var evsCheckReasonRows = map[EvsCheckReason]evsCheckReasonRow{
 	EvsCheckReasonRepoMoved:         {name: "repo_moved", code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, fate: EvsRefusalFinal},
 	EvsCheckReasonRepoArriving:      {name: "repo_arriving", code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, fate: EvsRefusalFinal},
 
-	EvsCheckReasonGateClosed:   {name: "gate_closed", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalRecorded},
-	EvsCheckReasonPinBelowHead: {name: "pin_below_head", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalFinal},
-	EvsCheckReasonPinForked:    {name: "pin_forked", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalFinal},
-	EvsCheckReasonGateUnknown:  {name: "gate_unknown", code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, fate: EvsRefusalNothing},
+	EvsCheckReasonGateClosed:    {name: "gate_closed", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalRecorded},
+	EvsCheckReasonPinBelowHead:  {name: "pin_below_head", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalFinal},
+	EvsCheckReasonPinBelowRules: {name: "pin_below_rules", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalRecorded},
+	EvsCheckReasonPinForked:     {name: "pin_forked", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalFinal},
+	EvsCheckReasonGateUnknown:   {name: "gate_unknown", code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, fate: EvsRefusalNothing},
 
 	EvsCheckReasonPathEpoch:    {name: "path_epoch", code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH, fate: EvsRefusalFinal},
 	EvsCheckReasonPathEpochDue: {name: "path_epoch_due", code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH_DUE, fate: EvsRefusalRecorded},
@@ -333,6 +333,8 @@ type EvsCheckRefusal struct {
 	DepositHead *protocol.EvsDepositHead
 	// MOVED's destination mode, as repo/ names it (§11.12's Migration).
 	MovedTo protocol.EvsStoreMode
+	// REPO_KEYING of a repo that the move of its whole store brings here.
+	Arriving bool
 	// What failed, for evs-7's line and the tests: no token path, name or id beyond what Paths already holds.
 	Detail string
 }
@@ -367,6 +369,7 @@ func (self *EvsCheckRefusal) Reply(pushId sidecar.Id) *protocol.EvsRefusalReply 
 		NeedsFormat: self.NeedsFormat,
 		DepositHead: self.DepositHead,
 		MovedTo:     self.MovedTo,
+		Arriving:    self.Arriving,
 	}
 	if 0 < self.RetryAfter {
 		reply.RetryAfterMs = uint32(min(self.RetryAfter.Milliseconds(), int64(^uint32(0))))

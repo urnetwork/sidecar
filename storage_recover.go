@@ -27,21 +27,23 @@
 //	          witness is still due, re-seeds no repo: the device runs its part again later. One repo's stop never
 //	          stops the others, and the result names each
 //	finish    the person ends the recovery (StorageRecovery.Finish), refused while the log still waits for its
-//	          restore: the record is removed, then the gate goes off
+//	          restore: the record is removed, then the gate goes off. A person whose 12 words go to the store
+//	          (FinishAlone) has no device left to run the devices row, so there the export's own log ends the wait
 //	designate where the new holder is an indexer, an Owner's device then files its IndexerSet with store, once the lost
 //	          holder's own designation has ended by its revocation; the recovery files nothing itself
 //
 // What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33). Only a person's
 // confirmed act restores, re-seeds or finishes (ErrStorageRefused otherwise): storage acts are the person's.
 //
-// Incomplete: the wizard's half on the Owner's device, which names the new holder and drives it over evs/store
-// (storage_migrate_remote.go); the new holder's open of its recovered store, which must serve before the designation
-// naming it can be filed (the log takes no append until it is restored), so the storage component, which opens the
-// network store only once a designation names this device, cannot open it: it needs the second-store open a
-// migration's record makes (storage_component.go's header), passing ResumeStorageRecovery as its ResumeMigrations and
-// holding the recovery until Finish; a Sidecar act that runs the restore into this device's store directory; a phone's
-// island restored from its OS backup, which restores no export; and the IndexerSet's filing after the recovery, which
-// the existing designation (DesignateStoreIndexer) makes once the lost holder is revoked.
+// The restore and the resume run on a device whose every other device is gone: it keeps an island of its own by then,
+// the export's store opens beside it, and its person's 12 words admit it there (storage_restore.go).
+//
+// Incomplete: the devices row's caller, so a network whose holder is lost while another of its devices lives: that
+// device's import waits for the lost holder's store, to compare the export with (storage_bring_back.go); with it the
+// wizard's half on the Owner's device, which names the new holder and drives it over evs/store
+// (storage_migrate_remote.go), and the IndexerSet's filing after the recovery, which the existing
+// designation (DesignateStoreIndexer) makes once the lost holder is revoked; and a phone's island restored from its OS
+// backup, which restores no export.
 
 package sidecar
 
@@ -364,6 +366,18 @@ func (self *StorageRecovery) LogRestored(ctx context.Context) (bool, error) {
 // log waits for its restore; then the record is removed and the gate goes off. A kill between the two leaves no record,
 // so the next open turns no gate on.
 func (self *StorageRecovery) Finish(ctx context.Context, origin SidecarActOrigin) error {
+	return self.finish(ctx, origin, false)
+}
+
+// Finish for a store brought back by a person whose every other device is gone, as their 12 words go to it
+// (storage_restore.go): the log goes on from the export's own tip, no retained run awaited. A later position some
+// device showed the store since still waits for that device's run (ErrStorageRecoveryLogPending).
+func (self *StorageRecovery) FinishAlone(ctx context.Context, origin SidecarActOrigin) error {
+	return self.finish(ctx, origin, true)
+}
+
+// Finish and, with alone, FinishAlone.
+func (self *StorageRecovery) finish(ctx context.Context, origin SidecarActOrigin, alone bool) error {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err
 	}
@@ -372,6 +386,11 @@ func (self *StorageRecovery) Finish(ctx context.Context, origin SidecarActOrigin
 	self.stateLock.Unlock()
 	if !open {
 		return ErrStorageRecoveryClosed
+	}
+	if alone {
+		if err := self.host.ConfigSequencer().restoreFromCopy(ctx, self.networkId, self.Record().Floor()); err != nil {
+			return err
+		}
 	}
 	restored, err := self.LogRestored(ctx)
 	if err != nil {

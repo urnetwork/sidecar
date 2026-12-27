@@ -724,6 +724,31 @@ func TestAWritersReSignComputesItsShrinksAgain(t *testing.T) {
 	}
 }
 
+// The base that resumes a log its devices brought back (§7.9's site loss row) lands at the next position though the log
+// ends at a base with nothing after it: api refuses a network its tokens until one does (LIFE-5).
+func TestAWriterResumesALogAtRest(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	client := world.client()
+	atRest := world.caughtUp(client)
+	if atRest.Base() == nil {
+		t.Fatal("the log at rest ends before its first base")
+	}
+	writer := world.writer(world.owner, client, nil, 0, sidecartest.NewFakeClock(world.clock.Now()))
+	if _, err := writer.PublishBase(world.ctx, false); !errors.Is(err, sidecar.ErrConfigWriterNothing) {
+		t.Fatalf("the log at rest has something to publish, so this shows nothing: %v", err)
+	}
+	tip := client.Pin().GetVersion()
+	pin, err := writer.PublishResumeBase(world.ctx)
+	if err != nil || pin.GetVersion() != tip+1 {
+		t.Fatalf("the base that resumes the log is at %d, %v, want %d", pin.GetVersion(), err, tip+1)
+	}
+	base := client.State().Base()
+	if base.GetFoldedThrough() != tip {
+		t.Errorf("it folds through %d, want %d", base.GetFoldedThrough(), tip)
+	}
+}
+
 // A base that would keep both the fold and the head says nothing new, and none is published.
 func TestAWriterPublishesNothingNew(t *testing.T) {
 	world := newTestWriterWorld(t)
@@ -739,5 +764,54 @@ func TestAWriterPublishesNothingNew(t *testing.T) {
 	})
 	if err != nil || pin.GetVersion() != 2 || client.State().Base().GetConfigVersion() != 2 {
 		t.Fatalf("a head saved: %v %v", pin, err)
+	}
+}
+
+// A scope's first binding for a member who joined after the newest base's fold: folded through the tip, the head compiles
+// over rows that hold the member, and the base's readers take the binding (MERGE-14).
+func TestAWriterBindsAMemberJoinedSinceTheFold(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	joined, err := world.admitMember("joined member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := world.client()
+	if state := world.caughtUp(client); state.Base().GetFoldedThrough() >= joined.GetVersion() {
+		t.Fatalf("the base folds through %d, past the joining at %d", state.Base().GetFoldedThrough(), joined.GetVersion())
+	}
+	writer := world.writer(world.owner, client, nil, 0, sidecartest.NewFakeClock(world.clock.Now()))
+	memberId := testWriterId("joined member")
+	pin, err := writer.SaveHeadFolded(world.ctx, func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		settings, _, err := head.ServiceSettings()
+		if err != nil {
+			return nil, err
+		}
+		if settings == nil {
+			settings = &protocol.ServiceSettings{}
+		}
+		settings = proto.Clone(settings).(*protocol.ServiceSettings)
+		settings.TeamScopes = []*bridge.TeamScopeRow{{Label: "design", MemberId: memberId.Bytes()}}
+		body, err := proto.MarshalOptions{Deterministic: true}.Marshal(settings)
+		if err != nil {
+			return nil, err
+		}
+		purpose, _ := sidecar.ConfigStatementPurpose(bridge.SignedType_SIGNED_SERVICE_SETTINGS)
+		signed, err := world.owner.sign()(purpose, bridge.SignedType_SIGNED_SERVICE_SETTINGS, body)
+		if err != nil {
+			return nil, err
+		}
+		data, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+		if err != nil {
+			return nil, err
+		}
+		return head.WithFile(sidecar.ConfigHeadServiceSettingsPath, data)
+	})
+	if err != nil {
+		t.Fatalf("bind the scope: %v", err)
+	}
+	state := world.caughtUp(client)
+	if scope, found := state.TeamScope("design"); !found || scope.MemberId != memberId || state.Base().GetVersion() != pin.GetVersion() {
+		t.Errorf("the base at %d holds the scope %+v, %t", pin.GetVersion(), scope, found)
 	}
 }

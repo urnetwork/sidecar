@@ -35,6 +35,10 @@ func (self *harnessSidecarThreads) redactionChanges() <-chan struct{} {
 // The monitor and review use the same store. A failed or incomplete
 // read is retried by the next review or local change, never by guessing.
 func (self *harnessSidecarThreads) reconcileRedactions(ctx context.Context) error {
+	if !self.sidecar.RedactionsPersonal() {
+		// nothing is asked there
+		return nil
+	}
 	list := self.sidecar.activeRedactions()
 	if list == nil {
 		return nil
@@ -86,7 +90,7 @@ func (self *RedactionList) threadQuestions() ([]scrubThreadQuestion, error) {
 	questions := []scrubThreadQuestion{}
 	seen := map[Id]bool{}
 	for _, ask := range self.asks {
-		if ask.RunId == nil || !ask.Open() && ask.ThreadId == nil {
+		if ask.RunId == nil || ask.Remote || !ask.Open() && ask.ThreadId == nil {
 			continue
 		}
 		if ask.ThreadId == nil {

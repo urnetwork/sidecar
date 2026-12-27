@@ -22,11 +22,6 @@ type PlanSettings struct {
 	// Maximum byte count of a DNS host without its scheme or port.
 	HostMaxByteCount int
 
-	// Whether this build starts a plan's sign-in at all (plan_signin.go). False, the default, until the owner's check of
-	// both companies' sign-in pages and terms is recorded (QD-1772, plans30-live-check): every sign-in and every Replace
-	// is then refused before anything is read or sent, and the logins a device holds stay as they are. Tests on
-	// computetest's fakes turn it on.
-	SignInOn bool
 	// Tries to save a login, allowing one new read after a concurrent sign-in.
 	SignInSaveAttempts int
 	// The longest a device-code sign-in waits for the company's answer once it shows the code: §30.5's 15 minutes, or
@@ -56,15 +51,32 @@ type PlanSettings struct {
 	ResponseMaxByteCount int
 	// Largest individual SSE frame in bytes, contained in the response limit.
 	ResponseFrameMaxByteCount int
-	// Time allowed for one list refresh or provider request. Non-positive disables calls.
+	// How long a list of models waits for the company's own where the last is older than ModelListInterval: 5 s, the
+	// broker's catalog's (RemoteCatalogFirstFetchWait). Past it the last good list shows, and the refresh goes on beside.
+	// Non-positive waits for none.
+	ModelListWait time.Duration
+	// How long after a refresh that failed no list asks the company again: 1 minute, the broker's catalog's
+	// (RemoteCatalogFailureRetryInterval). Non-positive asks again at each list.
+	ModelListRetryInterval time.Duration
+	// Time allowed for one list refresh, the read of an enclave's settings among a login's copies. Non-positive disables
+	// both, and every call.
 	CallTimeout time.Duration
+	// How long a model call may run, its whole answer: 9 minutes, what a direct call has (Appendix K's K-6), since a
+	// model that reasons streams for minutes. Non-positive disables calls.
+	ResponseMaxDuration time.Duration
 
-	// A device's host id (§30.5's step 2, ext_agent_host_id): 16 random bytes it makes once and keeps, a format size
-	// the registration sends as hex (plan_store.go).
+	// A device's host id (§30.5's step 2, ext_agent_host_id): the 16 bytes of a UUID it makes once and keeps
+	// (plan_known.go), a format size.
 	HostIdByteCount int
-	// How many times one call for an access token reads the login again after it moved under it (another device's
-	// renewal landing, a sign-in, a lost race), before it fails: 8, a reading past the three devices' renewal a
-	// person may race (plan_renew.go).
+	// The accounts of all plans that this device remembers having signed in.
+	KnownAccountMaxCount int
+	// How long an account at its limit keeps another account of its plan from taking its place where the company names no
+	// reset: a week, the longest interval either company counts by. An answer of the account ends it sooner.
+	AccountHoldMax time.Duration
+	// When a plan at its limit is asked again where the company names no reset: a reading of "back off".
+	LimitRetryInterval time.Duration
+	// How many times one call for an access token reads the login again after it moved under it (a sign-in, a limit),
+	// before it fails (plan_renew.go).
 	RenewalReadMaxCount int
 }
 
@@ -77,7 +89,6 @@ func DefaultPlanSettings() *PlanSettings {
 		DefinitionMaxListCount:       32,
 		DefinitionMaxStringByteCount: 1024,
 		HostMaxByteCount:             253,
-		SignInOn:                     false,
 		SignInSaveAttempts:           2,
 		DeviceCodeWaitMax:            15 * time.Minute,
 		EgressRetryInterval:          time.Second,
@@ -90,8 +101,22 @@ func DefaultPlanSettings() *PlanSettings {
 		ModelListMaxByteCount:        512 * 1024,
 		ResponseMaxByteCount:         16 * 1024 * 1024,
 		ResponseFrameMaxByteCount:    4 * 1024 * 1024,
+		ModelListWait:                5 * time.Second,
+		ModelListRetryInterval:       time.Minute,
 		CallTimeout:                  2 * time.Minute,
+		ResponseMaxDuration:          9 * time.Minute,
 		HostIdByteCount:              16,
+		KnownAccountMaxCount:         16,
+		AccountHoldMax:               7 * 24 * time.Hour,
+		LimitRetryInterval:           30 * time.Minute,
 		RenewalReadMaxCount:          8,
 	}
+}
+
+// The plan limits this Sidecar's host set (SidecarSettings.Plan), or the defaults where it set none.
+func (self *Sidecar) planSettings() *PlanSettings {
+	if self.settings == nil || self.settings.Plan == nil {
+		return DefaultPlanSettings()
+	}
+	return self.settings.Plan
 }

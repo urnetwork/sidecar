@@ -143,3 +143,31 @@ func TestUrMailStatusSaysWhenMailComesIn(t *testing.T) {
 		}
 	}
 }
+
+// The daemon's reply and ur mail status tell the member of an indexer enclave that reads their incoming mail
+// (DESIGN-COMPUTE §11.10).
+func TestUrMailStatusTellsOfTheIndexerEnclave(t *testing.T) {
+	notice := &sidecar.MailIndexerNotice{EnclaveId: sidecar.NewId(), SetUpBy: sidecar.NewId(), SetUpByName: "ana@studio.example", Provider: "cathedral",
+		Disclosure: "A synthetic line.", MailAccess: "It reads each member's new mail."}
+	reply := urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, IndexerNotice: notice})
+	if lines := formatUrMailStatus(reply, ""); reply.IndexerNotice != notice || !slices.ContainsFunc(lines, func(line string) bool {
+		return strings.HasPrefix(line, "note:") && strings.Contains(line, notice.MailAccess) && strings.Contains(line, notice.Disclosure) && strings.Contains(line, notice.SetUpByName)
+	}) {
+		t.Errorf("the lines %q", lines)
+	}
+}
+
+// ur mail status names each mail app on another computer whose TLS falls short, on a line of its own.
+func TestUrMailStatusNamesTheMailAppsWhoseTlsFallsShort(t *testing.T) {
+	reply := urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true})
+	reply.MailApps = []*sidecar.MailAppConnection{
+		{Service: "imap", Address: "192.0.2.22", Problem: sidecar.MailAppProblemClassical, LastMillis: 1798104000000},
+		{Service: "submission", Address: "192.0.2.23", Problem: sidecar.MailAppProblemOldTls, LastMillis: 1798104000000},
+	}
+	lines := formatUrMailStatus(reply, "")
+	for _, app := range reply.MailApps {
+		if !slices.Contains(lines, "mail app:   "+app.Text()) {
+			t.Errorf("no line names %s: %q", app.Address, lines)
+		}
+	}
+}

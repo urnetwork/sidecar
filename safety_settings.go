@@ -21,7 +21,7 @@ import (
 )
 
 // DESIGN-COMPUTE §27, automatic approvals: the tokenizer and classifier, scores, always-ask rules, limits and the
-// digest.
+// history of automatic decisions.
 type SafetySettings struct {
 	// §27.6's windows. The most tokens the model reads at once, its two special tokens included, so 510 of text: 512,
 	// the exported models' maximum input (question compute-plan-safe-window-specials, QD-1373). A format limit the
@@ -33,10 +33,10 @@ type SafetySettings struct {
 	WindowOverlapTokenCount int
 
 	// §27.5's tokenizer: the release's SentencePiece vocabulary. The largest vocabulary file read, in bytes: 32 MiB,
-	// several times mDeBERTa's 4.3 MB spm.model, which both Prompt Guard 2 models share. A larger one is refused before
+	// several times the 4.2 MB one that both models share. A larger one is refused before
 	// it is parsed. Also the most a vocabulary file in the manifest may be.
 	VocabularyMaxByteCount int
-	// The most pieces a vocabulary may hold: 1,000,000, four times mDeBERTa's 250,101.
+	// The most pieces a vocabulary may hold: 1,000,000, four times mmBERT's 256,000.
 	VocabularyMaxPieceCount int
 	// The longest piece, in bytes: 256, sixteen times SentencePiece's default of 16 characters at their longest, so the
 	// encoder's lattice is bounded by it at every position of the text.
@@ -58,7 +58,7 @@ type SafetySettings struct {
 	// The most code points one entry's prototype may hold: 32; Unicode's longest, U+FDFA's, holds 18.
 	ConfusablesTargetMaxCodePointCount int
 	// How many times its input's size a normalized view may grow to, at any step, before the text is refused as
-	// unscorable, which asks: 16. NFKC grows a text at most 11 times (U+FDFA), and the skeletons a few.
+	// unscorable, which asks: 16. NFKC grows a text at most 11 times (U+FDFA), and the look-alikes a few.
 	NormalizeGrowthMaxFactor int
 	// How many passes of the view's steps the normalizer runs to reach the view that its steps leave unchanged: 4. Two
 	// reach it for any text Unicode's own data gives; a text still changing after these is refused as unscorable.
@@ -78,35 +78,37 @@ type SafetySettings struct {
 	// How long the engine helper stays once no classification runs: 10 minutes, then it is ended, and the next
 	// tainted run's first classification starts it again.
 	EngineIdleTimeout time.Duration
-	// How long loading the runtime and the model into a helper may take: 2 minutes, the 86M at int8, some 300 MB, read
+	// How long an app that runs the check itself keeps the model in memory once nothing is scored: 2 minutes, since a
+	// phone's app that holds hundreds of MB is the first the system ends (safety_bundled.go).
+	BundledIdleTimeout time.Duration
+	// How long loading the runtime and the model into a helper may take: 2 minutes, a model of some hundred MB, read
 	// from a slow disk. Past it the helper is ended and the classification answers unavailable.
 	EngineLoadTimeout time.Duration
 	// The threads one classification may compute with in the helper, ONNX Runtime's intra-op threads: 4, so a window
 	// scores quickly while a desktop's other cores stay free.
 	EngineIntraOpThreadCount int
-	// The most windows one call to the helper carries: 16, some 3 seconds of the 86M on a desktop's CPU, well within
+	// The most windows one call to the helper carries: 4, which a slow or busy processor still scores within
 	// DecisionTimeout; a longer text's windows go in several calls. A format limit the helper reads too.
 	EngineWindowMaxCount int
 
 	// §27.5's shipping: the classifier's entries in the signed release, safety_manifest.json. The largest manifest
 	// parsed, in bytes: 1 MiB, room for many releases' worth of entries.
 	ManifestMaxByteCount int
-	// The largest model file the manifest may pin, in bytes: 2 GiB, past the 86M at F32 (about 1.1 GB), so a typo cannot
+	// The largest model file the manifest may pin, in bytes: 2 GiB, past the larger model at F32 (about 1.2 GB), so a typo cannot
 	// pin an unbounded download.
 	ModelMaxByteCount int64
 	// The largest runtime library the manifest may pin, in bytes: 512 MiB, many times ONNX Runtime's CPU build.
 	RuntimeMaxByteCount int64
-	// How long one file's download may take: 30 minutes, the 86M on a link under 2 megabits a second. Past it the fetch
-	// stops, its part kept for the next.
-	FetchTimeout time.Duration
-	// The redirects one file's request may follow: 3, a release asset's redirect to its storage host. Each must be
-	// https, to the url's own host or one under FetchRedirectHostSuffixes.
-	FetchRedirectMaxCount int
-	// The hosts a file's request may be redirected to besides the url's own, each a domain matching itself and every
-	// name under it: GitHub's and its release assets' storage, where the release's assets are served on 2026-11-27.
-	FetchRedirectHostSuffixes []string
-	// The room a fetch leaves on the volume past what it writes, as a fraction of the file: 0.1.
-	FetchFreeSpaceMarginFraction float64
+	// How long after a fetch ended without the files a tainted run's input may start the next: 10 minutes, so an offline
+	// device or a long run asks the release host seldom.
+	FetchRetryInterval time.Duration
+	// How long after a look at the person's mode that wanted no fetch, or did not read yet as just after a start, a
+	// tainted run's input may look again: 30 seconds. It bounds how often a long run reads the member's vault for it, and
+	// the first tainted run after the person turns auto on still brings the files.
+	FetchLookInterval time.Duration
+
+	// The most acts the member's config keeps as marked (safety_marks.go): 200, as many as the history shows.
+	AutoMarkMaxCount int
 
 	// §27.8's limits. Automatic approvals a run may take: 10, a run's ordinary fetches and writes (Q-SAFE-8, QD-1349).
 	RunAutoMaxCount int
@@ -124,9 +126,6 @@ type SafetySettings struct {
 	// a sentence rather than a word (question compute-plan-safe-copied-span, QD-1369). A shorter copy is scored as any
 	// other text.
 	CopiedSpanMinCharCount int
-
-	// §27.9's digest. The local hour its notification comes at unless the person picks another: 18.
-	DigestHour int
 
 	// §27.10's modes. How long reading the person's approvals key and acknowledgment from the member's vault may take at
 	// a decision: 10 seconds, a vault read on a slow link. Past it the decision asks, not_acknowledged.
@@ -177,23 +176,22 @@ func DefaultSafetySettings() *SafetySettings {
 		MaxThresholdBasisPoints:            5000,
 		DecisionTimeout:                    10 * time.Second,
 		EngineIdleTimeout:                  10 * time.Minute,
+		BundledIdleTimeout:                 2 * time.Minute,
 		EngineLoadTimeout:                  2 * time.Minute,
 		EngineIntraOpThreadCount:           4,
-		EngineWindowMaxCount:               16,
+		EngineWindowMaxCount:               4,
 		ManifestMaxByteCount:               1024 * 1024,
 		ModelMaxByteCount:                  2 * 1024 * 1024 * 1024,
 		RuntimeMaxByteCount:                512 * 1024 * 1024,
-		FetchTimeout:                       30 * time.Minute,
-		FetchRedirectMaxCount:              3,
-		FetchRedirectHostSuffixes:          []string{"github.com", "githubusercontent.com"},
-		FetchFreeSpaceMarginFraction:       0.1,
+		FetchRetryInterval:                 10 * time.Minute,
+		FetchLookInterval:                  30 * time.Second,
+		AutoMarkMaxCount:                   200,
 		RunAutoMaxCount:                    10,
 		MinuteAutoMaxCount:                 3,
 		DayAutoMaxCount:                    50,
 		KnownDestinationDays:               90,
 		AmountRuleNanoUsd:                  1000 * 1000 * 1000,
 		CopiedSpanMinCharCount:             32,
-		DigestHour:                         18,
 		ModeReadTimeout:                    10 * time.Second,
 		HistoryMaxCount:                    200,
 		ScoreQueueMaxCount:                 256,

@@ -49,6 +49,7 @@ var urSessionClientWords = map[string]string{
 var urSessionKindWords = map[string]string{
 	"password": "Password", "verify": "Verification code", "google": "Google", "apple": "Apple", "microsoft": "Microsoft", "x": "X", "wallet": "Wallet",
 	"seedphrase": "Recovery phrase", "auth_code": "Auth code", "device_adopt": "Device pairing", "signup": "New account", "sso": "Single sign-on",
+	"terminal": "For one command of ur",
 }
 
 // What the person knows the session by: its device, or the client that owns it.

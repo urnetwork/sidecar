@@ -254,6 +254,69 @@ func TestComputeCommunityDeviceLearnsWhoBuys(t *testing.T) {
 	}
 }
 
+// The owner of a Pro network whose own devices hold its log signs in themself for what api cannot tell a device for
+// (the owner, 2026-12-22: "Same rules as Community"): the spend view, the terms, a purchase, an invoice, a redemption, a
+// refund and an acceptance.
+// The same credential made by an API key reads and refunds, and buys and redeems nothing, since a key may be an agent's.
+func TestComputeLocalLogOwnerSignsIn(t *testing.T) {
+	owner := testComputeCommunityOwner()
+	owner.NetworkTier = "pro"
+	apiKey := testComputeCommunityOwner()
+	apiKey.NetworkTier, apiKey.ApiKey, apiKey.CommunityOwnerSignedIn = "pro", true, false
+	for _, c := range []struct {
+		method string
+		path   string
+		apiKey bool
+	}{
+		{method: http.MethodGet, path: "/compute/spend"}, {method: http.MethodPost, path: "/compute/credits/crypto"},
+		{method: http.MethodGet, path: "/compute/charges", apiKey: true}, {method: http.MethodGet, path: "/compute/statement", apiKey: true},
+		{method: http.MethodPost, path: "/compute/checkout"}, {method: http.MethodPost, path: "/compute/promo/redeem"},
+		{method: http.MethodPost, path: "/compute/refund", apiKey: true},
+		{method: http.MethodGet, path: "/compute/terms", apiKey: true}, {method: http.MethodPost, path: "/compute/terms", apiKey: true},
+	} {
+		route := testComputeApiRoute(t, c.method, c.path)
+		if refusal := route.authorize(owner); refusal != nil {
+			t.Errorf("the owner's sign-in at %s: %+v", c.path, refusal)
+		}
+		if allowed := route.authorize(apiKey) == nil; allowed != c.apiKey {
+			t.Errorf("an API key at %s: allowed %v", c.path, allowed)
+		}
+	}
+}
+
+// A Pro network whose own devices hold its log has no projection either. Its untagged device has a Community one's rights,
+// and nothing else, while the plan sheet marks Pro; a tagged one reads no plan.
+func TestComputeLocalLogRightsByCredential(t *testing.T) {
+	sidecarId := operator.Id(sidecar.NewId())
+	device := &ComputeApiCaller{Credential: ComputeApiCredentialSidecar, NetworkId: operator.Id(sidecar.NewId()), SidecarId: &sidecarId, Community: true, NetworkTier: "pro"}
+	if _, own := device.SeesMember(); device.MayBuy() || device.SeesNetwork() || own || device.ConsentedDevice() {
+		t.Fatal("a local Pro network's device holds a person's right")
+	}
+	if plan, ok := computeNetworkPlanOf(device, 0); !ok || plan != "network_pro" {
+		t.Fatalf("the plan sheet marks %s for a local Pro network", plan)
+	}
+	allowedRoutes := map[string]bool{
+		"GET /compute/balance": true, "GET /compute/tiers": true, "GET /compute/paygo": true, "GET /compute/terms": true,
+		"GET /compute/overruns": true, "POST /compute/overruns": true,
+	}
+	for _, route := range ComputeApiRoutes(nil) {
+		key := route.Method + " " + route.Path
+		if allowed := route.authorize(device) == nil; allowed != allowedRoutes[key] {
+			t.Errorf("a local Pro network's device at %s: allowed %v", key, allowed)
+		}
+		delete(allowedRoutes, key)
+	}
+	if len(allowedRoutes) != 0 {
+		t.Fatalf("missing routes %v", allowedRoutes)
+	}
+	device.Tagged = true
+	for _, path := range []string{"/compute/tiers", "/compute/paygo"} {
+		if testComputeApiRoute(t, http.MethodGet, path).authorize(device) == nil {
+			t.Errorf("a tagged device of a local Pro network could read %s", path)
+		}
+	}
+}
+
 // Community plan reads require an untagged personal sidecar. A device cannot set up billing.
 func TestComputeCommunityPlanCredentials(t *testing.T) {
 	sidecarId := operator.Id(sidecar.NewId())

@@ -144,6 +144,7 @@ func (self *Sidecar) endNetwork(ctx context.Context, networkId Id, keepStores bo
 	if !self.awaitRunLoop(ctx, self.wakes.Value()) {
 		return ErrSidecarErasePending
 	}
+	self.forgetEndedClient()
 	err := self.endErasedSessions(ctx)
 	self.instance.leaveSessionFolders(networkId, errors.Is(err, errSessionFolderLeft))
 	if err != nil && !errors.Is(err, errSessionFolderLeft) {
@@ -177,10 +178,10 @@ func (self *Sidecar) onNetworkEnd(end func()) {
 	self.networkEnds = append(self.networkEnds, end)
 }
 
-// Waits until the run loop has finished a pass that began at wake number or later, or has ended. False when ctx ends
-// first.
+// Waits until the run loop has finished a pass that began at wake number or later, or has ended, or never ran. False when
+// ctx ends first.
 func (self *Sidecar) awaitRunLoop(ctx context.Context, number uint64) bool {
-	for {
+	for self.done != nil {
 		pass, changed := self.passes.Get()
 		if number <= pass.wakeCount {
 			return true
@@ -193,6 +194,7 @@ func (self *Sidecar) awaitRunLoop(ctx context.Context, number uint64) bool {
 			return false
 		}
 	}
+	return true
 }
 
 // Drops networkId's record and marks it for erasing, in one write. held is false from a Sidecar that is in no network:

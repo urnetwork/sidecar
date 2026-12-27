@@ -8,11 +8,11 @@
 // one again. A repair is an ordinary push, signed by its device and allowed by its rules, and it asserts nothing about
 // the breach.
 //
-//	who     a device whose composition says it repairs (EvsPrefixRulesArgs.Repair: a desktop or the daemon, never a
-//	        phone) and whose own admission is not ephemeral, that mirrors the ref, since only a mirror journals an
-//	        ignored event, and that the rules allow every path the repair writes: the planner's AllowPrefixWrite
-//	        refuses the rest before any request, so a device held to a prefix repairs only under it and keeps the
-//	        other units
+//	who     a device whose own admission is not ephemeral, that holds the event in its journal, from its mirror of the
+//	        ref or from a read of the path, and that the rules allow every path the repair writes. On its own only one whose composition
+//	        says it repairs (EvsPrefixRulesArgs.Repair: a desktop or the daemon); a phone or a browser repairs when its
+//	        person asks. The planner's AllowPrefixWrite refuses the rest before any request, so a device held to a
+//	        prefix repairs only under it and keeps the other units
 //	when    RepairDelay after the device journalled the event, plus a share of RepairJitter by
 //	        SHA-256(sidecar_id || push id), so two candidates rarely send at once. A unit whose path's newest event
 //	        is allowed by the time it is due was repaired by another device, or written over, and is dropped; one
@@ -49,11 +49,6 @@
 // PinPushRetryCount sends, after which the next honest push on the ref binds it, as any push pinned at its writer's
 // installed state does.
 //
-// Dark at launch (QD-1032): while the client's prefix settings keep the rules off, the defaults, no repair and no pin
-// push is sent, by timer or by hand. RepairPrefix and RepairPath answer ErrEvsPrefixRepairOff wrapped with
-// ErrAclPrefixRulesDeferred, PrefixRulesStatus and PinPushRules ErrAclPrefixRulesDeferred, and the timer's pass and
-// the owed pin pushes do nothing.
-//
 // A path is its device's own and goes into no log (I-13). Safe for concurrent use: one repair pass runs at a time.
 
 package sidecar
@@ -78,15 +73,9 @@ import (
 // The sealed store's directory of each repo's repair spend.
 const evsPrefixRepairDirectory = "prefix_repair/"
 
-// This device's composition does not repair: a phone, an ephemeral sidecar, or a client with no prefix rules enabled.
-// A client whose rules are dark (QD-1032) answers it wrapped with ErrAclPrefixRulesDeferred, which names why.
+// This device doesn't repair: one whose own admission is ephemeral or gone, a client with no prefix rules enabled, and,
+// for the runner on its timer, a phone or a browser.
 var ErrEvsPrefixRepairOff = errors.New("evs: this device runs no prefix repair")
-
-// The repair runner's refusal while the client's prefix rules are dark, the launch default (QD-1032): no repair push
-// is sent. Both ErrEvsPrefixRepairOff, which the runner's callers already answer, and ErrAclPrefixRulesDeferred.
-func evsPrefixRepairDeferred() error {
-	return fmt.Errorf("%w: %w", ErrEvsPrefixRepairOff, ErrAclPrefixRulesDeferred)
-}
 
 // What one pass of the runner is asked.
 type EvsPrefixRepairArgs struct {
@@ -140,14 +129,10 @@ const (
 )
 
 // One pass of the repair runner over a repo's journal (the file header). The daemon calls it on its timer, `ur evs
-// repair` by hand. ErrEvsPrefixRepairOff on a device that does not repair, and while the rules are dark (QD-1032)
-// wrapped with ErrAclPrefixRulesDeferred.
+// repair` and the apps by hand. ErrEvsPrefixRepairOff on a device that does not repair.
 func (self *EvsClient) RepairPrefix(ctx context.Context, args *EvsPrefixRepairArgs) (*EvsPrefixRepairResult, error) {
-	if !self.PrefixRulesEnabled() {
-		return nil, evsPrefixRepairDeferred()
-	}
 	judge := self.prefixJudge()
-	if judge == nil || !judge.repairs() {
+	if judge == nil || !judge.mayRepair() || !args.ByHand && !judge.args.Repair {
 		return nil, ErrEvsPrefixRepairOff
 	}
 	judge.repairLock.Lock()
@@ -318,7 +303,7 @@ func (self *evsPrefixJudge) repairPath(ctx context.Context, repo *EvsRepo, refId
 		}
 		write.Content, write.Mode = content, info.Mode
 	}
-	if _, err := repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: refName, Writes: []*EvsPathWrite{write}}); err != nil {
+	if _, err := repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: refName, Writes: []*EvsPathWrite{write}, insists: byHand}); err != nil {
 		return evsPrefixRepairWaiting, 0, err
 	}
 	return evsPrefixRepairPushed, byteCount, nil
@@ -439,13 +424,11 @@ func (self *evsPrefixJudge) writeRepairSpend(repoId Id, spend *evsPrefixRepairSp
 	return aclPrefixWriteStoreFile(self.client.args.Store, evsPrefixRepairDirectory+repoId.String(), data)
 }
 
-// Whether this device repairs (DESIGN-DETAILS 16.2.8's who): its composition says so, a desktop's or the daemon's, and
-// its own admission is not ephemeral, as the verified state's row for it says. A device with no state repairs nothing;
+// Whether this device may repair at all (DESIGN-DETAILS 16.2.8's who), which a person's own word then asks on any device
+// and the timer on a desktop or the daemon (EvsPrefixRulesArgs.Repair): its own admission is not ephemeral, as the
+// verified state's row for it says. A device with no state repairs nothing;
 // one whose state holds no row for it signs nothing evs would take, so its row is not asked for more.
-func (self *evsPrefixJudge) repairs() bool {
-	if !self.args.Repair {
-		return false
-	}
+func (self *evsPrefixJudge) mayRepair() bool {
 	state, err := self.client.verifier.config()
 	if err != nil {
 		return false
@@ -462,13 +445,9 @@ func (self *evsPrefixJudge) repairs() bool {
 // refused, naming `ur evs repair` on a device that mirrors the ref (10.2.4); and one the rules allow the path, else the
 // planner's EVS_PREFIX_RULE before any request. A path whose newest event at evs is allowed already sends nothing, its
 // SettledCount 1; one another write moves under it answers that write's conflict, which the caller reads again on.
-// While the rules are dark (QD-1032) nothing is sent: ErrEvsPrefixRepairOff wrapped with ErrAclPrefixRulesDeferred.
 func (self *EvsRepo) RepairPath(ctx context.Context, refName []byte, path string) (*EvsPrefixRepairResult, error) {
-	if !self.client.PrefixRulesEnabled() {
-		return nil, evsPrefixRepairDeferred()
-	}
 	judge := self.client.prefixJudge()
-	if judge == nil || !judge.repairs() {
+	if judge == nil || !judge.mayRepair() {
 		return nil, ErrEvsPrefixRepairOff
 	}
 	if refName == nil {
@@ -507,11 +486,7 @@ func (self *EvsRepo) RepairPath(ctx context.Context, refName []byte, path string
 
 // One pass of the daemon's prefix timer (evs_component.go): the runner over each repo whose mirror journalled an ignored
 // event, then the pin pushes the journal owes. What fails is logged and waits for the next pass; no path is logged.
-// Nothing while the rules are dark (QD-1032).
 func (self *EvsClient) passPrefixRepair(ctx context.Context) {
-	if !self.PrefixRulesEnabled() {
-		return
-	}
 	entries, err := self.args.Store.List(evsPrefixJournalDirectory)
 	if err != nil {
 		self.log.Warningf("[evs]the prefix journal does not list: %v", err)
@@ -590,11 +565,22 @@ type EvsPrefixRulesStatus struct {
 
 // A repo's sets and refs as `ur evs rules show` prints them (DESIGN-DETAILS 16.2.9): each ref against the newest
 // set's position, a deleted one as held at its re-creation, a tag and a ref stopped on this device apart. Nothing is
-// sent. ErrAclPrefixRulesDeferred while the rules are dark (QD-1032): there are none to show.
+// sent.
 func (self *EvsClient) PrefixRulesStatus(ctx context.Context, repoId Id) (*EvsPrefixRulesStatus, error) {
-	if !self.PrefixRulesEnabled() {
-		return nil, ErrAclPrefixRulesDeferred
+	status, err := self.PrefixRulesHeld(ctx, repoId)
+	if err != nil || status.NewestAt == 0 {
+		return status, err
 	}
+	refs, err := self.prefixRefs(ctx, self.prefixJudge(), repoId, status.NewestAt)
+	if err != nil {
+		return nil, err
+	}
+	status.Refs = refs
+	return status, nil
+}
+
+// PrefixRulesStatus without the refs, which evs lists: from this device's own copy of the log, with no server.
+func (self *EvsClient) PrefixRulesHeld(ctx context.Context, repoId Id) (*EvsPrefixRulesStatus, error) {
 	judge := self.prefixJudge()
 	if judge == nil {
 		return nil, &EvsPrefixRuleError{Detail: EvsPrefixDetailPending}
@@ -628,11 +614,6 @@ func (self *EvsClient) PrefixRulesStatus(ctx context.Context, repoId Id) (*EvsPr
 		}
 	}
 	status.NewestAt, _ = AclPrefixRulesNewestAt(repoRow)
-	refs, err := self.prefixRefs(ctx, judge, repoId, status.NewestAt)
-	if err != nil {
-		return nil, err
-	}
-	status.Refs = refs
 	return status, nil
 }
 
@@ -700,12 +681,8 @@ func (self *EvsClient) prefixRefStopped(repoId Id, refId Id) bool {
 // set's position at, following the log once where it does not yet, a pin push to each shared ref whose head's pin is
 // below at, a tag ref, a deleted ref and a ref stopped here excepted. A ref whose pin push fails, or every ref when the
 // log does not hold the set yet, stays owed in the sealed store under prefix_pin/<repo_id>, which RetryPrefixPinPushes
-// sends again. Each ref's outcome is answered. ErrAclPrefixRulesDeferred, sending nothing and owing nothing, while the
-// rules are dark (QD-1032).
+// sends again. Each ref's outcome is answered.
 func (self *EvsClient) PinPushRules(ctx context.Context, repoId Id, at uint64) ([]*EvsPrefixRef, error) {
-	if !self.PrefixRulesEnabled() {
-		return nil, ErrAclPrefixRulesDeferred
-	}
 	judge := self.prefixJudge()
 	if judge == nil {
 		return nil, &EvsPrefixRuleError{Detail: EvsPrefixDetailPending}
@@ -819,8 +796,7 @@ func (self *evsPrefixJudge) settlePinPushes(repoId Id, at uint64) error {
 
 // Sends again every pin push the journal owes (16.2.9's retry row), repo by repo, each at most once a
 // PinPushRetryInterval: what the daemon's prefix timer runs. A repo's failure is logged and left owed, up to
-// PinPushRetryCount sends; the first error is answered. Nothing while the rules are dark (QD-1032): prefixJudge answers
-// no judge.
+// PinPushRetryCount sends; the first error is answered.
 func (self *EvsClient) RetryPrefixPinPushes(ctx context.Context) error {
 	judge := self.prefixJudge()
 	if judge == nil {
@@ -860,54 +836,40 @@ func (self *EvsClient) RetryPrefixPinPushes(ctx context.Context) error {
 // A subject `ur evs rules` cannot name: not one of 16.2.9's forms, or a name this device's config head does not hold.
 var ErrEvsPrefixSubject = errors.New("evs: no such prefix rule subject")
 
-// A group named as a subject (16.2.9): a group's members change and a reader that holds no state at a push's pin
-// cannot judge them (16.2.2), so the command files each member's user: subject instead, which Members lists.
-type EvsPrefixGroupSubjectError struct {
-	Group string
-	// Each member's subject, user:<email>, or member:<id> for one the head names no email for; sorted.
-	Members []string
-}
-
-// The group and that its members are filed instead, never the members themselves.
-func (self *EvsPrefixGroupSubjectError) Error() string {
-	return fmt.Sprintf("%s: group:%s names nobody in a prefix rule; file its %d members' user: subjects instead", ErrEvsPrefixSubject, self.Group, len(self.Members))
-}
-
-// ErrEvsPrefixSubject, so errors.Is finds it.
-func (self *EvsPrefixGroupSubjectError) Unwrap() error {
-	return ErrEvsPrefixSubject
-}
-
-// The autogroups a prefix rule's subject may name (16.2.2's names).
+// The autogroups a prefix rule may name (16.2.2's names), and the roles of a member, whose people the filer writes in
+// (acl_prefix_role.go).
 var evsPrefixAutogroups = map[string]protocol.AclAutogroup{
 	"sidecar":   protocol.AclAutogroup_ACL_AUTOGROUP_SIDECAR,
 	"member":    protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER,
 	"tagged":    protocol.AclAutogroup_ACL_AUTOGROUP_TAGGED,
 	"ephemeral": protocol.AclAutogroup_ACL_AUTOGROUP_EPHEMERAL,
+	"owner":     protocol.AclAutogroup_ACL_AUTOGROUP_OWNER,
+	"admin":     protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN,
+	"auditor":   protocol.AclAutogroup_ACL_AUTOGROUP_AUDITOR,
 }
 
 // The atom a subject's text names in a prefix rule (DESIGN-DETAILS 16.2.2, 16.2.9), read against a verified state's
 // members and rows and the names its config head's tables give their atoms (AclLocalPolicy.Names, nil where this
-// device opens no head): sidecar:<id>, user:<email> (the member's id, which names its untagged devices), tag:<name>
-// (the tag's atom id, which its devices carry), or autogroup:sidecar, member, tagged or ephemeral. group:<name> is an
-// *EvsPrefixGroupSubjectError listing its members' user: subjects. Any other form, and a name the head does not hold,
-// is ErrEvsPrefixSubject.
+// device opens no head): sidecar:<id>, member:<id>, user:<email> (the member's id, which names its untagged devices and its
+// agents' enclaves), tag:<name> (the tag's atom id, which its devices carry), group:<name> (the group's atom, whose people
+// the filer writes in), or autogroup:sidecar, member, tagged, ephemeral, owner, admin or auditor. Any other form, and a
+// name the head does not hold, is ErrEvsPrefixSubject.
 func evsPrefixSubjectOf(state *ConfigState, local *AclLocalPolicy, text string) (Id, error) {
 	kind, value, found := strings.Cut(text, ":")
 	if !found || value == "" {
-		return Id{}, fmt.Errorf("%w: a subject is sidecar:, user:, tag:, group: or autogroup: and a name", ErrEvsPrefixSubject)
+		return Id{}, fmt.Errorf("%w: a subject is user:, member:, group:, tag:, sidecar: or autogroup: and a name", ErrEvsPrefixSubject)
 	}
 	switch kind {
-	case "sidecar":
-		sidecarId, err := ParseId(value)
+	case "sidecar", "member":
+		id, err := ParseId(value)
 		if err != nil {
-			return Id{}, fmt.Errorf("%w: no sidecar id", ErrEvsPrefixSubject)
+			return Id{}, fmt.Errorf("%w: no %s id", ErrEvsPrefixSubject, kind)
 		}
-		return sidecarId, nil
+		return id, nil
 	case "autogroup":
 		autogroup, ok := evsPrefixAutogroups[value]
 		if !ok {
-			return Id{}, fmt.Errorf("%w: a rule names autogroup:sidecar, member, tagged or ephemeral", ErrEvsPrefixSubject)
+			return Id{}, fmt.Errorf("%w: a rule names autogroup:sidecar, member, tagged, ephemeral, owner, admin or auditor", ErrEvsPrefixSubject)
 		}
 		return AclAutogroupAtom(autogroup), nil
 	case "user", "tag", "group":
@@ -928,8 +890,6 @@ func evsPrefixSubjectOf(state *ConfigState, local *AclLocalPolicy, text string) 
 		return Id{}, fmt.Errorf("%w: the config head names no %s", ErrEvsPrefixSubject, kind)
 	}
 	switch kind {
-	case "tag":
-		return atomId, nil
 	case "user":
 		for _, memberId := range state.MemberIds() {
 			if AclDerivedAtom(AclDerivedAtomMember, memberId.Bytes()) == atomId {
@@ -938,23 +898,7 @@ func evsPrefixSubjectOf(state *ConfigState, local *AclLocalPolicy, text string) 
 		}
 		return Id{}, fmt.Errorf("%w: a user the state admits no member for", ErrEvsPrefixSubject)
 	}
-	groupErr := &EvsPrefixGroupSubjectError{Group: value, Members: []string{}}
-	acl, err := state.Acl()
-	if err != nil {
-		return Id{}, err
-	}
-	for _, atom := range acl.Rows().GetAtoms() {
-		if !bytes.Equal(atom.GetAtom(), atomId.Bytes()) {
-			continue
-		}
-		for _, memberBytes := range atom.GetMemberIds() {
-			if memberId, err := IdFromBytes(memberBytes); err == nil {
-				groupErr.Members = append(groupErr.Members, evsPrefixMemberText(local, memberId))
-			}
-		}
-	}
-	slices.Sort(groupErr.Members)
-	return Id{}, groupErr
+	return atomId, nil
 }
 
 // A member's subject text: user:<email> where the head names one, else member:<id>.
@@ -971,8 +915,8 @@ func evsPrefixMemberText(local *AclLocalPolicy, memberId Id) string {
 }
 
 // A rule's subject as `ur evs rules show` prints it, the inverse of evsPrefixSubjectOf where the head names it:
-// autogroup:<name>, sidecar:<id>, user:<email> (member:<id> with no email), tag:<name>, else id:<id>, which names
-// nobody this state holds.
+// autogroup:<name>, sidecar:<id>, user:<email> (member:<id> with no email), tag:<name>, group:<name>, else id:<id>, which
+// names nobody this state holds.
 func evsPrefixSubjectText(state *ConfigState, local *AclLocalPolicy, subject Id) string {
 	if autogroup, ok := aclAtomAutogroup(subject); ok {
 		for name, value := range evsPrefixAutogroups {
@@ -990,7 +934,7 @@ func evsPrefixSubjectText(state *ConfigState, local *AclLocalPolicy, subject Id)
 	}
 	if local != nil {
 		for _, name := range local.Names {
-			if name.Id == subject && strings.HasPrefix(name.Text, "tag:") {
+			if name.Id == subject && (strings.HasPrefix(name.Text, "tag:") || strings.HasPrefix(name.Text, "group:")) {
 				return name.Text
 			}
 		}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +24,9 @@ const (
 	fakePlanTestModel    = "fixture-visible"
 	fakePlanTestRedirect = "http://127.0.0.1:43137/fixture-callback"
 	fakePlanTestVerifier = "fixture-verifier-01234567890123456789012345678901"
+	fakePlanTestApp      = "Fixture App"
+	fakePlanTestHostA    = "urn:uuid:00112233-4455-4677-8899-aabbccddeeff"
+	fakePlanTestHostB    = "urn:uuid:ffeeddcc-bbaa-4988-b766-554433221100"
 )
 
 type testFakePlanTokens struct {
@@ -105,32 +109,43 @@ func testFakePlanPost(t *testing.T, client *http.Client, address string, form ur
 	}
 }
 
-func testFakePlanRegister(t *testing.T, issuer *FakePlanIssuer, client *http.Client, person string, hostId string, status int) string {
-	t.Helper()
-	result := struct {
-		ClientId string `json:"client_id"`
-	}{}
-	testFakePlanPost(t, client, issuer.RegistrationEndpoint(), url.Values{
-		"person": {person}, "ext_agent_host_id": {hostId}, "redirect_uri": {fakePlanTestRedirect},
-	}, status, &result)
-	if result.ClientId == "" {
-		t.Fatal("registration did not issue a client ID")
-	}
-	return result.ClientId
-}
-
-func testFakePlanBrowserCode(t *testing.T, issuer *FakePlanIssuer, clientId string) string {
+// A browser sign-in's request under clientId, which change may spoil, answered by person.
+func testFakePlanAuthorize(t *testing.T, issuer *FakePlanIssuer, clientId string, person string, hostId string, change func(query url.Values)) *FakeOauthRedirect {
 	t.Helper()
 	challenge := sha256.Sum256([]byte(fakePlanTestVerifier))
 	query := url.Values{
 		"response_type": {"code"}, "client_id": {clientId}, "redirect_uri": {fakePlanTestRedirect},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
 		"scope": {"openid profile offline_access fixture_plan"}, "nonce": {"fixture-nonce"}, "state": {"fixture-state"},
+		"ext_agent_host_id": {hostId}, "resource": {issuer.Resource()},
 	}
-	redirect, err := issuer.SignIn(t.Context(), issuer.AuthorizationEndpoint()+"?"+query.Encode(), &FakeOauthConsent{User: fakePlanTestPerson})
+	if clientId == FakePlanDynamicClient {
+		query.Set("agent_name_hint", fakePlanTestApp)
+	}
+	if change != nil {
+		change(query)
+	}
+	redirect, err := issuer.SignIn(t.Context(), issuer.AuthorizationEndpoint()+"?"+query.Encode(), &FakeOauthConsent{User: person})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return redirect
+}
+
+// The client issued for person at a first sign-in from hostId.
+func testFakePlanRegister(t *testing.T, issuer *FakePlanIssuer, person string, hostId string) string {
+	t.Helper()
+	redirect := testFakePlanAuthorize(t, issuer, FakePlanDynamicClient, person, hostId, nil)
+	received, err := url.Parse(redirect.Url)
+	if err != nil || received.Query().Get("client_id") == "" {
+		t.Fatalf("a first sign-in's redirect names no client: %+v", redirect)
+	}
+	return received.Query().Get("client_id")
+}
+
+func testFakePlanBrowserCode(t *testing.T, issuer *FakePlanIssuer, clientId string) string {
+	t.Helper()
+	redirect := testFakePlanAuthorize(t, issuer, clientId, fakePlanTestPerson, fakePlanTestHostA, nil)
 	if redirect.Code == "" || redirect.State != "fixture-state" || !strings.HasPrefix(redirect.Url, fakePlanTestRedirect+"?") {
 		t.Fatalf("unexpected authorization redirect: %+v", redirect)
 	}
@@ -142,7 +157,7 @@ func testFakePlanExchange(t *testing.T, issuer *FakePlanIssuer, client *http.Cli
 	result := testFakePlanTokens{}
 	testFakePlanPost(t, client, issuer.TokenEndpoint(), url.Values{
 		"grant_type": {FakeOauthGrantAuthorizationCode}, "client_id": {clientId}, "code": {code},
-		"redirect_uri": {fakePlanTestRedirect}, "code_verifier": {verifier},
+		"redirect_uri": {fakePlanTestRedirect}, "code_verifier": {verifier}, "resource": {issuer.Resource()},
 	}, status, &result)
 	return result
 }
@@ -150,6 +165,9 @@ func testFakePlanExchange(t *testing.T, issuer *FakePlanIssuer, client *http.Cli
 func testFakePlanBrowserTokens(t *testing.T, issuer *FakePlanIssuer, client *http.Client, clientId string) testFakePlanTokens {
 	t.Helper()
 	code := testFakePlanBrowserCode(t, issuer, clientId)
+	if registration, ok := issuer.Registration(fakePlanTestPerson); ok && clientId == FakePlanDynamicClient {
+		clientId = registration.ClientId
+	}
 	result := testFakePlanExchange(t, issuer, client, clientId, code, fakePlanTestVerifier, http.StatusOK)
 	if result.Access == "" || result.Refresh == "" || result.Id == "" || result.Error != "" {
 		t.Fatal("browser exchange did not return the expected tokens")
@@ -166,6 +184,9 @@ func testFakePlanRefreshScope(t *testing.T, issuer *FakePlanIssuer, client *http
 	t.Helper()
 	result := testFakePlanTokens{}
 	form := url.Values{"grant_type": {FakeOauthGrantRefreshToken}, "client_id": {clientId}, "refresh_token": {token}}
+	if issuer.Resource() != "" {
+		form.Set("resource", issuer.Resource())
+	}
 	if scope != "" {
 		form.Set("scope", scope)
 	}
@@ -206,18 +227,18 @@ func TestFakePlanIssuerRegistersOncePerPerson(t *testing.T) {
 	if err := issuer.AddPerson("another-person"); err != nil {
 		t.Fatal(err)
 	}
-	first := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
-	repeated := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusOK)
-	secondHost := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "second-host", http.StatusOK)
-	another := testFakePlanRegister(t, issuer, client, "another-person", "first-host", http.StatusCreated)
+	first := testFakePlanRegister(t, issuer, fakePlanTestPerson, fakePlanTestHostA)
+	repeated := testFakePlanRegister(t, issuer, fakePlanTestPerson, fakePlanTestHostA)
+	secondHost := testFakePlanRegister(t, issuer, fakePlanTestPerson, fakePlanTestHostB)
+	another := testFakePlanRegister(t, issuer, "another-person", fakePlanTestHostA)
 	registration, ok := issuer.Registration(fakePlanTestPerson)
-	if !ok || registration.ClientId != first || first != repeated || first != secondHost || first == another ||
-		!slices.Equal(registration.HostIds, []string{"first-host", "second-host"}) {
-		t.Fatalf("client registration did not follow the person: %+v", registration)
+	if !ok || registration.ClientId != first || first != repeated || first != secondHost || first == another || first == FakePlanDynamicClient ||
+		!slices.Equal(registration.HostIds, []string{fakePlanTestHostA, fakePlanTestHostB}) || !slices.Equal(registration.Names, []string{fakePlanTestApp}) {
+		t.Fatalf("the issued client did not follow the person: %+v", registration)
 	}
 	registration.HostIds[0] = "changed"
 	again, _ := issuer.Registration(fakePlanTestPerson)
-	if again.HostIds[0] != "first-host" {
+	if again.HostIds[0] != fakePlanTestHostA {
 		t.Fatal("the fixture let a caller change its recorded hosts")
 	}
 
@@ -252,11 +273,11 @@ func TestFakePlanIssuerRegistersOncePerPerson(t *testing.T) {
 
 func TestFakePlanIssuerReuseEndsLogin(t *testing.T) {
 	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
-	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
+	clientId := testFakePlanRegister(t, issuer, fakePlanTestPerson, fakePlanTestHostA)
 	if err := issuer.AddPerson("another-person"); err != nil {
 		t.Fatal(err)
 	}
-	otherClient := testFakePlanRegister(t, issuer, client, "another-person", "first-host", http.StatusCreated)
+	otherClient := testFakePlanRegister(t, issuer, "another-person", fakePlanTestHostA)
 	first := testFakePlanBrowserTokens(t, issuer, client, clientId)
 	const invalidScope = "fixture_ungranted"
 	invalid := testFakePlanRefreshScope(t, issuer, client, clientId, first.Refresh, invalidScope, http.StatusBadRequest)
@@ -281,10 +302,64 @@ func TestFakePlanIssuerReuseEndsLogin(t *testing.T) {
 	}
 }
 
+// A stop holds a plan's renewal once it is applied: released, the answer arrives; dropped, it is lost and the token spent.
+func TestFakePlanIssuerStopHoldsRenewal(t *testing.T) {
+	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
+	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
+	token := testFakePlanBrowserTokens(t, issuer, client, clientId).Refresh
+	for _, dropped := range []bool{false, true} {
+		stop := issuer.Oauth().StopAfterApplying(&FakeOauthStopMatch{GrantType: FakeOauthGrantRefreshToken})
+		type answer struct {
+			status int
+			err    error
+		}
+		answered := make(chan answer, 1)
+		go func() {
+			response, err := client.PostForm(issuer.TokenEndpoint(), url.Values{
+				"grant_type": {FakeOauthGrantRefreshToken}, "client_id": {clientId}, "refresh_token": {token},
+			})
+			if err != nil {
+				answered <- answer{err: err}
+				return
+			}
+			response.Body.Close()
+			answered <- answer{status: response.StatusCode}
+		}()
+		select {
+		case <-stop.Reached():
+		case early := <-answered:
+			t.Fatalf("the renewal went past the stop: %+v", early)
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+		if held := stop.Presentation(); held == nil || held.Token != token || !held.Accepted {
+			t.Fatalf("the stop held %+v", held)
+		}
+		grant, _ := issuer.Oauth().Grant(token)
+		if grant == nil || grant.Ended || grant.RefreshToken == token {
+			t.Fatalf("the renewal was not applied before the stop: %+v", grant)
+		}
+		if dropped {
+			stop.Drop()
+		} else {
+			stop.Release()
+		}
+		if end := <-answered; (end.err != nil) != dropped || !dropped && end.status != http.StatusOK {
+			t.Fatalf("dropped %t: the renewal answered %+v", dropped, end)
+		}
+		if !dropped {
+			token = grant.RefreshToken
+		}
+	}
+	if reused := testFakePlanRefresh(t, issuer, client, clientId, token, http.StatusBadRequest); reused.Error != FakePlanRefreshTokenReused {
+		t.Fatalf("a token whose answer was lost was answered %q", reused.Error)
+	}
+}
+
 func TestFakePlanIssuerRevocationAndExpiry(t *testing.T) {
 	settings := DefaultFakePlanIssuerSettings()
 	issuer, clock, client := newTestFakePlanIssuer(t, FakePlanChatGpt, settings, nil)
-	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
+	clientId := testFakePlanRegister(t, issuer, fakePlanTestPerson, fakePlanTestHostA)
 	first := testFakePlanBrowserTokens(t, issuer, client, clientId)
 	other := testFakePlanBrowserTokens(t, issuer, client, clientId)
 	if first.Expiry != int64(settings.BrowserAccessLife/time.Second) {
@@ -295,6 +370,12 @@ func TestFakePlanIssuerRevocationAndExpiry(t *testing.T) {
 	}, http.StatusOK, nil)
 	if issuer.CheckAccessToken(first.Access) || !issuer.CheckAccessToken(other.Access) {
 		t.Fatal("revocation did not select only the original login")
+	}
+	revocations := slices.DeleteFunc(issuer.Oauth().Presentations(), func(presentation *FakeOauthPresentation) bool {
+		return presentation.Endpoint != FakeOauthEndpointRevocation
+	})
+	if len(revocations) != 1 || revocations[0].Token != first.Access || revocations[0].Kind != FakeOauthAccessToken || revocations[0].GrantId == "" || !revocations[0].Accepted {
+		t.Fatalf("the log of the revocation: %+v", revocations)
 	}
 	if revoked := testFakePlanRefresh(t, issuer, client, clientId, first.Refresh, http.StatusBadRequest); revoked.Error != FakeOauthInvalidGrant {
 		t.Fatalf("the revoked refresh token answered %q", revoked.Error)
@@ -454,7 +535,7 @@ func newTestFakePlanApi(t *testing.T, issuer *FakePlanIssuer, models []FakePlanM
 
 func TestFakePlanApiUnscriptedFails(t *testing.T) {
 	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
-	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
+	clientId := testFakePlanRegister(t, issuer, fakePlanTestPerson, fakePlanTestHostA)
 	token := testFakePlanBrowserTokens(t, issuer, client, clientId).Access
 	api := newTestFakePlanApi(t, issuer, nil)
 	models := testFakePlanRequest(t, client, http.MethodGet, api.Url()+"/models", "", "", token)
@@ -471,7 +552,7 @@ func TestFakePlanApiUnscriptedFails(t *testing.T) {
 func TestFakePlanApiStreamsBothKinds(t *testing.T) {
 	chat, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
 	grok, clock, _ := newTestFakePlanIssuer(t, FakePlanGrok, nil, chat)
-	clientId := testFakePlanRegister(t, chat, client, fakePlanTestPerson, "first-host", http.StatusCreated)
+	clientId := testFakePlanRegister(t, chat, fakePlanTestPerson, fakePlanTestHostA)
 	browserToken := testFakePlanBrowserTokens(t, chat, client, clientId).Access
 	device := testFakePlanIssueCode(t, grok, client)
 	testFakePlanAnswerCode(t, client, device, "approve", http.StatusNoContent)
@@ -494,10 +575,18 @@ func TestFakePlanApiStreamsBothKinds(t *testing.T) {
 		testFakePlanRead(t, refused, http.StatusUnauthorized)
 		list := testFakePlanRequest(t, client, http.MethodGet, api.Url()+"/models", "", "", test.token)
 		var catalog struct {
-			Data []FakePlanModel `json:"data"`
+			Data   []FakePlanModel     `json:"data"`
+			Models []map[string]string `json:"models"`
 		}
-		if err := json.Unmarshal(testFakePlanRead(t, list, http.StatusOK), &catalog); err != nil || !slices.Equal(catalog.Data, models) {
-			t.Fatalf("%s omitted a catalog row: %v %v", test.issuer.kind, catalog.Data, err)
+		if err := json.Unmarshal(testFakePlanRead(t, list, http.StatusOK), &catalog); err != nil {
+			t.Fatal(err)
+		}
+		if test.issuer == chat {
+			if catalog.Data != nil || len(catalog.Models) != 2 || catalog.Models[0]["slug"] != fakePlanTestModel || catalog.Models[0]["visibility"] != "list" || catalog.Models[1]["visibility"] == "list" {
+				t.Fatalf("the browser plan's own list: %v", catalog)
+			}
+		} else if !reflect.DeepEqual(catalog.Data, models) {
+			t.Fatalf("%s omitted a catalog row: %v", test.issuer.kind, catalog.Data)
 		}
 		if err := api.Script(FakePlanTurn{
 			Model: fakePlanTestModel, Reasoning: "fixture thought", EncryptedReasoning: "fixture-opaque",
@@ -514,11 +603,22 @@ func TestFakePlanApiStreamsBothKinds(t *testing.T) {
 			t.Fatal("a malformed request consumed the scripted turn")
 		}
 		request := `{"model":"fixture-visible","store":false,"stream":true,"tools":[{"type":"function","name":"read"}]}`
+		if test.issuer == chat {
+			for _, spoiled := range []string{request, `{"model":"fixture-visible","store":false,"stream":true,"max_output_tokens":5}`,
+				`{"model":"fixture-visible","store":false,"stream":true,"input":[{"role":"system","content":"x"}]}`} {
+				testFakePlanRead(t, testFakePlanRequest(t, client, http.MethodPost, api.Url()+"/responses", spoiled, "application/json", test.token), http.StatusBadRequest)
+			}
+			request = `{"model":"fixture-visible","store":false,"stream":true,"tools":[{"type":"namespace","name":"fixture","tools":[{"type":"function","name":"read"}]}]}`
+		}
 		stream := testFakePlanRequest(t, client, http.MethodPost, api.Url()+"/responses", request, "application/json", test.token)
 		if !strings.HasPrefix(stream.Header.Get("Content-Type"), "text/event-stream") {
 			t.Fatal("the plan response did not stream")
 		}
-		testFakePlanReadStream(t, string(testFakePlanRead(t, stream, http.StatusOK)))
+		answer := string(testFakePlanRead(t, stream, http.StatusOK))
+		testFakePlanReadStream(t, answer)
+		if strings.Contains(answer, `"namespace":"fixture"`) != (test.issuer == chat) {
+			t.Fatal("a function's call came back in another namespace than it was offered in")
+		}
 		if api.Remaining() != 0 {
 			t.Fatal("the expected Responses request was not consumed")
 		}
@@ -579,52 +679,147 @@ func testFakePlanReadStream(t *testing.T, body string) {
 	}
 }
 
-func TestFakePlanApiRefusalsAndReset(t *testing.T) {
-	issuer, clock, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
-	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
-	token := testFakePlanBrowserTokens(t, issuer, client, clientId).Access
+// Requests with a lapsed token are refused once all of the group have come, and later ones on their own.
+func TestFakePlanApiRefusesTogether(t *testing.T) {
+	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
 	api := newTestFakePlanApi(t, issuer, nil)
+	const count = 3
+	if err := api.RefuseTogether(0); err == nil {
+		t.Fatal("a group of none was taken")
+	}
+	if err := api.RefuseTogether(count); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.RefuseTogether(count); err == nil {
+		t.Fatal("a second group began inside the first")
+	}
+	type answer struct {
+		status int
+		before int
+		err    error
+	}
+	answers := make(chan answer, count)
+	for range count {
+		go func() {
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api.Url()+"/models", nil)
+			if err != nil {
+				answers <- answer{err: err}
+				return
+			}
+			request.Header.Set("Authorization", "Bearer lapsed")
+			response, err := client.Do(request)
+			if err != nil {
+				answers <- answer{err: err}
+				return
+			}
+			response.Body.Close()
+			answers <- answer{status: response.StatusCode, before: len(api.Requests())}
+		}()
+	}
+	for range count {
+		if one := <-answers; one.err != nil || one.status != http.StatusUnauthorized || one.before != count {
+			t.Fatalf("a request of the group was answered %+v", one)
+		}
+	}
+	alone := testFakePlanRequest(t, client, http.MethodGet, api.Url()+"/models", "", "", "lapsed")
+	testFakePlanRead(t, alone, http.StatusUnauthorized)
+}
+
+func TestFakePlanApiRefusalsAndReset(t *testing.T) {
+	issuer, clock, client := newTestFakePlanIssuer(t, FakePlanGrok, nil, nil)
+	device := testFakePlanIssueCode(t, issuer, client)
+	testFakePlanAnswerCode(t, client, device, "approve", http.StatusNoContent)
+	clock.Advance(time.Duration(device.Interval) * time.Second)
+	token := testFakePlanPoll(t, issuer, client, device, http.StatusOK).Access
+	browser, _, _ := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, issuer)
+	browserToken := testFakePlanBrowserTokens(t, browser, client, FakePlanDynamicClient).Access
+	api, browserApi := newTestFakePlanApi(t, issuer, nil), newTestFakePlanApi(t, browser, nil)
 	reset := clock.Now().Add(15 * time.Second)
-	if err := api.Script(
-		FakePlanTurn{Model: fakePlanTestModel, Status: http.StatusUnauthorized},
-		FakePlanTurn{Model: fakePlanTestModel, Status: http.StatusForbidden},
-		FakePlanTurn{Model: fakePlanTestModel, Status: http.StatusTooManyRequests, ResetAt: reset},
-	); err != nil {
+	turn := func(status int, reset time.Time) FakePlanTurn {
+		return FakePlanTurn{Model: fakePlanTestModel, Status: status, ResetAt: reset}
+	}
+	if !errors.Is(browserApi.Script(turn(http.StatusTooManyRequests, reset)), ErrFakePlanArgs) || !errors.Is(api.Script(turn(http.StatusTooManyRequests, time.Time{})), ErrFakePlanArgs) {
+		t.Fatal("a limit names a reset where its company names none, or none where it does")
+	}
+	refusals := []FakePlanTurn{turn(http.StatusUnauthorized, time.Time{}), turn(http.StatusForbidden, time.Time{})}
+	if err := api.Script(append(slices.Clone(refusals), turn(http.StatusTooManyRequests, reset))...); err != nil {
+		t.Fatal(err)
+	}
+	if err := browserApi.Script(append(slices.Clone(refusals), turn(http.StatusTooManyRequests, time.Time{}))...); err != nil {
 		t.Fatal(err)
 	}
 	request := `{"model":"fixture-visible","store":false,"stream":true}`
-	for _, test := range []struct {
-		status int
-		code   string
-	}{
-		{status: http.StatusUnauthorized, code: FakeOauthInvalidToken},
-		{status: http.StatusForbidden, code: FakePlanNotAllowed},
-		{status: http.StatusTooManyRequests, code: FakePlanLimit},
-	} {
-		response := testFakePlanRequest(t, client, http.MethodPost, api.Url()+"/responses", request, "application/json", token)
-		var refusal struct {
-			Error struct {
-				Code    string `json:"code"`
-				ResetAt int64  `json:"reset_at"`
-			} `json:"error"`
+	for _, plan := range []struct {
+		api   *FakePlanApi
+		token string
+		reset int64
+		after string
+	}{{api: api, token: token, reset: reset.Unix(), after: "15"}, {api: browserApi, token: browserToken}} {
+		for _, test := range []struct {
+			status int
+			code   string
+		}{
+			{status: http.StatusUnauthorized, code: FakeOauthInvalidToken},
+			{status: http.StatusForbidden, code: FakePlanNotAllowed},
+			{status: http.StatusTooManyRequests, code: FakePlanLimit},
+		} {
+			response := testFakePlanRequest(t, client, http.MethodPost, plan.api.Url()+"/responses", request, "application/json", plan.token)
+			var refusal struct {
+				Error struct {
+					Code    string `json:"code"`
+					ResetAt int64  `json:"reset_at"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(testFakePlanRead(t, response, test.status), &refusal); err != nil || refusal.Error.Code != test.code {
+				t.Fatalf("status %d returned an unexpected refusal: %+v (%v)", test.status, refusal, err)
+			}
+			if test.status == http.StatusTooManyRequests && (refusal.Error.ResetAt != plan.reset || response.Header.Get("Retry-After") != plan.after) {
+				t.Fatal("the limit response's reset time")
+			}
 		}
-		if err := json.Unmarshal(testFakePlanRead(t, response, test.status), &refusal); err != nil || refusal.Error.Code != test.code {
-			t.Fatalf("status %d returned an unexpected refusal: %+v (%v)", test.status, refusal, err)
-		}
-		if test.status == http.StatusTooManyRequests &&
-			(refusal.Error.ResetAt != reset.Unix() || response.Header.Get("Retry-After") != "15") {
-			t.Fatal("the limit response lost its reset time")
+		if plan.api.Remaining() != 0 {
+			t.Fatal("not every scripted refusal was consumed")
 		}
 	}
-	if api.Remaining() != 0 {
-		t.Fatal("not every scripted refusal was consumed")
+}
+
+// A browser sign-in is held to what the company documents, and an app it does not take gets its refusal by redirect.
+func TestFakePlanBrowserHoldsTheRequest(t *testing.T) {
+	issuer, _, _ := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
+	for name, change := range map[string]func(query url.Values){
+		"no install":        func(query url.Values) { query.Del("ext_agent_host_id") },
+		"a bare install":    func(query url.Values) { query.Set("ext_agent_host_id", "00112233445546778899aabbccddeeff") },
+		"no API":            func(query url.Values) { query.Del("resource") },
+		"another API":       func(query url.Values) { query.Set("resource", "https://api.other.example/v1") },
+		"no name":           func(query url.Values) { query.Del("agent_name_hint") },
+		"localhost by name": func(query url.Values) { query.Set("redirect_uri", "http://localhost:43137/fixture-callback") },
+		"an app's scheme":   func(query url.Values) { query.Set("redirect_uri", "test.example:/cb/chatgpt") },
+		"a repeated member": func(query url.Values) { query.Add("scope", "openid") },
+	} {
+		if redirect := testFakePlanAuthorize(t, issuer, FakePlanDynamicClient, fakePlanTestPerson, fakePlanTestHostA, change); redirect.PageStatus != http.StatusBadRequest || redirect.Url != "" {
+			t.Errorf("%s: %+v", name, redirect)
+		}
+	}
+	clientId := testFakePlanRegister(t, issuer, fakePlanTestPerson, fakePlanTestHostA)
+	named := testFakePlanAuthorize(t, issuer, clientId, fakePlanTestPerson, fakePlanTestHostA, func(query url.Values) { query.Set("agent_name_hint", fakePlanTestApp) })
+	if named.PageStatus != http.StatusBadRequest {
+		t.Error("a later sign-in named the app again")
+	}
+	issuer.RefuseApp(true)
+	for _, client := range []string{FakePlanDynamicClient, clientId} {
+		if refused := testFakePlanAuthorize(t, issuer, client, fakePlanTestPerson, fakePlanTestHostA, nil); refused.Error != FakeOauthUnauthorizedClient || refused.Code != "" {
+			t.Errorf("an app the company does not take: %+v", refused)
+		}
+	}
+	issuer.RefuseApp(false)
+	if testFakePlanBrowserCode(t, issuer, clientId) == "" {
+		t.Error("the app taken again")
 	}
 }
 
 func TestExitRecorderSeesOneAddress(t *testing.T) {
 	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
-	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
-	token := testFakePlanBrowserTokens(t, issuer, client, clientId).Access
+	token := testFakePlanBrowserTokens(t, issuer, client, FakePlanDynamicClient).Access
 	api, err := NewFakePlanApi(&FakePlanApiArgs{Issuer: issuer, Models: []FakePlanModel{}, Recorder: issuer.recorder})
 	if err != nil {
 		t.Fatal(err)
@@ -635,8 +830,8 @@ func TestExitRecorderSeesOneAddress(t *testing.T) {
 	response := testFakePlanRequest(t, client, http.MethodPost, api.Url()+"/responses?fixture=yes", raw, "application/json", token)
 	testFakePlanRead(t, response, http.StatusInternalServerError)
 	receipts := api.Requests()
-	if len(receipts) != 5 {
-		t.Fatalf("expected three issuer and two API requests, got %d", len(receipts))
+	if len(receipts) != 4 {
+		t.Fatalf("expected two issuer and two API requests, got %d", len(receipts))
 	}
 	observed := receipts[len(receipts)-2:]
 	if !observed[0].Peer.Addr().IsLoopback() || observed[1].Peer.Addr() != observed[0].Peer.Addr() ||
@@ -672,11 +867,10 @@ func TestFakePlanIssuerDiscoveryDescribesMode(t *testing.T) {
 			issuer: browser,
 			fields: map[string]string{
 				"authorization_endpoint": browser.AuthorizationEndpoint(),
-				"registration_endpoint":  browser.RegistrationEndpoint(),
 				"revocation_endpoint":    browser.RevocationEndpoint(),
 			},
 			grants: []string{FakeOauthGrantAuthorizationCode, FakeOauthGrantRefreshToken},
-			absent: []string{"device_authorization_endpoint"},
+			absent: []string{"device_authorization_endpoint", "registration_endpoint"},
 		},
 		{
 			issuer: device,
@@ -728,7 +922,7 @@ func TestFakesUseExampleHostsOnly(t *testing.T) {
 	grokApi := newTestFakePlanApi(t, grok, nil)
 	device := testFakePlanIssueCode(t, grok, client)
 	for _, address := range []string{
-		chat.DiscoveryUrl(), chat.RegistrationEndpoint(), chat.AuthorizationEndpoint(), chat.TokenEndpoint(),
+		chat.DiscoveryUrl(), chat.Resource(), chat.AuthorizationEndpoint(), chat.TokenEndpoint(),
 		chat.RevocationEndpoint(), grok.DiscoveryUrl(), grok.DeviceCodeEndpoint(), grok.TokenEndpoint(),
 		device.Verify, chatApi.Url(), grokApi.Url(),
 	} {
@@ -755,7 +949,7 @@ func TestFakePlanRequestBodyBound(t *testing.T) {
 	settings.BodyMaxByteCount = 512
 	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, settings, nil)
 	raw := strings.Repeat("x", int(settings.BodyMaxByteCount)+1)
-	response := testFakePlanRequest(t, client, http.MethodPost, issuer.RegistrationEndpoint(), raw, "application/x-www-form-urlencoded", "")
+	response := testFakePlanRequest(t, client, http.MethodPost, issuer.TokenEndpoint(), raw, "application/x-www-form-urlencoded", "")
 	testFakePlanRead(t, response, http.StatusRequestEntityTooLarge)
 	observed := issuer.Requests()
 	if len(observed) != 1 || !observed[0].BodyTruncated || len(observed[0].Body) != int(settings.BodyMaxByteCount) {

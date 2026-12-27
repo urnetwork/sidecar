@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -158,6 +160,48 @@ func TestProgramImportProviderTransport(t *testing.T) {
 
 // A lookup or dial would panic. The address guard must run first.
 type testProgramImportDeniedSession struct{ FetchSession }
+
+// A session whose lookup, or whose dial once the lookup answered, fails with refusal.
+type testProgramImportCutSession struct {
+	FetchSession
+	refusal  error
+	resolved bool
+}
+
+// A documentation address once resolved is set, else the refusal.
+func (self *testProgramImportCutSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
+	if self.resolved {
+		return []netip.Addr{netip.MustParseAddr("192.0.2.7")}, nil
+	}
+	return nil, self.refusal
+}
+
+// The refusal.
+func (self *testProgramImportCutSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
+	return nil, self.refusal
+}
+
+// An exit that stops carrying a read is told as itself; what the egress refuses of the source is the source's.
+func TestProgramImportPublicCut(t *testing.T) {
+	target, err := url.Parse("https://forge.example/fixtures/folding.git/info/refs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []SidecarEgressCode{SidecarEgressCodeTimeout, SidecarEgressCodeUnreachable, SidecarEgressCodeUnavailable} {
+		for _, resolved := range []bool{false, true} {
+			refusal := sidecarEgressRefusal(code, nil, "the exit is gone")
+			if _, err := readProgramImportPublic(t.Context(), &testProgramImportCutSession{refusal: refusal, resolved: resolved}, target, 5, 1024); err != error(refusal) {
+				t.Fatal(code, resolved, err)
+			}
+		}
+	}
+	for _, code := range []SidecarEgressCode{SidecarEgressCodeNoSuchHost, SidecarEgressCodeAddressRefused, SidecarEgressCodeNameRefused, SidecarEgressCodePortRefused} {
+		refusal := sidecarEgressRefusal(code, nil, "the source has no address to dial")
+		if _, err := readProgramImportPublic(t.Context(), &testProgramImportCutSession{refusal: refusal}, target, 5, 1024); err != ErrProgramImportTree {
+			t.Fatal(code, err)
+		}
+	}
+}
 
 func TestProgramImportProviderCommitList(t *testing.T) {
 	first, next := strings.Repeat("d", 40), strings.Repeat("e", 40)

@@ -157,7 +157,7 @@ func TestUrModelTiersPage(t *testing.T) {
 	for _, want := range []string{
 		"Who can read your work\n",
 		sidecar.ModelTierEnterprise.Words() + "  [on]\n    Nobody can read it.\n    Local models · Your own Google Cloud\n",
-		sidecar.ModelTierLight.Words() + "  [on]\n    The holder of the machine could.\n    Chutes (new)\n    Chutes isn't available for your network yet",
+		sidecar.ModelTierLight.Words() + "  [on]\n    The holder of the machine could.\n    Chutes (new)\n    Chutes isn't available for your network, because",
 		sidecar.ModelTierNotPrivate.Words() + "  [off: Ada turned this off for your team]\n",
 		"    Your ChatGPT plan · Your connected Claude Code · Web search by Parallel · Your own provider keys\n",
 		"A model reads what you send it.\n",

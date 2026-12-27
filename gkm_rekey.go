@@ -9,7 +9,9 @@
 //
 //	generation  the one EvsRepo's writes seal to when the job begins, from GkmClient.EnsureWritable, which rotates
 //	            first when a shrink is not covered; the job is done when every file it walked has a chain whose every
-//	            record is of that generation or a newer one
+//	            record is of that generation or a newer one. A job whose repo rotated meanwhile begins its scope anew at
+//	            the newer generation, whether it was stopped and is asked for again or comes to its end, since the files
+//	            it had brought to the older one are open to whoever a removal since took the repo from
 //	walk        each ref named, each path named on it, depth first with a directory's children in name order; a file
 //	            whose chain is already wholly of the generation is left as it stands, so a second run writes nothing
 //	pushes      a push carries at most PushEntryWriteCount entry writes, 1,024, and at most PushByteCount of content,
@@ -117,8 +119,8 @@ type GkmRekeySettings struct {
 	// The most content one push holds before it is sent: 64 MiB, which bounds what the job keeps open at once
 	// whatever the files' sizes. A file past it goes in a push of its own.
 	PushByteCount int64
-	// How many times a push refused because its paths moved is read and built again before the job stops with
-	// ErrGkmRekeyMoved: 3. A stopped job resumes from its record.
+	// How many times a push refused because its paths moved, or that the repo's other writers overtook at every plan, is
+	// read and built again before the job stops with ErrGkmRekeyMoved: 3. A stopped job resumes from its record.
 	MovedRetryCount int
 }
 
@@ -385,8 +387,9 @@ func (self *GkmRekey) Progress(repoId Id) (*GkmRekeyProgress, bool, error) {
 	return progress, true, nil
 }
 
-// Takes the repo's slot and readies its run: the unfinished record when request names its scope or none, else a
-// new record at the generation writes seal to now.
+// Takes the repo's slot and readies its run: the unfinished record when request names its scope or none and writes
+// still seal to its generation, else a new record at the generation they seal to now, over the unfinished job's scope
+// where request names none.
 func (self *GkmRekey) begin(ctx context.Context, request *GkmRekeyRequest) (*gkmRekeyRun, error) {
 	if request == nil || request.RepoId == (Id{}) {
 		return nil, fmt.Errorf("%w: a rekey names its repo", ErrEvsWriteInvalid)
@@ -423,15 +426,19 @@ func (self *GkmRekey) begin(ctx context.Context, request *GkmRekeyRequest) (*gkm
 		if refNames == nil {
 			refNames = [][]byte{EvsMainRefName}
 		}
-		if record != nil && !record.Done && (unscoped || gkmRekeySameScope(record, refNames, paths)) {
-			run.record = record
-			return nil
+		resumes := record != nil && !record.Done && (unscoped || gkmRekeySameScope(record, refNames, paths))
+		if resumes {
+			refNames, paths = record.RefNames, record.Paths
 		}
-		// a new job: the generation its writes seal to, which EnsureWritable rotates to first when a shrink or
-		// an expiry is not covered (§10.6)
+		// the generation the job's writes seal to, which EnsureWritable rotates to first when a shrink or an expiry is
+		// not covered (§10.6)
 		repoKey, err := self.args.Evs.args.Gkm.EnsureWritable(ctx, repoId)
 		if err != nil {
 			return err
+		}
+		if resumes && repoKey.Generation() <= record.Generation {
+			run.record = record
+			return nil
 		}
 		now := self.clock.Now().UnixMilli()
 		run.record = &gkmRekeyRecord{
@@ -636,8 +643,37 @@ func (self *gkmRekeyRun) closeBatch() {
 	self.listedPaths = nil
 }
 
-// Walks every ref from the record's position, and marks the record done.
+// Walks the record's scope, and marks the record done once writes still seal to its generation. Where the repo rotated
+// as the job ran, the files brought to the older generation are walked again with the rest of the scope, those written
+// since being current.
 func (self *gkmRekeyRun) walk(ctx context.Context) error {
+	for {
+		if err := self.walkRefs(ctx); err != nil {
+			return err
+		}
+		repoKey, err := self.rekey.args.Evs.args.Gkm.EnsureWritable(ctx, self.repoId)
+		if err != nil {
+			return err
+		}
+		done := false
+		err = self.update(func(record *gkmRekeyRecord) {
+			if done = repoKey.Generation() <= record.Generation; done {
+				record.Done = true
+				return
+			}
+			*record = gkmRekeyRecord{
+				Version: gkmRekeyRecordVersion, Generation: repoKey.Generation(), RefNames: record.RefNames, Paths: record.Paths,
+				StartedAtMs: record.StartedAtMs,
+			}
+		})
+		if err != nil || done {
+			return err
+		}
+	}
+}
+
+// Walks every ref from the record's position to the last.
+func (self *gkmRekeyRun) walkRefs(ctx context.Context) error {
 	for {
 		refIndex, refNames := func() (int, [][]byte) {
 			self.recordLock.Lock()
@@ -645,7 +681,7 @@ func (self *gkmRekeyRun) walk(ctx context.Context) error {
 			return self.record.RefIndex, self.record.RefNames
 		}()
 		if len(refNames) <= refIndex {
-			break
+			return nil
 		}
 		skipReason, err := self.walkRef(ctx, refNames[refIndex])
 		if err != nil {
@@ -663,7 +699,6 @@ func (self *gkmRekeyRun) walk(ctx context.Context) error {
 			return err
 		}
 	}
-	return self.update(func(record *gkmRekeyRecord) { record.Done = true })
 }
 
 // Walks one ref's named paths past the record's position. A ref this sidecar cannot write is not walked, and the
@@ -975,10 +1010,11 @@ func gkmRekeyLeftRefusal(err error, path string) bool {
 	return errors.As(err, &ruleErr) && ruleErr.Detail == EvsPrefixDetailRefused && ruleErr.Path != "" && ruleErr.Path == path
 }
 
-// Pushes the batch, every file a forced checkpoint held to the version it was read at, and only then moves the
-// record's position to its last path. A push refused because a path moved reads the batch again and pushes what
-// still needs it. A path the planner refuses under the repo's prefix rules, a set having come in force since the job
-// asked, is left and the rest pushed, with no read again: one file does not refuse the push.
+// Pushes the batch, every file a forced checkpoint held to the version it was read at, and only then moves the record's
+// position to its last path. A push refused because a path moved, or that the repo's other writers overtook at every
+// plan, reads the batch again and pushes what still needs it. A path the planner refuses under the repo's prefix rules,
+// a set having come in force since the job asked, is left and the rest pushed, with no read again: one file does not
+// refuse the push.
 func (self *gkmRekeyRun) pushBatch(ctx context.Context) error {
 	if len(self.batch) == 0 {
 		return nil
@@ -1007,7 +1043,8 @@ func (self *gkmRekeyRun) pushBatch(ctx context.Context) error {
 			self.counted(left.path, &self.leftCount)
 			continue
 		}
-		if !errors.Is(err, ErrEvsPathMoved) && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT) {
+		if !errors.Is(err, ErrEvsPathMoved) && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT) &&
+			!evsWriteOvertaken(err) && !evsReadOvertaken(err) {
 			return err
 		}
 		if self.rekey.settings.MovedRetryCount <= moved {

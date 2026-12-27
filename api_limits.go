@@ -58,7 +58,29 @@ func quotaLocalPlanLimit(limits *QuotaLimits, limitKey string) int64 {
 // not the route's. A key the answer lacks reads 0, not included, so a limit this build does not know fails
 // closed. Never the packet path.
 func (self *SidecarApi) Limits(ctx context.Context) (*QuotaLimits, error) {
-	answer := &QuotaLimits{}
+	answer, err := self.limitsAnswer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &answer.QuotaLimits, nil
+}
+
+// The body whole: QuotaLimits, and beside it what is no field of the limits every device and host reads.
+type sidecarLimitsAnswer struct {
+	QuotaLimits
+	// the reason for a grace, which api gives only a device whose person may see the network's billing (§20.7):
+	// StorageGraceReasonPaymentFailed in a lapse, else ""
+	GraceReason string `json:"grace_reason"`
+	// api's database was restored from a backup of this time, in unix milliseconds, from which it may miss what was
+	// written. Where the network keeps its own log, a device sends the removals that it signed since then again
+	// (identity_remove_again.go). 0 for never
+	RestoredSinceMs int64 `json:"restored_since_ms"`
+}
+
+// Limits, with what stands beside them. A reason for a grace this build does not know, or one beside another kind, reads
+// as none, so no app claims a failed payment on a word it cannot read.
+func (self *SidecarApi) limitsAnswer(ctx context.Context) (*sidecarLimitsAnswer, error) {
+	answer := &sidecarLimitsAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     sidecarLimitsRoute,
 		operation: "limits",
@@ -93,6 +115,9 @@ func (self *SidecarApi) Limits(ctx context.Context) (*QuotaLimits, error) {
 		if !isSidecarApiCode(limitKey) || limit < -1 {
 			return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 		}
+	}
+	if answer.GraceKind != StorageGraceKindLapse || answer.GraceReason != StorageGraceReasonPaymentFailed {
+		answer.GraceReason = ""
 	}
 	return answer, nil
 }

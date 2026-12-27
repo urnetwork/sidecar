@@ -8,8 +8,7 @@
 //
 // off keeps every version written while versioning was on and keeps only the newest from then on; on starts history at
 // the version it writes. A file another write replaced while the command read it fails the push with its 409, which is
-// printed as it is: the command never writes older content over a newer version. Outside §19.11's format2 gate off is
-// refused and nothing is sent. Paths and globs are the person's own and go only between ur and its daemon on this
+// printed as it is: the command never writes older content over a newer version. Paths and globs are the person's own and go only between ur and its daemon on this
 // device.
 
 package cli
@@ -34,6 +33,8 @@ func init() {
 
 // What ur evs versioning asks: the repo, a ref's name, the paths and globs, and on or off.
 type urEvsVersioningParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network    string   `json:"network,omitempty"`
 	RepoId     string   `json:"repo_id"`
 	Ref        string   `json:"ref,omitempty"`
 	Paths      []string `json:"paths"`
@@ -90,7 +91,7 @@ func urEvsVersioningMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, params); err != nil {
 				return nil, err
 			}
-			_, repo, _, err := urEvsRepoOf(evs, &urEvsRepoParams{RepoId: params.RepoId})
+			_, repo, _, err := urEvsRepoOf(evs, &urEvsRepoParams{Network: params.Network, RepoId: params.RepoId})
 			if err != nil {
 				return nil, err
 			}
@@ -110,7 +111,9 @@ func urEvsVersioningMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // Runs ur evs versioning: its params from the options, and each line of the daemon's answer printed.
 func runUrEvsVersioning(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &urEvsVersioningParams{RepoId: urOptionString(options, "<repo_id>"), Versioning: sidecar.EvsVersioningOff}
+	params := &urEvsVersioningParams{
+		Network: urOptionString(options, "--network"), RepoId: urOptionString(options, "<repo_id>"), Versioning: sidecar.EvsVersioningOff,
+	}
 	if _, err := sidecar.EvsGitRepoOf("id:" + params.RepoId); err != nil {
 		return fmt.Errorf("%q is no repo id", params.RepoId)
 	}

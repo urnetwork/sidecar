@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/connect"
 )
 
 const testAgentStatusPublicationTrip = 250 * time.Millisecond
@@ -20,7 +22,7 @@ func newTestAgentStatusPublication(t *testing.T, ctx context.Context) (*testAgen
 	env.writer.Close()
 	writer := &AgentStatusWriter{
 		client: func() (*AgentsClient, error) { return env.laptop, nil }, settings: env.world.settings,
-		clock: env.world.timers, ctx: ctx, lines: map[AgentName]*agentStatusLine{},
+		clock: env.world.timers, ctx: ctx, settled: connect.NewMonitor(), lines: map[AgentName]*agentStatusLine{},
 	}
 	return env, writer
 }

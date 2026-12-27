@@ -39,7 +39,8 @@ func (self *Sidecar) OpenModelExit(ctx context.Context, selector string) (*Model
 	if err != nil || id == (Id{}) || selector != "sidecar:"+id.String() || ctx.Err() != nil {
 		return nil, ErrServiceEgressUnavailable
 	}
-	state, installed, err := self.computePolicySnapshot()
+	// as the call's route waited for it (modelEgressRoute): what was read since may have taken a while
+	state, installed, err := self.settledPolicySnapshot(ctx)
 	if err != nil || id == installed.self.Id || !slices.Contains(self.ModelExitIds(ctx), id) {
 		return nil, ErrServiceEgressUnavailable
 	}

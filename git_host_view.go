@@ -179,7 +179,6 @@ var gitHostRefusals = []gitRefusal{
 	{err: ErrGitHostOff, code: GitHostCodeOff, message: "Your team has turned off git hosts outside URnetwork."},
 	{err: ErrComputePolicyUnread, code: GitHostCodePolicyUnread, message: "This device hasn't read the network's settings yet. Try again in a moment."},
 	{err: ErrGitHostDevice, code: GitHostCodeDevice, message: "SSH keys can be used and changed only on your own phones and computers."},
-	{err: errGitHostVersionless, code: GitHostCodeNetwork, message: "This network can't keep SSH keys yet."},
 	{err: ErrGitHostAddressNotSsh, code: GitHostCodeAddressNotSsh, message: "Git hosts are reached by SSH only. Write the address as git@<host>:<owner>/<name>."},
 	{err: ErrGitHostAddressInvalid, code: GitHostCodeAddress, message: "That isn't a git address. Write it as git@<host>:<owner>/<name>."},
 	{err: ErrGitHostKeyChanged, code: GitHostCodeHostChanged, message: "This host shows another key than the one you confirmed. Ask who runs it before you remove the old one."},

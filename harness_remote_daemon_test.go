@@ -100,6 +100,46 @@ func TestHarnessRemoteDaemonSession(t *testing.T) {
 	}
 }
 
+// A person's act on a host whose link is down and that can't be dialed reaches their terminal as reconnecting, by
+// name: a refusal there would say that the act isn't theirs.
+func TestHarnessRemoteDaemonSaysReconnecting(t *testing.T) {
+	core, _, name, _, _ := testHarnessRemoteControl(t)
+	network := *core.NetworkId()
+	remote := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return true }, nil, func() []DaemonNetwork {
+		return []DaemonNetwork{{Sidecar: core, NetworkId: network}}
+	})
+	done := make(chan struct{})
+	defer close(done)
+	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: network, SessionDone: done, Confirmed: true, Hello: &DaemonHello{PeerPid: 12}}
+	act := func(operation, view string) (*HarnessRemoteReply, error) {
+		t.Helper()
+		raw, err := json.Marshal(&HarnessRemoteParams{Network: "example", Operation: operation, Harness: name, View: view, Body: json.RawMessage(`{}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call.Params = raw
+		result, err := remote.handle(t.Context(), call)
+		if err != nil {
+			return nil, err
+		}
+		return result.(*HarnessRemoteReply), nil
+	}
+	opened, err := act("manage", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := harnessWatchId(opened.View)
+	host := remote.control(call).views[id].link.host
+	host.lock.Lock()
+	link := host.link
+	host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") }
+	host.lock.Unlock()
+	link.Close()
+	if _, err := act("manage", opened.View); !errors.Is(err, ErrHarnessRemoteReconnecting) {
+		t.Fatalf("an act on a host that can't be reached: %v", err)
+	}
+}
+
 // A preview cannot escape its original peer process and connection.
 // Re-evaluate the person gate after review and before every filing.
 func TestHarnessRemoteDaemonKey(t *testing.T) {

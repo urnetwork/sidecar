@@ -67,27 +67,42 @@ func featuredImportReview(policy ProgramImportPolicy, reference *ProgramImportRe
 	return review, nil
 }
 
-// All enabled items must correspond to reviewed skill folders. Pack setup,
-// hooks and additional tools remain off. A missing or shadowed skill blocks
-// this preview before any personal gate is requested.
+// Which of the pack's items the entry turns on, and whether the pack has every
+// folder and item the entry names. A release's builder selects by it too.
+func (self *ProgramFeaturedSkill) items(found *importDetection) (map[string]bool, bool) {
+	folders := map[string]bool{}
+	for _, folder := range self.Folders {
+		folders[folder.Path] = true
+	}
+	read := map[string]string{}
+	for _, item := range self.On {
+		read[item.Path] = item.Kind
+	}
+	pending := maps.Clone(folders)
+	items := map[string]bool{}
+	for _, item := range found.items {
+		on := folders[item.Folder] && (item.Kind == "skill" || item.Kind == read[item.Path])
+		items[item.Path] = on
+		if on {
+			delete(pending, item.Folder)
+			delete(read, item.Path)
+		}
+	}
+	return items, len(pending) == 0 && len(read) == 0
+}
+
+// All enabled items must correspond to reviewed skill folders or to items whose
+// file a person read for the release. Pack setup and everything else remain off.
+// A missing or shadowed item blocks this preview before any personal gate is
+// requested.
 func (self *featuredReview) configure(found *importDetection, checkout *importCheckout, options *ProgramImportOptions) error {
 	pin := &self.Pin
 	options.Name = pin.Name
 	options.Harness = pin.Harness
 	options.Repo = pin.RepoBinding
-	options.Items = map[string]bool{}
-	pending := map[string]bool{}
-	for _, folder := range pin.Folders {
-		pending[folder.Path] = true
-	}
-	for _, item := range found.items {
-		on := item.Kind == "skill" && pending[item.Folder]
-		options.Items[item.Path] = on
-		if on {
-			delete(pending, item.Folder)
-		}
-	}
-	if len(pending) != 0 {
+	options.Env = maps.Clone(pin.Env)
+	var ok bool
+	if options.Items, ok = pin.items(found); !ok {
 		return errFeaturedInvalid
 	}
 	hosts := maps.Clone(checkout.hosts)
@@ -104,6 +119,12 @@ func (self *featuredReview) configure(found *importDetection, checkout *importCh
 // Show exactly what Get will bind. The actual checkout is read by immutable
 // commit, so a moved branch never changes the selected release.
 func (self *ProgramSettings) PreviewFeaturedSkill(ctx context.Context, name string) (*ProgramPackReview, error) {
+	return self.previewFeatured(ctx, name, ProgramImportOptions{})
+}
+
+// PreviewFeaturedSkill with the model, size, network, idle stop, setup time and budget the person chose. configure sets the rest from
+// the pin, whatever options says.
+func (self *ProgramSettings) previewFeatured(ctx context.Context, name string, options ProgramImportOptions) (*ProgramPackReview, error) {
 	if self == nil || self.ImportHost == nil {
 		return nil, ErrProgramImportUnavailable
 	}
@@ -119,7 +140,7 @@ func (self *ProgramSettings) PreviewFeaturedSkill(ctx context.Context, name stri
 	if err != nil {
 		return nil, err
 	}
-	return checkout.reviewEntry(ctx, source, self.ImportHost, ProgramImportOptions{}, review)
+	return checkout.reviewEntry(ctx, source, self.ImportHost, options, review)
 }
 
 // Check each result against the pinned package, with no fallback to a

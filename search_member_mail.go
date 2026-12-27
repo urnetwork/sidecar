@@ -5,12 +5,13 @@ package sidecar
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The active member mailbox must be bound to the same enrolled EVS client. Resolving the join opens no remote view.
-func (self *memberSearchSource) mailJoin() *MailSearchJoin {
+// The active member's mail client, where it is bound to the same enrolled EVS client; nil for none.
+func (self *memberSearchSource) mailClient() *MailClient {
 	mail, _ := self.host.running.mail.Load().(*MailClient)
 	if mail == nil {
 		return nil
@@ -19,10 +20,82 @@ func (self *memberSearchSource) mailJoin() *MailSearchJoin {
 	if err != nil || binding.Evs != self.evs {
 		return nil
 	}
+	return mail
+}
+
+// What this device holds of a mail hit beyond its row: the i/ entry its message list has already read, whose start is
+// the hit's snippet (§16.10's doc tables). Nil on a device with no mail of its own; no hit makes it read the store.
+func (self *memberSearchSource) display(Id, Id) SearchDisplaySource {
+	mail := self.mailClient()
+	if mail == nil {
+		return nil
+	}
+	return mail.SearchDisplay()
+}
+
+// The active member mailbox must be bound to the same enrolled EVS client. Resolving the join opens no remote view.
+func (self *memberSearchSource) mailJoin() *MailSearchJoin {
+	mail := self.mailClient()
+	if mail == nil {
+		return self.sharedMailJoin()
+	}
 	join, err := mail.searchJoin()
 	if err != nil {
 		return nil
 	}
+	return join
+}
+
+// The mailbox a share alone opens to this ephemeral device, a quick burner (§18.8): false for every other device, whose
+// member's mail is its own client's to hold.
+func sharedMailboxOf(acl *AclState, sidecarId Id, now time.Time) (Id, bool) {
+	device := acl.sidecarState(sidecarId)
+	if device == nil || !device.ephemeral {
+		return Id{}, false
+	}
+	for _, repoId := range acl.RepoIds() {
+		if row := acl.Repo(repoId); row.GetKind() != protocol.RepoKind_REPO_KIND_MAILBOX || !mailRepoOwnedBy(row, device.memberId) {
+			continue
+		}
+		access := acl.EvsAccess(AclSidecarSubject(sidecarId), repoId, AclTokenAudienceEvs, now)
+		if access.Rights.Has(AclEvsRead) && access.Reason == AclReasonEvsShare {
+			return repoId, true
+		}
+	}
+	return Id{}, false
+}
+
+// A quick burner runs no mail client. Its join reads the flags of the one mailbox its share opens, and passes over what
+// the mailbox refers to in a group's repo, which no share opens to it.
+func (self *memberSearchSource) sharedMailJoin() *MailSearchJoin {
+	state := self.state()
+	if state == nil {
+		return nil
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil
+	}
+	mailbox, ok := sharedMailboxOf(acl, self.record.writer.sidecarId, self.host.running.clock.Now())
+	if !ok {
+		return nil
+	}
+	self.sharedLock.Lock()
+	defer self.sharedLock.Unlock()
+	if self.sharedJoin != nil && self.sharedJoin.source.MailboxId == mailbox {
+		return self.sharedJoin
+	}
+	settings := DefaultMailSettings()
+	join, err := NewMailSearchJoin(&MailSearchJoinArgs{
+		View: &MailViewArgs{
+			MailboxId: mailbox, Mailbox: newMailEvsStore(self.evs.Repo(mailbox), nil, settings.Store), Settings: settings.Store,
+		},
+		Settings: settings.Search, Clock: self.host.running.clock,
+	})
+	if err != nil {
+		return nil
+	}
+	self.sharedJoin = join
 	return join
 }
 
@@ -56,6 +129,44 @@ func (join *MailSearchJoin) pinRepo(repo Id) func() bool {
 	}
 }
 
+// Whether the last whole table read names repo, however long ago that was and whatever was written since.
+func (join *MailSearchJoin) names(repo Id) bool {
+	join.stateLock.Lock()
+	defer join.stateLock.Unlock()
+	return !join.syncedAt.IsZero() && (join.reader.args.MailboxId == repo || slices.Contains(join.groupIds, repo))
+}
+
+// What a remote search of this member's mail is served under: the last whole table names repo. Its age does not count,
+// as it does for a local search: the requester joins its own flags and erasures to each hit
+// (search_member_requester_rows.go), a query never makes this device read, and an indexer nobody searches on would
+// otherwise refuse all but the seconds after each resync.
+func (self *memberSearchSource) servedMail(repo Id) func() bool {
+	join := self.mailJoin()
+	if join == nil || !join.names(repo) {
+		return nil
+	}
+	return func() bool { return self.mailJoin() == join && join.names(repo) }
+}
+
+// Whether this device keeps the index of repo's mail: the member's mail names it, where a message that lands during a
+// round ends no more than the table's age does; or this is the network's indexer enclave, which has no table of flags,
+// and the mailbox's owner let it in (DESIGN-COMPUTE 11.10).
+func (self *memberSearchSource) syncsMail(state *ConfigState, acl *AclState, repo Id, now time.Time) bool {
+	return self.servedMail(repo) != nil || state.enclaveMailboxSeat(acl, self.record.writer.sidecarId, repo, now.UnixMilli())
+}
+
+// Whether repo is a mailbox its owner let this device, the network's indexer enclave, into (DESIGN-COMPUTE 11.10). A
+// member's device reads its mailbox's main ref for the member's mail, which pins it. The enclave has no mail to read
+// there, so nothing but search asks it for the ref.
+func (self *memberSearchSource) seatedMailbox(repo *SearchScopeRepo) bool {
+	state := self.state()
+	if state == nil || repo.Kind != protocol.RepoKind_REPO_KIND_MAILBOX {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && state.enclaveMailboxSeat(acl, self.record.writer.sidecarId, repo.RepoId, self.host.running.clock.Now().UnixMilli())
+}
+
 // Search joins only the current bound member's flags and reads them from RAM.
 func (self *memberSearchSource) MailFlags(ctx context.Context, repo Id, month MailYearMonth, message Id) (*SearchMailFlags, bool, error) {
 	join := self.mailJoin()
@@ -72,7 +183,7 @@ func (self *SearchEngine) refreshScope(ctx context.Context, requested *Id) error
 		if state == nil {
 			return ErrSidecarSearchUnavailable
 		}
-		if requested == nil || state.Repo(*requested).GetKind() == protocol.RepoKind_REPO_KIND_MAILBOX || AclRepoIsInbox(state.Repo(*requested)) {
+		if requested == nil || searchRepoHoldsMail(state, *requested) {
 			if join := source.mailJoin(); join != nil {
 				if err := join.Sync(ctx); err != nil {
 					// An incomplete member flag table keeps its repos out; a failure does not strand unrelated files.
@@ -88,6 +199,89 @@ func (self *SearchEngine) refreshScope(ctx context.Context, requested *Id) error
 	}
 	_, err := self.args.Scope.Repos(ctx)
 	return err
+}
+
+// Reads the member's mail table again for a round of repo's index, where repo holds mail. The write a round answers
+// is what made the table stale, and nothing else reads it before the app's next foreground or the hourly resync.
+func (self *memberSearchSource) syncMail(ctx context.Context, repo Id) error {
+	state := self.state()
+	if state == nil {
+		return nil
+	}
+	join := self.mailJoin()
+	if join == nil || !searchRepoHoldsMail(state, repo) {
+		return nil
+	}
+	return join.Sync(ctx)
+}
+
+// Whether the signed row makes repo a mailbox or a group's inbox.
+func searchRepoHoldsMail(state *ConfigState, repo Id) bool {
+	row := state.Repo(repo)
+	return row.GetKind() == protocol.RepoKind_REPO_KIND_MAILBOX || AclRepoIsInbox(row)
+}
+
+// Reads the member's mail table again beside a new search whose scope may hold mail, as MailClient.Search does before
+// each of its own: past MailSearchSettings.RefreshInterval the table joins no hit, and the mailbox would stay out of
+// every search until the next resync. The read is of the whole table and names nothing of the query (I-19). The search
+// waits for it, within its one wait, since a person who searches everything looks for mail too. One that names no mail
+// repo waits for no read older than that: with the store out of reach the read waits for it, and each search typed
+// meanwhile would stand as long again. The read itself outlasts the search, for the next one.
+func (self *SearchEngine) refreshMail(ctx context.Context, repoIds []Id) {
+	source, ok := self.args.Scope.(*memberSearchSource)
+	if !ok {
+		return
+	}
+	state, join := source.state(), source.mailJoin()
+	if state == nil || join == nil || join.fresh() {
+		return
+	}
+	named := slices.ContainsFunc(repoIds, func(repo Id) bool { return searchRepoHoldsMail(state, repo) })
+	if 0 < len(repoIds) && !named {
+		return
+	}
+	synced, startedAt := source.host.syncMail(join)
+	wait := searchSyncWaitOf(ctx)
+	if wait == nil {
+		return
+	}
+	var late <-chan time.Time
+	if !named {
+		left := wait.remaining() - self.clock.Now().Sub(startedAt)
+		if left <= 0 {
+			return
+		}
+		late = self.clock.After(left)
+	}
+	waitCtx, release := wait.bound(ctx)
+	defer release()
+	select {
+	case <-synced:
+	case <-late:
+	case <-waitCtx.Done():
+	}
+}
+
+// The host's one read of the mail table for searches, started where none runs, and when it started; it closes when that
+// read ends. A read that failed leaves the table stale, so the next search starts another.
+func (self *memberSearchHost) syncMail(join *MailSearchJoin) (<-chan struct{}, time.Time) {
+	self.mailSyncLock.Lock()
+	defer self.mailSyncLock.Unlock()
+	if self.mailSynced != nil {
+		return self.mailSynced, self.mailSyncStartedAt
+	}
+	synced := make(chan struct{})
+	self.mailSynced, self.mailSyncStartedAt = synced, self.running.clock.Now()
+	go func() {
+		defer func() {
+			self.mailSyncLock.Lock()
+			defer self.mailSyncLock.Unlock()
+			self.mailSynced = nil
+			close(synced)
+		}()
+		join.Sync(self.ctx)
+	}()
+	return synced, self.mailSyncStartedAt
 }
 
 // Only the authenticated remote corpus can supply this witness. An
@@ -110,6 +304,11 @@ func (self *memberSearchSource) holdMailbox(repo *SearchScopeRepo, state *Config
 			held = current
 		}
 	}
+	holdMailboxRefs(repo, held)
+}
+
+// Admits repo's refs only while held stands; nil leaves them out.
+func holdMailboxRefs(repo *SearchScopeRepo, held func() bool) {
 	if held == nil {
 		for _, ref := range repo.Refs {
 			ref.Unbuilt = true

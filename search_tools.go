@@ -18,6 +18,9 @@
 //	          landed, with complete false and next_cursor; hits past limit go back to the cursor, first on its next
 //	          page, so no page is revised; a cursor of another session or a forged one is refused, and one an erasure,
 //	          a CUT, a drop or a lost read in scope ended answers cursor_expired
+//	anew      a call that names no cursor has shown nothing yet: where its search ends so before it answers, as when
+//	          somebody turns a repo's index off meanwhile, it begins another over what the index holds now, inside the
+//	          same wait, up to SearchToolSettings.RestartCount times
 //	group_by  a call collects up to HitMaxCount hits and groups those (search_group.go), limit counting groups; the
 //	          hits ride in the groups' tops, and a next_cursor groups the hits after them on its own
 //	trust     each hit judged for the reader (search_trust.go): untrusted text withheld as stubs unless include, whose
@@ -37,10 +40,10 @@
 //	          progress; none once the call returns (§16.10's async row)
 //	status    per repo the engine's status (§18.5's SidecarSearchStatus), no requester and no query
 //
-// Not built yet, each refused with constant text rather than narrowed in silence: scope all, which fans out over every
-// network the daemon hosts (daemon_search_all.go, the daemon's); a named ref; and remote serving counters in
-// search_status, which wait on SEARCH-M10-32's served record. verify none checks as local does, since the engine checks
-// only text this host already holds.
+// scope all fans out over every network the daemon hosts, for a person's terminal alone (daemon_search_all.go), and is
+// refused here, where every call is one network's. search_status gives no remote serving counters. verify none checks as
+// local does, since the engine checks only text this host already holds; a check that opens files is the terminal's
+// (search_verify.go).
 //
 // The search tools are R: they file no request, sign nothing and are never evidence. Queries, hits and cursors are
 // never logged (I-13). Safe for concurrent use as the engine is.
@@ -65,7 +68,7 @@ var (
 	// A search tool's argument outside what §16.10 takes. Constant text: it never echoes an argument.
 	ErrSearchToolArguments = errors.New("search: an argument that search doesn't take: a query or filters, and scope, group_by, sort, verify, untrusted, limit and wait_ms within their ranges")
 	// A network-bound tool was asked to search every network the daemon hosts.
-	ErrSearchToolUnbuilt = errors.New("search: all-network scope requires a host-wide search session")
+	ErrSearchToolUnbuilt = errors.New("search: one network at a time here; a person can search all of them with ur search --scope all")
 )
 
 // What a search tool call holds to (§16.10's search in row).
@@ -82,6 +85,8 @@ type SearchToolSettings struct {
 	// Hits a cursor keeps for their ids to open, the oldest forgotten first: 4,096, past what a cursor's pages give
 	// in its ten minutes at 100 hits a call. Positive.
 	OpenHitCount int
+	// How often a call begins its search anew where the first one ended before it answered: 3. None or more.
+	RestartCount int
 	// A sign-in hit's stand-in snippet, and each display field it masks, hold within §16.10's result row: a snippet at
 	// most 200 B and a field at most 256 B, the wire's (SearchWireSettings' SnippetMaxByteCount and
 	// HitFieldTextMaxByteCount). Positive.
@@ -94,14 +99,14 @@ func DefaultSearchToolSettings() *SearchToolSettings {
 	wire := DefaultSearchWireSettings()
 	return &SearchToolSettings{
 		HitCount: 20, HitMaxCount: 100, GroupCount: 10, GroupMaxCount: 50, Wait: 2 * time.Second, WaitMax: 25 * time.Second,
-		OpenHitCount: 4096, SnippetMaxByteCount: wire.SnippetMaxByteCount, FieldMaxByteCount: wire.HitFieldTextMaxByteCount,
+		OpenHitCount: 4096, RestartCount: 3, SnippetMaxByteCount: wire.SnippetMaxByteCount, FieldMaxByteCount: wire.HitFieldTextMaxByteCount,
 	}
 }
 
 // Refuses values no call can run on.
 func (self *SearchToolSettings) check() error {
 	if self.HitCount <= 0 || self.HitMaxCount < self.HitCount || self.GroupCount <= 0 || self.GroupMaxCount < self.GroupCount ||
-		self.Wait <= 0 || self.WaitMax < self.Wait || self.OpenHitCount <= 0 || self.SnippetMaxByteCount <= 0 || self.FieldMaxByteCount <= 0 {
+		self.Wait <= 0 || self.WaitMax < self.Wait || self.OpenHitCount <= 0 || self.RestartCount < 0 || self.SnippetMaxByteCount <= 0 || self.FieldMaxByteCount <= 0 {
 		return fmt.Errorf("%w: the search tools' bounds", errInvalidSettings)
 	}
 	return nil
@@ -126,33 +131,37 @@ type SearchToolFilters struct {
 
 // search's arguments, the MCP tool's and the control method's alike.
 type SearchToolArgs struct {
-	Query     string             `json:"query,omitempty"`
-	Scope     string             `json:"scope,omitempty"`
-	Repos     []string           `json:"repos,omitempty"`
-	Ref       string             `json:"ref,omitempty"`
-	Filters   *SearchToolFilters `json:"filters,omitempty"`
-	GroupBy   string             `json:"group_by,omitempty"`
-	Sort      string             `json:"sort,omitempty"`
-	Latest    bool               `json:"latest,omitempty"`
-	More      bool               `json:"more,omitempty"`
-	Verify    string             `json:"verify,omitempty"`
-	Untrusted string             `json:"untrusted,omitempty"`
-	Fuzzy     bool               `json:"fuzzy,omitempty"`
-	Regex     bool               `json:"regex,omitempty"`
-	Limit     int                `json:"limit,omitempty"`
-	WaitMs    *int               `json:"wait_ms,omitempty"`
-	Cursor    string             `json:"cursor,omitempty"`
+	Query   string             `json:"query,omitempty"`
+	Scope   string             `json:"scope,omitempty"`
+	Repos   []string           `json:"repos,omitempty"`
+	Ref     string             `json:"ref,omitempty"`
+	Filters *SearchToolFilters `json:"filters,omitempty"`
+	GroupBy string             `json:"group_by,omitempty"`
+	Sort    string             `json:"sort,omitempty"`
+	Latest  bool               `json:"latest,omitempty"`
+	More    bool               `json:"more,omitempty"`
+	Verify  string             `json:"verify,omitempty"`
+	// spam and trash: the mail that a search leaves out unless asked (search_include.go).
+	Include   []string `json:"include,omitempty"`
+	Untrusted string   `json:"untrusted,omitempty"`
+	Fuzzy     bool     `json:"fuzzy,omitempty"`
+	Regex     bool     `json:"regex,omitempty"`
+	Limit     int      `json:"limit,omitempty"`
+	WaitMs    *int     `json:"wait_ms,omitempty"`
+	Cursor    string   `json:"cursor,omitempty"`
 }
 
 // search_agents' arguments.
 type SearchAgentsToolArgs struct {
-	Task      string   `json:"task,omitempty"`
-	Since     string   `json:"since,omitempty"`
-	Until     string   `json:"until,omitempty"`
-	Repos     []string `json:"repos,omitempty"`
-	Untrusted string   `json:"untrusted,omitempty"`
-	Limit     int      `json:"limit,omitempty"`
-	WaitMs    *int     `json:"wait_ms,omitempty"`
+	Task  string   `json:"task,omitempty"`
+	Since string   `json:"since,omitempty"`
+	Until string   `json:"until,omitempty"`
+	Repos []string `json:"repos,omitempty"`
+	// Also the older index, all, fetching what this device lacks of it; with no since, from the start.
+	More      bool   `json:"more,omitempty"`
+	Untrusted string `json:"untrusted,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	WaitMs    *int   `json:"wait_ms,omitempty"`
 }
 
 // search_status' arguments.
@@ -164,7 +173,8 @@ type SearchStatusToolArgs struct {
 type SearchToolDoc struct {
 	// file, message, entry, run or announcement.
 	Type string `json:"type"`
-	// The doc_key in hex: opaque, the same on every reader.
+	// The doc_key in hex: opaque, the same on every reader. Empty where SearchToolEnv.ScreenedWhole would refuse the
+	// answer for it.
 	Key string `json:"key"`
 }
 
@@ -264,6 +274,9 @@ type SearchToolStatus struct {
 	// The lowest trust of what the call shows.
 	Trust        string `json:"trust"`
 	MeteredBytes int64  `json:"metered_bytes"`
+	// The network's store is on another device that does not answer (Community): the search read this device's own copies,
+	// and what changed since it last reached the store is not among them.
+	StoreAway bool `json:"store_away,omitempty"`
 }
 
 // One ref's coverage in a result, or one repo or ref left out and why.
@@ -274,7 +287,8 @@ type SearchToolCoverage struct {
 	IndexedThrough uint64 `json:"indexed_through,omitempty"`
 	LatestFrom     string `json:"latest_from,omitempty"`
 	All            string `json:"all,omitempty"`
-	// Changes not yet searchable; nil where nobody counted them, which is every ref until the count is built.
+	// The ref's recent changes not yet searchable here (§16.10's coverage row), for which a hit may be missing; nil where
+	// nobody counted them.
 	Uncovered *int `json:"uncovered,omitempty"`
 	// searched, or an exclusion's reason.
 	State string `json:"state"`
@@ -297,11 +311,13 @@ type SearchToolResult struct {
 
 // search_agents' result.
 type SearchAgentsToolResult struct {
-	Groups   []*SearchToolGroup `json:"groups"`
-	Counts   SearchToolCounts   `json:"counts"`
-	Complete bool               `json:"complete"`
-	Tainted  bool               `json:"tainted"`
-	Trust    string             `json:"trust"`
+	Groups []*SearchToolGroup `json:"groups"`
+	// As search's: without it, an answer of no groups beside a gap says that nobody works on the task.
+	Coverage []*SearchToolCoverage `json:"coverage"`
+	Counts   SearchToolCounts      `json:"counts"`
+	Complete bool                  `json:"complete"`
+	Tainted  bool                  `json:"tainted"`
+	Trust    string                `json:"trust"`
 	// Proof of the public document ids of the groups' hits (search_mcp_delivery.go); nil has none.
 	delivery *searchMcpDelivery
 }
@@ -362,6 +378,8 @@ type SearchTools struct {
 	allowRepo  func(Id) bool
 	// Classifies only entries already held by the mail client, without opening one.
 	retainedMail func(repoId Id, month MailYearMonth, messageId Id) *MailSignIn
+	// Why the store's holder does not answer, nil while it does (Sidecar.StoreHolderAway); nil where nothing tells.
+	storeAway func() error
 }
 
 // Tools over engine, on networkId, judged for reader (nil judges every hit untrusted); nil settings take
@@ -411,6 +429,7 @@ func (self *Sidecar) SearchTools() (*SearchTools, error) {
 		return nil, err
 	}
 	tools.retainedMail = self.retainedMailSignIn
+	tools.storeAway = self.StoreHolderAway
 	if cache, err := self.SearchCache(); err == nil {
 		tools.addCursor = cache.AddCursor
 	}
@@ -471,6 +490,9 @@ type SearchToolEnv struct {
 	// The person's sign_in_mail switch (§16.4's models key), read at most once a call, at the first hit that shows
 	// sign-in mail (the file header's sign-in row): allow shows such a hit whole; nil, or any other answer, withholds.
 	SignInMail func(ctx context.Context) HarnessSignInMail
+	// The whole answer is refused where Secret holds of any of it, as MCP does. Secret takes most document ids for a
+	// token, so a hit leaves out such an id that no proof vouches for (QD-2160).
+	ScreenedWhole bool
 }
 
 // A tool time as RFC 3339 in UTC, "" for zero.
@@ -519,6 +541,9 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 		request.Scope = SearchAll
 	}
 	var err error
+	if request.IncludeSpam, request.IncludeTrash, err = searchToolIncludeMail(args.Include); err != nil {
+		return nil, err
+	}
 	if request.Repos, err = searchToolRepoIds(args.Repos); err != nil {
 		return nil, err
 	}
@@ -806,13 +831,21 @@ func (self *SearchTools) withholdSignIn(hits []SearchHit, allowed func() bool) {
 	}
 }
 
-// The changes not yet searchable as the tools give them. A local search doesn't count them yet, so a 0 here says only
-// that nobody counted: it is left out, and no one reads it as "all is searchable".
+// The changes not yet searchable as the tools give them. A 0 that nobody counted is left out, so that no one reads it as
+// "all is searchable".
 func searchToolUncoveredOf(count int) *int {
 	if count <= 0 {
 		return nil
 	}
 	return &count
+}
+
+// The same of refs that say whether their changes were counted: a counted 0 is given.
+func searchToolCountedOf(count int, counted bool) *int {
+	if counted {
+		return &count
+	}
+	return searchToolUncoveredOf(count)
 }
 
 // A progress as the tools give it.
@@ -853,11 +886,32 @@ func (self *SearchTools) stream(ctx context.Context, session Id, args *SearchToo
 	return stream, token, nil
 }
 
+// Runs a call that names cursor, empty for a new search, by the time it started, and anew where a new search ended
+// before it answered: see the file header's anew row.
+func searchToolAnew[T any](ctx context.Context, tools *SearchTools, cursor string, call func(started time.Time) (T, error)) (T, error) {
+	started := tools.engine.clock.Now()
+	result, err := call(started)
+	for range tools.settings.RestartCount {
+		if cursor != "" || !errors.Is(err, ErrSearchCursorExpired) || ctx.Err() != nil {
+			break
+		}
+		result, err = call(started)
+	}
+	return result, err
+}
+
 // Runs one search call: see the file header.
 func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *SearchToolArgs) (*SearchToolResult, error) {
 	if env == nil || args == nil {
 		return nil, ErrSearchToolArguments
 	}
+	return searchToolAnew(ctx, self, args.Cursor, func(started time.Time) (*SearchToolResult, error) {
+		return self.search(ctx, env, args, started)
+	})
+}
+
+// One search of a call that started at started.
+func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *SearchToolArgs, started time.Time) (*SearchToolResult, error) {
 	include, err := searchToolInclude(args.Untrusted)
 	if err != nil {
 		return nil, err
@@ -889,14 +943,15 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	if err != nil {
 		return nil, err
 	}
-	reader := self.reader()
-	started := self.engine.clock.Now()
+	wait = max(0, wait-self.engine.clock.Now().Sub(started))
+	reader, opened := self.reader(), self.engine.clock.Now()
 	stream, token, err := self.stream(self.syncWait(ctx, wait), env.Session, args, reader, count)
 	if err != nil {
 		return nil, err
 	}
+	stream.setAdmission(newSearchView(env.ExcludeMail, env.Admit, env.Visible))
 	// the open's own wait for a sync comes out of the call's, so the call still returns by wait_ms
-	wait = max(0, wait-self.engine.clock.Now().Sub(started))
+	wait = max(0, wait-self.engine.clock.Now().Sub(opened))
 	var report func(progress SearchProgress)
 	if env.Report != nil && env.Visible == nil {
 		report = func(progress SearchProgress) {
@@ -939,6 +994,7 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	result.Counts.UntrustedWithheld = withheld.untrustedCount + withheld.secretCount
 	result.Status = SearchToolStatus{
 		Complete: done && whole, TooBroad: progress.TooBroad, Tainted: withheld.untrusted, Trust: string(withheld.trust), MeteredBytes: progress.FetchedBytes,
+		StoreAway: self.storeAway != nil && self.storeAway() != nil,
 	}
 	if done {
 		// no page is left; the cursor stays, its hit ids opening until it idles out
@@ -958,9 +1014,14 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 		}
 	}
 	if stream.scopeEnded() {
+		abandon()
 		return nil, ErrSearchCursorExpired
 	}
-	result.delivery = self.mcpDelivery(env, stream, result, result.mcpHits(), result.Coverage, withheld.hits)
+	if result.delivery = self.mcpDelivery(env, stream, result, result.mcpHits(), result.Coverage, withheld.hits); result.delivery == nil && env.ScreenedWhole {
+		if err := searchMcpUnproven(env.Secret, result.Hits, result.Groups); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
 }
 
@@ -970,7 +1031,8 @@ func searchToolCoverageOf(progress *SearchProgress) []*SearchToolCoverage {
 	for _, coverage := range progress.Coverage {
 		rows = append(rows, &SearchToolCoverage{
 			RepoId: coverage.RepoId.String(), RefId: coverage.RefId.String(), IndexedThrough: coverage.IndexedThrough,
-			LatestFrom: searchToolTime(coverage.LatestFrom), All: coverage.All, State: coverage.State, LeftOut: coverage.LeftOut,
+			Uncovered: searchToolCountedOf(coverage.Uncovered, coverage.UncoveredCounted), LatestFrom: searchToolTime(coverage.LatestFrom), All: coverage.All,
+			State: coverage.State, LeftOut: coverage.LeftOut,
 		})
 	}
 	for _, exclusion := range progress.Excluded {
@@ -988,6 +1050,13 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	if env == nil || args == nil {
 		return nil, ErrSearchToolArguments
 	}
+	return searchToolAnew(ctx, self, "", func(started time.Time) (*SearchAgentsToolResult, error) {
+		return self.agents(ctx, env, args, started)
+	})
+}
+
+// One search of a search_agents call that started at started.
+func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *SearchAgentsToolArgs, started time.Time) (*SearchAgentsToolResult, error) {
 	include, err := searchToolInclude(args.Untrusted)
 	if err != nil {
 		return nil, err
@@ -1003,10 +1072,12 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	if err != nil {
 		return nil, err
 	}
+	wait = max(0, wait-self.engine.clock.Now().Sub(started))
 	reader := self.reader()
 	request := &SearchAgentsRequest{
 		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret,
 		Admit: env.Admit, Visible: env.Visible, ExcludeMail: env.ExcludeMail, Wait: wait, Fold: self.agentsFold, allowRepo: self.allowRepo,
+		More: args.More,
 	}
 	if request.Since, err = searchToolParseTime(args.Since); err != nil {
 		return nil, err
@@ -1027,7 +1098,8 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	}
 	self.engine.cursors.noteHits(env.Session, agents.cursor, agents.hits, self.settings.OpenHitCount)
 	result := &SearchAgentsToolResult{
-		Groups: []*SearchToolGroup{}, Complete: agents.Complete, Tainted: agents.Untrusted, Trust: string(agents.Trust),
+		Groups: []*SearchToolGroup{}, Coverage: searchToolCoverageOf(&agents.progress), Complete: agents.Complete, Tainted: agents.Untrusted,
+		Trust: string(agents.Trust),
 		Counts: SearchToolCounts{
 			Confirmed: agents.Counts.Confirmed, Possible: agents.Counts.Possible, Near: agents.Counts.Near, Masked: agents.Counts.Masked,
 			Repos: agents.Counts.Repos, Excluded: agents.Counts.Excluded, UntrustedWithheld: agents.UntrustedWithheld + agents.SecretWithheld,
@@ -1039,7 +1111,12 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	if err := self.engine.cursors.visit(env.Session, agents.cursor, nil); err != nil {
 		return nil, err
 	}
-	result.delivery = self.mcpDelivery(env, agents.stream, result, result.mcpHits(), searchToolCoverageOf(&agents.progress), searchMcpAgentViews(agents.Groups))
+	result.delivery = self.mcpDelivery(env, agents.stream, result, result.mcpHits(), result.Coverage, searchMcpAgentViews(agents.Groups))
+	if result.delivery == nil && env.ScreenedWhole {
+		if err := searchMcpUnproven(env.Secret, nil, result.Groups); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
 }
 
@@ -1063,7 +1140,7 @@ func (self *SearchTools) Status(args *SearchStatusToolArgs) (*SearchStatusToolRe
 			IndexOn: status.IndexOn, FormatSupported: status.FormatSupported, Policy: status.Policy,
 			LatestFrom: searchToolTime(status.LatestFrom), AllCachedThrough: searchToolTime(status.AllCachedThrough),
 			AllCachedByteCount: status.AllCachedByteCount, AllMissingByteCount: status.AllMissingByteCount,
-			Uncovered: searchToolUncoveredOf(status.Uncovered),
+			Uncovered: searchToolCountedOf(status.Uncovered, status.UncoveredCounted),
 		}
 		if repoId != nil {
 			repo.RepoId = repoId.String()
