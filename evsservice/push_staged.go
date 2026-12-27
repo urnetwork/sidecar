@@ -31,6 +31,7 @@ func (self *pushAttempt) recordTail() (*sidecar.EvsBatchRecordTail, error) {
 			// change the view holds (reseed_format2.go)
 			self.purge = evsPushPurge(self.reads.view, room)
 		}
+		self.engine.countReplaced(self.purge)
 	}
 	return evsRecordTail(self.staged, self.purge)
 }

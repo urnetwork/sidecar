@@ -32,7 +32,6 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, writerEvs)
 	writerRepo := writerEvs.Repo(repoId)
 
 	const path, nameTerm, indexedTerm = "sanderling-survey.txt", "sanderling", "sandbar"

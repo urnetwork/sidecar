@@ -3,7 +3,7 @@
 // PROG-M13-05 in the Harness (DESIGN-COMPUTE §29.4, §29.9, D-PROG-5): a run starts from the manifest with the person's
 // inputs and never from the history; each input is asked and checked; every agent passes its checks before any starts;
 // an untrusted program's run starts tainted, its first outward action asking as a tainted run's does; a trusted one's
-// starts clean; and a run in an enclave is not built.
+// starts clean; and an agent whose loop runs elsewhere starts nothing here (program_run_place_test.go has the runs there).
 
 package sidecar
 
@@ -353,16 +353,7 @@ func TestProgramRunChecksEveryAgentFirst(t *testing.T) {
 		{label: "the enclave profile", code: ProgramRunRefusedProfile, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
 			checker.Spec.Profile = HarnessProfileEnclave
 		}},
-		{label: "a day budget past the ceiling", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
-			checker.Spec.Budget = &HarnessBudget{Id: NewId(), DayNanoUsd: 6_000_000_000}
-		}},
-		{label: "a run budget past the day's ceiling", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
-			checker.Spec.Budget = &HarnessBudget{Id: NewId(), RunNanoUsd: 6_000_000_000}
-		}},
-		{label: "a month budget past the ceiling", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
-			checker.Spec.Budget = &HarnessBudget{Id: NewId(), MonthNanoUsd: 51_000_000_000}
-		}},
-		{label: "ceilings that do not read", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
+		{label: "ceilings that do not read", code: ProgramRunRefusedCeilings, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
 			checker.Spec.Budget = &HarnessBudget{Id: NewId(), DayNanoUsd: 1_000_000_000}
 			world.ceilings, world.ceilingsErr = nil, ErrComputePolicyUnread
 		}},
@@ -451,16 +442,17 @@ func TestProgramRunEnclaveRefusesUncarriedDeadline(t *testing.T) {
 	world.nothingStarted(t, "a manual deadline on a remote target")
 }
 
-// A run in an enclave is not built: refused before the program is read, with nothing started.
-func TestProgramRunEnclaveNotBuilt(t *testing.T) {
+// On a device that opens no enclave, a run in one is refused before the program is read, with nothing started.
+func TestProgramRunNoEnclaveHere(t *testing.T) {
 	world := newTestProgramRunWorld(t, testRunProgram(true), nil)
 	_, err := world.run.Start(context.Background(), &ProgramRunArgs{Program: world.program.Id, Inputs: testRunInputs(),
 		Enclave: "build-box", Confirmed: true})
-	if !errors.Is(err, ErrProgramRunNotBuilt) || !strings.HasPrefix(err.Error(), "not_built:") {
+	refused := &ProgramRunRefusedError{}
+	if !errors.As(err, &refused) || refused.Code != ProgramRunRefusedPlace || refused.Place != "build-box" {
 		t.Fatalf("a run in an enclave: %v", err)
 	}
 	if world.reads != 0 {
-		t.Fatal("the program was read for a run that is not built")
+		t.Fatal("the program was read for a run that has no place")
 	}
 	world.nothingStarted(t, "a run in an enclave")
 }

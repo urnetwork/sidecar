@@ -5,8 +5,9 @@
 // evs_drop_preview and §18.5's SidecarEvs call, and `ur history drops`.
 //
 //	paths      each named path a lineage (evs_drop_lineage.go); --recursive adds every file below a directory, each a
-//	           lineage, from verified listings; --follow, rename ancestors through file_id, is not built and is
-//	           refused, failing closed; one command's lineages ride one DROP while they fit its bounds, and past them
+//	           lineage, from verified listings; --follow adds the paths each file had before, through file_id
+//	           (evs_drop_follow.go), and says what it leaves out; one command's lineages ride one DROP while they fit
+//	           its bounds, and past them
 //	           the command cuts them into batches at lineage boundaries, each its own dry run and DROP push
 //	           (evsDropBatches; EVS2-M10-21), confirmed once as one command
 //	keep       a completed dry run is kept on the client for DropHistory to name by its first batch's preview id
@@ -34,8 +35,8 @@
 //	           verified on its own (dropStatement); the statement must be the table's DROP, and its body a drop of
 //	           the table's drop id. Else the body comes from the bodies this device checked and keeps
 //	           (evs_drop_state.go); a drop whose body this device cannot read is listed with no names. Each state evs
-//	           reports raises history_drop once (EVS2-M10-22): pending, cancelled, executing, done (a held or
-//	           observed drop reads done) and refused. A drop or cancel this device committed is listed at once,
+//	           reports raises history_drop once (EVS2-M10-22): pending, cancelled, executing (an observed drop
+//	           too, which is checked and not deleted yet), done (a held drop too) and refused. A drop or cancel this device committed is listed at once,
 //	           before the table has it (evs_drop_word.go)
 //
 // On every leg but ios_extension. Safe for concurrent use.
@@ -70,7 +71,7 @@ type EvsDropPreviewArgs struct {
 	// The directory the person named, where Paths are the files below it that they were shown: what EvsDropConfirmText
 	// then asks them to type. Each path must be below it. Not with Recursive.
 	Under string
-	// Rename ancestors through file_id: not built, refused.
+	// The paths each file had before too, by its file_id (evs_drop_follow.go).
 	Follow bool
 	// Dry runs evs already holds, each batch's preview id in order: the lineages are walked again and evs read for
 	// the results, nothing filed (`ur history drop --resume`). Their count must be the batches' the walk makes.
@@ -107,6 +108,10 @@ type EvsDropPreview struct {
 	NamedPaths []string
 	// Each name is a directory, whose files below it are the lineages.
 	NamedFolder bool
+	// The paths each file had before were asked for: those found are among Lineages, by their LaterPath, and those that
+	// are not in the drop, or may be missing from it, are here.
+	Follow  bool
+	LeftOut []*EvsDropLeftOut
 	// Every batch's lineages in order, and the batches, one DROP push each.
 	Lineages []*EvsDropLineage
 	Batches  []*EvsDropPreviewBatch
@@ -152,6 +157,16 @@ func (self *EvsDropPreview) Stays() []string {
 	}
 	if self.FullCopies != "" {
 		sentences = append(sentences, self.FullCopies)
+	}
+	for _, left := range self.LeftOut {
+		if left.Path == "" {
+			sentences = append(sentences, fmt.Sprintf("%s: %s.", left.LaterPath, left.Reason))
+		} else {
+			sentences = append(sentences, fmt.Sprintf("%s, an earlier path of %s: %s.", left.Path, left.LaterPath, left.Reason))
+		}
+	}
+	if self.Follow {
+		sentences = append(sentences, EvsDropFollowMoved)
 	}
 	return append(sentences, EvsDropOfflineDevices, EvsDropRestorePoints)
 }
@@ -250,9 +265,6 @@ func evsDropBatches(format *EvsFormatSettings, lineages []*EvsDropLineage) [][]*
 
 // The dry run of a drop of args' paths: see the file header.
 func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPreviewArgs) (*EvsDropPreview, error) {
-	if args.Follow {
-		return nil, fmt.Errorf("%w: --follow is not built", ErrEvsDropPath)
-	}
 	named := slices.Clone(args.Paths)
 	if args.Under != "" {
 		if len(args.Paths) == 0 || args.Recursive {
@@ -280,7 +292,7 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	if err != nil {
 		return nil, err
 	}
-	preview := &EvsDropPreview{RefName: refName, NamedPaths: named, NamedFolder: args.Recursive || args.Under != "", repoId: self.repoId}
+	preview := &EvsDropPreview{RefName: refName, NamedPaths: named, NamedFolder: args.Recursive || args.Under != "", Follow: args.Follow, repoId: self.repoId}
 	kept := false
 	defer func() {
 		// a dry run no drop can name takes its lists on disk with it
@@ -296,6 +308,15 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 			return nil, err
 		}
 		preview.Lineages = append(preview.Lineages, lineage)
+	}
+	if args.Follow {
+		found, leftOut, err := self.dropFollow(ctx, refName, refId, preview.Lineages, budget)
+		if err != nil {
+			return nil, err
+		}
+		preview.Lineages, preview.LeftOut = append(preview.Lineages, found...), leftOut
+	}
+	for _, lineage := range preview.Lineages {
 		preview.VersionCount += uint64(lineage.DropPath.GetCount())
 	}
 	// the lineages sorted as a DROP's body holds them: by their newest token path's bytes
@@ -524,9 +545,13 @@ type EvsDrop struct {
 	Paths  []string
 }
 
-// Why a pending drop past its time has not started, for a person; "" for a drop with nothing to explain. evs came to
-// this DROP late, and what it keeps does not show whether the drop already ran, so it deletes nothing until it does.
+// Why a drop past its time has not ended, for a person; "" for a drop with nothing to explain. One that is checked waits
+// for the server to delete again (§19.11's format2.drop: observe). Of a pending one evs came to the DROP late, and what
+// it keeps does not show whether the drop already ran, so it deletes nothing until it does.
 func (self *EvsDrop) WaitText() string {
+	if self.Status.GetState() == protocol.EvsDropState_EVS_DROP_OBSERVED {
+		return "checked, not deleted yet: the server deletes nothing for now, and this goes on when it does"
+	}
 	if self.Status.GetState() == protocol.EvsDropState_EVS_DROP_PENDING && self.Status.GetReason() == protocol.EvsDropRefusal_EVS_DROP_REFUSAL_UNPROVEN {
 		return "it waits: the server can't tell whether this drop already ran, so it deletes nothing for now"
 	}

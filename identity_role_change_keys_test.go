@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -52,6 +54,53 @@ func TestRoleChangeIsHeldForTheAdminInboxsKeys(t *testing.T) {
 	}
 	if err := sidecar.holdRoleChange(t.Context(), NewId(), testRoleMember, false); !errors.Is(err, ErrSidecarRoleMember) {
 		t.Errorf("nobody of the network: %v", err)
+	}
+}
+
+// A page that says that the person takes the loss is no proof of it: in a browser the key origin's sheet names the inbox
+// whose keys the change may take along, and a change that it can't say is signed by nobody.
+func TestABrowsersRoleChangeNamesTheKeysItLoses(t *testing.T) {
+	net := newTestConfigNet(t)
+	admin := net.admitAdmin("demoted admin")
+	adminInbox := net.inbox(admin, "the admin inbox", protocol.RepoInbox_REPO_INBOX_ADMIN)
+	sidecar, _, deltaApi := newTestMemberRoleSidecar(t, net, net.owner)
+	sidecar.revokePlans.settings = defaultSidecarRevokePlanSettings()
+	sidecar.revokePlans.settings.inboxKeyWait = 0
+	keyErr := ErrGkmUnavailable
+	sidecar.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error { return keyErr }
+	plan, err := sidecar.planRoleChange(admin.memberId, testRoleMember, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := [][]string{}
+	sidecar.SetHarnessSavePresence(func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck {
+		said = append(said, testFactTexts(step.Facts))
+		return nil
+	})
+	change := func(loses bool) error {
+		_, err := sidecar.signRoleChange(t.Context(), admin.memberId, testRoleMember, nil, plan.Digest, loses, SidecarActConfirmed, nil)
+		return err
+	}
+	if err := change(false); !errors.Is(err, ErrInboxKeysLost) || len(said) != 0 {
+		t.Errorf("without a yes to the loss, asked %q: %v", said, err)
+	}
+	if err := change(true); !errors.Is(err, ErrSidecarActPresence) || len(said) != 1 ||
+		!slices.ContainsFunc(said[0], func(line string) bool {
+			return strings.Contains(line, HarnessSaveFactInboxKeys+": ") && strings.Contains(line, HarnessSaveWordInboxAdmin) && strings.Contains(line, adminInbox.String())
+		}) {
+		t.Errorf("the sheet said %q: %v", said, err)
+	}
+
+	// what no line says is asked of nobody
+	act, err := sidecar.newAct(SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if act.losses = []*InboxKeys{{RepoId: adminInbox, Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN}}; act.saysLosses() {
+		t.Error("an act that nothing says is said to name what it loses")
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Errorf("%d statements were signed", len(posts))
 	}
 }
 

@@ -113,7 +113,7 @@ func (self *testUrMcpSession) awaitUpdate(uri string, told int) {
 // daemon's start. It is refused an approval that nobody here asked for, and once the bridge has ended nothing of the
 // network is watched.
 func TestUrDaemonTellsAnAgentWhatChanged(t *testing.T) {
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	network := world.networks[0]
 	network.Sync()
 	world.saveBlock(network, 80)

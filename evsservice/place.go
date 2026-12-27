@@ -20,7 +20,7 @@
 //     Any other gets 409 REPO_PLACED and picks another id (owner decision 411), so of two racing creates exactly one
 //     writes place/, and a retry never moves it. An unknown outcome whose read finds no place/ never landed and
 //     never will (§19.6's settle rule), and the same bytes go once more.
-//  3. Only then repo/<id> there, If-None-Match, `keying` until §10's KF1, format 1, with the creating token's
+//  3. Only then repo/<id> there, If-None-Match, `keying` until §10's KF1, of the instance's format, with the creating token's
 //     network (plan-EVSB-repo-network). A 412 whose repo/ is this repo, network, kind and owner is a retry, or a
 //     config writer meeting another's create of the config repo, and answers 200 as the first did, so racing config
 //     writers converge on one repo/; any other is a fault that alarms, and answers 409 REPO_PLACED as well, since the
@@ -269,7 +269,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		Kind:      facts.Kind,
 		State:     protocol.EvsRepoState_EVS_REPO_KEYING,
 		StateMs:   request.Now().UnixMilli(),
-		Format:    sidecar.EvsRepoFormat1,
+		Format:    self.settings.InstanceFormat,
 		NetworkId: facts.NetworkId.Bytes(),
 	}
 	if facts.OwnerMemberId != (sidecar.Id{}) {

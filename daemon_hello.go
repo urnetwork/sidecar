@@ -75,6 +75,8 @@ var ErrDaemonHello = errors.New("daemon hello refused")
 type DaemonHello struct {
 	// Set only by the restricted in-process container dispatcher.
 	fromContainer bool
+	// The run whose harness made the call from the container, by the caller's process; nil for none.
+	containerRunId *Id
 	// Set only by parseDaemonHello, for a hook of a ur of another version: its session reaches hook.event alone.
 	otherVersion bool
 	UrLocal      int `json:"ur_local"`

@@ -24,7 +24,6 @@ import (
 func newRepoIndexWorld(t *testing.T, desktop bool) (*evsgit.World, *evsgit.Device, *sidecar.RepoIndexForTest, func(files map[string]*string)) {
 	t.Helper()
 	settings := gitTestWorldSettings(t)
-	settings.Format2 = true
 	world := evsgit.NewWorld(t, settings)
 	writer, index, push := newRepoIndexOf(t, world, desktop)
 	return world, writer, index, push
@@ -115,7 +114,6 @@ func TestRepoIndexCarriesAGitMove(t *testing.T) {
 func TestFileMentionWaitsForAMoveToBeIndexed(t *testing.T) {
 	device := sidecar.NewFileMentionDeviceForTest(t)
 	settings := gitTestWorldSettings(t)
-	settings.Format2 = true
 	world := evsgit.NewMemberRepoWorld(t, settings, device.NetworkId, device.MemberId, device.RepoId)
 	writer, index, push := newRepoIndexOf(t, world, false)
 	reader := world.MemberDevice("reader", &evsgit.DeviceSettings{NoLocalTier: true}, device.ClientId,
@@ -209,7 +207,6 @@ func TestRepoIndexUpkeepPastAFindsBounds(t *testing.T) {
 // The same for a repo of plain folders, whose own pushes write no names once they are so far behind.
 func TestRepoIndexUpkeepOfPlainFoldersPastAFindsBounds(t *testing.T) {
 	settings := gitTestWorldSettings(t)
-	settings.Format2 = true
 	world := evsgit.NewWorld(t, settings)
 	writer, reader := world.Device("writer", nil), world.Device("reader", nil)
 	repo := writer.Client.Repo(world.RepoId())
@@ -250,7 +247,6 @@ func TestRepoIndexUpkeepOfPlainFoldersPastAFindsBounds(t *testing.T) {
 // rebuild, and the next writer folds it in.
 func TestIndexNamesKeepAPushThatLandedUnderTheirWriters(t *testing.T) {
 	settings := gitTestWorldSettings(t)
-	settings.Format2 = true
 	world := evsgit.NewWorld(t, settings)
 	writer, phone, reader := world.Device("writer", nil), world.Device("phone", nil), world.Device("reader", nil)
 	write := func(device *evsgit.Device, files map[string]*string) uint64 {
@@ -424,11 +420,9 @@ func TestIndexRebuildOfAGitRepo(t *testing.T) {
 }
 
 // The same of a repo of plain folders, whose main keeps its own index: files pushed by a device that wrote none are
-// found by their words after it, and ur/index, which covers git refs alone, has nothing to build. Outside the format 2
-// gate nothing is written.
+// found by their words after it, and ur/index, which covers git refs alone, has nothing to build.
 func TestIndexRebuildOfPlainFolders(t *testing.T) {
 	settings := gitTestWorldSettings(t)
-	settings.Format2 = true
 	world := evsgit.NewWorld(t, settings)
 	writer := world.Device("writer", nil)
 	index := sidecar.NewRepoIndexForTest(t, writer.Client, writer.SidecarId, world.RepoId(), true)
@@ -440,12 +434,6 @@ func TestIndexRebuildOfPlainFolders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	admitted := false
-	writer.Client.SetFormat2Source(func() bool { return admitted })
-	if _, err := index.Repo().IndexRebuild(t.Context(), nil); !errors.Is(err, sidecar.ErrEvsFormatUnsupported) {
-		t.Fatalf("a rebuild outside the format 2 gate: %v", err)
-	}
-	admitted = true
 	result, err := index.Repo().IndexRebuild(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)

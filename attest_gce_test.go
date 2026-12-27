@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"math/big"
 	"slices"
@@ -127,8 +128,10 @@ func newTestGcePki(t *testing.T, name string, key crypto.Signer, parent *testGce
 
 // A golden measurement as the test writes it.
 type testGceGolden struct {
-	signer   *testGcePki
-	bundle   []*testGcePki
+	signer *testGcePki
+	bundle []*testGcePki
+	// the bundle in PEM, as Google's file says
+	pem      bool
 	digest   []byte
 	seconds  uint64
 	tdxMrtds [][]byte
@@ -154,6 +157,10 @@ func (self *testGceGolden) bytes() []byte {
 	message = appendBytes(message, testGceProtoDigest, self.digest)
 	bundle := []byte{}
 	for _, certificate := range self.bundle {
+		if self.pem {
+			bundle = append(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.certificate.Raw})...)
+			continue
+		}
 		bundle = append(bundle, certificate.certificate.Raw...)
 	}
 	if 0 < len(bundle) {
@@ -290,6 +297,11 @@ func TestAttestGceEndorsementChain(t *testing.T) {
 	if endorsed.EndorsementSha256 != sha256.Sum256(endorsement) || !bytes.Equal(endorsed.FirmwareSha384[:], golden.digest) ||
 		!endorsed.SignedAt.Equal(testAttestNow.Add(-24*time.Hour)) {
 		t.Fatalf("the endorsement's provenance %+v", endorsed)
+	}
+	inPem := *golden
+	inPem.pem, inPem.bundle = true, []*testGcePki{endorser.root, endorser.intermediate}
+	if fromPem, err := endorser.verify(ComputePolicyCpuTdx, endorser.endorse(t, &inPem)); err != nil || len(fromPem.TdxMrtds) != 2 {
+		t.Fatalf("a bundle in PEM, the root first, as Google's file says: %v", err)
 	}
 
 	// the root held by the device instead of carried in the bundle
@@ -650,7 +662,26 @@ func TestAttestGcePolicyEndorsementFormat(t *testing.T) {
 	if err != nil || bytes.Contains(plain, []byte(`"endorsement":`)) {
 		t.Fatalf("a policy without an endorsement wrote one: %v", err)
 	}
+	bindingAlone := &ComputePolicyReplayed{Register: "pcr15", Events: []string{}}
+	parsed, _, err = parse(policy(func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+		snp.Replayed = append(snp.Replayed, bindingAlone)
+	}))
+	if err != nil {
+		t.Fatalf("a binding register that nothing else is measured into: %v", err)
+	}
+	if replayed := parsed.Provider("gcp").Profile("gcp-snp-1").Replayed; len(replayed) != 2 || len(replayed[1].Events) != 0 {
+		t.Fatalf("the binding register came back with other events: %+v", replayed)
+	}
 	for label, edit := range map[string]func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile){
+		"the binding register with nothing that shows what was booted": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			snp.Replayed = []*ComputePolicyReplayed{bindingAlone}
+		},
+		"another register without an event": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			snp.Replayed = append(snp.Replayed, &ComputePolicyReplayed{Register: "pcr9", Events: []string{}})
+		},
+		"a binding register without an event on TDX": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			tdx.Replayed = []*ComputePolicyReplayed{{Register: "pcr4", Events: []string{register}}, bindingAlone}
+		},
 		"no gce-endorsement root": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
 			provider.Roots = provider.Roots[1:]
 		},
@@ -697,14 +728,12 @@ func TestAttestGceEndorsementUrl(t *testing.T) {
 	}
 }
 
-// QD-1538's profile marker isn't signed until a real endorsement of Google's was read (lead's decision 1448): with the
-// pipeline's default settings Build and CheckSignable refuse a policy whose profile takes Google's endorsement, naming the profile
-// and its provider; with CloudEndorsementSignable set the same policy builds and checks as signable on the staging
-// pipeline; a policy without one builds either way.
-func TestPolicyBuilderRefusesCloudEndorsementUntilReadersShip(t *testing.T) {
-	if DefaultComputePolicyBuildSettings().CloudEndorsementSignable {
-		t.Fatal("the default settings sign a cloud endorsement")
-	}
+// QD-1538's profile marker is signed only on proof: Build and CheckSignable refuse a policy whose profile takes Google's
+// endorsement, naming the profile and its provider, where the builder was given no endorsement, one under another root,
+// one of another CPU alone, or may sign none. With one that a device reads under the policy's own root the policy builds
+// and is signable, on both pipelines' settings; a policy without such a profile needs none.
+func TestPolicyBuilderSignsCloudEndorsementOnProof(t *testing.T) {
+	endorser, other := newTestGceEndorser(t), newTestGceEndorser(t)
 	register := testAttestMeasured("register", attestRtmrByteCount)
 	changes := func(endorsed bool) *ComputePolicyChangeSet {
 		profile := &ComputePolicyProfile{
@@ -718,31 +747,49 @@ func TestPolicyBuilderRefusesCloudEndorsementUntilReadersShip(t *testing.T) {
 		first := testAttestFirstChanges()
 		return &ComputePolicyChangeSet{Roots: first.Roots, Tcb: first.Tcb, Providers: []*ComputePolicyProvider{{
 			Id: "gcp", Cpus: []string{ComputePolicyCpuTdx}, Schemes: []string{ComputePolicySchemeEnclave}, Label: ComputeLabelA1,
-			Roots:    []*ComputePolicyProviderRoot{{Name: ComputePolicyRootGceEndorsement, Sha256: testAttestMeasured("google root", 32)}},
+			Roots:    endorser.provider().Roots,
 			Profiles: []*ComputePolicyProfile{profile},
 		}}}
 	}
-	builder := func(signable bool) *ComputePolicyBuilder {
+	mrtd := bytes.Repeat([]byte{7}, attestRtmrByteCount)
+	tdxOf := func(endorser *testGceEndorser) []byte {
+		golden := endorser.golden()
+		golden.tdxMrtds = [][]byte{mrtd}
+		return endorser.endorse(t, golden)
+	}
+	snpGolden := endorser.golden()
+	snpGolden.snp[2] = mrtd
+	snpAlone := endorser.endorse(t, snpGolden)
+	builder := func(signable bool, endorsements ...[]byte) *ComputePolicyBuilder {
 		settings := DefaultComputePolicyBuildSettings()
 		settings.CloudEndorsementSignable = signable
-		return NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Settings: settings, Staging: true, Clock: newTestAttestClock(testAttestNow)})
+		return NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Settings: settings, Staging: true,
+			Clock: newTestAttestClock(testAttestNow), CloudEndorsements: endorsements})
 	}
-	guarded, enabled := builder(false), builder(true)
-	refused, err := guarded.Build(&ComputePolicyBuildArgs{Changes: changes(true)})
-	testAttestWantBuildRefused(t, "build", err, errComputePolicyBuildCloudEndorsement)
-	if refused != nil || err == nil || !strings.Contains(err.Error(), "profile gcp-tdx-1 of gcp") {
-		t.Fatalf("the refusal %v names no profile, or a policy came back", err)
+	if !DefaultComputePolicyBuildSettings().CloudEndorsementSignable {
+		t.Fatal("the default settings sign no cloud endorsement")
 	}
-	built, err := enabled.Build(&ComputePolicyBuildArgs{Changes: changes(true)})
+	proven := builder(true, tdxOf(other), tdxOf(endorser))
+	built, err := proven.Build(&ComputePolicyBuildArgs{Changes: changes(true)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enabled.CheckSignable(built.Document); err != nil {
+	if _, err := proven.CheckSignable(built.Document); err != nil {
 		t.Fatal(err)
 	}
-	_, err = guarded.CheckSignable(built.Document)
-	testAttestWantBuildRefused(t, "check signable", err, errComputePolicyBuildCloudEndorsement)
-	if _, err := guarded.Build(&ComputePolicyBuildArgs{Changes: changes(false)}); err != nil {
+	for label, refusing := range map[string]*ComputePolicyBuilder{
+		"no endorsement": builder(true), "another root's": builder(true, tdxOf(other)), "another CPU's": builder(true, snpAlone),
+		"none signable": builder(false, tdxOf(endorser)),
+	} {
+		refused, err := refusing.Build(&ComputePolicyBuildArgs{Changes: changes(true)})
+		testAttestWantBuildRefused(t, label, err, errComputePolicyBuildCloudEndorsement)
+		if refused != nil || err == nil || !strings.Contains(err.Error(), "profile gcp-tdx-1 of gcp") {
+			t.Fatalf("%s: the refusal %v names no profile, or a policy came back", label, err)
+		}
+		_, err = refusing.CheckSignable(built.Document)
+		testAttestWantBuildRefused(t, label+", check signable", err, errComputePolicyBuildCloudEndorsement)
+	}
+	if _, err := builder(true).Build(&ComputePolicyBuildArgs{Changes: changes(false)}); err != nil {
 		t.Fatalf("a policy without an endorsement: %v", err)
 	}
 }

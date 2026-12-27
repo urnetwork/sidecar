@@ -91,6 +91,8 @@ type BridgeLinkTarget struct {
 	ShareAliasesDigest [sha256.Size]byte
 	// An app host's device client key as the rules pin it; zero where the target's binding names the key.
 	HostClientPublicKey [ed25519.PublicKeySize]byte
+	// The rules let the link go peer to peer, which shows each end's address to the other (bridge_link_direct.go).
+	Direct bool
 }
 
 // Whether the rules pin the target client's key themselves, an app host's.

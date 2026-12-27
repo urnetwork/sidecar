@@ -94,7 +94,7 @@ func listenersPrivacyFile(t *testing.T, world *epochWorld, device *epochDevice, 
 }
 
 func TestListenersRepoLeaksNothing(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_LISTENERS)
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_LISTENERS)
 	capture := NewPrivacyCapture()
 	var requestLock sync.Mutex
 	world.setIntercept(func(device *epochDevice, request *http.Request) error {
@@ -115,8 +115,8 @@ func TestListenersRepoLeaksNothing(t *testing.T) {
 	})
 	settings := sidecar.DefaultListenersSettings()
 	// two of the world's writers, each a device of the network writing its own list
-	host := world.format2Device("w")
-	laptop := world.format2Device("v")
+	host := world.device("w", nil)
+	laptop := world.device("v", nil)
 	words := map[*epochDevice][]string{}
 	for _, round := range []string{"", " changed"} {
 		for _, device := range []*epochDevice{host, laptop} {

@@ -52,9 +52,12 @@ type EnclaveLifecycle struct {
 	// Waits for the signed deletion decision for these exact kind 22 bytes.
 	DecideRemoval func(context.Context, []byte) (*bridge.Signed, error)
 	Status        func(context.Context, EnclaveLifecycleTarget) (EnclaveRemovalStatus, error)
-	Revoke        func(context.Context, EnclaveLifecycleTarget, []byte) error
-	Destroy       func(context.Context, EnclaveLifecycleTarget, []byte) error
-	Retire        func(context.Context, EnclaveLifecycleTarget, []byte) error
+	// The removal's: every incarnation still admitted, and a mail indexer's designation.
+	Revoke func(context.Context, EnclaveLifecycleTarget, []byte) error
+	// A start's: the incarnations alone, whose designation the next one goes on under. Nil where Revoke does no more.
+	sweep   func(context.Context, EnclaveLifecycleTarget, []byte) error
+	Destroy func(context.Context, EnclaveLifecycleTarget, []byte) error
+	Retire  func(context.Context, EnclaveLifecycleTarget, []byte) error
 	// Revokes, as far as it can, what a person's stop ended without its own revocation. The provisioner sets it.
 	settleStopped func(context.Context, EnclaveLifecycleTarget)
 	// Only the installed provisioning host supplies these: what closes a launch cut off before its settings said that it

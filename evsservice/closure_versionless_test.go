@@ -139,7 +139,7 @@ func (self *pushFixture) purger() *Purger {
 
 func TestClosureRewritesAVersionlessFileUnderAFreshSlot(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	sink := fixture.openFormat2Checked()
+	sink := fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	admin := fixture.adminToken()
 	x := checkTestPath("x")
@@ -202,7 +202,7 @@ func TestClosureRewritesAVersionlessFileUnderAFreshSlot(t *testing.T) {
 
 func TestClosureAtTheStorageLimitCountsItsStagedBytesAsInline(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	admin := fixture.adminToken()
 	x := checkTestPath("x")
@@ -236,7 +236,7 @@ func TestClosureAtTheStorageLimitCountsItsStagedBytesAsInline(t *testing.T) {
 
 func TestEraseUnderAHoldDestroysAVersionlessPathsKeyAndKeepsItsCiphertext(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	sink := fixture.openFormat2Checked()
+	sink := fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	admin := fixture.adminToken()
 	x := checkTestPath("x")

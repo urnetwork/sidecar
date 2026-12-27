@@ -6,6 +6,7 @@ package evsservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -311,16 +312,21 @@ func TestEvsSweepTurnOnRepoWaitsForAPurgeThatIsOn(t *testing.T) {
 	}
 }
 
-// A person who turns a held store's purge off again, while a version replaced just now waits for its readers, leaves
-// nothing that runs and fails until it is on: the pass is dropped, and the next turn-on takes the version.
+// A held store whose purge goes back to observing, while a version replaced just now waits for its readers, leaves
+// nothing that runs and fails until it is on: the pass is dropped, and the next open with the purge on takes the version.
 func TestLocalEvsDropsAPassOnceThePurgeIsOff(t *testing.T) {
 	fixture := newEvacuateFixture(t, nil)
 	ref := newRecomputeRef(fixture)
 	host := installFixtureLocalWriteOrder(t, fixture.pushFixture)
 	fixture.engine.Close()
 	fixture.writeRepo(fixture.fullRepo(protocol.EvsRepoState_EVS_REPO_ACTIVE, sidecar.EvsRepoFormat2))
-	gates := sidecar.NewStorageGates(fixture.check.networkId, nil)
-	gates.SetFormat2(sidecar.StorageFormat2{On: true, Purge: true})
+	gates := sidecartest.NewFakeServiceGates(nil)
+	purge := func(mode sidecar.Format2Mode) {
+		if err := gates.Set(fmt.Sprintf("sidecar:\n  format2: {purge: %q}\n", mode)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	purge(sidecar.Format2On)
 	host.Gates = gates
 	tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
 	watched := &localTestTaskErrors{Tasks: tasks, name: EvsSweepTaskName}
@@ -351,15 +357,21 @@ func TestLocalEvsDropsAPassOnceThePurgeIsOff(t *testing.T) {
 	if waiting := waits(); waiting != 1 {
 		t.Fatalf("after the pass at the open %d runs wait, not the one for the version just replaced", waiting)
 	}
-	gates.SetFormat2(sidecar.StorageFormat2{On: true})
+	purge(sidecar.Format2Observe)
 	fixture.clock.Advance(collectedFrom(ref.places[version-1], settings.Engine.ReadCollectedAfter).Sub(fixture.clock.Now()))
 	if waiting := waits(); waiting != 0 || !fixture.recomputeStored(s1) {
 		t.Fatalf("with the purge off %d runs wait, and the replaced version is stored %t", waiting, fixture.recomputeStored(s1))
 	}
-	gates.SetFormat2(sidecar.StorageFormat2{On: true, Purge: true})
-	if err := opened.PurgeTurnedOn(fixture.ctx); err != nil {
+	purge(sidecar.Format2On)
+	opened.Close()
+	tasks = sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+	watched = &localTestTaskErrors{Tasks: tasks, name: EvsSweepTaskName}
+	host.Tasks = watched
+	reopened, err := NewLocalEvs(fixture.ctx, host, settings, localTestEvsDeps(host))
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer reopened.Close()
 	if waiting := waits(); waiting != 0 || fixture.recomputeStored(s1) || !fixture.recomputeStored(s2) {
 		t.Fatalf("with the purge on again %d runs wait, the replaced version is stored %t and the newest %t", waiting, fixture.recomputeStored(s1), fixture.recomputeStored(s2))
 	}

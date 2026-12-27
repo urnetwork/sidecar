@@ -23,6 +23,7 @@ var (
 	_ templateEvalRooms            = (*programTemplateRun)(nil)
 	_ templateEvalAgents           = (*programTemplateEvalAgents)(nil)
 	_ programTemplateDraftProvider = (*programTemplateNative)(nil)
+	_ programTemplateTeachProvider = (*programTemplateNative)(nil)
 )
 
 // One commit of the repository's history as an evaluation read it. Nothing changes it.
@@ -427,7 +428,7 @@ func (self *ProgramSettings) templateEvaluation(ctx context.Context, start *Prog
 		history: &templateHistory{read: run.objects, settings: self}, base: run.commit, files: maps.Clone(run.guard.base),
 		cell: templateEvalCell{Family: cmp.Or(agents.entry.Family, agents.entry.Provider), Model: start.Version.Program.Template.Selection.Model, CliVersion: version,
 			Settings: templateEvalSettingsSha256(settings), Runs: self.EvalRunCount},
-		rates: rates, price: price, perRun: perRun, drafts: start.Approval.Template.Drafts, reports: slices.Clone(start.reports),
+		rates: rates, price: price, perRun: perRun, drafts: start.Approval.Template.Drafts, library: start.Version.Program.Template.Selection.Library, reports: slices.Clone(start.reports),
 		tasks: map[string]*templateEvalTask{}, env: templateCheckEnvironment()}, nil
 }
 

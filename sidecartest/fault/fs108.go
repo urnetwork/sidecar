@@ -1,14 +1,14 @@
 //go:build sidecar_testhooks
 
 // FS-108 on real engines (§11.14's tombstones and roll-up rows; FI-18, FI-20; SEARCH-M10-36): a removal's tombstone and
-// two roll-ups on the evs world at format 2 (fs74.go's settings), each writer's in-ref IndexWriter (SEARCH-M10-13)
+// two roll-ups on the evs world, each writer's in-ref IndexWriter (SEARCH-M10-13)
 // writing its head beside its content push and SEARCH-M10-11's roller reaching evs through EvsRepo, through evsservice's
 // engine on T2's fakes and, through server's evshost, on T3's stores; the index read back through EvsRepo's verifying
 // reader, as every index builder reads it.
 //
 //	Fs108RemovalOnEvs  writerA's notes D and E fill a bucket that, 100 days on, writerA rolls into all; writerA removes
 //	                   D, its push writing a tombstone into writerA's head in a new bucket, which masks all's row: D is
-//	                   live nowhere; the purge on and evacuation's sweep a day on leave that as it was; 100 days on
+//	                   live nowhere; evacuation's sweep a day on leaves that as it was; 100 days on
 //	                   writerB rolls the new bucket up, dropping all's row and then the tombstone, so nothing of D is
 //	                   left in the index while E stays live in all
 //
@@ -42,7 +42,7 @@ func Fs108RemovalOnEvs(net *Net) *Schedule {
 }
 
 func newFs108RemovalSchedule(net *Net) (*Schedule, *uint64) {
-	world := NewEvsWorld(net, fs74EvsWorldSettings())
+	world := NewEvsWorld(net, DefaultEvsWorldSettings())
 	const removed, kept = "notes/marten.md", "notes/heron.md"
 	const keptText = "Heron\nheron at the tideline\n" +
 		"A lantern illuminated a narrow footbridge while the crew laid sandstone markers. " +
@@ -200,8 +200,7 @@ func newFs108RemovalSchedule(net *Net) (*Schedule, *uint64) {
 			phase = masked
 			return nil
 		}},
-		// the purge on, and evacuation's sweep a day on: the index reads the same
-		{Actor: "admin", Action: world.SetFormat2Modes(&EvsWorldFormat2Settings{Purge: "on", Drop: "observe"})},
+		// evacuation's sweep a day on: the index reads the same
 		{Advance: 26 * time.Hour},
 		{Actor: "taskworker", Action: func(ctx context.Context, net *Net) error {
 			if err := evacuate(ctx, net); err != nil {

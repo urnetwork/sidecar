@@ -812,7 +812,8 @@ func TestBridgeLinkCloseJoinsEverything(t *testing.T) {
 // The settings both hosts build from: one fixed window client, Required, relayed, ICMP on, the target alone, no parked
 // identity; and the guard refuses DefaultMultiClientSettings.
 func TestBridgeLinkSettings(t *testing.T) {
-	settings := device.DefaultBridgeSettings()
+	// what a link the rules let nothing go direct on is built with
+	settings := device.BridgeLinkBuildSettings(context.Background(), nil)
 	multiClientSettings := device.BridgeLinkMultiClientSettings(settings)
 	if err := device.CheckBridgeLinkMultiClientSettings(multiClientSettings, false); err != nil {
 		t.Fatal(err)
@@ -828,7 +829,9 @@ func TestBridgeLinkSettings(t *testing.T) {
 		t.Fatalf("the guard took DefaultMultiClientSettings: %v", err)
 	}
 	direct := device.DefaultBridgeSettings()
-	direct.LinkAllowDirect = true
+	if !direct.LinkAllowDirect || device.AppLinkBridgeSettings().LinkAllowDirect {
+		t.Fatal("a host's links may not go direct, or an app's dedicated ones may")
+	}
 	if err := device.CheckBridgeLinkMultiClientSettings(device.BridgeLinkMultiClientSettings(direct), false); err == nil {
 		t.Fatal("the guard took direct mode where the bridge sets it off")
 	}

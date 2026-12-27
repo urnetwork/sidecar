@@ -573,12 +573,12 @@ func (self *IndexDropRewriter) Install() func() {
 }
 
 // The rewrites of a DROP push of args' lineages on repo: see the file header. Nil, with no error, leaves them to the
-// backfill: outside the format2 gate, in a repo kind no index is written in, on a device that does not hold the index,
+// backfill: in a repo kind no index is written in, on a device that does not hold the index,
 // and wherever the index does not read whole or a rewrite cannot be built safely. An error fails the DROP, and is given
 // only where the device cannot go on at all: its context ended, or its repo key does not come.
 func (self *IndexDropRewriter) Hook(ctx context.Context, repo *EvsRepo, args *EvsDropIndexArgs) (*EvsDropIndexRewrites, error) {
 	client := self.args.client
-	if args == nil || repo == nil || !client.Format2Admitted() {
+	if args == nil || repo == nil {
 		return nil, nil
 	}
 	refName := args.RefName

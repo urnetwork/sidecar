@@ -29,12 +29,7 @@ func (self *testUnindexedSource) unindexed(ctx context.Context, previous *Search
 // it. A push that writes an index file is not counted, and neither is one the listing shows an index file of.
 func TestSearchTellsAnUnindexedPushByItsStatement(t *testing.T) {
 	writer := newEvsTestWriter(t)
-	writer.server.format2 = true
 	reader := writer.otherWriter(t, "a phone")
-	for _, each := range []*evsTestWriter{writer, reader} {
-		each.test.client.SetFormat2Source(func() bool { return true })
-		each.test.client.EnableFormat2Reader()
-	}
 	writer.seed(t)
 	reader.test.client.setSearchHint(func(repoId Id) {})
 	// one of a writer's slots

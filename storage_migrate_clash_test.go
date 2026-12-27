@@ -1979,9 +1979,6 @@ func newStorageSameIdTestOf(t *testing.T, common map[string]string, listeners bo
 		storageSameIdAdmitRow(world, world.signer.sidecarId)
 	}
 	source, sourceStore := storageClashTestWriter(t, world)
-	if listeners {
-		storageSameIdAdmitFormat2(source)
-	}
 	for _, path := range slices.Sorted(maps.Keys(common)) {
 		if _, err := source.write(t, path, []byte(common[path])); err != nil {
 			t.Fatal(err)
@@ -1990,9 +1987,6 @@ func newStorageSameIdTestOf(t *testing.T, common map[string]string, listeners bo
 	destination, destinationStore := storageClashTestWriter(t, storageClashTestCopyWorld(source.world))
 	destination.server.know(slices.Collect(maps.Keys(common))...)
 	test := &storageSameIdTest{storageClashTest: newStorageClashTest(t), source: source, destination: destination, listeners: listeners}
-	if listeners {
-		storageSameIdAdmitFormat2(destination)
-	}
 	test.storageClashTest.source, test.storageClashTest.destination = sourceStore, destinationStore
 	test.sourceClient, test.destinationClient = source.test.client, destination.test.client
 	repoId := source.world.repoId
@@ -2004,9 +1998,6 @@ func newStorageSameIdTestOf(t *testing.T, common map[string]string, listeners bo
 // Writes content to path on writer's store, nil removing it, both stand-ins knowing its name.
 func (self *storageSameIdTest) write(writer *evsTestWriter, path string, content []byte) {
 	self.t.Helper()
-	if self.listeners {
-		storageSameIdAdmitFormat2(writer)
-	}
 	self.source.server.know(path)
 	self.destination.server.know(path)
 	if _, err := writer.write(self.t, path, content); err != nil {
@@ -2065,15 +2056,6 @@ func TestStorageMigrateClashSameIdExtendsMovesOnlyLaterVersions(t *testing.T) {
 	}
 }
 
-// Admits writer, its stand-in and its world's readers to format 2, as the listeners repo's versionless files need
-// (§26.6).
-func storageSameIdAdmitFormat2(writer *evsTestWriter) {
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
-	writer.world.format2Reader = true
-}
-
 // Gives sidecarId a standing admission row in world's config, as a listeners repo's writer needs one
 // (listenersRepoWriter).
 func storageSameIdAdmitRow(world *evsTestWorld, sidecarId Id) {
@@ -2086,11 +2068,9 @@ func storageSameIdAdmitRow(world *evsTestWorld, sidecarId Id) {
 	config.rows[sidecarId] = &bridge.SidecarRow{SidecarId: sidecarId.Bytes(), AdmittedAt: 1}
 }
 
-// Branches the initially common config into two independently readable listener views, both admitted to format 2.
+// Branches the initially common config into two independently readable listener views.
 func (self *storageSameIdTest) useListenerRows() {
 	self.listeners = true
-	storageSameIdAdmitFormat2(self.source)
-	storageSameIdAdmitFormat2(self.destination)
 	config := self.source.world.config
 	config.repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
 	self.destination.world.config = &evsTestConfig{

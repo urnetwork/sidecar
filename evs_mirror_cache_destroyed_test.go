@@ -494,7 +494,6 @@ func TestEvsCacheHoldsBackWhatADropMayList(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	restarted.EnableFormat2Reader()
 	if err := restarted.SetStoreEndpoint(test.handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +563,6 @@ func TestEvsCacheShowsWhatADropItsMirrorSawTakenBackListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	restarted.EnableFormat2Reader()
 	if err := restarted.SetStoreEndpoint(test.handle.Evs()); err != nil {
 		t.Fatal(err)
 	}

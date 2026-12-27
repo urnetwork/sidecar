@@ -32,6 +32,8 @@ enum MessageType {
                                               // cloud; peer RPC, the device that made B sending the admitted
                                               // incarnation its settings sealed to P (QD-1543)
   ENCLAVE_MODEL_OPEN = 0x140A;               // DESIGN-COMPUTE §30.8, StreamOpen metadata (QD-2023)
+  GIT_HOST = 0x140B; GIT_HOST_RESULT = 0x140C; // DESIGN-COMPUTE §57.4; peer RPC on the control class too, an agents'
+                                              // enclave asking a device of its sponsor (owner decision 1593)
   STORAGE_COPY = 0x140D; STORAGE_COPY_RESULT = 0x140E; // §11.13; peer RPC between a network's own devices about the full
                                               // copies of its storage; JSON bodies (storage_copy_peer.go)
   TLS_EDGE_OPEN = 0x1501; TLS_HINT = 0x1502;  // §13; StreamOpen metadata; push tls

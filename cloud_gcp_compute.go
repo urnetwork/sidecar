@@ -148,7 +148,7 @@ func (self *cloudGcpApi) instanceBody(args *cloudGcpCreateArgs) (map[string]any,
 		"type":       "PERSISTENT",
 		"interface":  "NVME",
 		"initializeParams": map[string]any{
-			"sourceImage": image,
+			"sourceImage": cloudGcpImageOf(image, args.Bootstrap),
 			"diskType":    "zones/" + stack.Zone + "/diskTypes/" + bootDiskType,
 			"diskSizeGb":  strconv.FormatInt(self.settings.BootDiskGiB, 10),
 		},
@@ -172,7 +172,7 @@ func (self *cloudGcpApi) instanceBody(args *cloudGcpCreateArgs) (map[string]any,
 			"accessConfigs": []map[string]any{{"type": "ONE_TO_ONE_NAT", "name": "External NAT"}},
 		}},
 		"shieldedInstanceConfig": map[string]any{
-			"enableSecureBoot":          self.settings.SecureBoot,
+			"enableSecureBoot":          self.settings.SecureBoot && args.Kind != CloudKindIndexer,
 			"enableVtpm":                true,
 			"enableIntegrityMonitoring": true,
 		},
@@ -180,6 +180,7 @@ func (self *cloudGcpApi) instanceBody(args *cloudGcpCreateArgs) (map[string]any,
 		"serviceAccounts": []any{},
 	}
 	if confidentialType != "" {
+		body["disks"] = append(body["disks"].([]map[string]any), cloudGcpScratchDisk(stack, bootDiskType))
 		body["confidentialInstanceConfig"] = map[string]any{"confidentialInstanceType": confidentialType}
 		// neither TDX nor SEV-SNP live-migrates, so maintenance stops the VM and the cloud restarts it (§11.3)
 		body["scheduling"] = map[string]any{"onHostMaintenance": "TERMINATE", "automaticRestart": true}

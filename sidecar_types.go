@@ -118,14 +118,16 @@ type Sidecar struct {
 	flushRepoIndex atomic.Pointer[func(ctx context.Context) error]
 	// The network's verified config state, which admission, acts and alarms read (identity_authority.go).
 	authorities sidecarAuthorities
-	// KEYS-M4-01's group view, which §7.10's stale revocations read (identity_act_stale.go).
-	staleGroupViews sidecarStaleGroupViews
+	// When the member's browsers last ran, which §7.10's stale revocations and the device list read (identity_worker_use.go).
+	workerUses sidecarWorkerUses
 	// The invites' proofs this device verified for the devices it is admitting (identity_first_device.go).
 	memberJoins sidecarMemberJoins
 	// §5.6's alarm watcher on that state's entries (identity_alarms.go).
 	alarms sidecarAlarms
 	// What api answered of the names of the devices that wait to be let in, by sidecar id (identity_admission_claims.go).
 	admissionNames sync.Map
+	// What api answered of the sign-ins that an approval's revoke ends, by sidecar id (identity_revoke_sign_out.go).
+	approvalSignOuts sync.Map
 	// §7.10's cleanup on admin devices: when its cap was read and the lists a person was shown (identity_cleanup.go).
 	cleanups sidecarCleanups
 	// §6.4's state Status reads witnessed_at and the UNVERIFIED pins from (sidecar_status.go).
@@ -148,6 +150,8 @@ type Sidecar struct {
 	// The devices api named as bound under this device's member, being checked against the log
 	// (identity_waiting_devices.go).
 	waitingDevices sidecarWaitingDevices
+	// The folders of a phone that its agents may use (given_folder_types.go).
+	givenFolders givenFolders
 	// keychain.wrap's recovery copy and the binding it is sealed to (keys_recovery_seal.go).
 	recovery recoverySealer
 	// The device revocation plans previewed here, which RevokeDevice signs (identity_revoke_plan.go).
@@ -156,6 +160,8 @@ type Sidecar struct {
 	revokeWatches sidecarRevokeWatches
 	// Community's removals at api, retried one loop at a time (identity_remove_api.go).
 	apiRemovalRetry sidecarRetryLoop
+	// What api said of a restore, and the removals sent again since (identity_remove_again.go).
+	removesAgain sidecarRemovesAgain
 	// The statements a post left pending, retried one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
 	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
@@ -1234,15 +1240,14 @@ type MemberDevice struct {
 	// It can answer this member's approvals (§16.6's approval-capable device): consented, neither ReadOnly nor
 	// Ephemeral, and standing. False while this sidecar can't tell.
 	CanApprove bool
-	// live, pending (suspended while its revocation awaits cosigns), parked, stale (§10.9 removed its
-	// leaf as stale from every group this device is a leaf of that seated it, at least one) or
-	// revoked.
+	// live, pending (suspended while its revocation awaits cosigns), parked, stale (a browser that has not run for
+	// stale_leaf_days) or revoked.
 	State string
 	// Why a revoked one was: lost, removed, compromise, unpaired or reaped. Empty for one that stands, and where the
 	// log doesn't say.
 	RevokeReason string
 	AdmittedAt   time.Time
-	// Its newest leaf change in a group this device is a leaf of. Zero: none seen.
+	// When a browser's newest ReaderKey was made, as last read. Zero: none read, and for a device that is no browser.
 	LastChange time.Time
 	// It brought its own storage into the network, and a loss from this time on loses none of it. No choice of a time starts
 	// earlier by itself. Zero: it brought none, or no time can reach back there.
@@ -1286,6 +1291,9 @@ type DeviceRevokePlan struct {
 	Presence bool
 	// What no device could open any more after it, nil for nothing (identity_revoke_loses.go).
 	Loses *DeviceRevokeLoses
+	// What it does to the device's app: a DeviceSignOut* value (identity_revoke_sign_out.go). Only to be shown, and only a
+	// preview's plan has it.
+	SignOut string
 }
 
 // Every refusal of PreviewDeviceRevoke and RevokeDevice.

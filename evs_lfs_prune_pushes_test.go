@@ -37,9 +37,6 @@ func newEvsTestMountPrune(t *testing.T) *evsTestMountPrune {
 	t.Helper()
 	publisher := newEvsTestPublisher(t)
 	writer := publisher.writer
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	writer.world.otherRef(EvsLfsRefName).mode = protocol.EvsRefMode_EVS_REF_FILE
 	receiver := newEvsTestReceiver(t, publisher)
 	return &evsTestMountPrune{

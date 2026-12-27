@@ -14,7 +14,7 @@
 //	when     the caller hands the drop once its window passed by this device's clock, with no committed cancel and
 //	         evs not reporting it refused (SidecarExecutedDrop.Executed); a device offline at the drop applies it when
 //	         it syncs, and a second apply deletes nothing more
-//	seam     the client holds no Sidecar: BindEvsFormat2 names its host's ApplyExecutedDrop where both are one enrolled
+//	seam     the client holds no Sidecar: BindEvs names its host's ApplyExecutedDrop where both are one enrolled
 //	         device, as every app's member replica and ur daemon bind theirs. A client no such host is bound to deletes
 //	         nothing (ErrEvsDropApplierMissing), nor does one whose host enrolled anew or closed, and the drop waits
 //

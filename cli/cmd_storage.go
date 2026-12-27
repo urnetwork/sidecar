@@ -9,12 +9,6 @@
 //	ur storage join [<device>] joins the network's store another device holds (cmd_storage_join.go)
 //	ur storage cap <size>|none the held store's cap, which refuses the network's writes that add payload once
 //	                           reached: asked y/N on /dev/tty, then sent confirmed (storage.cap, a Confirm method)
-//	ur storage format2 on [--purge] [--drop]|off
-//	                           whether the store this device holds takes storage format 2 (versioning off for a path,
-//	                           the search index, saved logins, removing history), off until the person who holds it
-//	                           turns it on; --purge and --drop have it delete for good what each names. The command says
-//	                           the whole choice: on alone deletes nothing. Asked y/N on /dev/tty, then sent confirmed
-//	                           (storage.format2, a Confirm method)
 //	ur storage cache <size>|none|default
 //	                           this device's cache of a store another device holds, at once (storage.cache)
 //	ur storage conflicts       what was written here while the store's device was away and didn't get there
@@ -52,8 +46,6 @@ func init() {
 			"  ur storage status [--network=<name>]",
 			"  ur storage join [<device>] [--network=<name>]",
 			"  ur storage cap <size> [--network=<name>]",
-			"  ur storage format2 on [--purge] [--drop] [--network=<name>]",
-			"  ur storage format2 off [--network=<name>]",
 			"  ur storage cache <size> [--network=<name>]",
 			"  ur storage offline <repo> (on | off) [--network=<name>]",
 			"  ur storage conflicts [--network=<name>]",
@@ -71,7 +63,7 @@ func init() {
 			"  ur storage kept [delete <id>]",
 			"  ur storage left [<dir>] [--network=<name>]",
 		}, "\n"),
-		summary: "show where the network's content lives, join its store, cap, export or restore the store this device holds or turn its format 2 on, set this device's cache, or move the store",
+		summary: "show where the network's content lives, join its store, cap, export or restore the store this device holds, set this device's cache, or move the store",
 		run:     runUrStorage,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStorageMethods)
@@ -113,11 +105,6 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrStorageJoin(ctx, cli, network, urOptionString(options, "<device>"))
 	case urOptionBool(options, "cap"):
 		return runUrStorageCap(ctx, cli, network, urOptionString(options, "<size>"))
-	case urOptionBool(options, "format2"):
-		return runUrStorageFormat2(ctx, cli, &sidecar.DaemonStorageFormat2Params{
-			Network: network, Format2: urStorageFormat2Word(urOptionBool(options, "on")),
-			Purge: urOptionBool(options, "--purge"), Drop: urOptionBool(options, "--drop"),
-		})
 	case urOptionBool(options, "cache"):
 		return runUrStorageCache(ctx, cli, network, urOptionString(options, "<size>"))
 	case urOptionBool(options, "offline"):
@@ -199,69 +186,6 @@ func runUrStorageCap(ctx context.Context, cli *urCli, network string, size strin
 		cli.printf("capped at %s\n", urStorageSizeText(params.ByteCount))
 	}
 	return nil
-}
-
-// storage.format2's word for on or off.
-func urStorageFormat2Word(on bool) string {
-	if on {
-		return sidecar.DaemonStorageFormat2On
-	}
-	return sidecar.DaemonStorageFormat2Off
-}
-
-// What ur storage format2 asks before it sends the choice: what changes, and of each deletion that it is for good.
-func urStorageFormat2Question(params *sidecar.DaemonStorageFormat2Params) string {
-	if params.Format2 != sidecar.DaemonStorageFormat2On {
-		return "Turn off storage format 2 for the store this device holds? What is written stays readable, what needs format 2 is refused from now on, and nothing more is deleted under it."
-	}
-	question := "Turn on storage format 2 for the store this device holds? A repo changes to it at the first write that needs it and never changes back, a device with an older ur then can't read that repo until it is updated, and it can move to URnetwork's hosted storage only once that takes format 2 for your network."
-	if params.Purge {
-		question += " Content replaced on a path whose versioning is off is deleted for good about a minute later."
-	}
-	if params.Drop {
-		question += " History that is removed is deleted for good once its wait ends."
-	}
-	return question
-}
-
-// ur storage format2: the person's yes on /dev/tty, then the confirmed call.
-func runUrStorageFormat2(ctx context.Context, cli *urCli, params *sidecar.DaemonStorageFormat2Params) error {
-	confirmed, err := confirmOnTty(cli, urStorageFormat2Question(params))
-	if err != nil {
-		return err
-	}
-	if !confirmed {
-		cli.printf("nothing changed\n")
-		return nil
-	}
-	reply := &sidecar.DaemonStorageReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageFormat2, params, true, reply); err != nil {
-		return err
-	}
-	if reply.Refusal != nil {
-		return urStorageRefusalError(reply.Refusal)
-	}
-	if reply.Storage == nil {
-		return errors.New("the daemon answered no storage state")
-	}
-	cli.printf("%s\n", urStorageFormat2Text(reply.Storage))
-	return nil
-}
-
-// Which format a held store takes, and what it deletes under it.
-func urStorageFormat2Text(state *sidecar.DaemonStorageState) string {
-	switch {
-	case !state.Format2:
-		return "storage format 1"
-	case state.Format2Purge && state.Format2Drop:
-		return "storage format 2, deleting replaced content and removed history"
-	case state.Format2Purge:
-		return "storage format 2, deleting replaced content; removed history is kept"
-	case state.Format2Drop:
-		return "storage format 2, deleting removed history; replaced content is kept"
-	default:
-		return "storage format 2; replaced content and removed history are kept"
-	}
 }
 
 // ur storage cache: at once, since a cache evicts only clean content.
@@ -629,9 +553,6 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		store = "store:      not open: " + text
 	}
 	lines = append(lines, store)
-	if state.Format2 {
-		lines = append(lines, "format:     "+urStorageFormat2Text(state))
-	}
 	if state.Full {
 		// the app's words for full (§18.5), then what they mean
 		lines = append(lines, fmt.Sprintf("full:       Storage full on %s: writes that add data are refused until space is freed or the cap is lifted",

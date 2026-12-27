@@ -181,7 +181,7 @@ var canonicalActionSealedGrantAllows = []string{"dial", "route"}
 
 // Whether this build's approvers know a CanonicalAction version: 1 at M3, 3, access_request's, at M6 (MCP-M6-01),
 // 4, a dial or route grant's sealed form (QD-740), and 2, field 37's versioning, at M10 (RECORD-M10-03), which the
-// agent-config writes alone take; the evs write honors field 37 only under §19.11's format2 gate (EvsVersioningFor);
+// agent-config writes alone take; the evs write honors field 37 (EvsVersioningFor);
 // and 5, DESIGN-COMPUTE.md's kinds 19 to 26 and kind 5's field 49, at M12a (CACL-M12-01), whose rules are
 // approval_compute_kinds.go's; 6, a publish's sign-in fields, with §13.17's v1 (owner decisions 811 to 813); and 7, a
 // one-publisher re-file of a live publication (BR5, QD-1867). Version 8

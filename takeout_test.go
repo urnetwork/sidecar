@@ -114,8 +114,18 @@ type testTakeoutWorld struct {
 	readOnly bool
 }
 
+// A store as the daemon gives its takeout, of a file class of its own.
+func newTestTakeoutStore(t *testing.T) SidecarStore {
+	t.Helper()
+	store, err := newTestPagePresenceStore(t).Directory(takeoutStoreName, takeoutStoreName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
 func newTestTakeoutWorld(t *testing.T, sections ...*testTakeoutSection) *testTakeoutWorld {
-	return &testTakeoutWorld{t: t, store: newTestPagePresenceStore(t), memberId: NewId(), sections: sections}
+	return &testTakeoutWorld{t: t, store: newTestTakeoutStore(t), memberId: NewId(), sections: sections}
 }
 
 // A takeout as a process that has just started has it.
@@ -710,7 +720,7 @@ func TestTakeoutLocksPastAWriteThatHangs(t *testing.T) {
 	done := takeout.running.done
 	takeout.stateLock.Unlock()
 	takeout.locked()
-	world.store = newTestPagePresenceStore(t)
+	world.store = newTestTakeoutStore(t)
 	if _, err := takeout.Standing(context.Background()); TakeoutProblemOf(err) != TakeoutProblemLocked {
 		t.Errorf("the other network's copy is read while the first one's still writes: %v", err)
 	}

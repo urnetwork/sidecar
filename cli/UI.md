@@ -342,6 +342,8 @@ ur login --invite='<link>'          joins that team, and asks for this device to
 - An invite is seen and taken back by whoever may invite somebody as its role. Its link is never shown again. Where the
   person joined first, `uninvite` says that `ur admin members remove` takes them out. The computer that made the invite
   also erases what it kept to check the link, and says on stderr where it couldn't.
+- Before any sign-in `ur login --invite` shows which team the link is for, the role, who invites and until when, and asks
+  on /dev/tty. A no, a refusal and a command without a terminal join nothing and exit with an error, `ur setup` with them.
 - The invited person signs in as the address the invite was sent to. The one command they allow names the invite and a
   hash of its bearer. The bearer itself goes in a header that the server logs nowhere, and nothing ur prints holds the
   link.
@@ -628,7 +630,18 @@ ur mail rule on [--keep=<sender>]... [--network=<net>]
 ur mail rule off [--network=<net>]
 ur mail keep <sender> [--undo] [--network=<net>]
                                     keeps a list that the rule decided on, or lets the rule decide on it again
+ur mail spam [--json] [--network=<net>]
+                                    which model looks for spam, the ones that can be chosen, and whom a report tells
+ur mail spam model <model> [--network=<net>]
+                                    off for the filter alone, device for this device's own, or a name from the list
+ur mail spam report (on | off) [--provider] [--network=<net>]
+                                    whether a report tells URnetwork of spam that was sent through it, or with
+                                    --provider the sender's provider of other spam
 ```
+
+- `ur mail spam model` names who reads the mail of a model off this device, and asks on /dev/tty. `ur mail spam report on`
+  shows what a report sends and asks. `off`, `device` and turning a report off ask nothing. A report itself is a tap in an
+  app (§15.9): no command makes one, and `ur mail mark --spam` marks alone.
 
 - `ur mail cleanup` is on /dev/tty from end to end. A choice is saved at once and blocks nobody; `q`, or Enter under the
   summary, keeps the choices for the next time, on any device. The yes names the choices that stood there, so what
@@ -712,6 +725,9 @@ ur burner rotate <burner> [--stop-now] [--network=<net>]
 ur burner done <login> [--network=<net>]
 ur burner trash [--json] [--network=<net>]
 ur burner put-back <login> [--network=<net>]
+ur burner browsers [--network=<net>]
+ur burner browsers (allow | refuse) <number> [--network=<net>]
+ur burner browsers remove <browser> [--network=<net>]
 ```
 
 - They call the daemon methods the apps call, so what a person may see and change is decided there.
@@ -754,6 +770,18 @@ ur harness plan <agent> back <step>                   move a step that was cut b
 
 - A step goes by the number shown or by its id. The change is asked on /dev/tty after the plan is shown, and names the
   revision that was shown, so a plan that changed meanwhile isn't touched. Without a terminal it shows nothing.
+
+## ur harness jobs and queued (DESIGN-UI.md T25)
+
+```text
+ur harness jobs <agent> [--json]                      the agent's jobs, each with its id
+ur harness jobs <agent> stop <job>                    stops that job alone; the run goes on
+ur harness queued <agent> [--json]                    the messages that the agent hasn't been given
+ur harness queued <agent> back <message>              takes one of the person's own back, and prints its text
+```
+
+- In the console: `/jobs`, `/stop <job>`, `/queued` and `/back [message]`, whose text is in the composer again. A
+  message that the agent was given already says so. For the person alone: an agent's shell is refused.
 
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 
@@ -865,7 +893,7 @@ service-settings-7-9-admin-settings-command (QD-1131), in the shape `ur admin di
 
 ```text
 ur admin settings [--network=<name>]    the three as this device honors them, and the authorization features
-ur admin settings [--mail-strict=on|off] [--record-cost=on|off] [--record-required=on|off] [--go-apps=on|off] [--network=<name>]
+ur admin settings [--mail-strict=on|off] [--record-cost=on|off] [--record-required=on|off] [--go-apps=on|off] [--direct-links=on|off] [--network=<name>]
                                         sign the options given into the config head, after a yes on /dev/tty
 ur admin settings --feature=<feature> [--network=<name>]
                                         turn an authorization feature on, after a yes on /dev/tty
@@ -882,6 +910,10 @@ ur admin settings --feature=<feature> [--network=<name>]
   `ur install` reads `record_required` from its running daemon and writes the fail-closed form while it is
   set; while it is set, the daemon reads a fail-open install as changed, so its runs taint until the install runs
   again.
+- `--direct-links` is on until an Owner or Admin turns it off: two devices of the network reach each other directly
+  where they can, faster and off the relays, which shows each one's internet address to the other. Off, everything
+  between them goes through relays, from each device's next verified base. Never direct, whatever it says: a guest, a
+  device of another network, and an exit that a model's calls leave by.
 - `--feature` turns on one of DESIGN-COMPUTE §16.6's authorization features, `agent_repos`, `compute_policy`,
   `listeners` or `enclaves` (CACL-M11-03), and no command turns one off. With no option the command prints each with
   whether this device may turn it on and, where not, why: this release does not implement it, the services serving
@@ -1178,6 +1210,17 @@ ur team delete <team>
 - `delete` is an Owner's alone. They sign in on /dev/tty, read what the apps say, and type the Team's name; there is no
   `--yes`. Once the server said that the Team is gone, this computer erases what it keeps of it. A subscription in the App
   Store has to be cancelled first, which the server says.
+
+## ur admin public-address (§12.5)
+
+```text
+ur admin public-address [list]          the network's public address, and those that end, each with when
+ur admin public-address claim           takes the network's name as its public address, or changes it to that
+ur admin public-address give-back       gives it back for good
+```
+
+- An Owner or Admin signs in on /dev/tty. An address given back, or that another took the place of, answers for 90 days
+  and is nobody's ever again, this network's included. It is named before the yes.
 
 ## ur admin domain-mail (§15.9.1, §12.8; owner decision 1430)
 

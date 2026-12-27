@@ -83,7 +83,7 @@ func TestReadExactHeadCapabilityRequiresFreshAuthorizedFileRead(t *testing.T) {
 
 func TestPushExactHeadRetainsFormatRestrictions(t *testing.T) {
 	fixture := newFormat1PushFixture(t)
-	fixture.openFormat2()
+	fixture.passFormat2Rules()
 	plan := fixture.plan()
 	plan.Flags = uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD)
 	fixture.createVersionless(plan, "versionless")

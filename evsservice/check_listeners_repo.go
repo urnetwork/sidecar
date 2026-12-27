@@ -8,8 +8,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Checks one inventory change and its parent directory writes. A path-epoch push has no ordinary changes. The file
-// is of the one versioning its network's gate gives it (sidecar.EvsListenersVersioning).
+// Checks one inventory change and its parent directory writes. A path-epoch push has no ordinary changes.
 func checkListenersRepoChanges(view *PushView) *EvsCheckRefusal {
 	refuse := func(reason string) *EvsCheckRefusal {
 		return newEvsCheckRefusal(EvsCheckReasonChangeShape, reason)
@@ -52,8 +51,8 @@ func checkListenersRepoChanges(view *PushView) *EvsCheckRefusal {
 			}
 			entry, err := parseEvsEntryVersion(change.EntryVersion)
 			if err != nil || entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) ||
-				entry.GetVersioning() != sidecar.EvsListenersVersioning(view.Format2Admitted) {
-				return refuse("a listeners slot is not a file of the versioning its network writes")
+				entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
+				return refuse("a listeners slot is not a versionless file")
 			}
 			continue
 		}

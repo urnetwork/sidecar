@@ -31,7 +31,7 @@ func (self *ProgramStanding) quoteDrafts(snapshot *ProgramTemplateRepository, te
 		if snapshot.TeachOffer == nil {
 			return nil, ErrProgramTemplateUnavailable
 		}
-		offer, err := snapshot.TeachOffer(library)
+		offer, err := snapshot.TeachOffer(library, model)
 		if err != nil {
 			return nil, err
 		}

@@ -230,6 +230,14 @@ func (self *harnessChildGrant) ask(ctx context.Context, holds func() bool, told 
 		self.reach = view
 		self.offer.Egress = view.mode
 		self.offer.Dials = view.dials
+		if carried := harnessCarriedBy(self.parent); carried != nil {
+			// the asking session's own approval named this very reach, and its one use is this launch
+			if !carried.approvedReach(view) {
+				return nil, ErrHarnessRpcRefused
+			}
+			self.action, asks = nil, false
+			return nil, errHarnessChildAsksNobody
+		}
 		if !self.parent.run.Tainted() || !view.reaches() {
 			self.action, asks = nil, false
 			return nil, errHarnessChildAsksNobody

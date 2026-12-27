@@ -49,6 +49,10 @@ type SearchHitRef struct {
 	Version uint64
 	DocKey  [indexIdByteCount]byte
 	DocKind int
+	// The hit's trust as it was judged, and whether Path is only a part of the document's name: what opening it to check
+	// it asks (search_verify.go).
+	trust   SearchTrust
+	inexact bool
 }
 
 // The engine's cursors.
@@ -253,6 +257,7 @@ func (self *searchCursorTable) noteHits(session Id, token string, hits []SearchH
 		}
 		cursor.hits[hitId] = &SearchHitRef{
 			RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind,
+			trust: hit.Trust, inexact: hit.inexact,
 		}
 	}
 	for maxCount < len(cursor.hitOrder) {

@@ -166,7 +166,7 @@ func (self *mailOnApprovalDaemon) send(ctx context.Context, call *DaemonCall) (a
 		return nil, err
 	}
 	args, err := (&DaemonMailDraftParams{
-		From: params.From, To: params.To, Cc: params.Cc, Bcc: params.Bcc, Subject: params.Subject, Text: params.Text,
+		From: params.From, Category: params.Category, To: params.To, Cc: params.Cc, Bcc: params.Bcc, Subject: params.Subject, Text: params.Text,
 		InReplyTo: params.InReplyTo, References: params.References, ReplySubject: params.ReplySubject, DraftId: params.DraftId, Files: params.Files,
 	}).sendArgs()
 	if err != nil {

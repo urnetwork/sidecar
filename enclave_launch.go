@@ -185,7 +185,8 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		egressFiler = filer
 		launch.egress = &EnclaveEgressChoices{launch: launch, egress: egress, host: controls, installed: self.EnclaveLauncher,
 			// kind 5's lookup, which a bridge's own filer over the same store may hold instead
-			lookup: func() func() { return self.registerEffectLookup(SidecarActionEgressChange, filer.LookupEgress, true) }}
+			lookup:        func() func() { return self.registerEffectLookup(SidecarActionEgressChange, filer.LookupEgress, true) },
+			awaitApproval: self.awaitApproval, withdraw: self.withdrawEnclaveRequest}
 	}
 	client.launchLock.Lock()
 	defer client.launchLock.Unlock()

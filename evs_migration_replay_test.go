@@ -182,7 +182,6 @@ func TestStorageMigrationChecksPathTailWithoutKeepingMoves(t *testing.T) {
 			client := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
 			var tail *EvsBatchRecordTail
 			if test.format2 {
-				client.EnableFormat2Reader()
 				tail = &EvsBatchRecordTail{PurgeList: marked}
 				if test.extraStage {
 					tail.Staged = EvsEncodeStaged([][]byte{{1}})

@@ -221,6 +221,16 @@ func (self *Sidecar) InstallSshRoster(dial, dialEnclave SshDeviceDial, watch fun
 	host.launch = func(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget) (*HarnessRemoteSession, error) {
 		return self.launchChannel(ctx, parent, target, dial, dialEnclave)
 	}
+	host.answers = func(ctx context.Context, target RemoteHarnessTarget) error {
+		// a part of the time a call has, so that it can still say that nothing answered
+		probe, cancel := context.WithTimeout(ctx, settings.EvidenceTimeout/3)
+		defer cancel()
+		_, conn, err := self.dialDeviceRoster(probe, target, dial)
+		if conn != nil {
+			conn.Close()
+		}
+		return err
+	}
 	if dialEnclave != nil {
 		host.enclaveDial = dialEnclave
 		host.Enclaves = self.sshEnclaveRoster

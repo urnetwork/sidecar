@@ -88,6 +88,8 @@ const (
 	SignedType_SIGNED_ROLE_RIGHTS        SignedType = 4630
 	SignedType_SIGNED_ROLE_FOLLOW        SignedType = 4631
 	SignedType_SIGNED_ROLE_LEAVE         SignedType = 4632
+	// No log statement: what api takes before it ends a member's access or gives it back (§7.10), purpose member-act.
+	SignedType_SIGNED_MEMBER_ACT SignedType = 4633
 	// 0x13xx §10 in §6.11's order: purposes gen-rotate, reader-key, and reader-wrap for both wraps (§10.5). Then
 	// the two §6.11's list omits: GroupForm, purpose group-form, and UrMlsCredential, purpose mls-credential, whose
 	// signed body is its bytes up to identity_signature, the one signature here no Signed carries (§10.4).
@@ -211,6 +213,7 @@ var (
 		4630: "SIGNED_ROLE_RIGHTS",
 		4631: "SIGNED_ROLE_FOLLOW",
 		4632: "SIGNED_ROLE_LEAVE",
+		4633: "SIGNED_MEMBER_ACT",
 		4865: "SIGNED_GEN_ROTATE",
 		4866: "SIGNED_READER_KEY",
 		4867: "SIGNED_READER_WRAP",
@@ -298,6 +301,7 @@ var (
 		"SIGNED_ROLE_RIGHTS":         4630,
 		"SIGNED_ROLE_FOLLOW":         4631,
 		"SIGNED_ROLE_LEAVE":          4632,
+		"SIGNED_MEMBER_ACT":          4633,
 		"SIGNED_GEN_ROTATE":          4865,
 		"SIGNED_READER_KEY":          4866,
 		"SIGNED_READER_WRAP":         4867,
@@ -579,7 +583,7 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\x12\x19\n" +
 	"\bact_size\x18\x05 \x01(\rR\aactSize\x12\x1b\n" +
 	"\tact_index\x18\x06 \x01(\rR\bactIndex\x12\x19\n" +
-	"\bact_path\x18\a \x03(\fR\aactPath*\xf4\x11\n" +
+	"\bact_path\x18\a \x03(\fR\aactPath*\x8c\x12\n" +
 	"\n" +
 	"SignedType\x12\x14\n" +
 	"\x10SIGNED_TYPE_NONE\x10\x00\x12\x1f\n" +
@@ -628,6 +632,7 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x12SIGNED_ROLE_RIGHTS\x10\x96$\x12\x17\n" +
 	"\x12SIGNED_ROLE_FOLLOW\x10\x97$\x12\x16\n" +
 	"\x11SIGNED_ROLE_LEAVE\x10\x98$\x12\x16\n" +
+	"\x11SIGNED_MEMBER_ACT\x10\x99$\x12\x16\n" +
 	"\x11SIGNED_GEN_ROTATE\x10\x81&\x12\x16\n" +
 	"\x11SIGNED_READER_KEY\x10\x82&\x12\x17\n" +
 	"\x12SIGNED_READER_WRAP\x10\x83&\x12\x1b\n" +
