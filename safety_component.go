@@ -33,6 +33,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -340,13 +342,29 @@ func (self *SafetyComponent) appModelStore() (*SafetyModelStore, error) {
 		return nil, safetyUnavailable("no api client to fetch the classifier's files through")
 	}
 	return NewSafetyModelStore(&SafetyModelStoreArgs{
-		Device:         self.sidecar.inferLocalDevice,
+		Device:         self.appDevice,
 		ModelDirectory: InferModelDirectory(state),
+		ApiUrl:         self.sidecar.settings.ApiUrl,
 		Transport:      self.sidecar.sidecarApi.Transport(),
 		Settings:       self.settings,
+		InferSettings:  self.sidecar.settings.Infer,
 		Clock:          self.clock,
 		Log:            self.log,
 	})
+}
+
+// The app's device: as its local engine reports it, else as this build knows it, with no memory read, since the check
+// runs where no local model does.
+func (self *SafetyComponent) appDevice(ctx context.Context) (*InferDeviceCapabilities, error) {
+	if device, err := self.sidecar.inferLocalDevice(ctx); err == nil {
+		return device, nil
+	}
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	class := InferDeviceClassDesktop
+	if slices.Contains(inferPhonePlatforms, platform) {
+		class = InferDeviceClassPhone
+	}
+	return &InferDeviceCapabilities{Platform: platform, Class: class}, nil
 }
 
 // Fetches this device's files the release pins (§27.5's shipping), reporting progress to listener, which may be nil.

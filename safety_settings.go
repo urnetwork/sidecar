@@ -99,9 +99,6 @@ type SafetySettings struct {
 	ModelMaxByteCount int64
 	// The largest runtime library the manifest may pin, in bytes: 512 MiB, many times ONNX Runtime's CPU build.
 	RuntimeMaxByteCount int64
-	// How long one file's download may take: 30 minutes, the 86M on a link under 2 megabits a second. Past it the fetch
-	// stops, its part kept for the next.
-	FetchTimeout time.Duration
 	// How long after a fetch ended without the files a tainted run's input may start the next: 10 minutes, so an offline
 	// device or a long run asks the release host seldom.
 	FetchRetryInterval time.Duration
@@ -109,14 +106,6 @@ type SafetySettings struct {
 	// tainted run's input may look again: 30 seconds. It bounds how often a long run reads the member's vault for it, and
 	// the first tainted run after the person turns auto on still brings the files.
 	FetchLookInterval time.Duration
-	// The redirects one file's request may follow: 3, a release asset's redirect to its storage host. Each must be
-	// https, to the url's own host or one under FetchRedirectHostSuffixes.
-	FetchRedirectMaxCount int
-	// The hosts a file's request may be redirected to besides the url's own, each a domain matching itself and every
-	// name under it: GitHub's and its release assets' storage, where the release's assets are served on 2026-11-27.
-	FetchRedirectHostSuffixes []string
-	// The room a fetch leaves on the volume past what it writes, as a fraction of the file: 0.1.
-	FetchFreeSpaceMarginFraction float64
 
 	// §27.8's limits. Automatic approvals a run may take: 10, a run's ordinary fetches and writes (Q-SAFE-8, QD-1349).
 	RunAutoMaxCount int
@@ -194,12 +183,8 @@ func DefaultSafetySettings() *SafetySettings {
 		ManifestMaxByteCount:               1024 * 1024,
 		ModelMaxByteCount:                  2 * 1024 * 1024 * 1024,
 		RuntimeMaxByteCount:                512 * 1024 * 1024,
-		FetchTimeout:                       30 * time.Minute,
 		FetchRetryInterval:                 10 * time.Minute,
 		FetchLookInterval:                  30 * time.Second,
-		FetchRedirectMaxCount:              3,
-		FetchRedirectHostSuffixes:          []string{"github.com", "githubusercontent.com"},
-		FetchFreeSpaceMarginFraction:       0.1,
 		RunAutoMaxCount:                    10,
 		MinuteAutoMaxCount:                 3,
 		DayAutoMaxCount:                    50,

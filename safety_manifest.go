@@ -18,7 +18,8 @@
 //     enclaves among them), its calibrated threshold in basis points, and its auto switch, off for a release whose
 //     model has not passed the bench (§18), so its devices ask.
 //
-// Every file carries its https url on URnetwork's release host, its size and its SHA-256, and a device loads none until
+// Every file carries its size, its SHA-256 and its chunk index's, by which a device takes it from the api as it takes a
+// local model's (InferModelDownload), and its publisher's https address, which no device asks; a device loads none until
 // its bytes match (SafetyModelStore). The threshold and the switch come from here alone, never from a server's answer
 // or a setting (Q-SAFE-6): a model or a threshold changes only with a release.
 //
@@ -94,12 +95,23 @@ type SafetyManifest struct {
 type SafetyManifestFile struct {
 	// Its name in the state directory: a letter or digit first, then letters, digits, ".", "_" and "-".
 	Name string `json:"name"`
-	// Where it is fetched from, https only: URnetwork's release host, which sees a download as it sees an update's.
+	// Its publisher's address, or that of what it was made from, https only: it says the file's origin, and no device asks
+	// it, the api's address being built from the SHA-256.
 	Url string `json:"url"`
 	// Its size in bytes, which bounds the download.
 	ByteCount int64 `json:"byte_count"`
 	// Its SHA-256, in lowercase hex.
 	Sha256 string `json:"sha256"`
+	// Its chunk index's SHA-256, in lowercase hex (InferManifestModelFile.IndexSha256).
+	IndexSha256 string `json:"index_sha256"`
+}
+
+// The file as the download takes it.
+func (self *SafetyManifestFile) modelFile() *InferManifestModelFile {
+	return &InferManifestModelFile{
+		InferManifestFile: InferManifestFile{Name: self.Name, Url: self.Url, ByteCount: self.ByteCount, Sha256: self.Sha256},
+		IndexSha256:       self.IndexSha256,
+	}
 }
 
 // ONNX Runtime's build for one desktop platform.
@@ -190,6 +202,9 @@ func (self *SafetyManifest) validate(settings *SafetySettings) error {
 		}
 		if !inferManifestSha256Pattern.MatchString(file.Sha256) {
 			return safetyManifestFault("%s's file %s has no SHA-256", what, file.Name)
+		}
+		if !inferManifestSha256Pattern.MatchString(file.IndexSha256) {
+			return safetyManifestFault("%s's file %s pins no index", what, file.Name)
 		}
 		return nil
 	}

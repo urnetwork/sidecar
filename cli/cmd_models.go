@@ -140,6 +140,8 @@ type urLocalInference struct {
 	engine *sidecar.InferEngineProcess
 	pull   *sidecar.InferPull
 	pulls  *sidecar.InferPulls
+	// the check of what a run read, over the same folders (local_check.go)
+	check *urLocalCheck
 }
 
 // What a pull reaches the api and the engine's release through: a hosted network's api transport, bound to its egress,
@@ -209,6 +211,7 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 	}
 	local.pull, local.engine = pull, engine
 	local.pulls = sidecar.NewInferPulls(ctx, pull.Pull, inferSettings)
+	local.check = startUrLocalCheck(stateDirectory, settings, daemon, local, log)
 	return local
 }
 
@@ -220,6 +223,7 @@ func (self *urLocalInference) attach(running *sidecar.Sidecar, log sidecar.Logge
 	if err := running.SetInferLocalEngine(self.engine); err != nil {
 		log.Warningf("[ur]a network runs no local model: %s", err)
 	}
+	self.check.attach(running, log)
 }
 
 // Reports whether the daemon's models are still pulling.
@@ -238,6 +242,7 @@ func (self *urLocalInference) closePulls() {
 func (self *urLocalInference) close() {
 	if self != nil {
 		self.closePulls()
+		self.check.close()
 		self.engine.Close()
 	}
 }
