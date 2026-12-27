@@ -607,6 +607,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"harness.export":                          methodContent | methodTaints | methodConfirm,
 	"harness.instructions.set":                methodContent | methodAsksAncestry | methodConfirm,
 	"harness.instructions.show":               methodContent | methodAsksAncestry,
+	"harness.job_stop":                        methodAsksAncestry | methodConfirm,
+	"harness.jobs":                            methodContent | methodAsksAncestry | methodConfirm,
 	"harness.list":                            methodContent | methodAsksAncestry,
 	"harness.memory":                          methodContent | methodAsksAncestry | methodConfirm,
 	"harness.mentor":                          methodContent | methodAsksAncestry | methodConfirm,
@@ -627,6 +629,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"harness.session_part":                    methodContent | methodAsksAncestry | methodConfirm,
 	"harness.show":                            methodContent | methodTaints,
 	"harness.stop_asking_away":                methodAsksAncestry | methodConfirm,
+	"harness.take_back":                       methodContent | methodAsksAncestry | methodConfirm,
 	"harness.work.earlier":                    methodContent | methodAsksAncestry,
 	"harness.work.items":                      methodContent | methodAsksAncestry,
 	"harness.work.state":                      methodContent | methodAsksAncestry,
@@ -774,6 +777,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.secret.reveal":                      methodSecret | methodAsksAncestry | methodUnlock | methodConfirm,
 	"mail.send":                               methodPersonOnly,
 	"mail.send_result":                        methodPlain,
+	"mail.spam":                               methodContent | methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"mail.sends":                              methodContent | methodPersonOnly,
 	"mail.status":                             methodPlain,
 	"mail.store.allowed":                      methodAsksAncestry,
@@ -795,6 +799,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.vault.rm":                           methodContent | methodPersonOnly | methodConfirm,
 	"mail.vault.used_at":                      methodContent | methodPersonOnly | methodConfirm,
 	"mail.waiting_sends":                      methodContent | methodPersonOnly,
+	"mcp.enclave":                             methodPlain,                                           // its address and public keys
+	"mcp.enclave.token":                       methodSecret | methodTaintsFirst | methodPrivateFirst, // the network's private tools, for an hour
 	"member.review.auto_approvals":            methodAsksAncestry,
 	"member.review.auto_approvals.set":        methodAsksAncestry | methodConfirm,
 	"member.review.current":                   methodAsksAncestry,
@@ -942,6 +948,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"search.policy":                           methodPlain,
 	"search.status":                           methodPlain,
 	"search.sync":                             methodPlain,
+	"search.verify":                           methodContent | methodGuarded | methodTaints, // each hit it opens is a read of that file
 	"secrets.add":                             methodAsksAncestry | methodConfirm,
 	"secrets.choices":                         methodAsksAncestry,
 	"secrets.list":                            methodAsksAncestry,

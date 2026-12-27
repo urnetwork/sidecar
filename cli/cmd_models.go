@@ -522,7 +522,7 @@ func urNoModelLines(state *sidecar.InferNoModel) []string {
 	if state == nil {
 		return nil
 	}
-	why := "URnetwork has no models of its own to offer yet."
+	why := "URnetwork offers no models of its own right now."
 	switch {
 	case state.Why == sidecar.InferNoModelRules && state.Rules == sidecar.InferNoModelRulesPerson:
 		why = "Your own settings leave none of URnetwork's models: ur models settings"
@@ -581,7 +581,7 @@ func urModelsPullLine(reply *sidecar.DaemonModelsPullReply) string {
 
 // What a pull says where the api doesn't serve the model's file. The files come from nowhere else (owner, 1278), so
 // there is nothing for the person to do but wait.
-const urModelsAbsentText = "isn't available yet, try again later"
+const urModelsAbsentText = "isn't available right now, try again later"
 
 // What a failed pull says: its code, the chunk download_corrupt names, and why.
 func urModelsPullError(pullErr *sidecar.InferPullError) error {

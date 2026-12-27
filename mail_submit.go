@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // MailClient.SubmitMessage: a message already written, taken through §15.10's steps as Send takes a draft, on every
 // device that sends. The submission port hands it a mail client's (mail_submission_session.go), and a person's spam
@@ -24,6 +24,8 @@ type MailSubmitArgs struct {
 	Source BlobSource
 	// The envelope's recipients, RCPT TO's addresses: who gets it, Bcc included.
 	Recipients []string
+	// See mailSendContent.asksEach.
+	asksEach bool
 }
 
 // The one From address of message's header, lowercase: ErrMailSendInvalid where it names none or several. The header
@@ -73,7 +75,7 @@ func (self *MailClient) SubmitMessage(ctx context.Context, args *MailSubmitArgs)
 	if err != nil {
 		return nil, err
 	}
-	content := &mailSendContent{raw: message}
+	content := &mailSendContent{raw: message, asksEach: args.asksEach}
 	return self.sendPlanned(ctx, plan, content, MailConfigActionArgs{}, func(ctx context.Context) (*mailSendPlan, error) {
 		return self.planSendFrom(ctx, from, "", recipients)
 	})

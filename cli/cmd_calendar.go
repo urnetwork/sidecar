@@ -50,8 +50,6 @@ const urCalendarUsage = "  ur calendar [--from=<date>] [--to=<date>] [--calendar
 	"  ur calendar reconcile <approval-id> <event> (--applied | --send) [--network=<net>]"
 
 var (
-	// A daemon that answers the OAuth forms unbuilt: one older than MAILCAL-M13-12.
-	errUrCalendarFormUnbuilt = errors.New("this daemon does not save google and microsoft calendars yet: use --caldav or --ics")
 	// An egress other than auto or direct.
 	errUrCalendarEgress = errors.New("--egress takes direct, or auto, the default")
 	// Nothing typed at the terminal.
@@ -116,8 +114,6 @@ func urCalendarRefusalFix(code string) string {
 		return "no link of that label: ur calendar link ls lists them"
 	case sidecar.DaemonCalendarCodeUnconfirmed:
 		return "a link changes only by the person's own confirmation"
-	case sidecar.DaemonCalendarCodeUnbuilt:
-		return errUrCalendarFormUnbuilt.Error()
 	case sidecar.DaemonCalendarCodeNoConnection:
 		return "connect the service with its calendar feature first (ur connect), or name the connection with --connection"
 	case string(sidecar.CalendarCodeLinkRejected):

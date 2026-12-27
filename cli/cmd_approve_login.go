@@ -46,7 +46,9 @@ type urDeviceConsent struct {
 
 func runUrApproveLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	userCode := urOptionString(options, "<code>")
-	return runUrAsPerson(ctx, cli, "to see what the other terminal asks for", urOptionString(options, "--network"), func(person *urPersonSignIn) error {
+	// not by ur.io's page: who can open that one answers the other terminal there, and the server takes no answer from
+	// the sign-in it would give this one
+	return runUrAsPersonBy(ctx, cli, "to see what the other terminal asks for", urOptionString(options, "--network"), false, func(person *urPersonSignIn) error {
 		return answerUrDeviceConsent(ctx, cli, person, userCode)
 	})
 }
@@ -79,6 +81,9 @@ func answerUrDeviceConsent(ctx context.Context, cli *urCli, person *urPersonSign
 	slices.Sort(names)
 	for _, name := range names {
 		fmt.Fprintf(tty, "    %s\n", sidecar.HarnessSanitizeLine(name+": "+string(command.Body[name])))
+	}
+	if words := urCommandLetsIn(command.Method, command.Path, command.Body); words != "" {
+		fmt.Fprintf(tty, "\n%s\n", words)
 	}
 	fmt.Fprintf(tty, "\nThe other terminal shows this code:\n\n  %s\n\n"+
 		"Allow only if you ran this yourself and the code above matches the one on that terminal exactly. If it does not, or you did not just run ur there, say no: someone else is asking.\n",

@@ -1251,6 +1251,7 @@ func (self *harnessAgent) emit(event *HarnessEvent) {
 	if event.Type == HarnessEventQueueUpdate {
 		self.stateLock.Lock()
 		self.workEntryAgent().workActivity.setQueued(self.id, len(self.shownSteeringWithLock())+len(self.followUps) != 0)
+		event.SetField("queued", self.queuedRowsWithLock())
 		self.stateLock.Unlock()
 		self.workActivityChanged()
 	}
@@ -1272,6 +1273,8 @@ func (self *harnessAgent) emit(event *HarnessEvent) {
 
 // One queued steer or follow-up: its text and where it came from.
 type harnessQueued struct {
+	// of a message that was shown, by which the person takes it back (harness_run_act.go)
+	id       Id
 	calendar *calendarParkedDelivery
 	job      string
 	step     *harnessStepReceipt
