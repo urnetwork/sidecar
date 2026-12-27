@@ -190,8 +190,10 @@ type CloudGcpSettings struct {
 	// ending past TokenLifetime plus this is refused, and the token is held at most TokenLifetime by this device's
 	// clock whatever the answer says.
 	TokenClockSkew time.Duration
-	// Whether the VM asks Shielded VM's Secure Boot. Off until the release's images boot under it (checked at M8's
-	// entry, with cloud-images, T72); the vTPM, which the SEV-SNP evidence needs, is on either way.
+	// Whether an enclave's VM asks Shielded VM's Secure Boot: its firmware then starts the release's image and nothing
+	// else, by the image's own hash in the signature database that build/cloud/gcp-publish.zsh gives Google with it. The
+	// plain indexer's image carries no such database, so its VM never asks. The vTPM, which the SEV-SNP evidence needs, is
+	// on either way.
 	SecureBoot bool
 	// The pause between two reads of a long-running operation; 0 reads again at once.
 	OperationPollInterval time.Duration
@@ -231,6 +233,9 @@ type CloudGcpSettings struct {
 	PriceDisks    map[string]string
 	// The hours a price by the month is spread over.
 	PriceHoursPerMonth int64
+	// What a VM's public address costs an hour, in nano-USD: Google's one price for an address in use on a standard VM,
+	// https://cloud.google.com/vpc/network-pricing, read on 2026-12-27. No SKU of the catalog's is known to be it.
+	PriceAddressNanoUsdPerHour int64
 	// How long one whole read of the catalog prices plans, the most time one read takes, and how long after a failed read
 	// the next is tried.
 	PriceMaxAge        time.Duration
@@ -283,7 +288,7 @@ func DefaultCloudGcpSettings() *CloudGcpSettings {
 		TokenLifetime:              900 * time.Second,
 		TokenRenewBefore:           60 * time.Second,
 		TokenClockSkew:             5 * time.Minute,
-		SecureBoot:                 false,
+		SecureBoot:                 true,
 		OperationPollInterval:      2 * time.Second,
 		OperationPollMaxCount:      300,
 		RequestTimeout:             60 * time.Second,
@@ -318,10 +323,11 @@ func DefaultCloudGcpSettings() *CloudGcpSettings {
 		PriceDisks: map[string]string{
 			"pd-balanced": "Balanced PD Capacity",
 		},
-		PriceHoursPerMonth: 730,
-		PriceMaxAge:        24 * time.Hour,
-		PriceReadTimeout:   45 * time.Second,
-		PriceRetryInterval: time.Minute,
+		PriceHoursPerMonth:         730,
+		PriceAddressNanoUsdPerHour: 5_000_000,
+		PriceMaxAge:                24 * time.Hour,
+		PriceReadTimeout:           45 * time.Second,
+		PriceRetryInterval:         time.Minute,
 	}
 }
 
@@ -1717,60 +1723,14 @@ func (self *CloudGcpAdapter) DeleteDataDisk(ctx context.Context, resources *Clou
 	})
 }
 
-// Deletes the stack. Under a setup sign-in kept for it, everything: the VM and its disk, then the project's bindings,
-// the pool with every device's provider in it, the account, the roles, the subnetwork and the network, and the setup is
-// spent. So too under the new stack's setup, which stays, where that is what the stack was being made with and this
-// device never came to keep a credential. Each part goes by its name, and only Google's answer that there is none counts
-// as gone. Without a setup the kept credential deletes the VM and its disk, which its role allows and which the person pays
-// for, and the rest needs the person's Google sign-in: CLOUD_SIGN_IN, so the wizard keeps the stack's record and key,
-// and the delete run again after a sign-in for the stack removes what is left. Of a refused enclave the VM, and perhaps
-// the disk, went before (CloudNameLeft), and Google refuses the kept credential what is gone: that is no refusal here.
+// Deletes the stack whole, both halves of cloud_erase.go at once. Without the person's sign-in for it only the first half
+// goes, and the rest answers CLOUD_SIGN_IN, so the wizard keeps the stack's record and key for the delete run again.
 func (self *CloudGcpAdapter) Delete(ctx context.Context, resources *CloudStackResources) error {
-	stack, err := cloudGcpStackOf(resources)
-	if err != nil {
+	if err := self.ErasePaid(ctx, resources); err != nil {
 		return err
 	}
-	credential, err := self.args.Credentials.Get(stack.StackId)
-	if err != nil {
-		return err
-	}
-	if setup, own := self.setupFor(stack.StackId, credential == nil); setup != nil && setup.project == stack.Project {
-		token, done, err := self.setupToken(setup)
-		if err != nil {
-			return err
-		}
-		defer done()
-		if credential == nil {
-			// a making cut off before its first act left these off, and Google then refuses the look instead of answering it
-			if err := self.api.enableServices(ctx, token, stack.Project); err != nil {
-				return self.setupError(setup.token, err)
-			}
-		}
-		if err := self.api.deleteCompute(ctx, token, stack); err != nil {
-			return self.setupError(setup.token, err)
-		}
-		if err := self.api.deleteSetup(ctx, token, stack); err != nil {
-			return self.setupError(setup.token, err)
-		}
-		if own {
-			self.endSetup(stack.StackId, setup)
-		}
-		self.forgetKept(stack.StackId, nil)
-		return nil
-	}
-	left := resources.Names[CloudNameLeft]
-	err = self.withKeptStack(ctx, stack, func(token []byte) error {
-		if left != "" {
-			if instance, err := self.api.instance(ctx, token, stack); err == nil && instance == nil {
-				return self.api.deleteDisk(ctx, token, stack)
-			}
-		}
-		return self.api.deleteCompute(ctx, token, stack)
-	})
-	if err != nil && !(left == CloudLeftNothing && CloudErrorCode(err) == CloudCodeAccessRemoved) {
-		return err
-	}
-	return cloudRefusal(CloudCodeSignIn, "the VM and its disk are deleted; sign in to Google Cloud on this device to remove the stack's network, service account, roles and pool")
+	_, err := self.EraseRest(ctx, resources, nil)
+	return err
 }
 
 // Begins a setup sign-in: Google's authorization url, and on a desktop the loopback, listening until the sign-in
