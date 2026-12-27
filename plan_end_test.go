@@ -5,6 +5,7 @@ package sidecar_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
