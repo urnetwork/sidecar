@@ -9254,8 +9254,8 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Statement: the owner's own answer, 2026-12-27.
 
 1526. **Whose word erases what a browser still has of a deleted account or Team?**
-    - Answer: The person's, by a press in the key origin's own sheet, as in owner decision 1479, which this widens: ur.io's page alone erases nothing. The sheet says that the network is deleted and that what is here may be the last copy, with the work that is saved nowhere else, and names the network by what this browser wrote down of it. In the browser that the network was deleted from it comes by itself, once the server has confirmed the deletion; whoever leaves it keeps the data, and the page goes on offering it. The apps stay as they are (owner decision 1170). Taken by the lead; built, in no released app.
-    - Statement: the owner's own answer, 2026-12-27.
+    - Answer: The person's, by a press in the key origin's own sheet, as in owner decision 1479, which this widens: ur.io's page alone erases nothing. The sheet says that the network is deleted and that what is here may be the last copy, with the work that is saved nowhere else, and names the network by what this browser wrote down of it. In the browser that the network was deleted from it comes by itself, once the server has confirmed the deletion; whoever leaves it keeps the data, and the page goes on offering it. The apps stay as they are (owner decision 1170). Built, in no released app.
+    - Taken by the lead, 2026-12-27.
 
 1530. **Does the limit of 100 signed-in devices stay?**
     - Answer: “remove the older limit and just keep the concurrent device limit”: it goes on every plan, and what counts is the devices connected at once. Embed networks keep the limit that is set for them.
@@ -9348,3 +9348,27 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1601. **What if two devices open a first payment page at the same time?**
     - Answer: A network has one open page for a first plan, a compute plan's or a Team's: the second device gets the same page, or ends the earlier one first. Where somebody pays twice all the same, the second payment doesn't renew and goes to support's list.
     - Taken by the lead, 2026-12-27.
+
+1603. **What does a refund of a Team's card payment end?**
+    - Answer: “Yes, end it at once (Recommended)”: a full refund or a bank's chargeback ends what that payment paid for at once, as with Apple and Google. A partial refund changes nothing. Stored files are kept as after any end of a plan.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1610. **How does our server judge a member's removal where the Team's log is at home?**
+    - Answer: A device gives our server the public half of its presence key with the log's statement by which a device that the server already counts let it in, and the server judges the signed acts by it. Only a person without such a device for 7 days waits 7 days. Completes owner decision 1590.
+    - Taken by the lead, 2026-12-27.
+
+1611. **What does a key that lets devices in without a question ask for?**
+    - Answer: The computer's or phone's own unlock, before the key is made.
+    - Taken by the lead, 2026-12-27.
+
+1612. **Do full mirrors run before a re-seed can carry a drop?**
+    - Answer: No, by owner decision 1593. The follower of drops goes in, and the four missing parts are built before any full mirror runs.
+    - Taken by the lead, 2026-12-27.
+
+1616. **May `ur tun ip auto` claim an address that web pages may see?**
+    - Answer: “Yes, after asking (Recommended)”: `ur` asks first, “Web pages that you open on this computer may see this address. Claim one?”, and claims nothing without that yes.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1617. **How does ur.io show a person's PDF?**
+    - Answer: “Yes, show PDFs (Recommended)”: the browser's own viewer shows it from bytes that the page holds. The app pages may frame `blob:`; scripts stay ur.io's own.
+    - Statement: the owner's own answer, 2026-12-27.
