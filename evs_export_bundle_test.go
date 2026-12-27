@@ -48,9 +48,13 @@ func TestEvsExportBundleIsClonedByGit(t *testing.T) {
 		&evsTestGitCommit{files: map[string][]byte{"README": nil, "docs/a.md": []byte("# a\n")}},
 	)
 	repo := world.reader(t, evsTestId("bundler")).client.Repo(world.repoId)
-	refNames, unread, err := repo.standingRefNames(context.Background())
-	if err != nil || unread != 0 || len(refNames) != 1 || !bytes.Equal(refNames[0], EvsMainRefName) {
-		t.Fatalf("refs %q, %d unread: %v", refNames, unread, err)
+	standing, err := repo.standingRefs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	refNames := standing.names()
+	if standing.UnreadCount != 0 || standing.OwnedCount != 0 || standing.Lfs != nil || len(refNames) != 1 || !bytes.Equal(refNames[0], EvsMainRefName) {
+		t.Fatalf("refs %q: %+v", refNames, standing)
 	}
 	path, result := evsTestBundle(t, repo, refNames...)
 	if len(result.Refs) != 1 || result.Refs[0].Tip != tip || result.ObjectCount == 0 {
