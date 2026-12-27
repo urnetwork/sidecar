@@ -28,7 +28,8 @@
 //	retry    a store that did not open, as on a full disk, is tried again each Storage.Device.OpenRetryInterval, and
 //	         until it opens the status says why it is not (retryOpen)
 //	Attach   asks api for the limits now and each Storage.Device.LimitsRefreshInterval on the generation's api, on
-//	         every host, and opens or closes the store when the mode they give moves
+//	         every host, and opens or closes the store when the mode they give moves. Where its ask fails, the next
+//	         answer another part of the Sidecar gets, as the follower's first use does, opens or closes it as well
 //	app      an app's or a browser's stores run their jobs, the nightly count that a cap waits for among them, while
 //	         the app is open (followApp): from each store's open, off the network too, until the app role's pause ends
 //	         its generation (sidecar_pause.go), and again at the next generation's Attach
