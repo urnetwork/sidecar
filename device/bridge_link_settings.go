@@ -49,7 +49,7 @@ func BridgeLinkApiMultiClientGeneratorSettings(base *connect.ApiMultiClientGener
 
 // The multi client settings a link runs on: connect's defaults for every timing, with a fixed window of one window
 // client in every window type, post-quantum Required sessions, direct mode overridden to settings.LinkAllowDirect
-// (false until C3), and ICMP echo on. Nil settings are DefaultBridgeSettings. Returns new settings each call.
+// (a host asks BridgeLinkBuildSettings first, which holds that to the one link), and ICMP echo on. Nil settings are DefaultBridgeSettings. Returns new settings each call.
 func BridgeLinkMultiClientSettings(settings *BridgeSettings) *connect.MultiClientSettings {
 	if settings == nil {
 		settings = DefaultBridgeSettings()

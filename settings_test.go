@@ -515,8 +515,8 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		StreamMetadataMaxByteCount: 1024,
 		StreamTicketMaxByteCount:   512,
 		StreamOpenMaxByteCount:     3800,
-		// D-PROTO-10: relay-only until the owner's call on FS-126
-		EnablePeerP2p: false,
+		// D-PROTO-10, FS-126: a verified peer of this network directly where the two reach each other
+		EnablePeerP2p: true,
 
 		// QD-1864's hold of a stream's frames at an epoch no Hello has proved yet, not yet rows of §6.6's
 		StreamSessionHoldTimeout:           30 * time.Second,

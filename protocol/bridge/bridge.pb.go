@@ -1257,8 +1257,10 @@ type BridgeRuleLink struct {
 	ShareId                 []byte                 `protobuf:"bytes,10,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`                                               // a share link, Y's side: FriendsAndFamily to an alias's host
 	TargetNetworkId         []byte                 `protobuf:"bytes,11,opt,name=target_network_id,json=targetNetworkId,proto3" json:"target_network_id,omitempty"`                     // with share_id: X
 	TargetClientPublicKey   []byte                 `protobuf:"bytes,12,opt,name=target_client_public_key,json=targetClientPublicKey,proto3" json:"target_client_public_key,omitempty"` // an app host: the device client key its live forwarding Delegation names
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// (§17.9's target row), which the link pins in place of a fetched binding
+	Direct        bool `protobuf:"varint,13,opt,name=direct,proto3" json:"direct,omitempty"` // to a device of this network while its direct_links is on (D-BRIDGE-5): the
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BridgeRuleLink) Reset() {
@@ -1373,6 +1375,13 @@ func (x *BridgeRuleLink) GetTargetClientPublicKey() []byte {
 		return x.TargetClientPublicKey
 	}
 	return nil
+}
+
+func (x *BridgeRuleLink) GetDirect() bool {
+	if x != nil {
+		return x.Direct
+	}
+	return false
 }
 
 // A map this host holds (§17.6's rule 1, §17.8's BridgeMap): the destination as sent, mapped to target.
@@ -4128,7 +4137,7 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x0fBridgeRuleEntry\x12;\n" +
 	"\x06prefix\x18\x01 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\x06prefix\x12:\n" +
 	"\x04kind\x18\x02 \x01(\x0e2&.urnetwork.sidecar.BridgeRuleEntryKindR\x04kind\x127\n" +
-	"\x05links\x18\x03 \x03(\v2!.urnetwork.sidecar.BridgeRuleLinkR\x05links\"\xdf\x03\n" +
+	"\x05links\x18\x03 \x03(\v2!.urnetwork.sidecar.BridgeRuleLinkR\x05links\"\xf7\x03\n" +
 	"\x0eBridgeRuleLink\x12(\n" +
 	"\x10target_client_id\x18\x01 \x01(\fR\x0etargetClientId\x12*\n" +
 	"\x11target_sidecar_id\x18\x02 \x01(\fR\x0ftargetSidecarId\x12;\n" +
@@ -4143,7 +4152,8 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\bshare_id\x18\n" +
 	" \x01(\fR\ashareId\x12*\n" +
 	"\x11target_network_id\x18\v \x01(\fR\x0ftargetNetworkId\x127\n" +
-	"\x18target_client_public_key\x18\f \x01(\fR\x15targetClientPublicKey\"\xdf\x02\n" +
+	"\x18target_client_public_key\x18\f \x01(\fR\x15targetClientPublicKey\x12\x16\n" +
+	"\x06direct\x18\r \x01(\bR\x06direct\"\xdf\x02\n" +
 	"\rBridgeRuleMap\x12\x15\n" +
 	"\x06map_id\x18\x01 \x01(\fR\x05mapId\x12F\n" +
 	"\fmatch_prefix\x18\x02 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\vmatchPrefix\x12\x1a\n" +

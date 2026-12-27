@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func TestPeerLaneOnlyForVerifiedSidecarsWhileEnabled(t *testing.T) {
@@ -20,7 +22,9 @@ func TestPeerLaneOnlyForVerifiedSidecarsWhileEnabled(t *testing.T) {
 		settings.EnablePeerP2p = true
 	}
 	a := pair.add(newTestRpcIdentity(), enable)
-	b := pair.add(newTestRpcIdentity(), nil)
+	b := pair.add(newTestRpcIdentity(), func(settings *SidecarProtocolSettings) {
+		settings.EnablePeerP2p = false
+	})
 	edge := pair.addEdge(enable)
 
 	if opts := a.subprotocol.peerLaneOpts(b.clientId); len(opts) != 0 {
@@ -53,5 +57,58 @@ func TestPeerLaneOnlyForVerifiedSidecarsWhileEnabled(t *testing.T) {
 	}
 	if reply := b.subprotocol.replyLane(key); reply.ForceStream || reply.CompanionContract || reply.LogicalLane != 3 {
 		t.Errorf("P2P off: the reply rides %+v", reply)
+	}
+}
+
+// Shows the network's direct_links beside the admissions, as ConfigAuthority does.
+type testDirectLinksAuthority struct {
+	*testAdmissionAuthority
+	on bool
+}
+
+func (self *testDirectLinksAuthority) DirectLinksOn() bool { return self.on }
+
+type testDirectLinksAdmissions struct{ authority SidecarAuthority }
+
+func (self *testDirectLinksAdmissions) Authority() SidecarAuthority { return self.authority }
+func (self *testDirectLinksAdmissions) Admitted() bool              { return true }
+
+// A verified peer is reached directly while the network lets its devices, and never one paired from another network,
+// suspended, or on a restricted session.
+func TestPeerMayGoDirect(t *testing.T) {
+	peerId := NewId()
+	peer := func(edit func(peer *SubprotocolPeerIdentity)) *SubprotocolPeerIdentity {
+		peer := &SubprotocolPeerIdentity{SidecarId: peerId, Admission: &AclSidecar{Row: &bridge.SidecarRow{}}}
+		if edit != nil {
+			edit(peer)
+		}
+		return peer
+	}
+	admissions := newTestAdmissionAuthority()
+	authority := &testDirectLinksAuthority{testAdmissionAuthority: admissions, on: true}
+	subprotocol := &Subprotocol{admissions: &testDirectLinksAdmissions{authority: authority}}
+	if !subprotocol.peerMayGoDirect(peer(nil)) {
+		t.Error("a standing device of the network is not reached directly")
+	}
+	for name, edit := range map[string]func(peer *SubprotocolPeerIdentity){
+		"restricted": func(peer *SubprotocolPeerIdentity) { peer.Restricted, peer.Admission = true, nil },
+		"paired":     func(peer *SubprotocolPeerIdentity) { peer.Admission.Row.Capabilities = configCapabilityPaired },
+	} {
+		if subprotocol.peerMayGoDirect(peer(edit)) {
+			t.Errorf("a peer that is %s is reached directly", name)
+		}
+	}
+	authority.on = false
+	if subprotocol.peerMayGoDirect(peer(nil)) || subprotocol.directLinksOn() {
+		t.Error("the network turned direct links off, and one is made")
+	}
+	authority.on = true
+	admissions.suspend(peerId, true)
+	if subprotocol.peerMayGoDirect(peer(nil)) {
+		t.Error("a suspended peer is reached directly")
+	}
+	subprotocol.admissions = &testDirectLinksAdmissions{authority: admissions}
+	if subprotocol.peerMayGoDirect(peer(nil)) {
+		t.Error("an authority that shows no setting allows a direct link")
 	}
 }

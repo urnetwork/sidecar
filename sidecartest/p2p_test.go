@@ -1,7 +1,7 @@
 package sidecartest
 
-// FS-126 on T2 (PROTO-M6-02; D-PROTO-10, D-PROTO-8, QD-045, QD-210): SidecarProtocolSettings.EnablePeerP2p is off by
-// default; with it on, a same-network pair moves from relay to P2P and back under a live RPC and a live stream, the
+// FS-126 on T2 (PROTO-M6-02; D-PROTO-10, D-PROTO-8, QD-045, QD-210): SidecarProtocolSettings.EnablePeerP2p is on by
+// default, and a same-network pair moves from relay to P2P and back under a live RPC and a live stream, the
 // peer's Hello and its binding to the session key holding across each move, since a route is not an identity; and
 // a ControlId push forged over P2P stays dropped with the setting on, push coming only over platform carriers. The
 // Net's links stand in for the carrier: SetLink's TransportType is what each frame reaches its receiver on. Bytes on
@@ -25,10 +25,10 @@ func testP2pSettings() *sidecar.SidecarSettings {
 	return settings
 }
 
-// Relay-only is the default, here and in the release's settings.
-func TestP2pOffByDefault(t *testing.T) {
-	if sidecar.DefaultSidecarProtocolSettings().EnablePeerP2p || sidecar.DefaultSidecarSettings().ProtocolSettings.EnablePeerP2p {
-		t.Fatal("P2P is on by default")
+// A sidecar asks for a direct route to its peers by default, here and in the release's settings (FS-126).
+func TestP2pOnByDefault(t *testing.T) {
+	if !sidecar.DefaultSidecarProtocolSettings().EnablePeerP2p || !sidecar.DefaultSidecarSettings().ProtocolSettings.EnablePeerP2p {
+		t.Fatal("P2P is off by default")
 	}
 }
 
