@@ -161,10 +161,21 @@ func (self *Sidecar) offersTeamProjects() bool {
 
 // Shows a general repo to the team, as DirectoryClient.AnnounceRepo does, on the person's word. A team without a
 // directory gets its first one where this device may file it, else ErrDirectoryPrivateNeedsDirectory with nothing
-// written. A private marker, and any repo while SidecarDirectorySettings.AccessRequests is off, readies none.
+// written. A private marker, and any repo while SidecarDirectorySettings.AccessRequests is off, readies none. A browser
+// takes the person's word in the key origin's sheet alone, and the name from the core (confirmRepoShown).
 func (self *Sidecar) AnnounceRepoToTeam(ctx context.Context, args *DirectoryRepoAnnounceArgs) (*DirectoryRepoWrite, error) {
 	if args == nil {
 		return nil, ErrDirectoryNone
+	}
+	if self.asksInBrowser() && !args.Private {
+		if self.Directory() == nil && !self.offersTeamProjects() {
+			return nil, ErrDirectoryNone
+		}
+		shown, err := self.confirmRepoShown(ctx, args.RepoId, self.ownRepositoryNames)
+		if err != nil {
+			return nil, err
+		}
+		args = shown
 	}
 	if self.Directory() == nil && args.Confirmed && !args.Private && self.offersTeamProjects() {
 		access, err := self.RepoAccess(args.RepoId)

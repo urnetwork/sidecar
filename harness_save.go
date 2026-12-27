@@ -31,7 +31,8 @@
 // a presence key, and a browser without one would sign with nobody asked.
 //
 // What a person does in their own cloud from a browser is asked for here too: with the key where it costs money or loses
-// data, and by a press in the key origin's sheet where it does neither (press; cloud_confirm.go).
+// data, and by a press in the key origin's sheet where it does neither (press; cloud_confirm.go). So is a repository that
+// they show to their Team, by a press (repo_shown.go).
 //
 // An app and ur ask for none here: their own confirmation stands before the save. They are asked once a host sets who
 // asks the person (SetHarnessSavePresence).
@@ -86,6 +87,8 @@ const (
 	HarnessSaveTeamChange HarnessSave = "team_change"
 	// An invite into the Team, by its address, role and days (MakeMemberInvite).
 	HarnessSaveTeamInvite HarnessSave = "team_invite"
+	// A repository that the Team sees from then on, by its name (confirmRepoShown).
+	HarnessSaveTeamRepository HarnessSave = "team_repository"
 	// The deletion of the whole Team (ConfirmTeamDeletion).
 	HarnessSaveTeamDelete HarnessSave = "team_delete"
 	// A Team's own roles, turned on for good.
