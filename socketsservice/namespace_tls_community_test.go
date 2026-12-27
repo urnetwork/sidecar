@@ -269,9 +269,10 @@ func TestTlsCommunityCountFailsClosed(t *testing.T) {
 	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
 		t.Fatalf("no store answered %v", err)
 	}
-	// a store that does not answer leaves the page unavailable
+	// where the standing caps the count, against abuse, a store that does not answer leaves the page unavailable
 	liveNames := &testTlsLiveNames{err: errors.New("down")}
 	scene = newTestTlsCommunityScene(t, liveNames)
+	scene.facts.Standing = sidecar.AbuseStandingProbation
 	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenUnavailable) {
 		t.Fatalf("a store down answered %v", err)
 	}
@@ -283,11 +284,30 @@ func TestTlsCommunityCountFailsClosed(t *testing.T) {
 	}
 }
 
+// A count of the plan that does not read stops nobody within their plan (owner decision 1496): the new name passes and
+// is held, so that once the store answers, the network's other names are judged beside it.
+func TestTlsCommunityUnreadPlanCountStopsNobody(t *testing.T) {
+	liveNames := &testTlsLiveNames{err: errors.New("down")}
+	scene := newTestTlsCommunityScene(t, liveNames)
+	scene.setName("tls/443/blog")
+	if err := scene.validate(); err != nil {
+		t.Fatalf("a store down on the plan's count answered %v", err)
+	}
+	liveNames.setErr(nil)
+	scene.setName("tls/443/shop")
+	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+		t.Fatalf("a second name beside the held one, at a limit of 1, answered %v", err)
+	}
+}
+
 func TestTlsCommunityHoldsTheStatedExpiry(t *testing.T) {
 	cases := []struct {
 		name     string
 		expires  time.Duration
 		none     bool
+		noEnd    bool
+		tier     string
+		fell     time.Duration
 		standing sidecar.AbuseStanding
 		allow    bool
 	}{
@@ -303,6 +323,20 @@ func TestTlsCommunityHoldsTheStatedExpiry(t *testing.T) {
 		{name: "25 h restricted", expires: 25 * time.Hour, standing: sidecar.AbuseStandingRestricted},
 		{name: "7 days trusted", expires: 7 * 24 * time.Hour, standing: sidecar.AbuseStandingTrusted, allow: true},
 		{name: "8 days trusted", expires: 8 * 24 * time.Hour, standing: sidecar.AbuseStandingTrusted},
+		{name: "no end", noEnd: true},
+		// Pro without a compute plan keeps its own log and so has the Community view, but no plan's cap
+		{name: "30 days on Pro", expires: 30 * 24 * time.Hour, tier: "pro", allow: true},
+		{name: "no end on Pro", noEnd: true, tier: "pro", allow: true},
+		{name: "no end on Team", noEnd: true, tier: "team", allow: true},
+		{name: "none stated on Pro", none: true, tier: "pro"},
+		{name: "already past on Pro", expires: -time.Millisecond, tier: "pro"},
+		{name: "25 h on probation on Pro", expires: 25 * time.Hour, tier: "pro", standing: sidecar.AbuseStandingProbation},
+		{name: "no end restricted on Pro", noEnd: true, tier: "pro", standing: sidecar.AbuseStandingRestricted},
+		{name: "suspended on Pro", expires: time.Hour, tier: "pro", standing: sidecar.AbuseStandingSuspended},
+		{name: "a tier this build does not read", expires: time.Hour, tier: "enterprise"},
+		// and as long as a fall from Pro leaves its publishes standing
+		{name: "30 days just after Pro", expires: 30 * 24 * time.Hour, fell: time.Hour, allow: true},
+		{name: "30 days long after Pro", expires: 30 * 24 * time.Hour, fell: -time.Hour},
 	}
 	for _, c := range cases {
 		scene := newTestTlsCommunityScene(t, &testTlsLiveNames{})
@@ -311,8 +345,17 @@ func TestTlsCommunityHoldsTheStatedExpiry(t *testing.T) {
 		} else {
 			scene.check.Registration.GrantExpireMillis = scene.clock.Now().Add(c.expires).UnixMilli()
 		}
+		if c.noEnd {
+			scene.check.Registration.GrantExpireMillis = sidecar.SocketPublishNoEndMillis
+		}
 		if c.standing != "" {
 			scene.facts.Standing = c.standing
+		}
+		if c.tier != "" {
+			scene.facts.Tier = c.tier
+		}
+		if c.fell != 0 {
+			scene.facts.StandingGrantsEndTime = scene.clock.Now().Add(c.fell)
 		}
 		err := scene.validate()
 		switch {

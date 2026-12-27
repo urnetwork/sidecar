@@ -47,13 +47,13 @@ func TestWebSearchEnclaveUsesSponsorAck(t *testing.T) {
 	disclosures := &webSearchEnclaveDisclosures{base: base, enclave: func() bool { return enclave }}
 
 	// the sponsor's, read from their vault as their other devices read it
-	verdict, err := disclosures.Check(context.Background(), webSearchDisclosureId)
+	verdict, err := disclosures.Check(context.Background(), WebSearchDisclosureId(WebSearchEngineParallel))
 	if err != nil || !verdict.Covered || verdict.Scope != ComputeDisclosureScopePerson {
 		t.Fatalf("the sponsor's acknowledgment: %+v %v", verdict, err)
 	}
 	// the network's, on an enclave: no cover
 	base.scope = ComputeDisclosureScopeNetwork
-	verdict, err = disclosures.Check(context.Background(), webSearchDisclosureId)
+	verdict, err = disclosures.Check(context.Background(), WebSearchDisclosureId(WebSearchEngineParallel))
 	if err != nil || verdict.Covered || verdict.Askable || verdict.InGrace || verdict.Scope != ComputeDisclosureScopePerson || verdict.Acknowledged != 0 {
 		t.Fatalf("the network's on an enclave: %+v %v", verdict, err)
 	}
@@ -62,12 +62,12 @@ func TestWebSearchEnclaveUsesSponsorAck(t *testing.T) {
 		t.Errorf("the refusal's fix %q", required.Fix())
 	}
 	// the base's own answer is left as it was
-	if direct, _ := base.Check(context.Background(), webSearchDisclosureId); !direct.Covered || direct.Scope != ComputeDisclosureScopeNetwork {
+	if direct, _ := base.Check(context.Background(), WebSearchDisclosureId(WebSearchEngineParallel)); !direct.Covered || direct.Scope != ComputeDisclosureScopeNetwork {
 		t.Fatalf("the base was written through: %+v", direct)
 	}
 	// a tagged sidecar that is no enclave keeps the network's acknowledgment
 	enclave = false
-	if verdict, err = disclosures.Check(context.Background(), webSearchDisclosureId); err != nil || !verdict.Covered || verdict.Scope != ComputeDisclosureScopeNetwork {
+	if verdict, err = disclosures.Check(context.Background(), WebSearchDisclosureId(WebSearchEngineParallel)); err != nil || !verdict.Covered || verdict.Scope != ComputeDisclosureScopeNetwork {
 		t.Fatalf("a tagged sidecar: %+v %v", verdict, err)
 	}
 

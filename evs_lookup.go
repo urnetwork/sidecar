@@ -560,11 +560,19 @@ func (self *EvsWriteEffect) queuedOutcome(ctx context.Context, args *EvsLookupAr
 	case found.State == EvsLookupFound:
 		return found.EffectRef(), nil
 	case entry.State == EvsQueueConflict:
-		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, ErrEvsPathMoved)
+		return nil, fmt.Errorf("%w: %w%s", ErrSidecarEffectNotDone, ErrEvsPathMoved, evsQueueKeptNote(entry))
 	case entry.State == EvsQueueRefused:
-		return nil, fmt.Errorf("%w: the queued push was refused: %s", ErrSidecarEffectNotDone, entry.Code)
+		return nil, fmt.Errorf("%w: the queued push was refused: %s%s", ErrSidecarEffectNotDone, entry.Code, evsQueueKeptNote(entry))
 	}
 	return nil, fmt.Errorf("%w: a delivered push the path's versions do not show", ErrEvsLookupUnknown)
+}
+
+// What an agent hears of a change that ended unsaved and is kept: that it no longer waits, and that the person decides.
+func evsQueueKeptNote(entry *EvsQueueEntry) string {
+	if !entry.Kept {
+		return ""
+	}
+	return "; it no longer waits, and its content is kept on this device for the person to decide"
 }
 
 // The key the write queue keeps an effect's push under (EvsWriteArgs.EffectKey): the use's effect key in hex, "" for

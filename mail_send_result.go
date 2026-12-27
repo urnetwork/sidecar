@@ -372,11 +372,18 @@ type mailSendWatchOutcome struct {
 	ReplyCode        uint32 `json:"reply_code,omitempty"`
 	RetryAfterMillis int64  `json:"retry_after_ms,omitempty"`
 	TlsLevel         uint32 `json:"tls_level,omitempty"`
+	// the plan's limit it is deferred at
+	Limit QuotaRefusal `json:"limit,omitzero"`
 }
 
 // outcome as the watch compares it.
 func mailSendWatchOutcomeOf(outcome *SmtpDomainOutcome) *mailSendWatchOutcome {
+	limit := QuotaRefusal{}
+	if outcome.Limit != nil {
+		limit = *outcome.Limit
+	}
 	return &mailSendWatchOutcome{
+		Limit:            limit,
 		Domain:           outcome.Domain,
 		Outcome:          uint32(outcome.Outcome),
 		Mode:             uint32(outcome.Mode),

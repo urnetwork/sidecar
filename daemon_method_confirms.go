@@ -124,8 +124,10 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"old_versions.check", "old_versions.drops", "old_versions.files", "old_versions.folder", "old_versions.places",
 		"provider_key.list", "provider_key.members", "provider_key.recheck", "provider_key.text",
 		"provider_key.usage", "record.log.refused", "record.log.refused.open", "settings.review", "status.versionless",
-		"storage.conflicts", "storage.conflicts.save", "team.access", "team.access.check", "team.access.edit.plan",
-		"team.access.sessions.plan", "team.own", "team.rights.plan", "team.roles.on.plan", "team.roles.plan", "tls.name_choices",
+		"storage.conflicts", "storage.conflicts.save", "takeout.measure", "takeout.status", "team.access",
+		"team.access.check", "team.access.edit.plan", "team.access.sessions.plan", "team.agents", "team.agents.answers",
+		"team.agents.page", "team.agents.use", "team.own", "team.rights.plan", "team.roles.on.plan", "team.roles.plan",
+		"tls.name_choices",
 		"tls.name_forget", "tls.name_link", "tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
 		// plans of the person's own acts
 		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",

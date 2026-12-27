@@ -211,7 +211,10 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if expected := transition.lostNetworkRecord; expected != nil {
-			if record, ok := self.networkRecordOf(expected.NetworkId); !ok || record != *expected {
+			record, ok := self.networkRecordOf(expected.NetworkId)
+			// the name, which the same pass may have written down since, says nothing of whose keys they are
+			record.NetworkName = expected.NetworkName
+			if !ok || record != *expected {
 				result = sidecarTransitionDropped
 				return
 			}

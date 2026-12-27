@@ -50,8 +50,9 @@ func (self *DaemonClient) DaemonPid() int {
 	return daemonPeerPid(self.conn)
 }
 
-// ctx for the act of a call that the dispatch has found confirmed: a device that it lets in takes this computer's unlock
-// (person_unlock_device.go), asked while asked stands, which is the context of the request that waits for it.
+// ctx for the act of a call that the dispatch has found confirmed: a device that it lets in, or a first key that it
+// brings, takes this computer's unlock (person_unlock_device.go), asked while asked stands, which is the context of the
+// request that waits for it.
 func (self *DaemonCall) WithDeviceUnlock(ctx context.Context, asked context.Context) context.Context {
 	return withDeviceUnlock(ctx, func(_ context.Context, running *Sidecar, device sidecarLetIn) error {
 		if self.daemon == nil {

@@ -25,6 +25,8 @@ type goAppTestRepos struct {
 	creates    []*EvsCreateRepoArgs
 	refreshErr error
 	privateErr error
+	// members' requests are off: the choice goes into a note
+	off bool
 	// the next create files the repo and then fails
 	createErr error
 	// runs before the next create
@@ -55,10 +57,13 @@ func (self *goAppTestRepos) standing(repoId Id) (gitRepositoryStanding, error) {
 	return self.standings[repoId], nil
 }
 
-func (self *goAppTestRepos) private(ctx context.Context, team bool) (bool, error) {
+func (self *goAppTestRepos) private(ctx context.Context, team bool) (gitRepositoryChoice, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return !team, self.privateErr
+	if self.off {
+		return gitRepositoryNoted, self.privateErr
+	}
+	return gitRepositoryMarked, self.privateErr
 }
 
 func (self *goAppTestRepos) hasTeam() bool                       { return false }
@@ -305,6 +310,20 @@ func TestGoAppNewHasOneRepo(t *testing.T) {
 	apps, err := phone.apps.List(t.Context())
 	if err != nil || len(apps) != 2 {
 		t.Fatalf("the phone lists %d, %v", len(apps), err)
+	}
+}
+
+// The team isn't shown the repo of a person's Go apps: the directory's marker keeps that, and a note where there is none.
+func TestGoAppNewIsNotForTheTeam(t *testing.T) {
+	for _, off := range []bool{false, true} {
+		world, repos := newGoAppNewTestWorld(t, "laptop")
+		repos.set(func() { repos.off = off })
+		if _, err := world.devices[0].apps.New(t.Context(), "notes"); err != nil {
+			t.Fatal(err)
+		}
+		if made := repos.creates; len(made) != 1 || made[0].Private == off || made[0].unshown != off {
+			t.Errorf("requests off %t: %+v", off, made)
+		}
 	}
 }
 

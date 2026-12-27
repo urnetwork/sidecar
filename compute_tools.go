@@ -468,7 +468,8 @@ func (self *computeHarnessHost) MayBuy(ctx context.Context) (bool, string, error
 	switch {
 	case !balance.SalesOpen:
 		return false, "", nil
-	case balance.MayBuy:
+	case balance.MayBuy, balance.BuysSignedIn:
+		// the person at the device adds it, signed in as themselves where the network asks for that
 		return true, "", nil
 	}
 	return false, computeWhoMayBuy, nil

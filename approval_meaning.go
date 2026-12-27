@@ -69,6 +69,8 @@ const (
 	ApprovalNoteDoesShareOut     = "does_share_out"
 	ApprovalNoteDoesShareIn      = "does_share_in"
 	ApprovalNoteDoesManageAgents = "does_manage_agents"
+	ApprovalNoteDoesSeeAgent     = "does_see_agent"
+	ApprovalNoteDoesPromptAgent  = "does_prompt_agent"
 	// An enclave: it is made, in the person's own cloud account where it names a region, and for an import; it reaches
 	// the internet straight; it is deleted.
 	ApprovalNoteDoesCreateEnclave = "does_create_enclave"
@@ -135,6 +137,8 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesShareOut:        "Your device can reach another network after this.",
 	ApprovalNoteDoesShareIn:         "Another network can reach what is named here after this.",
 	ApprovalNoteDoesManageAgents:    "This device can give tasks to the sessions there, steer them and stop them. They spend their sponsor's budget. It can't start new sessions or open a shell.",
+	ApprovalNoteDoesSeeAgent:        "This device can see whether that one session works or waits, and nothing of what it works on.",
+	ApprovalNoteDoesPromptAgent:     "This device can give that one session tasks and stop them. The session reads and changes the files it can use now, for this person too. What their tasks cost stops at the limit here, and none of them uses a plan of yours. For them it opens no web page, mail, calendar, connected service or shell, starts no other agent, and writes nothing where others in your team can read it. This person gets an answer only after you read it and send it. The files it changes stay, and you or your agents may run them later. What this person writes stays in the session too, and its agents read it at your next task there.",
 	ApprovalNoteDoesCreateEnclave:   "This creates a private machine in the cloud.",
 	ApprovalNoteDoesOwnCloud:        "Your own cloud account is billed for it.",
 	ApprovalNoteDoesPriceUnknown:    "Its price isn't known here.",
@@ -285,6 +289,11 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		}
 	case SidecarActionAccessRequest:
 		add(ApprovalNoteDoesManageAgents, aclHarnessGrantAction(action))
+		if terms := aclAgentRequestTerms(action); terms != nil {
+			look := terms.level == protocol.AclAgentLevel_ACL_AGENT_LEVEL_LOOK
+			add(ApprovalNoteDoesSeeAgent, look)
+			add(ApprovalNoteDoesPromptAgent, !look)
+		}
 	case SidecarActionEnclaveCreate:
 		enclave := action.GetEnclave()
 		add(ApprovalNoteDoesCreateEnclave, true)

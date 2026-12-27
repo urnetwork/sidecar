@@ -58,7 +58,7 @@ import (
 type ComputeDisclosureFamily string
 
 const (
-	// Web search, search:parallel (§21.6).
+	// Web search, search:<engine> (§21.6): search:brave and search:parallel.
 	ComputeDisclosureFamilySearch ComputeDisclosureFamily = "search"
 	// A model provider, inference:<provider>, local's among them (§6).
 	ComputeDisclosureFamilyInference ComputeDisclosureFamily = "inference"

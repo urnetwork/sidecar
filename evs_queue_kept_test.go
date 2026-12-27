@@ -1,0 +1,887 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// What becomes of a change the store doesn't take (evs_queue_deliver.go's passes, unread, counts and outcomes rows,
+// evs_queue_again.go, evs_queue.go's room row; owner decisions 1458 and 1480), on evs_queue_test.go's writer D and its
+// holder; evs_queue_conflict_test.go has the choice between two versions:
+//
+//	passes   each cause that can pass, met for more rounds than QueueFailureCount: the change waits throughout, counted,
+//	         with its cause named where it has a name, and lands once and only once when the cause is gone; a deposit goes
+//	         out as the one request it was sealed as
+//	unread   a read of this device's disk that fails ends nothing; past QueueFailureCount the change is the person's to
+//	         decide on, with all of its content, which reads again once the disk does
+//	kept     a refusal for good keeps the change with its content over a restart and past QueueOutcomeKeep, with why: a
+//	         file, a message to send, and something left for somebody else, which may also be uncertain
+//	again    a try never writes over a newer version: a file that meets one has two versions to choose from, and one with a
+//	         newer change waiting here waits for that one first; a kill between a try and the end of its old outcome sends once
+//	room     a full queue refuses a new write where it is made and keeps nothing of it, and takes it once there is room
+//	pause    the pause between rounds that get nothing on doubles up to its bound
+//	count    what a sign-out would lose is counted, and never "nothing" where it can't be read
+//
+// Every wait of the test clock answers at once, so nothing sleeps.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"testing/iotest"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Answers every push with status and code until lifted: more of them than the rounds of a test ask for.
+func (self *evsQueueTestWriter) refusePushes(status int, code protocol.EvsRefusalCode, recorded bool, quota *protocol.EvsQuotaRefusal) {
+	self.server.stateLock.Lock()
+	defer self.server.stateLock.Unlock()
+	self.server.pushRefusals = nil
+	for range 400 {
+		self.server.pushRefusals = append(self.server.pushRefusals, &evsTestRefusal{
+			status: status, reply: &protocol.EvsRefusalReply{Code: code, Recorded: recorded, Quota: quota},
+		})
+	}
+}
+
+// Ends refusePushes.
+func (self *evsQueueTestWriter) takePushes() {
+	self.server.stateLock.Lock()
+	defer self.server.stateLock.Unlock()
+	self.server.pushRefusals = nil
+}
+
+// Refuses the next push alone, for good.
+func (self *evsQueueTestWriter) refuseNext(code protocol.EvsRefusalCode) {
+	status, _ := EvsRefusalStatus(code)
+	self.server.stateLock.Lock()
+	defer self.server.stateLock.Unlock()
+	self.server.pushRefusals = []*evsTestRefusal{{status: status, reply: &protocol.EvsRefusalReply{Code: code, Recorded: true}}}
+}
+
+// The changes the person has to decide on, which must be count.
+func (self *evsQueueTestWriter) kept(t *testing.T, count int) []*EvsUnsettledChange {
+	t.Helper()
+	kept, err := self.test.client.UnsettledChanges(t.Context())
+	if err != nil || len(kept) != count {
+		t.Fatalf("%d changes are kept, %v; want %d", len(kept), err, count)
+	}
+	status, err := self.test.client.QueueStatus()
+	if err != nil || status.Kept != count {
+		t.Fatalf("the status counts %+v kept, %v; want %d", status, err, count)
+	}
+	self.requireConflicts(t, count)
+	return kept
+}
+
+// What this device's version of a kept change says.
+func (self *evsQueueTestWriter) mine(t *testing.T, queueId Id) []byte {
+	t.Helper()
+	out := &bytes.Buffer{}
+	if err := self.test.client.ReadUnsettledChange(t.Context(), queueId, EvsConflictMine, 0, 0, out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// Sends a kept change again.
+func (self *evsQueueTestWriter) again(t *testing.T, queueId Id) *EvsSettledChange {
+	t.Helper()
+	settled, err := self.test.client.SettleChange(t.Context(), queueId, EvsConflictAgain, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return settled
+}
+
+// The bytes the queue holds in the cache.
+func (self *evsQueueTestWriter) heldByteCount(t *testing.T) int64 {
+	t.Helper()
+	usage, err := self.test.client.CacheUsage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return usage.QueuedByteCount
+}
+
+// Each cause that can pass, for three times as many rounds as a failure without a reason gets.
+func TestEvsQueueWaitsForWhatCanPass(t *testing.T) {
+	refused := func(code protocol.EvsRefusalCode, quota *protocol.EvsQuotaRefusal) func(writer *evsQueueTestWriter) func() {
+		return func(writer *evsQueueTestWriter) func() {
+			status, _ := EvsRefusalStatus(code)
+			writer.refusePushes(status, code, code < protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE, quota)
+			return writer.takePushes
+		}
+	}
+	failing := func(err error) func(writer *evsQueueTestWriter) func() {
+		return func(writer *evsQueueTestWriter) func() {
+			gkm := &evsTestEnsureRefusedGkm{GkmClient: writer.test.client.args.Gkm}
+			writer.test.client.args.Gkm = gkm
+			gkm.set(err)
+			return func() { gkm.set(nil) }
+		}
+	}
+	for name, each := range map[string]struct {
+		begin func(writer *evsQueueTestWriter) func()
+		waits EvsQueueWaits
+	}{
+		"the store can't answer":          {begin: refused(protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, nil)},
+		"too much at once":                {begin: refused(protocol.EvsRefusalCode_EVS_REFUSAL_WAIT, nil)},
+		"the storage is full":             {begin: refused(protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, nil), waits: EvsQueueWaitsFull},
+		"the storage isn't paid":          {begin: refused(protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT, nil), waits: EvsQueueWaitsFull},
+		"the cluster is full":             {begin: refused(protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL, nil), waits: EvsQueueWaitsFull},
+		"a rotation waits":                {begin: refused(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, nil)},
+		"the write gate is closed":        {begin: refused(protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, nil)},
+		"a key is missing for the moment": {begin: failing(ErrGkmKeyMissing)},
+		"the key service is away":         {begin: failing(ErrGkmUnavailable)},
+		"a token is missing":              {begin: failing(ErrGkmTokenRefused)},
+		"the device is locked":            {begin: failing(ErrSidecarStoreLocked), waits: EvsQueueWaitsLocked},
+		"sealing is stopped":              {begin: failing(&HeadStopError{Cause: HeadStopUnwitnessed, GroupId: evsTestId("group")})},
+		"the holder's disk is full": {
+			begin: refused(protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, &protocol.EvsQuotaRefusal{LimitKey: QuotaLimitKeyStoreDisk}),
+			waits: EvsQueueWaitsFull,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			client := writer.test.client
+			writer.commit(t, "out/seed.txt", []byte("seed"))
+			writer.holder.goAway()
+			firstId := writer.queue(t, "out/a.txt", []byte("written while away"), 1, nil)
+			nextId := writer.queue(t, "out/b.txt", []byte("written after it"), 2, nil)
+			writer.holder.comeBack()
+			end := each.begin(writer)
+			for round := range 3 * client.settings.QueueFailureCount {
+				if err := client.DeliverQueue(t.Context()); err == nil {
+					t.Fatalf("round %d delivered", round)
+				}
+				if entry := writer.entry(t, firstId); entry.State != EvsQueueWaiting {
+					t.Fatalf("round %d: %+v", round, entry)
+				}
+			}
+			status, err := client.QueueStatus()
+			if err != nil || status.Count != 2 || status.Waits != each.waits || status.Kept != 0 {
+				t.Fatalf("the status meanwhile: %+v, %v", status, err)
+			}
+			state := &SidecarStorageState{}
+			client.fillQueueStatus(state)
+			if state.Queued != 2 || state.QueueWaits != each.waits {
+				t.Fatalf("the storage status meanwhile: %+v", state)
+			}
+			// each try saves its request before it is sent, and the next one's takes its place
+			store, err := client.writeQueue().store()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sent, err := store.List(evsQueueSentPrefix); err != nil || 4 < len(sent) {
+				t.Fatalf("%d saved requests after the rounds, %v", len(sent), err)
+			}
+			end()
+			if err := client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			writer.requireCommittedOnceInOrder(t, firstId, nextId)
+			writer.requireRead(t, "out/a.txt", []byte("written while away"))
+			if status, err := client.QueueStatus(); err != nil || status.Waits != EvsQueueWaitsNone || status.Count != 0 {
+				t.Fatalf("the status after: %+v, %v", status, err)
+			}
+			writer.kept(t, 0)
+			if held := writer.heldByteCount(t); held != 0 {
+				t.Fatalf("%d bytes stay", held)
+			}
+		})
+	}
+}
+
+// The holder's answer to pushes while refusal is set, before the holder's store sees them, and what it was asked.
+type evsQueueTestGate struct {
+	next http.RoundTripper
+
+	stateLock sync.Mutex
+	refusal   *evsTestRefusal
+	refused   [][]byte
+}
+
+// Puts a gate before the writer's holder, with the deposits that get past it.
+func newEvsQueueTestGate(t *testing.T, writer *evsQueueTestWriter) (*evsQueueTestGate, *queuedRecordPosts) {
+	t.Helper()
+	writer.test.client.args.Gkm = queuedDepositGkm(t, writer)
+	taken := captureQueuedRecordPosts(t, writer)
+	gate := &evsQueueTestGate{next: writer.holder.next}
+	writer.holder.next = gate
+	return gate, taken
+}
+
+// Answers with code from here on, nil for nothing.
+func (self *evsQueueTestGate) refuse(code *protocol.EvsRefusalCode, recorded bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refusal = nil
+	if code != nil {
+		status, _ := EvsRefusalStatus(*code)
+		self.refusal = &evsTestRefusal{status: status, reply: &protocol.EvsRefusalReply{Code: *code, Recorded: recorded}}
+	}
+}
+
+// The requests refused since the last call.
+func (self *evsQueueTestGate) take() [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	refused := self.refused
+	self.refused = nil
+	return refused
+}
+
+func (self *evsQueueTestGate) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.stateLock.Lock()
+	refusal := self.refusal
+	self.stateLock.Unlock()
+	if refusal == nil || request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+		return self.next.RoundTrip(request)
+	}
+	body, err := io.ReadAll(request.Body)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := proto.Marshal(refusal.reply)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refused = append(self.refused, body)
+	return &http.Response{
+		StatusCode: refusal.status, Header: http.Header{}, ContentLength: int64(len(reply)), Body: io.NopCloser(bytes.NewReader(reply)), Request: request,
+	}, nil
+}
+
+// Leaves body for the holder, which is away.
+func (self *evsQueueTestWriter) deposit(t *testing.T, body []byte) Id {
+	t.Helper()
+	left, err := self.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil || left.Queued == nil {
+		t.Fatalf("left while the holder is away: %+v, %v", left, err)
+	}
+	return left.Queued.QueueId
+}
+
+// A deposit's saved request meets the same causes, for more rounds than QueueFailureCount and over a restart: it waits, never
+// uncertain, and what lands in the end is the very request that was refused first, once.
+func TestEvsQueueKeepsADepositWhileTheStoreCannotAnswer(t *testing.T) {
+	for _, code := range []protocol.EvsRefusalCode{
+		protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, protocol.EvsRefusalCode_EVS_REFUSAL_WAIT, protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL,
+	} {
+		t.Run(code.String(), func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			gate, taken := newEvsQueueTestGate(t, writer)
+			writer.holder.goAway()
+			queueId := writer.deposit(t, []byte("left while away"))
+			writer.holder.comeBack()
+			gate.refuse(&code, false)
+			for round := range 2 * writer.test.client.settings.QueueFailureCount {
+				if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
+					t.Fatalf("round %d delivered", round)
+				}
+				if entry := writer.entry(t, queueId); entry.State != EvsQueueWaiting {
+					t.Fatalf("round %d: %+v", round, entry)
+				}
+				if round == writer.test.client.settings.QueueFailureCount {
+					writer.restart(t)
+				}
+			}
+			refused := gate.take()
+			gate.refuse(nil, false)
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if entry := writer.entry(t, queueId); entry.State != EvsQueueCommitted || len(taken.requests) != 1 || len(refused) == 0 {
+				t.Fatalf("after the cause: %+v, taken %d times, refused %d times", entry, len(taken.requests), len(refused))
+			}
+			for index, request := range refused {
+				if !bytes.Equal(request, taken.requests[0]) {
+					t.Fatalf("request %d of %d is another than the one that landed", index, len(refused))
+				}
+			}
+			writer.kept(t, 0)
+		})
+	}
+}
+
+// Something left for somebody else that the store refuses for good, or that may have arrived, stays with what it says, over a
+// restart. It goes again under its own id, once, also where a kill came between the try and the end of its old outcome, and
+// at once where this device reaches the store itself by now. Deleted it is gone.
+func TestEvsQueueKeepsADepositTheStoreRefuses(t *testing.T) {
+	scope, unavailable := protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE
+	message := testMailIngestMessage("Hello", "left while away")
+	plaintext := testMailIngestPlaintext(t, message, testMailIngestTrailer(NewId(), message))
+	for name, each := range map[string]struct {
+		uncertain bool
+		body      []byte
+		reads     []byte
+		reason    string
+		then      string
+	}{
+		"a message":                   {body: plaintext, reads: message, reason: EvsUnsettledReasonNotAllowed, then: EvsConflictAgain},
+		"no message":                  {body: []byte("a file"), reads: []byte("a file"), reason: EvsUnsettledReasonNotAllowed, then: EvsConflictDelete},
+		"it may have arrived":         {uncertain: true, body: plaintext, reads: message, reason: EvsUnsettledReasonUncertain, then: "killed"},
+		"the store came to this side": {body: plaintext, reads: message, reason: EvsUnsettledReasonNotAllowed, then: "here"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			gate, taken := newEvsQueueTestGate(t, writer)
+			writer.holder.goAway()
+			queueId := writer.deposit(t, each.body)
+			writer.holder.comeBack()
+			if each.uncertain {
+				// its request went out and nobody can tell what became of it
+				gate.refuse(&unavailable, false)
+				if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
+					t.Fatal("delivered to a store that can't answer")
+				}
+			}
+			gate.refuse(&scope, true)
+			for range writer.test.client.settings.QueueFailureCount {
+				if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
+					break
+				}
+			}
+			writer.test.clock.advance(5 * writer.test.client.settings.QueueOutcomeKeep)
+			writer.restart(t)
+			client := writer.test.client
+			row := writer.kept(t, 1)[0]
+			if row.QueueId != queueId || row.Kind != EvsUnsettledKindDeposit || row.Path != "" || row.Reason != each.reason || !row.Readable || row.Removed ||
+				row.Theirs != nil || row.TheirsErr != nil || !slices.Equal(row.Choices, []string{EvsConflictAgain, EvsConflictDelete}) {
+				t.Fatalf("the row: %+v", row)
+			}
+			if mine := writer.mine(t, queueId); !bytes.Equal(mine, each.reads) {
+				t.Fatalf("it reads %q", mine)
+			}
+			if _, err := client.SettleChange(t.Context(), queueId, EvsConflictMine, nil); !errors.Is(err, ErrEvsUnsettledChoice) {
+				t.Fatalf("a file's choice: %v", err)
+			}
+
+			gate.refuse(nil, false)
+			if len(taken.requests) != 0 {
+				t.Fatalf("%d requests were taken", len(taken.requests))
+			}
+			switch each.then {
+			case EvsConflictDelete:
+				if _, err := client.SettleChange(t.Context(), queueId, EvsConflictDelete, nil); err != nil {
+					t.Fatal(err)
+				}
+				writer.restart(t)
+				if err := writer.test.client.DeliverQueue(t.Context()); err != nil || len(taken.requests) != 0 {
+					t.Fatalf("deleted, it went out %d times, %v", len(taken.requests), err)
+				}
+			case "here":
+				here := &evsQueueTestHolder{next: writer.holder.next, holderId: writer.world.signer.sidecarId, genesis: writer.holder.genesis}
+				if err := client.SetStoreEndpoint(StorageEndpoint{Url: client.args.EvsUrl, Transport: here, PeerAuthenticated: true}); err != nil {
+					t.Fatal(err)
+				}
+				if settled := writer.again(t, queueId); settled.Queued != nil || len(taken.requests) != 1 {
+					t.Fatalf("at the store itself: %+v, taken %d times", settled, len(taken.requests))
+				}
+			default:
+				if each.then == "killed" {
+					// the change waits again, and its old outcome is still there
+					queue := client.writeQueue()
+					func() {
+						queue.lock.Lock()
+						defer queue.lock.Unlock()
+						store, record, err := queue.unsettledWithLock(queueId)
+						if err != nil {
+							t.Fatal(err)
+						}
+						record.Seq, _ = queue.nextWithLock()
+						record.State, record.Code, record.EndedMs, record.Kept, record.Failures = EvsQueueWaiting, "", 0, false, 0
+						if err := queue.writeRecord(store, record); err != nil {
+							t.Fatal(err)
+						}
+					}()
+				} else if settled := writer.again(t, queueId); settled.Queued == nil || settled.Queued.QueueId != queueId || settled.Path != "" {
+					t.Fatalf("sent again: %+v", settled)
+				}
+				writer.restart(t)
+				writer.kept(t, 0)
+				if count := writer.test.client.QueueCount(); count != 1 {
+					t.Fatalf("%d changes wait", count)
+				}
+				if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if entry := writer.entry(t, queueId); entry.State != EvsQueueCommitted || len(taken.requests) != 1 {
+					t.Fatalf("sent again: %+v, taken %d times", entry, len(taken.requests))
+				}
+			}
+			writer.kept(t, 0)
+			if held := writer.heldByteCount(t); held != 0 {
+				t.Fatalf("%d bytes stay", held)
+			}
+			if _, err := writer.test.client.SettleChange(t.Context(), queueId, EvsConflictAgain, nil); !errors.Is(err, ErrEvsUnsettledGone) {
+				t.Fatalf("a second choice: %v", err)
+			}
+		})
+	}
+}
+
+// A message whose copy the store refuses stays as a message that reads as it was written, without what the outbox puts before
+// it. Sent again it reaches the holder as the entry its sender signed, once. Where this device may no longer read the mailbox
+// without the store's record of it, nothing is read out here, and deleting it stays.
+func TestEvsQueueKeepsARefusedMessage(t *testing.T) {
+	world := newMailSentHolderWorld(t)
+	writer := world.writer
+	result, queueId, signed := world.queue()
+	writer.holder.comeBack()
+	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.restart()
+	row := writer.kept(t, 1)[0]
+	if row.QueueId != queueId || row.Kind != EvsUnsettledKindMail || row.Path != "" || row.Reason != EvsUnsettledReasonNotAllowed || !row.Readable ||
+		!slices.Equal(row.Choices, []string{EvsConflictAgain, EvsConflictDelete}) {
+		t.Fatalf("the row: %+v", row)
+	}
+	message := writer.mine(t, queueId)
+	if !bytes.Contains(message, []byte("Subject: Dinner")) || !bytes.Contains(message, []byte("Eight works.")) || bytes.Contains(message, signed) {
+		t.Fatalf("it reads %q", message)
+	}
+	func() {
+		writers := writer.world.config.writers
+		writer.world.config.writers = nil
+		defer func() { writer.world.config.writers = writers }()
+		if row := writer.kept(t, 1)[0]; row.Readable || !slices.Contains(row.Choices, EvsConflictDelete) {
+			t.Fatalf("the row of a mailbox this device only reads: %+v", row)
+		}
+		out := &bytes.Buffer{}
+		if err := writer.test.client.ReadUnsettledChange(t.Context(), queueId, EvsConflictMine, 0, 0, out); !errors.Is(err, ErrEvsReceiptGate) || out.Len() != 0 {
+			t.Fatalf("it reads %d bytes, %v", out.Len(), err)
+		}
+	}()
+
+	pushed := writer.holder.pushCount()
+	if settled := writer.again(t, queueId); settled.Queued == nil || settled.Queued.QueueId != queueId {
+		t.Fatalf("sent again: %+v", settled)
+	}
+	writer.kept(t, 0)
+	writer.deliverAll(t, 1, false)
+	writer.requireCommitted(t, queueId)
+	if count := writer.holder.pushCount(); count != pushed+1 {
+		t.Fatalf("sent again it took %d pushes", count-pushed)
+	}
+	if envelope := world.envelope(result); !bytes.Equal(envelope, signed) {
+		t.Fatal("another entry than the signed one reached the holder")
+	}
+}
+
+// Every refusal for good of a file, over a restart and longer than an outcome is kept: it stays on the list with its
+// content and why, and the queue goes on to the next one.
+func TestEvsQueueKeepsWhatTheStoreRefuses(t *testing.T) {
+	for code, reason := range map[protocol.EvsRefusalCode]string{
+		protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE:        EvsUnsettledReasonNotAllowed,
+		protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED: EvsUnsettledReasonRepositoryGone,
+		protocol.EvsRefusalCode_EVS_REFUSAL_INVALID:      EvsUnsettledReasonRefused,
+	} {
+		t.Run(reason, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			writer.commit(t, "out/seed.txt", []byte("seed"))
+			made := writer.test.client.clock.Now()
+			content := evsTestContent("what a person wrote", 9000)
+			writer.holder.goAway()
+			refusedId := writer.queue(t, "out/a.txt", content, 1, func(args *EvsWriteArgs) { args.EffectKey = "a use" })
+			nextId := writer.queue(t, "out/b.txt", []byte("b"), 2, nil)
+			writer.holder.comeBack()
+			writer.refuseNext(code)
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			writer.requireCommitted(t, nextId)
+			events := writer.test.eventsOf(SidecarEventEvsConflict)
+			if len(events) != 1 || events[0].Path != "out/a.txt" || events[0].Outcome != reason ||
+				events[0].RequestId == nil || *events[0].RequestId != refusedId {
+				t.Fatalf("the events: %+v", events)
+			}
+			writer.test.clock.advance(5 * writer.test.client.settings.QueueOutcomeKeep)
+			writer.restart(t)
+			row := writer.kept(t, 1)[0]
+			if row.QueueId != refusedId || row.Kind != EvsUnsettledKindFile || row.Path != "out/a.txt" || row.Reason != reason ||
+				row.Size != int64(len(content)) || row.Made.Before(made.Truncate(time.Millisecond)) || !row.Readable || row.Removed ||
+				!slices.Equal(row.Choices, []string{EvsConflictAgain, EvsConflictDelete}) {
+				t.Fatalf("the row: %+v", row)
+			}
+			if entry, ok, err := writer.test.client.QueueLookup("a use"); err != nil || !ok || !entry.Kept {
+				t.Fatalf("what a use's lookup finds: %+v, %v, %v", entry, ok, err)
+			}
+			// a write on it hears that it is kept, not only that the path moved
+			_, err := writer.writeWith(t, "out/a.txt", []byte("on it"), func(args *EvsWriteArgs) { args.IfQueued = &refusedId })
+			if conflict := (&EvsPathConflictError{}); !errors.Is(err, ErrEvsQueueBaseKept) || !errors.As(err, &conflict) {
+				t.Fatalf("a write on the kept change: %v", err)
+			}
+			// the very bytes, and the change stays listed
+			if mine := writer.mine(t, refusedId); !bytes.Equal(mine, content) {
+				t.Fatalf("it reads %d bytes", len(mine))
+			}
+			writer.kept(t, 1)
+			// with the holder away it waits again; refused again it is listed again, with the same content; taken it lands
+			writer.holder.goAway()
+			if settled := writer.again(t, refusedId); settled.Queued == nil || settled.Path != "out/a.txt" {
+				t.Fatalf("the try: %+v", settled)
+			}
+			writer.kept(t, 0)
+			writer.restart(t)
+			writer.holder.comeBack()
+			writer.refuseNext(code)
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			row = writer.kept(t, 1)[0]
+			if mine := writer.mine(t, row.QueueId); row.Reason != reason || !bytes.Equal(mine, content) {
+				t.Fatalf("refused again: %+v, %d bytes", row, len(mine))
+			}
+			if settled := writer.again(t, row.QueueId); settled.Queued != nil {
+				t.Fatalf("the try with the holder there: %+v", settled)
+			}
+			writer.kept(t, 0)
+			writer.requireRead(t, "out/a.txt", content)
+			if held := writer.heldByteCount(t); held != 0 {
+				t.Fatalf("%d bytes stay", held)
+			}
+			for _, take := range []string{EvsConflictAgain, EvsConflictDelete} {
+				if _, err := writer.test.client.SettleChange(t.Context(), refusedId, take, nil); !errors.Is(err, ErrEvsUnsettledGone) {
+					t.Fatalf("%s of a change that isn't kept: %v", take, err)
+				}
+			}
+		})
+	}
+}
+
+// A refused file that is sent again never goes over what came in between. While a newer change of it waits here, that one goes
+// first; a version it wasn't made on makes it a changed file, with both versions to choose from, over a restart.
+func TestEvsQueueSendsNothingAgainOverANewerVersion(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	writer.commit(t, "out/a.txt", []byte("one"))
+	writer.holder.goAway()
+	refusedId := writer.queue(t, "out/a.txt", []byte("older"), 1, nil)
+	writer.holder.comeBack()
+	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.holder.goAway()
+	newerId := writer.queue(t, "out/a.txt", []byte("newer"), 1, nil)
+	if _, err := client.SettleChange(t.Context(), refusedId, EvsConflictAgain, nil); !errors.Is(err, ErrEvsUnsettledWaits) {
+		t.Fatalf("sent again before the newer one: %v", err)
+	}
+	if row := writer.kept(t, 1)[0]; row.Reason != EvsUnsettledReasonNotAllowed {
+		t.Fatalf("the row: %+v", row)
+	}
+	writer.holder.comeBack()
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommitted(t, newerId)
+	if _, err := client.SettleChange(t.Context(), refusedId, EvsConflictAgain, nil); !errors.Is(err, ErrEvsUnsettledMoved) {
+		t.Fatalf("sent again over a newer version: %v", err)
+	}
+	writer.requireRead(t, "out/a.txt", []byte("newer"))
+	writer.restart(t)
+	row := writer.kept(t, 1)[0]
+	if row.QueueId != refusedId || row.Reason != EvsUnsettledReasonChanged || row.Theirs == nil ||
+		!slices.Equal(row.Choices, []string{EvsConflictMine, EvsConflictTheirs, EvsConflictBoth}) {
+		t.Fatalf("the row after it met a newer version: %+v", row)
+	}
+	if mine, theirs := writer.version(t, row, EvsConflictMine), writer.version(t, row, EvsConflictTheirs); mine != "older" || theirs != "newer" {
+		t.Fatalf("mine reads %q, theirs %q", mine, theirs)
+	}
+	writer.server.know("out/a (copy).txt")
+	if _, err := writer.test.client.SettleChange(t.Context(), refusedId, EvsConflictBoth, &row.Theirs.Version); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireRead(t, "out/a.txt", []byte("newer"))
+	writer.requireRead(t, "out/a (copy).txt", []byte("older"))
+	writer.kept(t, 0)
+}
+
+// Where the store came to this device itself or to our servers meanwhile, a file that is sent again is written there at once.
+func TestEvsQueueSendsAgainAtTheStoreItReachesNow(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	writer.commit(t, "out/a.txt", []byte("one"))
+	writer.holder.goAway()
+	refusedId := writer.queue(t, "out/a.txt", []byte("two"), 1, nil)
+	writer.holder.comeBack()
+	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// the same store, held by this device
+	here := &evsQueueTestHolder{next: writer.holder.next, holderId: writer.world.signer.sidecarId, genesis: writer.holder.genesis}
+	if err := client.SetStoreEndpoint(StorageEndpoint{Url: client.args.EvsUrl, Transport: here, PeerAuthenticated: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, remote := client.cacheHolder(); remote {
+		t.Fatal("the store counts as another device's")
+	}
+	if settled := writer.again(t, refusedId); settled.Queued != nil || settled.Path != "out/a.txt" {
+		t.Fatalf("the try: %+v", settled)
+	}
+	writer.requireRead(t, "out/a.txt", []byte("two"))
+	writer.kept(t, 0)
+	if held := writer.heldByteCount(t); held != 0 {
+		t.Fatalf("%d bytes stay", held)
+	}
+}
+
+// This device's disk, whose reads of what the queue keeps fail while failing is set.
+type evsQueueTestDisk struct {
+	SidecarStoreBackend
+	SidecarStoreLogBackend
+
+	failing atomic.Bool
+}
+
+func (self *evsQueueTestDisk) Open(name string) (io.ReadCloser, error) {
+	in, err := self.SidecarStoreBackend.Open(name)
+	if err != nil || !self.failing.Load() || !strings.Contains(name, "/"+evsCacheSegmentDirectory) {
+		return in, err
+	}
+	in.Close()
+	return io.NopCloser(iotest.ErrReader(syscall.EIO)), nil
+}
+
+func (self *evsQueueTestWriter) disk(t *testing.T) *evsQueueTestDisk {
+	t.Helper()
+	instance := self.test.client.args.Store.(*sealedStore).instance
+	backend, ok := instance.backend.(SidecarStoreLogBackend)
+	if !ok {
+		t.Fatalf("the test's backend is a %T", instance.backend)
+	}
+	disk := &evsQueueTestDisk{SidecarStoreBackend: instance.backend, SidecarStoreLogBackend: backend}
+	instance.backend = disk
+	return disk
+}
+
+// One read of this device's disk that fails ends no waiting change and deletes nothing of it: it lands at the next round.
+// When reads keep failing, the change ends as one whose content didn't read, and all of it stays: once the disk reads again it
+// reads whole, and goes again.
+func TestEvsQueueKeepsAChangeItsDiskDoesNotRead(t *testing.T) {
+	for _, kind := range []string{EvsUnsettledKindFile, EvsUnsettledKindDeposit} {
+		t.Run(kind, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			_, taken := newEvsQueueTestGate(t, writer)
+			disk := writer.disk(t)
+			writer.commit(t, "out/seed.txt", []byte("seed"))
+			content := evsTestContent("on a disk that fails", 9000)
+			left := func() Id {
+				t.Helper()
+				writer.holder.goAway()
+				defer writer.holder.comeBack()
+				if kind == EvsUnsettledKindDeposit {
+					return writer.deposit(t, content)
+				}
+				return writer.queue(t, "out/a.txt", content, 1, nil)
+			}
+			landed := func(count int) {
+				t.Helper()
+				if kind == EvsUnsettledKindDeposit {
+					if len(taken.requests) != count {
+						t.Fatalf("taken %d times, not %d", len(taken.requests), count)
+					}
+					return
+				}
+				writer.requireRead(t, "out/a.txt", content)
+			}
+
+			onceId := left()
+			held := writer.heldByteCount(t)
+			disk.failing.Store(true)
+			if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
+				t.Fatal("a round delivered what it couldn't read")
+			}
+			if entry := writer.entry(t, onceId); entry.State != EvsQueueWaiting || writer.heldByteCount(t) != held {
+				t.Fatalf("after one failed read: %+v, %d of %d bytes", entry, writer.heldByteCount(t), held)
+			}
+			disk.failing.Store(false)
+			writer.restart(t)
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			writer.requireCommitted(t, onceId)
+			landed(1)
+
+			content = evsTestContent("on a disk that keeps failing", 9000)
+			againId := left()
+			held = writer.heldByteCount(t)
+			disk.failing.Store(true)
+			for range writer.test.client.settings.QueueFailureCount {
+				if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
+					break
+				}
+			}
+			writer.restart(t)
+			row := writer.kept(t, 1)[0]
+			if row.QueueId != againId || row.Kind != kind || row.Reason != EvsUnsettledReasonContentLost || writer.heldByteCount(t) != held ||
+				!slices.Equal(row.Choices, []string{EvsConflictAgain, EvsConflictDelete}) {
+				t.Fatalf("after many failed reads: %+v, %d of %d bytes", row, writer.heldByteCount(t), held)
+			}
+			if err := writer.test.client.ReadUnsettledChange(t.Context(), againId, EvsConflictMine, 0, 0, io.Discard); err == nil {
+				t.Fatal("it reads from a disk that fails")
+			}
+			writer.kept(t, 1)
+
+			disk.failing.Store(false)
+			if mine := writer.mine(t, againId); !bytes.Equal(mine, content) {
+				t.Fatalf("it reads %d bytes", len(mine))
+			}
+			writer.again(t, againId)
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			landed(2)
+			writer.kept(t, 0)
+			if held := writer.heldByteCount(t); held != 0 {
+				t.Fatalf("%d bytes stay", held)
+			}
+		})
+	}
+}
+
+// A full queue refuses the next write where it is made, in words, and keeps nothing of it; what is kept for the person
+// takes room as what waits does; and a queue that holds nothing takes one write of any size.
+func TestEvsQueueRefusesAWriteItHasNoRoomFor(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	client.settings.QueueByteCount = 8000
+	writer.commit(t, "out/seed.txt", []byte("seed"))
+	writer.holder.goAway()
+	bigId := writer.queue(t, "out/big.txt", evsTestContent("big", 9000), 1, nil)
+	held := writer.heldByteCount(t)
+	_, err := writer.writeWith(t, "out/more.txt", evsTestContent("more", 2000), nil)
+	var full *EvsQueueFullError
+	if !errors.As(err, &full) || !errors.Is(err, ErrEvsQueueFull) || full.WaitingCount != 1 || full.KeptCount != 0 || full.LimitByteCount != 8000 {
+		t.Fatalf("a write past the room: %v", err)
+	}
+	if strings.Contains(err.Error(), "more.txt") || strings.Contains(err.Error(), "desk") {
+		t.Fatalf("the refusal names what it must not: %v", err)
+	}
+	if now := writer.heldByteCount(t); now != held || client.QueueCount() != 1 {
+		t.Fatalf("something of the refused write stays: %d bytes, %d before; %d wait", now, held, client.QueueCount())
+	}
+	writer.restart(t)
+	client = writer.test.client
+	client.settings.QueueByteCount = 8000
+	writer.holder.comeBack()
+	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.kept(t, 1)
+	// online, a full list stops no write
+	writer.commit(t, "out/online.txt", []byte("online"))
+	writer.holder.goAway()
+	if _, err := writer.writeWith(t, "out/first.txt", []byte("first"), nil); !errors.As(err, &full) || full.KeptCount != 1 || full.WaitingCount != 0 {
+		t.Fatalf("a write past the room the kept change takes: %v", err)
+	}
+	if _, err := client.SettleChange(t.Context(), bigId, EvsConflictDelete, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitingId := writer.queue(t, "out/first.txt", []byte("first"), 1, nil)
+	moreId := writer.queue(t, "out/more.txt", evsTestContent("more", 2000), 2, nil)
+	writer.holder.comeBack()
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, waitingId, moreId)
+}
+
+// The pause between rounds that get nothing on.
+func TestEvsQueuePauseGrows(t *testing.T) {
+	settings := DefaultEvsSettings()
+	want := []time.Duration{30 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute}
+	for stalls, pause := range want {
+		if got := evsQueuePause(settings, EvsQueueWaitsFull, stalls); got != pause {
+			t.Errorf("after %d rounds: %s, want %s", stalls, got, pause)
+		}
+	}
+	if got := evsQueuePause(settings, EvsQueueWaitsLocked, 9); got != settings.QueueRetryInterval {
+		t.Errorf("a locked device: %s", got)
+	}
+}
+
+// A holder that was full and has room again is seen by its status, and the loop goes on at once.
+func TestEvsQueueSeesRoomAtTheHolder(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	room := &evsQueueTestRoom{evsQueueTestHolder: writer.holder}
+	room.set(&protocol.EvsStoreStatus{StoreByteCount: 100, CapByteCount: 100})
+	if err := client.SetStoreEndpoint(StorageEndpoint{Url: sessionStoreStatusOrigin, Transport: room, PeerAuthenticated: true}); err != nil {
+		t.Fatal(err)
+	}
+	queue := client.writeQueue()
+	if bytes, known := queue.holderRoom(t.Context()); !known || bytes != 0 {
+		t.Fatalf("the room of a full holder: %d, %v", bytes, known)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	asked := room.count()
+	grown := queue.watchRoom(ctx)
+	for room.count() < asked+2 && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	room.set(&protocol.EvsStoreStatus{StoreByteCount: 100, CapByteCount: 5000})
+	select {
+	case <-grown:
+	case <-ctx.Done():
+		t.Fatal("the raised limit wasn't seen")
+	}
+}
+
+// A holder whose status says how much room it has.
+type evsQueueTestRoom struct {
+	*evsQueueTestHolder
+
+	statusLock sync.Mutex
+	status     *protocol.EvsStoreStatus
+	askedCount int
+}
+
+func (self *evsQueueTestRoom) set(status *protocol.EvsStoreStatus) {
+	self.statusLock.Lock()
+	defer self.statusLock.Unlock()
+	self.status = status
+}
+
+// How often the status was asked for.
+func (self *evsQueueTestRoom) count() int {
+	self.statusLock.Lock()
+	defer self.statusLock.Unlock()
+	return self.askedCount
+}
+
+func (self *evsQueueTestRoom) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path != sessionStoreStatusRoute {
+		return self.evsQueueTestHolder.RoundTrip(request)
+	}
+	self.statusLock.Lock()
+	defer self.statusLock.Unlock()
+	self.askedCount += 1
+	body, err := proto.Marshal(self.status)
+	if err != nil {
+		return nil, err
+	}
+	header := http.Header{}
+	header.Set("X-Urnetwork-Store-Counted", "1")
+	return &http.Response{
+		StatusCode: http.StatusOK, Header: header, ContentLength: int64(len(body)), Body: io.NopCloser(bytes.NewReader(body)), Request: request,
+	}, nil
+}

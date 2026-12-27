@@ -303,7 +303,7 @@ func (self *harnessSearchFixture) Search(_ context.Context, query *sidecar.WebSe
 	if query.Objective != "Find a shoreline survey" || !slices.Equal(query.Queries, []string{harnessSearchFixtureQuery}) {
 		return nil, errors.New("the search fixture received unexpected arguments")
 	}
-	return &sidecar.WebSearchAnswer{Mode: query.Mode, Results: []*sidecar.WebSearchResult{{
+	return &sidecar.WebSearchAnswer{Engine: sidecar.WebSearchEngineParallel, Mode: query.Mode, Results: []*sidecar.WebSearchResult{{
 		Url: "https://shoreline.example/survey", Title: harnessSearchFixtureResult,
 	}}}, nil
 }
@@ -327,7 +327,7 @@ func (harnessSearchPolicy) MayQuery(context.Context) (bool, error) { return true
 type harnessSearchCatalog struct{}
 
 func (harnessSearchCatalog) Line(context.Context) (*sidecar.WebSearchPolicyLine, error) {
-	return &sidecar.WebSearchPolicyLine{Host: "parallelmpp.example"}, nil
+	return &sidecar.WebSearchPolicyLine{Engines: []*sidecar.WebSearchPolicyEngine{{Engine: sidecar.WebSearchEngineParallel, Host: "parallelmpp.example", CeilingAmount: 15000}}}, nil
 }
 
 func (harnessSearchCatalog) Price(context.Context, string, string) (*sidecar.WebSearchPrice, error) {

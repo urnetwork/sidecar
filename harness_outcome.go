@@ -29,6 +29,9 @@ var harnessFileClaim = &lazyRegexp{expression: "(?i)\\b(?:wrote|created|saved|up
 // A definite report of test success, checked only against an actual test.
 var harnessTestClaim = &lazyRegexp{expression: "(?i)\\b(?:tests (?:pass|passed|are passing)|all checks passed)\\b"}
 
+// What the checks of a guest's work say in place of a test's result.
+const harnessGuestUntested = "the repository's test was not run, since this work is for a teammate"
+
 // The owning turn observes the native result after journaling the direct
 // response or a completed job's notice. A queued job has no result yet.
 func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
@@ -127,6 +130,11 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 	if test == "" && (len(guard.commands) > 0 || len(files) > 0 || harnessTestClaim.MatchString(report)) {
 		test = self.repositoryTest
 	}
+	untested := test != "" && self.worksForGuest()
+	if untested {
+		// a guest can have had the test written, and it would run in the agents' container with nobody's limit
+		test = ""
+	}
 	for _, claim := range harnessCommandClaim.FindAllStringSubmatch(report, -1) {
 		if !guard.commands[sha256.Sum256([]byte(claim[1]))] && (self.profile != HarnessProfileEnclave || claim[1] != test) {
 			failures = append(failures, "no recorded execution of "+claim[1])
@@ -156,6 +164,9 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 	}
 	if len(failures) > 0 {
 		return harnessOutcome{status: "failed", detail: harnessEvidence(self.harness.settings, strings.Join(failures, "\n"))}
+	}
+	if untested {
+		return harnessOutcome{status: "none", detail: harnessEvidence(self.harness.settings, strings.Join(append(checked, harnessGuestUntested), ", "))}
 	}
 	if len(checked) > 0 {
 		return harnessOutcome{status: "passed", detail: harnessEvidence(self.harness.settings, strings.Join(checked, ", "))}

@@ -33,6 +33,8 @@ type ComputePaygoBody struct {
 	// why the last setup that a person finished isn't used (model.ComputePaygoRefusal)
 	SetupRefused string `json:"setup_refused,omitempty"`
 	CheckoutUrl  string `json:"checkout_url,omitempty"`
+	// ComputeApiCaller.BuysSignedIn, in the state's own route alone; absent for every other caller.
+	BuysSignedIn bool `json:"buys_signed_in,omitempty"`
 }
 
 // The public state shared with the tier listing.
@@ -69,6 +71,7 @@ func computePaygoHandler(env operator.Env, ctx context.Context, caller *ComputeA
 			ThresholdMaxNanoUsd:   settings.BalanceCapNanoUsd,
 		}, nil
 	}
+	answer.BuysSignedIn = caller.BuysSignedIn()
 	return answer, nil
 }
 

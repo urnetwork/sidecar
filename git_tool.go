@@ -57,8 +57,6 @@ const (
 const gitUntrustedName = ".git/ur/untrusted"
 
 var (
-	// The tool's arguments that do not read as argv.
-	errGitToolArgs = errors.New("the git tool takes args, an array of strings: git's argv after git")
 	// A remote whose repo evs_repos does not list for this sidecar.
 	errGitToolRepoUnlisted = errors.New("the remote's repo is not one evs_repos lists for this sidecar")
 	// A call with no workspace to hold its worktree.
@@ -198,19 +196,6 @@ func (self *GitTool) RunTier(call *HarnessCall, args []byte) string {
 		return HarnessToolTierWrite
 	}
 	return HarnessToolTierRead
-}
-
-// The tool's arguments as argv.
-func gitToolArgv(args []byte) ([]string, error) {
-	in := &struct {
-		Args []string `json:"args"`
-	}{}
-	decoder := json.NewDecoder(strings.NewReader(string(args)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(in); err != nil || in.Args == nil {
-		return nil, errGitToolArgs
-	}
-	return in.Args, nil
 }
 
 // The details GitResult carries for the UI, as the tool and git.run give them (DESIGN-COMPUTE §13.6).

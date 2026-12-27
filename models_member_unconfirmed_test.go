@@ -164,7 +164,7 @@ func TestMemberSettingsFoldJoins(t *testing.T) {
 		"approvals": {`{"mode":"ask"}`, `{"mode":"auto"}`, `7`},
 		"models": {`{"allow":["*"]}`, `{"allow":["local-*"],"tee_only":true}`, `{"allow":["local-gemma-4-e4b-off"],"mcp_mail":false}`, `{"tee_only":false,"mcp_mail":true}`,
 			`{"residency":{"allow":["DE","US"]}}`, `{"residency":{"deny":["US"]}}`, `{"allow":[],"sign_in_mail":"allow"}`,
-			`{"egress":{"grok":"device"}}`, `{"egress":{"grok":"auto:ca"}}`},
+			`{"search_engine":"brave"}`, `{"search_engine":"parallel","tee_only":true}`, `{"egress":{"grok":"device"}}`, `{"egress":{"grok":"auto:ca"}}`},
 		"harness":      {`{"cache_longer":"off"}`, `{"cache_longer":"auto"}`},
 		"compute":      {`{"disclosures":{"approvals:auto":1}}`, `{"disclosures":{}}`},
 		"instructions": {`"one"`, `"two"`},

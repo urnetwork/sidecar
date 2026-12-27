@@ -16,9 +16,9 @@
 //
 //	kept         an address that other logins use too stays, and so do its lists: the login alone goes to Trash
 //	the person   the yes is theirs, on the device: an app calls this once its device confirmed it, ur daemon asks for the
-//	             computer's unlock itself (mail_login_end_daemon.go), and no ur command, tool or agent's session reaches
-//	             it. The confirmation stands for the POSTs too, each an outward action of kind 30 that passes the gate as
-//	             exactly the action made here (record_gate.go)
+//	             computer's unlock itself (mail_login_end_daemon.go), and `ur burner done` goes through that. No tool and
+//	             no agent's session reaches it. The confirmation stands for the POSTs too, each an outward action of
+//	             kind 30 that passes the gate as exactly the action made here (record_gate.go)
 //	again        EndLogin after a step failed goes on with what is left. The state of an act is this process's own: after
 //	             a restart the review reads what still stands
 //	paired       a device paired with a receiver has the receiver do all of it (MailRemoteCallLoginEnd)

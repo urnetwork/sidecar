@@ -407,7 +407,7 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       old reading and the other's debit flushed between: the second reservation is clamped by the balance's floor in
       Redis and the balance ends at zero, never below (DESIGN-DETAILS.md section 13); meter rows re-sent after Stripe's
       24 h dedup window replace, never add, and a correction is a new version (FS-43); declared sidecars get no Public
-      contract, only sidecar_clients; sidecar nominations racing for a network's last slots admit exactly its limit,
+      contract; device nominations racing for a network's last places admit exactly its limit (owner decision 1515),
       a failed nomination releasing its slot and a replaced resident keeping its successor's entry (owner decision
       786); a Community network's storage counting nothing outside a downgrade's grace, and hosted content read-only
       from a downgrade through the over-limit list, a lapse's mail stopping at the storage limit it had while paying,
@@ -3423,11 +3423,11 @@ FS-130 §11    working away from the holder (owner decision 816): store indexer 
               counting them as "N changes waiting for I" with no bar (FS-141); I back: queued
               pushes deliver in order; D and P having changed one file-mode path from one
               base, the first lands and the second, a write whose IfVersion the first passed,
-              gets PATH_CONFLICT, which its caller resolves as online; disjoint paths land at
+              gets PATH_CONFLICT and is kept until the person decides; disjoint paths land at
               v+1 and v+2; on a git-mode ref the second, answered ok when it queued, gets 412
               TIP and settle moves its commits to a conflict branch that EvsConflict names
               (§11.11's queue and settle rows); a queued push whose repo I's config dropped
-              meanwhile is refused with its code; with ApplyThenDrop on each delivery, D
+              meanwhile is refused with its code and kept; with ApplyThenDrop on each delivery, D
               killed between queuing and each delivery, and I killed after a commit and before
               its answer, each push commits once and no statement is sent twice; P's cache at
               2 GiB: new reads evict least-recently-used clean content first, never a pinned

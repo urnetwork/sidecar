@@ -411,6 +411,10 @@ message AclRule {
   repeated AclTarget via = 12;            // a route rule's via subjects (Via subjects; owner decision 344)
   bool open_routes = 13;                  // a publish has an optional or public route
   AclVisitorPays visitor_pays = 14;       // a publish's (§13.7)
+  // an activated version-10 access_request's alone (§16.8), for the device that holds the agent to enforce
+  bytes agent_id = 16;                    // the one agent, 16 B
+  AclAgentLevel agent_level = 17;         // 1 its id and whether it works, 2 also prompt, steer and stop
+  uint64 spend_limit_nano_usd = 18;
 }
 message AclPortRange {                    // a grant's port range on the device alone, never in rows
   uint32 protocol = 1;                    // the IP protocol number; 0 any

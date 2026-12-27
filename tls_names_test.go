@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"net/netip"
 	"os"
 	"slices"
@@ -946,5 +948,23 @@ func TestHarnessNamesChangeIsAskedOfAPerson(t *testing.T) {
 	}
 	if said := parseApprovalName(world.gate.authorized[len(world.gate.authorized)-1].Summary); said == nil || said.service != "nginx" {
 		t.Fatalf("%+v", said)
+	}
+}
+
+// Past the plan's public addresses the name ends at once, with the numbers: nothing is served and no grant is left.
+func TestTlsNamesSayTheLimitThatEndedThem(t *testing.T) {
+	refusal := &QuotaRefusal{LimitKey: AclTlsEndpointsLimitKey, Limit: 1, Used: 1, UntilMs: 1772600000000}
+	world := newTlsNamesTestWorld(t)
+	world.publish(t)
+	world.gate.effectErr = fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, &SidecarApiError{
+		Route: "POST /network/config/delta", Status: http.StatusTooManyRequests, QuotaRefusal: refusal,
+	})
+	world.backend.approve()
+	ended := world.until(t, TlsNameEnded)
+	if ended.Ended != TlsNameEndLimit || ended.Limit == nil || *ended.Limit != *refusal {
+		t.Fatalf("%+v, limit %+v", ended, ended.Limit)
+	}
+	if world.served() != 0 || len(world.publisher.list()) != 0 || len(world.revoked()) != 0 {
+		t.Errorf("%d served, %d open, revoked %x", world.served(), len(world.publisher.list()), world.revoked())
 	}
 }

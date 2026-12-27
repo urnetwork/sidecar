@@ -191,7 +191,7 @@ func (self *mailOnApprovalDaemon) send(ctx context.Context, call *DaemonCall) (a
 		made := &DaemonMailOnApprovalSendMade{SendId: result.SendId, SentBeforeMillis: mailSentBeforeMillis(result)}
 		for _, recipient := range result.Recipients {
 			if recipient != nil {
-				made.Recipients = append(made.Recipients, &DaemonMailOnApprovalRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome)})
+				made.Recipients = append(made.Recipients, &DaemonMailOnApprovalRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome), Limit: recipient.Limit})
 			}
 		}
 		return &DaemonMailOnApprovalReply{Send: made}, nil

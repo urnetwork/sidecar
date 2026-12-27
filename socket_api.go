@@ -81,12 +81,12 @@ type SocketRegistration struct {
 	// Other names: empty, and absent from the wire.
 	StoreGenesis []byte `json:"store_genesis,omitempty"`
 	// tls/: the expiry the registration states, in Unix milliseconds, which Community's time box reads in place of a
-	// publish grant's (D-TLS-16; QD-1576, storage-plan-tls-grant-expiry's answer): on a Community network
-	// ValidateListen refuses one past, one more than 7 days ahead, 24 h on probation, and a registration that states
-	// none. A listener states the end of its own publish grant as its device's config reads it (socket_listen.go), and
+	// publish grant's (D-TLS-16; QD-1576, storage-plan-tls-grant-expiry's answer): in a network that keeps its own log
+	// ValidateListen refuses one past, one beyond what its plan allows, 7 days on Free, 24 h on probation and no bound on
+	// Pro and Team, and a registration that states none. A listener states the end of its own publish grant as its device's config reads it (socket_listen.go), and
 	// each call states it again, so the heartbeat that reaches it revokes the lease; the service keeps the newest with
-	// the lease, and a Community ticket carries it as its grant_expire_time_millis. Pro and Team read their grant's
-	// expiry and ignore it. 0 states none, and is absent from the wire; the service refuses one on any other namespace.
+	// the lease, and a Community ticket carries it as its grant_expire_time_millis. A network whose log is hosted reads
+	// its grant's expiry and ignores it. SocketPublishNoEndMillis states a publish that never ends. 0 states none, and is absent from the wire; the service refuses one on any other namespace.
 	// Outside the signed claim, since the service only caps it.
 	GrantExpireMillis int64 `json:"grant_expire_millis,omitempty"`
 }

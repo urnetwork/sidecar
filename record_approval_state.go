@@ -1190,6 +1190,23 @@ func (self *ApprovalInbox) awaitPoll(ctx context.Context, interval time.Duration
 	}
 }
 
+// The requests that this sidecar filed and named takes, by their ids, which are in the order of their filing.
+func (self *ApprovalInbox) Filed(named func(request *StoredApprovalRequest) bool) ([]*StoredApprovalRequest, error) {
+	if err := self.ensureLoaded(); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	requests := []*StoredApprovalRequest{}
+	for _, indexed := range self.approvalIdRequests {
+		if named(indexed.request) {
+			requests = append(requests, indexed.request)
+		}
+	}
+	slices.SortFunc(requests, func(a, b *StoredApprovalRequest) int { return a.ApprovalId().Cmp(b.ApprovalId()) })
+	return requests, nil
+}
+
 // Where the approval stands now, from its ledger rows. ErrApprovalUnknown for a request this ledger never held.
 func (self *ApprovalInbox) Status(approvalId Id) (*ApprovalStatus, error) {
 	state, err := self.args.Ledger.State(approvalId)

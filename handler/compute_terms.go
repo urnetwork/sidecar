@@ -76,7 +76,7 @@ type computeTermsAnswer struct {
 type computeTermsSearchOpen func(env operator.Env, ctx context.Context, networkId operator.Id) bool
 
 // Whether view's network accepted the web search clause published now and open says that its searches are open. open is
-// not asked before that, since the answer would be no.
+// not asked before that, since its yes takes the acceptance for granted.
 func (self computeTermsSearchOpen) of(env operator.Env, ctx context.Context, networkId operator.Id, view *controller.ComputeTermsView) bool {
 	accepted := view.AcceptedClause(model.ComputeTermsClauseWebSearch)
 	if view.WebSearchClause == nil || accepted == nil || accepted.TermsVersion != view.WebSearchClause.Version {

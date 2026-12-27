@@ -73,6 +73,8 @@ const (
 	PersonUnlockFirstPass PersonUnlockPurpose = "first_pass"
 	// Another device let into the network that the prompt names (owner decision 1489; person_unlock_device.go).
 	PersonUnlockDeviceAdmit PersonUnlockPurpose = "device_admit"
+	// This device's first approval key in the network that the prompt names, which a program brings (person_unlock_device.go).
+	PersonUnlockKeyAdd PersonUnlockPurpose = "key_add"
 	// A recovery code of the network that the prompt names, which takes the place of the one before it (owner decision 1151).
 	PersonUnlockRecoveryCode PersonUnlockPurpose = "recovery_code"
 	// The first set-up of the network that the prompt names, on this computer (daemon_network_start.go).
@@ -83,6 +85,10 @@ const (
 	PersonUnlockStorageMove        PersonUnlockPurpose = "storage_move"
 	PersonUnlockStorageMoveWithout PersonUnlockPurpose = "storage_move_without"
 	PersonUnlockStorageMoveLeave   PersonUnlockPurpose = "storage_move_leave"
+	// A readable copy of all that the person has in the network that the prompt names, into the folder it names, and the
+	// same with their saved logins (daemon_takeout.go; owner decisions 1497, 1500).
+	PersonUnlockTakeout       PersonUnlockPurpose = "takeout"
+	PersonUnlockTakeoutLogins PersonUnlockPurpose = "takeout_logins"
 )
 
 // How the person ends what PersonUnlockMailReceive allows, as its prompt says it beside the app, which not everybody has
@@ -110,9 +116,11 @@ type PersonUnlockPrompt struct {
 	Act   string
 	Agent string
 	Code  string
-	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's, PersonUnlockStorageMove's and PersonUnlockDeviceAdmit's: the
-	// network's name.
+	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's, PersonUnlockStorageMove's, PersonUnlockDeviceAdmit's,
+	// PersonUnlockKeyAdd's and a takeout's: the network's name.
 	Network string
+	// A takeout's: the whole path of the folder that the copy goes into.
+	Folder string
 	// PersonUnlockStorageMoveLeave's: how many folders the yes puts in the trash, the names of as many as a person reads at a
 	// glance, and how many it leaves closed that are someone else's.
 	FolderCount int
@@ -120,8 +128,11 @@ type PersonUnlockPrompt struct {
 	ClosedCount int
 }
 
-// How many folders a prompt names.
-const personUnlockFolderNameMaxCount = 3
+// How many folders a prompt names, and how much of one's path.
+const (
+	personUnlockFolderNameMaxCount = 3
+	personUnlockFolderMaxCount     = 120
+)
 
 // Whether the prompt is for a request, which takes Act and Code.
 func (self *PersonUnlockPrompt) request() bool {
@@ -133,6 +144,11 @@ func (self *PersonUnlockPrompt) request() bool {
 	return false
 }
 
+// Whether the prompt is for a takeout, which takes Network and Folder.
+func (self *PersonUnlockPrompt) takeout() bool {
+	return self.Purpose == PersonUnlockTakeout || self.Purpose == PersonUnlockTakeoutLogins
+}
+
 // Whether the prompt says enough for a person to answer it.
 func (self *PersonUnlockPrompt) whole() bool {
 	switch {
@@ -142,8 +158,11 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return promptLine(self.Act) != "" && self.Code != ""
 	case self.Purpose == PersonUnlockDeviceAdmit:
 		return mailSecretLine(self.Network) != "" && (personUnlockNumber(self.DeviceNumber) || self.DeviceNumber == "" && personUnlockShortId(self.DeviceShortId))
-	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove:
+	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove,
+		self.Purpose == PersonUnlockKeyAdd:
 		return mailSecretLine(self.Network) != ""
+	case self.takeout():
+		return mailSecretLine(self.Network) != "" && promptLine(self.Folder) != ""
 	case self.Purpose == PersonUnlockStorageMoveWithout, self.Purpose == PersonUnlockRemovedDelete:
 		return mailSecretLine(self.Device) != "" && self.DeviceShortId == ""
 	case self.Purpose == PersonUnlockStorageMoveLeave:
@@ -241,6 +260,16 @@ func (self *PersonUnlockPrompt) network() string {
 	return "\"" + strings.ReplaceAll(mailSecretLine(self.Network), "\"", "?") + "\""
 }
 
+// The folder as a prompt names it, in quotes that its path can't close. Of a long path the end stays, which tells one folder
+// from another.
+func (self *PersonUnlockPrompt) FolderPath() string {
+	runes := []rune(promptLine(self.Folder))
+	if personUnlockFolderMaxCount < len(runes) {
+		runes = append([]rune("…"), runes[len(runes)-personUnlockFolderMaxCount:]...)
+	}
+	return "\"" + strings.ReplaceAll(string(runes), "\"", "?") + "\""
+}
+
 // The prompt in words, beginning small: the systems write it after the program's name, or as a sentence of its own.
 func (self *PersonUnlockPrompt) Words() string {
 	if self.Purpose == PersonUnlockDeviceLink {
@@ -275,6 +304,9 @@ func (self *PersonUnlockPrompt) Words() string {
 	case PersonUnlockDeviceAdmit:
 		return "let another device into the network " + self.network() + ", the one whose " + self.deviceMark() +
 			". Whoever has that device can then act there"
+	case PersonUnlockKeyAdd:
+		return "add an approval key on this computer for the network " + self.network() +
+			". Whoever has the key can approve as you here, and let in other devices"
 	case PersonUnlockRecoveryCode:
 		return "make a recovery code for the network " + self.network() +
 			", in the place of any older one. Whoever has the code can sign a device in as you"
@@ -282,6 +314,10 @@ func (self *PersonUnlockPrompt) Words() string {
 		return "set up Burner, Bot and Storage for the network " + self.network() + " on this computer, as its first device"
 	case PersonUnlockStorageMove:
 		return "move this computer's storage for the network " + self.network() + " to URnetwork, where the network's own devices can read it"
+	case PersonUnlockTakeout:
+		return "copy everything you have in the network " + self.network() + " into the folder " + self.FolderPath() + ", as files that any program on this computer can read"
+	case PersonUnlockTakeoutLogins:
+		return "copy everything you have in the network " + self.network() + ", with all your saved logins and their passwords, into the folder " + self.FolderPath() + ", as files that any program on this computer can read"
 	case PersonUnlockRemovedDelete:
 		return "delete for good all the saved logins and the mail that the removed device " + self.device() + " had deleted"
 	case PersonUnlockStorageMoveWithout:

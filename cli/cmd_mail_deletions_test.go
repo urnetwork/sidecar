@@ -15,8 +15,8 @@ import (
 
 type testUrMailDeletions struct {
 	reviews []*sidecar.MailUncheckedReview
-	// what the next answer comes to, and the answers that came
-	reply    *sidecar.DaemonMailUncheckedReply
+	// what the next answer comes to, unread where it is no reply, and the answers that came
+	reply    any
 	answered []*sidecar.DaemonMailUncheckedAnswerParams
 	// the listing's own params
 	listed []*sidecar.DaemonMailUncheckedParams
@@ -151,13 +151,15 @@ func TestUrMailDeletionsAnswerWhatWasShown(t *testing.T) {
 	}
 }
 
-// A refusal, a list that changed, a part that stays and no answer at all are each told, and none passes for done.
+// A refusal, a list that changed, a part that stays, a deletion that was cut off and an answer that can't be read are each
+// told. None passes for done, and the last two don't pass for nothing done either.
 func TestUrMailDeletionsSaysWhatWasNotDone(t *testing.T) {
-	for want, reply := range map[string]*sidecar.DaemonMailUncheckedReply{
-		"nothing was deleted: you did not unlock":         {Refused: sidecar.PersonUnlockDeclined},
-		"this list changed, and nothing was deleted":      {Refused: sidecar.PersonUnlockChanged},
-		"1 login and 3 messages could not be deleted yet": {Answered: &sidecar.MailUncheckedAnswered{LoginCount: 3, LoginLeftCount: 1, MessageLeftCount: 3}},
-		"it isn't known what was done":                    {},
+	for want, reply := range map[string]any{
+		"nothing was deleted: you did not unlock":         &sidecar.DaemonMailUncheckedReply{Refused: sidecar.PersonUnlockDeclined},
+		"this list changed, and nothing was deleted":      &sidecar.DaemonMailUncheckedReply{Refused: sidecar.PersonUnlockChanged},
+		"1 login and 3 messages could not be deleted yet": &sidecar.DaemonMailUncheckedReply{Answered: &sidecar.MailUncheckedAnswered{LoginCount: 3, LoginLeftCount: 1, MessageLeftCount: 3}},
+		"it isn't known what was done":                    &sidecar.DaemonMailUncheckedReply{},
+		"It may have been done all the same":              "no reply",
 	} {
 		deletions := newTestUrMailDeletions()
 		deletions.reply = reply

@@ -14,6 +14,7 @@ package searchsigner
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -21,9 +22,12 @@ import (
 
 // The signer's tunables.
 type SearchSignerSettings struct {
-	// D-CPHASE-9: signing stays off until G-SRCH-parallel passes, every sign answering stopped, whatever else holds.
-	// The signer block's config sets it; false by default, so a host that sets nothing signs nothing.
+	// D-CPHASE-9: signing stays off, every sign answering stopped, whatever else holds, until the signer block's config
+	// sets it; false by default, so a host that sets nothing signs nothing.
 	Enabled bool
+	// The search engines the signer pays (decision 1498), by their names in the policy's search line. One absent here is
+	// closed alone, its signs answering engine_closed, whatever the line says, while the others are paid on.
+	SearchEngines map[string]*SearchSignerSearchEngineSettings
 
 	// The format both ends share (§21.5): the authorization's minute grain and its window of 60 s before the minute to
 	// 120 s after it, the 32-byte nonce, the network name's bound and USDC's 1,000 nano-USD a unit. nil:
@@ -37,8 +41,8 @@ type SearchSignerSettings struct {
 	RateWindowCount int
 	// The signer's own daily cap (§21.5's "under a daily cap of its own"): at most DayMaxCount authorizations and
 	// DayMaxValue of value, in the asset's units, a UTC day by their minute: 432,000 and $4,320, half a day at the
-	// draft global rate, which no honest day reaches before G-SRCH-parallel's test sets the rate. Each must be
-	// positive.
+	// draft global rate, which no honest day reaches before the load test sets the rate; all engines together. Each
+	// must be positive.
 	DayMaxCount int64
 	DayMaxValue uint64
 	// max_unsettled (§21.5's Finality and attribution, §21.9): the value issued and not yet final the signer signs
@@ -130,6 +134,10 @@ type SearchSignerSettings struct {
 	FloatReach        time.Duration
 	FloatPageReach    time.Duration
 	CheckDayTimeOfDay time.Duration
+	// A payer balance under FloatLowAmount, in the asset's units, 25,000,000 ($25, 5,000 of Brave's searches), alarms at
+	// every pass (search_float_low), whether or not any search ran and whether or not there is a funder: so a float
+	// filled by hand is filled again in time. Zero never alarms.
+	FloatLowAmount uint64
 	// The current daily rate those reaches are measured in (float.go): the value of the authorizations whose minutes
 	// fell in the last FloatRateWindow, 24 hours, that settled or still may, scaled to a day. Must be positive.
 	FloatRateWindow time.Duration
@@ -163,10 +171,22 @@ type SearchSignerSettings struct {
 	CheckDayBisectMaxCount         int
 }
 
+// What the signer holds one search engine to, beside what it holds them to together.
+type SearchSignerSearchEngineSettings struct {
+	// The most value it signs for the engine a UTC day, by the authorizations' minutes, in the asset's units. Reached,
+	// the engine is closed until the next day, so searches go to the others. Must be positive.
+	DayMaxValue uint64
+}
+
 // The defaults, the only place one is set.
 func DefaultSearchSignerSettings() *SearchSignerSettings {
 	return &SearchSignerSettings{
-		Enabled:   false,
+		Enabled: false,
+		// each to the whole day's value, which holds them together; a block's config sets a lower one
+		SearchEngines: map[string]*SearchSignerSearchEngineSettings{
+			sidecar.WebSearchEngineBrave:    {DayMaxValue: 4_320_000_000},
+			sidecar.WebSearchEngineParallel: {DayMaxValue: 4_320_000_000},
+		},
 		WebSearch: sidecar.DefaultWebSearchSettings(),
 
 		RateWindow:      1 * time.Second,
@@ -225,6 +245,7 @@ func DefaultSearchSignerSettings() *SearchSignerSettings {
 		FloatReach:        48 * time.Hour,
 		FloatPageReach:    24 * time.Hour,
 		CheckDayTimeOfDay: 4 * time.Hour,
+		FloatLowAmount:    25_000_000,
 		FloatRateWindow:   24 * time.Hour,
 		FloatSettleLag:    1 * time.Hour,
 		FloatCatchUpCount: 12,
@@ -301,6 +322,11 @@ func (self *SearchSignerSettings) Validate() error {
 		return fmt.Errorf("searchsigner: the funder's network is named and its bounds are positive")
 	case self.CheckDayLogsBlockRangeMaxCount <= 0 || self.CheckDayBisectMaxCount <= 0:
 		return fmt.Errorf("searchsigner: the day's check's bounds are positive")
+	}
+	for name, engine := range self.SearchEngines {
+		if !slices.Contains(sidecar.WebSearchEngines, name) || engine == nil || engine.DayMaxValue == 0 {
+			return fmt.Errorf("searchsigner: %q is a search engine of this build with a positive daily cap", name)
+		}
 	}
 	if err := validateSearchFloatFunderUrl(self.FloatFunderUrl); err != nil {
 		return err

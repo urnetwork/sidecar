@@ -245,8 +245,8 @@ func TestRequestNamesTheActAndWhoAsks(t *testing.T) {
 	}
 }
 
-// The askings about ur's keys: the first pass takes no words of the asker's at all, and a recovery code and a network's
-// first set-up only the network's name.
+// The askings about ur's keys: the first pass takes no words of the asker's at all, and a recovery code, an
+// approval key and a network's first set-up only the network's name.
 func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 	for _, c := range []struct {
 		purpose, name, detail, answer string
@@ -266,6 +266,9 @@ func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 		{purpose: "device_admit", name: "acme", detail: "your phone", answer: answerFailed},
 		{purpose: "device_admit", name: "acme", detail: "01234 5678\u0661", answer: answerFailed},
 		{purpose: "device_admit", name: "acme", detail: "0123456789", answer: answerFailed},
+		{purpose: "key_add", name: `acme" now`, answer: answerYes, details: map[string]string{"network": `"acme? now"`}},
+		{purpose: "key_add", answer: answerFailed},
+		{purpose: "key_add", name: "acme", detail: "ada", answer: answerFailed},
 		{purpose: "network_start", name: `acme" now`, answer: answerYes, details: map[string]string{"network": `"acme? now"`}},
 		{purpose: "network_start", answer: answerFailed},
 		{purpose: "network_start", name: "acme", detail: "ada", answer: answerFailed},
@@ -280,6 +283,11 @@ func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 		{purpose: "storage_move_leave", name: `nas" now`, detail: "put 2 folders in the <trash>", answer: answerYes, details: map[string]string{"device": `"nas? now"`, "folders": "put 2 folders in the ?trash?"}},
 		{purpose: "storage_move_leave", name: "nas", answer: answerFailed},
 		{purpose: "storage_move_leave", detail: "put 2 folders in the trash", answer: answerFailed},
+		{purpose: "takeout", name: `acme" now`, detail: `/home/ada/a "copy" <b>`, answer: answerYes, details: map[string]string{"network": `"acme? now"`, "folder": `"/home/ada/a ?copy? ?b?"`}},
+		{purpose: "takeout", name: "acme", answer: answerFailed},
+		{purpose: "takeout", detail: "/home/ada/copy", answer: answerFailed},
+		{purpose: "takeout_logins", name: "acme", detail: "/" + strings.Repeat("d", actMaxCount), answer: answerYes, details: map[string]string{"network": `"acme"`, "folder": `"/` + strings.Repeat("d", actMaxCount-1) + `…"`}},
+		{purpose: "takeout_logins", name: "acme", detail: " ", answer: answerFailed},
 	} {
 		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
 		answer, _ := self.Ask(c.purpose, c.name, c.detail, ":1.9")
@@ -307,7 +315,9 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 	}
 	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
 		strings.Count(policy, "$(login). ") != 7 || strings.Count(policy, " the device $(device), remove it from your network and $(folders). ") != 1 || strings.Count(policy, "$(device). ") != 1 ||
-		strings.Count(policy, " the network $(network)") != 4 || strings.Count(policy, " another device into the network $(network), the one whose $(mark). ") != 1 ||
+		strings.Count(policy, " the network $(network)") != 7 || strings.Count(policy, " another device into the network $(network), the one whose $(mark). ") != 1 ||
+		strings.Count(policy, " into the folder $(folder), as files that any program on this computer can read. ") != 2 ||
+		strings.Count(policy, ", with all your saved logins and their passwords, into the folder ") != 1 ||
 		strings.Count(policy, " $(act), $(asker) (request $(code)). ") != len(requestPurposes) ||
 		strings.Count(policy, " Your key approves this, and it lasts until you take it back in the app. ") != 2 ||
 		strings.Count(policy, " Your key approves this: your network takes no approval by this computer's unlock alone. ") != 2 ||

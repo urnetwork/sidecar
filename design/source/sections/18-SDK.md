@@ -41,7 +41,7 @@ This section owns `sdk/sidecar.go` and its binding gates, host services, wakes, 
 
 An open gate shows Connect, Burner, Bot, Support and Account with titles. Keep the Leaderboard under Account and the survey under Settings. Until the service is ready, say what is coming or unavailable. The app switch governs the screens and entry into setup. It never enables forwarding.
 
-A top-level no-egress mint requires `strict_exp`. The lifetime declaration affects only the existing session exemption and continues to count against `sidecar_clients` (§7.4, QD-1699).
+A top-level no-egress mint requires `strict_exp`. The lifetime declaration affects only the existing session exemption, never whether the client counts as a device (§7.4, §20.8, QD-1699; owner decision 1515).
 
 Two roles (owner decisions 87, 197). The forwarding role is all of sidecar that runs in an app's VPN component (Apple's network extension on iOS and macOS, Android's VPN service, the Windows and Linux app services): the device's IP and port forwarding, that is §17's overlay address, port forwards into the device, routes to other devices' subnets and its own advertised subnet, with no sidecar-subprotocol peer. It is `sidecar/device` with the root's forwarding files (D-SDK-20, 18.10), and it is self-contained (18.6): its own forwarding keys, its sidecar's forwarding Delegation in the authorization log (§7.9), forwarding clients it refreshes itself, and its own reading of the config repo, from which it compiles its rules, so it never waits on the app. It runs whenever the VPN component runs, and no setting turns it off. The sidecar role is the full `sidecar.Sidecar` (§5) on its own Required client: a child in the device client's network (server/model/network_client_model.go:374-394), top-level in any other (owner decision 23); on app hosts it runs only while the app is open, as iOS suspends it, OS-granted windows (including a single Android fill request under §18.15) and wakes aside (18.7), on Android too (owner decision 197); one the person leaves for a moment is paused before it closes (below; owner decision 1097). A CLI host has no forwarding role: its daemon runs §17's bridge in process under its own identity key (§17.10).
 
@@ -279,7 +279,8 @@ func (self *Sidecar) AddEventListener(listener SidecarEventListener) Sub // §5.
 	// search_alarm {mismatch or omission, indexer, repo}, index_mismatch and index_malformed (§11.14), erasure
 	// {repo_id, SidecarErasure: fenced|rewriting|waiting|done|stalled, objects and bytes left, unreached_ms, next
 	// try, finish}
-	// (§5.4, §11.12, §11.13's wait), evs_conflict {repo_id, ref_id, path}, evs_alarm {repo_id, ref_id, path,
+	// (§5.4, §11.12, §11.13's wait), evs_conflict {repo_id, ref_id, path, request_id: the kept
+	// change, outcome: why it wasn't saved}, evs_alarm {repo_id, ref_id, path,
 	// signer, reason}, evs_gap {repo_id, ref_id, verified_since_ms}, record_alarm {repo_id, sidecar_id, reason},
 	// credential_store (no path or value), ct_alarm, mail_receiver_alarm {sidecar_id, repo_id}, bridge_alarm
 	// {reason} and storage {§5.4's SidecarStorageState as it now stands, raised at each change: the bar coming or
@@ -337,9 +338,9 @@ func (self *SidecarEvs) Write(repoId *Id, path string, data []byte, versioning s
 // answering EVS_HOLDER_OFFLINE with the holder's name, which the app shows as on <holder>, offline, reading again
 // once a storage event says the holder is back; Write's push waits in the write queue (§11.11's journal), its
 // result's Value queued, and lands once the holder is back, a newer version there answering PATH_CONFLICT at
-// delivery, raised as evs_conflict, which the app resolves as it does a 409 online (§11.11's queue row), never
-// rebased unseen; what a person wrote and the holder refuses for good is listed beside the conflicts with why, to save
-// or delete (owner decision 1466); on a holder, and on a hosted store, these calls run as above
+// delivery, raised as evs_conflict, which the app resolves as it does a 409 online (§11.11's kept row), never
+// rebased unseen; what a person wrote and the holder refuses for good is listed beside the conflicts with why, to save,
+// send again or delete (owner decisions 1458 and 1466); on a holder, and on a hosted store, these calls run as above
 func (self *SidecarEvs) AddRepoChangeListener(repoId *Id, listener SidecarRepoChangeListener) Sub
 func (self *SidecarEvs) VerifiedSince(repoId *Id, refId *Id) int64 // ms: §5.4's evs_gap time for the ref, the newest
 	// re-pin past §11.9's budget; 0 when nothing was skipped; a seam for a later view, no UI (owner rule 6)

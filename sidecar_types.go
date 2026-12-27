@@ -837,7 +837,7 @@ type SidecarEvent struct {
 	// Index alarms, history_drop, evs_conflict, evs_alarm, evs_gap.
 	RefId *Id
 	// Index alarms: the alarmed path; history_drop: its first listed path, §18.5's Drops listing
-	// all; evs_conflict: the local conflict ref; evs_alarm: the path, where one is named; listeners_alarm: the
+	// all; evs_conflict: the local conflict ref, or the kept change's file; evs_alarm: the path, where one is named; listeners_alarm: the
 	// ignored file, s/<sidecar_id>.
 	Path string
 	// history_drop.
@@ -848,11 +848,12 @@ type SidecarEvent struct {
 	NotBefore time.Time
 	// search_alarm.
 	SearchAlarm SidecarSearchAlarm
-	// access_request, access_decided: the directory request; directory_erasure: its erasure request.
+	// access_request, access_decided: the directory request; directory_erasure: its erasure request; evs_conflict: the
+	// queued change that is kept (EvsUnsettledChange.QueueId), nil for a git update's conflict ref.
 	RequestId *Id
 	// access_decided: approved, denied, cancelled or expired; directory_erasure: pending or done; listeners_alarm
 	// (DESIGN-COMPUTE §26.6's writers and admins rows): why the viewer ignored a device's file or its removal,
-	// listeners_view.go's ListenersAlarmReason.
+	// listeners_view.go's ListenersAlarmReason; evs_conflict: why a queued change wasn't saved, an EvsUnsettledReason.
 	Outcome string
 	// mail_send: the send, whose outcomes §18.5's GetSendResult reads.
 	SendId *Id
@@ -954,6 +955,9 @@ type SidecarStatus struct {
 	// The search index's share of the network's storage, shown apart from content (D-QUOTA-10), as this device last
 	// read it from its repos' index status (Sidecar.ReadIndexShare). nil: none read yet.
 	IndexShare *SidecarIndexShare
+	// Not connected because the network had as many devices connected as its plan allows (concurrent_clients): when this
+	// one tries again by itself. Zero: not held off so.
+	DeviceLimitRetryAt time.Time
 }
 
 // The search index's files across the repos one read covered (D-QUOTA-10; §11.14's status row). They count toward the

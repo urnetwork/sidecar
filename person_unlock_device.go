@@ -1,10 +1,12 @@
 //go:build !js && !android && !sidecar_http && !ios_extension && (!ios || macos) && (!sdk_mobile_bind || macos || (darwin && !ios))
 
-// The computer's own unlock before another device is let in (§5.6, §5.8, §15.8; owner decision 1489). What asks for it,
-// and when, is identity_device_unlock.go's. Here is what the computer's answer comes to:
+// The computer's own unlock before another device is let in (§5.6, §5.8, §15.8; owner decision 1489), and before this
+// device takes its first approval key from a program, which could let in devices with it. What asks for it, and when, is
+// identity_device_unlock.go's. Here is what the computer's answer comes to:
 //
 //	it can ask     the person unlocks for each device, in a prompt that says how the number begins
-//	               which they compared with the device's, or its short id where none is known
+//	               which they compared with the device's, or its short id where none is known; and once for the key, in a
+//	               prompt that says what a key can do
 //	it can't       nobody at a screen, nothing that shows a prompt, no password on the account: the person's yes stands
 //	               alone, as it did before, or somebody with one such computer could never add a second device
 //	it asked once  a computer that ever showed its person a prompt, for whatever it was, doesn't go on without one. Where
@@ -97,14 +99,17 @@ func (self *PersonUnlockDesk) everAsked(hosted []*Sidecar) bool {
 	return self.hasAsked() || slices.ContainsFunc(hosted, func(running *Sidecar) bool { return running.keptUnlockAsked() })
 }
 
-// Asks the person, by ask, to unlock for letting device into running's network: nil once they did, and where this
-// computer can't ask and none of hosted, every network that it is in, knows that it ever did.
+// Asks the person, by ask, to unlock for letting device, or a key of this one, into running's network: nil once they did,
+// and where this computer can't ask and none of hosted, every network that it is in, knows that it ever did.
 func askDeviceUnlock(ctx context.Context, running *Sidecar, hosted []*Sidecar, desk *PersonUnlockDesk,
 	ask func(ctx context.Context, prompt *PersonUnlockPrompt) error, device sidecarLetIn) error {
 	prompt := &PersonUnlockPrompt{Purpose: PersonUnlockDeviceAdmit, Network: running.promptNetwork()}
-	if len(device.number) == sidecarSafetyNumberDigitCount {
+	switch {
+	case device.key:
+		prompt.Purpose = PersonUnlockKeyAdd
+	case len(device.number) == sidecarSafetyNumberDigitCount:
 		prompt.DeviceNumber = FormatSafetyNumber(device.number)[:personUnlockNumberByteCount]
-	} else {
+	default:
 		prompt.DeviceShortId, _, _ = strings.Cut(device.deviceId.String(), "-")
 	}
 	err := ask(ctx, prompt)
@@ -119,6 +124,6 @@ func askDeviceUnlock(ctx context.Context, running *Sidecar, hosted []*Sidecar, d
 	if err == nil || asked || !errors.As(err, &refusal) || !personUnlockNone[refusal.Reason] {
 		return err
 	}
-	running.log.Infof("[identity]a device is let in on the person's yes alone, since this computer can't ask for an unlock: %s", refusal.Reason)
+	running.log.Infof("[identity]%s on the person's yes alone, since this computer can't ask for an unlock: %s", prompt.Purpose, refusal.Reason)
 	return nil
 }

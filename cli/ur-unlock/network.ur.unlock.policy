@@ -228,6 +228,16 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.key-add">
+    <description>Add an approval key on this computer</description>
+    <message>ur was asked to add an approval key on this computer for the network $(network). Whoever has the key can approve as you here, and let in other devices. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.storage-move">
     <description>Move this computer's storage to URnetwork</description>
     <message>ur was asked to move this computer's storage for the network $(network) to URnetwork, where the network's own devices can read it. Unlock only if you asked for this just now.</message>
@@ -261,6 +271,26 @@
   <action id="network.ur.unlock.network-start">
     <description>Set up Burner, Bot and Storage on this computer</description>
     <message>ur was asked to set up Burner, Bot and Storage for the network $(network) on this computer, as its first device. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.takeout">
+    <description>Copy everything into a folder</description>
+    <message>ur was asked to copy everything you have in the network $(network) into the folder $(folder), as files that any program on this computer can read. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.takeout-logins">
+    <description>Copy everything, with the saved logins, into a folder</description>
+    <message>ur was asked to copy everything you have in the network $(network), with all your saved logins and their passwords, into the folder $(folder), as files that any program on this computer can read. Unlock only if you asked for this just now.</message>
     <defaults>
       <allow_any>auth_self</allow_any>
       <allow_inactive>auth_self</allow_inactive>

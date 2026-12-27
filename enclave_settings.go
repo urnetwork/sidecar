@@ -69,9 +69,10 @@ type EnclaveSettings struct {
 	// §11.10, Appendix D's §3.6 row: in a Team, an IndexerSet naming an enclave takes effect for reception this long
 	// after its signing, readers keeping the receivers before it until then. 24 hours.
 	IndexerTeamReceptionDelay time.Duration
-	// §11.10: whether an enclave may be given the network's mail. Off until each app and `ur` shows every member
-	// ConfigState.IndexerNotice at once and installs the member's own check of the reader
-	// (InstallEnclaveIndexerVerification), without which it stays closed whatever this says.
+	// §11.10: whether an enclave may be given the network's mail (owner decisions 1491 and 1499): every member is told at
+	// once who can read it there, by each app and `ur` (EnclaveIndexerNotice). Without the device's own look at the
+	// reader (enclave_indexer_check.go) it stays closed whatever this says, as it does for a reader that a device can't
+	// look at. On.
 	IndexerMail bool
 	// §11.7, §11.13: new machines the keeper takes alone in a week, the next one paging a person. 2.
 	KeeperNewMachineMaxPerWeek int
@@ -167,6 +168,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		ProfileExpiryNotice:         7 * 24 * time.Hour,
 		IndexerReceiveTimeout:       30 * time.Minute,
 		IndexerTeamReceptionDelay:   24 * time.Hour,
+		IndexerMail:                 true,
 		KeeperNewMachineMaxPerWeek:  2,
 		ReadinessPollInterval:       5 * time.Second,
 		ReadinessPollTimeout:        30 * time.Second,

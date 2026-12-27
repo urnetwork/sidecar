@@ -19,7 +19,10 @@
 //	keys.presence.begin, .prove, .finish
 //	                                  the app's own KeyRegister: the first call answers the bytes the app's new key
 //	                                  proves itself over (QD-086), the second takes that proof and answers the act's
-//	                                  countersigned bytes as a first call does, and the third signs
+//	                                  countersigned bytes as a first call does, and the third signs. This device's first
+//	                                  key, where the log asks for no other, takes this computer's unlock in the first
+//	                                  call, refused as above: the key could let in devices from then on. ur keys
+//	                                  add-presence takes none, since the host's authenticator asks the person itself
 //
 // The act runs on a goroutine of its own, held where the act runner gives a hold (identity_act.go's sidecarActHold):
 // built, its bytes known, nothing signed. Every rule of the core runs before the hold as it does for the one confirmed
@@ -169,6 +172,8 @@ type DaemonKeysPresenceBeginReply struct {
 	// The key-proof signed bytes of the KeyRegister before its field 9 (QD-086), which the new key signs by
 	// SignWithPresence.
 	Proof []byte `json:"proof,omitempty"`
+	// §5.6's refusal, for a first key the unlock that wasn't given.
+	Refusal *DaemonDeviceRefusal `json:"refusal,omitempty"`
 }
 
 // keys.presence.finish's reply.
@@ -855,9 +860,14 @@ func DaemonApprovalsMethods(daemon *Daemon) []*DaemonMethod {
 					PublicKey:   bytes.Clone(params.PublicKey),
 					Attestation: bytes.Clone(params.Attestation),
 				}
-				running := call.Sidecar
+				// as for approvals.decide.begin
+				running, callCtx := call.Sidecar, ctx
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindKeysPresence, fmt.Sprintf("key/%x", params.KeyId),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
+						ctx, err := running.beforeOwnKey(call.WithDeviceUnlock(ctx, callCtx))
+						if err != nil {
+							return nil, err
+						}
 						return running.RegisterPresenceKey(ctx, &daemonAppPresenceProvider{handle: handle, act: act}, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
@@ -866,6 +876,9 @@ func DaemonApprovalsMethods(daemon *Daemon) []*DaemonMethod {
 				if step.hold == nil || !step.hold.proof {
 					// every registration asks the new key's proof first: one that did not refused before it
 					act.end(errDaemonPresenceActFinished)
+					if refusal := daemonPresenceRefusal(step.err); refusal != nil {
+						return &DaemonKeysPresenceBeginReply{Refusal: refusal}, nil
+					}
 					if step.err != nil {
 						return nil, step.err
 					}
@@ -953,4 +966,21 @@ func (self *DaemonClient) CallPresenceAct(ctx context.Context, network string, b
 		finish.Evidence = evidence
 	}
 	return nil, self.Call(ctx, finishMethod, finish, true, result)
+}
+
+// ctx for registering a presence key that a program brought to this device, once a caller's asker was asked where the log
+// asks for no other key of this device's. It asks before the key proves itself, and what signs asks again only where this
+// device's last key went meanwhile.
+func (self *Sidecar) beforeOwnKey(ctx context.Context) (context.Context, error) {
+	authority, identity, _, err := self.presenceStanding()
+	if err != nil {
+		return nil, err
+	}
+	ctx = self.letsInDevice(ctx, sidecarLetIn{deviceId: identity.SidecarId, key: true}, nil)
+	if len(authority.LiveKeys(identity.SidecarId)) == 0 {
+		if err := askActUnlock(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return ctx, nil
 }

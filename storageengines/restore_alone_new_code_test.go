@@ -260,6 +260,8 @@ func TestNewWordsMadeOnTheLockedDeviceEndTheLockDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a client of the test's own, which no state gives its repos
+	keys.SetRepoScopes([]sidecar.GkmRepoScope{{RepoId: repoId, Role: sidecar.GkmScopeRoleRead}})
 	alone.until("the keys are kept for the new words", func() bool {
 		alone.lastErr = keys.CheckRecoveryCoverage(ctx, ownerId, reply.KeySha256)
 		return alone.lastErr == nil

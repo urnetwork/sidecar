@@ -9,14 +9,17 @@
 // that sells links. With none registered, sales are closed for every network; one service whose answer fails counts as
 // closed for it, and sales open on any other that says yes.
 //
-// Two questions, and no other way to ask: ComputeSalesOpen before anything that starts a payment, and ComputeSalesShown
-// for a page that shows prices. Closed stops what is new. What was paid, or was opened while sales stood open, is
-// credited whatever the answer is when its payment arrives, so nothing that books a payment asks here.
+// Two questions, and no other way to ask before a sale: ComputeSalesOpen before anything that starts a payment, and
+// ComputeSalesShown for a page that shows prices. Closed stops what is new. What was paid, or was opened while sales
+// stood open, is credited whatever the answer is when its payment arrives, so nothing that books a payment asks here. A
+// third question, ComputeSpendableNow, sells nothing: it keeps apart no from not known, for how long credit couldn't be
+// spent (compute_credit_closed.go).
 
 package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -53,6 +56,22 @@ type ComputeSpendableSourced interface {
 	// The source, a pointer all of its services share, and the service's name there.
 	Source() (source ComputeSpendableSource, name string)
 }
+
+// What a source fails with where it read that no broker answers at all: nothing can be spent then, on any service. Any
+// other error leaves it unknown.
+var ErrComputeSpendableNowhere = errors.New("compute sales: no broker answers")
+
+// Whether a network can spend credit, where what can't be told matters.
+type ComputeSpendable int
+
+const (
+	// It couldn't be read, or this program links no service that says.
+	ComputeSpendableUnknown ComputeSpendable = 0
+	// On one service at least.
+	ComputeSpendableYes ComputeSpendable = 1
+	// On none: each service said so.
+	ComputeSpendableNo ComputeSpendable = 2
+)
 
 var (
 	computeSpendableServicesLock sync.Mutex
@@ -125,32 +144,52 @@ func ComputeSalesShownForNew(env operator.Env, ctx context.Context) bool {
 	return ComputeSalesShown(env, ctx, ComputeSalesNewNetworkId)
 }
 
-// See ComputeSalesOpen and ComputeSalesShown. Each source is read once, and no network is none's.
+// Whether networkId can spend credit on anything now, by an answer as fresh as a payment's.
+func ComputeSpendableNow(env operator.Env, ctx context.Context, networkId operator.Id) ComputeSpendable {
+	return computeSpendable(env, ctx, networkId, ComputeSalesPay)
+}
+
+// See ComputeSalesOpen and ComputeSalesShown: what isn't known is closed.
 func computeSales(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) bool {
+	return computeSpendable(env, ctx, networkId, use) == ComputeSpendableYes
+}
+
+// Asks the services for networkId, each source once. No network is none's.
+func computeSpendable(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) ComputeSpendable {
 	if networkId == (operator.Id{}) {
-		return false
+		return ComputeSpendableUnknown
 	}
-	sourceSpendables := map[ComputeSpendableSource]map[string]bool{}
-	for _, service := range computeSpendableServicesRegistered() {
+	type answer struct {
+		spendables map[string]bool
+		err        error
+	}
+	services := computeSpendableServicesRegistered()
+	unknown := len(services) == 0
+	sourceAnswers := map[ComputeSpendableSource]*answer{}
+	for _, service := range services {
+		var spendable bool
+		var err error
 		if sourced, ok := service.(ComputeSpendableSourced); ok {
 			source, name := sourced.Source()
-			spendables, read := sourceSpendables[source]
-			if !read {
-				var err error
-				if spendables, err = source.Spendable(env, ctx, networkId, use); err != nil {
-					spendables = nil
-				}
-				sourceSpendables[source] = spendables
+			read := sourceAnswers[source]
+			if read == nil {
+				read = &answer{}
+				read.spendables, read.err = source.Spendable(env, ctx, networkId, use)
+				sourceAnswers[source] = read
 			}
-			if spendables[name] {
-				return true
-			}
-			continue
+			spendable, err = read.spendables[name], read.err
+		} else {
+			spendable, err = service.Spendable(env, ctx, networkId)
 		}
-		spendable, err := service.Spendable(env, ctx, networkId)
-		if err == nil && spendable {
-			return true
+		switch {
+		case err == nil && spendable:
+			return ComputeSpendableYes
+		case err != nil && !errors.Is(err, ErrComputeSpendableNowhere):
+			unknown = true
 		}
 	}
-	return false
+	if unknown {
+		return ComputeSpendableUnknown
+	}
+	return ComputeSpendableNo
 }

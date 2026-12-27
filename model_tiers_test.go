@@ -304,7 +304,7 @@ func TestModelTiersOffStopsWebSearch(t *testing.T) {
 		t.Fatal("the gate lets Not private through")
 	}
 	tool := &WebSearchTool{network: &testWebSearchNetwork{search: &ComputeSearchPolicy{Enabled: true, refused: refusal}}}
-	err := tool.checkNetwork(t.Context(), "fast")
+	_, err := tool.checkNetwork(t.Context(), &WebSearchPolicyLine{Engines: []*WebSearchPolicyEngine{{Engine: WebSearchEngineBrave}}}, "fast", "")
 	if err == nil || !errors.Is(err, ErrComputeModelRefused) || !strings.Contains(err.Error(), "Don't try again") {
 		t.Fatalf("the search is refused as %v", err)
 	}

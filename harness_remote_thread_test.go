@@ -141,7 +141,10 @@ func testHarnessManagementHost(t *testing.T, world *testSshDevices, requested bo
 	}
 	attach := func(identity *sshDeviceIdentity, client *AgentsClient) {
 		identity.core = &Sidecar{}
-		identity.core.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{{registration: &sidecarComputeRegistration{name: agentsComponentName}, component: client}}})
+		identity.core.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
+			{registration: &sidecarComputeRegistration{name: agentsComponentName}, component: client},
+			{registration: &sidecarComputeRegistration{name: harnessGuestAnswersName}, component: newTestGuestAnswers(t).harnessGuestAnswers},
+		}})
 	}
 	attach(world.local, source)
 	attach(world.server.local, target)

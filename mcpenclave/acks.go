@@ -28,7 +28,7 @@ import (
 	"time"
 )
 
-// One disclosure's text (`enclave:<provider>`, `search:parallel`,
+// One disclosure's text (`enclave:<provider>`, `search:<engine>`,
 // `harness:<binary>`).
 type DisclosureText struct {
 	Id      string

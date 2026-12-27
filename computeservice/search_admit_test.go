@@ -164,6 +164,15 @@ func TestSearchAdmitRefusals(t *testing.T) {
 			settings.GlobalWindowCount = 1000
 		}},
 		{name: "the global limiter", before: 10, code: ComputeRefusalRateLimited, reason: ComputeSearchRateLimitedReasonGlobal},
+		{name: "no engine", code: ComputeRefusalInvalid, reason: ComputeSearchInvalidReasonRequest, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
+			request.Engine = ""
+		}},
+		{name: "past the engine's own ceiling", code: ComputeRefusalInvalid, reason: ComputeSearchInvalidReasonCeiling, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
+			request.Engine = sidecar.WebSearchEngineBrave
+		}},
+		{name: "past the engine's own price", code: ComputeRefusalInvalid, reason: ComputeSearchInvalidReasonPrice, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
+			request.Engine, request.Amount = sidecar.WebSearchEngineBrave, 5_100
+		}},
 		{name: "a fourth attempt", code: ComputeRefusalInvalid, reason: ComputeSearchInvalidReasonRequest, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
 			request.Attempt = 4
 		}},
@@ -428,6 +437,7 @@ func TestSearchAdmitSignerRefusals(t *testing.T) {
 		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_NONCE_REUSED, code: ComputeRefusalInvalid, reason: "nonce_reused"},
 		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_CEILING, code: ComputeRefusalInvalid, reason: ComputeSearchInvalidReasonCeiling},
 		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_SEAL_INVALID, code: ComputeRefusalInvalid, reason: "seal"},
+		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_ENGINE_CLOSED, code: ComputeRefusalSearchOff, reason: sidecar.WebSearchReasonEngine},
 		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_LISTS_STALE, code: ComputeRefusalCapacity, reason: "lists_stale"},
 		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED, code: ComputeRefusalCapacity, reason: "stopped"},
 		{failing: true, code: ComputeRefusalCapacity, reason: ComputeSearchCapacityReasonSigner},
@@ -551,7 +561,7 @@ func TestSearchAdmitNoPayeeNoNonce(t *testing.T) {
 		t.Fatal(err)
 	}
 	sealed, _, err := sidecar.WebSearchSealPayee(fixture.line.SignerKey, &protocol.SearchPayee{PayTo: payTo[:], Nonce: nonce},
-		&sidecar.WebSearchSealBinding{Amount: 10_000, Asset: fixture.line.Asset, Network: fixture.line.Network}, sidecar.DefaultWebSearchSettings())
+		&sidecar.WebSearchSealBinding{Engine: sidecar.WebSearchEngineParallel, Amount: 10_000, Asset: fixture.line.Asset, Network: fixture.line.Network}, sidecar.DefaultWebSearchSettings())
 	if err != nil {
 		t.Fatal(err)
 	}

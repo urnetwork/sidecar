@@ -101,8 +101,9 @@ type ComputeCreditExpiringNetwork struct {
 // Up to limit networks after after, in network order, whose date in force, the later of credit_expire_time and floor,
 // is at or before horizon, whose account is not closed, and whose unreversed lots hold more than their reserves: what
 // one page of compute_credit_expiry notices or lapses. A network whose credit lapsed holds no more than its reserves
-// and is not listed again until a credit is added.
-func ComputeCreditExpiring(env operator.Env, ctx context.Context, floor time.Time, horizon time.Time, after *operator.Id, limit int) ([]*ComputeCreditExpiringNetwork, error) {
+// and is not listed again until a credit is added. One whose end waits for a time in which nothing can spend its credit
+// (compute_credit_closed.go), last seen after closedSeen, isn't listed either.
+func ComputeCreditExpiring(env operator.Env, ctx context.Context, floor time.Time, horizon time.Time, closedSeen time.Time, after *operator.Id, limit int) ([]*ComputeCreditExpiringNetwork, error) {
 	if limit <= 0 {
 		return []*ComputeCreditExpiringNetwork{}, nil
 	}
@@ -120,10 +121,12 @@ func ComputeCreditExpiring(env operator.Env, ctx context.Context, floor time.Tim
 						WHERE l.network_id = a.network_id AND l.remaining_nano_usd > 0 AND l.reversed_time IS NULL)
 					- ` + computeCreditReservedSql + ` AS unreserved
 				FROM compute_account a
-				WHERE a.state <> $3 AND GREATEST(a.credit_expire_time, $1::timestamptz) <= $2`
-		args := []any{floor.UTC(), horizon.UTC(), int16(ComputeAccountStateClosed)}
+				WHERE a.state <> $3 AND GREATEST(a.credit_expire_time, $1::timestamptz) <= $2
+					AND NOT EXISTS (SELECT 1 FROM compute_credit_closed c WHERE c.network_id = a.network_id AND c.end_time IS NULL
+						AND $4 < c.seen_time AND c.start_time < GREATEST(a.credit_expire_time, $1::timestamptz))`
+		args := []any{floor.UTC(), horizon.UTC(), int16(ComputeAccountStateClosed), closedSeen.UTC()}
 		if after != nil {
-			sql += ` AND a.network_id > $4`
+			sql += ` AND a.network_id > $5`
 			args = append(args, *after)
 		}
 		sql += fmt.Sprintf(`

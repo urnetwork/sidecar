@@ -46,7 +46,7 @@ func init() {
 			"  ur storage conflicts [--network=<name>]",
 			"  ur storage conflicts save <id> <dir> [--network=<name>]",
 			"  ur storage conflicts take <id> (mine | theirs | both) [--network=<name>]",
-			"  ur storage conflicts delete <id> [--network=<name>]",
+			"  ur storage conflicts (again | delete) <id> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]",
 			"  ur storage restore [<dir>] [--device] [--network=<name>]",
@@ -67,8 +67,8 @@ func urStorageMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	daemon := devices.devicesDaemon()
-	// the migration, export and import methods beside them (storage-daemon-migrate), and the restore's
-	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageRestoreMethods(daemon))
+	// the migration, export and import methods beside them (storage-daemon-migrate), the restore's, and ur takeout's
+	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageRestoreMethods(daemon), sidecar.DaemonTakeoutMethods(daemon))
 }
 
 // Runs the part of ur storage its first word names.
@@ -422,7 +422,14 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		lines = append(lines, cache)
 	}
 	if 0 < state.Queued {
-		lines = append(lines, fmt.Sprintf("queued:     %d changes waiting for %s", state.Queued, urStorageHolderText(state)))
+		queued := fmt.Sprintf("queued:     %d changes waiting for %s", state.Queued, urStorageHolderText(state))
+		switch sidecar.EvsQueueWaits(state.QueueWaits) {
+		case sidecar.EvsQueueWaitsFull:
+			queued += ", whose storage is full: they go on by themselves once there is room"
+		case sidecar.EvsQueueWaitsLocked:
+			queued += ": they go on once this device is unlocked"
+		}
+		lines = append(lines, queued)
 	}
 	if 0 < state.Conflicts {
 		lines = append(lines, fmt.Sprintf("conflicts:  %d written here and not in the storage: ur storage conflicts shows each, why, and what you can do", state.Conflicts))

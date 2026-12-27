@@ -297,13 +297,13 @@ func runUrBurnerDone(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodMailLoginEnd, &sidecar.DaemonMailLoginEndParams{
 		MemberReviewScope: *scope, EntryId: *login.EntryId, Review: review.Review,
 	}, reply); err != nil {
-		return err
+		return urAnswerLost(err, "ur burner logins and ur burner trash show it")
 	}
 	if reply.Refused != "" {
 		return urBurnerRefused(reply.Refused, reply.LostNetworkId)
 	}
 	if reply.State == nil {
-		return errors.New("the daemon didn't say what became of the login: ur burner logins and ur burner trash show it")
+		return errors.New("it isn't known what became of the login, and it may have ended: ur burner logins and ur burner trash show it")
 	}
 	printUrLoginEnd(cli, reply.State)
 	if reply.Failed {

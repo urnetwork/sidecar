@@ -148,7 +148,7 @@ func TestComputeDeleteNetworkRefusesAnAccountNotClosed(t *testing.T) {
 }
 
 // A closed account's network, and one that never had an account, lose their terms, auto-renew rows, other plans,
-// operator's hold and mismatches in that order, each counted, and keep the account, its lifetime totals and its pruned sums.
+// operator's hold, times without anything to spend on and mismatches in that order, each counted, and keep the account, its lifetime totals and its pruned sums.
 func TestComputeDeleteNetworkDeletesWhatGoesWithTheNetwork(t *testing.T) {
 	closed := ComputeAccountStateClosed
 	for _, accountState := range []*ComputeAccountState{&closed, nil} {
@@ -160,6 +160,7 @@ func TestComputeDeleteNetworkDeletesWhatGoesWithTheNetwork(t *testing.T) {
 				"compute_auto_renew":      2,
 				"compute_other_plan":      2,
 				"compute_abuse_hold":      1,
+				"compute_credit_closed":   1,
 				"compute_direct_mismatch": 3, "compute_overrun_question": 2,
 			},
 		}
@@ -169,7 +170,7 @@ func TestComputeDeleteNetworkDeletesWhatGoesWithTheNetwork(t *testing.T) {
 		}
 		testDeleteNetworkFenceThenRead(t, tx, networkId)
 		tables := testDeleteNetworkDeletedTables(tx.statements)
-		want := []string{"compute_terms", "compute_auto_renew", "compute_other_plan", "compute_abuse_hold", "compute_direct_mismatch", "compute_overrun_question"}
+		want := []string{"compute_terms", "compute_auto_renew", "compute_other_plan", "compute_abuse_hold", "compute_credit_closed", "compute_direct_mismatch", "compute_overrun_question"}
 		if !slices.Equal(tables, want) {
 			t.Fatalf("deleted from %v, want %v", tables, want)
 		}

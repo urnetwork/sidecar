@@ -5,8 +5,10 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -145,6 +147,74 @@ func TestUnsavedWorkWithAndWithoutASidecar(t *testing.T) {
 	}
 	if work, err := closed(world.networkId); !errors.Is(err, ErrSidecarStoreFailed) {
 		t.Errorf("a state that doesn't read: %+v, %v", work, err)
+	}
+}
+
+// The network's backend, whose write queue can't be listed.
+type testUnlistedQueueBackend struct {
+	SidecarStoreBackend
+	SidecarStoreLogBackend
+}
+
+func (self *testUnlistedQueueBackend) List(prefix string) ([]SidecarStoreEntry, error) {
+	if strings.Contains(prefix, "/"+evsComponentName+"/"+evsQueueDirectory+"/") {
+		return nil, fmt.Errorf("%w: the test's disk", ErrSidecarStoreFailed)
+	}
+	return self.SidecarStoreBackend.List(prefix)
+}
+
+// With no store of the network open, as while the device is locked, what a sign-out would lose is counted by the queue's
+// files, from a running Sidecar and from its state alone: those that wait, and "there may be more" where one ended, or
+// where they can't be listed. Never "nothing".
+func TestUnsavedChangesAreCountedWithoutTheStore(t *testing.T) {
+	world := newTestNetworkEraseWorld(t)
+	if world.sidecar.EvsClient() != nil {
+		t.Fatal("the world has a store")
+	}
+	if _, err := sidecarComputeComponent[sidecarHarness](world.sidecar, harnessComponentName); err != nil {
+		t.Fatal(err)
+	}
+	queue := filepath.Join(world.directory, filepath.FromSlash(networkDirectoryPath(world.networkId)), evsComponentName, evsQueueDirectory)
+	write := func(name string) {
+		t.Helper()
+		file := filepath.Join(queue, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("sealed"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requires := func(what string, want SidecarUnsavedWork) {
+		t.Helper()
+		if work, err := world.sidecar.UnsavedWork(t.Context()); err != nil || *work != want {
+			t.Errorf("%s, a running Sidecar's: %+v, %v", what, work, err)
+		}
+		backend, err := NewSidecarOsBackend(world.directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := &SidecarInstanceArgs{Backend: backend, KeyStore: newFakeKeyStore(), Settings: cheapKeychainSettings()}
+		if work, err := SidecarStateUnsavedWork(t.Context(), args, "", world.networkId); err != nil || *work != want {
+			t.Errorf("%s, its state alone: %+v, %v", what, work, err)
+		}
+	}
+	requires("nothing was queued", SidecarUnsavedWork{})
+	write(evsQueueWaitingName(1))
+	write(evsQueueWaitingName(2))
+	requires("two wait", SidecarUnsavedWork{ChangeCount: 2})
+	write(evsQueueEndedName(NewId()))
+	requires("two wait and one ended", SidecarUnsavedWork{ChangeCount: 2, ChangesUnread: true})
+
+	backend := world.sidecar.instance.backend
+	logs, ok := backend.(SidecarStoreLogBackend)
+	if !ok {
+		t.Fatalf("the world's backend is a %T", backend)
+	}
+	world.sidecar.instance.backend = &testUnlistedQueueBackend{SidecarStoreBackend: backend, SidecarStoreLogBackend: logs}
+	defer func() { world.sidecar.instance.backend = backend }()
+	if work, err := world.sidecar.UnsavedWork(t.Context()); err != nil || *work != (SidecarUnsavedWork{ChangesUnread: true}) {
+		t.Errorf("a queue that can't be listed: %+v, %v", work, err)
 	}
 }
 

@@ -8,17 +8,22 @@
 //     the cursor starts past (settle.go)
 //  2. the request's format (a ticket of its size, an amount, a minute on the grain, a sealed payee within its bound),
 //     else no answer at all: the API's 400, which the broker answers capacity
-//  3. ceiling: an amount past the policy's ceiling
-//  4. seal_invalid: the sealed payee does not open under the request's amount and the policy's asset and network, the
-//     binding the device sealed it under (srch-m13-01-websearch-seal-binding, QD-1453), so the broker can move no
-//     payee to another amount or asset
+//  3. engine_closed: the search engine the request names is closed here (SearchSignerSettings.SearchEngines) or not in
+//     the policy's line, or it makes an address for each search and no facilitator's settlement address is recorded
+//     yet (search_signer_facilitator), when every search on it would be kept as settled around the facilitator. The
+//     device asks its next engine; then ceiling: an amount past the engine's own ceiling
+//  4. seal_invalid: the sealed payee does not open under the request's engine and amount and the policy's asset and
+//     network, the binding the device sealed it under (srch-m13-01-websearch-seal-binding, QD-1453), so the broker can
+//     move no payee to another engine, amount or asset. A payee the engine's entry doesn't name is engine_closed
 //  5. rate_limited: the signer's own rate on this host
 //  6. nonce_reused: the nonce issued under another ticket, or this ticket bound to another nonce. The same ticket with
 //     the same payee, value and minute is a retry, and re-signs to the same bytes without counting again
 //  7. the screen (screen.go; SRCH-M13-05): payee_refused, the payee returned for the broker's sanctions record;
-//     lists_stale where the screen cannot say, as until each of its lists has fetched
+//     lists_stale where the screen cannot say, as until each of its lists has fetched. A listed payee that the policy
+//     itself names is no network's doing: engine_closed, which alarms
 //  8. day_cap and unsettled_cap: the day's issued count and value by the minute against the daily cap, and the value
-//     issued and not yet final against max_unsettled, in the issue's one transaction (store.go)
+//     issued and not yet final against max_unsettled, in the issue's one transaction (store.go); and the engine's own
+//     daily cap, engine_closed until the next day, which alarms
 //
 // Then the authorization: EIP-3009 payer to pay_to for exactly the amount, the device's nonce and the minute's fixed
 // window (WebSearchWindow), its digest signed by RFC 6979 (decred's SignCompact, deterministic, low s), never a hash of
@@ -75,6 +80,8 @@ func searchSignerRefusalWord(refusal protocol.SearchSignRefusal) string {
 		return "stopped"
 	case protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_SEAL_INVALID:
 		return "seal_invalid"
+	case protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_ENGINE_CLOSED:
+		return "engine_closed"
 	}
 	return "unspecified"
 }
@@ -89,6 +96,20 @@ func (self *SearchSigner) refuse(refusal protocol.SearchSignRefusal) *protocol.S
 func searchSignerBarrierKey(nonce []byte) string {
 	hash := sha256.Sum256(nonce)
 	return hex.EncodeToString(hash[:8])
+}
+
+// Whether the signer pays searches on entry, an engine of the policy's line, nil for one it doesn't name: false where
+// this signer has it closed, or where it is paid at an address it makes for each search and no facilitator is recorded
+// (see the file header).
+func (self *SearchSigner) searchEngineOpen(ctx context.Context, entry *sidecar.WebSearchPolicyEngine) (bool, error) {
+	if entry == nil || self.settings.SearchEngines[entry.Engine] == nil {
+		return false, nil
+	}
+	if 0 < len(entry.Payees) {
+		return true, nil
+	}
+	facilitators, err := self.store.facilitators(ctx)
+	return 0 < len(facilitators), err
 }
 
 // One ticket (see the file header): the sealed authorization or a refusal in the answer; ErrSearchSignerRequest for a
@@ -107,7 +128,7 @@ func (self *SearchSigner) Sign(ctx context.Context, request *protocol.SearchSign
 		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED), nil
 	}
 	webSearch := self.settings.webSearch()
-	if request == nil || len(request.GetTicket()) != self.settings.TicketByteCount || request.GetAmount() == 0 ||
+	if request == nil || len(request.GetTicket()) != self.settings.TicketByteCount || request.GetAmount() == 0 || request.GetEngine() == "" ||
 		len(request.GetSealedPayee()) == 0 || self.settings.SealedPayeeMaxByteCount < len(request.GetSealedPayee()) {
 		return nil, ErrSearchSignerRequest
 	}
@@ -115,10 +136,17 @@ func (self *SearchSigner) Sign(ctx context.Context, request *protocol.SearchSign
 	if err != nil {
 		return nil, ErrSearchSignerRequest
 	}
-	if line.CeilingAmount < request.GetAmount() {
+	entry := line.Engine(request.GetEngine())
+	if open, err := self.searchEngineOpen(ctx, entry); err != nil {
+		return nil, err
+	} else if !open {
+		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_ENGINE_CLOSED), nil
+	}
+	if entry.CeilingAmount < request.GetAmount() {
 		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_CEILING), nil
 	}
 	payee, answerKey, err := sidecar.WebSearchOpenPayee(self.signerKey, request.GetSealedPayee(), &sidecar.WebSearchSealBinding{
+		Engine:  entry.Engine,
 		Amount:  request.GetAmount(),
 		Asset:   line.Asset,
 		Network: line.Network,
@@ -129,6 +157,9 @@ func (self *SearchSigner) Sign(ctx context.Context, request *protocol.SearchSign
 	payTo, err := sidecar.WebSearchAddressOf(payee.GetPayTo())
 	if err != nil {
 		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_SEAL_INVALID), nil
+	}
+	if !entry.Pays(payTo) {
+		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_ENGINE_CLOSED), nil
 	}
 	nonce := payee.GetNonce()
 	if !self.rate.take(self.clock.Now()) {
@@ -171,10 +202,13 @@ func (self *SearchSigner) Sign(ctx context.Context, request *protocol.SearchSign
 	if self.screen == nil {
 		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_LISTS_STALE), nil
 	}
-	screened, err := self.screen.Check(ctx, payTo, line.PayeeFresh)
+	screened, err := self.screen.Check(ctx, payTo, entry.PayeeFresh)
 	switch {
 	case err != nil || screened == SearchSignerScreenStale:
 		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_LISTS_STALE), nil
+	case screened == SearchSignerScreenRefused && 0 < len(entry.Payees):
+		self.alarm(SearchSignerAlarmEnginePayee, "a sanctions list names "+entry.Engine+"'s own address: its searches are closed, and no network is at fault")
+		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_ENGINE_CLOSED), nil
 	case screened == SearchSignerScreenRefused:
 		response := self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_PAYEE_REFUSED)
 		response.Payee = payTo[:]
@@ -184,7 +218,7 @@ func (self *SearchSigner) Sign(ctx context.Context, request *protocol.SearchSign
 	}
 
 	if !retry {
-		issuedRetry, refusal, err := self.issue(ctx, nonce, record, validAfterS, validBeforeS)
+		issuedRetry, refusal, err := self.issue(ctx, entry, nonce, record, validAfterS, validBeforeS)
 		if err != nil {
 			return nil, err
 		}
@@ -225,10 +259,10 @@ func (self *SearchSigner) Sign(ctx context.Context, request *protocol.SearchSign
 	return &protocol.SearchSignResponse{SealedAuthorization: sealed}, nil
 }
 
-// Issues nonce for record: the ticket map claimed, then the nonce's row and the day's counts under the caps. Answers
+// Issues nonce for record on entry's engine: the ticket map claimed, then the nonce's row and the day's counts under the caps. Answers
 // whether the row stood already for this authorization (a retry whose first answer was lost), or the refusal; a claim
 // whose issue is refused is dropped.
-func (self *SearchSigner) issue(ctx context.Context, nonce []byte, record *searchSignerTicketRecord, validAfterS int64, validBeforeS int64) (bool, protocol.SearchSignRefusal, error) {
+func (self *SearchSigner) issue(ctx context.Context, entry *sidecar.WebSearchPolicyEngine, nonce []byte, record *searchSignerTicketRecord, validAfterS int64, validBeforeS int64) (bool, protocol.SearchSignRefusal, error) {
 	none := protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_UNSPECIFIED
 	claim, err := self.tickets.claim(ctx, nonce, record)
 	if err != nil {
@@ -249,12 +283,15 @@ func (self *SearchSigner) issue(ctx context.Context, nonce []byte, record *searc
 	issued, err := self.store.issue(ctx, &searchSignerIssue{
 		nonce:       bytes.Clone(nonce),
 		value:       record.value,
+		engine:      entry.Engine,
+		payeeNamed:  0 < len(entry.Payees),
 		minute:      minute,
 		validAfter:  time.Unix(validAfterS, 0).UTC(),
 		validBefore: time.Unix(validBeforeS, 0).UTC(),
 	}, &searchSignerCaps{
 		dayMaxCount:       self.settings.DayMaxCount,
 		dayMaxValue:       self.settings.DayMaxValue,
+		engineDayMaxValue: self.settings.SearchEngines[entry.Engine].DayMaxValue,
 		maxUnsettledValue: self.settings.MaxUnsettledValue,
 	})
 	testHookBarrier(BarrierSearchSignerIssueAfter, barrierKey)
@@ -272,6 +309,10 @@ func (self *SearchSigner) issue(ctx context.Context, nonce []byte, record *searc
 	case searchSignerIssueDayCap:
 		dropClaim()
 		return false, protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_DAY_CAP, nil
+	case searchSignerIssueEngineDayCap:
+		dropClaim()
+		self.alarm(SearchSignerAlarmEngineDayCap, entry.Engine+"'s daily cap is reached: its searches are closed until the next UTC day")
+		return false, protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_ENGINE_CLOSED, nil
 	case searchSignerIssueUnsettledCap:
 		dropClaim()
 		self.setUnsettled(issued.unsettledValue)

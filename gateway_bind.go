@@ -195,6 +195,11 @@ func (self *GatewayServer) BindCall(ctx context.Context, caller *GatewayCaller, 
 	if self.container != nil && (caller == nil || caller.Token == nil || !self.container.permits(ctx, caller.NetworkId, caller.Grant, caller.Token)) {
 		return nil, ErrGatewayTokenUnknown
 	}
+	if self.container != nil && self.container.refusal != nil {
+		if err := self.container.refusal(); err != nil {
+			return nil, err
+		}
+	}
 	binding := &GatewayBinding{AgentId: caller.Grant.AgentId, GrantId: caller.Grant.GrantId}
 	handles := []*GatewayRunHandle{}
 	if handle := caller.Token.Handle; handle != nil {

@@ -52,6 +52,19 @@ func networkStoreNamesOf(names []string, networkId Id, inUse []Id) []string {
 	})
 }
 
+// What a browser keeps beside the stores of a network, in directories of the network's prefix: the files of an export, and
+// those of a takeout, a directory for each Worker, while they wait for the page. An erase takes them with the stores.
+const (
+	StorageExportRoomSuffix  = "-export"
+	StorageTakeoutRoomSuffix = "-takeout-"
+)
+
+// Whether name is one of those, which holds no store. Every other name of the network's may be one: a place of
+// storePlaceName's, or a move's second store (StorageStoreDirectoryName).
+func isStoreRoomName(name string, networkId Id) bool {
+	return name == networkId.String()+StorageExportRoomSuffix || strings.HasPrefix(name, networkId.String()+StorageTakeoutRoomSuffix)
+}
+
 // Inside net/<network_id>: the scratch directory, files no restart reads, a blob's chunks and a
 // push's parts in flight among them (state_store.go's scratch stores). They are sealed as any file
 // is, at their own path in it, but written with no fsync of the file or its directory, since an
