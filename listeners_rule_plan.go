@@ -724,13 +724,15 @@ func (self *listenersSidecarRules) MayEdit() bool {
 
 // See ListenersRules: the writer's own plan of document at its exact head, which must be base's, then AclSave.
 func (self *listenersSidecarRules) Save(ctx context.Context, document []byte, base *ListenersRuleBase) error {
-	writer, plan, err := self.sidecar.aclPlanAtRef(ctx, document, nil, false)
-	if err != nil {
-		return err
-	}
-	if plan.ref == nil || plan.ref.Version != base.Version || plan.ref.Chain != base.Chain {
-		return ErrListenersRuleStale
-	}
-	_, err = AclSave(ctx, writer, plan)
+	_, err := self.sidecar.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		writer, plan, err := self.sidecar.aclPlanAtRef(ctx, document, nil, false)
+		if err != nil {
+			return nil, err
+		}
+		if plan.ref == nil || plan.ref.Version != base.Version || plan.ref.Chain != base.Chain {
+			return nil, ErrListenersRuleStale
+		}
+		return AclSave(ctx, writer, plan)
+	})
 	return err
 }

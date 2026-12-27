@@ -300,21 +300,23 @@ func (self *Sidecar) saveTlsBlockIn(ctx context.Context, networkId *Id, edit fun
 	if !enrolled() {
 		return nil, ErrTlsSignInWrongNetwork
 	}
-	writer, state, tip, err := self.aclSaveContext(ctx, false)
-	if err != nil {
-		return nil, err
-	}
-	plan, err := PlanTlsBlockSave(ctx, &TlsBlockSaveInput{Head: tip.Head, State: state, Edit: edit, Now: self.clock.Now(), RepoKeyAt: self.aclRepoKeyAt()})
-	if err != nil {
-		return nil, err
-	}
-	if networkId != nil {
-		// the state, the writer and the repo's keys the plan took were all read before here, so an enrollment in
-		// another network while it planned is refused before the save
-		testHookBarrier(aclTlsBlockSaveBarrierNetwork, networkId.String())
-		if state.NetworkId() != *networkId || !enrolled() {
-			return nil, ErrTlsSignInWrongNetwork
+	return self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		writer, state, tip, err := self.aclSaveContext(ctx, false)
+		if err != nil {
+			return nil, err
 		}
-	}
-	return TlsBlockSave(ctx, writer, plan, tip)
+		plan, err := PlanTlsBlockSave(ctx, &TlsBlockSaveInput{Head: tip.Head, State: state, Edit: edit, Now: self.clock.Now(), RepoKeyAt: self.aclRepoKeyAt()})
+		if err != nil {
+			return nil, err
+		}
+		if networkId != nil {
+			// the state, the writer and the repo's keys the plan took were all read before here, so an enrollment in
+			// another network while it planned is refused before the save
+			testHookBarrier(aclTlsBlockSaveBarrierNetwork, networkId.String())
+			if state.NetworkId() != *networkId || !enrolled() {
+				return nil, ErrTlsSignInWrongNetwork
+			}
+		}
+		return TlsBlockSave(ctx, writer, plan, tip)
+	})
 }

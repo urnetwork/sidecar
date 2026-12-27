@@ -243,20 +243,23 @@ func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProvi
 		return state, tip, err
 	}
 	stopped := decision.Answer == "stop"
-	if stopped {
-		// Check the same dispositions again at the exact head the writer will edit.
-		status := &ComputeProviderStatus{Provider: decision.Provider}
-		if err := self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, at); err != nil {
-			return err
+	_, err := self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		if stopped {
+			// Check the same dispositions again at the exact head the writer will edit.
+			status := &ComputeProviderStatus{Provider: decision.Provider}
+			if err := self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, at); err != nil {
+				return nil, err
+			}
+			if !status.confirmsStop(decision) {
+				return nil, ErrComputeProviderChoice
+			}
+		} else if _, _, err := at(); err != nil {
+			return nil, err
 		}
-		if !status.confirmsStop(decision) {
-			return ErrComputeProviderChoice
-		}
-	} else if _, _, err := at(); err != nil {
-		return err
-	}
-	actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}
-	return self.finishPolicySave(ctx, writer, actor.setDirectStopped(ctx, decision.Provider, stopped))
+		actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}
+		return nil, actor.setDirectStopped(ctx, decision.Provider, stopped)
+	})
+	return self.finishPolicySave(ctx, writer, err)
 }
 
 // A stop must describe exactly the routes shown at confirmation.
