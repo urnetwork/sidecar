@@ -10,7 +10,7 @@
 //	caller    the network's runs whose harness process is among the caller's ancestors, the nearest's newest first; a
 //	          caller whose pid or ancestry cannot be read is refused before anything is searched
 //	terminal  no run binds the caller: the search names no agent, charged to the device and counted toward no run; an
-//	          unacknowledged search:parallel answers ask disclosure_required, which ur shows on /dev/tty and the person
+//	          unacknowledged search:<engine> answers ask disclosure_required, which ur shows on /dev/tty and the person
 //	          acknowledges by CTRUST's flow before it asks again; personal data answers ask personal_data, which the
 //	          person may confirm on /dev/tty, honored only on a call ur sent confirmed (D-CORE-13); a network scope's
 //	          disclosure answers its refusal, naming --network, since only an Owner or Admin gives that; terms of the
@@ -25,8 +25,8 @@
 //	served    the daemon makes the exact text ur prints and serves its hash under each of those runs, with the search's
 //	          stub, to the record's served set before it answers (DESIGN-COMPUTE §24.9), so a harness's copy of the
 //	          shell's output, in its transcript or a later request, is stubbed as the MCP tool's results are
-//	output    text: the whitelist the model reads, each line made printable; json: the details, the UI's whitelist of
-//	          the results with the price, transaction and disclosure line
+//	output    text: which engine answered and which were passed over, then the whitelist the model reads, each line made
+//	          printable; json: the details, the UI's whitelist of the results with the engine, the price, transaction and disclosure line
 //
 // Params are read strictly. Queries and results are never logged (I-13). Safe for concurrent use.
 
@@ -66,6 +66,8 @@ type DaemonWebSearchParams struct {
 	Objective string   `json:"objective,omitempty"`
 	Queries   []string `json:"queries"`
 	Mode      string   `json:"mode,omitempty"`
+	// The one engine to ask, within the network's rule and the person's choice; empty for both's.
+	Engine string `json:"engine,omitempty"`
 	// text, the default, or json.
 	Format string `json:"format,omitempty"`
 	// The person confirmed the search's personal data on /dev/tty: honored only on a confirmed call from a caller with
@@ -81,6 +83,8 @@ type DaemonWebSearchAsk struct {
 	Summary           string `json:"summary,omitempty"`
 	// The kinds of personal data found, as the person is told them.
 	Kinds []string `json:"kinds,omitempty"`
+	// The engines the search would leave for, by name.
+	Engines []string `json:"engines,omitempty"`
 	// The version of the network's terms for web search that waits for an Owner's or an Admin's yes.
 	TermsVersion int64 `json:"terms_version,omitempty"`
 }
@@ -158,7 +162,7 @@ func daemonWebSearchOutput(answer *WebSearchSurfaceAnswer, format string) (strin
 		}
 		return string(HarnessJsonTerminalSafe(encoded)) + "\n", nil
 	}
-	lines := strings.Split(answer.Body, "\n")
+	lines := strings.Split(answer.EngineText+"\n\n"+answer.Body, "\n")
 	for i, line := range lines {
 		lines[i] = HarnessSanitizeLine(line)
 	}
@@ -253,7 +257,7 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 			if err != nil {
 				return nil, webSearchRefusal(WebSearchCodeUnavailable, err, "no web search on this device")
 			}
-			args := &WebSearchSurfaceArgs{Surface: WebSearchSurfaceTerminal, Objective: params.Objective, Queries: params.Queries, Mode: params.Mode}
+			args := &WebSearchSurfaceArgs{Surface: WebSearchSurfaceTerminal, Objective: params.Objective, Queries: params.Queries, Mode: params.Mode, Engine: params.Engine}
 			if underHarness {
 				// an agent's shell: its session's agent, its nearest run
 				if call.Agent != nil && call.Agent.Id != nil {
@@ -320,7 +324,14 @@ func daemonWebSearchAsk(err error, underHarness bool, args *WebSearchSurfaceArgs
 		return &DaemonWebSearchAsk{Code: DaemonWebSearchAskTerms, TermsVersion: terms.Terms.WebSearchClause.Version}
 	}
 	if errors.Is(err, ErrWebSearchQueryPersonal) && !args.PersonalConfirmed {
-		return &DaemonWebSearchAsk{Code: DaemonWebSearchAskPersonalData, Kinds: CheckWebSearchQuery(args.Objective, args.Queries).PersonalKinds()}
+		ask := &DaemonWebSearchAsk{Code: DaemonWebSearchAskPersonalData, Kinds: CheckWebSearchQuery(args.Objective, args.Queries).PersonalKinds()}
+		var refusal *WebSearchError
+		if errors.As(err, &refusal) {
+			for _, engine := range refusal.Engines {
+				ask.Engines = append(ask.Engines, WebSearchEngineName(engine))
+			}
+		}
+		return ask
 	}
 	return nil
 }

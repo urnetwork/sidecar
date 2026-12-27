@@ -701,6 +701,14 @@ func (self *SidecarConfigFollower) followingClient() *ConfigClient {
 	return self.client
 }
 
+// Has the client follow now where the log has an entry n that it hasn't applied. A client that hasn't started reads the
+// whole log as it does.
+func (self *SidecarConfigFollower) followTo(n uint64) {
+	if client := self.followingClient(); client != nil && client.appliedPosition() < n {
+		client.requestFollow()
+	}
+}
+
 // A team hint from the running generation, to the client.
 func (self *SidecarConfigFollower) receiveNotice(notice PushNotice) {
 	if client := self.followingClient(); client != nil {
@@ -953,6 +961,10 @@ func (self *SidecarConfigFollower) trustFirstUseGenesis(source *storageFirstUse,
 		return err
 	}
 	self.log.Infof("[config]%s anchored on the first genesis api served; the admitter compares the safety number", networkId)
+	if clearDraft != nil && bytes.Equal(served.State().Genesis().GetOwnerSidecarId(), source.identity.SidecarId.Bytes()) {
+		// the genesis of this device's own draft, which this process posted, or one before it that stopped there
+		self.sidecar.noteStartedHere(networkId)
+	}
 	self.sidecar.networkStarted()
 	return nil
 }

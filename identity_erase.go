@@ -242,7 +242,7 @@ func (self *SidecarInstance) markNetworkEraseOnce(networkId Id, allow func(docum
 		if document.erasesNetwork(networkId) {
 			return nil
 		}
-		erasing := sidecarErasingNetwork{NetworkId: networkId}
+		erasing := sidecarErasingNetwork{NetworkId: networkId, NetworkName: document.networkName(networkId)}
 		if i := document.retainedNetworkIndex(networkId); 0 <= i {
 			// a network that waits for its replacement device has no record of its own
 			erasing.SidecarId = document.RetainedNetworks[i].OldSidecarId

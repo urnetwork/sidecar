@@ -9,7 +9,9 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -93,7 +95,7 @@ func (self *EnclaveLauncher) nextIncarnation(ctx context.Context, file *EnclaveS
 
 // The review of removing an enclave whose newest incarnation was never admitted, and its kind 22 bytes; none where no
 // incarnation ever was, since then only this member's own settings and the broker's row of a failed machine are left,
-// which the person's confirmation alone removes (dropUnplaced).
+// which the person's confirmation alone removes, with their key in a browser (dropUnplaced).
 func (self *EnclaveLifecycle) changeUnfinished(ctx context.Context, read *EnclaveSettingsRead) (*EnclaveLifecycleReview, *StoredCanonicalAction, error) {
 	file := read.File
 	place, err := self.Store.place()
@@ -123,21 +125,50 @@ func (self *EnclaveLifecycle) changeUnfinished(ctx context.Context, read *Enclav
 }
 
 // Removes an enclave no incarnation of which was ever admitted: the broker's machine first, if it still holds one, then
-// the member's settings, on the version the person reviewed.
+// the member's settings, on the version the person reviewed. No request is filed for it, so in a browser, where the page
+// may say anything, the person's key confirms it by the enclave's own name. For every answer but their yes the error is
+// ErrSidecarGateDenied, as where they deny a request, with ErrSidecarActPresence, and nothing is removed.
 func (self *EnclaveLifecycle) dropUnplaced(ctx context.Context, review EnclaveLifecycleReview) error {
-	read, err := self.Store.Read(ctx, review.Target.EnclaveId)
+	read, err := self.unplaced(ctx, review)
 	if err != nil {
 		return err
 	}
-	if !enclaveUnfinished(read.File) || enclaveLastAdmitted(read.File) != nil ||
-		read.File.Incarnations[len(read.File.Incarnations)-1].Incarnation != review.Target.Incarnation || self.unplacedEnd == nil {
-		return ErrEnclaveSettingsConflict
+	content := binary.BigEndian.AppendUint64(review.Target.EnclaveId.Bytes(), review.Target.Incarnation)
+	gate, err := self.Sidecar.openHarnessSave(&harnessSaving{save: HarnessSaveEnclaveDelete, content: append(content, read.File.Name...),
+		facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+			facts.kind(SidecarActionEnclaveDelete).name(ApprovalLineEnclave, read.File.Name)
+		})})
+	if err != nil {
+		return err
+	}
+	if gate.waits(nil) {
+		if err := gate.confirm(ctx, Id{}); err != nil {
+			return fmt.Errorf("%w: %w", ErrSidecarGateDenied, err)
+		}
+		// its machine can be let in while they are asked, and is then another one's to remove
+		if read, err = self.unplaced(ctx, review); err != nil {
+			return err
+		}
 	}
 	if err := self.unplacedEnd(ctx, review.Target.EnclaveId, read.File.Incarnations[len(read.File.Incarnations)-1]); err != nil {
 		return err
 	}
 	_, err = self.Store.Remove(ctx, read)
 	return err
+}
+
+// The settings of review's enclave, while no incarnation of it was ever admitted and its name and newest one are still
+// review's.
+func (self *EnclaveLifecycle) unplaced(ctx context.Context, review EnclaveLifecycleReview) (*EnclaveSettingsRead, error) {
+	read, err := self.Store.Read(ctx, review.Target.EnclaveId)
+	if err != nil {
+		return nil, err
+	}
+	if !enclaveUnfinished(read.File) || enclaveLastAdmitted(read.File) != nil || read.File.Name != review.Name ||
+		read.File.Incarnations[len(read.File.Incarnations)-1].Incarnation != review.Target.Incarnation || self.unplacedEnd == nil {
+		return nil, ErrEnclaveSettingsConflict
+	}
+	return read, nil
 }
 
 // Ends what the broker holds of an incarnation this device never admitted: nothing where the broker has no such row. A

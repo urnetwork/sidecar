@@ -7,6 +7,8 @@
 //	presence  if the log says any statement is covered (SidecarAuthority.PresenceRequired, never the caller), one check
 //	          over the act's countersigned bytes, PresenceActBytes(signer, m, RFC 9162's root over each statement's
 //	          signed bytes); evidence that does not verify against a live key of this sidecar's signs nothing
+//	unlock    where the log asks for none and the act lets in a device, what the caller on a computer asks the person
+//	          (identity_device_unlock.go)
 //	sign      each statement by the identity key (Sidecar.Sign), the countersignature riding each with its own
 //	          inclusion path
 //	remove    on Community, each SidecarRevoke but unpaired and each MemberRevoke kept as pending-remove/<id> before the
@@ -461,15 +463,16 @@ func (self *sidecarAct) Countersign(evidence *bridge.WebAuthnEvidence) error {
 // identity key signs (presenceCountersignature). A check that fails or is refused, or evidence that names no key the
 // caller takes or does not verify, signs nothing: ErrSidecarActPresence. The act is the statement's own and goes
 // through no runner: the caller files the Signed where its kind goes (record_approval_decide.go), and §7.9's presence
-// row covers no approval.
+// row covers no approval. facts says what the statement does, for a browser's sheet (harness_save_facts.go).
 func (self *Sidecar) signPresenceCountersigned(
 	purpose string,
 	signedType bridge.SignedType,
 	body []byte,
 	check SidecarPresenceCheck,
 	key func(keyId []byte) *bridge.KeyRow,
+	facts []*ApprovalLine,
 ) (*bridge.Signed, error) {
-	countersignature, err := self.presenceCountersignature(purpose, signedType, body, check, key, nil)
+	countersignature, err := self.presenceCountersignature(purpose, signedType, body, check, key, facts)
 	if err != nil {
 		return nil, err
 	}
@@ -607,6 +610,11 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 	if self.countersigned == nil {
 		if _, _, err := self.CountersignedBytes(); err != nil {
 			return nil, err
+		}
+	}
+	if !self.presence {
+		if err := askActUnlock(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 		}
 	}
 	if hold, ok := ctx.Value(sidecarActHoldKey{}).(sidecarActHold); ok && hold != nil && self.evidence == nil {

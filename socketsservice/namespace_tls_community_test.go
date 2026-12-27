@@ -341,6 +341,54 @@ func TestTlsCommunityRefusesARenewalPastItsStatedExpiry(t *testing.T) {
 	}
 }
 
+// A network that keeps its own log has no scope labels at api, and its facts say so. Its one-label names pass on the
+// Community view and its mail is decided; a scope host is refused, even one its certificate names, since no state there
+// holds a scope. On a projection, whose scopes such facts do not name, a host stays undecided until facts with the
+// labels are read, and the zone itself, which no scope can be, passes.
+func TestTlsListenFactsOfANetworkThatKeepsItsOwnLog(t *testing.T) {
+	scene := newTestTlsCommunityScene(t, &testTlsLiveNames{})
+	scene.facts.MailNetwork = true
+	scene.facts.ScopeLabelsLocal = true
+	scene.facts.Certs[0].ScopePairs = []string{"eng"}
+	if err := scene.validate(); err != nil {
+		t.Fatalf("a one-label host: %v", err)
+	}
+	if enabled, err := scene.hooks.MailEnabled(scene.ctx, scene.networkId); err != nil || !enabled {
+		t.Fatalf("the network's mail: %v, %v", enabled, err)
+	}
+	scene.setName("tls/443/blog.eng")
+	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+		t.Fatalf("a scope host with no scope source: %v", err)
+	}
+	scene.hooks.SetScopeConsent(&testTlsScopeConsent{})
+	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+		t.Fatalf("a scope host no state holds: %v", err)
+	}
+
+	hosted := newTestTlsListenScene(t, nil)
+	hosted.facts.ScopeLabelsLocal = true
+	if err := hosted.validate(); !errors.Is(err, socketsservice.ErrSocketListenUnavailable) {
+		t.Fatalf("a projection's host with no labels: %v", err)
+	}
+	hosted.setName("tls/443/@")
+	if err := hosted.validate(); err != nil {
+		t.Fatalf("a projection's zone itself: %v", err)
+	}
+	hosted.facts = func() *socketsservice.TlsListenFacts {
+		facts := *hosted.facts
+		facts.ScopeLabelsLocal, facts.ScopeLabels = false, []string{"eng"}
+		return &facts
+	}()
+	hosted.setName("tls/443/blog")
+	if err := hosted.validate(); err != nil {
+		t.Fatalf("a projection's host once the labels are read: %v", err)
+	}
+	hosted.setName("tls/443/eng")
+	if err := hosted.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
+		t.Fatalf("a host that is a scope's label: %v", err)
+	}
+}
+
 func TestTlsCommunityHoldsTheRowsThatAreNoPolicy(t *testing.T) {
 	cases := []struct {
 		name   string

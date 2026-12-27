@@ -198,6 +198,8 @@ type urNetworkStatus struct {
 	RecoveryKeyHash string `json:"recovery_key_hash,omitempty"`
 	// The hash, in hex, of their newer code that others still have to sign, which doesn't count yet; "" for none.
 	RecoveryKeyWaiting string `json:"recovery_key_waiting,omitempty"`
+	// When the one that counts was made, in ms since the epoch; 0 for none and where that isn't known here.
+	RecoveryKeyMadeMs int64 `json:"recovery_key_made_ms,omitempty"`
 	// Where the first record would go: hosted, own, or "" while the plan isn't known or the store takes no log now.
 	NetworkStartStore string `json:"network_start_store,omitempty"`
 	// What is lost with this device alone: access, store, or "" for nothing known.
@@ -308,7 +310,7 @@ type urDaemonNetwork struct {
 	endedForGood atomic.Bool
 	// the URnetwork app started this daemon (--app-started), and its erase was asked for (app_daemon_left.go)
 	appStarted   bool
-	erasesLeft   atomic.Bool
+	erasesLeft   atomic.Pointer[[]sidecar.Id]
 	supportLog   sidecar.SupportLogWriter
 	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
@@ -1055,12 +1057,17 @@ func urServiceUrlsFromHostTable(settings *sidecar.SidecarSettings) error {
 
 // Install both §16.5 registrations before enabling an optional agreement.
 // This completes before the first session can start.
-func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.McpCallSink, name string) error {
+// watches tells the sessions of the hosted networks' changes from here on, nil for none.
+func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.McpCallSink, name string, watches *urMcpWatches) error {
 	catalog := mcp.NewDaemonMcpCatalog(server, sink)
 	catalog.Install(server)
 	// every other row of the one catalog, listed and answering what it needs (DESIGN-MCP.md §51.4; D-AG-1)
 	mcp.InstallMcpCatalogPlaceholders(catalog, server)
-	mcp.NewDaemonMcpResources(ctx, server).Install()
+	resources := mcp.NewDaemonMcpResources(ctx, server)
+	resources.Install()
+	if watches != nil {
+		watches.serve(resources)
+	}
 	if name != "" {
 		return server.EnableEvsReadExtension(name)
 	}
@@ -1123,8 +1130,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return
 		}
 		cli.inApp.waitForLate()
-		if network != nil && network.erasesLeft.Load() {
-			runErr = errors.Join(runErr, daemon.EraseInstanceLeft(context.WithoutCancel(ctx), cli.instance, sidecar.SidecarActConfirmed))
+		if network != nil && network.erasesLeft.Load() != nil {
+			runErr = errors.Join(runErr, daemon.EraseInstanceLeft(context.WithoutCancel(ctx), cli.instance, *network.erasesLeft.Load(), sidecar.SidecarActConfirmed))
 		}
 		if cli.beforeDaemonUnlock != nil {
 			cli.beforeDaemonUnlock(stateDirectory)
@@ -1347,7 +1354,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// the bridges and ur tun end with the daemon, the tun's routes removed, on every path Run returns by; each network's
 	// bridge is built over its config follower (daemon_config.go)
 	bridgeArgs := urBridgeDaemonArgsOf(cli.instance, log)
+	mcpWatches := &urMcpWatches{}
 	bridgeArgs.Build = newUrBridgeBuild(&urBridgeBuildArgs{
+		McpWatches:     mcpWatches,
 		StateDirectory: stateDirectory,
 		Listeners:      daemon.LocalListeners,
 		DaemonBridges:  network.sharedDaemonBridges,
@@ -1539,7 +1548,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		}
 	}
 	// §16.5's tools and resources keep recording W calls through ingest.
-	if err := installUrMcpCatalog(ctx, mcpServer, ingest, evsReadExtension); err != nil {
+	if err := installUrMcpCatalog(ctx, mcpServer, ingest, evsReadExtension, mcpWatches); err != nil {
 		daemon.Close()
 		return err
 	}

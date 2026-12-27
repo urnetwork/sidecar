@@ -179,12 +179,29 @@ func awaitUrComputePaygo(ctx context.Context, cli *urCli, person *urPersonSignIn
 			break
 		}
 		waited += max(interval, time.Millisecond)
-		if meter, err := readUrComputePaygo(ctx, person); err == nil && meter.State == urComputePaygoOn && meter.sameLimits(next) {
+		meter, err := readUrComputePaygo(ctx, person)
+		switch {
+		case err != nil:
+		case meter.State == urComputePaygoOn && meter.sameLimits(next):
 			printUrComputePaygoLimits(cli, meter)
 			return nil
+		case meter.SetupRefused != "":
+			return errors.New(urComputePaygoRefusedText(meter.SetupRefused))
 		}
 	}
 	return errors.New("it isn't set up yet. You can still finish on that page: it counts without ur, and ur compute paygo shows it")
+}
+
+// Why the last setup finished on the card company's page isn't used (sidecar.ComputePaygo.SetupRefused).
+func urComputePaygoRefusedText(reason string) string {
+	const unused = "The setup finished last on the card company's page isn't used"
+	switch reason {
+	case "changed":
+		return unused + ": the settings or the plan changed after that page was opened. See how it stands with ur compute paygo, then set it up again"
+	case "card":
+		return unused + ": its card can't be billed. Set it up again with another card"
+	}
+	return unused + ". See how it stands with ur compute paygo, then set it up again"
 }
 
 func printUrComputePaygoLimits(cli *urCli, meter *urComputePaygoMeter) {

@@ -200,7 +200,8 @@ type MailInboxPage struct {
 	// On the first page alone, mail that has arrived and is in no folder yet, newest first: in a downgrade's grace the
 	// mailbox takes no writes until the network pays or its mail moves (mail_grace.go). What the folder and the
 	// selection would show of it once it is written, at most the page's limit. Beside the page's messages, whose
-	// limit and cursor don't count it.
+	// limit and cursor don't count it. Each says who sent it, its subject and its size, and nothing of its text: no
+	// snippet and no code.
 	Waiting []*MailInboxMessage `json:"waiting,omitempty"`
 	// More mail waits than Waiting shows.
 	WaitingMore bool `json:"waiting_more,omitempty"`
@@ -550,7 +551,10 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 				page.WaitingMore = true
 				break
 			}
-			page.Waiting = append(page.Waiting, messageOf(entry))
+			message := messageOf(entry)
+			// nothing of its text before the mailbox takes it in
+			message.Snippet, message.Code = "", ""
+			page.Waiting = append(page.Waiting, message)
 		}
 	}
 	scanned := 0

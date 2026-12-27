@@ -38,6 +38,9 @@ type testAgentsVersion struct {
 	tainted      bool
 	agentId      *Id
 	noProvenance bool
+	// what else the push says of itself: brought in from another place, or under limited use
+	imported   bool
+	limitedUse bool
 }
 
 // One repo's paths, each path's versions oldest first.
@@ -134,7 +137,7 @@ func (self *testAgentsRepoAs) ReadHead(ctx context.Context, args *EvsReadArgs, o
 	info := &EvsFileInfo{Path: args.Path, Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer,
 		Time: version.time, Size: uint64(len(version.data)), GitOid: sha1.Sum(version.data)}
 	if !version.noProvenance {
-		info.Provenance = &EvsPushProvenance{State: EvsProvenanceUnattributed, Tainted: version.tainted}
+		info.Provenance = &EvsPushProvenance{State: EvsProvenanceUnattributed, Tainted: version.tainted, Imported: version.imported, LimitedUse: version.limitedUse}
 		if version.agentId != nil {
 			agentId := *version.agentId
 			info.Provenance.State, info.Provenance.AgentId = EvsProvenanceVerified, &agentId

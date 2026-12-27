@@ -450,7 +450,10 @@ func calendarLinkCheckIcs(ctx context.Context, transport *CalendarTransport, arg
 	if !ok {
 		return nil, fmt.Errorf("%w: an ics address that does not read", ErrCalendarLinkInvalid)
 	}
-	private := egressHolder.overlay != nil && egressHolder.overlay.PrivateName(name)
+	private, err := transport.typedPrivateName(ctx, egressHolder, name)
+	if err != nil {
+		return nil, err
+	}
 	plainHttp := strings.EqualFold(raw.Scheme, calendarLinkHttpScheme)
 	check := &CalendarLinkCheck{
 		Label:     args.Label,

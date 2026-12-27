@@ -3,7 +3,9 @@
 // Everything that earlier sign-ins left in a state no Sidecar has open, and its erase, for an app where nobody is signed in
 // (owner decision 1471). Its person may have no way back to it: a sign-in that ended while the account stood, and long
 // after it was deleted. Who holds the unlocked device could clear the app's data just as well, so nothing is asked but the
-// person's own confirmation, by an act of theirs in the app. Nothing here runs by itself, and nothing here says whose it is.
+// person's own confirmation, by an act of theirs in the app. Nothing here runs by itself. The question names every network
+// that goes, and only those the person left chosen go: on a computer one of them may be that of their own ur in the
+// terminal, which runs no daemon at the moment, and nothing in the state tells the two apart.
 
 package sidecar
 
@@ -16,13 +18,28 @@ import (
 	"time"
 )
 
-// What a closed state keeps of every network together.
+// What a closed state keeps.
 type SidecarStateLeft struct {
 	// anything of a network at all, its keys alone or the rest of an erase that isn't finished included
 	Some bool
+	// each network once, none for a state that can't be read. The sizes and times below are of all of them together.
+	Networks []SidecarNetworkLeft
 	// what the files of its stores take, zero too where that can't be read
 	ByteCount int64
 	// when one of those files was written last, so about when it was used last: zero where there is none
+	ChangedAt time.Time
+}
+
+// What a closed state keeps of one network.
+type SidecarNetworkLeft struct {
+	NetworkId Id
+	// The name the server gave it, on one line, empty where an earlier build wrote none down. Its owner chose it, and it may
+	// be another network's too: show the id beside it.
+	NetworkName string
+	// This device is still in it as far as the state says, so whatever uses the state, such as ur in a terminal, is signed
+	// out of it by the erase.
+	Enrolled  bool
+	ByteCount int64
 	ChangedAt time.Time
 }
 
@@ -55,13 +72,16 @@ func sidecarStateLeftOf(stateBackend SidecarStoreBackend, settings *SidecarKeych
 	left := SidecarStateLeft{}
 	backend, counts := stateBackend.(sidecarEraseBackend)
 	for _, networkId := range document.leftNetworkIds() {
-		left.Some = true
+		_, enrolled := document.networkRecord(networkId)
+		network := SidecarNetworkLeft{NetworkId: networkId, NetworkName: document.networkName(networkId), Enrolled: enrolled}
 		if counts {
-			left.ByteCount += backend.networkStoresByteCount(networkId, nil)
-			if changedAt := backend.networkStoresChangedAt(networkId); left.ChangedAt.Before(changedAt) {
-				left.ChangedAt = changedAt
+			network.ByteCount, network.ChangedAt = backend.networkStoresByteCount(networkId, nil), backend.networkStoresChangedAt(networkId)
+			left.ByteCount += network.ByteCount
+			if left.ChangedAt.Before(network.ChangedAt) {
+				left.ChangedAt = network.ChangedAt
 			}
 		}
+		left.Some, left.Networks = true, append(left.Networks, network)
 	}
 	return left, nil
 }
@@ -89,11 +109,19 @@ func (self *sidecarStateDocument) leftNetworkIds() []Id {
 	return networkIds
 }
 
-// Erases what the state behind args keeps of every network, whoever's it is, each in the order of EraseSidecarState, which
-// says what workspaceDirectory is. Nothing else may have the state open. ErrSidecarActMode without the person's
-// confirmation, which changed nothing. ErrSidecarErasePending, wrapping what failed, while something is left: the same call
-// goes on with it. One network that fails holds up no other.
-func EraseSidecarStateLeft(ctx context.Context, args *SidecarInstanceArgs, workspaceDirectory string, origin SidecarActOrigin) error {
+// The person's question named no network of a state that has some, or named one of a state that nothing can read.
+var ErrSidecarEraseUnnamed = errors.New("the erase doesn't name what the state keeps")
+
+// Erases what the state behind args keeps of networkIds, whoever's they are, each in the order of EraseSidecarState, which
+// says what workspaceDirectory is. They are the networks that the person's question named and that they left chosen; every
+// other stays as it is, and one that isn't here any more is no failure. A state that can't be read names none: then, and
+// only then, networkIds is empty and all of it goes. ErrSidecarEraseUnnamed where the two don't agree, which changed
+// nothing: ask again.
+//
+// Nothing else may have the state open. ErrSidecarActMode without the person's confirmation, which changed nothing.
+// ErrSidecarErasePending, wrapping what failed, while something of networkIds is left: the same call goes on with it. One
+// network that fails holds up no other.
+func EraseSidecarStateLeft(ctx context.Context, args *SidecarInstanceArgs, workspaceDirectory string, networkIds []Id, origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
@@ -103,11 +131,21 @@ func EraseSidecarStateLeft(ctx context.Context, args *SidecarInstanceArgs, works
 	}
 	defer instance.Close()
 	document := instance.currentDocument()
+	leftIds := []Id{}
+	if document != nil {
+		leftIds = document.leftNetworkIds()
+	}
+	if document == nil && 0 < len(networkIds) || 0 < len(leftIds) && len(networkIds) == 0 {
+		return ErrSidecarEraseUnnamed
+	}
 	if document == nil {
 		return instance.eraseUnread()
 	}
 	errs := []error{}
-	for _, networkId := range document.leftNetworkIds() {
+	for _, networkId := range leftIds {
+		if !slices.Contains(networkIds, networkId) {
+			continue
+		}
 		// a sign-out may have kept its stores, and this takes them too
 		if err := instance.markNetworkErase(networkId, true); err != nil {
 			errs = append(errs, err)

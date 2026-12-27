@@ -14,6 +14,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -86,12 +87,15 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 	case sidecar.PersonUnlockDeviceLink:
 		name, detail = prompt.Device, prompt.DeviceShortId
 	case sidecar.PersonUnlockApprove, sidecar.PersonUnlockApproveOutside, sidecar.PersonUnlockApproveLasting, sidecar.PersonUnlockApproveLastingOutside,
-		sidecar.PersonUnlockApproveKey, sidecar.PersonUnlockApproveKeyOutside, sidecar.PersonUnlockMailReceive:
+		sidecar.PersonUnlockApproveKey, sidecar.PersonUnlockApproveKeyOutside, sidecar.PersonUnlockApproveStart, sidecar.PersonUnlockApproveStartOutside,
+		sidecar.PersonUnlockMailReceive:
 		name, detail = prompt.Act, prompt.Code+" "+prompt.Agent
 	case sidecar.PersonUnlockFirstPass:
 		name, detail = "", ""
 	case sidecar.PersonUnlockRecoveryCode, sidecar.PersonUnlockNetworkStart, sidecar.PersonUnlockStorageMove:
 		name, detail = prompt.Network, ""
+	case sidecar.PersonUnlockDeviceAdmit:
+		name, detail = prompt.Network, cmp.Or(prompt.DeviceNumber, prompt.DeviceShortId)
 	case sidecar.PersonUnlockStorageMoveWithout, sidecar.PersonUnlockRemovedDelete:
 		name, detail = prompt.Device, ""
 	case sidecar.PersonUnlockStorageMoveLeave:

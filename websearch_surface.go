@@ -9,8 +9,9 @@
 //
 //	policy      the newest verified policy's search line under a current ticket, and the network's compute block and
 //	            this device's compute:search, as the Harness's tool reads them: search_off, mode_refused
-//	disclosure  never a prompt: search:parallel covered at its current version by the acknowledgments that cover this
-//	            sidecar, else disclosure_required naming the fix, `ur disclosures ack search:parallel`, with --network
+//	disclosure  never a prompt: search:<engine> of the first engine the search may ask covered at its current version by
+//	            the acknowledgments that cover this sidecar, else disclosure_required naming the fix, `ur disclosures ack
+//	            search:<engine>`, with --network
 //	            on a tagged or cloud sidecar, which only the person gives (§21.6's Who); `ur web-search` takes the
 //	            person's acknowledgment on /dev/tty first, by CTRUST's flow, where no harness is its ancestor
 //	query       a secret refuses; personal data refuses, since no person is attached, but for `ur web-search` at a
@@ -64,6 +65,8 @@ type WebSearchSurfaceArgs struct {
 	Queries   []string
 	// One of WebSearchModes; empty is fast.
 	Mode string
+	// One of WebSearchEngines to ask it alone, within the network's rule and the person's choice; empty for both's.
+	Engine string
 	// The agent the search is charged to (§21.9): the MCP session's, or a harness ancestor's at a terminal; nil charges
 	// the device, naming no agent, which the charge check leaves out (§21.8).
 	AgentId *Id
@@ -84,6 +87,10 @@ type WebSearchSurfaceAnswer struct {
 	// The model's whitelist text with no fence: the caller fences it in its own markers once the run is tainted, or
 	// prints it at a terminal; never handed to a model as it is.
 	Body string
+	// The engine that answered, those passed over before it, and the line that says both.
+	Engine     string
+	PassedOver []*WebSearchPassedOver
+	EngineText string
 	// How many results came back.
 	Results int
 	// The UI's whitelist of the results, keep: false, with the disclosure's line from the newest verified policy.
@@ -110,32 +117,21 @@ func (self *WebSearchQueryCheck) PersonalKinds() []string {
 	return kinds
 }
 
-// search:parallel covered at its current version, never asked (see the file header's disclosure row): its line for
-// the details, or disclosure_required naming the fix.
-func (self *WebSearchTool) surfaceDisclosure(ctx context.Context) (*WebSearchDetailsDisclosure, error) {
-	verdict, err := self.disclosures.Check(ctx, webSearchDisclosureId)
-	if err != nil {
-		return nil, err
-	}
-	summary, _ := self.disclosures.Line(webSearchDisclosureId, self.locale)
-	if !verdict.Covered {
-		return nil, verdict.Required(summary)
-	}
-	return &WebSearchDetailsDisclosure{Id: verdict.Id, Version: verdict.Version, Summary: summary}, nil
-}
-
-// The query check with no person to ask (see the file header's query row).
-func (self *WebSearchTool) surfaceQuery(args *WebSearchSurfaceArgs, arguments *webSearchToolArguments) error {
+// The query check of a search that may go to engines, with no person to ask (see the file header's query row).
+func (self *WebSearchTool) surfaceQuery(args *WebSearchSurfaceArgs, arguments *webSearchToolArguments, engines []string) error {
+	names := webSearchEngineNames(engines)
 	check := CheckWebSearchQuery(arguments.Objective, arguments.Queries)
 	if 0 < len(check.Secrets) {
 		finding := check.Secrets[0]
-		return webSearchRefusal(WebSearchCodeQueryRefused, ErrWebSearchQuerySecret, "the %s holds %s; a search leaves for Parallel in plaintext, so nothing was sent",
-			finding.Field, webSearchRuleKind(finding.Rule))
+		return webSearchRefusal(WebSearchCodeQueryRefused, ErrWebSearchQuerySecret, "the %s holds %s; a search leaves for %s in plaintext, so nothing was sent",
+			finding.Field, webSearchRuleKind(finding.Rule), names)
 	}
 	confirmed := args.PersonalConfirmed && args.Surface == WebSearchSurfaceTerminal
 	if 0 < len(check.Personal) && !confirmed {
-		return webSearchRefusal(WebSearchCodeQueryRefused, ErrWebSearchQueryPersonal, "the search holds %s, personal data that leaves for Parallel in plaintext, "+
-			"and no person here confirmed it; nothing was sent", strings.Join(check.PersonalKinds(), " and "))
+		refusal := webSearchRefusal(WebSearchCodeQueryRefused, ErrWebSearchQueryPersonal, "the search holds %s, personal data that leaves for %s in plaintext, "+
+			"and no person here confirmed it; nothing was sent", strings.Join(check.PersonalKinds(), " and "), names)
+		refusal.Engines = engines
+		return refusal
 	}
 	if args.Tainted {
 		runId := Id{}
@@ -162,17 +158,20 @@ func (self *WebSearchTool) SearchSurface(ctx context.Context, args *WebSearchSur
 	if err != nil {
 		return nil, err
 	}
-	if _, err := self.policy.Line(ctx); err != nil {
-		return nil, err
-	}
-	if err := self.checkNetwork(ctx, arguments.Mode); err != nil {
-		return nil, err
-	}
-	disclosure, err := self.surfaceDisclosure(ctx)
+	line, err := self.policy.Line(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := self.surfaceQuery(args, arguments); err != nil {
+	engines, err := self.checkNetwork(ctx, line, arguments.Mode, args.Engine)
+	if err != nil {
+		return nil, err
+	}
+	// never asked (see the file header's disclosure row)
+	engines, err = self.covered(ctx, engines, func(verdict *ComputeDisclosureVerdict, summary string) error { return verdict.Required(summary) })
+	if err != nil {
+		return nil, err
+	}
+	if err := self.surfaceQuery(args, arguments, engines); err != nil {
 		return nil, err
 	}
 	agentKey := Id{}
@@ -195,6 +194,7 @@ func (self *WebSearchTool) SearchSurface(ctx context.Context, args *WebSearchSur
 		Objective: arguments.Objective,
 		Queries:   arguments.Queries,
 		Mode:      arguments.Mode,
+		Engines:   engines,
 		AgentId:   args.AgentId,
 		BeforePay: func(payment *WebSearchPayment) error {
 			payments = append(payments, payment)
@@ -221,8 +221,11 @@ func (self *WebSearchTool) SearchSurface(ctx context.Context, args *WebSearchSur
 	}
 	return &WebSearchSurfaceAnswer{
 		Body:         WebSearchRenderBody(answer, self.settings),
+		Engine:       answer.Engine,
+		PassedOver:   answer.PassedOver,
+		EngineText:   WebSearchEngineText(answer),
 		Results:      len(answer.Results),
-		Details:      NewWebSearchDetails(arguments.Objective, arguments.Queries, answer, disclosure, self.settings),
+		Details:      NewWebSearchDetails(arguments.Objective, arguments.Queries, answer, self.detailsDisclosure(ctx, answer.Engine), self.settings),
 		Stub:         stub,
 		PriceNanoUsd: answer.PriceNanoUsd,
 	}, nil

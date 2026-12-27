@@ -14,8 +14,9 @@
 //	unlock     where the log asks for no presence key, this computer's own unlock (person_unlock.go; owner decision 1151),
 //	           after the binding was built and judged and before it is signed: a confirmation is any program's to send,
 //	           and nothing else would stand between one and the member's place. The prompt names the network. A computer
-//	           with nothing to ask with binds no code. The code that the person unlocked for as they set the network up
-//	           asks no second time (daemon_network_start.go)
+//	           with nothing to ask with binds no code, but for the network's first: on the device that started it, as it
+//	           did, from the person's own call (identity_recovery_first.go; owner decision 1475). The code that the person
+//	           unlocked for as they set the network up asks no second time (daemon_network_start.go)
 //
 // The words of a recovery are cleared with the request that carried them, and no error, reply or log line holds one.
 
@@ -57,6 +58,9 @@ type DaemonRecoveryArgs struct {
 	// Takes the unlock that the person gave ahead, in the call's session, for the code of keySha256: true once. Nil is a
 	// host where none is given ahead.
 	unlocked func(call *DaemonCall, keySha256 []byte) bool
+	// Takes the network's first code, on a computer that can't ask, for the person's own call: true once, and done says
+	// whether its binding was signed. Nil is a host that gives none without an unlock.
+	first func(ctx context.Context, call *DaemonCall) (done func(signed bool), ok bool)
 }
 
 // The recovery methods of this daemon's networks.
@@ -66,7 +70,20 @@ func (self *Daemon) RecoveryMethods() []*DaemonMethod {
 		Unlock:   askRecoveryCodeUnlock,
 		acts:     self.heldActs,
 		unlocked: self.takeStartUnlock,
+		first:    self.takeFirstRecoveryCode,
 	})
+}
+
+// The first code of call's network without an unlock, where the core gives it (Sidecar.takeFirstRecoveryCode), the person
+// made the call and no prompt ever found a person here: a computer that could ask goes on asking.
+func (self *Daemon) takeFirstRecoveryCode(ctx context.Context, call *DaemonCall) (done func(signed bool), ok bool) {
+	if call.Sidecar == nil || !call.Confirmed || self.unlockEverAsked() || !self.personCalls(ctx, call) {
+		return nil, false
+	}
+	if done, ok = call.Sidecar.takeFirstRecoveryCode(); ok {
+		self.log.Infof("[key]the network's first recovery code is made without an unlock of this computer, which can't ask for one")
+	}
+	return done, ok
 }
 
 // The recovery methods over args, nil for a host with no authenticator and no binding in two calls.
@@ -176,40 +193,59 @@ func askRecoveryCodeUnlock(ctx context.Context, call *DaemonCall) error {
 // The call's network as a prompt names it.
 func (self *DaemonCall) promptNetwork() string {
 	if self.Sidecar != nil {
-		if name := self.Sidecar.TokenNetworkName(); mailSecretLine(name) != "" {
+		if name := self.Sidecar.promptNetwork(); name != "" {
 			return name
 		}
 	}
 	return self.NetworkId.String()
 }
 
-// ctx, in which the binding call asks for is held before it is signed. Where the log asks for a presence key, that is
+// BindRecovery of the binding that call asks for, held before it is signed. Where the log asks for a presence key, that is
 // the person's yes and next answers alone, so nobody is asked twice. Where it asks for none, the person unlocks this
-// computer first, for as long as asked stands, and whose the call is is judged again after it.
-func (self *recoveryDaemon) unlocking(ctx context.Context, asked context.Context, call *DaemonCall, scope *DaemonRecoveryScope, target DaemonRecoveryTarget, binding *RecoveryBinding, next sidecarActHold) context.Context {
+// computer first, for as long as asked stands, and whose the call is is judged again after it. A computer that can't ask
+// signs the network's first code alone.
+func (self *recoveryDaemon) bindUnlocked(ctx context.Context, asked context.Context, call *DaemonCall, params *DaemonRecoveryBindParams, target DaemonRecoveryTarget, binding *RecoveryBinding,
+	next sidecarActHold, check SidecarPresenceCheck) (*RecoveryRotation, error) {
 	held := false
+	var first func(signed bool)
 	unlocked := func() bool {
 		return self.args.unlocked != nil && self.args.unlocked(call, RecoveryKeySha256(binding.SigningPublicKey))
 	}
-	return withSidecarActHold(ctx, func(countersignedBytes []byte, presence bool) (*bridge.WebAuthnEvidence, error) {
+	unlock := func() error {
+		err := error(&PersonUnlockRefusal{Reason: PersonUnlockUnsupported})
+		if self.args.Unlock != nil {
+			err = self.args.Unlock(asked, call)
+		}
+		if refusal := (*PersonUnlockRefusal)(nil); self.args.first != nil && errors.As(err, &refusal) && personUnlockNone[refusal.Reason] {
+			if done, ok := self.args.first(asked, call); ok {
+				first = done
+				return nil
+			}
+		}
+		return err
+	}
+	heldCtx := withSidecarActHold(ctx, func(countersignedBytes []byte, presence bool) (*bridge.WebAuthnEvidence, error) {
 		if held {
 			// one unlock is one binding
 			return nil, errDaemonPresenceHeldTwice
 		}
 		held = true
 		if !presence && !unlocked() {
-			if self.args.Unlock == nil {
-				return nil, &PersonUnlockRefusal{Reason: PersonUnlockUnsupported}
-			}
-			if err := self.args.Unlock(asked, call); err != nil {
+			if err := unlock(); err != nil {
 				return nil, err
 			}
-			if err := scope.check(target); err != nil {
+			if err := params.check(target); err != nil {
 				return nil, err
 			}
 		}
 		return next(countersignedBytes, presence)
 	})
+	rotation, err := target.BindRecovery(heldCtx, binding, params.Compromise, SidecarActConfirmed, check)
+	if first != nil {
+		// one that is signed may land, whatever became of its post
+		first(rotation != nil)
+	}
+	return rotation, err
 }
 
 // The code of an unlock that was not given, "" for any other error.
@@ -233,7 +269,7 @@ func (self *recoveryDaemon) bind(ctx context.Context, call *DaemonCall) (any, er
 			check = newPresencePromptWithin(ctx, call.Sidecar, provider)
 		}
 	}
-	heldCtx := self.unlocking(ctx, ctx, call, &params.DaemonRecoveryScope, target, binding, func(countersignedBytes []byte, presence bool) (*bridge.WebAuthnEvidence, error) {
+	rotation, err := self.bindUnlocked(ctx, ctx, call, params, target, binding, func(countersignedBytes []byte, presence bool) (*bridge.WebAuthnEvidence, error) {
 		switch {
 		case !presence:
 			return nil, nil
@@ -241,8 +277,7 @@ func (self *recoveryDaemon) bind(ctx context.Context, call *DaemonCall) (any, er
 			return nil, errDaemonPresenceNoEvidence
 		}
 		return check(countersignedBytes)
-	})
-	rotation, err := target.BindRecovery(heldCtx, binding, params.Compromise, SidecarActConfirmed, check)
+	}, check)
 	if code := daemonRecoveryUnlockCode(err); code != "" {
 		return &DaemonRecoveryBindReply{RefusalCode: code}, nil
 	}
@@ -260,8 +295,7 @@ func (self *recoveryDaemon) beginBind(ctx context.Context, call *DaemonCall) (an
 	callCtx := ctx
 	act, step, err := self.args.acts().begin(ctx, call, daemonPresenceKindRecoveryBind, "binding",
 		func(ctx context.Context, act *daemonPresenceAct) (any, error) {
-			heldCtx := self.unlocking(ctx, callCtx, call, &params.DaemonRecoveryScope, target, binding, act.actHold)
-			return target.BindRecovery(heldCtx, binding, params.Compromise, SidecarActConfirmed, act.check())
+			return self.bindUnlocked(ctx, callCtx, call, params, target, binding, act.actHold, act.check())
 		})
 	if err != nil {
 		return nil, err

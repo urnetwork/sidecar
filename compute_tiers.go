@@ -84,6 +84,10 @@ type ComputePaygo struct {
 	CapNanoUsd          int64  `json:"cap_nano_usd"`
 	PeriodBlocksNanoUsd int64  `json:"period_blocks_nano_usd"`
 	FirstPaid           bool   `json:"first_paid"`
+	// Why the last setup that a person finished isn't used: "changed", since the settings or the plan
+	// changed after its page was opened, or "card", which can't be billed. Empty for none, and any
+	// other word is a reason that this build doesn't know.
+	SetupRefused string `json:"setup_refused,omitempty"`
 }
 
 // A member's outstanding request. Neither the work nor a recipient travels in it.

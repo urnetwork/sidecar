@@ -89,8 +89,13 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		},
 	}
 	removeRules := filer.Register()
-	removeApprovals, err := follower.HostApprovals(wire.host.ctx, engine, client)
+	// an agent that waits hears of what was decided meanwhile too
+	endMcpWatch := func() {}
+	removeApprovals, err := follower.HostApprovals(wire.host.ctx, engine, client, func() {
+		endMcpWatch = wire.args.McpWatches.watch(wire.args.NetworkId, running, client)
+	})
 	if err != nil {
+		endMcpWatch()
 		removeRules()
 		wire.close()
 		return nil, err
@@ -103,6 +108,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	}
 	network.discovery = discovery
 	network.close = func() {
+		endMcpWatch()
 		if discovery != nil {
 			discovery.close()
 		}

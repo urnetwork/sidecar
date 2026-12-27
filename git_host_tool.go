@@ -29,7 +29,7 @@ const gitHostToolDescription = " It also takes a repository on another git host 
 type gitHostSource interface {
 	// What a session opens with, for a run: its address, program and push are the caller's to set.
 	Open(run gitHostRun) (*gitHostOpenArgs, error)
-	// Where a repository's store is on this device, nil for nowhere.
+	// Where a repository's store is on this device, nil for nowhere, as on a page, whose worktrees keep their own.
 	Place(address *GitHostAddress) gitStorePlace
 	// Whether a yes to a repository would open it: there is a key for it, and its host is known. Nobody is asked
 	// before.
@@ -95,6 +95,8 @@ type GitToolOutside struct {
 type gitHostCall struct {
 	*HarnessRun
 	source gitHostSource
+	// The store that the worktree keeps itself, nil for one of the source's.
+	place gitStorePlace
 	// The worktree's main directory on this host, and what marks the worktree as holding what outsiders wrote.
 	directory string
 	mark      func() error
@@ -125,8 +127,12 @@ func (self *gitHostCall) connect(address string) (*GitHostRemoteArgs, error) {
 	if err != nil {
 		return nil, err
 	}
+	place := self.place
+	if place == nil {
+		place = self.source.Place(parsed)
+	}
 	args := &GitHostRemoteArgs{
-		open: *open, name: parsed.Name(), read: self.gitHostsRead, place: self.source.Place(parsed),
+		open: *open, name: parsed.Name(), read: self.gitHostsRead, place: place,
 		directory: self.directory, temporary: true, mark: self.mark,
 		taint: func(ctx context.Context) error {
 			if err := self.Taint(ctx, RunTaintUntrustedData); err != nil {

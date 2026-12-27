@@ -185,11 +185,13 @@ func (self *HarnessUiRequest) UnmarshalJSON(data []byte) error {
 type HarnessUiResponse struct {
 	// Set only by the native broker on the approved pending request.
 	continuationReview string
-	Id                 string
-	Value              *string
-	Confirmed          *bool
-	Cancelled          bool
-	Acknowledged       bool
+	// Set only for an answer that the person gave at this computer (person_start.go).
+	started      bool
+	Id           string
+	Value        *string
+	Confirmed    *bool
+	Cancelled    bool
+	Acknowledged bool
 }
 
 // The answer in Pi's member order.
@@ -571,12 +573,15 @@ func (self *HarnessUiBroker) Respond(response *HarnessUiResponse) error {
 	return self.respond("", response, Id{})
 }
 
-// An exact native choice also records the confirmed origin for a continuation.
-func (self *HarnessUiBroker) RespondConfirmed(agent Id, response *HarnessUiResponse, origin SidecarActOrigin) error {
-	if origin != SidecarActConfirmed || agent == (Id{}) {
+// An exact native choice also records the confirmed origin for a continuation, and by ctx's mark whether the person starts
+// what it leads to: a higher spending limit.
+func (self *HarnessUiBroker) RespondConfirmed(ctx context.Context, agent Id, response *HarnessUiResponse, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed || agent == (Id{}) || response == nil {
 		return ErrHarnessUiAnswerRefused
 	}
-	return self.respond(agent.String(), response, agent)
+	marked := *response
+	marked.started = personStartsKind(ctx, SidecarActionComputeBudgetRaise)
+	return self.respond(agent.String(), &marked, agent)
 }
 
 // The device can answer a stop for its selected agent. A continuation
@@ -614,7 +619,7 @@ func (self *HarnessUiBroker) respond(agent string, response *HarnessUiResponse, 
 	if response.Acknowledged {
 		return fmt.Errorf("%w: only the person's acknowledgment answers a disclosure", ErrHarnessUiAnswerRefused)
 	}
-	answer := &HarnessUiResponse{Id: response.Id}
+	answer := &HarnessUiResponse{Id: response.Id, started: response.started && local != (Id{})}
 	if pending.request.continuationReview != "" {
 		if local == (Id{}) || local != pending.agentId || pending.request.Method != HarnessUiConfirm {
 			return ErrHarnessUiAnswerRefused

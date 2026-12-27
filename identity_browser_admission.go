@@ -214,6 +214,7 @@ func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, pre
 	if authority == nil {
 		return ErrSidecarActNoAuthority
 	}
+	ctx = self.letsInDevice(ctx, sidecarLetIn{deviceId: target, number: actual}, nil)
 	existing := authority.Admission(target)
 	wasAdmitted := existing != nil
 	if existing == nil {

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -171,7 +172,7 @@ func TestDeviceRevokeThatLosesFilesNeedsItsOwnDigest(t *testing.T) {
 func TestDeviceRevokeThatLosesFilesAsksInABrowser(t *testing.T) {
 	world := newRevokeTestWorld(t)
 	general, vault := protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_VAULT
-	at, _ := world.bringIn(world.otherId, general, general, vault, protocol.RepoKind_REPO_KIND_AGENT)
+	at, movedAt := world.bringIn(world.otherId, general, general, vault, protocol.RepoKind_REPO_KIND_AGENT)
 	world.apply(nil)
 	if plan := world.mustPreview(t, world.otherId, time.Time{}, at); plan.Presence {
 		t.Fatal("an app that asked the person itself asks for a key that the log doesn't want")
@@ -195,9 +196,27 @@ func TestDeviceRevokeThatLosesFilesAsksInABrowser(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	want := []string{"act: device_revoked", "device: " + world.otherId.String(), "files_lost: files_lost", "lost_projects: 2", "lost_vaults: 1", "lost_others: 1"}
+	undone := func(at time.Time) []string {
+		return []string{"act: device_revoked", "device: " + world.otherId.String(), "details: undone", "undone_from: " + strconv.FormatInt(at.UnixMilli(), 10)}
+	}
+	want := append(undone(movedAt), "files_lost: files_lost", "lost_projects: 2", "lost_vaults: 1", "lost_others: 1")
 	if len(said) != 1 || !slices.Equal(said[0], want) {
 		t.Fatalf("the sheet said %q, not %q", said, want)
+	}
+	// one that may have been used says from when nothing of it counts, where no file goes with it either. A lost one doesn't
+	laterAt, _ := world.authority.EntryTime(at + 1)
+	for reason, want := range map[bridge.SidecarRevokeReason][]string{
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE: undone(laterAt),
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST:       undone(laterAt)[:2],
+	} {
+		body, err := proto.Marshal(&bridge.SidecarRevoke{SidecarId: world.otherId.Bytes(), Reason: reason, SinceN: at + 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		facts := testFactTexts(world.sidecar.signedActFacts([]*sidecarActStatement{{signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, purpose: bridge.SignedPurposeAuthority, body: body}}))
+		if !slices.Equal(facts, want) {
+			t.Fatalf("%s: the sheet says %q, not %q", reason, facts, want)
+		}
 	}
 
 	// one that another admin has to sign too can't be said without the network's policy, so nobody is asked

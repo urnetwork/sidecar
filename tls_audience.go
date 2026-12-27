@@ -534,7 +534,7 @@ func (self *tlsAudienceCheck) checkHttp(r *http.Request, conn *TlsFrontConn, vie
 		protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED:
 		return self.checkSignIn(r, conn, view, grant, now)
 	case protocol.AclAudience_ACL_AUDIENCE_LINK:
-		if _, err := self.verifyLink(view.link, conn, grant, now); err == nil {
+		if _, err := self.linkUntil(view.link, conn, grant, now); err == nil {
 			return &tlsAudienceVerdict{outcome: tlsAudiencePassed, grant: grant, pass: &tlsAudiencePass{conn: conn, audience: grant.Audience, grant: grant}}
 		}
 		return &tlsAudienceVerdict{outcome: tlsAudienceForbidden, grant: grant}

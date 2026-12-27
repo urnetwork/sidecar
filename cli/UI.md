@@ -472,6 +472,13 @@ ur mail waiting [--json] [--network=<net>]
                                     this person's mail that has not gone out yet, the newest first
 ur mail cancel <send_id> [--network=<net>]
                                     takes one of them back, asked on /dev/tty
+ur mail deletions [--json] [--network=<net>]
+                                    the logins and mail that removed devices had deleted, which nobody can check: all of
+                                    it is still there, a line for each device
+ur mail deletions delete <device> [--network=<net>]
+                                    deletes one device's for good, asked on /dev/tty and then by the computer's unlock
+ur mail deletions keep <device> [--network=<net>]
+                                    keeps them, asked on /dev/tty; this computer doesn't ask about them again
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail tls [--network=<net>]       the domains that mail goes to from this device although their mail server can't be
@@ -499,7 +506,8 @@ ur mail read <message> [--json] [--network=<net>]
 ur mail save <message> [<file>]... [--into=<folder>] [--network=<net>]
                                     the files it carries, or those named, into a folder
 ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]
-                                    recent mail, or all of it
+                                    recent mail, or all of it. Mail without a search index is searched by its senders,
+                                    recipients, subjects and the start of each message; it says what it left out
 ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
              [--file=<path>] [--attach=<path>]... [--network=<net>]
                                     says before it reads the text when mail can't go to the internet, and why
@@ -989,6 +997,37 @@ ur admin auth-keys revoke <auth_key_id> [--network=<net>]
   neither list nor end one.
 - `create` says who can use the key and until when, and asks. The key is shown once, on the terminal alone. A device that
   it brings in still waits for approval. `revoke` ends a key; the devices that it brought in stay.
+
+## ur admin idp (§7.6)
+
+```text
+ur admin idp [list] [--device]          the Team's identity providers, which one is used, and who is left outside
+ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]
+ur admin idp secret <idp_id> [--device]
+                                        a new client secret
+ur admin idp remove <idp_id> [--device]
+ur admin idp require (on|off) [--device]
+                                        whether the Team takes its provider's sign-ins alone
+ur admin idp readmit <member> --network=<name>
+                                        somebody back in to that Team whom a removed provider left outside
+ur admin idp repair [--network=<name>]  an Owner whom the provider keeps out: what can be repaired
+ur admin idp repair (secret|remove) [<idp_id>] [--network=<name>]
+ur admin idp repair require off [--network=<name>]
+```
+
+- The first five are each one command that the person reads and agrees to in the browser, or with `--device` by its code.
+  The changes are an Owner's alone; an Admin may list. `ur` says on /dev/tty what a change does and asks first, and
+  refuses a change that an agent's program asks for.
+- A client secret is typed on /dev/tty and never shown. The command that the person agrees to holds a commitment to it, and
+  the secret follows once they agreed.
+- `require on` works once that Owner signed in through the provider themselves within seven days.
+- `remove` says whom it leaves outside. `readmit` lets one of them back in, by address or id: an Owner or an Admin signs in
+  on /dev/tty, reads who comes back to which Team, and says yes. While the Team still takes only another provider's
+  sign-in, that is done in an app or on ur.io, since the terminal's own sign-in is refused.
+- `repair` is for the Owner of a Team that takes its provider's sign-in alone while the provider doesn't work. They sign in
+  their own way on /dev/tty. The server refuses that and lets them do these three things, each once, for ten minutes; a
+  removal and `require off` only while no other Owner can sign in. `ur` keeps nothing of it. `--network` names the Team
+  where it isn't the person's own network.
 
 ## ur team leave and ur team delete (§7.5; owner decisions 1430, 1431, 1435)
 
