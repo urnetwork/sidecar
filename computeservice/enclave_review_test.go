@@ -201,6 +201,8 @@ func TestEnclaveLoopsReviewRooms(t *testing.T) {
 	orchestrator, _, clock, _, _ := newTestEnclaveRetention(t)
 	store := &testEnclaveReviewedStore{enclaveLifecycleStore: orchestrator.store, reviewed: make(chan struct{})}
 	orchestrator.store = store
+	// the room list has the same interval: apart from it, the timer waited for below is the review's own
+	orchestrator.settings.ReviewInterval += time.Millisecond
 	ctx, cancel := context.WithTimeout(t.Context(), sidecartest.Scaled(10*time.Second))
 	defer cancel()
 	engine := &ComputeEngine{ctx: ctx, clock: clock, log: sidecar.NewNoopLogger(), draining: make(chan struct{}), deps: &ComputeEngineDeps{
