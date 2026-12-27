@@ -1571,6 +1571,9 @@ enum SidecarActionKind {                    // §5.4's order, new kinds appendin
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // DESIGN-COMPUTE.md §36.12, QD-1923
   SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE = 33;  // an agent's use of an outside repository (DESIGN-COMPUTE.md §57.3)
   SIDECAR_ACTION_KIND_GIT_PUSH = 34;          // one push to an outside git host (DESIGN-COMPUTE.md §57.3)
+  SIDECAR_ACTION_KIND_ASSISTANT_USE = 35;     // an outside assistant's use of the person's private tools
+  SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE = 36;  // an agent replaces or deletes a file it didn't make, in a folder the
+                                              // person gave it
 }
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
 enum ApprovalVerdict { APPROVAL_VERDICT_UNSPECIFIED = 0; APPROVAL_VERDICT_APPROVE = 1; APPROVAL_VERDICT_DENY = 2; }
