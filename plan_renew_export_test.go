@@ -77,7 +77,7 @@ func (self *PlanDeviceForTest) Restart() {
 	}
 	notes := func() (SidecarStore, error) { return device.Notes, nil }
 	plans, err := newPlanStore(&planStoreArgs{
-		Connections: newTestPlanConnections(self.t, device.device, self.state, device.args.Settings, device.args.Log, !device.args.NotApprovalCapable),
+		Connections: newTestPlanConnections(self.t, &testConnectionRepos{testDeviceSealDevice: device.device}, self.state, device.args.Settings, device.args.Log, !device.args.NotApprovalCapable),
 		Definitions: self.definitions, Enclave: enclave, Notes: notes,
 	})
 	if err != nil {

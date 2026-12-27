@@ -310,7 +310,7 @@ func (self *Sidecar) fileDeviceNotice(ctx context.Context, agentId, name string,
 			return nil, err
 		}
 		sum := sha256.Sum256(out.buffer.Bytes())
-		redacted, _ := redactor.Redact(out.buffer.Bytes())
+		redacted, _ := redactor.Redact(self.fileEditorSettings().projected(relative, out.buffer.Bytes()))
 		return &fileDeviceVersion{redacted: redacted, sha256: sum[:], byAgent: info.Provenance != nil && (info.Provenance.AgentId != nil || info.Provenance.Refused)}, nil
 	}, settings.NoticeByteCount)
 	if notice != nil {

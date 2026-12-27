@@ -47,7 +47,7 @@ func (self *sessionSearchAccess) workspace(agentId Id) *sessionSearchWorkspace {
 		return current
 	}
 	self.workspaces[agentId] = nil
-	target, err := self.sidecar.fileWorkspace(agentId.String(), DefaultFileEditorSettings())
+	target, err := self.sidecar.fileWorkspace(agentId.String(), self.sidecar.fileEditorSettings())
 	if err != nil {
 		return nil
 	}
@@ -81,7 +81,7 @@ func (self *sessionSearchAccess) repo(ctx context.Context, scope fileScope, link
 		}
 		candidate = remote.Url + "/" + link.Path
 	}
-	file, err := self.sidecar.fileTarget("", candidate, DefaultFileEditorSettings())
+	file, err := self.sidecar.fileTarget("", candidate, self.sidecar.fileEditorSettings())
 	target, ok := file.(*fileEvsTarget)
 	if err != nil || !ok || target.repoId != scope.repoId {
 		return nil

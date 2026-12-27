@@ -87,11 +87,14 @@ type harnessGuestAnswers struct {
 }
 
 func init() {
-	registerComputeComponent(harnessGuestAnswersName, func(sidecar *Sidecar) (*harnessGuestAnswers, error) {
-		return &harnessGuestAnswers{store: func() (SidecarStore, error) {
-			return sidecar.LocalStore().Directory(harnessGuestAnswersName, harnessGuestAnswersName)
-		}, redact: sidecar.redactedGuestAnswer, grants: sidecar.guestGrantStands, clock: clockOrReal(sidecar.clock), log: sidecar.log}, nil
-	}, nil)
+	registerComputeComponent(harnessGuestAnswersName, newSidecarGuestAnswers, nil)
+}
+
+// The answers of sidecar's own sessions, kept in its store.
+func newSidecarGuestAnswers(sidecar *Sidecar) (*harnessGuestAnswers, error) {
+	return &harnessGuestAnswers{store: func() (SidecarStore, error) {
+		return sidecar.LocalStore().Directory(harnessGuestAnswersName, harnessGuestAnswersName)
+	}, redact: sidecar.redactedGuestAnswer, grants: sidecar.guestGrantStands, clock: clockOrReal(sidecar.clock), log: sidecar.log}, nil
 }
 
 // This Sidecar's.

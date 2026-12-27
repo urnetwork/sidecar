@@ -116,14 +116,17 @@ type SocketRegistration struct {
     AcmeNames      []*SocketAcmeName `json:"acme_names"`      // tls/: the names it holds a pending TLS-ALPN-01
                                                  // challenge for, each {name, claim_seq}: the account lock's
                                                  // claim it answers under (§13.8)
-    GrantExpireMillis int64        `json:"grant_expire_millis"` // tls/: the expiry it states, Unix ms, which a
-                                                 // Community network's time box reads in place of a publish
-                                                 // grant's (D-TLS-16): its listener states its own grant's end
-                                                 // at each call; refused past, more than 7 days ahead (24 h on
-                                                 // probation) or absent on Community, and on any other
-                                                 // namespace; kept with the lease and carried as its tickets'
+    GrantExpireMillis int64        `json:"grant_expire_millis"` // tls/: the expiry it states, Unix ms, which the
+                                                 // time box of a network that keeps its own log reads in
+                                                 // place of a publish grant's (D-TLS-16): its listener states
+                                                 // its own grant's end at each call, or
+                                                 // SocketPublishNoEndMillis, the year 2200, for one that never
+                                                 // ends; refused past or absent, beyond the cap of the
+                                                 // network's plan, 7 days on Community, 24 h on probation on
+                                                 // every plan and none above, and on any other namespace;
+                                                 // kept with the lease and carried as its tickets'
                                                  // grant_expire_time_millis; a hosted network ignores it; outside
-                                                 // the signed claim; 0 states none (QD-1576)
+                                                 // the signed claim; 0 states no grant (QD-1576)
 }
 ```
 

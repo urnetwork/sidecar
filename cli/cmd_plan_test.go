@@ -140,6 +140,29 @@ func TestPlanConnectNeedsTty(t *testing.T) {
 	}
 }
 
+// A plan that the signed list doesn't offer, or offers no more, asks the person nothing: no notice, no terms and no yes to
+// something that then can't be done. One whose company refused it before may be tried again.
+func TestPlanConnectAsksNothingForAPlanNotOffered(t *testing.T) {
+	for name, test := range map[string]struct {
+		plans []*sidecar.PlanView
+		asked bool
+	}{
+		"none is offered":            {plans: []*sidecar.PlanView{}},
+		"another one is":             {plans: []*sidecar.PlanView{{Id: "chatgpt", State: sidecar.PlanStateNone}}},
+		"a login of it still stands": {plans: []*sidecar.PlanView{{Id: "grok", Account: "Person", State: sidecar.ConnectionStateOff}}},
+		"the company refused it":     {plans: []*sidecar.PlanView{{Id: "grok", Account: "Person", State: sidecar.ConnectionStateOff, Reason: sidecar.PlanReasonNotEligible}}, asked: true},
+	} {
+		cli, tty, stand, output := testUrPlanCli(t, "no")
+		stand.plans = test.plans
+		code := cli.main(t.Context(), []string{"ur", "plan", "connect", "grok"})
+		calls, _, _ := stand.recorded()
+		if code == urExitOk || !slices.Equal(calls, []string{sidecar.DaemonMethodPlanList}) || (tty.written.String() != "") != test.asked ||
+			strings.Contains(output(), "a grok plan can't be connected now") == test.asked {
+			t.Errorf("%s: exit %d, asked %q, called %v, %s", name, code, tty.written.String(), calls, output())
+		}
+	}
+}
+
 // A forged confirmation cannot bypass the daemon's process check.
 func TestPlanConnectRefusedUnderHarness(t *testing.T) {
 	old := urConnectionsUnderHarness
@@ -199,14 +222,14 @@ func TestPlanNoticeThenDisclosureThenSignin(t *testing.T) {
 	}
 	calls, params, confirmed := stand.recorded()
 	var request sidecar.DaemonPlanParams
-	if !slices.Equal(calls, []string{sidecar.DaemonMethodComputeDisclosureList, sidecar.DaemonMethodComputeDisclosureOpen, sidecar.DaemonMethodComputeDisclosureAck, sidecar.DaemonMethodPlanConnect}) ||
-		!confirmed[3] || json.Unmarshal(params[3], &request) != nil || !request.NoticeAccepted || request.Id != "grok" || request.Network != "lab" {
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodPlanList, sidecar.DaemonMethodComputeDisclosureList, sidecar.DaemonMethodComputeDisclosureOpen, sidecar.DaemonMethodComputeDisclosureAck, sidecar.DaemonMethodPlanConnect}) ||
+		!confirmed[4] || json.Unmarshal(params[4], &request) != nil || !request.NoticeAccepted || request.Id != "grok" || request.Network != "lab" {
 		t.Fatalf("calls %v %v %+v", calls, confirmed, request)
 	}
 	shown := tty.written.String()
 	disclosure := strings.Index(shown, "plan:grok")
 	if !strings.HasPrefix(shown, sidecar.PlanGrokNotice) || disclosure < len(sidecar.PlanGrokNotice) || strings.Index(shown, "Private") < disclosure ||
-		strings.Index(shown, "Connect your grok plan?") < strings.Index(shown, "Private") {
+		strings.Index(shown, "Connect your grok plan on this device?") < strings.Index(shown, "Private") {
 		t.Fatalf("shown %q", shown)
 	}
 }

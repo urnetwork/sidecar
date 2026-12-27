@@ -373,3 +373,78 @@ func TestFakePlayTierBillingRetry(t *testing.T) {
 		t.Fatal("a recovery with no retry running")
 	}
 }
+
+// Another plan from the renewal, Play's DEFERRED: a new token that charges nothing, on which the plan in force stays and
+// names the next one, which has no expiry yet. The renewal bills the next plan with an order of its own. Until then the
+// change is taken back by the plan in force itself, with its billing date kept.
+func TestFakePlayTierChangesAtTheRenewal(t *testing.T) {
+	stores, _ := newTestStores(t, "play tier at the renewal")
+	play := stores.Play
+	pro, mini := sidecar.ComputeStoreProductId(sidecar.ComputeTierPro), sidecar.ComputeStoreProductId(sidecar.ComputeTierMini)
+	items := func(token string) (inForce map[string]any, other map[string]any, sub map[string]any) {
+		t.Helper()
+		status, sub := testPlayCall(t, play, http.MethodGet, "purchases/subscriptionsv2/tokens/"+token)
+		if status != http.StatusOK || sub["subscriptionState"] != "SUBSCRIPTION_STATE_ACTIVE" {
+			t.Fatalf("%s: %d %v", token, status, sub)
+		}
+		listed := sub["lineItems"].([]any)
+		inForce = listed[len(listed)-1].(map[string]any)
+		if len(listed) == 2 {
+			other = listed[0].(map[string]any)
+		}
+		return inForce, other, sub
+	}
+	first, err := play.Subscribe(&FakePlayPurchase{ProductId: pro, BasePlanId: "monthly", ObfuscatedAccountId: "net"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paid, _, _ := items(first)
+	if _, err := play.ReplaceAtRenewal(first, &FakePlayPurchase{ProductId: pro, BasePlanId: "monthly"}); !errors.Is(err, ErrFakeStoreState) {
+		t.Fatalf("a deferred change to the plan in force: %v", err)
+	}
+
+	waits, err := play.ReplaceAtRenewal(first, &FakePlayPurchase{ProductId: mini, BasePlanId: "monthly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inForce, next, sub := items(waits)
+	replacement, _ := inForce["deferredItemReplacement"].(map[string]any)
+	if inForce["productId"] != pro || inForce["expiryTime"] != paid["expiryTime"] || inForce["latestSuccessfulOrderId"] != nil || replacement["productId"] != mini {
+		t.Fatalf("the plan in force: %v", inForce)
+	}
+	if next["productId"] != mini || next["expiryTime"] != nil || sub["linkedPurchaseToken"] != first || play.LatestOrderId(waits) != "" {
+		t.Fatalf("the plan that waits: %v of %v", next, sub)
+	}
+	if status, answer := testPlayCall(t, play, http.MethodPost, "orders/:refund?revoke=true"); status != http.StatusNotFound {
+		t.Fatalf("a refund of a change that made no order: %d %v", status, answer)
+	}
+
+	kept, err := play.Replace(waits, &FakePlayPurchase{ProductId: pro, BasePlanId: "monthly", KeepsBillingDate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inForce, other, _ := items(kept); other != nil || inForce["productId"] != pro || inForce["expiryTime"] != paid["expiryTime"] || inForce["deferredItemReplacement"] != nil {
+		t.Fatalf("taken back: %v %v", inForce, other)
+	}
+
+	again, err := play.ReplaceAtRenewal(kept, &FakePlayPurchase{ProductId: mini, BasePlanId: "monthly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, err := play.Renew(again)
+	if err != nil || order == "" || play.Notifications().Last("subscriptionNotification.2") == nil {
+		t.Fatalf("the renewal: %q %v", order, err)
+	}
+	inForce, past, _ := items(again)
+	if inForce["productId"] != mini || inForce["latestSuccessfulOrderId"] != order || inForce["expiryTime"] == paid["expiryTime"] ||
+		past["productId"] != pro || past["expiryTime"] != paid["expiryTime"] {
+		t.Fatalf("renewed as the next plan: %v, before it %v", inForce, past)
+	}
+	second, err := play.Renew(again)
+	if err != nil || second == order {
+		t.Fatalf("the renewal after it: %q %v", second, err)
+	}
+	if inForce, past, _ := items(again); past != nil || inForce["productId"] != mini || inForce["latestSuccessfulOrderId"] != second {
+		t.Fatalf("a month later: %v %v", inForce, past)
+	}
+}

@@ -78,16 +78,6 @@ message SocketKeyFile { bytes current_key = 1; bytes previous_key = 2; int64 rot
 enum GoAppsMode { GO_APPS_MODE_UNSPECIFIED = 0; GO_APPS_MODE_ON = 1; GO_APPS_MODE_OFF = 2; }
 // Whether two devices of the network reach each other directly (owner decision 296; D-BRIDGE-5; §17.5).
 enum DirectLinksMode { DIRECT_LINKS_MODE_UNSPECIFIED = 0; DIRECT_LINKS_MODE_ON = 1; DIRECT_LINKS_MODE_OFF = 2; }
-// What a device of the person signs for api alone before it ends a member's access, gives it back or removes other
-// people's clients (§7.10; owner decision 1590). Never in the log, and not told in the design yet.
-message MemberAct {
-  bytes network_id = 1; bytes sidecar_id = 2; MemberActKind kind = 3; bytes member_id = 4; bytes clients_sha256 = 5;
-  uint32 client_count = 6; bytes nonce = 7; int64 not_after_ms = 8;
-}
-enum MemberActKind {
-  MEMBER_ACT_KIND_UNSPECIFIED = 0; MEMBER_ACT_KIND_REMOVE = 1; MEMBER_ACT_KIND_SUSPEND = 2; MEMBER_ACT_KIND_RESTORE = 3;
-  MEMBER_ACT_KIND_REMOVE_CLIENTS = 4;
-}
 // plan-TEAM-config-head-format #1's fold records, which the owner's answer gives with their numbers.
 message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kind = 4; bytes body = 5; }
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
@@ -163,27 +153,6 @@ message AuthKeyBundle {
 // DESIGN-COMPUTE.md §11.4's claim of tag:enclave-<id> by its first admission, which the design names without bytes, as
 // question enc-m14-01-enclave-tag-atoms' answer (QD-1531) keeps it in rows, numbered in the order written (ENC-M14-03).
 message TagClaimRow { bytes tag_id = 1; bytes member_id = 2; bool admins = 3; bytes sidecar_id = 4; uint64 at = 5; }
-// §7.5's rights of a Team's own role (owner decisions 1286, 1290, 1315), the statement and its row, whose fields the
-// design lists without numbers.
-message RoleRights {
-  StatementHeader header = 1; bytes role_id = 2; uint32 rights = 3; repeated bytes member_ids = 4; uint64 replaces_at = 5;
-}
-message RoleRightsRow {
-  bytes role_id = 1; uint32 rights = 2; repeated bytes member_ids = 3; uint64 at = 4; repeated bytes signers = 5;
-  uint64 left_at = 6;
-}
-// §7.5's role that follows a group at the company's sign-in provider: the two statements by which one signature alone
-// takes a person out of it, and the row a verifier holds them to. The design does not tell of them yet: numbered as
-// auth.proto writes them.
-message RoleFollow {
-  StatementHeader header = 1; bytes role_id = 2; MemberRole built_in = 3; bytes group_sha256 = 4; uint64 replaces_at = 5;
-}
-message RoleLeave {
-  StatementHeader header = 1; bytes member_id = 2; bytes role_id = 3; MemberRole built_in = 4; uint64 follow_at = 5;
-}
-message RoleFollowRow {
-  bytes role_id = 1; MemberRole built_in = 2; bytes group_sha256 = 3; uint64 at = 4; repeated bytes signers = 5;
-}
 // §5.5's identity binding, as plan-CORE-binding-wire #1 numbers it.
 message SidecarIdentityBinding {
   bytes network_id = 1; bytes sidecar_id = 2; bytes client_id = 3; int64 generation = 4;
@@ -211,23 +180,8 @@ message ForwardingHandOff {
 }
 
 // sidecar/protocol/bridge/bridge.proto
-// A device whose word on a share the other network takes (§17.9; owner decision 1593), in the fenced BridgeShareTargets
-// and BridgeShareSigner (testFenceAdditions).
-message BridgeShareVoucher { bytes sidecar_id = 1; bytes identity_key_sha256 = 2; }
 
 // sidecar/protocol/bridge/share_statement.proto
-// What a network says of one share it gives or takes, by which our servers admit the share's connections where a
-// network's own devices hold its log (§8.10, §8.11, §17.9; owner decision 1593). Ids, ends and hashes alone. The design
-// does not tell of it yet: numbered as share_statement.proto writes it.
-enum BridgeShareSide {
-  BRIDGE_SHARE_SIDE_UNSPECIFIED = 0; BRIDGE_SHARE_SIDE_GIVEN = 1; BRIDGE_SHARE_SIDE_TAKEN = 2;
-}
-message BridgeShareDevice { bytes sidecar_id = 1; int64 ends_ms = 2; }
-message BridgeShareStatement {
-  bytes share_id = 1; BridgeShareSide side = 2; bytes network_id = 3; bytes other_network_id = 4;
-  repeated BridgeShareDevice devices = 5; bytes target_table_sha256 = 6; bytes alias_table_sha256 = 7;
-  uint64 log_version = 8; int64 issued_ms = 9; repeated BridgeShareVoucher vouchers = 10; bytes vouched_by = 11;
-}
 
 // sidecar/protocol/bridge/bridge.proto
 // §17.8's opaque BridgeState.rules as BridgeRules and its rows, numbered as BRIDGE-M4-06 first wrote them
@@ -476,12 +430,6 @@ message EvsRepoObject {
 }
 // §11.13.1's move to a store of the network's own: how far the mover proved, key by key, what the destination holds
 // before the source lets the repo go, and the route that takes each run of keys. Not told in the design yet.
-message EvsMoveProof { bytes migration_id = 1; string through = 2; bool whole = 3; }
-message EvsMoveProofRequest {
-  bytes migration_id = 1; string after = 2; string through = 3; uint64 object_count = 4; bytes sha256 = 5;
-  repeated string unnamed = 6;
-}
-message EvsMoveProofReply { string through = 1; bool whole = 2; bool differs = 3; }
 message EvsRepoPlacement { string cluster_id = 1; bytes creator_sidecar_id = 2; }
 // 11.13's index row, by EVSB-M2-10's plan line: pidx/ entries and the containers they name.
 message EvsPidxEntry {
@@ -1288,10 +1236,6 @@ message GitHostSetUp {
 }
 
 // sidecar/protocol/acl.proto
-// A role's folders in a repository's folder rules (§8.8; owner decision 1593), in the fenced PrefixRuleSet
-// (testFenceAdditions). Not told in the design yet.
-message PrefixRole { bytes role = 1; repeated bytes member_ids = 2; repeated PrefixRolePath paths = 3; }
-message PrefixRolePath { repeated bytes path = 1; }
 // How far a grant to use one agent of a teammate goes (decision 1490)
 enum AclAgentLevel { ACL_AGENT_LEVEL_UNSPECIFIED = 0; ACL_AGENT_LEVEL_LOOK = 1; ACL_AGENT_LEVEL_PROMPT = 2; }
 `
@@ -1339,8 +1283,6 @@ var testFenceAdditions = []struct {
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
 	// a Team's own roles (§7.5, §7.9)
-	{message: "ProjectionRows", field: testFenceField{name: "role_rights", number: 12, typeName: "RoleRightsRow", repeated: true}, question: "owner decision 1286"},
-	{message: "ProjectionRows", field: testFenceField{name: "role_follows", number: 14, typeName: "RoleFollowRow", repeated: true}, question: "§7.5, a role that follows a group"},
 	// an Owner's recovery by their code alone, and how long a report keeps it from that
 	{message: "ProposalRow", field: testFenceField{name: "alone", number: 10, typeName: "bool"}, question: "owner decision 1392"},
 	{message: "RecoveryBindingRow", field: testFenceField{name: "kept_at", number: 5, typeName: "uint64"}, question: "owner decision 1381"},
@@ -1362,11 +1304,7 @@ var testFenceAdditions = []struct {
 	{message: "BridgeShareGrant", field: testFenceField{name: "block", number: 10, typeName: "BridgeIpv4Prefix"}, question: "§17.9; decision 1434"},
 	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 19, typeName: "bytes"}, question: "§17.9; decision 1434"},
 	// a repository's folder rules: who writes where nothing names them, and the folders of a role
-	{message: "PrefixRuleSet", field: testFenceField{name: "others_write", number: 2, typeName: "bool"}, question: "§8.8; owner decision 1593"},
-	{message: "PrefixRuleSet", field: testFenceField{name: "roles", number: 3, typeName: "PrefixRole", repeated: true}, question: "§8.8; owner decision 1593"},
 	// whose statements of a share the other network takes
-	{message: "BridgeShareTargets", field: testFenceField{name: "vouchers", number: 2, typeName: "BridgeShareVoucher", repeated: true}, question: "§17.9; owner decision 1593"},
-	{message: "BridgeShareSigner", field: testFenceField{name: "vouchers", number: 5, typeName: "BridgeShareVoucher", repeated: true}, question: "§17.9; owner decision 1593"},
 	// what a template's last run came to, which its runner writes with the run's end
 	{message: "ProgramScheduleBody", field: testFenceField{name: "last_result_json", number: 17, typeName: "bytes"}, question: "DESIGN-COMPUTE.md §41.8 (TMPL-3, TMPL-4)"},
 	// a review's rating and a fix check's answer, which the card shows the person (DESIGN-MCP.md §51.24)
@@ -1429,8 +1367,6 @@ type testFenceValueAddition struct {
 var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
-	{enum: "MessageType", name: "STORAGE_COPY", number: 0x140D, question: "full copies of a network's storage (owner decision 1593)"},
-	{enum: "MessageType", name: "STORAGE_COPY_RESULT", number: 0x140E, question: "full copies of a network's storage (owner decision 1593)"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.

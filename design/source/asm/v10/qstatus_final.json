@@ -361,7 +361,7 @@
  ],
  "Q-KEYS-2": [
   "decided",
-  "decided (owner decision 44)",
+  "decided (owner decision 44); amended (owner decision 821, 2026-12-03)",
   "owner"
  ],
  "Q-KEYS-3": [
@@ -451,7 +451,7 @@
  ],
  "Q-EVS-3": [
   "closed",
-  "closed by the 2026-11-03 design review; amended (owner decision 586, 2026-11-17)",
+  "closed by the 2026-11-03 design review; amended (owner decision 1593, 2026-12-27)",
   "peer review"
  ],
  "Q-EVS-4": [
@@ -821,7 +821,7 @@
  ],
  "Q-SDK-2": [
   "decided",
-  "decided (owner decision 87); amended (owner decision 197, 2026-11-09)",
+  "decided (owner decision 87); amended (owner decision 197, 2026-11-09); amended (owner decision 1097, 2026-12-22)",
   "owner"
  ],
  "Q-SDK-3": [

@@ -106,7 +106,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | model-private | Use a model that nobody else can read along with | T86 T62 T24 | MODEL-4 MODEL-9 | ModelTiers ModelSettings |  | models | ReadsWhoReadsAlong |
 | model-where | Say where models may run | T49 T62 |  | ModelSettings |  | models | KeepsWhereModelsMayRun |
 | model-key | Use a key of one's own at a provider | A7 A8 A9 | MODEL-3 | ProviderKeys ProviderKeySheet |  | plans | UsesAKeyOfItsOwn LimitsAKeyOfItsOwn |
-| model-plan | Use one's own ChatGPT, Grok or Google AI plan | A6 T23 T61 | MODEL-7 MODEL-8 | PersonalPlans |  | plans | UsesItsOwnPlan SeesThatNoPlanConnects |
+| model-plan | Use one's own ChatGPT or Grok plan, on the device one signs in on | A6 T23 | MODEL-7 MODEL-8 | PersonalPlans |  | plans | UsesItsOwnPlan KeepsAPlanOnItsDevice SeesThatNoPlanConnects |
 | model-providers | Keep or stop a provider that charged more than its budget | T60 | OVR-3 OVR-4 | ModelProviders |  | model_providers | DecidesOnAProviderThatChargedMore |
 | weekly-digest | Turn on the weekly summary of open work, with its day and time | T72 | HSTR-6 | AgentSettings |  | agents | KeepsTheAgentsSettings |
 | digest-notice | Get the notice of the week's open work, and put it away (proved beside the journeys) | T72 T35 |  | LeftOpen LeftOpenNotice |  | agents |  |
@@ -213,7 +213,7 @@ Named here so that the check finds nothing unnamed.
 
 | What | Why |
 |---|---|
-| journeys SeesThatNoPlanConnects | what an app says while no ChatGPT or Grok plan can be connected: PlanSettings.SignInOn is off until the owner's check (QD-1772). The row model-plan stays unproven |
+| journeys SeesThatNoPlanConnects | what an app says of a plan that the signed list doesn't offer: Grok, until xAI gives URnetwork a way to sign a person in under its own name |
 | journeys CommunityIsRentedNoComputer ComputerWithoutMoney RefusesAComputer ComputerDoesNotCome ComputerNeverStarts QuitsWhileAComputerStarts RemovesAComputer | the noes to a cloud computer of ours, on Community, without money, after the person's no, and where the seller gives none that runs. No computer runs in the journeys, so none is used, stopped or deleted at work: the row enclave stays unproven |
 | journeys StartsAnEnclaveForTheNetworksMail OtherComputerTakesTheMailWhileTheAppIsClosed | the first gets as far as the seller, since no app program there has a tunnel. The second shows mail taken by the person's other computer, which stays awake, and not by an indexer: the row mail-indexer stays unproven. In the row mail-indexer-notice, HearsOfTheMailIndexer is told of a colleague's computer, which the journeys' server runs with no seller and no mail receiver behind it, and LetsTheMailIndexerIn ends at the seller: that the app's own is let in after the yes isn't shown |
 | journeys SeesAnAgentOnAnotherComputer SendsATaskWithNoSessionOpen | an agent that is seen and a task that finds no session. No session of the person's own harness is open in the journeys, so nothing it asks is answered: the row bot-attached stays unproven |
