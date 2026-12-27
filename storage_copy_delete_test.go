@@ -1,0 +1,173 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// A full copy that has what the network's storage doesn't goes only by its person's yes (storage_copy_delete.go).
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The network uses another storage than the one the copy is of, with nothing brought along: the copy's Genesis is another.
+func (self *storageTakeTestCopy) becomesAnotherStorages() {
+	self.t.Helper()
+	other, sidecar := sha256.Sum256([]byte("another storage")), self.device.sidecar
+	copied, err := sidecar.openOwnStorageCopy(self.t.Context(), self.record().Own)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	state, err := copied.state(self.t.Context())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	state.GenesisSha256 = other[:]
+	if err := errors.Join(copied.writeState(self.t.Context(), state), copied.Close()); err != nil {
+		self.t.Fatal(err)
+	}
+	if err := sidecar.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
+		record.Own.GenesisSha256 = bytes.Clone(other[:])
+		return nil
+	}); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// The state of the copy in directory, nil for no copy there.
+func (self *storageTakeTestCopy) copyIn(directory []byte) *storageCopyState {
+	self.t.Helper()
+	copied, err := self.device.sidecar.openOwnStorageCopy(self.t.Context(), &storageCopyOwn{Directory: directory})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer copied.Close()
+	state, err := copied.state(self.t.Context())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return state
+}
+
+// The page's row of the copy's device.
+func (self *storageTakeTestCopy) row() *StorageCopy {
+	self.t.Helper()
+	page, err := self.device.sidecar.StorageCopies(self.t.Context())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for _, row := range page.Copies {
+		if row.SidecarId == self.keeper.sidecarId {
+			return row
+		}
+	}
+	self.t.Fatalf("the page has no row of the copy: %+v", page)
+	return nil
+}
+
+func TestACopyOfAnotherStorageGoesOnlyByAPersonsYes(t *testing.T) {
+	for name, designated := range map[string]bool{"its device is named for a copy": true, "nobody names it": false} {
+		t.Run(name, func(t *testing.T) {
+			take := newStorageTakeTestCopy(t, true)
+			sidecar, keeperId, ctx := take.device.sidecar, take.keeper.sidecarId, t.Context()
+			sidecar.storageCopies().ask = func(context.Context, Id, *storageCopyAsk) (*storageCopyAnswer, error) {
+				return nil, errors.New("away")
+			}
+			if !designated {
+				take.designate()
+			}
+			directory := bytes.Clone(take.record().Own.Directory)
+			remove := func(sidecarId Id) error {
+				return sidecar.ActOnStorageCopies(ctx, &StorageCopiesAct{Act: StorageCopiesActDelete, SidecarId: &sidecarId}, SidecarActConfirmed, nil)
+			}
+			// one that isn't ahead goes by no such yes
+			if err := remove(keeperId); !errors.Is(err, errStorageCopyKept) {
+				t.Fatalf("a copy like any other: %v", err)
+			}
+			take.becomesAnotherStorages()
+			for look := range 3 {
+				sidecar.storageCopies().setDue(time.Time{}, 0)
+				sidecar.keepStorageCopy(ctx)
+				if own := take.record().Own; own == nil || !bytes.Equal(own.Directory, directory) || take.copyIn(directory) == nil {
+					t.Fatalf("look %d: the copy went: %+v", look, own)
+				}
+			}
+			if row := take.row(); row.State != StorageCopyAhead || !row.CanDelete || row.CanTakeOver || row.CurrentAtMs == 0 {
+				t.Fatalf("its row: %+v", row)
+			}
+			// nobody deletes another device's, and an agent's yes is none
+			if err := remove(take.world.net.owner.sidecarId); !errors.Is(err, errStorageCopyKept) {
+				t.Errorf("another device's copy: %v", err)
+			}
+			if err := sidecar.ActOnStorageCopies(ctx, &StorageCopiesAct{Act: StorageCopiesActDelete, SidecarId: &keeperId}, SidecarActMcp, nil); err == nil {
+				t.Error("it went without a person's yes")
+			}
+			if take.copyIn(directory) == nil {
+				t.Fatal("a refused yes deleted it")
+			}
+			if err := remove(keeperId); err != nil {
+				t.Fatal(err)
+			}
+			if record := take.record(); record.Own != nil || len(record.Deleted) != 1 {
+				t.Fatalf("after the yes: %+v", record)
+			}
+			sidecar.keepStorageCopy(ctx)
+			record := take.record()
+			if len(record.Deleted) != 0 || take.copyIn(directory) != nil {
+				t.Errorf("the copy is still there: %+v", record)
+			}
+			// a device that is named for a copy begins one of the storage in use
+			if (record.Own != nil) != designated || designated && (bytes.Equal(record.Own.Directory, directory) || !bytes.Equal(record.Own.GenesisSha256, storageJoinTestGenesis(take.world.net))) {
+				t.Errorf("the next copy: %+v", record.Own)
+			}
+		})
+	}
+}
+
+// What is about to take the storage's place is deleted by nobody.
+func TestACopyThatTakesOverIsNotDeleted(t *testing.T) {
+	thisId, otherId, own := NewId(), NewId(), &storageCopyOwn{}
+	for name, test := range map[string]struct {
+		record  *storageCopiesRecord
+		deletes bool
+	}{
+		"a copy":                    {&storageCopiesRecord{Own: own}, true},
+		"none":                      {&storageCopiesRecord{}, false},
+		"its yes came":              {&storageCopiesRecord{Own: own, Take: &storageTake{Stage: storageTakeAsked}}, false},
+		"its yes was refused":       {&storageCopiesRecord{Own: own, Take: &storageTake{Stage: storageTakeRefused}}, true},
+		"its yes is on its way":     {&storageCopiesRecord{Own: own, Drive: &storageTakeDrive{CopyId: thisId, Stage: storageDriveAsked}}, false},
+		"another one gets its yes":  {&storageCopiesRecord{Own: own, Drive: &storageTakeDrive{CopyId: otherId, Stage: storageDriveAsked}}, true},
+		"it was asked and is ended": {&storageCopiesRecord{Own: own, Drive: &storageTakeDrive{CopyId: thisId, Stage: storageDriveDone}}, true},
+	} {
+		if deletes := test.record.deletesOwn(thisId); deletes != test.deletes {
+			t.Errorf("%s: %t", name, deletes)
+		}
+	}
+}
+
+// Which repos of a copy a storage must have before the copy may be changed or deleted.
+func TestWhichReposOfACopyCount(t *testing.T) {
+	for name, test := range map[string]struct {
+		row    *protocol.AclRepo
+		stands bool
+	}{
+		"one that the log never heard of": {nil, true},
+		"one that stands":                 {&protocol.AclRepo{}, true},
+		"a deleted one":                   {&protocol.AclRepo{Deletion: &protocol.AclRepoDeletionRow{DeletedAt: 3}}, false},
+		"one that came back":              {&protocol.AclRepo{Deletion: &protocol.AclRepoDeletionRow{DeletedAt: 3, RestoredAt: 4}}, true},
+		"the listeners'":                  {&protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_LISTENERS}, false},
+	} {
+		if stands := storageCopyRepoRowStands(test.row); stands != test.stands {
+			t.Errorf("%s: %t", name, stands)
+		}
+	}
+	log := newStorageJoinTestWorld(t).net
+	if !storageCopyRepoStands(log.statesAt[uint64(len(log.entries))], NewId()) {
+		t.Error("a repo that the log never heard of counts for deleted")
+	}
+}

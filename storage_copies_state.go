@@ -118,9 +118,11 @@ type storageCopyHeard struct {
 type storageCopiesRecord struct {
 	Version int             `json:"version"`
 	Own     *storageCopyOwn `json:"own,omitempty"`
-	// the directories of copies this device no longer keeps, deleted once the newer one got to its end
-	Left  [][]byte                     `json:"left,omitempty"`
-	Heard map[string]*storageCopyHeard `json:"heard,omitempty"`
+	// the directories of copies this device no longer keeps, deleted once the newer one got to its end, and of those that the
+	// person gave up (storage_copy_delete.go)
+	Left    [][]byte                     `json:"left,omitempty"`
+	Deleted [][]byte                     `json:"deleted,omitempty"`
+	Heard   map[string]*storageCopyHeard `json:"heard,omitempty"`
 	// this device's copy takes the holder's place, this device's person had one take it, and this device's part afterwards
 	// (storage_take_over.go)
 	Take  *storageTake      `json:"take,omitempty"`
@@ -296,7 +298,7 @@ func (self *Sidecar) storageCopiesRecord() (*storageCopiesRecord, error) {
 func (self *storageCopiesRecord) valid() bool {
 	return self.Version == storageCopiesVersion &&
 		(self.Own == nil || len(self.Own.Directory) == sha256.Size && len(self.Own.GenesisSha256) == sha256.Size) &&
-		!slices.ContainsFunc(self.Left, func(directory []byte) bool { return len(directory) != sha256.Size }) &&
+		!slices.ContainsFunc(slices.Concat(self.Left, self.Deleted), func(directory []byte) bool { return len(directory) != sha256.Size }) &&
 		(self.Take == nil || self.Take.valid()) && (self.Drive == nil || self.Drive.valid()) && (self.Part == nil || self.Part.valid())
 }
 
@@ -350,9 +352,12 @@ func (self *storageCopiesRecord) clone() *storageCopiesRecord {
 		own.Directory, own.GenesisSha256 = bytes.Clone(own.Directory), bytes.Clone(own.GenesisSha256)
 		copied.Own = &own
 	}
-	copied.Left = nil
+	copied.Left, copied.Deleted = nil, nil
 	for _, directory := range self.Left {
 		copied.Left = append(copied.Left, bytes.Clone(directory))
+	}
+	for _, directory := range self.Deleted {
+		copied.Deleted = append(copied.Deleted, bytes.Clone(directory))
 	}
 	copied.Heard = map[string]*storageCopyHeard{}
 	for key, heard := range self.Heard {
@@ -447,6 +452,15 @@ func (self *Sidecar) keepStorageCopy(ctx context.Context) time.Duration {
 	inUse, network := self.storageCopiesOf()
 	state, err := self.verifiedConfigState()
 	record, recordErr := self.storageCopiesRecord()
+	if recordErr == nil && len(record.Deleted) != 0 {
+		if err := self.removeStorageCopiesDeleted(ctx); err != nil {
+			return settings.LookInterval
+		}
+		if record.Own == nil {
+			copies.setOwn(nil)
+			copies.setDue(time.Time{}, 0)
+		}
+	}
 	if !network && err == nil && recordErr == nil {
 		// the network's storage is on our servers, or this device's is an island: a copy that all moved with goes
 		return self.leaveMovedStorageCopy(ctx, state, record)
@@ -458,19 +472,10 @@ func (self *Sidecar) keepStorageCopy(ctx context.Context) time.Duration {
 	holds := *inUse.HolderId == identity.SidecarId
 	designated, known := self.storageCopyDevices(state)
 	wanted := !holds && slices.Contains(designated, identity.SidecarId) && state.OwnersConsentedDevice(identity.SidecarId, self.clock.Now())
-	if record.Own != nil && (holds || !bytes.Equal(record.Own.GenesisSha256, inUse.GenesisSha256)) && record.Take == nil {
-		// the network's storage is this device's own, or another one: that copy is of no more use, and it goes once the storage
-		// in use shows all that it holds
-		if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
-			if record.Own != nil && record.Take == nil {
-				record.Left, record.Own = append(record.Left, record.Own.Directory), nil
-			}
-			return nil
-		}); err != nil {
-			return settings.LookInterval
-		}
-		copies.setOwn(nil)
-		record, _ = self.storageCopiesRecord()
+	if record.Own != nil && record.Take == nil && (holds || !bytes.Equal(record.Own.GenesisSha256, inUse.GenesisSha256)) {
+		// the network's storage is this device's own, or another one. That copy gets no pass any more: it goes once the storage in
+		// use shows all that it holds, or by the person's yes (storage_copy_delete.go), and a new one begins after it
+		wanted, known = false, true
 	}
 	switch {
 	case record.Own == nil && !wanted:
@@ -746,6 +751,7 @@ func (self *Sidecar) leaveStorageCopy(ctx context.Context) error {
 	}
 	copies := self.storageCopies()
 	copies.stateLock.Lock()
+	// what it said last stands until it is known again
 	ahead := copies.own != nil && copies.own.State == StorageCopyAhead
 	copies.stateLock.Unlock()
 	if !ahead {
@@ -792,14 +798,18 @@ func (self *Sidecar) storageHolderHasCopy(ctx context.Context, copied *storageCo
 		// never finished, so there was nothing here that anybody could have used
 		return true, nil
 	}
+	if inUse, network := self.storageCopiesOf(); network && !bytes.Equal(inUse.GenesisSha256, state.GenesisSha256) {
+		// a copy of another storage. The network may have left that one with nothing brought along, once its holder was lost, and
+		// nothing here says otherwise: only the person deletes it
+		return false, nil
+	}
 	snapshot, err := self.storageCopiesSnapshot(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer snapshot.Release()
 	if !bytes.Equal(snapshot.GenesisSha256(), state.GenesisSha256) {
-		// another store now: this copy is of one that the network left by a move, whose own proof stands for it
-		return true, nil
+		return false, nil
 	}
 	if !snapshot.state.OnChain(state.pin()) {
 		return false, nil
@@ -851,37 +861,7 @@ func (self *Sidecar) storageHolderHasCopies(ctx context.Context, left [][]byte) 
 
 // Deletes the copies this device no longer keeps. A kill part way leaves the rest to the next call.
 func (self *Sidecar) removeStorageCopiesLeft(ctx context.Context) error {
-	record, err := self.storageCopiesRecord()
-	if err != nil || len(record.Left) == 0 {
-		return err
-	}
-	component, identity := self.storageComponent(), self.currentIdentity()
-	if component == nil || !component.holdsStores() || identity == nil {
-		return errStorageNoEngines
-	}
-	storageFs, err := component.storesFs()
-	if err != nil {
-		return err
-	}
-	kept, err := self.storageStateRecord()
-	if err != nil {
-		return err
-	}
-	for _, directory := range record.Left {
-		if !slices.ContainsFunc(kept.StoresOwn, func(own storageStateOwnStore) bool { return bytes.Equal(own.Directory, directory) }) {
-			if err := removeStorageCopy(ctx, storageFs, StorageStoreDirectoryName(identity.NetworkId, directory)); err != nil {
-				self.log.Warningf("[storage]an old full copy was not deleted: %s", err)
-				return err
-			}
-		}
-		if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
-			record.Left = slices.DeleteFunc(record.Left, func(left []byte) bool { return bytes.Equal(left, directory) })
-			return nil
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return self.removeStorageCopyDirectories(ctx, func(record *storageCopiesRecord) *[][]byte { return &record.Left })
 }
 
 // The status's two fields for the storage page's row.
@@ -955,6 +935,7 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 		self.fillStorageCopyRow(row, answer, state, isDesignated)
 		row.CanAdd = owner && !isDesignated && answer != nil && answer.Keeps && !answer.leaves()
 		row.CanRemove = owner && isDesignated
+		row.CanDelete = row.ThisDevice && row.State == StorageCopyAhead && self.mayDeleteStorageCopy(record, state, sidecarId)
 		row.CanTakeOver = owner && isDesignated && row.MissingKnown && self.storageHolderLost(page) &&
 			now.Sub(time.UnixMilli(row.HeardAtMs)) <= self.storageCopies().settings.HeardTime && page.TakeOver == StorageTakeOverNone
 		page.Copies = append(page.Copies, row)
@@ -1084,6 +1065,10 @@ func (self *Sidecar) ActOnStorageCopies(ctx context.Context, act *StorageCopiesA
 	}
 	copies.actLock.Lock()
 	defer copies.actLock.Unlock()
+	if act.Act == StorageCopiesActDelete {
+		// also of a storage that isn't in use any more
+		return self.deleteStorageCopyAhead(*act.SidecarId)
+	}
 	inUse, network := self.storageCopiesOf()
 	if !network {
 		return errStorageCopiesOffered

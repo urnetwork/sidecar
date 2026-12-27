@@ -157,6 +157,15 @@ func (self *Sidecar) movedStorageCopy() *storageCopyAnswer {
 	return copies.own
 }
 
+func (self *Sidecar) mayDeleteMovedStorageCopy(thisId Id) bool {
+	record, err := self.storageCopiesRecord()
+	if err != nil {
+		return false
+	}
+	state, err := self.verifiedConfigState()
+	return err == nil && self.mayDeleteStorageCopy(record, state, thisId)
+}
+
 // The page's one row while the network's storage is on our servers: the copy that stays on this device.
 func (self *Sidecar) fillMovedStorageCopy(page *StorageCopies, thisId Id) {
 	answer := self.movedStorageCopy()
@@ -169,5 +178,6 @@ func (self *Sidecar) fillMovedStorageCopy(page *StorageCopies, thisId Id) {
 		SidecarId: thisId, Name: name, ThisDevice: true, Kind: StorageHolderDevice, State: answer.State,
 		ByteCount: answer.ByteCount, DoneByteCount: answer.DoneByteCount, RepoCount: answer.RepoCount,
 		CurrentAtMs: answer.CurrentAtMs, CheckedAtMs: answer.CheckedAtMs, HeardAtMs: self.clock.Now().UnixMilli(),
+		CanDelete: self.mayDeleteMovedStorageCopy(thisId),
 	})
 }
