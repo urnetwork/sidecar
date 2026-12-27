@@ -593,11 +593,9 @@ func TestEnclaveClientCreateTypedErrors(t *testing.T) {
 			refusal.Code != c.code || refusal.Reason != c.reason {
 			t.Errorf("%s: %v, %v", c.body, view, err)
 		}
-		// only an operator's hold is told as one, here and by the daemon to an app
-		data := newDaemonRpcErrorData(err)
-		if held := c.reason == "hold"; errors.Is(err, ErrComputeHold) != held || (data != nil) != held ||
-			held && (data.Reason != DaemonReasonComputeHold || !errors.Is(&DaemonRpcError{Message: err.Error(), Data: data}, ErrComputeHold)) {
-			t.Errorf("%s: a client of the daemon reads %+v", c.body, data)
+		// only an operator's hold is told as one, here and by the daemon to an app (daemon_client_hold_test.go)
+		if held := c.reason == "hold"; errors.Is(err, ErrComputeHold) != held {
+			t.Errorf("%s: told as an operator's hold: %v", c.body, !held)
 		}
 	}
 	for _, c := range []struct {
