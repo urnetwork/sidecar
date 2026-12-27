@@ -531,15 +531,6 @@ func (self *sidecarAct) CountersignedBytes() ([]byte, bool, error) {
 	return bytes.Clone(self.countersigned), presence, nil
 }
 
-// What the act does, for a browser's sheet: nil, so that nobody is asked, where its statements can't be said.
-func (self *sidecarAct) facts() []*ApprovalLine {
-	lines := self.sidecar.signedActFacts(self.statements)
-	if lines == nil {
-		return nil
-	}
-	return append(lines, self.adds...)
-}
-
 // The countersignature statement i carries: evidence with its act fields set.
 func (self *sidecarAct) countersignatureAt(evidence *bridge.WebAuthnEvidence, index int) (*bridge.WebAuthnEvidence, error) {
 	path, err := bridge.PresenceActPath(self.digests(), uint32(index))

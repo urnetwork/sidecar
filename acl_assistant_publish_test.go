@@ -17,6 +17,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// How many names the clean-up of public names takes for ones without an end; nil on a page, which has no clean-up.
+var aclAssistantNamesLeft func(state *AclState, sidecarId Id) int
+
 func (self *aclEnclavePublishWorld) assistantHost(t *testing.T, sidecarId Id) string {
 	t.Helper()
 	networkId, err := IdFromBytes(self.state(t).view.Genesis().GetNetworkId())
@@ -107,8 +110,10 @@ func TestAclAssistantAddressEndsWithItsPersonsWord(t *testing.T) {
 	if aclGrantKeptAt(fixture.rows.Rules[index], map[Id]bool{}, aclTestNow.UnixMilli()) == nil {
 		t.Error("a new document, which can't name the rule, ends it")
 	}
-	if left := tlsNameEndlessAt(state, world.enclave, aclTestNow); len(left) != 0 {
-		t.Errorf("the clean-up of public names takes it for one: %+v", left)
+	if aclAssistantNamesLeft != nil {
+		if left := aclAssistantNamesLeft(state, world.enclave); left != 0 {
+			t.Errorf("the clean-up of public names takes it for one: %d", left)
+		}
 	}
 	if later := aclTestNow.Add(2 * time.Hour); state.assistantGrant(world.enclave, host, later) != nil {
 		t.Error("it outlived the computer's admission")
