@@ -65,7 +65,7 @@ func TestEveryLimitHasItsWords(t *testing.T) {
 	// ur prints the errors as they are
 	for _, err := range []error{
 		&SidecarApiError{Route: "POST /network/enroll", Status: 402, QuotaRefusal: &QuotaRefusal{LimitKey: QuotaLimitKeyConcurrentClients, Limit: 4, Used: 4, Upgrade: true}},
-		(&sidecarApiResultError{ClientLimitExceeded: true, LimitKey: QuotaLimitKeyTopLevelClients, Limit: 100, Used: 100}).apiError("POST /network/auth-client"),
+		(&sidecarApiResultError{ClientLimitExceeded: true, LimitKey: QuotaLimitKeyConcurrentClients, Limit: 2000, Used: 2000}).apiError("POST /network/auth-client"),
 	} {
 		if words := err.Error(); strings.Contains(words, "_") || strings.Contains(words, "402") || !strings.HasPrefix(words, "Devices ") {
 			t.Errorf("ur says %q", words)
