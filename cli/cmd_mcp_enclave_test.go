@@ -19,7 +19,7 @@ type testEnclaveResolver struct{ network string }
 
 func (self *testEnclaveResolver) ResolveEnclave(ctx context.Context, network string) (*mcpbridge.EnclaveEndpoint, error) {
 	self.network = network
-	return &mcpbridge.EnclaveEndpoint{Url: "https://mcp.testnet.ur.network/mcp"}, nil
+	return &mcpbridge.EnclaveEndpoint{Url: "https://mcp.testnet.ur.example/mcp"}, nil
 }
 
 func TestUrMcpEnclave(t *testing.T) {

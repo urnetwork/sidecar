@@ -580,16 +580,16 @@ func (staticEvidence) Evidence(ctx context.Context) ([]byte, error) {
 func TestEndpointTakesOnlyItsOwnAudience(t *testing.T) {
 	future := time.Now().Add(time.Hour)
 	verifier := &fakeVerifier{claims: map[string]*TokenClaims{
-		"good":          {NetworkId: "net-1", Subject: "s", ClientId: "c", Audience: []string{"https://mcp.netx.ur.network"}, Expiry: future},
+		"good":          {NetworkId: "net-1", Subject: "s", ClientId: "c", Audience: []string{"https://mcp.netx.ur.example"}, Expiry: future},
 		"hosted":        {NetworkId: "net-1", Audience: []string{"https://mcp.bringyour.test"}, Expiry: future},
-		"other-network": {NetworkId: "net-2", Audience: []string{"https://mcp.netx.ur.network"}, Expiry: future},
-		"other-enclave": {NetworkId: "net-1", Audience: []string{"https://mcp.nety.ur.network"}, Expiry: future},
-		"expired":       {NetworkId: "net-1", Audience: []string{"https://mcp.netx.ur.network"}, Expiry: time.Now().Add(-time.Minute)},
+		"other-network": {NetworkId: "net-2", Audience: []string{"https://mcp.netx.ur.example"}, Expiry: future},
+		"other-enclave": {NetworkId: "net-1", Audience: []string{"https://mcp.nety.ur.example"}, Expiry: future},
+		"expired":       {NetworkId: "net-1", Audience: []string{"https://mcp.netx.ur.example"}, Expiry: time.Now().Add(-time.Minute)},
 	}}
 	var seen []*Session
 	endpoint := NewEndpoint(&EndpointConfig{
 		NetworkId:           "net-1",
-		Resource:            "https://mcp.netx.ur.network",
+		Resource:            "https://mcp.netx.ur.example",
 		AuthorizationServer: "https://auth.bringyour.test",
 		Scopes:              []string{"mcp:read", "mcp:enclave"},
 		Verifier:            verifier,
@@ -614,7 +614,7 @@ func TestEndpointTakesOnlyItsOwnAudience(t *testing.T) {
 			t.Fatal(err)
 		}
 		response.Body.Close()
-		if response.StatusCode == http.StatusUnauthorized && !strings.Contains(response.Header.Get("WWW-Authenticate"), "https://mcp.netx.ur.network/.well-known/oauth-protected-resource") {
+		if response.StatusCode == http.StatusUnauthorized && !strings.Contains(response.Header.Get("WWW-Authenticate"), "https://mcp.netx.ur.example/.well-known/oauth-protected-resource") {
 			t.Fatal("the challenge names no resource metadata")
 		}
 		return response.StatusCode
@@ -640,7 +640,7 @@ func TestEndpointTakesOnlyItsOwnAudience(t *testing.T) {
 		if response.StatusCode != http.StatusOK || len(body) == 0 {
 			t.Fatalf("%s: %d", path, response.StatusCode)
 		}
-		if path == ResourceMetadataPath && !strings.Contains(string(body), `"resource":"https://mcp.netx.ur.network"`) {
+		if path == ResourceMetadataPath && !strings.Contains(string(body), `"resource":"https://mcp.netx.ur.example"`) {
 			t.Fatalf("metadata %s", body)
 		}
 	}

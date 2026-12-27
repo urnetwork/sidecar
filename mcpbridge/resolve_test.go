@@ -63,20 +63,20 @@ func testHttpsExchange(t *testing.T, name string, rdata []byte) DnsExchange {
 
 func TestHttpsRecordResolverReadsTheEchConfigList(t *testing.T) {
 	echConfigList := []byte{0, 4, 0xfe, 0x0d, 0, 0}
-	resolver := &HttpsRecordResolver{Root: "ur.network", Exchange: testHttpsExchange(t, "mcp.testnet.ur.network.", testHttpsRdata(echConfigList))}
+	resolver := &HttpsRecordResolver{Root: "ur.example", Exchange: testHttpsExchange(t, "mcp.testnet.ur.example.", testHttpsRdata(echConfigList))}
 	endpoint, err := resolver.ResolveEnclave(context.Background(), "testnet")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if endpoint.Url != "https://mcp.testnet.ur.network/mcp" || !bytes.Equal(endpoint.EchConfigList, echConfigList) {
+	if endpoint.Url != "https://mcp.testnet.ur.example/mcp" || !bytes.Equal(endpoint.EchConfigList, echConfigList) {
 		t.Fatalf("resolved %+v", endpoint)
 	}
 
-	noEch := &HttpsRecordResolver{Root: "ur.network", Exchange: testHttpsExchange(t, "mcp.testnet.ur.network.", testHttpsRdata(nil))}
+	noEch := &HttpsRecordResolver{Root: "ur.example", Exchange: testHttpsExchange(t, "mcp.testnet.ur.example.", testHttpsRdata(nil))}
 	if endpoint, err := noEch.ResolveEnclave(context.Background(), "testnet"); err != nil || len(endpoint.EchConfigList) != 0 {
 		t.Fatalf("a record with no ech: %+v, %v", endpoint, err)
 	}
-	none := &HttpsRecordResolver{Root: "ur.network", Exchange: testHttpsExchange(t, "mcp.testnet.ur.network.", nil)}
+	none := &HttpsRecordResolver{Root: "ur.example", Exchange: testHttpsExchange(t, "mcp.testnet.ur.example.", nil)}
 	if endpoint, err := none.ResolveEnclave(context.Background(), "testnet"); err != nil || len(endpoint.EchConfigList) != 0 {
 		t.Fatalf("no record: %+v, %v", endpoint, err)
 	}
@@ -106,7 +106,7 @@ func testTruncatedAnswer(query []byte) ([]byte, error) {
 
 // An answer cut short is an error: read as no record, it would send the network's name in the clear.
 func TestHttpsRecordResolverRefusesACutAnswer(t *testing.T) {
-	resolver := &HttpsRecordResolver{Root: "ur.network", Exchange: func(ctx context.Context, query []byte) ([]byte, error) {
+	resolver := &HttpsRecordResolver{Root: "ur.example", Exchange: func(ctx context.Context, query []byte) ([]byte, error) {
 		return testTruncatedAnswer(query)
 	}}
 	if endpoint, err := resolver.ResolveEnclave(context.Background(), "testnet"); !errors.Is(err, ErrResolve) {
@@ -142,7 +142,7 @@ func testNameserverListen(t *testing.T) (net.PacketConn, net.Listener) {
 // whole of it over TCP. The query says how large a UDP answer it takes.
 func TestNameserverDnsExchangeReadsACutAnswerOverTcp(t *testing.T) {
 	packets, listener := testNameserverListen(t)
-	const name = "mcp.testnet.ur.network."
+	const name = "mcp.testnet.ur.example."
 	echConfigList := bytes.Repeat([]byte{0xe5}, 1300)
 	whole := testHttpsExchange(t, name, testHttpsRdata(echConfigList))
 	served := make(chan error, 2)
@@ -184,7 +184,7 @@ func TestNameserverDnsExchangeReadsACutAnswerOverTcp(t *testing.T) {
 		}
 		served <- err
 	}()
-	resolver := &HttpsRecordResolver{Root: "ur.network", Exchange: func(ctx context.Context, query []byte) ([]byte, error) {
+	resolver := &HttpsRecordResolver{Root: "ur.example", Exchange: func(ctx context.Context, query []byte) ([]byte, error) {
 		return nameserverDnsExchange(ctx, packets.LocalAddr().String(), query)
 	}}
 	endpoint, err := resolver.ResolveEnclave(context.Background(), "testnet")
