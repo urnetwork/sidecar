@@ -2,8 +2,9 @@
 
 // An executed DROP on the device it reaches (§11.7's rule and states rows, §11.11's Drops; D-CORE-19, FI-27, FS-89),
 // through the composition an app's member replica and ur daemon build: a host enrolled as the device and its EvsClient
-// bound to it. The device keeps a full mirror, which holds a drop's content back, and copies in a partial one, which
-// lose it. A DROP deletes a person's copies, so each test but the first says what it must leave.
+// bound to it. The device keeps a full mirror, which loses what evs answers is gone there, and copies in a partial one,
+// which lose all that the drop alone names. A DROP deletes a person's copies, so each test but the first says what it
+// must leave.
 
 package sidecar
 
@@ -39,6 +40,9 @@ type evsTestDropDevice struct {
 	// the segments listed versions alone name, and those another version names
 	listedOnly [][]byte
 	live       [][]byte
+	// what the last re-seed sent: the versions that came with a DROP's proof, and the segments by id
+	provenVersions []uint64
+	sentIds        [][]byte
 }
 
 // The device's copies outside its full mirror: a partial mirror, which takes each drop the device applies.
@@ -48,7 +52,8 @@ type evsTestDropCopies struct {
 
 func (self *evsTestDropCopies) ApplyExecutedDrop(ctx context.Context, drop *SidecarExecutedDrop) error {
 	copied := *drop
-	copied.Mirror = self.store
+	// a copy evs serves again is read again: only the full mirror is held to evs's answer
+	copied.Mirror, copied.Served = self.store, nil
 	return applyDropToMirror(ctx, &copied, &SidecarDropApplied{})
 }
 
@@ -254,7 +259,7 @@ func (self *evsTestDropDevice) serve(handle http.HandlerFunc) {
 }
 
 // Holds the device's copies to how many of the segments listed alone they have, and to every live one, and its full
-// mirror, synced before, to all of them.
+// mirror, synced before, to every live one and each listed one evs still serves.
 func (self *evsTestDropDevice) holds(t *testing.T, what string, listedCount int) {
 	t.Helper()
 	held := 0
@@ -262,8 +267,8 @@ func (self *evsTestDropDevice) holds(t *testing.T, what string, listedCount int)
 		if testDropHeld(t, self.copies.store, EvsMirrorSegmentKey(id)) {
 			held += 1
 		}
-		if !testDropHeld(t, self.mirror.Store(), EvsMirrorSegmentKey(id)) {
-			t.Errorf("%s: the full mirror lost a segment the drop lists", what)
+		if self.isServed(id) && !testDropHeld(t, self.mirror.Store(), EvsMirrorSegmentKey(id)) {
+			t.Errorf("%s: the full mirror lost a segment evs still serves", what)
 		}
 	}
 	if held != listedCount {
@@ -273,6 +278,28 @@ func (self *evsTestDropDevice) holds(t *testing.T, what string, listedCount int)
 		if !testDropHeld(t, self.copies.store, EvsMirrorSegmentKey(id)) || !testDropHeld(t, self.mirror.Store(), EvsMirrorSegmentKey(id)) {
 			t.Errorf("%s: a segment another version names went", what)
 		}
+	}
+}
+
+// Whether evs still serves the segment.
+func (self *evsTestDropDevice) isServed(id []byte) bool {
+	world := self.writer.world
+	world.stateLock.Lock()
+	defer world.stateLock.Unlock()
+	return !world.collectedIds[string(id)]
+}
+
+// Holds the full mirror to how many of the segments listed alone it has.
+func (self *evsTestDropDevice) mirrorHolds(t *testing.T, what string, listedCount int) {
+	t.Helper()
+	held := 0
+	for _, id := range self.listedOnly {
+		if testDropHeld(t, self.mirror.Store(), EvsMirrorSegmentKey(id)) {
+			held += 1
+		}
+	}
+	if held != listedCount {
+		t.Errorf("%s: the full mirror holds %d of the drop's segments, want %d", what, held, listedCount)
 	}
 }
 
@@ -286,8 +313,8 @@ func (self *evsTestDropDevice) states() []SidecarDropState {
 }
 
 // An owner's drop reaches this device: what its listed versions alone name goes from its copies, and with it nothing
-// that another version of the path, another path, or another repo holding the same object names. Its full mirror keeps
-// all of it. A sync after it, and one after a restart, delete nothing more and miss nothing.
+// that another version of the path, another path, or another repo holding the same object names. Its full mirror loses
+// the same, once evs has deleted it. A sync after it, and one after a restart, delete nothing more and miss nothing.
 func TestExecutedDropDeletesItsContentFromTheDevice(t *testing.T) {
 	device := newEvsTestDropDevice(t, true, nil)
 	other, err := device.reader.client.Mirror(evsTestId("another repo of the network"))
@@ -301,8 +328,13 @@ func TestExecutedDropDeletesItsContentFromTheDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	device.meets(t)
+	device.mirrorHolds(t, "before the drop", 4)
+	for _, id := range device.listedOnly {
+		device.deletes(id)
+	}
 	device.sync(t, "the sync that applies the drop", 1)
 	device.holds(t, "after the drop", 0)
+	device.mirrorHolds(t, "after the drop", 0)
 	if !testDropHeld(t, other, EvsMirrorSegmentKey(device.listedOnly[0])) {
 		t.Error("another repo's copy of the same object went")
 	}
@@ -310,6 +342,7 @@ func TestExecutedDropDeletesItsContentFromTheDevice(t *testing.T) {
 	device.open(t)
 	device.sync(t, "a sync after a restart", 0)
 	device.holds(t, "after a restart", 0)
+	device.mirrorHolds(t, "after a restart", 0)
 	if check, err := device.mirror.Check(t.Context()); err != nil || 0 < len(check.Failures) {
 		t.Errorf("the hash check after the drop: %+v, %v", check, err)
 	}
@@ -510,22 +543,22 @@ func TestDropWaitsWhileTheMirrorLacksAVersion(t *testing.T) {
 	if err := device.mirror.Store().Remove(key); err != nil {
 		t.Fatal(err)
 	}
-	waiting := func(what string, count int, heldBackCount int) {
+	waiting := func(what string, count int) {
 		t.Helper()
 		coverage, err := device.mirror.Coverage(t.Context())
-		if err != nil || coverage.WaitingDropCount != count || coverage.HeldBackDropCount != heldBackCount {
+		if err != nil || coverage.WaitingDropCount != count {
 			t.Errorf("%s: %+v, %v", what, coverage, err)
 		}
 	}
 	device.sync(t, "a mirror lacking another path's record", 0)
 	device.holds(t, "a mirror lacking another path's record", 4)
-	waiting("a drop that waits", 1, 0)
+	waiting("a drop that waits", 1)
 	if err := device.mirror.Store().Put(key, bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
 	device.sync(t, "the mirror whole again", 1)
 	device.holds(t, "the mirror whole again", 0)
-	waiting("a drop the full mirror holds back", 0, 1)
+	waiting("a drop applied", 0)
 }
 
 // Another ref names what the drop lists. A mirror that lacks a record of that ref cannot know it, so the drop waits;
@@ -813,6 +846,54 @@ func TestDropStoppedPartWayIsFinishedByTheNextSync(t *testing.T) {
 	device.open(t)
 	device.sync(t, "the sync after it", 1)
 	device.holds(t, "finished", 0)
+}
+
+// A sync that fails once it took the DROP's version, on a branch it reads after it, keeps the drop for the next one, which
+// applies it though it never walks that version again: the full mirror does not keep what its owner dropped.
+func TestDropIsAppliedAfterASyncThatFailedPastIt(t *testing.T) {
+	device := newEvsTestDropDevice(t, true, nil)
+	world := device.writer.world
+	refKey, err := NewEvsRefKey(evsTestRepoKey(world.repoId, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a branch that a sync reads after the main ref: refs go by id
+	branch := (*evsTestWorld)(nil)
+	for i := 0; branch == nil; i += 1 {
+		name := fmt.Appendf(nil, "a branch %d", i)
+		refId, err := EvsRefId(refKey, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if 0 < refId.Cmp(world.refId) {
+			branch = world.otherRef(name)
+		}
+	}
+	branch.omitVersion = branch.push(&evsTestChange{path: "notes/branch.md", content: evsTestDropContent("on the branch"), segment: true})
+	for _, id := range device.listedOnly {
+		device.deletes(id)
+	}
+	// the versions' segments were taken in before the drop's job ran
+	world.stateLock.Lock()
+	collectedIds := world.collectedIds
+	world.collectedIds = nil
+	world.stateLock.Unlock()
+	if _, err := device.mirror.Sync(t.Context()); err == nil {
+		t.Fatal("a sync of a branch with a version left out of its log succeeded")
+	}
+	world.stateLock.Lock()
+	world.collectedIds = collectedIds
+	world.stateLock.Unlock()
+	headVersion, _ := world.head()
+	if held, ok, err := device.mirror.Store().Ref(world.refId); err != nil || !ok || held.Version != headVersion {
+		t.Fatalf("the sync that failed took the main ref to %+v, %v, the head at %d", held, err, headVersion)
+	}
+	device.mirrorHolds(t, "the sync that failed", 4)
+	branch.omitVersion = 0
+	device.open(t)
+	device.sync(t, "the sync after it", 1)
+	device.mirrorHolds(t, "the sync after it", 0)
+	device.holds(t, "the sync after it", 0)
 }
 
 // Each device of a person applies a drop to what it holds itself, when it next syncs: one that was offline when the drop

@@ -1,16 +1,19 @@
 //go:build !sidecar_http && !ios_extension && !js
 
-// What a full mirror's versions name and it does not hold (evs_mirror_cited.go), and the content of dropped versions it
-// holds back (EvsMirrorStore.RemoveDropped): a mirror never counts as whole without its content, and always sends evs
-// its history back after a drop.
+// What a full mirror's versions name and it does not hold (evs_mirror_cited.go), and the content of dropped versions,
+// which it gives up (EvsMirrorStore.RemoveDropped): a mirror never counts as whole without its content, and always sends
+// evs its history back after a drop, without what the drop took.
 
 package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -227,9 +230,11 @@ func TestEvsMirrorCountsWhatItsStateDoesNotName(t *testing.T) {
 	}
 }
 
-// Sends the mirror's history back to an evs that lost all of it, and answers how far each ref went.
+// Sends the mirror's history back to an evs that lost all of it, and answers how far each ref went. The device keeps
+// which versions were sent with a DROP's proof, and the segments sent.
 func (self *evsTestDropDevice) reseeds(t *testing.T) *EvsReseedResult {
 	t.Helper()
+	self.provenVersions, self.sentIds = nil, nil
 	self.serve(func(writer http.ResponseWriter, request *http.Request) {
 		body, _ := io.ReadAll(request.Body)
 		answer := proto.Message(&protocol.EvsUploadReceipt{})
@@ -238,12 +243,22 @@ func (self *evsTestDropDevice) reseeds(t *testing.T) *EvsReseedResult {
 			if err := proto.Unmarshal(body, asked); err != nil {
 				t.Error(err)
 			}
-			statement, err := ParseEvsStatementFormat2(asked.GetStatement())
-			if err != nil {
-				t.Error(err)
-				return
+			if end := asked.GetEnd(); end != nil {
+				answer = &protocol.EvsPushReply{Version: end.GetVersion()}
+			} else {
+				statement, err := ParseEvsStatementFormat2(asked.GetStatement())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				answer = &protocol.EvsPushReply{Version: statement.Push.GetBaseVersion() + 1}
+				if 0 < len(asked.GetDrops()) {
+					self.provenVersions = append(self.provenVersions, statement.Push.GetBaseVersion()+1)
+				}
 			}
-			answer = &protocol.EvsPushReply{Version: statement.Push.GetBaseVersion() + 1}
+		} else if strings.Contains(request.URL.Path, "/segments/") {
+			sum := sha256.Sum256(body)
+			self.sentIds = append(self.sentIds, sum[:])
 		}
 		reply, _ := proto.Marshal(answer)
 		writer.Write(reply)
@@ -256,16 +271,18 @@ func (self *evsTestDropDevice) reseeds(t *testing.T) *EvsReseedResult {
 	return result
 }
 
-// A full mirror sends evs its whole history back after a drop, up to today's version: it held the drop back, kept every
-// segment it lists, and still does after a restart, with evs asked of the drop no more.
+// A full mirror gives up what a drop took and sends evs its whole history back all the same, up to today's version: each
+// version whose content went goes with the DROP that took it, no segment of one is sent, and evs is asked of the drop no
+// more after a restart.
 func TestFullMirrorReseedsPastADrop(t *testing.T) {
 	device := newEvsTestDropDevice(t, true, nil)
 	device.meets(t)
-	device.sync(t, "the sync that proves the drop", 1)
-	device.holds(t, "the sync that proves the drop", 0)
 	for _, id := range device.listedOnly {
 		device.deletes(id)
 	}
+	device.sync(t, "the sync that proves the drop", 1)
+	device.holds(t, "the sync that proves the drop", 0)
+	device.mirrorHolds(t, "the sync that proves the drop", 0)
 	if _, err := device.writer.write(t, "notes/later.md", evsTestDropContent("written after the drop")); err != nil {
 		t.Fatal(err)
 	}
@@ -286,20 +303,31 @@ func TestFullMirrorReseedsPastADrop(t *testing.T) {
 		t.Fatalf("the hash check: %+v, %v", check, err)
 	}
 	coverage, ref := device.covers(t, device.writer.world)
-	if !coverage.Full || !ref.Mirrored || coverage.WaitingDropCount != 0 || coverage.HeldBackDropCount != 1 {
+	if len(coverage.Reasons) != 0 || len(coverage.DroppedReasons) != 1 || ref.DroppedLackingVersion == 0 || ref.MirroredVersion != ref.HeadVersion || coverage.WaitingDropCount != 0 {
 		t.Errorf("coverage: %+v, %+v", coverage, ref)
 	}
-	if lines := coverage.dropLines(); len(lines) != 1 || !strings.Contains(lines[0], "1 done, their content kept in this full mirror: evs cannot take a version back without it yet") {
-		t.Errorf("the status lines of the drop held back: %q", lines)
+	if lines := coverage.dropLines(); len(lines) != 0 {
+		t.Errorf("the status lines of a drop applied: %q", lines)
 	}
 	headVersion, _ := device.writer.world.head()
 	result := device.reseeds(t)
 	if len(result.Refs) != 1 || result.Refs[0].Stopped != nil || result.Refs[0].Version != headVersion {
 		t.Fatalf("re-seeded to %+v, the head at %d", result.Refs[0], headVersion)
 	}
+	if !result.Whole() || result.LackingCount != 0 || len(device.provenVersions) != 4 {
+		t.Errorf("a re-seed past a drop: %+v, versions %v sent with its proof", result, device.provenVersions)
+	}
+	for _, id := range device.sentIds {
+		if slices.ContainsFunc(device.listedOnly, func(listed []byte) bool { return bytes.Equal(listed, id) }) {
+			t.Errorf("a segment the drop took was sent: %x", id)
+		}
+	}
+	if len(device.sentIds) == 0 {
+		t.Error("no segment was sent")
+	}
 	state, err := device.mirror.loadState()
 	if err != nil || len(state.PendingDrops) != 1 || !state.PendingDrops[0].Executed || !bytes.Equal(state.PendingDrops[0].DropId[:], device.status.GetDropId()) {
-		t.Errorf("the drop held back: %+v, %v", state, err)
+		t.Errorf("the drop applied: %+v, %v", state, err)
 	}
 }
 
@@ -389,26 +417,32 @@ func TestEvsMirrorAsksForNothingADropTook(t *testing.T) {
 	}
 }
 
-// The kind of the store decides what a drop takes: a partial mirror loses the copy, one that holds a ref or that a full
-// sync opened keeps it, as does one whose segment a queued write holds.
-func TestRemoveDroppedIsHeldToTheKindOfMirror(t *testing.T) {
+// A drop takes its copy of every kind of mirror, but one whose segment a queued write holds: a partial mirror keeps that
+// until it is evicted, and a full one, which evicts nothing, has the drop wait for the write.
+func TestRemoveDroppedLeavesWhatAQueuedWriteHolds(t *testing.T) {
 	repoId := evsTestId("drop repo")
 	body, id := testDropSegment("listed")
 	key := EvsMirrorSegmentKey(id)
+	queued := func(store *EvsMirrorStore) error {
+		admission := EvsMirrorSegmentAdmission{RepoId: repoId, SegmentId: [32]byte(id), AdmissionId: evsTestId("admission")}
+		return store.putCachedSegment(admission, bytes.NewReader(body))
+	}
 	for what, test := range map[string]struct {
 		prepare func(store *EvsMirrorStore) error
 		removed bool
+		waits   bool
 	}{
 		"a partial mirror": {prepare: func(store *EvsMirrorStore) error { return nil }, removed: true},
 		"a mount's":        {prepare: func(store *EvsMirrorStore) error { store.protectContents(); return nil }, removed: true},
-		"a full sync's":    {prepare: func(store *EvsMirrorStore) error { store.keepFull(); return nil }},
+		"a full sync's":    {prepare: func(store *EvsMirrorStore) error { store.keepFull(); return nil }, removed: true},
 		"one that holds a ref": {prepare: func(store *EvsMirrorStore) error {
 			return store.RaiseRef(&EvsMirrorRef{RefId: evsTestId("ref"), Version: 1})
-		}},
-		"one with a queued write": {prepare: func(store *EvsMirrorStore) error {
-			admission := EvsMirrorSegmentAdmission{RepoId: repoId, SegmentId: [32]byte(id), AdmissionId: evsTestId("admission")}
-			return store.putCachedSegment(admission, bytes.NewReader(body))
-		}},
+		}, removed: true},
+		"one with a queued write": {prepare: queued},
+		"a full one with a queued write": {prepare: func(store *EvsMirrorStore) error {
+			store.keepFull()
+			return queued(store)
+		}, waits: true},
 	} {
 		store := evsTestMirror(t, newEvsTestStore(t), repoId)
 		if err := store.Put(key, bytes.NewReader(body)); err != nil {
@@ -418,7 +452,7 @@ func TestRemoveDroppedIsHeldToTheKindOfMirror(t *testing.T) {
 			t.Fatalf("%s: %v", what, err)
 		}
 		removed, err := store.RemoveDropped(key)
-		if err != nil || removed != test.removed || testDropHeld(t, store, key) == test.removed {
+		if errors.Is(err, ErrEvsMirrorSegmentQueued) != test.waits || (err != nil) != test.waits || removed != test.removed || testDropHeld(t, store, key) == test.removed {
 			t.Errorf("%s: removed %t, %v", what, removed, err)
 		}
 	}

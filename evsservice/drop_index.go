@@ -194,7 +194,19 @@ func (self *DropIndex) Body(ctx context.Context, cluster sidecar.BlobCluster, re
 		defer self.stateLock.Unlock()
 		self.readCount += 1
 	}()
-	record, err := ReadRecordLocated(ctx, self.records, self.locator, cluster, repoId, refId, entry.Place)
+	body, err := readDropBody(repoId, refId, version, entry, func(place *protocol.EvsPlace) (*sidecar.EvsBatchRecord, error) {
+		return ReadRecordLocated(ctx, self.records, self.locator, cluster, repoId, refId, place)
+	})
+	if err != nil {
+		return nil, err
+	}
+	self.put(key, body, body.byteCount())
+	return body, nil
+}
+
+// The DROP committed at version of refId, whose window entry is entry, from its record as readRecord gives it.
+func readDropBody(repoId sidecar.Id, refId sidecar.Id, version uint64, entry *sidecar.EvsWindowEntry, readRecord func(place *protocol.EvsPlace) (*sidecar.EvsBatchRecord, error)) (*DropBody, error) {
+	record, err := readRecord(entry.Place)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +236,7 @@ func (self *DropIndex) Body(ctx context.Context, cluster sidecar.BlobCluster, re
 		if err != nil {
 			return nil, err
 		}
-		partRecord, err := ReadRecordLocated(ctx, self.records, self.locator, cluster, repoId, refId, parts[0].Place)
+		partRecord, err := readRecord(parts[0].Place)
 		if err != nil {
 			return nil, err
 		}
@@ -241,12 +253,10 @@ func (self *DropIndex) Body(ctx context.Context, cluster sidecar.BlobCluster, re
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvsStatementMismatch, err)
 	}
-	body := &DropBody{
+	return &DropBody{
 		RefId: refId, Version: version, PushId: entry.PushId, Place: entry.Place,
 		Statement: statement.Bytes, Body: bodyBytes, Lists: lists,
-	}
-	self.put(key, body, body.byteCount())
-	return body, nil
+	}, nil
 }
 
 // A part record's DROP body, section 9 of its sections slice; empty for a part that carries none.

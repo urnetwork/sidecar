@@ -250,6 +250,7 @@ evs_read.go
 evs_read_access.go
 evs_read_along.go
 evs_read_extension.go
+evs_read_lacking.go
 evs_read_resume.go
 evs_reconstruct.go
 evs_record.go
@@ -257,6 +258,7 @@ evs_ref.go
 evs_refusal.go
 evs_replay.go
 evs_repo.go
+evs_reseed_absent.go
 evs_reseed_record.go
 evs_sealed_fields.go
 evs_search_notes.go

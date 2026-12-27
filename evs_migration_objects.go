@@ -231,6 +231,20 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 			if err != nil {
 				return err
 			}
+			if !dropped && self.mirror.client.format2Reader() != nil {
+				// versionless content the source itself got back without (evs_reseed_lost.go)
+				without, err := evsVersionlessAlone(content.EachChange, object.Id)
+				if err == nil && without {
+					without, err = store.cameWithout(statement.Statement, object.Id, true)
+				}
+				if err != nil {
+					return err
+				}
+				if without {
+					self.result.LostMissingCount++
+					continue
+				}
+			}
 			if !dropped {
 				name, _ := key.Name()
 				return self.migrationListAgain(ctx, head, fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name))

@@ -17,6 +17,9 @@
 //	          what evs takes a slot by; evs strips what its ERASEs cover (QD-096)
 //	statement with SignReseed, for each ref re-seeded as far as the mirror holds it, a Signed EvsReseed over that
 //	          head, which a reader whose pin lies above it accepts the shorter history under (§11.6)
+//	end       for each ref with no such statement, an end that signs nothing: evs answers either with the versions
+//	          that came back without their content and that nothing in the ref's history explains, which are lost
+//	          (evs_reseed_lost.go)
 //
 // Every call is retried with the same bytes while evs answers a refusal that refuses nothing or nothing at all. A
 // segment's bytes stream from seg/ on each attempt, never held whole (R-EVS-14, owner decision 814), and a mirror file
@@ -37,8 +40,9 @@
 // path re-seeds content only for versions this device holds. A version whose path a later version the mirror holds
 // writes or removes is replaced: its kind-5 content the mirror no longer holds is not sent, and the version goes as its
 // statement and entry versions, which read `collected`, as do its staged segments, which no later version cites. A
-// version no held version replaces sends its kind-5 content, and a kind-5 segment the mirror lacks for it stops the ref
-// as any missing segment does; its staged segments, which ride its record's tail in the mirror, or lie in its seg/ where
+// version no held version replaces sends its kind-5 content, and goes without a kind-5 segment the mirror lacks for it,
+// which evs then reports lost unless another device sends it (evs_reseed_lost.go); its staged segments, which ride its
+// record's tail in the mirror, or lie in its seg/ where
 // the record came without them, and ride in no reseed call, go first through PUT .../segments as ordinary kind-5
 // uploads. A stale mirror's upload of what another device's
 // re-seed replaced is refused by evs at the version's call, 409 VERSIONING, and that ref stops there: such a mirror
@@ -185,6 +189,11 @@ type EvsReseedRef struct {
 	Chain   [32]byte
 	// Why the walk stopped below MirrorVersion; nil when the ref went whole.
 	Stopped error
+	// The versions evs says stand without their content with nothing in the ref's history to explain it, the first
+	// EvsReseedLossesMaxCount of LostCount, and why evs could not say (evs_reseed_lost.go).
+	Lost      []*EvsReseedLost
+	LostCount uint64
+	EndError  error
 	// The Signed EvsReseed filed over Version, and why none was when SignReseed asked for one.
 	Filed     bool
 	FileError error
@@ -207,6 +216,9 @@ type EvsReseedResult struct {
 	// sent, which those versions read `collected` without.
 	StagedCount    int
 	CollectedCount int
+	// Versionless segments of a path's newest version that the mirror lacks, the version sent without them: each is
+	// lost unless another device sends it (evs_reseed_lost.go).
+	LackingCount int
 	// Segments and slots left out since DROPs whose window passed took every version naming them
 	// (evs_reseed_dropped.go).
 	DroppedCount int
@@ -216,14 +228,23 @@ type EvsReseedResult struct {
 	ArrivedVersionCount uint64
 }
 
-// Whether every ref went as far as the mirror holds it and every slot was taken.
-func (self *EvsReseedResult) Whole() bool {
+// How many versions came back without their content with nothing in their history to explain it.
+func (self *EvsReseedResult) LostCount() uint64 {
+	count := uint64(0)
 	for _, ref := range self.Refs {
-		if ref.Stopped != nil || ref.FileError != nil {
-			return false
-		}
+		count += ref.LostCount
 	}
-	return len(self.Slots) == 0
+	return count
+}
+
+// Whether every ref went as far as the mirror holds it with nothing of it lost, and every slot was taken.
+func (self *EvsReseedResult) Whole() bool {
+	return self.Returned() && self.LostCount() == 0 && !slices.ContainsFunc(self.Refs, func(ref *EvsReseedRef) bool { return ref.EndError != nil })
+}
+
+// Whether everything the mirror holds went, whatever of it evs reports lost: this device has nothing more to send.
+func (self *EvsReseedResult) Returned() bool {
+	return len(self.Slots) == 0 && !slices.ContainsFunc(self.Refs, func(ref *EvsReseedRef) bool { return ref.Stopped != nil || ref.FileError != nil })
 }
 
 // The repo's groups step, before its walk: placed afresh, its group's form and ladder re-formed, and activated, after
@@ -423,6 +444,12 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 			}
 		}
 	}
+	if args.MigrationId == (Id{}) {
+		if err := run.endRefs(ctx); err != nil {
+			return run.result, err
+		}
+		run.nameLost(ctx)
+	}
 	return run.result, nil
 }
 
@@ -565,6 +592,13 @@ func (self *evsReseedRun) reseedVersion(ctx context.Context, ref *EvsReseedRef, 
 				if dropped {
 					continue
 				}
+				without, lookupErr := self.goesWithout(statement, walk, object.Id)
+				if lookupErr != nil {
+					return lookupErr
+				}
+				if without {
+					continue
+				}
 			}
 			if err != nil {
 				return err
@@ -590,18 +624,36 @@ func (self *evsReseedRun) reseedVersion(ctx context.Context, ref *EvsReseedRef, 
 				if dropped {
 					continue
 				}
+				without, lookupErr := self.goesWithout(statement, walk, object.Id)
+				if lookupErr != nil {
+					return lookupErr
+				}
+				if without {
+					continue
+				}
 			}
 			if err != nil {
 				return err
 			}
 		}
 	}
-	held.drops = self.refDrops(ref).proofsOf(took)
-	var reply *protocol.EvsPushReply
-	if statement.Push.GetPartCount() == 0 {
-		reply, err = self.post(ctx, &protocol.EvsReseedRequest{Statement: statementBytes, Payload: held.payload, Drops: held.drops})
-	} else {
-		reply, err = self.sendParts(ctx, held)
+	send := func() (*protocol.EvsPushReply, error) {
+		held.drops = self.refDrops(ref).proofsOf(took)
+		if statement.Push.GetPartCount() == 0 {
+			return self.post(ctx, &protocol.EvsReseedRequest{Statement: statementBytes, Payload: held.payload, Drops: held.drops})
+		}
+		return self.sendParts(ctx, held)
+	}
+	reply, err := send()
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE) {
+		// a segment an earlier version brought and evs no longer holds (evs_reseed_lost.go)
+		mended, mendErr := self.mendCited(ctx, ref, version, held, walk, took)
+		if mendErr != nil {
+			return fmt.Errorf("%w: %w", err, mendErr)
+		}
+		if mended {
+			reply, err = send()
+		}
 	}
 	if err != nil {
 		return err
@@ -974,5 +1026,6 @@ func (self *evsReseedRun) fileReseed(ctx context.Context, ref *EvsReseedRef, inc
 	if reply.GetVersion() != ref.Version {
 		return fmt.Errorf("%w: a reseed filed at %d, signed over %d", ErrEvsReseedVersion, reply.GetVersion(), ref.Version)
 	}
-	return nil
+	ref.Lost, ref.LostCount, err = evsReseedLossesOf(reply)
+	return err
 }

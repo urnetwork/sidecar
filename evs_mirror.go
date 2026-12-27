@@ -290,6 +290,8 @@ type EvsMirrorSyncResult struct {
 	// evs withholds for one (evs_mirror_format2.go).
 	ReplacedMissingCount int
 	DroppedMissingCount  int
+	// Versionless segments a move's source got back without after a loss (evs_reseed_lost.go).
+	LostMissingCount int
 }
 
 // The missing objects this sync found, deduplicated by family and name.
@@ -316,8 +318,8 @@ func (self *evsMirrorMissingSet) add(missing *EvsMirrorMissing) {
 
 // Brings the mirror to the head of every ref evs lists: the erasure ref and its ERASEs first, then every other ref,
 // then the slots an ERASE emptied read again. A ref whose head evs answers below the mirror is alarmed and kept as it
-// is. Answers what changed; an error leaves what was held and the state of the last whole sync, but for the slots an ERASE
-// taken since left to be read again.
+// is. Answers what changed; an error leaves what was held and the state of the last whole sync, but for what the versions
+// taken since left to later syncs (keepWalked).
 func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	self.runLock.Lock()
 	defer self.runLock.Unlock()
@@ -782,9 +784,9 @@ func (self *evsMirrorRun) syncRef(
 	if err := self.reconcileCacheCancels(ctx, head, recordsThrough, endpoint); err != nil {
 		return nil, err
 	}
-	if 0 < complete && refId == EvsErasureRefId(mirror.repoId) {
-		// no later sync applies these ERASEs once the ref is raised
-		if err := self.keepErasures(); err != nil {
+	if 0 < complete {
+		// no later sync walks these versions once the ref is raised
+		if err := self.keepWalked(); err != nil {
 			return nil, err
 		}
 	}
@@ -1993,17 +1995,29 @@ func (self *evsMirrorRun) stripSlot(slotId []byte, keyIndexes []uint32) (keyCoun
 	return len(slot.GetKeys()), true, store.Put(key, bytes.NewReader(stripped))
 }
 
-// Keeps what the ERASEs walked so far left in the state of the last whole sync, durably, for no later sync walks them
-// once the ref is raised, though this one fails or stops before its end: the slots emptied and the slots to be read from
-// evs, which would else count as missing for good, and the ERASEs that wait.
-func (self *evsMirrorRun) keepErasures() error {
+// Keeps what the versions walked so far left in the state of the last whole sync, durably, for no later sync walks them
+// once the ref is raised, though this one fails or stops before its end. Of the ERASEs: the slots emptied and the slots
+// to be read from evs, which would else count as missing for good, and the ERASEs that wait. Of the DROPs: each one met,
+// which would else never be applied here, so that a full mirror kept what its owner dropped, and what of a ref's dropped
+// content was never held.
+func (self *evsMirrorRun) keepWalked() error {
 	state, err := self.mirror.loadState()
+	if err != nil {
+		return err
+	}
+	before, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
 	state.ErasedSlotIds = evsMirrorSortedKeys(self.erasedSlotIds)
 	state.StaleSlotIds = evsMirrorSortedKeys(self.staleSlotIds)
 	state.WaitingErasures = self.waiting
+	state.PendingDrops = self.drops
+	state.DroppedLacking = self.droppedLackings()
+	after, err := json.Marshal(state)
+	if err != nil || bytes.Equal(before, after) {
+		return err
+	}
 	return self.mirror.saveState(state)
 }
 

@@ -27,7 +27,10 @@
 //	           not stored (QD-096)
 //	statement  {statement} alone, a Signed EvsReseed: kept at reseed/<repo>/<ref> once it names the ref's current head
 //	           and a repo admin of evs's newest state signed it, and served with the head to a read whose pin is above
-//	           it (read.go), which is how a reader's AcceptReseed gets it
+//	           it (read.go), which is how a reader's AcceptReseed gets it. Its 200 says what of the ref is lost
+//	end        {end: ref_id, version, chain}: the device has sent all it holds of the ref, and signs nothing. Its 200
+//	           says what of the ref up to that head came back without its content and nothing in the ref's history
+//	           explains (reseed_absent.go): 409 BASE_STALE where the head is another by now. It writes nothing
 //
 // What the reseed mode skips of a push's checks, each of which a site loss makes impossible: 5b's time window and
 // TIME_STALE; 5b's binding of the statement to the token, since an admin's device re-seeds other signers' pushes; 5c's
@@ -161,6 +164,12 @@ type reseedAttempt struct {
 	format2 *reseedFormat2Segments
 	// the DROPs that prove what the push comes without (reseed_dropped.go)
 	drops []*reseedDrop
+	// what the push comes back without (reseed_absent.go): whether seg/ holds each cited segment asked for, what 5h's
+	// newest run found absent, and the EvsReseedAbsent its record carries, made once
+	citedHeld     map[[sha256.Size]byte]bool
+	absent        *reseedAbsentContent
+	absentEncoded bool
+	absentBytes   []byte
 }
 
 // Whether a call is a part call or a seal call of a push in parts, by the fields only those carry (QD-836).
@@ -189,6 +198,13 @@ func (self *EvsEngine) serveReseed(request *EvsRequest) {
 	}
 	partCall, sealCall := reseedCallForm(body)
 	switch {
+	case body.GetEnd() != nil:
+		if len(body.GetStatement()) != 0 || len(body.GetPayload()) != 0 || len(body.GetSlotId()) != 0 || len(body.GetSlot()) != 0 || partCall || sealCall {
+			request.Refuse(newEvsCheckRefusal(EvsCheckReasonInvalid, "the end of a re-seed beside another call").Reply(sidecar.Id{}))
+			return
+		}
+		request.Note("end")
+		self.serveReseedEnd(request, body.GetEnd())
 	case len(body.GetSlotId()) != 0 || len(body.GetSlot()) != 0:
 		if len(body.GetPayload()) != 0 || partCall || sealCall {
 			request.Refuse(newEvsCheckRefusal(EvsCheckReasonInvalid, "a slot and a push in one call").Reply(sidecar.Id{}))
@@ -886,10 +902,12 @@ func (self *pushAttempt) runReseedPart() *pushOutcome {
 // of the new-objects list is one seg/ holds at its padded size, else 409 SEGMENT_GONE, on which the device uploads it
 // and sends the push again; every segment a new version names is one of those or appears in a version step 4 read;
 // every slot a new version names is one the push introduces or one a version step 4 read names, on a deposit ref only
-// one it introduces. An ERASE's and a CLOSURE's own slot rules are not run: slots come last.
+// one it introduces. An ERASE's and a CLOSURE's own slot rules are not run: slots come last. What may stand absent, new
+// or cited, is gathered for the push's record (reseed_absent.go).
 func (self *pushAttempt) checkReseedObjects(view *PushView) *EvsCheckRefusal {
 	push := view.Statement.Push
 	newSegments := map[[32]byte]bool{}
+	absentSegments := map[[32]byte]bool{}
 	newSlots := map[sidecar.Id]bool{}
 	for _, object := range view.Payload.NewObjects {
 		switch object.Kind {
@@ -907,9 +925,11 @@ func (self *pushAttempt) checkReseedObjects(view *PushView) *EvsCheckRefusal {
 			switch {
 			case !held && self.reseed.format2.mayBeAbsent(segmentId):
 				// a versionless version's content no device held: the version reads `collected` once replaced
+				absentSegments[segmentId] = true
 				continue
 			case !held && self.reseedSegmentDropped(view.Payload, segmentId):
 				// a DROP took every version naming it, and its job the segment (reseed_dropped.go)
+				absentSegments[segmentId] = true
 				newSegments[segmentId] = true
 				continue
 			case !held:
@@ -930,14 +950,26 @@ func (self *pushAttempt) checkReseedObjects(view *PushView) *EvsCheckRefusal {
 		return refusal
 	}
 	deposit := protocol.EvsRefKind(push.GetRefKind()) == protocol.EvsRefKind_EVS_REF_DEPOSIT
+	pathEpoch := max(1, push.GetPathEpoch())
+	absent := &reseedAbsentContent{}
 	for _, change := range view.Payload.Changes {
-		if !change.WritesEntry() || change.Elided || evsCitesElided(view, change.TokenPath) {
-			// what the version names, or its base named, is gone with an entry a DROP took (reseed_dropped.go)
+		if !change.WritesEntry() {
 			continue
 		}
 		entry, err := parseEvsEntryVersion(change.EntryVersion)
 		if err != nil {
 			return newEvsCheckRefusal(EvsCheckReasonInvalid, "an entry version that does not parse")
+		}
+		proof := self.reseed.proofOf(pathEpoch, change.TokenPath, entry.GetVersion())
+		if change.Elided {
+			// what the version names is gone with an entry a DROP took (reseed_dropped.go)
+			absent.elided(proof)
+			continue
+		}
+		// what a base a DROP took names, evs cannot read: a segment stands or falls by seg/ alone
+		citesElided := evsCitesElided(view, change.TokenPath)
+		if refusal := self.checkReseedCited(view, change.TokenPath, entry, proof, newSegments, absentSegments, absent); refusal != nil {
+			return refusal
 		}
 		for _, locator := range entry.GetChain() {
 			switch protocol.EvsLocatorKind(locator.GetKind()) {
@@ -947,7 +979,7 @@ func (self *pushAttempt) checkReseedObjects(view *PushView) *EvsCheckRefusal {
 				}
 				segmentId := [32]byte(locator.GetId())
 				// a kind-5 segment its path's own newest version names unstaged is adopted as kind 1 (check_objects.go)
-				if !newSegments[segmentId] && !citedSegments[segmentId] && !evsAdoptsKind5(view, change.TokenPath, segmentId) {
+				if !newSegments[segmentId] && !citedSegments[segmentId] && !citesElided && !evsAdoptsKind5(view, change.TokenPath, segmentId) {
 					refusal := newEvsCheckRefusal(EvsCheckReasonSegmentUnknown, "a segment neither held nor named by a version read")
 					refusal.Paths = []sidecar.EvsTokenPath{change.TokenPath}
 					return refusal
@@ -961,6 +993,7 @@ func (self *pushAttempt) checkReseedObjects(view *PushView) *EvsCheckRefusal {
 		for _, slotId := range entry.GetSlotIds() {
 			switch {
 			case newSlots[sidecar.Id(slotId)]:
+			case citesElided:
 			case deposit:
 				refusal := newEvsCheckRefusal(EvsCheckReasonSlotUnknown, "a deposit naming a slot its push does not introduce")
 				refusal.Paths = []sidecar.EvsTokenPath{change.TokenPath}
@@ -971,6 +1004,54 @@ func (self *pushAttempt) checkReseedObjects(view *PushView) *EvsCheckRefusal {
 				return refusal
 			}
 		}
+	}
+	self.reseed.absent = absent
+	return nil
+}
+
+// The segments one version of the push names that seg/ does not hold, gathered in absent with proof, the DROP of the
+// call that lists the version: one the push introduces, which absentSegments holds, or one it cites. A cited one that a
+// kind-1 locator names needs the proof, else 409 SEGMENT_GONE with the path (reseed_absent.go's cites row).
+func (self *pushAttempt) checkReseedCited(view *PushView, tokenPath sidecar.EvsTokenPath, entry *protocol.EvsEntryVersion, proof *reseedDrop,
+	newSegments map[[sha256.Size]byte]bool, absentSegments map[[sha256.Size]byte]bool, absent *reseedAbsentContent) *EvsCheckRefusal {
+	cited := [][sha256.Size]byte{}
+	kept := map[[sha256.Size]byte]bool{}
+	for _, locator := range entry.GetChain() {
+		if !evsLocatorNamesSegment(locator) || len(locator.GetId()) != sha256.Size {
+			continue
+		}
+		segmentId := [sha256.Size]byte(locator.GetId())
+		switch {
+		case absentSegments[segmentId]:
+			absent.segment(segmentId, proof)
+		case !newSegments[segmentId]:
+			cited = append(cited, segmentId)
+			if protocol.EvsLocatorKind(locator.GetKind()) == protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT {
+				kept[segmentId] = true
+			}
+		}
+	}
+	if len(cited) == 0 {
+		return nil
+	}
+	mayLack, refusal := self.reseedCitesMayLack(view, tokenPath)
+	if refusal != nil || !mayLack {
+		return refusal
+	}
+	gone, refusal := self.readReseedCited(cited)
+	if refusal != nil {
+		return refusal
+	}
+	for _, segmentId := range cited {
+		if !gone[segmentId] {
+			continue
+		}
+		if kept[segmentId] && proof == nil {
+			refusal := newEvsCheckRefusal(EvsCheckReasonSegmentGone, "a cited segment seg/ does not hold and no DROP of the call takes")
+			refusal.Paths = []sidecar.EvsTokenPath{tokenPath}
+			return refusal
+		}
+		absent.segment(segmentId, proof)
 	}
 	return nil
 }
@@ -1286,12 +1367,61 @@ func (self *EvsEngine) serveReseedStatement(request *EvsRequest, body *protocol.
 		request.Refuse(newEvsCheckRefusal(EvsCheckReasonSignature, "a reseed's signature").Reply(sidecar.Id{}))
 		return
 	}
-	self.fileReseedStatement(request, statement.RefId, statement.Version, statement.Chain, statement.Bytes, nil)
+	losses, ok := self.readReseedEnd(request, statement.RefId, statement.Version, statement.Chain)
+	if !ok {
+		return
+	}
+	self.fileReseedStatement(request, statement.RefId, statement.Version, statement.Chain, statement.Bytes, nil,
+		&protocol.EvsPushReply{Version: statement.Version, Losses: evsReseedLossesReply(losses)})
+}
+
+// An end call: see the file header.
+func (self *EvsEngine) serveReseedEnd(request *EvsRequest, end *protocol.EvsReseedEnd) {
+	refId, err := sidecar.IdFromBytes(end.GetRefId())
+	if err != nil || end.GetVersion() == 0 || len(end.GetChain()) != sha256.Size {
+		request.Refuse(newEvsCheckRefusal(EvsCheckReasonInvalid, "the end of a re-seed that names no head").Reply(sidecar.Id{}))
+		return
+	}
+	request.NoteRefIds(refId)
+	losses, ok := self.readReseedEnd(request, refId, end.GetVersion(), [sha256.Size]byte(end.GetChain()))
+	if !ok {
+		return
+	}
+	request.Reply(&protocol.EvsPushReply{Version: end.GetVersion(), Losses: evsReseedLossesReply(losses)})
+}
+
+// What of the ref is lost at the head a device's end names; false once the request has been answered: 409 BASE_STALE
+// for another head, 503 while the look for losses runs on past the call (reseedLosses), or one that did not read.
+func (self *EvsEngine) readReseedEnd(request *EvsRequest, refId sidecar.Id, version uint64, chain [sha256.Size]byte) ([]*ReseedLoss, bool) {
+	head, err := self.heads.ReadCluster(request.Ctx, request.Cluster, request.RepoId, refId)
+	if err != nil {
+		request.Unavailable(nil)
+		return nil, false
+	}
+	if head.Absent() || head.Version() != version || !bytes.Equal(head.Head.GetChain(), chain[:]) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(request.Ctx, self.settings.PushAttemptTimeout)
+	defer cancel()
+	losses, err := self.reseedLosses(ctx, request.Cluster, request.RepoId, refId, head.Head)
+	if err != nil {
+		if ctx.Err() == nil {
+			self.log.Warningf("[evs] repo %s ref %s: what its re-seed lost was not read: %v", sidecar.EvsKeyId(request.RepoId), sidecar.EvsKeyId(refId), err)
+		}
+		request.Unavailable(nil)
+		return nil, false
+	}
+	if !self.keepLostRef(request, refId, 0 < len(losses)) {
+		return nil, false
+	}
+	return losses, true
 }
 
 // Files the verified statement over the head it names. A sealed cross-log arrival can advance its boundary to a
-// later in-flight commit that won before fencing. A destination-authored head can never be replaced this way.
-func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id, version uint64, chain [sha256.Size]byte, signed []byte, merge *mergeWitnessOffer) {
+// later in-flight commit that won before fencing. A destination-authored head can never be replaced this way. reply is
+// the 200 of a statement that stands.
+func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id, version uint64, chain [sha256.Size]byte, signed []byte, merge *mergeWitnessOffer, reply *protocol.EvsPushReply) {
 	head, err := self.heads.ReadCluster(request.Ctx, request.Cluster, request.RepoId, refId)
 	if err != nil {
 		request.Unavailable(nil)
@@ -1316,7 +1446,7 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 		var unknown *sidecar.BlobUnknownError
 		switch {
 		case err == nil:
-			request.Reply(&protocol.EvsPushReply{Version: version})
+			request.Reply(reply)
 			return
 		case errors.Is(err, sidecar.ErrBlobPrecondition), errors.As(err, &unknown):
 		default:
@@ -1338,7 +1468,7 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 			return
 		}
 		if bytes.Equal(stored, signed) {
-			request.Reply(&protocol.EvsPushReply{Version: version})
+			request.Reply(reply)
 			return
 		}
 		if sidecar.EvsSignedIsMoved(stored) {
@@ -1350,12 +1480,12 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 				// another ref came or went on since, so this one proves itself among other refs now
 			case sameHead:
 				if merge == nil {
-					request.Reply(&protocol.EvsPushReply{Version: version})
+					request.Reply(reply)
 					return
 				}
 				if _, err := sidecar.VerifyEvsMoved(merge.view, stored, request.RepoId, refId); err == nil {
 					// Preserve a valid witness even when the retry offers a new pin or signature.
-					request.Reply(&protocol.EvsPushReply{Version: version})
+					request.Reply(reply)
 					return
 				} else if errors.Is(err, sidecar.ErrGkmAuthAhead) {
 					// a block that stands behind the one that took it: the same bytes again shortly
@@ -1385,7 +1515,7 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 		testHookBarrier(BarrierReseedStatementPutAfter, barrierKey)
 		switch {
 		case err == nil:
-			request.Reply(&protocol.EvsPushReply{Version: version})
+			request.Reply(reply)
 			return
 		case errors.Is(err, sidecar.ErrBlobPrecondition), errors.As(err, &unknown), errors.Is(err, sidecar.ErrBlobNotFound):
 		default:

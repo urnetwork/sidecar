@@ -147,7 +147,7 @@ func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 			}
 		}()
 		switch {
-		case verified.Entry == nil, verified.Statement == nil, verified.Drop != nil, verified.Collected,
+		case verified.Entry == nil, verified.Statement == nil, verified.Drop != nil, verified.Collected, verified.Lacking != nil,
 			result.head == nil, result.searchReceipt != nil, result.objects == nil:
 			return
 		}

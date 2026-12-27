@@ -2,12 +2,16 @@
 
 // A file write whose verified base reads ErrEvsErased starts a checkpoint. Its signed file id, mode and base
 // version still identify the file for the path CAS. The replacement has a fresh slot and key even on a versionless
-// path. A git-mode rekey requires the original blob to preserve its oid.
+// path. A git-mode rekey requires the original blob to preserve its oid. A write over a version a re-seed brought back
+// without its content (evs_read_lacking.go) starts a checkpoint in the same way, so no chain of it goes on, and gives
+// the file its content back.
 
 package sidecar
 
 import (
 	"context"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -31,4 +35,13 @@ func (self *EvsRepo) erasedBaseFields(ctx context.Context, result *evsReadResult
 		return nil, err
 	}
 	return fields, nil
+}
+
+// The sealed fields a checkpoint over a version without content keeps: the version's own, or fresh, a new file's, where
+// its entry version came back as zeros and so names none.
+func (self *EvsRepo) lackingBaseFields(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, fresh *protocol.EvsSealedFields) (*protocol.EvsSealedFields, error) {
+	if verified.Lacking != nil && verified.Lacking.Withheld {
+		return proto.Clone(fresh).(*protocol.EvsSealedFields), nil
+	}
+	return self.erasedBaseFields(ctx, result, verified)
 }
