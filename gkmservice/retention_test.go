@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"strconv"
+	"slices"
 	"testing"
 	"time"
 
@@ -35,193 +35,56 @@ func (self *gkmReconcilerWorld) sweep() {
 	}
 }
 
-// Writes epoch/<n> of the group, carrying a sealed GroupInfo, as a commit would have.
-func (self *gkmReconcilerWorld) putEpoch(epoch uint64) {
+// Writes a stand-in at gen/<generation> of the group: an object a shred finds by the group's prefix alone, whatever it
+// holds.
+func (self *gkmReconcilerWorld) putGroupObject(generation uint64) {
 	self.t.Helper()
-	self.fixture.put("meta-2", GkmEpochKey(self.groupId, epoch), self.fixture.marshal(&protocol.GkmEpochObject{
-		Header:              &protocol.GkmCommitHeader{Generation: 1, Auth: fakeGkmPin(1)},
-		SealedGroupInfo:     []byte("a sealed GroupInfo"),
-		GroupInfoGeneration: 1,
-	}))
+	self.fixture.put("meta-2", GkmGenerationKey(self.groupId, generation), []byte("a generation"))
 }
 
-// Writes a leaf's ack straight into {gka_}, at, with since set when absent, as the ack route would.
-func (self *gkmReconcilerWorld) putAck(leafId sidecar.Id, epoch uint64, at time.Time) {
-	self.t.Helper()
-	redis := self.fixture.host.Redis
-	key := GkmAckRedisKey(self.groupId)
-	fieldValues := map[string][]byte{sidecar.EvsKeyId(leafId): gkmAckValue(epoch, at)}
-	if _, found, err := redis.HashGet(self.fixture.ctx, key, gkmAckSinceField); err != nil {
-		self.t.Fatal(err)
-	} else if !found {
-		fieldValues[gkmAckSinceField] = []byte(strconv.FormatInt(at.UnixMilli(), 10))
-	}
-	if err := redis.HashSet(self.fixture.ctx, key, fieldValues); err != nil {
-		self.t.Fatal(err)
-	}
-	if _, err := redis.Expire(self.fixture.ctx, key, 31*24*time.Hour); err != nil {
-		self.t.Fatal(err)
-	}
+// Whether that stand-in stands.
+func (self *gkmReconcilerWorld) groupObjectStands(generation uint64) bool {
+	return self.fixture.object("meta-2", GkmGenerationKey(self.groupId, generation)) != nil
 }
 
-// The group's epochs that stand.
-func (self *gkmReconcilerWorld) standingEpochs(through uint64) []uint64 {
-	standing := []uint64{}
-	for epoch := uint64(0); epoch <= through; epoch += 1 {
-		if self.fixture.object("meta-2", GkmEpochKey(self.groupId, epoch)) != nil {
-			standing = append(standing, epoch)
-		}
-	}
-	return standing
-}
-
-// §22.5's retention by acks (Q-KEYS-11): an epoch goes once 30 days old and every ack of the last 30 days has passed
-// it, never the newest; the pointer moves to the newest epoch carrying a GroupInfo before its own epoch goes.
-func TestGkmRetentionDeletesEpochsByAcks(t *testing.T) {
-	world := newGkmReconcilerWorld(t)
+// D-KEYS-20: a device returning long after every retention time finds what it follows and rotates by: every generation
+// of its group, the newest one's deliveries, and its claim of the next one taken.
+func TestGkmRetentionKeepsWhatAReturningDeviceNeeds(t *testing.T) {
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
-	world.key1 = world.putGeneration(nil, fakeGkmPin(1))
-	for epoch := uint64(0); epoch <= 5; epoch += 1 {
-		world.putEpoch(epoch)
-	}
-	fixture.put("meta-2", GkmGroupInfoKey(world.groupId), fixture.marshal(&protocol.GkmGroupInfoObject{Epoch: 1}))
-	world.putAck(testId("sc-leaf-z"), 1, fixture.clock.Now())
-	// past 30 days, inside the family's 31 day life
-	fixture.clock.Advance(30*24*time.Hour + time.Hour)
-	world.putAck(testId("sc-leaf-x"), 3, fixture.clock.Now())
-	world.putAck(testId("sc-leaf-y"), 4, fixture.clock.Now())
-	world.sweep()
-	if standing := world.standingEpochs(5); !slicesEqual(standing, []uint64{4, 5}) {
-		t.Errorf("epochs after retention: %v", standing)
-	}
-	pointer, err := parseGkmGroupInfoObject(fixture.object("meta-2", GkmGroupInfoKey(world.groupId)))
-	if err != nil || pointer.GetEpoch() != 5 {
-		t.Errorf("the pointer was not moved to the newest epoch before its own went: %v", err)
-	}
-}
-
-// Retention never deletes the epoch the pointer moves to: when the newest epoch carrying a GroupInfo is old enough to
-// go, as above 16 leaves no newer epoch carries one, it stays with the pointer on it.
-func TestGkmRetentionKeepsTheEpochThePointerMovesTo(t *testing.T) {
-	world := newGkmReconcilerWorld(t)
-	fixture := world.fixture
-	world.key1 = world.putGeneration(nil, fakeGkmPin(1))
-	for epoch := uint64(0); epoch <= 5; epoch += 1 {
-		object := &protocol.GkmEpochObject{Header: &protocol.GkmCommitHeader{Generation: 1, Auth: fakeGkmPin(1)}}
-		if epoch <= 2 {
-			object.SealedGroupInfo = []byte("a sealed GroupInfo")
-			object.GroupInfoGeneration = 1
-		}
-		fixture.put("meta-2", GkmEpochKey(world.groupId, epoch), fixture.marshal(object))
-	}
-	fixture.put("meta-2", GkmGroupInfoKey(world.groupId), fixture.marshal(&protocol.GkmGroupInfoObject{Epoch: 1}))
-	world.putAck(testId("sc-leaf-z"), 1, fixture.clock.Now())
-	fixture.clock.Advance(30*24*time.Hour + time.Hour)
-	world.putAck(testId("sc-leaf-x"), 3, fixture.clock.Now())
-	world.sweep()
-	if standing := world.standingEpochs(5); !slicesEqual(standing, []uint64{2, 4, 5}) {
-		t.Errorf("epochs after retention: %v", standing)
-	}
-	pointer, err := parseGkmGroupInfoObject(fixture.object("meta-2", GkmGroupInfoKey(world.groupId)))
-	if err != nil || pointer.GetEpoch() != 2 {
-		t.Errorf("the pointer does not name the epoch it moved to: %v", err)
-	}
-}
-
-// Whether two lists hold the same numbers in order.
-func slicesEqual(a []uint64, b []uint64) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-// D-KEYS-20: once every ack has expired, every epoch but the newest goes, and a device returning after 30 days
-// commits the next epoch onto the newest.
-func TestGkmRetentionKeepsTheNewestEpochForAReturningDevice(t *testing.T) {
-	world := newGkmCommitWorld(t)
-	fixture := world.fixture
-	for i := 0; i < 3; i += 1 {
-		world.commitAndAdopt(1, false)
-	}
-	ackPath := "/gkm/groups/" + sidecar.EvsKeyId(world.groupId) + "/ack"
-	if recorder := fixture.serve(http.MethodPost, ackPath, world.adminToken, fixture.marshal(&protocol.GkmAckRequest{Epoch: 3})); recorder.Code != http.StatusOK {
-		t.Fatalf("an ack: %d", recorder.Code)
-	}
-	// every ack older than 30 days, the family still inside its 31 day life
-	fixture.clock.Advance(30*24*time.Hour + time.Hour)
+	key2, _ := world.putGeneration(world.admin, world.key1)
+	key3, _ := world.putGeneration(world.admin, key2)
 	state := newFakeGkmReconcilerState()
-	settings := DefaultGkmReconcilerSettings()
-	settings.Service.DraftMls = true
-	reconciler, err := NewGkmReconciler(fixture.ctx, fixture.host.ServiceHost(), settings, &GkmReconcilerDeps{State: state})
+	reconciler, err := NewGkmReconciler(fixture.ctx, fixture.host.ServiceHost(), DefaultGkmReconcilerSettings(), &GkmReconcilerDeps{State: state})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reconciler.Close()
 	sweeper := &gkmReconcilerWorld{t: t, fixture: fixture, reconciler: reconciler, groupId: world.groupId}
+	reader := testId("sc-returning")
+	passedWrapKey := sweeper.wrapKey(2, gkmTestC8(key2), reader, 1)
+	newestWrapKey := sweeper.wrapKey(3, gkmTestC8(key3), reader, 1)
+	for _, key := range []string{passedWrapKey, newestWrapKey} {
+		fixture.put("meta-2", key, []byte("a delivery"))
+	}
+	fixture.clock.Advance(500 * 24 * time.Hour)
 	sweeper.sweep()
-	if standing := sweeper.standingEpochs(3); !slicesEqual(standing, []uint64{3}) {
-		t.Fatalf("epochs once every ack expired: %v", standing)
+	if fixture.object("meta-2", passedWrapKey) != nil {
+		t.Fatal("the sweep judged nothing: generation 2's delivery outlived gen/3")
+	}
+	if fixture.object("meta-2", newestWrapKey) == nil {
+		t.Error("the newest generation's delivery went")
+	}
+	for generation := uint64(1); generation <= 3; generation += 1 {
+		if !sweeper.groupObjectStands(generation) {
+			t.Errorf("gen/%d went", generation)
+		}
 	}
 	world.adminToken = fixture.token(world.admin.sidecarId, repoScope(world.repoId, "admin"))
-	world.commitAndAdopt(1, false)
-	if world.storedEpoch(4) == nil {
-		t.Errorf("the returning device's commit onto the newest epoch")
+	_, claim4 := world.nextGeneration(world.admin, key3, nil)
+	if recorder := world.postClaim(world.adminToken, 4, claim4); recorder.Code != http.StatusCreated {
+		t.Errorf("the returning device's claim onto the newest generation: %d", recorder.Code)
 	}
-}
-
-// §10.6: a lost ack family deletes nothing for 30 days, since retention reads acks only from a family that has
-// existed that long.
-func TestGkmRetentionLostAckFamilyDeletesNothingFor30Days(t *testing.T) {
-	world := newGkmReconcilerWorld(t)
-	fixture := world.fixture
-	world.key1 = world.putGeneration(nil, fakeGkmPin(1))
-	for epoch := uint64(0); epoch <= 3; epoch += 1 {
-		world.putEpoch(epoch)
-	}
-	fixture.clock.Advance(31 * 24 * time.Hour)
-	world.sweep()
-	if standing := world.standingEpochs(3); len(standing) != 4 {
-		t.Fatalf("epochs with no ack family: %v", standing)
-	}
-	world.putAck(testId("sc-leaf-x"), 3, fixture.clock.Now())
-	fixture.clock.Advance(29 * 24 * time.Hour)
-	world.sweep()
-	if standing := world.standingEpochs(3); len(standing) != 4 {
-		t.Fatalf("epochs with a family 29 days old: %v", standing)
-	}
-	fixture.clock.Advance(24 * time.Hour)
-	world.putAck(testId("sc-leaf-x"), 3, fixture.clock.Now())
-	world.sweep()
-	if standing := world.standingEpochs(3); !slicesEqual(standing, []uint64{3}) {
-		t.Errorf("epochs with a family 30 days old: %v", standing)
-	}
-}
-
-// The objects a sweep's TTLs judge, each put at the clock's time.
-type gkmTtlWorld struct {
-	*gkmReconcilerWorld
-	key2         *sidecar.EvsRepoKey
-	leaf         sidecar.Id
-	revoked      sidecar.Id
-	recipient    sidecar.Id
-	ref          []byte
-	staleWrapKey string
-	oldKeyWrap   string
-	newKeyWrap   string
-	g1WrapKey    string
-	staleRecover string
-	welcomeKey   string
-	pointerKey   string
-	kpKey        string
-	kpClaimKey   string
-	revokedKpKey string
-	readerKeyKey string
 }
 
 // A delivery key of the group under generation, c8 and recipient, k8 from fill.
@@ -230,14 +93,13 @@ func (self *gkmReconcilerWorld) wrapKey(generation uint64, c8 string, recipient 
 }
 
 // §2.8's TTLs on a fake clock: a lost claim's staged deliveries and recovery wraps at 24 h, a generation's deliveries
-// once the next generation exists, a delivery to an older key 30 days after one to a newer key, KeyPackages and
-// claims at 90 days and a revoked sidecar's KeyPackages at once, a ReaderKey 400 days past its not_after and a revoked
-// sidecar's at it, and Welcomes at 90 days with a pointer gone at its recipient's ack.
+// once the next generation exists, a delivery to an older key 30 days after one to a newer key, and a ReaderKey 400
+// days past its not_after and a revoked sidecar's at it.
 func TestGkmSweepHonorsEachTtl(t *testing.T) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
-	leaf, revoked, recipient := testId("sc-leaf"), testId("sc-revoked"), testId("sc-recipient")
-	for _, sidecarId := range []sidecar.Id{leaf, revoked, recipient} {
+	closed, revoked, recipient := testId("sc-closed"), testId("sc-revoked"), testId("sc-recipient")
+	for _, sidecarId := range []sidecar.Id{closed, revoked, recipient} {
 		world.state.sidecarNetworks[sidecarId] = world.networkId
 	}
 	world.state.revokedIds[revoked] = true
@@ -255,22 +117,9 @@ func TestGkmSweepHonorsEachTtl(t *testing.T) {
 		fixture.put("meta-2", key, []byte("a delivery"))
 	}
 	fixture.put("meta-2", staleRecovery, gkmTestRecoveryCiphertext(1))
-	// a Welcome and its pointer, and the recipient's ack past it
-	welcomeKey := GkmWelcomeKey(world.groupId, 1)
-	fixture.put("meta-2", welcomeKey, []byte("a Welcome"))
-	ref := bytes.Repeat([]byte{0xcd}, gkmKeyPackageRefByteCount)
-	pointerKey := GkmWelcomePointerKey(recipient, world.groupId, 1)
-	fixture.put("meta-1", pointerKey, fixture.marshal(&protocol.GkmWelcomePointer{GroupId: world.groupId.Bytes(), Epoch: 1, KeyPackageRef: ref}))
-	// KeyPackages and a claim
-	kpKey, _ := GkmKeyPackageKey(leaf, bytes.Repeat([]byte{0x11}, gkmKeyPackageRefByteCount))
-	kpClaimKey, _ := GkmKeyPackageClaimKey(leaf, bytes.Repeat([]byte{0x22}, gkmKeyPackageRefByteCount))
-	revokedKpKey, _ := GkmKeyPackageKey(revoked, bytes.Repeat([]byte{0x33}, gkmKeyPackageRefByteCount))
-	for _, key := range []string{kpKey, kpClaimKey, revokedKpKey} {
-		fixture.put("meta-1", key, []byte("a KeyPackage or claim"))
-	}
 	// ReaderKeys lapsing in 7 days
-	readerKeyKey, revokedReaderKeyKey := GkmReaderKeyKey(leaf), GkmReaderKeyKey(revoked)
-	for sidecarId, key := range map[sidecar.Id]string{leaf: readerKeyKey, revoked: revokedReaderKeyKey} {
+	readerKeyKey, revokedReaderKeyKey := GkmReaderKeyKey(closed), GkmReaderKeyKey(revoked)
+	for sidecarId, key := range map[sidecar.Id]string{closed: readerKeyKey, revoked: revokedReaderKeyKey} {
 		readerKeyBody := fixture.marshal(&protocol.ReaderKey{SidecarId: sidecarId.Bytes(), XwingPublicKey: bytes.Repeat([]byte{1}, 1216), NotAfter: start.Add(7 * 24 * time.Hour).UnixMilli()})
 		fixture.put("meta-1", key, fixture.marshal(&bridge.Signed{Body: readerKeyBody, Type: uint32(bridge.SignedType_SIGNED_READER_KEY)}))
 	}
@@ -288,8 +137,8 @@ func TestGkmSweepHonorsEachTtl(t *testing.T) {
 	if !stands("meta-2", staleWrapKey) || !stands("meta-2", staleRecovery) {
 		t.Errorf("a lost claim's staged objects went before 24 h")
 	}
-	if stands("meta-1", revokedKpKey) {
-		t.Errorf("a revoked sidecar's KeyPackage stayed")
+	if !stands("meta-1", revokedReaderKeyKey) {
+		t.Errorf("a revoked sidecar's ReaderKey went before its not_after")
 	}
 
 	fixture.clock.Advance(time.Hour)
@@ -301,17 +150,10 @@ func TestGkmSweepHonorsEachTtl(t *testing.T) {
 		t.Errorf("a current generation's deliveries went early")
 	}
 
-	world.putAck(recipient, 1, fixture.clock.Now())
 	fixture.clock.Advance(7 * 24 * time.Hour)
 	world.sweep()
-	if stands("meta-1", pointerKey) {
-		t.Errorf("a Welcome pointer stayed past its recipient's ack")
-	}
 	if stands("meta-1", revokedReaderKeyKey) || !stands("meta-1", readerKeyKey) {
 		t.Errorf("past not_after the revoked sidecar's ReaderKey stands %t, the closed one's %t", stands("meta-1", revokedReaderKeyKey), stands("meta-1", readerKeyKey))
-	}
-	if !stands("meta-2", welcomeKey) || !stands("meta-1", kpKey) || !stands("meta-1", kpClaimKey) {
-		t.Errorf("an object went before its 90 days")
 	}
 
 	fixture.clock.Advance(30 * 24 * time.Hour)
@@ -320,13 +162,7 @@ func TestGkmSweepHonorsEachTtl(t *testing.T) {
 		t.Errorf("a delivery to an older key 30 days after one to a newer key")
 	}
 
-	fixture.clock.Advance(60 * 24 * time.Hour)
-	world.sweep()
-	if stands("meta-2", welcomeKey) || stands("meta-1", kpKey) || stands("meta-1", kpClaimKey) {
-		t.Errorf("a Welcome, KeyPackage or claim stayed past 90 days")
-	}
-
-	fixture.clock.Advance(309 * 24 * time.Hour)
+	fixture.clock.Advance(369 * 24 * time.Hour)
 	world.sweep()
 	if !stands("meta-1", readerKeyKey) {
 		t.Errorf("a ReaderKey went before 400 days past its not_after")
@@ -342,19 +178,30 @@ func TestGkmSweepHonorsEachTtl(t *testing.T) {
 func TestGkmHoldPausesEverySweepButNotShredGroup(t *testing.T) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
-	leaf := testId("sc-leaf")
-	world.state.sidecarNetworks[leaf] = world.networkId
+	revoked := testId("sc-revoked")
+	world.state.sidecarNetworks[revoked] = world.networkId
+	world.state.revokedIds[revoked] = true
 	world.key1 = world.putGeneration(nil, fakeGkmPin(1))
-	for epoch := uint64(0); epoch <= 3; epoch += 1 {
-		world.putEpoch(epoch)
-	}
-	staleWrapKey := world.wrapKey(1, "00000000000000ff", leaf, 1)
+	c8 := gkmTestC8(world.key1)
+	// what each unit's sweep would delete: a lost claim's delivery and recovery wrap, a delivery to an older key 30 days
+	// after one to a newer key, and a revoked sidecar's ReaderKey past its not_after
+	staleWrapKey := world.wrapKey(1, "00000000000000ff", revoked, 1)
+	oldKeyWrap, newKeyWrap := world.wrapKey(1, c8, revoked, 1), world.wrapKey(1, c8, revoked, 2)
+	staleRecoveryKey := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000ff", "00000000000000b1")
+	recoveryKey := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, c8, "00000000000000b1")
+	readerKeyKey := GkmReaderKeyKey(revoked)
 	fixture.put("meta-2", staleWrapKey, []byte("a lost claim's delivery"))
-	kpKey, _ := GkmKeyPackageKey(leaf, bytes.Repeat([]byte{0x11}, gkmKeyPackageRefByteCount))
-	fixture.put("meta-1", kpKey, []byte("a KeyPackage"))
-	recoveryKey := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, gkmTestC8(world.key1), "00000000000000b1")
+	fixture.put("meta-2", oldKeyWrap, []byte("a delivery to an older key"))
+	fixture.put("meta-2", staleRecoveryKey, gkmTestRecoveryCiphertext(1))
 	fixture.put("meta-1", recoveryKey, gkmTestRecoveryCiphertext(1))
-	world.putAck(leaf, 3, fixture.clock.Now())
+	readerKeyBody := fixture.marshal(&protocol.ReaderKey{SidecarId: revoked.Bytes(), XwingPublicKey: bytes.Repeat([]byte{1}, 1216), NotAfter: fixture.clock.Now().Add(7 * 24 * time.Hour).UnixMilli()})
+	fixture.put("meta-1", readerKeyKey, fixture.marshal(&bridge.Signed{Body: readerKeyBody, Type: uint32(bridge.SignedType_SIGNED_READER_KEY)}))
+	fixture.clock.Advance(time.Hour)
+	fixture.put("meta-2", newKeyWrap, []byte("a delivery to a newer key"))
+	held := map[string]string{
+		staleWrapKey: "meta-2", oldKeyWrap: "meta-2", newKeyWrap: "meta-2", staleRecoveryKey: "meta-2", recoveryKey: "meta-1", readerKeyKey: "meta-1",
+		GkmGenerationKey(world.groupId, 1): "meta-2",
+	}
 	caseId := testId("case-1")
 	holdBytes, err := sidecar.EncodeHoldRecord(&sidecar.HoldRecord{
 		NetworkId:  world.networkId,
@@ -369,27 +216,32 @@ func TestGkmHoldPausesEverySweepButNotShredGroup(t *testing.T) {
 	}
 	fixture.put("meta-1", sidecar.HoldObjectKey(world.networkId, caseId), holdBytes)
 	fixture.clock.Advance(91 * 24 * time.Hour)
-	world.putAck(leaf, 3, fixture.clock.Now())
 	world.sweep()
-	if len(world.standingEpochs(3)) != 4 || fixture.object("meta-2", staleWrapKey) == nil || fixture.object("meta-1", kpKey) == nil {
-		t.Fatalf("a sweep deleted under a hold")
+	for key, clusterId := range held {
+		if fixture.object(clusterId, key) == nil {
+			t.Fatalf("a sweep deleted %s under a hold", key)
+		}
 	}
 	if err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings); err != nil {
 		t.Fatal(err)
 	}
-	if len(world.standingEpochs(3)) != 0 || fixture.object("meta-2", staleWrapKey) != nil || fixture.object("meta-1", recoveryKey) != nil {
-		t.Errorf("ShredGroup kept the group's objects under a hold")
+	if keys := fixture.groupKeys(world.groupId); len(keys) != 0 || fixture.object("meta-1", recoveryKey) != nil || fixture.object("meta-2", staleRecoveryKey) != nil {
+		t.Errorf("ShredGroup kept the group's objects under a hold: %v", keys)
 	}
 }
 
-// ShredGroup deletes the group's objects, its recovery wraps on every cluster and {gka_}; a straggler a write in
-// flight lands after it is deleted by the repeat, which then deletes the forms, and a third run is harmless.
+// ShredGroup deletes the group's objects, whatever their keys under its prefix, and its recovery wraps on every
+// cluster; a straggler a write in flight lands after it is deleted by the repeat, which then deletes the forms, and a
+// third run is harmless.
 func TestGkmShredGroupDeletesTheGroupAndIsSafeToRepeat(t *testing.T) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
 	world.key1 = world.putGeneration(nil, fakeGkmPin(1))
-	world.putEpoch(0)
-	world.putEpoch(1)
+	fixture.put("meta-2", world.wrapKey(1, gkmTestC8(world.key1), testId("sc-reader"), 1), []byte("a delivery"))
+	fixture.put("meta-2", world.wrapKey(1, "00000000000000ff", testId("sc-reader"), 1), []byte("a lost claim's delivery"))
+	fixture.put("meta-2", GkmGroupClosedKey(world.groupId), []byte{})
+	fixture.put("meta-2", GkmGroupClosingKey(world.groupId, sha256Of([]byte("a re-form"))), []byte{})
+	fixture.put("meta-2", GkmGroupPrefix(world.groupId)+"snapshot", []byte("an object of no family gkm knows"))
 	recoveryKeys := []string{
 		GkmRecoveryWrapKey(world.memberId, world.groupId, 1, gkmTestC8(world.key1), "00000000000000b1"),
 		GkmRecoveryWrapKey(testId("member-b"), world.groupId, 1, gkmTestC8(world.key1), "00000000000000b2"),
@@ -398,33 +250,28 @@ func TestGkmShredGroupDeletesTheGroupAndIsSafeToRepeat(t *testing.T) {
 	fixture.put("meta-1", recoveryKeys[0], gkmTestRecoveryCiphertext(1))
 	fixture.put("meta-2", recoveryKeys[1], gkmTestRecoveryCiphertext(2))
 	fixture.put("meta-1", otherGroupRecovery, gkmTestRecoveryCiphertext(3))
-	world.putAck(testId("sc-leaf"), 1, fixture.clock.Now())
 	shred := func(final bool) {
 		if err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, final, fixture.settings); err != nil {
 			t.Fatal(err)
 		}
 	}
 	shred(false)
-	if fixture.object("meta-2", GkmGenerationKey(world.groupId, 1)) != nil || len(world.standingEpochs(1)) != 0 ||
+	if keys := fixture.groupKeys(world.groupId); !slices.Equal(keys, []string{"meta-2/" + GkmGroupOwnerKey(world.groupId)}) ||
 		fixture.object("meta-1", recoveryKeys[0]) != nil || fixture.object("meta-2", recoveryKeys[1]) != nil {
-		t.Errorf("step 3 left the group's objects")
+		t.Errorf("step 3 left the group's objects: %v", keys)
 	}
 	if fixture.object("meta-1", otherGroupRecovery) == nil {
 		t.Errorf("step 3 deleted another group's recovery wrap")
 	}
-	if fieldValues, _ := fixture.host.Redis.HashGetAll(fixture.ctx, GkmAckRedisKey(world.groupId)); len(fieldValues) != 0 {
-		t.Errorf("step 3 left {gka_}")
-	}
 	if fixture.object("meta-2", GkmFormKey(world.repoId, 1)) == nil || fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) == nil {
 		t.Fatalf("step 3 deleted the binding the repeat reads")
 	}
-	// a commit in flight at step 3 lands after it
-	world.putEpoch(2)
+	// a claim in flight at step 3 lands after it
+	world.putGeneration(world.key1, fakeGkmPin(1))
 	fixture.clock.Advance(10 * time.Minute)
 	shred(true)
-	if len(world.standingEpochs(2)) != 0 || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) != nil ||
-		fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) != nil {
-		t.Errorf("step 6 left a straggler, an owner or the forms")
+	if keys := fixture.groupKeys(world.groupId); len(keys) != 0 || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) != nil {
+		t.Errorf("step 6 left a straggler, an owner or the forms: %v", keys)
 	}
 	shred(true)
 }
@@ -437,10 +284,10 @@ func TestGkmShredGroupAsksTheCallersCheckAtEachDelete(t *testing.T) {
 		world := newGkmReconcilerWorld(t)
 		fixture := world.fixture
 		world.key1 = world.putGeneration(nil, fakeGkmPin(1))
-		world.putEpoch(0)
-		world.putEpoch(1)
+		for fill := byte(1); fill <= 2; fill += 1 {
+			fixture.put("meta-2", world.wrapKey(1, gkmTestC8(world.key1), testId("sc-reader"), fill), []byte("a delivery"))
+		}
 		fixture.put("meta-1", GkmRecoveryWrapKey(world.memberId, world.groupId, 1, gkmTestC8(world.key1), "00000000000000b1"), gkmTestRecoveryCiphertext(1))
-		world.putAck(testId("sc-leaf"), 1, fixture.clock.Now())
 		before := len(fixture.host.Blobs.Dump())
 		asked := 0
 		ctx := sidecar.WithEvsRemovalCheck(fixture.ctx, func(context.Context) (time.Time, error) {
@@ -453,14 +300,13 @@ func TestGkmShredGroupAsksTheCallersCheckAtEachDelete(t *testing.T) {
 		err := ShredGroup(ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings)
 		removed := before - len(fixture.host.Blobs.Dump())
 		if err == nil {
-			// a generation, two epochs, a recovery wrap, the owner marker, the form and the acks
-			if asked != allowed || allowed < 7 || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) != nil {
+			// a generation, two deliveries, a recovery wrap, the owner marker and the form
+			if asked != allowed || removed != allowed || allowed != 6 || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) != nil {
 				t.Fatalf("a whole shred asked %d times for %d objects", asked, removed)
 			}
 			return
 		}
-		// the acks are no object
-		if !errors.Is(err, returned) || asked != allowed+1 || allowed < removed || removed < allowed-1 {
+		if !errors.Is(err, returned) || asked != allowed+1 || removed != allowed {
 			t.Fatalf("%d deletes allowed: %d asked, %d objects gone: %v", allowed, asked, removed, err)
 		}
 	}
@@ -474,8 +320,7 @@ func TestGkmShredGroupChecksEveryOwnerBeforeDeleting(t *testing.T) {
 	cluster := fixture.cluster("meta-2")
 	settings := *fixture.settings
 	settings.ListPageCount = 1
-	world.putEpoch(1)
-	world.putAck(testId("leaf"), 1, fixture.clock.Now())
+	world.putGroupObject(1)
 	wrap := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
 	fixture.put("meta-1", wrap, gkmTestRecoveryCiphertext(1))
 	otherRepo := testId("other repo")
@@ -496,29 +341,22 @@ func TestGkmShredGroupChecksEveryOwnerBeforeDeleting(t *testing.T) {
 		fixture.object("meta-2", GkmFormKey(otherRepo, 1)) == nil ||
 		fixture.object("meta-2", GkmFormKey(otherRepo, 2)) == nil ||
 		fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) == nil ||
-		fixture.object("meta-2", GkmEpochKey(world.groupId, 1)) == nil || fixture.object("meta-1", wrap) == nil {
+		!world.groupObjectStands(1) || fixture.object("meta-1", wrap) == nil {
 		t.Fatal("the refused shred changed an object")
-	}
-	if _, found, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(world.groupId), gkmAckSinceField); err != nil || !found {
-		t.Fatalf("a foreign form deleted the group's acks: %v", err)
 	}
 }
 
-// An ack hash spans metadata clusters. A second repo with the same group id on a different
-// cluster makes deletion ambiguous, including the recovery wraps on that cluster.
+// A recovery wrap names its group by id alone and may lie on any metadata cluster. A second repo with the same group id
+// on a different cluster makes deletion ambiguous.
 func TestGkmShredGroupRefusesConflictingClusterOwners(t *testing.T) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
 	fixture.fileForm(testId("other repo"), "meta-1", 1, world.groupId)
-	world.putAck(testId("leaf"), 1, fixture.clock.Now())
 	wrap := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
 	fixture.put("meta-1", wrap, gkmTestRecoveryCiphertext(1))
 	err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings)
 	if !errors.Is(err, errGkmStoreFault) || fixture.object("meta-1", wrap) == nil || fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) == nil {
 		t.Fatalf("conflicting markers did not stop the shred: %v", err)
-	}
-	if _, found, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(world.groupId), gkmAckSinceField); err != nil || !found {
-		t.Fatalf("conflicting markers lost the acks: %v", err)
 	}
 }
 
@@ -530,8 +368,8 @@ func TestGkmShredGroupRestartsAcrossTheFinalDeletes(t *testing.T) {
 	cluster := fixture.cluster("meta-2")
 	settings := *fixture.settings
 	settings.ListPageCount = 1
-	world.putEpoch(1)
-	world.putEpoch(2)
+	world.putGroupObject(1)
+	world.putGroupObject(2)
 	owner := GkmGroupOwnerKey(world.groupId)
 	form := GkmFormKey(world.repoId, 1)
 	wrap := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
@@ -543,7 +381,7 @@ func TestGkmShredGroupRestartsAcrossTheFinalDeletes(t *testing.T) {
 		key    string
 		result sidecartest.FaultResult
 	}{
-		{key: GkmEpochKey(world.groupId, 2), result: sidecartest.FailBeforeApply},
+		{key: GkmGenerationKey(world.groupId, 2), result: sidecartest.FailBeforeApply},
 		{key: wrap, result: sidecartest.FailBeforeApply},
 		{key: owner, result: sidecartest.ApplyThenDrop},
 		{key: form, result: sidecartest.FailBeforeApply},
@@ -561,7 +399,7 @@ func TestGkmShredGroupRestartsAcrossTheFinalDeletes(t *testing.T) {
 		if got := fixture.object("meta-2", owner) != nil; got != wantOwner || fixture.object("meta-2", form) == nil {
 			t.Fatalf("interrupted at %s with owner=%v, want %v and a form", failure.key, got, wantOwner)
 		}
-		if !wantOwner && (fixture.object("meta-1", wrap) != nil || len(world.standingEpochs(2)) != 0) {
+		if !wantOwner && (fixture.object("meta-1", wrap) != nil || len(fixture.groupKeys(world.groupId)) != 0) {
 			t.Fatal("the marker was deleted before the group was empty")
 		}
 	}
@@ -571,34 +409,31 @@ func TestGkmShredGroupRestartsAcrossTheFinalDeletes(t *testing.T) {
 }
 
 // A form left by itself can be retired. It cannot authorize cleanup of a group whose owner
-// is missing while its epochs, acks or recovery wraps still stand.
+// is missing while its generations, deliveries or recovery wraps still stand.
 func TestGkmShredGroupMissingOwnerCannotSelectData(t *testing.T) {
-	for _, kind := range []string{"epoch", "ack", "wrap"} {
+	for _, kind := range []string{"generation", "delivery", "recovery wrap"} {
 		world := newGkmReconcilerWorld(t)
 		fixture := world.fixture
 		cluster := fixture.cluster("meta-2")
 		if err := cluster.Delete(fixture.ctx, GkmGroupOwnerKey(world.groupId)); err != nil {
 			t.Fatal(err)
 		}
-		wrap := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
+		clusterId, key := "meta-2", GkmGenerationKey(world.groupId, 1)
 		switch kind {
-		case "epoch":
-			world.putEpoch(1)
-		case "ack":
-			world.putAck(testId("leaf"), 1, fixture.clock.Now())
-		case "wrap":
-			fixture.put("meta-1", wrap, gkmTestRecoveryCiphertext(1))
+		case "delivery":
+			key = world.wrapKey(1, "00000000000000a1", testId("sc-reader"), 1)
+		case "recovery wrap":
+			clusterId, key = "meta-1", GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
 		}
+		fixture.put(clusterId, key, gkmTestRecoveryCiphertext(1))
 		for _, final := range []bool{false, true} {
 			err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, final, fixture.settings)
 			if !errors.Is(err, errGkmStoreFault) || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) == nil {
 				t.Fatalf("marker missing with %s remaining, final=%v: %v", kind, final, err)
 			}
 		}
-		_, ack, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(world.groupId), gkmAckSinceField)
-		if err != nil || kind == "ack" && !ack || kind == "epoch" && len(world.standingEpochs(1)) == 0 ||
-			kind == "wrap" && fixture.object("meta-1", wrap) == nil {
-			t.Fatalf("the unowned %s was lost: %v", kind, err)
+		if fixture.object(clusterId, key) == nil {
+			t.Fatalf("the unowned %s was lost", kind)
 		}
 	}
 }
@@ -609,7 +444,7 @@ func TestGkmShredGroupRequiresTheRepositoryNetworkOnEveryMarker(t *testing.T) {
 		world := newGkmReconcilerWorld(t)
 		fixture := world.fixture
 		cluster := fixture.cluster("meta-2")
-		world.putEpoch(1)
+		world.putGroupObject(1)
 		other := testId("another group")
 		fixture.fileForm(world.repoId, "meta-2", 2, other)
 		ownerKey := GkmGroupOwnerKey(other)
@@ -617,12 +452,12 @@ func TestGkmShredGroupRequiresTheRepositoryNetworkOnEveryMarker(t *testing.T) {
 			t.Fatal(err)
 		}
 		fixture.put("meta-2", ownerKey, fixture.marshal(&protocol.GkmGroupOwner{RepoId: world.repoId.Bytes(), NetworkId: network}))
-		if keys, err := RepoAckKeys(fixture.ctx, cluster, world.repoId); !errors.Is(err, errGkmStoreFault) || keys != nil {
-			t.Fatalf("unexpected network authorized an ack snapshot: %v, %v", keys, err)
-		}
 		for _, final := range []bool{false, true} {
+			if groups, err := readGkmRepoGroups(fixture.ctx, cluster, world.repoId, fixture.settings, final); !errors.Is(err, errGkmStoreFault) || groups != nil {
+				t.Fatalf("unexpected network authorized an inventory: %v, %v", groups, err)
+			}
 			err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, final, fixture.settings)
-			if !errors.Is(err, errGkmStoreFault) || len(world.standingEpochs(1)) != 1 || fixture.object("meta-2", ownerKey) == nil {
+			if !errors.Is(err, errGkmStoreFault) || !world.groupObjectStands(1) || fixture.object("meta-2", ownerKey) == nil {
 				t.Fatalf("unexpected owner network %x, final=%v: %v", network, final, err)
 			}
 		}
@@ -632,14 +467,13 @@ func TestGkmShredGroupRequiresTheRepositoryNetworkOnEveryMarker(t *testing.T) {
 // The first group still has its marker. A later form has lost its marker, but its surviving
 // objects prove that this is not a retry after all dependent deletes succeeded.
 func TestGkmShredGroupPreflightsMixedHistoriesBeforeAnyDeletion(t *testing.T) {
-	for _, kind := range []string{"epoch", "ack without since", "recovery", "legacy recovery"} {
+	for _, kind := range []string{"generation", "delivery", "recovery wrap", "nested recovery wrap"} {
 		world := newGkmReconcilerWorld(t)
 		fixture := world.fixture
 		cluster := fixture.cluster("meta-2")
 		settings := *fixture.settings
 		settings.ListPageCount = 1
-		world.putEpoch(1)
-		world.putAck(testId("first leaf"), 1, fixture.clock.Now())
+		world.putGroupObject(1)
 		firstWrap := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
 		fixture.put("meta-1", firstWrap, gkmTestRecoveryCiphertext(1))
 		other := testId("unbound group")
@@ -647,113 +481,58 @@ func TestGkmShredGroupPreflightsMixedHistoriesBeforeAnyDeletion(t *testing.T) {
 		if err := cluster.Delete(fixture.ctx, GkmGroupOwnerKey(other)); err != nil {
 			t.Fatal(err)
 		}
-		field := sidecar.EvsKeyId(testId("second leaf"))
-		var key string
+		clusterId, key := "meta-2", GkmGenerationKey(other, 1)
 		switch kind {
-		case "epoch":
-			key = GkmEpochKey(other, 1)
-			fixture.put("meta-2", key, []byte("synthetic epoch"))
-		case "ack without since":
-			if err := fixture.host.Redis.HashSet(fixture.ctx, GkmAckRedisKey(other), map[string][]byte{
-				field: gkmAckValue(2, fixture.clock.Now()),
-			}); err != nil {
-				t.Fatal(err)
-			}
-		case "recovery", "legacy recovery":
-			key = GkmRecoveryWrapKey(world.memberId, other, 1, "00000000000000a2", "00000000000000b2")
-			if kind == "legacy recovery" {
-				key += "/extra"
-			}
-			fixture.put("meta-1", key, gkmTestRecoveryCiphertext(2))
+		case "delivery":
+			key = GkmWrapRecipientPrefix(other, 1, "00000000000000a2", "s:"+sidecar.EvsKeyId(testId("sc-reader"))) + "00000000000000b2"
+		case "recovery wrap":
+			clusterId, key = "meta-1", GkmRecoveryWrapKey(world.memberId, other, 1, "00000000000000a2", "00000000000000b2")
+		case "nested recovery wrap":
+			clusterId, key = "meta-1", GkmRecoveryWrapKey(world.memberId, other, 1, "00000000000000a2", "00000000000000b2")+"/extra"
 		}
+		fixture.put(clusterId, key, gkmTestRecoveryCiphertext(2))
 		err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, true, &settings)
-		if !errors.Is(err, errGkmStoreFault) || len(world.standingEpochs(1)) != 1 || fixture.object("meta-1", firstWrap) == nil ||
+		if !errors.Is(err, errGkmStoreFault) || !world.groupObjectStands(1) || fixture.object("meta-1", firstWrap) == nil ||
 			fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) == nil || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) == nil ||
 			fixture.object("meta-2", GkmFormKey(world.repoId, 2)) == nil {
 			t.Fatalf("mixed history with %s did not stop before deletion: %v", kind, err)
 		}
-		if _, found, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(world.groupId), gkmAckSinceField); err != nil || !found {
-			t.Fatalf("mixed history with %s lost earlier acks: %v", kind, err)
-		}
-		switch kind {
-		case "epoch":
-			if fixture.object("meta-2", key) == nil {
-				t.Fatal("lost a markerless epoch")
-			}
-		case "ack without since":
-			if _, found, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(other), field); err != nil || !found {
-				t.Fatalf("lost a markerless ack without since: %v", err)
-			}
-		default:
-			if fixture.object("meta-1", key) == nil {
-				t.Fatal("lost a markerless recovery wrap")
-			}
+		if fixture.object(clusterId, key) == nil {
+			t.Fatalf("lost a markerless %s", kind)
 		}
 	}
 }
 
-// Legacy migration admitted opaque suffixes below a member and group.
-func TestGkmShredGroupCoversNestedLegacyRecoveryKeys(t *testing.T) {
+// A migration's copy admits opaque suffixes below a member and group.
+func TestGkmShredGroupCoversNestedRecoveryKeys(t *testing.T) {
 	world := newGkmMigrateWorld(t, protocol.EvsRepoState_EVS_REPO_ARRIVING)
 	fixture := world.fixture
 	fixture.fileForm(world.repoId, "meta-2", 1, world.groupId)
 	key := GkmRecoveryWrapKey(testId("member"), world.groupId, 1, "0123456789abcdef", "fedcba9876543210") + "/extra"
-	if status := world.migrate(key, []byte("legacy recovery")); status != http.StatusOK || fixture.object("meta-2", key) == nil {
-		t.Fatalf("legacy recovery migration: %d", status)
+	if status := world.migrate(key, []byte("a nested recovery wrap")); status != http.StatusOK || fixture.object("meta-2", key) == nil {
+		t.Fatalf("a nested recovery wrap's migration: %d", status)
 	}
 	world.setRepoState(protocol.EvsRepoState_EVS_REPO_MOVED, testId("migration"))
 	err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings)
 	if err != nil || fixture.object("meta-2", key) != nil {
-		t.Fatalf("legacy recovery survived: %v", err)
+		t.Fatalf("a nested recovery wrap survived: %v", err)
 	}
 }
 
-// A missing repository or unavailable ack store cannot prove that the final pass is safe.
-func TestGkmShredGroupRequiresBothStores(t *testing.T) {
+// A missing repository cannot prove that the final pass is safe.
+func TestGkmShredGroupRequiresTheRepository(t *testing.T) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
 	cluster := fixture.cluster("meta-2")
-	host := fixture.host.ServiceHost()
-	world.putEpoch(1)
-	withoutRedis := *host
-	withoutRedis.Redis = nil
-	if err := ShredGroup(fixture.ctx, &withoutRedis, cluster, world.repoId, true, fixture.settings); err == nil {
-		t.Fatal("shred succeeded without Redis")
-	}
+	world.putGroupObject(1)
 	if err := cluster.Delete(fixture.ctx, GkmEvsRepoKey(world.repoId)); err != nil {
 		t.Fatal(err)
 	}
-	err := ShredGroup(fixture.ctx, host, cluster, world.repoId, true, fixture.settings)
-	if !errors.Is(err, errGkmRepoNotFound) || len(world.standingEpochs(1)) != 1 {
-		t.Fatalf("missing repository did not stop the shred: %v", err)
-	}
-}
-
-func TestGkmShredAckPresenceOnBothMemoryStores(t *testing.T) {
-	fixture := newGkmFixture(t)
-	memory, err := sidecar.NewStorageMemory(t.Context(), fixture.clock, sidecartest.NewFakeSequenceCeiling(0), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(memory.Close)
-	key := GkmAckRedisKey(testId("ack presence"))
-	for _, redis := range []sidecar.Redis{fixture.host.Redis, memory} {
-		check := func(want int64) {
-			t.Helper()
-			reply, err := redis.RunScript(t.Context(), gkmAckExistsScript, []string{key}, nil)
-			if err != nil || reply == nil || reply.Kind != sidecar.RedisReplyInteger || reply.Integer != want {
-				t.Fatalf("ack presence on %T: %v, %v, want %d", redis, reply, err, want)
-			}
+	for _, final := range []bool{false, true} {
+		err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, final, fixture.settings)
+		if !errors.Is(err, errGkmRepoNotFound) || !world.groupObjectStands(1) {
+			t.Fatalf("missing repository did not stop the shred, final=%v: %v", final, err)
 		}
-		check(0)
-		if err := redis.HashSet(t.Context(), key, map[string][]byte{"leaf": []byte("ack")}); err != nil {
-			t.Fatal(err)
-		}
-		check(1)
-		if err := redis.Delete(t.Context(), []string{key}); err != nil {
-			t.Fatal(err)
-		}
-		check(0)
 	}
 }
 
@@ -764,7 +543,7 @@ type gkmShredBrokenPage struct {
 }
 
 func (self *gkmShredBrokenPage) List(ctx context.Context, prefix string, after string, count int) ([]*sidecar.BlobInfo, bool, error) {
-	if prefix == GkmGroupPrefix(self.groupId) && after == GkmEpochKey(self.groupId, 1) {
+	if prefix == GkmGroupPrefix(self.groupId) && after == GkmGenerationKey(self.groupId, 1) {
 		switch self.malformed {
 		case "outside prefix":
 			return []*sidecar.BlobInfo{{Key: GkmGroupOwnerKey(testId("z-other"))}}, false, nil
@@ -777,25 +556,21 @@ func (self *gkmShredBrokenPage) List(ctx context.Context, prefix string, after s
 	return self.BlobCluster.List(ctx, prefix, after, count)
 }
 
-// The first page has an owned epoch and the second page is invalid. Even the valid first page must survive.
+// The first page has an owned generation and the second page is invalid. Even the valid first page must survive.
 func TestGkmShredGroupPreflightsEveryOwnedPage(t *testing.T) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
-	world.putEpoch(1)
-	world.putAck(testId("leaf"), 1, fixture.clock.Now())
+	world.putGroupObject(1)
 	settings := *fixture.settings
 	settings.ListPageCount = 1
 	for _, malformed := range []string{"outside prefix", "nested path", "lost owner"} {
 		cluster := &gkmShredBrokenPage{BlobCluster: fixture.cluster("meta-2"), groupId: world.groupId, malformed: malformed}
 		for _, final := range []bool{false, true} {
 			err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, final, &settings)
-			if !errors.Is(err, errGkmStoreFault) || len(world.standingEpochs(1)) != 1 ||
+			if !errors.Is(err, errGkmStoreFault) || !world.groupObjectStands(1) ||
 				fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) == nil ||
 				fixture.object("meta-2", GkmFormKey(world.repoId, 1)) == nil {
 				t.Fatalf("%s, final=%v did not stop before the first delete: %v", malformed, final, err)
-			}
-			if _, found, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(world.groupId), gkmAckSinceField); err != nil || !found {
-				t.Fatalf("%s lost the ack family: %v", malformed, err)
 			}
 		}
 	}
@@ -804,11 +579,11 @@ func TestGkmShredGroupPreflightsEveryOwnedPage(t *testing.T) {
 func TestGkmShredGroupRefusesMalformedRecoveryInASelectedGroup(t *testing.T) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
-	world.putEpoch(1)
-	key := gkmRecoveryKeyPrefix + "invalid-member/" + sidecar.EvsKeyId(world.groupId) + "/legacy"
+	world.putGroupObject(1)
+	key := gkmRecoveryKeyPrefix + "invalid-member/" + sidecar.EvsKeyId(world.groupId) + "/wrap"
 	fixture.put("meta-1", key, []byte("synthetic recovery"))
 	err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings)
-	if !errors.Is(err, errGkmStoreFault) || len(world.standingEpochs(1)) != 1 || fixture.object("meta-1", key) == nil {
+	if !errors.Is(err, errGkmStoreFault) || !world.groupObjectStands(1) || fixture.object("meta-1", key) == nil {
 		t.Fatalf("invalid recovery key in a selected group did not stop cleanup: %v", err)
 	}
 }

@@ -152,7 +152,7 @@ func TestBarrierNamingRule(t *testing.T) {
 		{name: "evs.head_cas.before"},
 		{name: "evs.head_cas.after", key: "01JTESTREPO"},
 		{name: "evs.step7.put", key: "018f3a2c-0000-7000-8000-000000000000"},
-		{name: "mls.commit", key: "a1b2:c3d4"},
+		{name: "gkm.generation", key: "a1b2:c3d4"},
 		{name: "head_cas", bad: true},
 		{name: "Evs.HeadCas", bad: true},
 		{name: "evs head cas", bad: true},

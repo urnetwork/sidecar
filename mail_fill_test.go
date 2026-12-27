@@ -30,7 +30,7 @@ func TestMailFillOriginRefusesAmbiguousSites(t *testing.T) {
 		t.Fatal("lost an unambiguous origin")
 	}
 	for _, bad := range []*MailFillQuery{nil, {}, {App: true, Origin: "https://shop.example", Max: 1}, {App: true, RpId: "shop.example", Max: 1},
-		{Origin: "https://shop.example", RpId: "shop.example", Max: 1}, {RpId: "com", Max: 1}, {App: true, Max: DefaultMailVaultSettings().FillMaxCount + 1},
+		{Origin: "https://shop.example", RpId: "shop.example", Max: 1}, {RpId: "com", Max: 1}, {RpId: "ur.io", Max: 1}, {App: true, Max: DefaultMailVaultSettings().FillMaxCount + 1},
 		{RpId: "shop.example", WithCode: true, Max: 1}, {App: true, Max: 1, Cursor: "next"}, {App: true, Max: 1, Query: "\xff"},
 		{App: true, Max: 1, Query: strings.Repeat("a", DefaultMailVaultSettings().FillQueryMaxByteCount+1)}} {
 		if bad.valid(DefaultMailVaultSettings()) {

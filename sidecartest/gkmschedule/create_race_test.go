@@ -1,6 +1,6 @@
 package gkmschedule
 
-// A creation raced by its readers, on T2's KeyDelivery world with gkm's caches as production runs them (§11.8's place
+// A creation raced by its readers, on T2's world with gkm's caches as production runs them (§11.8's place
 // and resolve rows, §10.6's checks row), where NewFsKeysWorld's own engine caches nothing so that a schedule sees each
 // write at once. Every reader's sync of a new repo, the creator's own among them, asks gkm as its RepoCreate lands
 // and ahead of the creator's PUT: here on two gkm processes, one read answered by the store before the placement and
@@ -27,7 +27,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// gkm's caches as production runs them: place/'s 404 for 5 s, repo/, the forms and group-info 5 s, a keying repo/ not
+// gkm's caches as production runs them: place/'s 404 for 5 s, repo/, the forms 5 s, a keying repo/ not
 // at all.
 func createRaceProductionCaches(settings *gkmservice.GkmServiceSettings) {
 	defaults := gkmservice.DefaultGkmServiceSettings()
@@ -35,7 +35,6 @@ func createRaceProductionCaches(settings *gkmservice.GkmServiceSettings) {
 	settings.RepoCacheTtl = defaults.RepoCacheTtl
 	settings.RepoKeyingCacheTtl = defaults.RepoKeyingCacheTtl
 	settings.FormCacheTtl = defaults.FormCacheTtl
-	settings.GroupInfoCacheTtl = defaults.GroupInfoCacheTtl
 }
 
 // One read of one key on the world's store, armed by arm: it answers from the store, then holds that answer until let
@@ -171,7 +170,6 @@ func TestReadersRacingACreateNeverFailIt(t *testing.T) {
 	world.Ctx = ctx
 	t.Cleanup(hold.let)
 	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) {
-		settings.DraftMls = false
 		createRaceProductionCaches(settings)
 	})
 	other := world.anotherEngine()
@@ -238,7 +236,6 @@ func TestLateDeliveryRightAfterTheConfigRepoActivatesLands(t *testing.T) {
 	defer cancel()
 	world.Ctx = ctx
 	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) {
-		settings.DraftMls = false
 		createRaceProductionCaches(settings)
 	})
 	writer := world.AddMember("writer", false)

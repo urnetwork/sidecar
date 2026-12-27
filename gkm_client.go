@@ -3,10 +3,8 @@
 // §7.9's log applier tells it each new state. §10.14 names the first four calls; CreateGroup, RotateRepo,
 // AuthAdvanced and ForgetRepo are KF1, `ur keys rotate`, the applier's call and §11.12's shred.
 //
-// The real client lands with KEYS-M2-18 to KEYS-M2-22, on NewMlsEngine's engine. Until then a sidecar's client is
-// gkmRefusingClient, which refuses every call, so nothing reads as keyed while no client exists, and
-// sidecartest.FakeGkm stands in for tests. NewSidecar (CORE-M1-08) does not exist yet; when it does, it hands out
-// newGkmRefusingClient until the real client replaces it, and builds the engine with KEYS-M2-19's admission check.
+// GkmGroupClient (gkm_group.go) is the client, on key deliveries alone. gkmRefusingClient refuses every call, so
+// nothing reads as keyed where a sidecar has no client, and sidecartest.FakeGkm stands in for tests.
 //
 // Implementations are safe for concurrent use.
 
@@ -53,7 +51,7 @@ type GkmDropKey struct {
 	NotAfter time.Time
 }
 
-// A new repo's group (KF1): ur_group's fields (§10.5).
+// A new repo's group (KF1; §10.5).
 type GkmCreateGroupArgs struct {
 	NetworkId Id
 	RepoId    Id
@@ -100,7 +98,7 @@ type GkmClient interface {
 	// it covers every shrink and expiry this sidecar's state shows, it has not lapsed, and it is not below this
 	// sidecar's pin for the repo, which then rises; ErrGkmWait otherwise.
 	DropKey(ctx context.Context, repoId Id) (*GkmDropKey, error)
-	// KF1: the repo's group, epoch 0 and generation 1 at gkm, then generation 1's deliveries while the repo is still
+	// KF1: the repo's group and generation 1 at gkm, then generation 1's deliveries while the repo is still
 	// keying, resuming after a crash. Returns RK_1, whose GroupId names the group.
 	CreateGroup(ctx context.Context, args *GkmCreateGroupArgs) (*EvsRepoKey, error)
 	// `ur keys rotate`: a new generation now, REMOVE if it covers a shrink or expiry since its parent, else REQUEST
@@ -109,7 +107,7 @@ type GkmClient interface {
 	// §7.9's applier, after each entry it applies: the new state, from which pending commits and rotations follow.
 	// It never blocks, and a state below one already given changes nothing (I-16).
 	AuthAdvanced(state GkmAuthView)
-	// §11.12's shred: drops the repo's keys, MLS state and pins here (§10.8: members drop its keys). The shred is of the
+	// §11.12's shred: drops the repo's keys and pins here (§10.8: members drop its keys). The shred is of the
 	// log this client's states are of (GkmLogForgetter).
 	ForgetRepo(ctx context.Context, repoId Id) error
 }

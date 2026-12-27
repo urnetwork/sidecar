@@ -900,10 +900,10 @@ func writeKeysForReports(t *testing.T, keys []string) ([]string, []string) {
 }
 
 // §11.8's keys row means a path prefix (owner decision 234): a key followed by / at another's next byte fails the
-// test in either order, and a byte prefix that is no path prefix stands in either order, §10.6's <ref>.claim beside
-// its <ref> among them.
+// test in either order, and a byte prefix that is no path prefix stands in either order, a key with a suffix beside
+// the key itself among them.
 func TestAKeyThatPrefixesAnotherFailsTheTest(t *testing.T) {
-	ref := "gkm/kp/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210"
+	ref := "gkm/rk/0123456789abcdef0123456789abcdef"
 	cases := []struct {
 		first, second string
 		violates      bool
@@ -912,8 +912,8 @@ func TestAKeyThatPrefixesAnotherFailsTheTest(t *testing.T) {
 		{first: "place/a/b", second: "place/a", violates: true},
 		{first: "proj/n/1", second: "proj/n/11", violates: false},
 		{first: "proj/n/11", second: "proj/n/1", violates: false},
-		{first: ref, second: ref + ".claim", violates: false},
-		{first: ref + ".claim", second: ref, violates: false},
+		{first: ref, second: ref + ".old", violates: false},
+		{first: ref + ".old", second: ref, violates: false},
 	}
 	for _, c := range cases {
 		reported, violations := writeKeysForReports(t, []string{c.first, c.second})

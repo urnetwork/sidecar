@@ -164,30 +164,6 @@ rows:
       - {name: FuzzEvsDropStatus, package: ".", owner: EVS2-M10-32, milestone: M10}
       - {name: FuzzEvsReadState, package: ".", owner: EVS2-M10-32, milestone: M10, seeds: [testdata/fuzz/evs_format2/read_state]}
 
-  - id: mls
-    bullet: "MLS messages, Welcome, GroupInfo, tree, `GkmCommitHeader`"
-    owner: KEYS-M2-10
-    milestone: M2
-    differential: "thomas-vilte/mls-go (0x0001) and tmc/mls (0x004F as 0x0010)"
-    targets:
-      - {name: FuzzMlsCodecIsCanonical, package: "."}
-      - {name: FuzzMlsRatchetTree, package: "."}
-      - {name: FuzzMlsLeafNode, package: "."}
-      - {name: FuzzMlsKeyPackage, package: "."}
-      - {name: FuzzMlsProposal, package: "."}
-      - {name: FuzzMlsUpdatePath, package: "."}
-      - {name: FuzzMlsGroupContext, package: "."}
-      - {name: FuzzMlsCapabilities, package: "."}
-      - {name: FuzzMlsCredential, package: "."}
-      - {name: FuzzMlsMessage, package: "."}
-      - {name: FuzzMlsCommit, package: "."}
-      - {name: FuzzMlsSenderData, package: "."}
-      - {name: FuzzMlsHeaderAgreesWithPeers, package: mlsinterop, second: [github.com/thomas-vilte/mls-go, github.com/tmc/mls]}
-      - {name: FuzzMlsGkmCommitHeaderAgreesWithPeers, package: mlsinterop, seeds: [../testdata/fuzz/mls_gkm_commit_header], second: [github.com/thomas-vilte/mls-go, github.com/tmc/mls]}
-      - {name: FuzzMlsWelcomeAgreesWithPeers, package: mlsinterop, seeds: [../testdata/fuzz/mls_welcome], second: [github.com/thomas-vilte/mls-go, github.com/tmc/mls]}
-      - {name: FuzzMlsGroupInfoAgreesWithPeers, package: mlsinterop, seeds: [../testdata/fuzz/mls_group_info], second: [github.com/thomas-vilte/mls-go, github.com/tmc/mls]}
-      - {name: FuzzMlsRatchetTreeAgreesWithPeers, package: mlsinterop, seeds: [../testdata/fuzz/mls_ratchet_tree], second: [github.com/thomas-vilte/mls-go, github.com/tmc/mls]}
-
   - id: dns
     bullet: "DNS feed, synthesis, validator; `dnssec_chain`"
     owner: DNS-M5-03

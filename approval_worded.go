@@ -118,7 +118,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesGitList: true, ApprovalNoteDoesGitCloud: true, ApprovalNoteDoesGitSession: true,
 	ApprovalNoteDoesGitRun: true, ApprovalNoteDoesGitAway: true, ApprovalNoteInsteadGitList: true, ApprovalNoteDoesPush: true, ApprovalNoteDoesReplaceCommits: true,
 	ApprovalNoteDoesDeleteRef: true, ApprovalNoteDoesMoveTag: true, ApprovalNoteDoesHostRuns: true,
-	ApprovalNoteDoesAssistantRead: true, ApprovalNoteDoesAssistantChange: true,
+	ApprovalNoteDoesAssistantRead: true, ApprovalNoteDoesAssistantChange: true, ApprovalNoteDoesAssistantCode: true,
 	ApprovalNoteDoesPushAgain: true, ApprovalNoteActUnconfirmed: true, ApprovalNoteActUnconfirmedSimilar: true,
 	ApprovalNoteDoesGivenFolderReplace: true, ApprovalNoteDoesGivenFolderDelete: true,
 	ApprovalNoteActUncertain: true, ApprovalNoteActUncertainSimilar: true, ApprovalNoteActDone: true,

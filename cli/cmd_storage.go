@@ -467,6 +467,10 @@ func urStorageQueuedText(state *sidecar.DaemonStorageState, to string) string {
 // The window after which a network's hosted copies are deleted, whatever store it writes to meanwhile (§20.7); none
 // where none runs.
 func urStorageGraceLines(state *sidecar.DaemonStorageState) []string {
+	if state.PlanEnd != nil {
+		// its own lines have the day (cmd_storage_plan_end.go)
+		return urStoragePlanEndLines(state, time.Now())
+	}
 	if state.GraceKind == "" || state.GraceEndMs == 0 {
 		return nil
 	}

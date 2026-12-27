@@ -1,8 +1,8 @@
 package sidecartest
 
 import (
+	"bytes"
 	"context"
-	"encoding/binary"
 	"slices"
 	"strings"
 	"testing"
@@ -15,11 +15,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A store with a metadata cluster, and a helper that writes an epoch object there as gkm writes it.
+// A store with a metadata cluster, and helpers that write objects there as gkm writes them.
 type storedFixture struct {
 	store   *FakeBlobs
 	cluster sidecar.BlobCluster
-	groupId sidecar.Id
+	objects *StoredKeyObjects
 }
 
 func newStoredFixture(t *testing.T) *storedFixture {
@@ -29,150 +29,143 @@ func newStoredFixture(t *testing.T) *storedFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &storedFixture{store: store, cluster: cluster, groupId: sidecar.NewId()}
-}
-
-// The key gkm's objects.go builds for epoch n, gkm/<group_id>/epoch/<20 digits>.
-func (self *storedFixture) epochKey(epoch uint64) string {
-	return "gkm/" + sidecar.EvsKeyId(self.groupId) + "/epoch/" + strings.Repeat("0", 19) + string(rune('0'+epoch))
-}
-
-func (self *storedFixture) put(t *testing.T, epoch uint64, object *protocol.GkmEpochObject) string {
-	t.Helper()
-	body, err := proto.Marshal(object)
+	objects, err := NewStoredKeyObjects()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return self.putBytes(t, epoch, body)
+	return &storedFixture{store: store, cluster: cluster, objects: objects}
 }
 
-func (self *storedFixture) putBytes(t *testing.T, epoch uint64, body []byte) string {
+func (self *storedFixture) put(t *testing.T, key string, body []byte) string {
 	t.Helper()
-	key := self.epochKey(epoch)
 	if _, err := self.cluster.PutIfNoneMatch(context.Background(), key, body, nil); err != nil {
 		t.Fatal(err)
 	}
 	return key
 }
 
-func (self *storedFixture) check(t *testing.T, headerOnly bool) []string {
+func (self *storedFixture) check(t *testing.T) []string {
 	t.Helper()
-	findings, err := CheckStoredCommits(context.Background(), self.store, nil, headerOnly)
+	findings, err := CheckStoredKeys(context.Background(), self.store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return findings
 }
 
-// A GkmCommitHeader's bytes, as a committer writes it into authenticated_data.
-func storedTestHeader(t *testing.T, generation uint64) []byte {
+// A stored Signed of message with its body and itself rewritten by edit, unsigned: the assert reads no signature.
+func storedEdited[M proto.Message](t *testing.T, object *StoredKeyObject, message M, edit func(message M, signed *bridge.Signed)) []byte {
 	t.Helper()
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GkmCommitHeader{Generation: generation, Auth: &bridge.AuthPin{Version: 7, Chain: make([]byte, 32)}})
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(object.Body, signed); err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.Unmarshal(signed.GetBody(), message); err != nil {
+		t.Fatal(err)
+	}
+	edit(message, signed)
+	var err error
+	if signed.Body, err = proto.Marshal(message); err != nil {
+		t.Fatal(err)
+	}
+	body, err := proto.Marshal(signed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return body
 }
 
-// A member's commit, framed as a PrivateMessage, and a joiner's external commit, a PublicMessage from
-// new_member_commit, each pass; so does epoch 0's object, which carries no commit. A member's commit in the clear,
-// and a handshake blob that is no MLSMessage at all, each fail, naming the object.
-func TestAnExternalCommitPassesThePrivateMessageAssertAndAPlaintextBlobFails(t *testing.T) {
-	fixture := newStoredFixture(t)
-	engines, groups := fakeMlsTestGroup(t, 2)
-	staged, err := groups[0].Commit(&sidecar.MlsCommitArgs{Path: true, AuthenticatedData: storedTestHeader(t, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	groupInfo, err := groups[0].GroupInfo()
-	if err != nil {
-		t.Fatal(err)
-	}
-	external, err := engines[1].JoinExternal(groupInfo, &sidecar.MlsCommitArgs{Removes: []uint32{groups[1].Self().LeafIndex}, Path: true, AuthenticatedData: storedTestHeader(t, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.put(t, 0, &protocol.GkmEpochObject{Header: &protocol.GkmCommitHeader{Generation: 1}})
-	fixture.put(t, 1, &protocol.GkmEpochObject{Commit: staged.Message(), Header: &protocol.GkmCommitHeader{Generation: 1}})
-	fixture.put(t, 2, &protocol.GkmEpochObject{Commit: external.Message(), Header: &protocol.GkmCommitHeader{Generation: 1}})
-	if findings := fixture.check(t, true); len(findings) != 0 {
-		t.Fatalf("honest commits: %q", findings)
-	}
+// The path of object with its last part, the prefix of a key's digest, another: a second object beside it.
+func storedBeside(object *StoredKeyObject, last string) string {
+	return object.Key[:strings.LastIndexByte(object.Key, '/')+1] + last
+}
 
-	// a member's commit in the clear: the external commit's framing with the sender a member
-	inClear := slices.Clone(external.Message())
-	groupIdByteCount, rest, ok := storedMlsVectorLength(inClear[4:])
-	if !ok {
-		t.Fatal("the external commit's group id")
-	}
-	senderAt := len(inClear) - len(rest) + groupIdByteCount + 8
-	inClear[senderAt] = 1
-	clearKey := fixture.put(t, 3, &protocol.GkmEpochObject{Commit: inClear})
-	plaintextKey := fixture.put(t, 4, &protocol.GkmEpochObject{Commit: []byte(`{"handshake":"add","member":"plaintext"}`)})
-	privateWireFormat := slices.Clone(staged.Message())
-	binary.BigEndian.PutUint16(privateWireFormat[2:4], 5)
-	keyPackageKey := fixture.put(t, 5, &protocol.GkmEpochObject{Commit: privateWireFormat})
-	notAnObjectKey := fixture.putBytes(t, 6, []byte("\xff\xff\xff not a GkmEpochObject"))
-	findings := fixture.check(t, false)
-	for _, want := range []struct {
-		key  string
-		says string
-	}{
-		{key: clearKey, says: "a member's commit in the clear"},
-		{key: plaintextKey, says: "no MLSMessage"},
-		{key: keyPackageKey, says: "wire format 5"},
-		{key: notAnObjectKey, says: "no GkmEpochObject"},
-	} {
+// Fails unless the findings are wants' alone, each naming its object and saying what is wrong with it.
+func storedWantFindings(t *testing.T, findings []string, wants map[string]string) {
+	t.Helper()
+	for key, says := range wants {
 		if !slices.ContainsFunc(findings, func(finding string) bool {
-			return strings.Contains(finding, want.key) && strings.Contains(finding, want.says)
+			return strings.Contains(finding, " "+key+": ") && strings.Contains(finding, says)
 		}) {
-			t.Errorf("no finding names %s as %q: %q", want.key, want.says, findings)
+			t.Errorf("no finding names %s as %q: %q", key, says, findings)
 		}
 	}
-	if len(findings) != 4 {
+	if len(findings) != len(wants) {
 		t.Errorf("%d findings: %q", len(findings), findings)
 	}
 }
 
-// In S3 and S4 GkmCommitHeader carries the generation and the auth pin alone: a field the header does not define, in
-// the object's copy or in the commit's authenticated_data, fails under headerOnly and passes without it.
-func TestAGkmCommitHeaderCarriesOnlyTheGenerationAndThePin(t *testing.T) {
+// A generation, a reader's and a Delegation's delivery and a recovery wrap, as gkm stores them, each pass. A key in the
+// clear in a delivery's or a recovery wrap's place, bytes that are no statement at all, a statement of another kind
+// and one of another generation, commitment, group or recipient than its path's each fail, naming the object.
+func TestSealedKeysPassTheStoredKeysAssertAndAKeyInTheClearFails(t *testing.T) {
 	fixture := newStoredFixture(t)
-	_, groups := fakeMlsTestGroup(t, 2)
-	padded := protowire.AppendTag(storedTestHeader(t, 1), 9, protowire.BytesType)
-	padded = protowire.AppendBytes(padded, []byte("a roster in the clear"))
-	staged, err := groups[0].Commit(&sidecar.MlsCommitArgs{Path: true, AuthenticatedData: padded})
-	if err != nil {
-		t.Fatal(err)
+	objects := fixture.objects
+	for _, object := range objects.All() {
+		fixture.put(t, object.Key, object.Body)
 	}
-	commitKey := fixture.put(t, 1, &protocol.GkmEpochObject{Commit: staged.Message()})
-	header := &protocol.GkmCommitHeader{Generation: 2}
-	header.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 3, protowire.VarintType), 5))
-	objectKey := fixture.put(t, 0, &protocol.GkmEpochObject{Header: header})
-	if findings := fixture.check(t, false); len(findings) != 0 {
-		t.Errorf("without headerOnly: %q", findings)
+	if findings := fixture.check(t); len(findings) != 0 {
+		t.Fatalf("honest objects: %q", findings)
 	}
-	findings := fixture.check(t, true)
-	if len(findings) != 2 ||
-		!slices.ContainsFunc(findings, func(finding string) bool {
-			return strings.Contains(finding, commitKey) && strings.Contains(finding, "commit's GkmCommitHeader")
-		}) ||
-		!slices.ContainsFunc(findings, func(finding string) bool {
-			return strings.Contains(finding, objectKey) && strings.Contains(finding, "its GkmCommitHeader carries")
-		}) {
-		t.Errorf("findings %q", findings)
+
+	clearKey := bytes.Repeat([]byte{0x5a}, 32)
+	edited := func(edit func(delivery *protocol.KeyDelivery)) []byte {
+		return storedEdited(t, objects.ReaderWrap, &protocol.ReaderWrap{}, func(wrap *protocol.ReaderWrap, signed *bridge.Signed) { edit(wrap.GetWrap()) })
 	}
+	wants := map[string]string{
+		fixture.put(t, storedBeside(objects.ReaderWrap, "00000000000000a1"), edited(func(delivery *protocol.KeyDelivery) { delivery.Ciphertext = clearKey })): "its key is 32 bytes",
+		fixture.put(t, storedBeside(objects.DelegationWrap, "00000000000000a2"), storedEdited(t, objects.DelegationWrap, &protocol.DelegationWrap{}, func(wrap *protocol.DelegationWrap, signed *bridge.Signed) {
+			wrap.Wrap.Ciphertext = clearKey
+		})): "its key is 32 bytes",
+		fixture.put(t, storedBeside(objects.RecoveryWrap, "00000000000000a3"), clearKey):                                                                                                                              "its key is 32 bytes",
+		fixture.put(t, storedBeside(objects.ReaderWrap, "00000000000000a4"), []byte("\xff\xff\xff no statement")):                                                                                                     "no Signed",
+		fixture.put(t, storedBeside(objects.ReaderWrap, "00000000000000a5"), objects.DelegationWrap.Body):                                                                                                             "not a ReaderWrap",
+		fixture.put(t, storedBeside(objects.ReaderWrap, "00000000000000a6"), edited(func(delivery *protocol.KeyDelivery) { delivery.Generation = 2 })):                                                                "its generation is 2",
+		fixture.put(t, storedBeside(objects.ReaderWrap, "00000000000000a7"), edited(func(delivery *protocol.KeyDelivery) { delivery.Commitment = clearKey })):                                                         "its commitment is 5a5a",
+		fixture.put(t, storedBeside(objects.ReaderWrap, "00000000000000a8"), edited(func(delivery *protocol.KeyDelivery) { delivery.GroupId = clearKey[:16] })):                                                       "its group is 5a5a",
+		fixture.put(t, storedBeside(objects.ReaderWrap, "00000000000000a9"), edited(func(delivery *protocol.KeyDelivery) { delivery.Recipient = clearKey[:16] })):                                                     "its recipient is 5a5a",
+		fixture.put(t, storedBeside(objects.ReaderWrap, "00000000000000aa"), storedEdited(t, objects.ReaderWrap, &protocol.ReaderWrap{}, func(wrap *protocol.ReaderWrap, signed *bridge.Signed) { wrap.Wrap = nil })): "no KeyDelivery",
+		fixture.put(t, storedBeside(objects.Generation, "00000000000000000002"), objects.Generation.Body):                                                                                                             "its generation is 1",
+		fixture.put(t, storedBeside(objects.Generation, "00000000000000000003"), clearKey):                                                                                                                            "no",
+	}
+	storedWantFindings(t, fixture.check(t), wants)
 }
 
-// Only epoch objects are read: a GroupForm, a Welcome pointer and other families under gkm/ are no stored commit.
-func TestOnlyEpochObjectsAreStoredCommits(t *testing.T) {
+// What lies beside a sealed key names its message's own fields alone: a field the message does not define, in a
+// generation, in a delivery or in the KeyDelivery inside it, or in the Signed around either, fails, so nothing rides
+// along in the clear.
+func TestAStoredKeysStatementCarriesOnlyItsOwnFields(t *testing.T) {
 	fixture := newStoredFixture(t)
-	for _, key := range []string{"gkm/repo/r/00000000000000000001", "gkm/welcome/s/g/00000000000000000001", "gkm/" + sidecar.EvsKeyId(fixture.groupId) + "/group-info"} {
-		if _, err := fixture.cluster.PutIfNoneMatch(context.Background(), key, []byte("plaintext"), nil); err != nil {
-			t.Fatal(err)
-		}
+	objects := fixture.objects
+	unknown := protowire.AppendBytes(protowire.AppendTag(nil, 99, protowire.BytesType), []byte("a roster in the clear"))
+	generationKey := fixture.put(t, objects.Generation.Key, storedEdited(t, objects.Generation, &protocol.GenRotate{}, func(rotate *protocol.GenRotate, signed *bridge.Signed) {
+		rotate.ProtoReflect().SetUnknown(unknown)
+	}))
+	wrapKey := fixture.put(t, objects.ReaderWrap.Key, storedEdited(t, objects.ReaderWrap, &protocol.ReaderWrap{}, func(wrap *protocol.ReaderWrap, signed *bridge.Signed) {
+		wrap.ProtoReflect().SetUnknown(unknown)
+	}))
+	deliveryKey := fixture.put(t, storedBeside(objects.ReaderWrap, "00000000000000b1"), storedEdited(t, objects.ReaderWrap, &protocol.ReaderWrap{}, func(wrap *protocol.ReaderWrap, signed *bridge.Signed) {
+		wrap.Wrap.ProtoReflect().SetUnknown(unknown)
+	}))
+	signedKey := fixture.put(t, objects.DelegationWrap.Key, storedEdited(t, objects.DelegationWrap, &protocol.DelegationWrap{}, func(wrap *protocol.DelegationWrap, signed *bridge.Signed) {
+		signed.ProtoReflect().SetUnknown(unknown)
+	}))
+	storedWantFindings(t, fixture.check(t), map[string]string{
+		generationKey: "its GenRotate carries",
+		wrapKey:       "its ReaderWrap carries",
+		deliveryKey:   "its KeyDelivery carries",
+		signedKey:     "its Signed carries",
+	})
+}
+
+// Only the objects of keys are read: a GroupForm, a ReaderKey and other families under gkm/ hold none.
+func TestOnlyKeyObjectsAreStoredKeys(t *testing.T) {
+	fixture := newStoredFixture(t)
+	group := strings.TrimSuffix(fixture.objects.Generation.Key, "gen/00000000000000000001")
+	for _, key := range []string{"gkm/repo/r/00000000000000000001", "gkm/rk/s", group + "owner"} {
+		fixture.put(t, key, []byte("plaintext"))
 	}
-	if findings := fixture.check(t, true); len(findings) != 0 {
+	if findings := fixture.check(t); len(findings) != 0 {
 		t.Errorf("findings %q", findings)
 	}
 }
@@ -191,7 +184,7 @@ func TestAWriteToAnUnlistedFamilyFails(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := gkm.HashSet(ctx, "{gka_g}", map[string][]byte{"leaf": []byte("day")}); err != nil {
+	if err := gkm.Set(ctx, "{scp_g}ver", []byte("v"), 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := sockets.Set(ctx, "{svc_a}b", []byte("v"), 0); err != nil {

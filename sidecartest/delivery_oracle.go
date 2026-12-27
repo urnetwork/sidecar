@@ -21,8 +21,7 @@
 //	holders   leaf, agent, delegation, recovery and forwarding identities as §10.5 lists them, with their hash
 //
 // Not judged here: wrap_count against the staged objects, and whether the sealed key opens, which only the recipient
-// can tell. A tree is judged from the roster a schedule reads off the epoch (JudgeRoster), since the oracle decodes
-// no MLS.
+// can tell.
 //
 // Not safe for concurrent use: one schedule appends and judges.
 
@@ -599,33 +598,9 @@ func (self *DeliveryOracle) Judge(c *DeliveryOracleCase) DeliveryOracleVerdict {
 	return DeliveryOracleVerdict{Kind: DeliveryOracleValid, SignerId: bytes.Clone(signerId)}
 }
 
-// Judges the tree a generation's leaf wrap, or a commit's GenWrap, lies under (§10.9's roster row): every leaf of the
-// roster, by sidecar id, is a leaf identity among the key holders at the pin and time given, a rotation's or a
-// commit header's. The roster is what a schedule reads off the epoch, since the oracle decodes no MLS. Invalid names
-// the first leaf outside the holders.
-func (self *DeliveryOracle) JudgeRoster(repoId DeliveryOracleId, pin *bridge.AuthPin, at time.Time, rosterSidecarIds [][]byte, tip uint64, previousBase uint64) DeliveryOracleVerdict {
-	state, verdict := self.stateAt(pin, tip, previousBase)
-	if verdict != nil {
-		return *verdict
-	}
-	holders, ok := state.holders(repoId, at)
-	if !ok {
-		return DeliveryOracleVerdict{Kind: DeliveryOracleInvalid, Reason: "the state at the pin holds no such repo"}
-	}
-	for _, leafId := range rosterSidecarIds {
-		if !holders[deliveryOracleIdentity(deliveryOracleKindLeaf, leafId)] {
-			return DeliveryOracleVerdict{
-				Kind:   DeliveryOracleInvalid,
-				Reason: fmt.Sprintf("the tree holds leaf %s, no key holder at the state", hex.EncodeToString(leafId)),
-			}
-		}
-	}
-	return DeliveryOracleVerdict{Kind: DeliveryOracleValid}
-}
-
 // The newest generation among deliveries, by generation, that holds a delivery the recipient named in its path could
 // be handed: the part of the model's Reach the store's wrap paths decide (DESIGN-DETAILS 6.3), which a schedule
-// joins with what the removed device's own MLS state opens. wrapPaths are gkm's wrap/ keys under one group.
+// holds beside what the removed device's own keys open. wrapPaths are gkm's wrap/ keys under one group.
 func DeliveryOracleWrapReach(wrapPaths []string, pathRecipient string) uint64 {
 	reach := uint64(0)
 	for _, path := range wrapPaths {

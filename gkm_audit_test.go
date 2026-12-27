@@ -156,12 +156,7 @@ func TestAMemberRefusesAWrapToAnAuditReaderItsListDoesNotShow(t *testing.T) {
 	}
 
 	// never silent: a's late delivery finds the unlisted wrap at the reader's path
-	path, err := sidecar.GkmDeliveryPath(world.groupId, silent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, _ := proto.MarshalOptions{Deterministic: true}.Marshal(silent.Signed)
-	world.store.pathWraps[path] = encoded
+	world.putDelivery(silent)
 	if err := a.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(auditor.gkmWorldDevice)); err != nil {
 		t.Fatal(err)
 	}

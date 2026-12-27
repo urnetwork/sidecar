@@ -952,9 +952,8 @@ type GkmSettings struct {
 	// How many values that do not extend a repo's pin raise head_alarm (fork) while the pin stands where it is, each once
 	// (gkm_pins.go): 16, as EvsSettings.HeadForkAlarmCount. Non-positive bounds nothing.
 	HeadForkAlarmCount int
-	// The most one answer may hold: 16 MiB, past an epochs page carrying a 1,000-leaf group's sealed GroupInfo of
-	// about 2.8 MB (§10.6's sizes), and past the dark MLS code's, about 8 MB with QD-1733's credential carrying the
-	// whole double key, and past a reader-keys answer of 256 Signed ReaderKeys of 4.7 KB (owner decision 821).
+	// The most one answer may hold: 16 MiB, past a reader-keys answer of 256 Signed ReaderKeys of 4.7 KB (owner
+	// decision 821).
 	ReplyMaxByteCount int64
 	// The reply bound for one page of signed generations while a migration carries or verifies a ladder.
 	MovedLadderReplyMaxByteCount int64
@@ -973,7 +972,7 @@ type GkmSettings struct {
 	// process serves a repo's forms from a cache up to that old, so a look that met another process's list from before
 	// the form meets the new one. Non-positive looks once.
 	HintedGroupRecheckWait time.Duration
-	// How often key upkeep checks what is due: 1 h, besides each resync and each refill a hint asks for.
+	// How often key upkeep checks what is due: 1 h, besides each resync.
 	UpkeepInterval time.Duration
 	// D-KEYS-25: a ReaderKey is replaced by a fresh pair once it is this old: 6 days.
 	ReaderKeyReplaceAge time.Duration
@@ -1005,21 +1004,6 @@ type GkmSettings struct {
 	// its ReaderKey is not held past the pace it asks at, and a device gkm keeps refusing, a parked one, makes about
 	// one more call a minute until a try or a pass lands. At least ReaderKeyRetryWait.
 	ReaderKeyRetryMaxWait time.Duration
-	// §10.6's KeyPackages row: the one-time KeyPackages a full set holds at gkm, 128.
-	KeyPackageCount int
-	// The same row's refill point: 32, below which gkm hints key-packages-low and a refill brings the set back to
-	// KeyPackageCount.
-	KeyPackageLowCount int
-	// A full set of one-time KeyPackages goes up again this long after the last upload: 90 days, a KeyPackage's
-	// life, so every one uploaded before has lapsed and gkm takes the whole set.
-	KeyPackageRenewAge time.Duration
-	// A new last-resort KeyPackage goes up this long after the last: 60 days, well inside its 90, so one is always
-	// valid.
-	KeyPackageLastResortRenewAge time.Duration
-	// A renewal gkm refused past its count is tried again this much later: 1 h.
-	KeyPackageRetryInterval time.Duration
-	// §10.6's ack row: a leaf acks a group at most this often: 24 h.
-	AckInterval time.Duration
 	// §10.6's late wraps: a recipient asks for a late delivery of one generation at most this often: 1 min.
 	LateAskInterval time.Duration
 	// How long after a failed try the wraps of a recovery code in effect are tried again: 5 s, about what gkm takes to
@@ -1039,30 +1023,15 @@ type GkmSettings struct {
 	// How many pages of gen/ one refresh, first wrap or drop-key read takes before it gives up for this pass: 1,024.
 	// gkm answers in pages, and a device asks again after the last until none comes.
 	GenerationPageMaxCount int
-	// KF2 and KF3 (DESIGN-DETAILS 6.2.2): a writer leaf that did not sign the statement a pending change answers
-	// waits this long before it commits it, so the granting device normally commits alone: 15 s.
+	// A writer that did not sign the statement a pending change answers waits this long before it does the change's
+	// work, so the granting device normally does it alone: 15 s.
 	PendingCommitDelay time.Duration
-	// The most a writer adds to PendingCommitDelay, drawn uniformly, so the others do not all commit at once: 5 s.
+	// The most a writer adds to PendingCommitDelay, drawn uniformly, so the others do not all start at once: 5 s.
 	PendingCommitJitter time.Duration
 	// §10.9's Directory group: a writer of the team directory that no hint reached waits a random time of up to
 	// this, which a covering generation ends, before it rotates for a push the gate refused: 15 s. Non-positive
 	// rotates at once.
 	DirectoryRotateWait time.Duration
-	// §10.6's re-add: a joiner whose Welcome has not appeared this long after its epoch is removed and added again
-	// by a writer leaf: 10 min. A writer leaf that adopted the Add from another leaf's commit asks gkm once, this
-	// long after the epoch, whether the Welcome stands (QD-747). Non-positive asks at the next run of the engine.
-	WelcomeTimeout time.Duration
-	// QD-747: the most Adds of other leaves' commits whose Welcomes a device watches for at once, per repo: 64, far
-	// past the Adds ten minutes bring one group. Past it the oldest is dropped unasked, which leaves its joiners
-	// waiting on their uploader; non-positive watches none.
-	WelcomeWatchMaxCount int
-	// A writer leaf commits a stale Remove only this long past §10.9's stale rule (plan-KEYS-stale-remove-evidence):
-	// 24 h, so two clocks a minute apart do not disagree on it. Every committer follows it alike, so a deployment
-	// never changes it on one device alone.
-	StaleRemoveMargin time.Duration
-	// §10.6: at most this many leaves, an epoch's object carries its sealed GroupInfo inline, and above, group-info
-	// holds it: 16, the protocol's value, which gkm's EpochGroupInfoMaxByteCount is sized to.
-	GroupInfoInlineLeafCount int
 	// §10.14's bound on one POST /gkm/reader-keys (QD-066): 256 ids, the protocol's value, which gkm holds too.
 	// Below 1 sends one id a request.
 	ReaderKeysBatchCount int
@@ -1080,16 +1049,8 @@ type GkmSettings struct {
 	// §10.14's bound on one POST /gkm/groups/<id>/wraps/<g>/<c8> (QD-066): 256 deliveries, the protocol's value, which
 	// gkm holds too. A staging batch is RotateBatchSize, never past this.
 	WrapBatchMaxCount int
-	// §10.4: a leaf that committed no path this long commits a path-only self-update: 7 days.
-	SelfUpdateInterval time.Duration
-	// The same above LargeGroupLeafCount leaves: 30 days.
-	SelfUpdateIntervalLarge time.Duration
-	// The leaf count above which SelfUpdateIntervalLarge applies: 50.
-	LargeGroupLeafCount int
 	// §10.5's SCHEDULE: a writer rotates a generation older than this: 30 days.
 	ScheduleInterval time.Duration
-	// KF5: a device at most this many epochs behind processes each in order, and one further behind resyncs: 100.
-	ResyncReplayMax int
 	// QD-066: the deliveries one staging request carries: 256, gkm's bound.
 	RotateBatchSize int
 	// How many staging requests of one rotation run at once: 4.
@@ -1118,13 +1079,7 @@ type GkmSettings struct {
 	// with GkmLogBehindError (gkm_pin_wait.go; §10.9's judged row): one follow's bound, 60 s, as a reader's wait for a
 	// statement's pin has it (EvsSettings.AuthPinWaitTimeout). Non-positive waits for nothing.
 	AuthPinWaitTimeout time.Duration
-	// §8.12: the most leaves a committer seats in a data repo's tree: 1,000, never past MLS's bound
-	// (GkmSeatCount), which every member holds alike.
-	SeatCount int
-	// How many times one run of the pending engine commits again after losing an epoch to another's commit (KF6), or
-	// after gkm refused a header a newer generation outran, which it then took (QD-956): 4.
-	PendingPassCount int
-	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
+	// How many times a re-form, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
 	CommitSendCount int
 	// How many times a group's creation, a generation's staged deliveries and its claim are each sent while gkm
 	// sheds them: 6, over 25 s. While others' writes take all of the write budget (§11.13) an idle gkm process has no
@@ -1182,12 +1137,6 @@ func DefaultGkmSettings() *GkmSettings {
 		ReaderKeyRetryWait:           1 * time.Second,
 		ReaderKeyRetryFactor:         2,
 		ReaderKeyRetryMaxWait:        1 * time.Minute,
-		KeyPackageCount:              128,
-		KeyPackageLowCount:           32,
-		KeyPackageRenewAge:           90 * 24 * time.Hour,
-		KeyPackageLastResortRenewAge: 60 * 24 * time.Hour,
-		KeyPackageRetryInterval:      1 * time.Hour,
-		AckInterval:                  24 * time.Hour,
 		LateAskInterval:              1 * time.Minute,
 		RecoveryRetryInterval:        5 * time.Second,
 		UnplacedRetryInterval:        6 * time.Second,
@@ -1197,20 +1146,12 @@ func DefaultGkmSettings() *GkmSettings {
 		PendingCommitDelay:           15 * time.Second,
 		PendingCommitJitter:          5 * time.Second,
 		DirectoryRotateWait:          15 * time.Second,
-		WelcomeTimeout:               10 * time.Minute,
-		WelcomeWatchMaxCount:         64,
-		StaleRemoveMargin:            24 * time.Hour,
-		GroupInfoInlineLeafCount:     16,
 		ReaderKeysBatchCount:         256,
 		DelegationKeysBatchCount:     256,
 		LateDeliverJitter:            15 * time.Second,
 		ResyncLateDeliverMaxCount:    64,
 		WrapBatchMaxCount:            256,
-		SelfUpdateInterval:           7 * 24 * time.Hour,
-		SelfUpdateIntervalLarge:      30 * 24 * time.Hour,
-		LargeGroupLeafCount:          50,
 		ScheduleInterval:             30 * 24 * time.Hour,
-		ResyncReplayMax:              100,
 		RotateBatchSize:              256,
 		RotateBatchConcurrency:       4,
 		RotateStageSendCount:         3,
@@ -1219,8 +1160,6 @@ func DefaultGkmSettings() *GkmSettings {
 		RotatePassCount:              4,
 		RotateDraftMaxAge:            5 * time.Minute,
 		AuthPinWaitTimeout:           DefaultConfigClientSettings().FollowTimeout,
-		SeatCount:                    1000,
-		PendingPassCount:             4,
 		CommitSendCount:              3,
 		ShedSendCount:                6,
 		CreateGroupDrawCount:         4,
@@ -1246,12 +1185,6 @@ func (self *GkmSettings) validate() error {
 		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past its bound or not past its replacement", errInvalidSettings)
 	case 0 < self.ReaderKeyRetryWait && (self.ReaderKeyRetryFactor < 1 || self.ReaderKeyRetryMaxWait < self.ReaderKeyRetryWait):
 		return fmt.Errorf("%w: Gkm.ReaderKeyRetryFactor below 1 or ReaderKeyRetryMaxWait below its first wait", errInvalidSettings)
-	case self.KeyPackageCount < self.KeyPackageLowCount:
-		return fmt.Errorf("%w: Gkm.KeyPackageLowCount past the full count", errInvalidSettings)
-	case self.KeyPackageRenewAge <= self.KeyPackageLastResortRenewAge:
-		return fmt.Errorf("%w: Gkm.KeyPackageLastResortRenewAge not before the set's renewal", errInvalidSettings)
-	case GkmSeatCount < self.SeatCount:
-		return fmt.Errorf("%w: Gkm.SeatCount past a tree's 1,000 leaves", errInvalidSettings)
 	case self.WrapBatchMaxCount < self.RotateBatchSize:
 		return fmt.Errorf("%w: Gkm.RotateBatchSize past gkm's WrapBatchMaxCount a request", errInvalidSettings)
 	case GkmClockSkew <= self.RotateDraftMaxAge:

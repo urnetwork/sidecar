@@ -27,6 +27,9 @@ type DaemonApprovalsUnlockParams struct {
 	Review string `json:"review"`
 	// A calendar write's events the person left on, by index: absent approves every event as shown.
 	Selected *[]uint32 `json:"selected,omitempty"`
+	// The hex SHA-256 of each file of a message to support that the person was shown whole, in the message's order
+	// (approvals.file): with one missing nothing is asked or approved. Absent for a request that names no file.
+	FilesShown []string `json:"files_shown,omitempty"`
 }
 
 // approvals.unlock's reply.

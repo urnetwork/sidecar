@@ -10,7 +10,7 @@ import (
 )
 
 func TestAgentRepoLabelHookSeesItsDerivation(t *testing.T) {
-	recorder := mlsRecordHooks(t)
+	recorder := recordSecretHooks(t)
 	_, networkId, configRepoId, configKey := testAgentRepoLabelWorld(t, 2)
 	labelKey, err := NewAgentRepoLabelKey(networkId, configRepoId, configKey)
 	if err != nil {

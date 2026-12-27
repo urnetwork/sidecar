@@ -749,7 +749,49 @@ func TestBridgeLinkCountIsNoCap(t *testing.T) {
 	}
 }
 
-// LinkCountMax 0, the iOS tunnel's setting, builds no link, and neither does a bridge with no signer or fetch: each
+// LinkMemoryMax bounds the links of a process that the system ends past a fixed size, busy ones too: one more is
+// refused, no other loses its link for it, and it opens once one has been idle.
+func TestBridgeLinkMemoryMaxRefusesOneMoreAndClosesNoBusyLink(t *testing.T) {
+	test := newLinkTest(t, func(settings *device.BridgeSettings) {
+		settings.LinkCountMax = 2
+		settings.LinkMemoryMax = 3
+	})
+	seeds := []byte{4, 5, 6, 7}
+	links := []device.BridgeLinkId{}
+	for i, seed := range seeds {
+		test.setBinding(seed, linkTestBinding(t, seed))
+		others := append(append([]byte(nil), seeds[:i]...), seeds[i+1:]...)
+		links = append(links, test.retainedLink(seed, others...))
+	}
+	clients := []*sidecartest.FakeBridgeLink{test.open(links[0]), test.open(links[1]), test.open(links[2])}
+	refused := func() bool {
+		_, route := test.manager.RouteForTest(links[3])
+		return route == "reject"
+	}
+	test.await("the refusal of a fourth link", refused)
+	if count := test.host.BuildCount(linkTestTarget(7).ClientId); count != 0 {
+		t.Fatalf("%d builds of the refused link", count)
+	}
+	for i, client := range clients {
+		if client.Closed() {
+			t.Fatalf("busy link %d closed for the refused one", i)
+		}
+	}
+
+	// the first carries nothing for a minute, the others go on
+	test.clock.Advance(61 * time.Second)
+	test.manager.RouteForTest(links[1])
+	test.manager.RouteForTest(links[2])
+	fourth := test.open(links[3])
+	if !clients[0].Closed() || clients[1].Closed() || clients[2].Closed() || fourth.Closed() {
+		t.Fatalf("closed: idle %v, busy %v and %v, new %v", clients[0].Closed(), clients[1].Closed(), clients[2].Closed(), fourth.Closed())
+	}
+	if openCount, _ := test.manager.CountsForTest(); openCount != 3 {
+		t.Fatalf("%d links open, want 3", openCount)
+	}
+}
+
+// LinkCountMax 0, builds no link, and neither does a bridge with no signer or fetch: each
 // link rejects, which fails closed.
 func TestBridgeLinkBuildsNothingWithoutWhatABuildNeeds(t *testing.T) {
 	edits := map[string]func(settings *device.BridgeSettings){

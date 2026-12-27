@@ -1,21 +1,19 @@
 // The team directory's group (KEYS-M6-01; R-KEYS-11, D-KEYS-2, D-KEYS-23, I-15; §10.9's Directory group rows, owner
-// decisions 113, 144, 182): a team's directory repo has its own MLS group, ur_group kind directory with no
-// owner_member_id, under §7.9's leaves rule, which gkm_seats.go holds for the config group and this group reuses as
-// it stands: the first SeatCount live member devices are leaves, and later ones and agents read by wraps.
+// decisions 113, 144, 182): a team's directory repo has a group of its own, of kind directory with no
+// owner_member_id, which every admitted sidecar reads by its own wrap.
 //
-//	committers  every admitted sidecar reads the directory and all but read_only ones write it. An admission's
-//	            signer seats its subject at once by the Add row (GkmGrantingDevice, PendingCommitWait's zero); a
-//	            revocation's signer commits a leaf target's Remove, then the rotation (the pending engine's order);
-//	            after the reap of an uncovered ephemeral agent the device that signed its admission rotates
-//	            (gkm_verify_rotation.go). Any other writer leaf commits only from the pending engine its driver
-//	            runs PendingCommitDelay plus jitter after its hint, never from a write
-//	hints       gkm hints pending, and a first KeyPackage upload's hint, only to the signer of the statement and to
-//	            the config writers, and late-wrap hints to the config writers (gkmservice/directory.go), since
-//	            hinting every writer races rotations that each stage about 1.3 KB a wrapped reader
+//	writers     every admitted sidecar reads the directory and all but read_only ones write it. An admission's
+//	            signer wraps its subject's first generation at once (PendingCommitWait's zero); a
+//	            revocation's signer rotates; after the reap of an uncovered ephemeral agent the device that signed
+//	            its admission rotates (gkm_verify_rotation.go). Any other writer rotates only from the pass
+//	            (RunPending) its driver runs PendingCommitDelay plus jitter after its hint, never from a write
+//	hints       gkm hints pending only to the signer of the statement and to the config writers, and late-wrap hints
+//	            to the config writers (gkmservice/directory.go), since hinting every writer races rotations that each
+//	            stage about 1.3 KB a reader
 //	unhinted    a writer no hint reached learns of a shrink when the gate refuses its push, and comes here through
 //	            EnsureWritable: while the newest generation it holds does not cover its state it waits a random
 //	            time of up to DirectoryRotateWait, which a covering generation ends, then takes what gkm holds and
-//	            rotates alone, by its leaf_wrap or by wraps, only if no covering generation stands. One rotator
+//	            rotates alone only if no covering generation stands. One rotator
 //	            normally stages a rotation's wraps, a writer whose wait a covering generation ended stages nothing,
 //	            and the gate reopens within the wait and one rotation of the first refused push
 //
@@ -27,8 +25,8 @@
 // same time.
 //
 // The listeners repo's group (DESIGN-COMPUTE §26.6; LSTN-M13-05) is the directory's shape: one a network, no owner,
-// under §7.9's leaves rule, read by every admitted sidecar and written by every one not read_only, each its own file, so
-// its committers, hints and unhinted waits are this file's, as GkmSignerHintedGroup names them, in a personal network
+// read by every admitted sidecar and written by every one not read_only, each its own file, so
+// its writers, hints and unhinted waits are this file's, as GkmSignerHintedGroup names them, in a personal network
 // as in a Team.
 //
 // Nothing here creates, derives or unwraps a key.
@@ -59,7 +57,7 @@ func GkmSignerHintedGroup(repo *protocol.AclRepo) bool {
 }
 
 // What a directory or listeners repo's row must hold before this device forms or drives its group: its kind with no
-// owner_member_id, as its ur_group extension carries them (owner decision 182; DESIGN-COMPUTE §26.6). Nil for any
+// owner_member_id (owner decision 182; DESIGN-COMPUTE §26.6). Nil for any
 // other kind's row.
 func GkmDirectoryRepoCheck(repo *protocol.AclRepo) error {
 	if !GkmSignerHintedGroup(repo) {
@@ -185,16 +183,12 @@ func (self *gkmGroupManager) directoryRotateWait(ctx context.Context) error {
 	}
 }
 
-// EnsureWritable's steps 2 and 3 in a directory group, with gkm reachable: this device takes the epochs past its
-// own and the newest generation, commits nothing, and rotates alone if a rotation is still due. A leaf that waits,
-// on a resync or on another leaf's Remove, still rotates, by wraps (R5).
+// EnsureWritable's steps 2 and 3 in a directory group, with gkm reachable: this device takes the
+// newest generation and rotates if a rotation is still due.
 func (self *gkmGroupManager) directoryRotateInFlow(ctx context.Context, state GkmAuthView) error {
 	client := self.client
-	err := self.syncEpochsInFlow(ctx, state)
-	if err == nil {
-		err = self.openNewestInFlow(ctx, state)
-	}
-	if err != nil && !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) {
+	err := self.openNewestInFlow(ctx, state)
+	if err != nil && !gkmRotationWaits(err) && !errors.Is(err, ErrGkmNotWriter) {
 		return err
 	}
 	cause, due, err := self.rotationDueInFlow(state)
@@ -204,7 +198,7 @@ func (self *gkmGroupManager) directoryRotateInFlow(ctx context.Context, state Gk
 	if client.log.V(1).Enabled() {
 		client.log.Infof("[gkm]no covering generation of the directory group stands, rotating for cause %d", cause)
 	}
-	if _, err := self.rotateInFlow(ctx, cause); err != nil && !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) && !errors.Is(err, ErrGkmAuthAhead) {
+	if _, err := self.rotateInFlow(ctx, cause); err != nil && !gkmRotationWaits(err) && !errors.Is(err, ErrGkmNotWriter) && !errors.Is(err, ErrGkmAuthAhead) {
 		return err
 	}
 	return nil

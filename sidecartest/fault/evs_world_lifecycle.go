@@ -329,7 +329,7 @@ func (self *EvsWorld) shred(ctx context.Context, net *Net, deletionId sidecar.Id
 }
 
 // Step 3's gkm half: gkmservice.ShredGroup over the repo's GroupForms, and, since sidecartest's FakeGkm writes no
-// GroupForm, the objects and acks of the group the fake names, each delete P0 of kind shred.
+// GroupForm, the objects of the group the fake names, each delete P0 of kind shred.
 func (self *EvsWorld) shredGroup(net *Net) func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
 	return func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
 		if err := gkmservice.ShredGroup(ctx, net.Host(), cluster, repoId, final, nil); err != nil {
@@ -360,7 +360,7 @@ func (self *EvsWorld) shredGroup(net *Net) func(ctx context.Context, cluster sid
 			}
 			startAfter = infos[len(infos)-1].Key
 		}
-		return net.Host().Redis.Delete(ctx, []string{gkmservice.GkmAckRedisKey(groupId)})
+		return nil
 	}
 }
 

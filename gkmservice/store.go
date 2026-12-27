@@ -210,9 +210,9 @@ func createGkmObject(ctx context.Context, cluster sidecar.BlobCluster, key strin
 	}
 }
 
-// Writes body at key, a key gkm changes in place (rk/, a last-resort KeyPackage's claim, group-info): If-Match on
-// the etag a read found, or If-None-Match when the read found none. sidecar.ErrBlobPrecondition when another write
-// moved the key between the read and this one, which the caller judges by reading again.
+// Writes body at key, a key gkm changes in place (rk/): If-Match on the etag a read found, or If-None-Match when the
+// read found none. sidecar.ErrBlobPrecondition when another write moved the key between the read and this one, which the
+// caller judges by reading again.
 func replaceGkmObject(ctx context.Context, cluster sidecar.BlobCluster, key string, etag string, body []byte) error {
 	if err := checkGkmWriteClass(ctx); err != nil {
 		return err

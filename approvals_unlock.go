@@ -35,7 +35,7 @@ const approvalsUnlockNameTimeout = 2 * time.Second
 
 // An approver side as an unlock uses it: *ApprovalApprover is one, and a test stands a fake in.
 type DaemonApprovalsUnlockClient interface {
-	UnlockAsk(ctx context.Context, approvalId Id) (*ApprovalUnlockAsk, error)
+	UnlockAsk(ctx context.Context, approvalId Id, filesShown []string) (*ApprovalUnlockAsk, error)
 	ApproveUnlocked(ctx context.Context, asked *ApprovalUnlockAsk, selected []uint32) error
 	ApproveKeyed(ctx context.Context, asked *ApprovalUnlockAsk, selected []uint32, check SidecarPresenceCheck) error
 }
@@ -149,7 +149,7 @@ func (self *approvalsUnlockAsking) approve(ctx context.Context, params *DaemonAp
 
 // Reads the request, asks the person and approves it, or says why not.
 func (self *approvalsUnlockAsking) unlocked(ctx context.Context, params *DaemonApprovalsUnlockParams) error {
-	asked, err := self.approver.UnlockAsk(ctx, params.ApprovalId)
+	asked, err := self.approver.UnlockAsk(ctx, params.ApprovalId, params.FilesShown)
 	if err != nil {
 		return err
 	}

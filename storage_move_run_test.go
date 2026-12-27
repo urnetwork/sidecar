@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"slices"
@@ -372,6 +373,42 @@ func TestAYesBeginsTheMoveBesideWhatWasOnlyProposed(t *testing.T) {
 	migration, err := moves.Start(t.Context(), look.MigrationId, SidecarActConfirmed, nil)
 	if err != nil || migration.MigrationId != look.MigrationId || migration.State != SidecarMigrationRunning || len(mover.agreed) != 1 {
 		t.Fatalf("%+v, %v, agreed %v", migration, err, mover.agreed)
+	}
+}
+
+// The yes to the way home takes up the record that this device made by itself as the plan ended, whatever the grace was
+// called then, and no other.
+func TestTheWayHomeTakesUpWhatThisDeviceOnlyWroteDown(t *testing.T) {
+	_, mover, _ := newTestStorageMoves(t, nil)
+	thisId := NewId()
+	genesis := sha256.Sum256([]byte("genesis"))
+	hosted := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: genesis[:]}
+	row := func(reason SidecarMigrationReason, state SidecarMigrationState, home *SidecarMigrationHome) *SidecarMigration {
+		return &SidecarMigration{
+			MigrationId: NewId(), Reason: reason, State: state, Whole: true, Home: home, Source: hosted,
+			Destinations: []StorageStoreRef{{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: genesis[:]}},
+		}
+	}
+	for _, other := range []*SidecarMigration{
+		row(SidecarMigrationStoreMoved, SidecarMigrationPending, nil), row(SidecarMigrationDowngrade, SidecarMigrationRunning, nil),
+		row(SidecarMigrationDowngrade, SidecarMigrationPending, &SidecarMigrationHome{Direction: StorageHomeFromServers}),
+	} {
+		if err := mover.engine.save(other); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found, err := storageHomeProposed(mover.engine, hosted); err != nil || found != nil {
+		t.Fatalf("%+v, %v", found, err)
+	}
+	proposed := row(SidecarMigrationLapse, SidecarMigrationPending, nil)
+	if err := mover.engine.save(proposed); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := storageHomeProposed(mover.engine, hosted); err != nil || found == nil || found.MigrationId != proposed.MigrationId {
+		t.Fatalf("%+v, %v", found, err)
+	}
+	if found, err := storageHomeProposed(mover.engine, StorageStoreRef{Mode: StorageModeHosted}); err != nil || found != nil {
+		t.Fatalf("another network's: %+v, %v", found, err)
 	}
 }
 
