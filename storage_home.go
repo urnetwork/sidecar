@@ -77,6 +77,8 @@ type SidecarMigrationHome struct {
 	Elsewhere bool `json:"elsewhere,omitempty"`
 	// With Elsewhere, the log was read naming that device: a naming of another one since ends this move.
 	Named bool `json:"named,omitempty"`
+	// A member's own part whose repos open at their source again, since it can't go on (storage_part_stores.go).
+	GivesBack bool `json:"gives_back,omitempty"`
 	// What this device fetched of each repo and what it proved, by repo.
 	Repos []*SidecarMigrationHomeRepo `json:"repos,omitempty"`
 }
@@ -237,5 +239,5 @@ func (self *SidecarMigration) home() bool {
 // Whether the source has stopped for everybody and this device alone can open it again: the run goes on after a failure
 // too, as it does for a repo that a move up has closed here (owner decision 1396).
 func (self *SidecarMigration) homeStopped() bool {
-	return self.home() && self.Home.Committed && !self.Home.Elsewhere && self.State != SidecarMigrationDone
+	return self.home() && self.Home.Committed && !self.Home.Elsewhere && !self.Home.GivesBack && self.State != SidecarMigrationDone
 }

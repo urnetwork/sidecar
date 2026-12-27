@@ -6,6 +6,7 @@ package sidecar
 // (storage_stays.go, storage_own_part.go, storage_upgrade_people.go). Synthetic values only.
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -263,5 +264,61 @@ func TestAStoreThatWasLeftIsKeptToLookAt(t *testing.T) {
 	record.noteStoreLeft(second, hosted, thisId, now)
 	if len(record.StoresLeft) != 1 || !storageSameStore(StorageStoreRef(record.StoresLeft[0].Store), StorageStoreRef(first)) {
 		t.Fatalf("with our servers again it keeps %+v", record.StoresLeft)
+	}
+}
+
+// A store that is left after a move up waits as long as another member's folder is in use there, with no error, and is
+// empty once that one has gone. A folder that nobody knows of is told as before.
+func TestAStoreIsNotEmptyWhileAFolderStays(t *testing.T) {
+	storageFs, err := NewStorageOsFs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, err := OpenStorageBackend(storageFs, "store", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	cluster, err := backend.BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoId, etag := NewEvsRepoId(), ""
+	put := func(state protocol.EvsRepoState, frees protocol.EvsMovedFrees) {
+		t.Helper()
+		repo := &protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, State: state, Format: EvsRepoFormat1}
+		if state == protocol.EvsRepoState_EVS_REPO_MOVED {
+			repo.MigrationId, repo.MovedTo, repo.MovedFrees = NewId().Bytes(), protocol.EvsStoreMode_EVS_STORE_HOSTED, frees
+		}
+		body, err := MarshalEvsRepoObject(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if etag == "" {
+			etag, err = cluster.PutIfNoneMatch(t.Context(), EvsRepoObjectKey(repoId), body, nil)
+		} else {
+			etag, err = cluster.PutIfMatch(t.Context(), EvsRepoObjectKey(repoId), etag, body, nil)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	stays := func(known bool) (bool, error) {
+		return storageHomeEmpty(t.Context(), cluster, func(asked Id) (bool, error) { return known && asked == repoId, nil })
+	}
+	put(protocol.EvsRepoState_EVS_REPO_ACTIVE, 0)
+	if empty, err := stays(true); empty || err != nil {
+		t.Fatalf("with a member's folder in use: %t, %v", empty, err)
+	}
+	if empty, err := stays(false); empty || !errors.Is(err, ErrStorageMigrationState) {
+		t.Fatalf("with a folder that nobody knows of: %t, %v", empty, err)
+	}
+	put(protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED)
+	if empty, err := stays(true); empty || err != nil {
+		t.Fatalf("before it is freed: %t, %v", empty, err)
+	}
+	put(protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE)
+	if empty, err := stays(true); !empty || err != nil {
+		t.Fatalf("once it has gone: %t, %v", empty, err)
 	}
 }
