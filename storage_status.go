@@ -134,6 +134,12 @@ type SidecarStorageState struct {
 	ImportExport time.Time
 	ImportKept   int
 	ImportUnkept int
+	// Where bringing this device's own storage into its network's stands (storage_join_page.go), "" where it has none of
+	// its own.
+	JoinStage StorageJoinPageStage
+	// The network keeps its own storage, so a person may have further devices keep full copies of it, and how many do.
+	CopiesOffered bool
+	Copies        int
 }
 
 // What the store an export brought back waits for, on every leg.
