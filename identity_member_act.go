@@ -266,22 +266,28 @@ func (self *Sidecar) SignMemberAct(ctx context.Context, subject *MemberActSubjec
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	if err := subject.check(); err != nil {
+	if err := self.CheckMemberAct(subject); err != nil {
 		return nil, err
+	}
+	// this person's role can move while the key is asked
+	statement, _, err := self.signMemberAct(ctx, subject, check, func() error { return self.CheckMemberAct(subject) })
+	return statement, err
+}
+
+// Whether this device's person may do subject by the log as it is now, nil where they may. SignMemberAct's own errors.
+func (self *Sidecar) CheckMemberAct(subject *MemberActSubject) error {
+	if err := subject.check(); err != nil {
+		return err
 	}
 	identity, state, err := self.memberActState()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	own, held := self.OwnMemberId()
 	if !held {
-		return nil, ErrSidecarApprovalAuthority
+		return ErrSidecarApprovalAuthority
 	}
-	if err := state.memberActRefusal(identity.SidecarId, own, subject, max(state.timeMs, self.statementTime().UnixMilli())); err != nil {
-		return nil, err
-	}
-	statement, _, err := self.signMemberAct(ctx, subject, check, nil)
-	return statement, err
+	return state.memberActRefusal(identity.SidecarId, own, subject, max(state.timeMs, self.statementTime().UnixMilli()))
 }
 
 // This device and the newest state that it verified.
@@ -304,6 +310,9 @@ func (self *Sidecar) signMemberAct(ctx context.Context, subject *MemberActSubjec
 		return nil, time.Time{}, err
 	}
 	act.ready = ready
+	if err := act.confirmTeam(ctx, check); err != nil {
+		return nil, time.Time{}, err
+	}
 	held, err := act.Hold(ctx, check)
 	if err != nil {
 		return nil, time.Time{}, err

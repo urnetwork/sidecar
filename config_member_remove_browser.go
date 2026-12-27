@@ -4,12 +4,14 @@
 // MemberRevoke, by a device that holds no sign-in. The page sends the denial with the person's own, so this device trusts
 // neither the page nor the server for whom it removes:
 //
-//	plan     PlanMemberRemoval reads the verified log alone: who the person is, their role, what their removal ends, how
+//	plan     PlanMemberRemoval reads the verified log: who the person is, their role, what their removal ends, how
 //	         many sign, and whether this device's person may. The address is the page's word, held to the access policy's
 //	         table (identity_team_address.go): one that the table gives to somebody else is refused, and one it doesn't
 //	         have says so
-//	keys     a removal that would take a shared inbox's keys or the Team record's along, or what was moved into a repo, is
-//	         held as an app's is, until the person says yes to that too (config_inbox_keys.go)
+//	keys     the plan names the shared inboxes whose keys would go with the person's devices, and the repos that would lose
+//	         what those moved in, as an app's does. Such a removal is held, with nothing asked, sent or signed, until the
+//	         person says yes to that loss too (MemberRemoval.LoseInboxes), which the page alone can't say: the key origin's
+//	         sheet names each of them, or nothing is signed (sidecarAct.saysLosses)
 //	order    the browser's key says yes to the statements themselves, each time; then the plan is read once more; then
 //	         this device signs, what api asks for (identity_member_act.go) and the MemberRevoke, which it keeps to itself;
 //	         then the denial goes out with the first; then the second is filed. Without the yes nothing is signed or sent
@@ -60,17 +62,24 @@ type MemberRemoval struct {
 	// The address the page said for them, and whether the access policy's own table gives it to them.
 	Address     string
 	AddressHeld bool
+	// The person read what Plan.Held names and removes them all the same. Whoever asked them sets it: no part of Digest,
+	// which names the losses themselves.
+	LoseInboxes bool
 
 	networkId Id
 }
 
-// Names all that the person is asked, for their yes: another plan or another address is another removal. The keys that it
-// may take along are no part of it, since one that comes in meanwhile makes it no other removal: they have a yes of their
-// own.
+// Names all that the person is asked, for their yes: another plan, another address or another loss is another removal.
 func (self *MemberRemoval) Digest() string {
 	planId, held := "", byte(0)
+	losses := []*InboxKeys{}
 	if self.Plan != nil {
 		planId = self.Plan.PlanId()
+		for _, inbox := range self.Plan.Inboxes {
+			if inbox.Holds() {
+				losses = append(losses, inbox)
+			}
+		}
 	}
 	if self.AddressHeld {
 		held = 1
@@ -84,6 +93,13 @@ func (self *MemberRemoval) Digest() string {
 		removalHash.Write([]byte(text))
 	}
 	removalHash.Write([]byte{held})
+	for _, inbox := range losses {
+		removalHash.Write(inbox.RepoId.Bytes())
+		for _, text := range []string{inbox.Kind(), inbox.Keys} {
+			removalHash.Write(binary.BigEndian.AppendUint32(nil, uint32(len(text))))
+			removalHash.Write([]byte(text))
+		}
+	}
 	return hex.EncodeToString(removalHash.Sum(nil))
 }
 
@@ -128,27 +144,10 @@ func (self *ConfigState) removalRefusal(signerId Id, signerMemberId Id, memberId
 }
 
 // What removing memberId does, whom the page calls address, "" where it knows none: then the access policy's is shown,
-// where it has one. ErrSidecarApprovalAuthority where
-// this device's person may not remove them, ErrSidecarRoleOwner where only an Owner may, ErrSidecarRoleLastOwner for the
-// last one, and ErrSidecarAddressDiffers where the access policy calls them something else. Its plan names the shared
-// inboxes whose keys may go with them, having waited a moment for those on their way to this device.
+// where it has one. It waits a moment for keys on their way here (PlanMemberRevokeWithKeys). ErrSidecarApprovalAuthority
+// where this device's person may not remove them, ErrSidecarRoleOwner where only an Owner may, ErrSidecarRoleLastOwner for
+// the last one, and ErrSidecarAddressDiffers where the access policy calls them something else.
 func (self *Sidecar) PlanMemberRemoval(ctx context.Context, memberId Id, address string) (*MemberRemoval, error) {
-	removal, err := self.planMemberRemoval(memberId, address)
-	if err != nil || removal.Plan == nil {
-		return removal, err
-	}
-	planId := removal.Plan.PlanId()
-	if removal.Plan, err = self.PlanMemberRevokeWithKeys(ctx, memberId); err != nil {
-		return nil, err
-	}
-	if removal.Plan.PlanId() != planId {
-		return nil, ErrMemberPlanChanged
-	}
-	return removal, nil
-}
-
-// PlanMemberRemoval as the log alone tells it, with no word on the keys.
-func (self *Sidecar) planMemberRemoval(memberId Id, address string) (*MemberRemoval, error) {
 	identity, state, err := self.personActState(memberId)
 	if err != nil {
 		return nil, err
@@ -158,7 +157,7 @@ func (self *Sidecar) planMemberRemoval(memberId Id, address string) (*MemberRemo
 		return nil, err
 	}
 	if state.members[memberId] != nil {
-		if removal.Plan, err = self.PlanMemberRevoke(memberId); err != nil {
+		if removal.Plan, err = self.PlanMemberRevokeWithKeys(ctx, memberId); err != nil {
 			return nil, err
 		}
 	}
@@ -207,15 +206,13 @@ func (self *Sidecar) personAsked(memberId Id, address string) (string, bool, err
 // Removes the person of shown as its digest names it: the browser's key confirms it, this device signs, deny has the server
 // deny them with statement, what the server asks for, and the MemberRevoke is filed. deny answers nil once they are denied,
 // also where they were before, and wraps ErrMemberAnswerUnknown where nobody knows; any other error says that nothing was
-// done. ErrMemberPlanChanged where the removal does something else by now, before anything is signed.
-// ErrMemberRemovalOwed where the denial stands and the MemberRevoke doesn't. A removal that would lose the keys of a shared
-// inbox is an *InboxKeysError, with nothing asked or signed, unless loseInboxes says that the person read which ones shown
-// names and removes them all the same. The MemberRevocation is nil for a person who had nothing to file.
-func (self *Sidecar) RemoveMember(ctx context.Context, shown *MemberRemoval, loseInboxes bool, check SidecarPresenceCheck,
-	deny func(ctx context.Context, statement []byte) error) (*MemberRevocation, error) {
+// done. ErrMemberPlanChanged where the removal does something else by now, before anything is signed, and an *InboxKeysError
+// where it loses keys and shown has no LoseInboxes. ErrMemberRemovalOwed where the denial stands and the MemberRevoke
+// doesn't. The MemberRevocation is nil for a person who had nothing to file.
+func (self *Sidecar) RemoveMember(ctx context.Context, shown *MemberRemoval, check SidecarPresenceCheck, deny func(ctx context.Context, statement []byte) error) (*MemberRevocation, error) {
 	digest := shown.Digest()
 	still := func() (*MemberRemoval, error) {
-		removal, err := self.planMemberRemoval(shown.MemberId, shown.Address)
+		removal, err := self.PlanMemberRemoval(ctx, shown.MemberId, shown.Address)
 		if err == nil && removal.Digest() != digest {
 			return nil, ErrMemberPlanChanged
 		}
@@ -225,28 +222,31 @@ func (self *Sidecar) RemoveMember(ctx context.Context, shown *MemberRemoval, los
 	if err != nil {
 		return nil, err
 	}
-	if removal.Plan != nil {
-		if removal.Plan, err = self.confirmedMemberRevoke(ctx, &MemberRemoveArgs{
-			MemberId: removal.MemberId, PlanId: removal.Plan.PlanId(), Origin: SidecarActConfirmed, LoseInboxes: loseInboxes,
-		}); err != nil {
+	if removal.Plan != nil && !shown.LoseInboxes {
+		if err := removal.Plan.Held(); err != nil {
 			return nil, err
-		}
-		if loseInboxes {
-			// only what they read is lost
-			plan, err := self.PlanMemberRevokeWithKeys(ctx, removal.MemberId)
-			if err != nil {
-				return nil, err
-			}
-			if plan.PlanId() != removal.Plan.PlanId() || !inboxKeysWithin(plan.Inboxes, shown.Plan.Inboxes) {
-				return nil, ErrMemberPlanChanged
-			}
-			removal.Plan = plan
 		}
 	}
 	held, err := self.holdMemberRemoval(ctx, removal.MemberId, removal.Plan, check, func() error {
-		// they can be let in, or this person's role move, while the key is asked
-		_, err := still()
-		return err
+		// they can be let in, this person's role move or another loss come up, while the key is asked
+		if _, err := still(); err != nil || removal.Plan == nil {
+			return err
+		}
+		// what the person's devices moved in is signed for while they still stand (sidecar_moved_again.go)
+		state, err := self.memberRevokeState()
+		if err != nil {
+			return err
+		}
+		if err := self.signMovedAgainBefore(ctx, state, state.movedRemoval(removal.Plan.DeviceIds, &removal.MemberId)); err != nil && !shown.LoseInboxes {
+			return err
+		}
+		// the log may have gone on meanwhile; what is lost was asked about above, and that signing only saves some of it
+		if _, newest, err := self.newestMemberRevokePlan(ctx, removal.MemberId); err != nil {
+			return err
+		} else if newest.PlanId() != removal.Plan.PlanId() {
+			return ErrMemberPlanChanged
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
