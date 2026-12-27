@@ -226,6 +226,9 @@ func (self *StorageMigrationEngine) newWholeRun(ctx context.Context, migration *
 // A whole move whose stores did not open: it waits where it stands for a store that does not answer, or once its log is
 // handed over, and is pending again where the source cannot be moved from here.
 func (self *StorageMigrationEngine) wholeUnopened(migration *SidecarMigration, cause error) (*SidecarMigration, error) {
+	if handled, err := self.homeUnopened(migration, cause); handled {
+		return migration.clone(), err
+	}
 	run := &storageMigrationRun{engine: self, migration: migration}
 	var err error
 	if migration.LogHandedOver || storageMigrateWholeRetryable(cause) || errors.Is(cause, ErrStorageStoreUnreachable) {
@@ -537,7 +540,7 @@ func (self *storageMigrationRun) wholeStep(ctx context.Context, repo *SidecarMig
 	case SidecarMigrationStepPlaced:
 		return SidecarMigrationStepFinal, self.copyRound(ctx, repo)
 	case SidecarMigrationStepFinal:
-		return SidecarMigrationStepVerified, self.verify(ctx, repo)
+		return SidecarMigrationStepVerified, self.homeVerify(ctx, repo)
 	case SidecarMigrationStepVerified:
 		if err := self.activate(ctx, repo); err != nil {
 			return SidecarMigrationStepFreed, err

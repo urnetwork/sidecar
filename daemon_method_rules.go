@@ -960,6 +960,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.answer_removed_device":           methodConfirm,
 	"storage.approve_second":                  methodConfirm,
 	"storage.cap":                             methodConfirm,
+	"storage.cancel_move":                     methodConfirm,
 	"storage.conflicts":                       methodContent | methodPersonOnly,
 	"storage.conflicts.save":                  methodContent | methodPersonOnly,
 	"storage.conflicts.take":                  methodPersonOnly | methodConfirm,
@@ -977,6 +978,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.left":                            methodContent | methodPersonOnly, // files' paths
 	"storage.left.export":                     methodContent | methodTaints | methodConfirm,
 	"storage.look_for_team":                   methodPlain,
+	"storage.look_home":                       methodPlain,
 	"storage.migrate":                         methodConfirm,
 	"storage.migrations":                      methodPlain,
 	"storage.pair":                            methodConfirm,
