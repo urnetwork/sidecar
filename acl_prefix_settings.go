@@ -7,17 +7,10 @@
 // AlarmInterval (EVS1-M6-04's evs_prefix.go), and the repair's and the pin pushes' bounds and timer (EVS1-M6-05's
 // evs_prefix_repair.go).
 //
-// The rules are deferred to Later (QD-1032, the owner's choice on the 2026-11-17 complexity review): launch uses
-// D-ACL-11's v0 answer, a repo per prefix, as the write boundary, which servers enforce. The drafted rules stay on the
-// branch, dark behind Enabled, the one switch, off in DefaultAclPrefixSettings. Off, the log refuses every
-// RepoPrefixRules at its position as a type whose rule this release does not carry (ConfigLogSettings.AclPrefix,
-// acl_statement.go), no filer signs one (AclPrefixRulesFiler, `ur evs rules`), and no reader judges a push against
-// rules, repairs or sends a pin push (EvsPrefixRulesArgs.Settings, evs_prefix.go). The rules' own tests run with it on,
-// so the code does not rot until it comes back.
+// The rules run on every device from the first launch (owner decision 1593, in place of 586), with no switch.
 //
 // The statement rules' limits read DefaultAclPrefixSettings(), as they read DefaultAclAccessLogSettings(); threading
-// each side's own instance through them is the review phase's settings sweep (QD-706). The switch is the log's own
-// instance's, so a test runs a log with the rules on.
+// each side's own instance through them is the review phase's settings sweep (QD-706).
 //
 // The sealed form is config_seal.go's: u64be(g), a 24 B nonce, the plaintext padded to a multiple of 256 B, and the
 // AEAD's 16 B tag. Those sizes are that format's and a cipher's, so they stay its constants. A rule's path is at most
@@ -29,41 +22,26 @@
 package sidecar
 
 import (
-	"errors"
 	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
-// The prefix rules are dark on this device or at this verifier (AclPrefixSettings.Enabled false, the launch default):
-// QD-1032 deferred them to Later, so nothing files a RepoPrefixRules, shows the rules, repairs or pin-pushes under
-// them. A team that needs a writer held to part of a repo gives that part a repo of its own (D-ACL-11).
-var ErrAclPrefixRulesDeferred = errors.New("prefix write rules are deferred past launch (QD-1032): this release files and enforces none; give each writer that needs its own prefix a repo of its own (a repo per prefix, D-ACL-11)")
-
-// A RepoPrefixRules' limits: the switch, then the five every verifier of the log holds alike, then a reader's and the
+// A RepoPrefixRules' limits: the five every verifier of the log holds alike, then a reader's and the
 // repair's (DESIGN-DETAILS 16.2.11).
 type AclPrefixSettings struct {
-	// Whether the client-checked prefix write rules run: false, deferred to Later (QD-1032). Off, a log refuses every
-	// RepoPrefixRules at its position, ErrConfigRuleMissing as for any type whose rule this release does not carry,
-	// so it keeps its place in the chain, api and every reader refuse it alike and the log goes on (FS-102), and its
-	// statement number 0x1111 stays reserved; no filer signs one (ErrAclPrefixRulesDeferred); and an EvsClient judges
-	// no push against the rows' sets, walks nothing back, journals, alarms, repairs and pin-pushes nothing, whatever
-	// rows a base handed it, as 16.2.12's release that does not enforce reads a ruled repo. Like the format limits below
-	// it is every verifier's alike: on comes only with a release every device and api of a network runs, and the rules'
-	// own tests run with it on.
-	Enabled bool
-
 	// The longest RepoPrefixRules.sealed_rules, in bytes: 65,536 (64 KiB), which with config_seal's 48 B of framing
 	// holds 255 blocks of 256 B of padded rules, room for RuleMaxCount rules of deep paths. An id-level rule: a longer
 	// body is refused at api and by every reader. Non-positive takes no set.
 	SealedMaxByteCount int
-	// The most rule sets one repo's rows hold, for the repo's life: 256. A row is never removed, since pushes pinned
-	// in its span are judged by it, so the cap bounds a repo's share of §8.8's 4 MiB of rows at about 6 KiB; a team
+	// The most rule sets one repo's rows hold, for the repo's life: 1,024. A row is never removed, since pushes pinned
+	// in its span are judged by it, so the cap bounds a repo's share of §8.8's 4 MiB of rows at about 24 KiB; a team
 	// that would pass it moves to a new repo (D-ACL-11). An id-level rule: the next set is refused, naming this limit.
 	// Non-positive takes no set.
 	SetMaxCount int
-	// The most rules one opened set holds, the standing admins' among them: 256 (16.2.2's opened row). A set past it
-	// is void at every reader, and no design device seals one. Non-positive opens no set with a rule, so every set but
+	// The most rules one opened set holds, the standing admins' among them, and one more for each path and each person of
+	// its roles: 4,096 (16.2.2's opened row), which SealedMaxByteCount's body holds hardly more of. A set past it is void
+	// at every reader, and no design device seals one. Non-positive opens no set with a rule, so every set but
 	// the empty one is void.
 	RuleMaxCount int
 	// How long after the entry that carries a set its generation's GenRotate may be signed: 1 h (16.2.2's void row;
@@ -116,16 +94,23 @@ type AclPrefixSettings struct {
 	// it the next honest push on each ref binds it, as any push pinned at its writer's installed state does, and `ur
 	// evs rules show` lists the ref as not bound yet. Non-positive drops them after the first send.
 	PinPushRetryCount int
+
+	// How long after a role's people changed a device files its folders again (evs_prefix_roles.go): 15 min, so that some
+	// changes in a row make one set. Then up to RoleRefileJitter more by the device's own id, 15 min, so that of some
+	// devices that may file it the first one does and the others find nothing left to do.
+	RoleRefileDelay  time.Duration
+	RoleRefileJitter time.Duration
+	// The sets of a repo from which on no device files on its own: 960 of SetMaxCount's 1,024, which leaves the rest to
+	// people. The page then says that a role's people changed and takes a person's word for it.
+	RoleRefileSetMaxCount int
 }
 
-// DESIGN-DETAILS 16.2.11's values, the rules off as QD-1032 has them at launch. A fresh value each call.
+// DESIGN-DETAILS 16.2.11's values. A fresh value each call.
 func DefaultAclPrefixSettings() *AclPrefixSettings {
 	return &AclPrefixSettings{
-		Enabled: false,
-
 		SealedMaxByteCount:  64 * 1024,
-		SetMaxCount:         256,
-		RuleMaxCount:        256,
+		SetMaxCount:         1024,
+		RuleMaxCount:        4096,
 		GenerationFormGrace: 1 * time.Hour,
 		PendingVoidMargin:   30 * time.Minute,
 
@@ -141,6 +126,10 @@ func DefaultAclPrefixSettings() *AclPrefixSettings {
 		RepairPassInterval:   1 * time.Minute,
 		PinPushRetryInterval: 10 * time.Minute,
 		PinPushRetryCount:    144,
+
+		RoleRefileDelay:       15 * time.Minute,
+		RoleRefileJitter:      15 * time.Minute,
+		RoleRefileSetMaxCount: 960,
 	}
 }
 

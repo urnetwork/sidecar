@@ -17,10 +17,8 @@
 //	prefix_rules each RepoPrefixRules' {signer, at}, appended and never removed or reordered, so in position order
 //	             for the repo's life: a set stays after a later one replaces it, since pushes pinned in its span are
 //	             judged by it, and a compromise cascade voids none. Nothing else moves: no right, holder or key
-//	             changes, so holders_shrunk_at stays and no generation is asked for. M2 folds it and enforces
-//	             nothing (D-PHASE-9; DESIGN-DETAILS 16.2.3). At launch none is folded: the rules moved to Later
-//	             (QD-1032), and the log refuses every RepoPrefixRules before it reaches this fold
-//	             (acl_statement.go's configAclPrefixRulesDark), so the list stays empty unless a log runs the rules
+//	             changes, so holders_shrunk_at stays and no generation is asked for. Readers enforce the rules
+//	             (DESIGN-DETAILS 16.2.3; evs_prefix.go), and evs holds a new shared ref to the newest one's position
 //	owner        RepoCreate's signer's member for an owner-bound kind (vault, mailbox, secret, and the agent_repos
 //	             feature's agents and agent, DESIGN-COMPUTE §20.4, a member's first agents repo in log order being its
 //	             agents repo, AclState.AgentsRepo), and for a mailcfg

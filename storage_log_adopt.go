@@ -267,7 +267,6 @@ type ConfigAdoptedRun struct {
 type configAdoptPolicy struct {
 	pinRetentionMs int64
 	recovery       ConfigRecoverySettings
-	prefix         AclPrefixSettings
 	spend          any
 	keyed          bool
 }
@@ -292,14 +291,9 @@ func configAdoptSpendRules(settings *ConfigLogSettings) any {
 // The policy a verifier's settings give, by which WriteRun refuses a run
 // verified under other rules.
 func configAdoptPolicyOf(settings *ConfigLogSettings) configAdoptPolicy {
-	prefix := settings.AclPrefix
-	if prefix == nil {
-		prefix = DefaultAclPrefixSettings()
-	}
 	return configAdoptPolicy{
 		pinRetentionMs: settings.BasePinRetention.Milliseconds(),
 		recovery:       *settings.recovery(),
-		prefix:         *prefix,
 		spend:          configAdoptSpendRules(settings),
 		keyed:          settings.BridgeBodyJudge != nil,
 	}

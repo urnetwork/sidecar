@@ -34,11 +34,6 @@
 // A void set leaves the set below it in force; a pending or newer one makes every verdict at or above it wait or
 // update, never allowed (16.2.3). A path's plaintext is its device's own and goes into no log and no error (I-13).
 //
-// Dark at launch (QD-1032): the rules moved to Later and stay here for their return, behind AclPrefixSettings.Enabled.
-// With it off, the launch default, the filer signs nothing (ErrAclPrefixRulesDeferred), no log takes a set
-// (acl_statement.go), and no reader asks PrefixVerdict or AllowPrefixWrite (evs_read.go's prefixRuled); the
-// functions here are what their tests run with the switch on.
-//
 // On every leg but ios_extension, whose forwarding role reads no evs repo (owner decision 197). testHookSecret runs
 // where config_seal and evs_key derive keys, through EvsRepoKey.DeriveKey; nothing here derives one itself.
 // testHookBarrier runs around the sealed store's write of a repo's sets. Package-level functions are safe for
@@ -95,6 +90,10 @@ var (
 	// A RepoPrefixRules this device does not file: a repo the state does not hold, one that is not general or is
 	// deleted, or a filing it has no key to seal under (16.9, small reading 1; QD-795).
 	ErrAclPrefixRepo = errors.New("acl: no RepoPrefixRules for this repo")
+	// The repo's rules changed since the person who asks saw them (AclPrefixRulesRequest.SawAt): nothing is filed.
+	ErrAclPrefixRulesMoved = errors.New("acl: the repo's folder rules changed meanwhile")
+	// AclPrefixRulesRoles where every role has the people that the set names: nothing is filed.
+	ErrAclPrefixRulesSame = errors.New("acl: the roles' people are as the folder rules have them")
 )
 
 // EVS_PREFIX_RULE's detail (§18.5; DESIGN-DETAILS 16.2.7, 16.2.10, 8.2.8).
@@ -245,8 +244,11 @@ type AclPrefixRuleSet struct {
 	VoidCause AclPrefixVoidCause
 	// The generation its rules are sealed to, 0 where the seal names none.
 	Generation uint64
-	// An opened set's rules, in their canonical order; nil otherwise.
+	// An opened set's rules and roles, each in their canonical order; nil otherwise (acl_prefix_role.go).
 	Rules []*protocol.PrefixRule
+	Roles []*protocol.PrefixRole
+	// Whoever nothing names writes every path (PrefixRuleSet.others_write).
+	OthersWrite bool
 }
 
 // -1, 0 or 1 by 16.2.2's canonical order: the subject's bytes, then the path's components compared in order as
@@ -279,7 +281,7 @@ func aclPrefixRuleSetNewer(set *protocol.PrefixRuleSet) bool {
 			return true
 		}
 	}
-	return false
+	return aclPrefixRolesNewer(set.GetRoles())
 }
 
 // 16.2.2's one validator over a parsed set, which every reader applies to the same bytes and SealPrefixRuleSet to
@@ -290,7 +292,7 @@ func aclPrefixCheckRuleSet(set *protocol.PrefixRuleSet, settings *AclPrefixSetti
 		return AclPrefixSetNewer, AclPrefixVoidNone
 	}
 	rules := set.GetRules()
-	if max(0, settings.RuleMaxCount) < len(rules) {
+	if max(0, settings.RuleMaxCount) < len(rules)+aclPrefixRolesRuleCount(set.GetRoles()) {
 		return AclPrefixSetVoid, AclPrefixVoidRuleCount
 	}
 	for i, rule := range rules {
@@ -312,7 +314,7 @@ func aclPrefixCheckRuleSet(set *protocol.PrefixRuleSet, settings *AclPrefixSetti
 			return AclPrefixSetVoid, AclPrefixVoidOrder
 		}
 	}
-	return AclPrefixSetOpened, AclPrefixVoidNone
+	return aclPrefixCheckRoles(set.GetRoles())
 }
 
 // Rules in 16.2.2's canonical order with each (subject, path) once: what a filer seals. Each rule is a copy, its
@@ -387,7 +389,7 @@ func OpenPrefixRuleSet(sealed []byte, context *ConfigSealContext, repoKeyAt func
 	}
 	set.State, set.VoidCause = aclPrefixCheckRuleSet(rules, settings)
 	if set.State == AclPrefixSetOpened {
-		set.Rules = rules.GetRules()
+		set.fill(rules)
 	}
 	return set
 }
@@ -420,10 +422,12 @@ func SealPrefixRuleSet(repoKey *EvsRepoKey, context *ConfigSealContext, set *pro
 }
 
 // 16.2.2's names: whether a rule's subject names the signer whose admission row this is, a tombstone serving, by what
-// the admission fixes alone (QD-791): its sidecar_id; its member, where the row carries no tag; a tag it carries;
+// the admission fixes alone (QD-791): its sidecar_id; its member, where the row carries no tag, and an agents' enclave's
+// sponsor, which its admission fixes for good (aclPrefixRowMember); a tag it carries;
 // autogroup:sidecar, every signer; autogroup:tagged, a row with a tag; autogroup:member, an untagged row that is not
-// ephemeral; autogroup:ephemeral, an untagged one that is. Every other atom names nobody, a group's, a role's and
-// autogroup:admin's among them, since a reader holding no state at a push's pin cannot resolve one.
+// ephemeral, and an agents' enclave, which tagged then leaves out; autogroup:ephemeral, an
+// untagged one that is. Every other atom names nobody, a group's, a role's and autogroup:admin's among them, since a
+// reader holding no state at a push's pin cannot resolve one: PrefixRuleSet.roles names their people instead.
 func aclPrefixNames(subject []byte, row *bridge.SidecarRow) bool {
 	if len(subject) != aclAtomByteCount || row == nil {
 		return false
@@ -435,9 +439,9 @@ func aclPrefixNames(subject []byte, row *bridge.SidecarRow) bool {
 		case protocol.AclAutogroup_ACL_AUTOGROUP_SIDECAR:
 			return true
 		case protocol.AclAutogroup_ACL_AUTOGROUP_TAGGED:
-			return tagged
+			return tagged && !aclPrefixRowEnclave(row)
 		case protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER:
-			return !tagged && !row.GetEphemeral()
+			return aclPrefixRowEnclave(row) || !tagged && !row.GetEphemeral()
 		case protocol.AclAutogroup_ACL_AUTOGROUP_EPHEMERAL:
 			return !tagged && row.GetEphemeral()
 		}
@@ -446,8 +450,8 @@ func aclPrefixNames(subject []byte, row *bridge.SidecarRow) bool {
 	if bytes.Equal(subject, row.GetSidecarId()) {
 		return true
 	}
-	if !tagged {
-		return bytes.Equal(subject, row.GetMemberId())
+	if member := aclPrefixRowMember(row); len(member) != 0 && bytes.Equal(subject, member) {
+		return true
 	}
 	for _, tagId := range row.GetTagIds() {
 		if bytes.Equal(subject, tagId) {
@@ -513,18 +517,18 @@ func aclPrefixSetInForce(rows []*protocol.AclRepoPrefixRulesRow, sets []*AclPref
 	return nil, AclPrefixVerdict{Outcome: AclPrefixAllowed, Reason: AclPrefixReasonNoSet}, true
 }
 
-// One set's rules in one path epoch's token space (16.2.4's line 3; 16.4's token table): each rule's path as a token
+// One set's paths in one path epoch's token space (16.2.4's line 3; 16.4's token table): each rule's and role's path as a token
 // path under K_path of the epoch, the empty one for a rule with no path, and .ur-index's for line 4. Built once per
 // (set, epoch); immutable, so safe for concurrent use.
 type AclPrefixTokenTable struct {
 	setAt uint64
 	epoch uint64
-	// by rule index
+	// in eachPath's order
 	ruleTokenPaths []EvsTokenPath
 	indexTokenPath EvsTokenPath
 }
 
-// The table of an opened set in pathKey's epoch: one HMAC per component of each rule's path (16.4).
+// The table of an opened set in pathKey's epoch: one HMAC per component of each path (16.4).
 func NewAclPrefixTokenTable(set *AclPrefixRuleSet, pathKey *EvsPathKey) (*AclPrefixTokenTable, error) {
 	if set == nil || set.State != AclPrefixSetOpened {
 		return nil, fmt.Errorf("%w: a token table of a set that is not opened", ErrAclPrefixSetInvalid)
@@ -532,13 +536,15 @@ func NewAclPrefixTokenTable(set *AclPrefixRuleSet, pathKey *EvsPathKey) (*AclPre
 	if err := pathKey.checkHeld(); err != nil {
 		return nil, err
 	}
-	table := &AclPrefixTokenTable{setAt: set.At, epoch: pathKey.Epoch(), ruleTokenPaths: make([]EvsTokenPath, 0, len(set.Rules))}
-	for _, rule := range set.Rules {
-		tokenPath, err := EvsPathTokens(pathKey, rule.GetPath())
-		if err != nil {
-			return nil, err
-		}
+	table := &AclPrefixTokenTable{setAt: set.At, epoch: pathKey.Epoch(), ruleTokenPaths: make([]EvsTokenPath, 0, set.pathCount())}
+	var tokenErr error
+	set.eachPath(nil, func(_ int, _ []byte, path [][]byte, _ bool) {
+		tokenPath, err := EvsPathTokens(pathKey, path)
+		tokenErr = cmp.Or(tokenErr, err)
 		table.ruleTokenPaths = append(table.ruleTokenPaths, tokenPath)
+	})
+	if tokenErr != nil {
+		return nil, tokenErr
 	}
 	indexTokenPath, err := EvsPathTokens(pathKey, [][]byte{[]byte(aclPrefixIndexDirectory)})
 	if err != nil {
@@ -565,13 +571,18 @@ func (self *AclPrefixTokenTable) Epoch() uint64 {
 	return self.epoch
 }
 
-// Line 3's A: the token paths of the set's rules that name the signer whose row this is.
+// Line 3's A: the token paths of the set's rules and roles that name the signer whose row this is, every path for one
+// whom none names where others write.
 func (self *AclPrefixTokenTable) Prefixes(set *AclPrefixRuleSet, row *bridge.SidecarRow) []EvsTokenPath {
 	prefixes := []EvsTokenPath{}
-	for i, rule := range set.Rules {
-		if i < len(self.ruleTokenPaths) && aclPrefixNames(rule.GetSubject(), row) {
+	set.eachPath(row, func(i int, _ []byte, _ [][]byte, named bool) {
+		if named && i < len(self.ruleTokenPaths) {
 			prefixes = append(prefixes, self.ruleTokenPaths[i])
 		}
+	})
+	if len(prefixes) == 0 && set.OthersWrite && row != nil {
+		// the empty path begins every path
+		prefixes = append(prefixes, EvsTokenPath{})
 	}
 	return prefixes
 }
@@ -781,7 +792,7 @@ func PrefixVerdict(args *AclPrefixVerdictArgs) AclPrefixVerdict {
 		return AclPrefixVerdict{Outcome: AclPrefixWait, Reason: AclPrefixReasonTokens, SetAt: set.At}
 	}
 	table, err := args.TokenTable(set)
-	if err != nil || table == nil || table.setAt != set.At || len(table.ruleTokenPaths) != len(set.Rules) {
+	if err != nil || table == nil || table.setAt != set.At || len(table.ruleTokenPaths) != set.pathCount() {
 		return AclPrefixVerdict{Outcome: AclPrefixWait, Reason: AclPrefixReasonTokens, SetAt: set.At}
 	}
 	judged := func(outcome AclPrefixOutcome, reason AclPrefixReason) AclPrefixVerdict {
@@ -826,13 +837,17 @@ func PrefixVerdict(args *AclPrefixVerdictArgs) AclPrefixVerdict {
 	return judged(AclPrefixAllowed, AclPrefixReasonOnTheWay)
 }
 
-// The rules of a set that name the signer whose row this is: what line 3 gives it, in plaintext.
+// The rules of a set that name the signer whose row this is, a role's as one a path with the role as its subject, and the
+// one of every path for a signer whom none names where others write: what line 3 gives it, in plaintext.
 func aclPrefixNamedRules(set *AclPrefixRuleSet, row *bridge.SidecarRow) []*protocol.PrefixRule {
 	named := []*protocol.PrefixRule{}
-	for _, rule := range set.Rules {
-		if aclPrefixNames(rule.GetSubject(), row) {
-			named = append(named, rule)
+	set.eachPath(row, func(_ int, subject []byte, path [][]byte, isNamed bool) {
+		if isNamed {
+			named = append(named, &protocol.PrefixRule{Subject: subject, Path: path, Action: protocol.PrefixAction_PREFIX_ACTION_WRITE})
 		}
+	})
+	if len(named) == 0 && set.OthersWrite && row != nil {
+		named = append(named, &protocol.PrefixRule{Subject: row.GetSidecarId(), Action: protocol.PrefixAction_PREFIX_ACTION_WRITE})
 	}
 	return named
 }
@@ -1143,7 +1158,7 @@ func (self *AclPrefixSets) unstored(stored *aclPrefixStoredSet) *AclPrefixRuleSe
 		if state, _ := aclPrefixCheckRuleSet(rules, self.settings); state != AclPrefixSetOpened {
 			return nil
 		}
-		set.Rules = rules.GetRules()
+		set.fill(rules)
 		return set
 	}
 	return nil
@@ -1175,7 +1190,7 @@ func (self *AclPrefixSets) save(repoId Id, repoSets *aclPrefixRepoSets, opened m
 			At: set.At, Signer: set.Signer.Bytes(), State: int(set.State), VoidCause: int(set.VoidCause), Generation: set.Generation,
 		}
 		if set.State == AclPrefixSetOpened {
-			rules, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.PrefixRuleSet{Rules: set.Rules})
+			rules, err := proto.MarshalOptions{Deterministic: true}.Marshal(set.asFiled())
 			if err != nil {
 				return err
 			}
@@ -1361,28 +1376,43 @@ func aclPrefixWriteStoreFile(store SidecarStore, name string, data []byte) error
 type AclPrefixRulesChange int
 
 const (
-	// adds a rule {Subject, path} for each of Paths, a path of no component naming every path
+	// adds Paths to the subject's, a path of no component naming every path
 	AclPrefixRulesAllow AclPrefixRulesChange = iota + 1
-	// takes away every rule whose subject is Subject
-	AclPrefixRulesDeny
-	// Rules replace the set
+	// takes away every rule of the subject, which then writes as whoever nothing names does
+	AclPrefixRulesFree
+	// Rules, Roles and OthersWrite replace the set
 	AclPrefixRulesSet
-	// the one rule {autogroup:sidecar, every path}: the set that binds nobody
+	// holds nobody: no rule, and everybody writes
 	AclPrefixRulesLift
+	// Paths, at least one, replace the subject's
+	AclPrefixRulesLimit
+	// OthersWrite alone changes
+	AclPrefixRulesOthers
+	// each role's people as the state has them, and nothing else: what a device files on its own when they changed
+	AclPrefixRulesRoles
 )
 
-// One filing of a repo's next set.
+// One filing of a repo's next set. The first one of a repo holds the subjects it names and nobody else: OthersWrite is on
+// until Set or Others turns it off.
 type AclPrefixRulesRequest struct {
 	RepoId Id
 	Change AclPrefixRulesChange
-	// Allow's and Deny's subject: a sidecar, a member, a tag, or autogroup:sidecar, member, tagged or ephemeral.
+	// Allow's, Limit's and Free's subject: a sidecar, a member, a tag, autogroup:sidecar, member, tagged or ephemeral, or
+	// a role: a group's atom, or the autogroup atom of owner, admin or auditor.
 	Subject Id
-	// Allow's paths, each its raw names (§11.6); one of no component is every path.
+	// Allow's and Limit's paths, each its raw names (§11.6); one of no component is every path.
 	Paths [][][]byte
 	// Set's rules, in any order.
 	Rules []*protocol.PrefixRule
+	// Set's roles, in any order, their paths read and their people taken from the state.
+	Roles []*protocol.PrefixRole
+	// Set's and Others'.
+	OthersWrite bool
 	// Set's --as-written: files Rules alone, the repo's standing admins not written in.
 	AsWritten bool
+	// The position of the newest set the person saw when they asked, 0 for none and nil for not told: a set filed since
+	// refuses the change (ErrAclPrefixRulesMoved), so nobody writes over what somebody else said meanwhile.
+	SawAt *uint64
 }
 
 // What a filing filed.
@@ -1410,8 +1440,8 @@ type AclPrefixRulesFilerArgs struct {
 	Config  AclPrefixRulesConfig
 	// The repo's current key, which seals the set (16.2.2): the GkmClient's CurrentRepoKey. Nil files nothing.
 	RepoKey func(ctx context.Context, repoId Id) (*EvsRepoKey, error)
-	// The repo's sets this device holds at a state (AclPrefixSets.Sets), which an Allow or a Deny builds from. Nil
-	// holds none, so an Allow or a Deny on a repo with sets is refused as pending.
+	// The repo's sets this device holds at a state (AclPrefixSets.Sets), which every change but a Set
+	// and a Lift builds from. Nil holds none, so such a change on a repo with sets is refused as pending.
 	Sets func(ctx context.Context, state *ConfigState, repoId Id) ([]*AclPrefixRuleSet, error)
 	// crypto/rand's reader when nil: the seal's nonce.
 	Random   io.Reader
@@ -1438,15 +1468,12 @@ func NewAclPrefixRulesFiler(args *AclPrefixRulesFilerArgs) *AclPrefixRulesFiler 
 
 // Builds, seals, signs and posts the request's next set as the person confirmed it (origin, never MCP or a hook),
 // answering its position once it lands. api and every reader judge the signer (16.2.2: a repo admin or a config
-// writer). A subject that names nobody, a group's or a role's among them, is refused before anything is signed, as is
-// a set no reader would open, and an Allow or a Deny where the set in force is pending or newer here: a device that
-// cannot read the rules in force does not build on them (EVS_PREFIX_RULE, pending or update). While the filer's settings
-// keep the rules dark, the launch default, nothing is built or signed: ErrAclPrefixRulesDeferred (QD-1032).
+// writer). A subject that names nobody is refused before anything is signed, as is
+// a set no reader would open, and every change but a Set and a Lift where the set in force is pending or newer here: a
+// device that cannot read the rules in force does not build on them (EVS_PREFIX_RULE, pending or update).
+// SidecarActStanding files AclPrefixRulesRoles alone, and nothing where the roles' people are as the set has them.
 func (self *AclPrefixRulesFiler) File(ctx context.Context, request *AclPrefixRulesRequest, origin SidecarActOrigin, check SidecarPresenceCheck) (*AclPrefixRulesFiled, error) {
-	if !self.settings.Enabled {
-		return nil, ErrAclPrefixRulesDeferred
-	}
-	if origin != SidecarActConfirmed {
+	if origin != SidecarActConfirmed && (origin != SidecarActStanding || request.Change != AclPrefixRulesRoles) {
 		return nil, ErrSidecarActMode
 	}
 	if self.args.Sidecar == nil || self.args.Config == nil {
@@ -1465,23 +1492,29 @@ func (self *AclPrefixRulesFiler) File(ctx context.Context, request *AclPrefixRul
 	case repo.GetDeletion().GetDeletedAt() != 0 && repo.GetDeletion().GetRestoredAt() == 0:
 		return nil, fmt.Errorf("%w: a deleted repo", ErrAclPrefixRepo)
 	}
+	if newest, _ := AclPrefixRulesNewestAt(repo); request.SawAt != nil && *request.SawAt != newest {
+		return nil, ErrAclPrefixRulesMoved
+	}
 	acl, err := state.Acl()
 	if err != nil {
 		return nil, err
 	}
-	rules, err := self.nextRules(ctx, state, repo, request)
+	next, err := self.nextSet(ctx, state, acl, repo, request)
 	if err != nil {
 		return nil, err
 	}
 	if !request.AsWritten {
-		rules = aclPrefixWithAdmins(state, repo, rules)
+		next.Rules = aclPrefixWithAdmins(state, repo, next)
 	}
-	for _, rule := range rules {
+	for _, rule := range next.GetRules() {
 		if !aclPrefixSubjectNamesSomeone(state, acl, rule.GetSubject()) {
-			return nil, fmt.Errorf("%w: a rule whose subject names nobody: a group, a role, another autogroup or an unknown id (16.2.9)", ErrAclPrefixSetInvalid)
+			return nil, fmt.Errorf("%w: a rule whose subject names nobody: another autogroup or an unknown id (16.2.9)", ErrAclPrefixSetInvalid)
 		}
 	}
-	next := &protocol.PrefixRuleSet{Rules: AclPrefixSortRules(rules)}
+	next.Rules = AclPrefixSortRules(next.GetRules())
+	slices.SortFunc(next.Roles, func(a *protocol.PrefixRole, b *protocol.PrefixRole) int {
+		return bytes.Compare(a.GetRole(), b.GetRole())
+	})
 	if setState, cause := aclPrefixCheckRuleSet(next, self.settings); setState != AclPrefixSetOpened {
 		return nil, fmt.Errorf("%w: every reader would hold it %s (%s)", ErrAclPrefixSetInvalid, setState, cause)
 	}
@@ -1516,36 +1549,86 @@ func (self *AclPrefixRulesFiler) File(ctx context.Context, request *AclPrefixRul
 		return nil, fmt.Errorf("%w: the set has no entry", ErrSidecarActRefused)
 	}
 	filed := &AclPrefixRulesFiled{Pin: pins[0], Set: next}
+	filedSet := &AclPrefixRuleSet{At: pins[0].GetVersion(), State: AclPrefixSetOpened}
+	filedSet.fill(next)
 	for _, adminId := range aclPrefixStandingAdmins(repo) {
 		sidecar := state.Sidecar(adminId)
 		if sidecar == nil {
 			continue
 		}
-		if !slices.ContainsFunc(next.GetRules(), func(rule *protocol.PrefixRule) bool { return aclPrefixNames(rule.GetSubject(), sidecar.Row) }) {
+		if len(aclPrefixNamedRules(filedSet, sidecar.Row)) == 0 {
 			filed.UnnamedAdmins = append(filed.UnnamedAdmins, adminId)
 		}
 	}
 	return filed, nil
 }
 
-// The request's next rules, before the admins: an Allow or a Deny from the set in force at the state, which must be
-// one this device reads (or none); a Set's rules; a Lift's one rule.
-func (self *AclPrefixRulesFiler) nextRules(ctx context.Context, state *ConfigState, repo *protocol.AclRepo, request *AclPrefixRulesRequest) ([]*protocol.PrefixRule, error) {
+// The request's next set, before the admins: a Set's own, a Lift's, and for every other change the set in force at the
+// state with that change made, which must be one this device reads (or none, which holds nobody).
+func (self *AclPrefixRulesFiler) nextSet(ctx context.Context, state *ConfigState, acl *AclState, repo *protocol.AclRepo, request *AclPrefixRulesRequest) (*protocol.PrefixRuleSet, error) {
 	switch request.Change {
 	case AclPrefixRulesSet:
-		return request.Rules, nil
+		next := &protocol.PrefixRuleSet{Rules: request.Rules, OthersWrite: request.OthersWrite}
+		for _, role := range request.Roles {
+			made, err := aclPrefixRoleOf(state, acl, role.GetRole(), aclPrefixRolePaths(role))
+			if err != nil {
+				return nil, err
+			}
+			next.Roles = append(next.Roles, made)
+		}
+		return next, nil
 	case AclPrefixRulesLift:
-		return []*protocol.PrefixRule{{
-			Subject: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_SIDECAR).Bytes(), Action: protocol.PrefixAction_PREFIX_ACTION_WRITE,
-		}}, nil
-	case AclPrefixRulesAllow, AclPrefixRulesDeny:
+		return &protocol.PrefixRuleSet{OthersWrite: true}, nil
+	case AclPrefixRulesAllow, AclPrefixRulesFree, AclPrefixRulesLimit, AclPrefixRulesOthers, AclPrefixRulesRoles:
 	default:
 		return nil, fmt.Errorf("%w: no such change", ErrAclPrefixSetInvalid)
 	}
+	inForce, err := self.inForce(ctx, state, repo)
+	if err != nil {
+		return nil, err
+	}
+	next := &protocol.PrefixRuleSet{OthersWrite: true}
+	if inForce != nil {
+		next = proto.Clone(inForce.asFiled()).(*protocol.PrefixRuleSet)
+	}
+	if request.Change == AclPrefixRulesRoles {
+		now, changed := aclPrefixRolesNow(state, acl, next)
+		if !changed {
+			return nil, ErrAclPrefixRulesSame
+		}
+		return now, nil
+	}
+	if request.Change == AclPrefixRulesOthers {
+		next.OthersWrite = request.OthersWrite
+		return next, nil
+	}
+	if request.Change != AclPrefixRulesFree && len(request.Paths) == 0 {
+		return nil, fmt.Errorf("%w: no folder", ErrAclPrefixSetInvalid)
+	}
+	if _, isRole := aclPrefixRolePeople(state, acl, request.Subject[:]); isRole && !aclPrefixSubjectNamesSomeone(state, acl, request.Subject[:]) ||
+		slices.ContainsFunc(next.Roles, func(role *protocol.PrefixRole) bool { return bytes.Equal(role.GetRole(), request.Subject[:]) }) {
+		return aclPrefixChangeRole(state, acl, next, request)
+	}
+	if request.Change != AclPrefixRulesAllow {
+		next.Rules = slices.DeleteFunc(next.Rules, func(rule *protocol.PrefixRule) bool { return bytes.Equal(rule.GetSubject(), request.Subject[:]) })
+	}
+	if request.Change != AclPrefixRulesFree {
+		for _, path := range request.Paths {
+			next.Rules = append(next.Rules, &protocol.PrefixRule{Subject: request.Subject.Bytes(), Path: aclPrefixClonePath(path), Action: protocol.PrefixAction_PREFIX_ACTION_WRITE})
+		}
+	}
+	return next, nil
+}
+
+// The set in force at the state, nil for none; EVS_PREFIX_RULE where this device cannot read it.
+func (self *AclPrefixRulesFiler) inForce(ctx context.Context, state *ConfigState, repo *protocol.AclRepo) (*AclPrefixRuleSet, error) {
 	var sets []*AclPrefixRuleSet
 	if self.args.Sets != nil && len(repo.GetPrefixRules()) != 0 {
-		var err error
-		if sets, err = self.args.Sets(ctx, state, request.RepoId); err != nil {
+		repoId, err := IdFromBytes(repo.GetRepoId())
+		if err != nil {
+			return nil, err
+		}
+		if sets, err = self.args.Sets(ctx, state, repoId); err != nil {
 			return nil, err
 		}
 	}
@@ -1557,21 +1640,7 @@ func (self *AclPrefixRulesFiler) nextRules(ctx context.Context, state *ConfigSta
 		}
 		return nil, &AclPrefixRuleError{Detail: detail}
 	}
-	rules := []*protocol.PrefixRule{}
-	if inForce != nil {
-		for _, rule := range inForce.Rules {
-			if request.Change == AclPrefixRulesDeny && bytes.Equal(rule.GetSubject(), request.Subject[:]) {
-				continue
-			}
-			rules = append(rules, rule)
-		}
-	}
-	if request.Change == AclPrefixRulesAllow {
-		for _, path := range request.Paths {
-			rules = append(rules, &protocol.PrefixRule{Subject: request.Subject.Bytes(), Path: aclPrefixClonePath(path), Action: protocol.PrefixAction_PREFIX_ACTION_WRITE})
-		}
-	}
-	return rules, nil
+	return inForce, nil
 }
 
 // The repo's standing admins, sorted (QD-743's rows that are not removed).
@@ -1590,19 +1659,20 @@ func aclPrefixStandingAdmins(repo *protocol.AclRepo) []Id {
 }
 
 // rules with a rule {sidecar:<id>, every path} for each standing admin they do not name for every path already
-// (QD-792), so a set that already lets every signer write everywhere, Lift's, gains none. An admin row whose sidecar
+// (QD-792), so a set that already lets every signer write everywhere gains none, and neither does one that names the
+// admin nowhere where others write. An admin row whose sidecar
 // the state holds no admission row for any more signs nothing and would name nobody, so it gains none either, and no
 // filing is refused for it.
-func aclPrefixWithAdmins(state *ConfigState, repo *protocol.AclRepo, rules []*protocol.PrefixRule) []*protocol.PrefixRule {
-	withAdmins := slices.Clone(rules)
+func aclPrefixWithAdmins(state *ConfigState, repo *protocol.AclRepo, set *protocol.PrefixRuleSet) []*protocol.PrefixRule {
+	withAdmins := slices.Clone(set.GetRules())
+	judged := &AclPrefixRuleSet{State: AclPrefixSetOpened}
+	judged.fill(set)
 	for _, adminId := range aclPrefixStandingAdmins(repo) {
 		sidecar := state.Sidecar(adminId)
 		if sidecar == nil {
 			continue
 		}
-		everywhere := slices.ContainsFunc(rules, func(rule *protocol.PrefixRule) bool {
-			return len(rule.GetPath()) == 0 && aclPrefixNames(rule.GetSubject(), sidecar.Row)
-		})
+		everywhere := slices.ContainsFunc(aclPrefixNamedRules(judged, sidecar.Row), func(rule *protocol.PrefixRule) bool { return len(rule.GetPath()) == 0 })
 		if !everywhere {
 			withAdmins = append(withAdmins, &protocol.PrefixRule{Subject: adminId.Bytes(), Action: protocol.PrefixAction_PREFIX_ACTION_WRITE})
 		}

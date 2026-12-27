@@ -197,10 +197,6 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		recovery := *verifier.Recovery
 		verifier.Recovery = &recovery
 	}
-	if verifier.AclPrefix != nil {
-		aclPrefix := *verifier.AclPrefix
-		verifier.AclPrefix = &aclPrefix
-	}
 	resolved.Verifier = &verifier
 	sequencer := &ConfigSequencer{
 		cluster:  cluster,

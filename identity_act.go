@@ -27,7 +27,8 @@
 //
 // Mode grants nothing (D-CORE-13): an act whose origin is not a person's confirmation, MCP's, a hook's or an
 // unconfirmed control call's, signs only §5.8's own-resource filings, a closed list of types (sidecarOwnResourceTypes),
-// and an outward one of those only after §5.4's gate (sidecar_gate.go) passed it.
+// and an outward one of those only after §5.4's gate (sidecar_gate.go) passed it. SidecarActStanding, which no call
+// carries, signs one type more (identity_act_standing.go).
 //
 // On every leg: root Id, no connect type. An act is used by one goroutine; Run once.
 
@@ -63,6 +64,9 @@ const (
 	SidecarActHook
 	// A control-mode call no person confirmed.
 	SidecarActUnconfirmed
+	// No one's call: this device's own filing of what a person said before, whose content the log's rows give
+	// (identity_act_standing.go).
+	SidecarActStanding
 )
 
 // The check an act runs when the log covers it: given the act's countersigned bytes, the presence key's evidence over
@@ -209,7 +213,7 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 	if !ok || (purpose != bridge.SignedPurposeAuthority && purpose != bridge.SignedPurposeAcl && purpose != bridge.SignedPurposeBridge && !sidecarOwnResourceTypes[signedType]) {
 		return fmt.Errorf("%w: type %#x is no statement this act signs", ErrSidecarSignRefused, int32(signedType))
 	}
-	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] {
+	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] && !self.standingFiles(signedType) {
 		return ErrSidecarActMode
 	}
 	atFork := self.signedAtFork(signedType, statement)
