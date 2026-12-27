@@ -982,8 +982,8 @@ func (self *Sidecar) indexerNamesEnclave(designation *IndexerDesignation, statem
 // (designation.ConfigKey, else the installed config keys); search is refused on an app host, an indexer being an
 // always-on `ur daemon` (owner decisions 150, 197). An enclave gets the network's mail only once that is open
 // (ErrIndexerEnclaveMail), and this act is then the whole yes to it: what it receives, reads and deposits stands on the
-// designation alone (config_enclave_mail.go). A network whose enclave_mail feature is off gets the prompt that turns it on
-// (*AuthFeatureRequiredError), and nothing is signed.
+// designation alone (config_enclave_mail.go). In a network whose enclave_mail feature is off nothing is signed
+// (ErrAuthFeatureOff): the start of such an enclave asks for the feature first (EnclaveLauncher.mailReady).
 //
 // A store designation is for a network that keeps its own storage, Community's or Pro's without a compute plan (owner
 // decision 816; CO-125), and an Owner's act: on a compute plan or a Team, with the tier not known yet, on an app's or a
@@ -1077,8 +1077,10 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		}
 		if isEnclave {
 			// the yes to its mail: nothing else is asked for or approved (config_enclave_mail.go)
-			if err := self.CheckAuthFeature(AuthFeatureEnclaveMail); err != nil {
+			if state, err := self.verifiedConfigState(); err != nil {
 				return err
+			} else if !state.AuthFeatureOn(AuthFeatureEnclaveMail) {
+				return fmt.Errorf("%w: %s", ErrAuthFeatureOff, AuthFeatureEnclaveMail)
 			}
 			enclaveMail = true
 		}
