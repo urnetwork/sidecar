@@ -3,7 +3,8 @@
 //
 //	ur storage home            from our servers to this computer, once no plan keeps it there
 //	ur storage move [<device>] from the device that holds it to another one, by its name or id; without one ur lists them
-//	                           and asks. An enclave is never among them
+//	                           and asks. An enclave in the person's cloud account is one of them, and so is URnetwork
+//	                           while an enclave has the storage
 //	ur storage cancel          takes such a move back while it has changed nothing for anybody
 //
 // What moves, what one device alone means and what is in the way is said first, then y/N on /dev/tty; until the yes
@@ -86,7 +87,7 @@ func (self *urStorageWizard) startHome(ctx context.Context, home bool, device st
 
 // The device that takes the storage: this one for home, else the one named or picked; nil where the person picked none.
 func (self *urStorageWizard) homePlace(look *sidecar.DaemonStorageLookHomeReply, home bool, device string) (*sidecar.DaemonStoragePlace, error) {
-	places := slices.DeleteFunc(slices.Clone(look.Places), func(place *sidecar.DaemonStoragePlace) bool { return place.Enclave })
+	places := look.Places
 	if look.Blocked != "" {
 		return nil, errors.New(urStorageHomeBlockedText(look.Blocked, look.BlockedName, look.NeedByteCount))
 	}
@@ -98,6 +99,9 @@ func (self *urStorageWizard) homePlace(look *sidecar.DaemonStorageLookHomeReply,
 	case home:
 	case device != "":
 		found := slices.DeleteFunc(slices.Clone(places), func(place *sidecar.DaemonStoragePlace) bool {
+			if place.Servers {
+				return !strings.EqualFold(device, "urnetwork")
+			}
 			return !strings.EqualFold(place.Name, device) && !strings.HasPrefix(place.ClientId.String(), strings.ToLower(device))
 		})
 		if len(found) == 0 {
@@ -131,7 +135,7 @@ func (self *urStorageWizard) homePlace(look *sidecar.DaemonStorageLookHomeReply,
 // What moves to place and what it means, then the person's yes, which starts the move; nil for a no.
 func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.DaemonStorageLookHomeReply, place *sidecar.DaemonStoragePlace) (*sidecar.DaemonStorageMigration, error) {
 	migration, to, alone := look.Migration, "this computer", "this computer"
-	if !place.This {
+	if !place.This && !place.Servers {
 		to = urStorageMoveNamed(place.Name)
 		alone = to
 	}
@@ -140,23 +144,35 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 		size = " (" + urStorageSizeText(migration.ByteCount) + ")"
 	}
 	lines := []string{fmt.Sprintf("Your settings, mail, sessions and files move to %s%s.", to, size)}
+	if place.Servers {
+		lines = append(lines, "  From there they go on to URnetwork by themselves, if you have a plan with storage. Without one they stay on this computer.")
+	}
 	if 0 < migration.EstimateMs {
 		lines = append(lines, fmt.Sprintf("  It takes about %s, and you can use everything meanwhile. Near the end, changes wait until it's done.",
 			(time.Duration(migration.EstimateMs)*time.Millisecond).Round(time.Second)))
 	}
-	if place.This {
+	switch {
+	case place.Enclave:
+		lines = append(lines,
+			fmt.Sprintf("  %s restarts once first, to show that your storage opens there again. That takes a few minutes, and then you unlock it: ur storage unlock.", to),
+			"  So it is each time your cloud provider restarts it, which can happen at any time: your storage stays locked until you unlock it.")
+	case place.This, place.Servers:
 		for _, line := range urStorageMoveRunsLines(self.cli, migration) {
 			lines = append(lines, "  "+line)
 		}
-	} else {
+	default:
 		lines = append(lines, fmt.Sprintf("  Open URnetwork on %s and keep it open until your storage has moved.", to))
 	}
-	lines = append(lines,
-		fmt.Sprintf("  From then on %s alone holds it. If it breaks or gets lost, everything that's only there is lost too.", alone),
-		"  "+urStorageHomeSecondCopy)
-	if place.Phone {
-		lines = append(lines, fmt.Sprintf("  Your other devices can open it only while URnetwork is open on %s.", to))
+	if place.Enclave {
+		lines = append(lines, fmt.Sprintf("  From then on %s alone holds it, encrypted for your devices. If you delete it or stop paying for it, everything that's only there is lost. Move your storage away first.", alone))
 	} else {
+		lines = append(lines, fmt.Sprintf("  From then on %s alone holds it. If it breaks or gets lost, everything that's only there is lost too.", alone))
+	}
+	lines = append(lines, "  "+urStorageHomeSecondCopy)
+	switch {
+	case place.Phone:
+		lines = append(lines, fmt.Sprintf("  Your other devices can open it only while URnetwork is open on %s.", to))
+	case !place.Enclave:
 		lines = append(lines, fmt.Sprintf("  Your other devices can open it while %s is on and online.", to))
 	}
 	if place.Browser {
@@ -174,7 +190,11 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 	}
 	self.cli.printf("%s\n", strings.Join(append(lines, "Nothing moves until you say yes."), "\n"))
 
-	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf("Move your storage to %s?", to))
+	question := fmt.Sprintf("Move your storage to %s?", to)
+	if place.Servers {
+		question = "Move your storage to URnetwork?"
+	}
+	confirmed, err := confirmOnTty(self.cli, question)
 	if err != nil {
 		return nil, err
 	}
@@ -262,6 +282,13 @@ func urStorageHomePlace(migration *sidecar.DaemonStorageMigration) string {
 
 // A device in the list to choose from: its name, its id where the name alone is no way to name it, and what is in the way.
 func urStorageHomePlaceLine(place *sidecar.DaemonStoragePlace) string {
+	if place.Servers {
+		line := "URnetwork, by way of this computer"
+		if place.Blocked != "" {
+			line += ". This computer can't take it now"
+		}
+		return line
+	}
 	line := urStorageMoveNamed(place.Name) + ", " + place.ClientId.String()
 	if place.This {
 		line += ", this computer"
@@ -271,6 +298,9 @@ func urStorageHomePlaceLine(place *sidecar.DaemonStoragePlace) string {
 	}
 	if place.Browser {
 		line += ", a browser"
+	}
+	if place.Enclave {
+		line += ", an enclave in your cloud account"
 	}
 	if place.HeardAtMs != 0 {
 		line += ", last heard from " + urLastingTime(place.HeardAtMs)
@@ -303,6 +333,21 @@ func urStorageHomeBlockedText(blocked string, name string, needByteCount int64) 
 	return strings.TrimSuffix(text, ".")
 }
 
+// Why a move into an enclave stopped, "" for another reason.
+func urStorageEnclaveStoppedText(code string) string {
+	switch code {
+	case sidecar.StorageRefusalEnclaveUnconfirmed:
+		return "The enclave didn't open your storage again after its restart. Your storage is where it was, and nothing is lost."
+	case sidecar.StorageRefusalEnclaveGone:
+		return "The enclave was deleted before your storage was there. Your storage is where it was, and nothing is lost."
+	case sidecar.StorageRefusalEnclaveBack:
+		return "The move was taken back. Your storage is where it was."
+	case sidecar.StorageRefusalEnclaveOpens:
+		return "You have unlocked the enclave already, so your storage may be there now. To keep it here instead, delete the enclave first: ur cloud lists it."
+	}
+	return ""
+}
+
 // Such a move's one line: what is done now or what it waits for, and how far it is.
 func urStorageHomeProgressLine(migration *sidecar.DaemonStorageMigration) string {
 	place, here := urStorageHomePlace(migration), urStorageHomeArrivesHere(migration)
@@ -312,6 +357,9 @@ func urStorageHomeProgressLine(migration *sidecar.DaemonStorageMigration) string
 		line = "Paused"
 	case migration.State == string(sidecar.SidecarMigrationFailed):
 		line = "The move stopped. Nothing is lost"
+		if text := urStorageEnclaveStoppedText(migration.StoppedCode); text != "" {
+			line = strings.TrimSuffix(text, ".")
+		}
 	case waits == sidecar.StorageMoveWaitDevice, waits == sidecar.StorageMoveWaitConnection && !here:
 		line = fmt.Sprintf("%s isn't online. Open URnetwork there, and the move goes on", place)
 	case waits == sidecar.StorageMoveWaitRoom && !here:
@@ -347,10 +395,13 @@ func urStorageHomeLines(migration *sidecar.DaemonStorageMigration) []string {
 		return []string{fmt.Sprintf("Your own passwords, mail and sessions are moving to %s, where the network's storage is now.", place), urStorageHomeProgressLine(migration)}
 	}
 	lines := []string{fmt.Sprintf("Your storage is moving to %s.", place), urStorageHomeProgressLine(migration)}
+	if migration.ThenUp {
+		lines[0] = "Your storage is moving to this computer, and then on to URnetwork by itself."
+	}
 	switch {
 	case migration.State == string(sidecar.SidecarMigrationFailed), migration.State == string(sidecar.SidecarMigrationPaused):
 		lines = append(lines, "To go on: ur storage migrate")
-	case !urStorageHomeArrivesHere(migration):
+	case !urStorageHomeArrivesHere(migration) && migration.Direction != string(sidecar.StorageHomeToEnclave):
 		lines = append(lines, fmt.Sprintf("%s does the moving. Keep URnetwork open there.", place))
 	}
 	if migration.Phase != string(sidecar.StorageHomeStageClear) {

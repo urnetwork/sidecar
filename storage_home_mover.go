@@ -237,7 +237,7 @@ func (self *storageHomeMover) places(ctx context.Context, standing *storageHomeS
 			places = append(places, here)
 			if inEnclave && !self.sidecar.StorageMoves().closed() {
 				servers := *here
-				servers.Servers, servers.This, servers.ClientId, servers.Name = true, false, Id{}, ""
+				servers.Servers, servers.This, servers.ClientId, servers.Name = true, false, StorageHomeServersId, ""
 				places = append(places, &servers)
 			}
 			continue

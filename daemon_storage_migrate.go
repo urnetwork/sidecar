@@ -233,6 +233,10 @@ type DaemonStorageMigration struct {
 	Direction string `json:"direction,omitempty"`
 	Phase     string `json:"phase,omitempty"`
 	CanCancel bool   `json:"can_cancel,omitempty"`
+	// Once the storage is on this device it goes on to our servers by itself (storage_home.go).
+	ThenUp bool `json:"then_up,omitempty"`
+	// Why a move into an enclave stopped (StorageEnclaveStopped).
+	StoppedCode string `json:"stopped_code,omitempty"`
 	// Whose folders a move leaves where they are, until a device of theirs has moved them (owner decision 1619).
 	Stays []*StorageStaysMember `json:"stays,omitempty"`
 	// When our servers delete what a move from them leaves, nil where no day is set.

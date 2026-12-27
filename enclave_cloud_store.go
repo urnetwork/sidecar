@@ -148,8 +148,9 @@ func (self *enclaveCloudVolume) currentDisk() bool {
 // Reconcile on the indexer's existing readiness cadence and at teardown.
 // The access check itself never waits for the next poll.
 func (self *enclaveCloudVolume) follow(component *storageComponent) {
-	running := self.host.running
+	running, looked := self.host.running, false
 	for {
+		looked = looked || self.keepsGiving()
 		component.reconcile()
 		if self.host.ctx.Err() != nil || running.isClosed() {
 			return

@@ -160,6 +160,10 @@ func (self *SidecarMigration) Cancels() bool {
 		self.State == SidecarMigrationRunning
 }
 
+// The ClientId of the place that is our servers: no device has it, and it isn't empty, so that a yes that names no place is
+// never one to it.
+var StorageHomeServersId = Id{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+
 // A device that can hold the storage.
 type StorageHomePlace struct {
 	// How the network's log names it.
@@ -172,7 +176,7 @@ type StorageHomePlace struct {
 	Phone        bool
 	Browser      bool
 	Enclave      bool
-	// Our servers, by way of this device: an enclave gives its storage to a device alone. ClientId is zero.
+	// Our servers, by way of this device: an enclave gives its storage to a device alone. ClientId is StorageHomeServersId.
 	Servers bool
 	// The move makes it an admin of repos that only the person's other devices administer, for good. The person is told
 	// before the yes.

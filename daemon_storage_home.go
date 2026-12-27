@@ -39,6 +39,8 @@ type DaemonStoragePlace struct {
 	Phone    bool   `json:"phone,omitempty"`
 	Browser  bool   `json:"browser,omitempty"`
 	Enclave  bool   `json:"enclave,omitempty"`
+	// Our servers, by way of this device: ClientId is StorageHomeServersId.
+	Servers bool `json:"servers,omitempty"`
 	// The move makes it an admin of what only the person's other devices administer, for good.
 	JoinsAdmins bool `json:"joins_admins,omitempty"`
 	// Whose folders stay where the storage is now, until a device of theirs has moved them.
@@ -128,7 +130,7 @@ func (self *daemonStorageJobs) lookHome(ctx context.Context, running *Sidecar, d
 	for _, place := range look.Places {
 		row := &DaemonStoragePlace{
 			ClientId: place.ClientId, Name: place.Name, This: place.This, Phone: place.Phone, Browser: place.Browser,
-			Enclave: place.Enclave, JoinsAdmins: place.JoinsAdmins, Stays: place.Stays, Blocked: place.Blocked,
+			Enclave: place.Enclave, Servers: place.Servers, JoinsAdmins: place.JoinsAdmins, Stays: place.Stays, Blocked: place.Blocked,
 		}
 		if !place.HeardAt.IsZero() {
 			row.HeardAtMs = place.HeardAt.UnixMilli()
@@ -187,5 +189,5 @@ func (self *daemonStorageJobs) showHome(running *Sidecar, migration *SidecarMigr
 	wire.WaitsFor, wire.Running, wire.Stays = string(view.WaitsFor), view.Active, running.StorageStays(migration)
 	wire.StaysDeleteTime, wire.RepoCount = running.StorageStaysDeleteTime(migration.Source), len(migration.MovingRepos())
 	wire.FinishedRepoCount, wire.FinishedByteCount = int(repoCount), byteCount
-	wire.InApp = self.inApp
+	wire.InApp, wire.ThenUp, wire.StoppedCode = self.inApp, migration.Home.ThenUp, StorageEnclaveStopped(migration)
 }

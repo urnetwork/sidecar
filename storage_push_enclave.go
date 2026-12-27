@@ -29,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -421,6 +422,42 @@ func (self *Sidecar) goOnPush(ctx context.Context, engine *StorageMigrationEngin
 		self.wakeStorageMoves()
 	}
 	return migration, err
+}
+
+// Refusals of a move into an enclave, and why one stopped, for the person.
+const (
+	StorageRefusalEnclaveUnconfirmed = "STORAGE_ENCLAVE_UNCONFIRMED"
+	StorageRefusalEnclaveGone        = "STORAGE_ENCLAVE_GONE"
+	StorageRefusalEnclaveBack        = "STORAGE_ENCLAVE_BACK"
+	StorageRefusalEnclaveOpens       = "STORAGE_ENCLAVE_OPENS"
+)
+
+var storageEnclaveRefusals = map[string]error{
+	StorageRefusalEnclaveUnconfirmed: ErrStorageEnclaveUnconfirmed, StorageRefusalEnclaveGone: ErrStorageEnclaveGone,
+	StorageRefusalEnclaveBack: ErrStorageEnclaveBack, StorageRefusalEnclaveOpens: ErrStorageEnclaveOpens,
+}
+
+// The code of err where it is a move into an enclave that refuses or stopped, "" for any other.
+func storageEnclaveRefusal(err error) string {
+	for code, known := range storageEnclaveRefusals {
+		if errors.Is(err, known) {
+			return code
+		}
+	}
+	return ""
+}
+
+// Why a move into an enclave stopped, one of the codes above, "" for any other reason and any other move.
+func StorageEnclaveStopped(migration *SidecarMigration) string {
+	if migration.pushedInto() == nil {
+		return ""
+	}
+	for code, known := range storageEnclaveRefusals {
+		if strings.Contains(migration.Error, known.Error()) {
+			return code
+		}
+	}
+	return ""
 }
 
 // Whether sidecarId is a start of the enclave that the move goes into, by state's log. False for any other move.
