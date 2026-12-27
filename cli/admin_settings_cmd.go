@@ -347,7 +347,7 @@ func urAdminSettingsFeatureNote(status *sidecar.AuthFeatureStatus) string {
 	case !status.SupportKnown:
 		return "not offered now: the services' features are not known here, since this device has no current answer from api"
 	case !status.Supported:
-		return "not offered: the services serving this network do not implement it yet"
+		return "not offered: the services serving this network do not implement it"
 	case status.Name == sidecar.AuthFeatureImplicitTagOwners.String():
 		// never by --feature: an Owner's or Admin's activation of the tag inventory they reviewed (QD-1754, QD-1801)
 		return "turns on only when an Owner or Admin activates the tag inventory they reviewed"

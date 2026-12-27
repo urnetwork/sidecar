@@ -224,7 +224,7 @@ func TestUrImportSkillsConsole(t *testing.T) {
 		t.Fatal("a price without a provider", text)
 	}
 	key(urHarnessKeyEnter, "")
-	if !strings.Contains(draw(), "This isn't available yet.") || menu.review != nil || imports.Load() != 2 {
+	if !strings.Contains(draw(), urNoCloudComputer) || menu.review != nil || imports.Load() != 2 {
 		t.Fatal("reviewed without a provider", draw())
 	}
 	empty.Store(true)

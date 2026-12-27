@@ -39,7 +39,7 @@ type urEvsRepairParams struct {
 func urEvsRepairLines(result *sidecar.EvsPrefixRepairResult) []string {
 	lines := []string{fmt.Sprintf("%d repair push(es), %d bytes; %d journal unit(s) settled", result.PushCount, result.ByteCount, result.SettledCount)}
 	if 0 < result.WaitingCount {
-		lines = append(lines, fmt.Sprintf("%d unit(s) still wait: refused to this device, moved by another write, or of a kind no repair writes yet; ur status lists them", result.WaitingCount))
+		lines = append(lines, fmt.Sprintf("%d unit(s) still wait: refused to this device, moved by another write, or of a kind that no repair writes; ur status lists them", result.WaitingCount))
 	}
 	return lines
 }

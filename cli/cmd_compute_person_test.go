@@ -115,8 +115,8 @@ func TestUrComputeBuysNothingAsThePerson(t *testing.T) {
 			tiers.NetworkId = &other
 		}, answers: map[string]string{"GET /account/networks": `{"networks":[]}`}, says: "your account has no network called"},
 		{name: "closed sales", args: credits, silent: true, stand: func(tiers *sidecar.ComputeTiers, balance *sidecar.ComputeBalance) { balance.SalesOpen = false }, says: (&urComputeRefusalError{code: "sales_closed"}).Error()},
-		{name: "no plan before enclaves run", args: plan, silent: true, stand: func(tiers *sidecar.ComputeTiers, balance *sidecar.ComputeBalance) { tiers.SalesOpen = false }, says: "Not available yet."},
-		{name: "a plan that closed since", args: plan, typed: "yes", answers: map[string]string{testUrComputePersonTiers: strings.Replace(testUrComputePersonPlans, `"sales_open":true`, `"sales_open":false`, 1) + `"may_buy":true}`}, says: "Not available yet."},
+		{name: "no plan before enclaves run", args: plan, silent: true, stand: func(tiers *sidecar.ComputeTiers, balance *sidecar.ComputeBalance) { tiers.SalesOpen = false }, says: "Compute plans aren't on sale right now."},
+		{name: "a plan that closed since", args: plan, typed: "yes", answers: map[string]string{testUrComputePersonTiers: strings.Replace(testUrComputePersonPlans, `"sales_open":true`, `"sales_open":false`, 1) + `"may_buy":true}`}, says: "Compute plans aren't on sale right now."},
 		{name: "no plan for this storage", args: plan, silent: true, stand: func(tiers *sidecar.ComputeTiers, balance *sidecar.ComputeBalance) {
 			tiers.SalesOpen, tiers.NotForSale = false, sidecar.ComputeRefusalOwnStorage
 		}, says: (&urComputeRefusalError{code: sidecar.ComputeRefusalOwnStorage}).Error()},

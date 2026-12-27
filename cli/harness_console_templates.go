@@ -66,7 +66,7 @@ func (self *urTemplateConsole) load(ctx context.Context, view *urHarnessView) {
 	err := view.cli.callDaemon(ctx, sidecar.DaemonMethodEnclaveProvider, &sidecar.EnclaveProviderParams{Network: view.network}, false, provider)
 	// a daemon from before the question installs none either. Any other failure is the preview's to say
 	if urDaemonLacksMethod(err) || err == nil && !provider.Templates {
-		self.message = urNotYet
+		self.message = urNoCloudComputer
 		return
 	}
 	row := self.rows[self.index]

@@ -60,14 +60,14 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 
 // What stands in place of a review while nobody provides the enclave that an import
 // runs in, or the daemon can't run a template.
-const urNotYet = "This isn't available yet."
+const urNoCloudComputer = "No cloud computer is on offer for this right now. Try again later."
 
 // A card names the exact source, tree and hourly price. A changed release
 // or a new price must be read from the beginning.
 func (self *urSkillConsole) load(ctx context.Context, view *urHarnessView) error {
 	if self.rows[self.index].PricePerHour == 0 {
 		// nobody provides an enclave to get it in
-		self.message = urNotYet
+		self.message = urNoCloudComputer
 		return nil
 	}
 	review, err := urReviewSkill(ctx, view.cli, self.network, self.rows[self.index])
