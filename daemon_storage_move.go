@@ -202,12 +202,13 @@ func (self *daemonStorageJobs) lookForTeam(ctx context.Context, running *Sidecar
 func (self *daemonStorageJobs) offerOf(running *Sidecar, look *StorageTeamLook) *DaemonStorageMigration {
 	wire := newDaemonStorageMigration(&StorageMigrationJobState{Migration: &SidecarMigration{
 		MigrationId: look.MigrationId, Reason: SidecarMigrationUpgrade, State: SidecarMigrationPending, Source: look.Source,
-		Destinations: []StorageStoreRef{{Mode: StorageModeHosted}}, Repos: look.Repos,
+		Destinations: []StorageStoreRef{{Mode: StorageModeHosted}}, Repos: StorageMovingRepos(look.Repos),
 		ByteCount: look.ByteCount, RoomByteCount: -1, Estimate: look.Estimate, Whole: true,
 	}}, daemonStorageDriver(running))
-	wire.LogStep, wire.RepoCount = StorageMoveOffer, len(look.Repos)
+	wire.LogStep, wire.RepoCount = StorageMoveOffer, len(wire.Repos)
 	wire.IncludedByteCount, wire.MonthNanoUsd = look.IncludedByteCount, look.MonthNanoUsd
-	wire.InApp, wire.Devices = self.inApp, look.Devices()
+	wire.InApp, wire.Devices, wire.Stays = self.inApp, look.Devices(), look.Stays
+	wire.JoinsAdmins = look.JoinsAdmins()
 	return wire
 }
 
@@ -361,6 +362,11 @@ func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMig
 	wire.NeedNanoUsd, wire.Running = view.NeedNanoUsd, view.Active
 	wire.LogStep, wire.Plan = view.LogStep(StorageMoveStage(wire.Stage)), moves.Plan()
 	wire.InApp = self.inApp
+	if engine := running.StorageMigrations(); engine != nil {
+		if migration, err := engine.Get(wire.MigrationId); err == nil {
+			wire.Stays = running.StorageStays(migration)
+		}
+	}
 	return true
 }
 

@@ -147,11 +147,16 @@ func (self *storageTeamMover) count(ctx context.Context, source *storageUpgradeS
 		return 0, err
 	}
 	largest := int64(0)
+	look.ByteCount = 0
 	for _, repo := range repos {
+		if repo.Stays != nil {
+			repo.ObjectCount, repo.ByteCount = 0, 0
+		}
 		look.ByteCount += repo.ByteCount
 		largest = max(largest, repo.ByteCount)
 	}
 	look.Repos = repos
+	look.Stays = self.sidecar.storageStays(source.state, repos)
 	look.Estimate = time.Duration(look.ByteCount/self.byteRate()+1) * time.Second
 	return largest, nil
 }
@@ -205,16 +210,6 @@ func (self *storageTeamMover) lookAt(ctx context.Context, source *storageUpgrade
 	if stranger != nil {
 		return blocked(StorageMoveBlockedLetIn, stranger.SidecarId)
 	}
-	for _, repo := range look.Repos {
-		if repo.Admin {
-			continue
-		}
-		adminId := Id{}
-		if repo.AdminDeviceId != nil {
-			adminId = *repo.AdminDeviceId
-		}
-		return blocked(StorageMoveBlockedRepoAdmin, adminId)
-	}
 	if missing := self.missingRoom(largest); 0 < missing {
 		look.NeedByteCount = missing
 		return blocked(StorageMoveBlockedRoom, Id{})
@@ -262,6 +257,9 @@ func (self *storageTeamMover) inventory(ctx context.Context, source *storageUpgr
 	}
 	repos, err := storageMigrationReposFrom(source.state, source.identity.SidecarId, now)
 	if err != nil {
+		return nil, err
+	}
+	if err := storageUpgradeRights(source.state, source.identity.SidecarId, repos, now); err != nil {
 		return nil, err
 	}
 	held := []*SidecarMigrationRepo{}

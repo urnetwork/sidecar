@@ -125,9 +125,13 @@ func (self *storageHomeMover) Look(ctx context.Context, direction StorageHomeDir
 			}
 		}
 		place.JoinsAdmins = slices.ContainsFunc(held, (*SidecarMigrationRepo).JoinsAdmins)
+		place.Stays = self.sidecar.storageStays(standing.state, held)
 	}
 	largest := int64(0)
 	for _, repo := range look.Repos {
+		if repo.Stays != nil {
+			repo.ObjectCount, repo.ByteCount = 0, 0
+		}
 		look.ByteCount += repo.ByteCount
 		largest = max(largest, repo.ByteCount)
 	}

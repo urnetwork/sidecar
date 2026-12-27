@@ -42,6 +42,9 @@ const (
 	StorageHomeToDevice StorageHomeDirection = "device"
 	// The same, to an enclave of the network's own.
 	StorageHomeToEnclave StorageHomeDirection = "enclave"
+	// What a person's own device brings to where the network's storage went, since the device that has it could not move it
+	// (storage_own_part.go).
+	StorageHomeOwnPart StorageHomeDirection = "part"
 )
 
 // Where such a move is (SidecarMigrationHome.Stage).
@@ -119,7 +122,7 @@ func (self *SidecarMigrationHome) repo(repoId Id) *SidecarMigrationHomeRepo {
 
 // What of the move is done, for the person: what was fetched, then what was proven, then what is open here.
 func (self *SidecarMigration) HomeProgress() (repoCount int64, byteCount int64) {
-	for _, repo := range self.Repos {
+	for _, repo := range self.MovingRepos() {
 		row := self.Home.repo(repo.RepoId)
 		switch {
 		case repo.Finished():
@@ -163,6 +166,8 @@ type StorageHomePlace struct {
 	// The move makes it an admin of repos that only the person's other devices administer, for good. The person is told
 	// before the yes.
 	JoinsAdmins bool
+	// Whose folders stay where the storage is, since this device may not move them. Their own devices do that.
+	Stays []*StorageStaysMember
 	// Why it can't be chosen now, "" for it can.
 	Blocked string
 	// The space that it is short of (Blocked room), 0 for not known.

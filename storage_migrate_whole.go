@@ -170,6 +170,9 @@ func (self *StorageMigrationEngine) newWholeRun(ctx context.Context, migration *
 			Switch: func(context.Context) error { return nil },
 		}}, nil
 	}
+	if migration.Home.part() {
+		ctx = withStoragePart(ctx)
+	}
 	access, err := self.args.WholeAccess(ctx, migration.Source.clone(), migration.Destination.clone(), sourceNeeded)
 	if err != nil {
 		return nil, err
@@ -257,6 +260,10 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 		}
 		held.Name, held.Kind, held.Vault, held.Mail = repo.Name, repo.Kind, repo.Vault, repo.Mail
 		held.Admin, held.AdminDeviceId, held.Joins, held.Own = repo.Admin, repo.AdminDeviceId, repo.Joins, held.Own && repo.Own
+		if held.Stays = repo.Stays; migration.leavesToMembers() && held.Stays != nil && !held.Admin && !held.Finished() {
+			// its member's own device moves it, once this move is over
+			held.Step, held.Stayed = SidecarMigrationStepSkipped, StorageStaysOtherMember
+		}
 		repos = append(repos, held)
 	}
 	migration.Repos = repos

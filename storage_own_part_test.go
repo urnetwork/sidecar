@@ -1,0 +1,202 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !sidecar_page
+
+package sidecar
+
+// Whose folders a move of the network's storage leaves where they are, and which of them a device brings by itself later
+// (storage_stays.go, storage_own_part.go, storage_upgrade_people.go). Synthetic values only.
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A network of two people: the Owner's holder and next device, and another member's device, each with a vault, and a
+// folder that each of the two people made.
+type storageStaysTestNet struct {
+	*storageAcrossTestNet
+	member                          testConfigDevice
+	memberId                        Id
+	ownVaultId, vaultId             Id
+	ownFolderId, folderId, sharedId Id
+}
+
+func newStorageStaysTestNet(t *testing.T) *storageStaysTestNet {
+	t.Helper()
+	across := newStorageAcrossTestNet(t)
+	net := across.net
+	for _, device := range []testConfigDevice{across.holder, across.next} {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(device))
+	}
+	stays := &storageStaysTestNet{storageAcrossTestNet: across}
+	stays.memberId, stays.member = net.consentedMember("another member")
+	make := func(device testConfigDevice, kind protocol.RepoKind) Id {
+		repoId := NewId()
+		net.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: kind})
+		return repoId
+	}
+	stays.ownVaultId = make(across.holder, protocol.RepoKind_REPO_KIND_VAULT)
+	stays.vaultId = make(stays.member, protocol.RepoKind_REPO_KIND_VAULT)
+	stays.ownFolderId = make(across.holder, protocol.RepoKind_REPO_KIND_GENERAL)
+	stays.folderId = make(stays.member, protocol.RepoKind_REPO_KIND_GENERAL)
+	stays.sharedId = make(stays.member, protocol.RepoKind_REPO_KIND_GENERAL)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_ADMIN, stays.adds(stays.sharedId, across.holder))
+	return stays
+}
+
+func (self *storageStaysTestNet) adds(repoId Id, device testConfigDevice) *protocol.RepoAdmin {
+	return &protocol.RepoAdmin{
+		Header: self.net.header(), RepoId: repoId.Bytes(), SidecarId: device.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	}
+}
+
+func testStorageRepo(t *testing.T, repos []*SidecarMigrationRepo, repoId Id) *SidecarMigrationRepo {
+	t.Helper()
+	index := slices.IndexFunc(repos, func(repo *SidecarMigrationRepo) bool { return repo.RepoId == repoId })
+	if index < 0 {
+		t.Fatalf("no repo %s in %d", repoId, len(repos))
+	}
+	return repos[index]
+}
+
+// The device that takes the storage gets no right to what another member keeps, whichever way it goes: a vault that the log
+// refuses it, and a folder that the log would let an Owner's device take. What the person's own other device made is theirs
+// to answer for.
+func TestAMoveLeavesToEachMemberWhatIsTheirs(t *testing.T) {
+	stays := newStorageStaysTestNet(t)
+	state, now := stays.net.log.State(), time.UnixMilli(stays.net.timeMs)
+	home, err := storageMigrationWholeReposFrom(state, stays.next.sidecarId, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repoId := range []Id{stays.vaultId, stays.folderId} {
+		if repo := testStorageRepo(t, home, repoId); repo.Admin || repo.Own || repo.Stays == nil || *repo.Stays != stays.memberId {
+			t.Fatalf("another member's folder on the way home: %+v", repo)
+		}
+	}
+	for _, repoId := range []Id{stays.ownVaultId, stays.ownFolderId, stays.sharedId} {
+		if repo := testStorageRepo(t, home, repoId); repo.Stays != nil || !repo.Joins {
+			t.Fatalf("the person's own folder on the way home: %+v", repo)
+		}
+	}
+	up, err := storageMigrationReposFrom(state, stays.next.sidecarId, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storageUpgradeRights(state, stays.next.sidecarId, up, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, repoId := range []Id{stays.vaultId, stays.folderId} {
+		if repo := testStorageRepo(t, up, repoId); repo.JoinsAdmins() || repo.Stays == nil || *repo.Stays != stays.memberId {
+			t.Fatalf("another member's folder on the way up: %+v", repo)
+		}
+	}
+	for _, repoId := range []Id{stays.ownVaultId, stays.ownFolderId, stays.sharedId} {
+		if repo := testStorageRepo(t, up, repoId); !repo.JoinsAdmins() || repo.Stays != nil {
+			t.Fatalf("the person's own folder on the way up: %+v", repo)
+		}
+	}
+}
+
+// The person reads each of them once, and apart from the others those whose folders no device that is left can move.
+func TestAMoveSaysWhoseFoldersStay(t *testing.T) {
+	stays := newStorageStaysTestNet(t)
+	instance, _, _ := enrolledInstance(t)
+	running := newTestStorageSidecar(t, instance, stays.next.sidecarId)
+	who := func() []*StorageStaysMember {
+		t.Helper()
+		state := stays.net.log.State()
+		repos, err := storageMigrationWholeReposFrom(state, stays.next.sidecarId, time.UnixMilli(stays.net.timeMs))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return running.storageStays(state, repos)
+	}
+	if said := who(); len(said) != 1 || said[0].MemberId != stays.memberId || said[0].RepoCount != 2 || said[0].NoDevice || said[0].Device {
+		t.Fatalf("whose folders stay: %+v", said)
+	}
+	stays.net.revokeLost(stays.net.owner, stays.member.sidecarId)
+	if said := who(); !slices.ContainsFunc(said, func(member *StorageStaysMember) bool { return member.MemberId == stays.memberId && member.NoDevice }) {
+		t.Fatalf("whose folders stay for good: %+v", said)
+	}
+}
+
+// Each member's device finds what it alone may bring: its member's own, and a folder that nobody of the holder's person
+// administers. It never takes what the holder moves by itself, unless that one had a day for it.
+func TestAMembersDeviceFindsItsOwnPart(t *testing.T) {
+	stays := newStorageStaysTestNet(t)
+	instance, _, _ := enrolledInstance(t)
+	state := stays.net.log.State()
+	hosted := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storageJoinTestGenesis(stays.net)}
+	of := func(device testConfigDevice, source StorageStoreRef, destination StorageStoreRef, age time.Duration) ([]Id, bool) {
+		t.Helper()
+		running := newTestStorageSidecar(t, instance, device.sidecarId)
+		clock := newEvsTestClock()
+		clock.advance(time.UnixMilli(stays.net.timeMs).Sub(clock.Now()))
+		running.clock = clock
+		repos, waits, err := running.partRepos(state, source, destination, age)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repoIds := []Id{}
+		for _, repo := range repos {
+			repoIds = append(repoIds, repo.RepoId)
+		}
+		return repoIds, waits
+	}
+	same := func(got []Id, want ...Id) bool {
+		slices.SortFunc(got, Id.Cmp)
+		slices.SortFunc(want, Id.Cmp)
+		return slices.Equal(got, want)
+	}
+	next, holder := stays.store(stays.next), stays.store(stays.holder)
+	if got, _ := of(stays.member, hosted, next, 0); !same(got, stays.vaultId, stays.folderId) {
+		// the shared folder is one that the holder's person was asked about
+		t.Fatalf("the member's part of a move home: %v", got)
+	}
+	if got, waits := of(stays.member, holder, hosted, 0); !same(got, stays.vaultId, stays.folderId) || !waits {
+		t.Fatalf("the member's part of a move up: %v, %t", got, waits)
+	}
+	if got, _ := of(stays.holder, hosted, next, 0); !same(got, stays.ownVaultId) {
+		t.Fatalf("the person's other device after a move home: %v", got)
+	}
+	stays.net.mustPost(stays.next, bridge.SignedType_SIGNED_REPO_ADMIN, stays.adds(stays.ownVaultId, stays.next))
+	state = stays.net.log.State()
+	if got, waits := of(stays.holder, hosted, next, 0); len(got) != 0 || !waits {
+		t.Fatalf("what the new holder moves itself: %v, %t", got, waits)
+	}
+	if got, _ := of(stays.holder, hosted, next, storagePartLeftTime); !same(got, stays.ownVaultId) {
+		t.Fatalf("what the new holder left for a day: %v", got)
+	}
+}
+
+// A store that this device's clients leave for another device's is looked at until nothing is left there, and never one
+// that has a way of its own: an island, one that this device takes itself, and one that is in use again.
+func TestAStoreThatWasLeftIsKeptToLookAt(t *testing.T) {
+	thisId, holderId, nextId := NewId(), NewId(), NewId()
+	at := func(mode StorageMode, holderId *Id) storageStateStoreRef {
+		return storageStateStoreRef{Mode: mode, HolderId: holderId}
+	}
+	hosted, first, second := at(StorageModeHosted, nil), at(StorageModeNetwork, &holderId), at(StorageModeNetwork, &nextId)
+	record, now := &StorageStateRecord{}, time.UnixMilli(1000)
+	record.noteStoreLeft(at(StorageModeIsland, &thisId), first, thisId, now)
+	record.noteStoreLeft(hosted, at(StorageModeNetwork, &thisId), thisId, now)
+	if len(record.StoresLeft) != 0 {
+		t.Fatalf("kept %+v", record.StoresLeft)
+	}
+	record.noteStoreLeft(hosted, first, thisId, now)
+	record.noteStoreLeft(first, second, thisId, now.Add(time.Second))
+	if len(record.StoresLeft) != 2 || record.StoresLeft[0].Store.Mode != StorageModeHosted || record.StoresLeft[1].LeftMs != 2000 {
+		t.Fatalf("kept %+v", record.StoresLeft)
+	}
+	if copied := record.clone(); len(copied.StoresLeft) != 2 || !storageSameStore(StorageStoreRef(copied.StoresLeft[1].Store), StorageStoreRef(first)) {
+		t.Fatalf("a copy holds %+v", copied.StoresLeft)
+	}
+	record.noteStoreLeft(second, hosted, thisId, now)
+	if len(record.StoresLeft) != 1 || !storageSameStore(StorageStoreRef(record.StoresLeft[0].Store), StorageStoreRef(first)) {
+		t.Fatalf("with our servers again it keeps %+v", record.StoresLeft)
+	}
+}
