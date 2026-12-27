@@ -270,13 +270,13 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		case action.GetDeviceAction() != nil:
 			add(ApprovalNoteDoesAttachedTask, true)
 		case action.GetEnclave() != nil:
-			starts := action.GetTool() == HarnessToolAgentLaunch
+			starts := action.GetTool() == approvalUnlockLaunchTool
 			add(ApprovalNoteDoesStartEnclave, starts)
 			add(ApprovalNoteDoesSendEnclave, !starts)
 		case len(action.GetSend().GetTargetMemberId()) != 0:
 			add(ApprovalNoteDoesSendMember, true)
 		default:
-			starts := action.GetTool() == HarnessToolAgentLaunch
+			starts := action.GetTool() == approvalUnlockLaunchTool
 			add(ApprovalNoteDoesStartDevice, starts)
 			add(ApprovalNoteDoesSendDevice, !starts)
 		}

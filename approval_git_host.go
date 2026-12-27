@@ -114,7 +114,7 @@ func (self *GitRepositoryUse) deviceAction() (*protocol.DeviceActionFields, erro
 	case GitHostAskScheduled:
 		title = "Let this run use another git repository"
 	case GitHostAskAway:
-		title = "Let a cloud computer reach your SSH key"
+		title = "Let a cloud computer use your SSH key for this repository"
 	}
 	return gitHostDeviceAction(gitRepositoryUseTool, title, self.Repository, self.Lines(), self)
 }
