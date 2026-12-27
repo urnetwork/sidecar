@@ -75,6 +75,24 @@ func TestFakeHomesAreLaidOutAsEachSystems(t *testing.T) {
 	}
 }
 
+// A Windows account on a computer of the package computer has the environment that its programs see there, whose folders
+// are the computer's, and npm's programs in its own AppData.
+func TestFakeHomeOfAWindowsAccountInsideAComputer(t *testing.T) {
+	home := newHome(t, &computetest.FakeHomeArgs{Layout: computetest.FakeHomeWindows, Inside: true, Harnesses: computetest.FakeHomeHarnesses()})
+	environ := home.Environ()
+	for _, want := range []string{"USERPROFILE=/Users/dana", "USERNAME=dana", "APPDATA=/Users/dana/AppData/Roaming", "LOCALAPPDATA=/Users/dana/AppData/Local", "PATH=/tools/bin"} {
+		if !slices.Contains(environ, want) {
+			t.Errorf("the environment %q lacks %s", environ, want)
+		}
+	}
+	if want := []string{"/Users/dana/AppData/Roaming/npm/codex.cmd"}; !slices.Equal(home.Programs["codex"], want) {
+		t.Errorf("codex is at %q, want %q", home.Programs["codex"], want)
+	}
+	if _, err := os.Stat(filepath.Join(home.Root, "Users/dana/AppData/Roaming/npm/codex.cmd")); err != nil {
+		t.Error(err)
+	}
+}
+
 // A stand-in that runs leaves its marker and fails; looking at a home changes nothing in it; and a change to any file
 // of it shows.
 func TestFakeHomeShowsWhatRanAndWhatChanged(t *testing.T) {
