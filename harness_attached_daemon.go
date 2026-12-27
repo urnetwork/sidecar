@@ -169,7 +169,8 @@ func attachedDaemonWrite(ctx context.Context, backends *DaemonAgentsBackends, ca
 			return nil, err
 		}
 		request := &attachedStart{}
-		if vault.decode(input, request) != nil || request.Disclosure != nil || request.Offer == "" || request.Model != "" || request.On != "" || request.Effort != "" {
+		if vault.decode(input, request) != nil || request.Disclosure != nil || request.Offer == "" || request.Model != "" || request.On != "" || request.Effort != "" ||
+			request.Program != "" {
 			return nil, errAttachedInput
 		}
 		caller.attachedOffer = request.Offer

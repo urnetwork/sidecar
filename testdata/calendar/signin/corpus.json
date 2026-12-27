@@ -35,6 +35,16 @@
     {"from": "Chat <noreply@chat.example>", "subject": "Your magic  link", "text": "Open it: https://click.mailer.example/ls/click?upn=u001Aa1", "class": "link"},
     {"from": "News <letters@news.example>", "subject": "This week's stories", "text": "Read on: https://click.mailer.example/ls/click?upn=u001Zq8vT2x", "class": "none"},
     {"from": "Shop <hello@shop.example>", "subject": "Reset your password", "text": "If you did not ask for this, see https://shop.example/help", "class": "none"},
-    {"from": "Club <list@club.example>", "subject": "Logins, plugins and more", "text": "Read on: https://click.mailer.example/ls/click?upn=u001Zq8vT2x", "class": "none"}
+    {"from": "Club <list@club.example>", "subject": "Logins, plugins and more", "text": "Read on: https://click.mailer.example/ls/click?upn=u001Zq8vT2x", "class": "none"},
+    {"from": "Service <no-reply@login.service.example>", "subject": "Your verification code", "text": "482913\n\nIt expires in 10 minutes. Never give it to anybody.", "class": "code"},
+    {"from": "Bank <alerts@bank.example>", "subject": "Bank security code", "text": "Hello Dana,\n\nSomebody, we hope you, is signing in to Bank from a new phone in Lisbon, Portugal. To let them in, type the number below on the page you opened:\n\n905 118\n\nBank, 1 Example Way, Springfield", "class": "code"},
+    {"from": "Docs <team@docs.example>", "subject": "Your sign-in code for Docs", "text": "Dear reader, thank you for coming back to Docs. Copy these characters into the window that asks for them, and the page goes on by itself in a moment:\n\nQ7KX29TZ", "class": "code"},
+    {"from": "Kasse <service@kasse.example>", "subject": "Ihr Bestätigungscode", "text": "Guten Tag, geben Sie die folgende Zahl auf der Seite ein, die Sie geöffnet haben. Sie gilt zehn Minuten und nur für diese eine Anmeldung bei Kasse:\n\n274518", "class": "code"},
+    {"from": "Mise <service@mise.example>", "subject": "確認コード", "text": "いつもご利用いただきありがとうございます。お手続きの画面で次の数字を入力してください。\n\n667120", "class": "code"},
+    {"from": "Chat <noreply@chat.example>", "subject": "482913", "text": "is your Chat code. It works once.", "class": "code"},
+    {"from": "Git <noreply@git.example>", "subject": "Code review for the ferry page", "text": "Ana asks for your review of the ferry page. It touches 4821 lines in 12 files.", "class": "none"},
+    {"from": "Office <desk@office.example>", "subject": "The building's code of conduct", "text": "It changes on Monday. Questions go to room 4412.", "class": "none"},
+    {"from": "Shop <hello@shop.example>", "subject": "Your promo code is inside", "text": "Type SAVE2026X at the end of your order.", "class": "none"},
+    {"from": "Service <no-reply@login.service.example>", "subject": "Your verification code will arrive by phone", "text": "Nothing to do here: we send it to the phone you named in 2026.", "class": "none"}
   ]
 }

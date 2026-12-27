@@ -71,7 +71,7 @@ func TestMemberFileIsReadPastARemovedDevicesVersions(t *testing.T) {
 		if read, err := world.store.Read(t.Context()); err != nil || read.Version != 1 {
 			t.Fatalf("the read after: %+v, %v", read, err)
 		}
-		if rounds := world.vault.roundCount - before; rounds != 2 {
+		if rounds := world.vault.roundCount - before; rounds != 1 {
 			t.Errorf("a read of a file nobody changed took %d rounds", rounds)
 		}
 		// one alarm for the phone, naming its newest version, not one a version
@@ -439,7 +439,8 @@ func TestHarnessRunSaysWhichNotesArentStored(t *testing.T) {
 	world, store, old := newTestMemoryUnderVersions(t, 600)
 	settings := DefaultHarnessSettings()
 	settings.MemoryReadTime = 0
-	agent := &harnessAgent{harness: &Harness{settings: settings}, memory: harnessMemoryPrompt{vault: world.vaultId}}
+	agent := &harnessAgent{harness: &Harness{settings: settings, clock: newHarnessTestClock()}, lifeCtx: t.Context(),
+		memory: harnessMemoryPrompt{vault: world.vaultId}}
 	says := func() string {
 		event := NewHarnessAgentEndEvent(nil, false)
 		if notStored := agent.notesNotStored(); notStored != nil {
@@ -495,7 +496,8 @@ func TestHarnessRunStoresItsWaitingNotesLater(t *testing.T) {
 	world, store, old := newTestMemoryUnderVersions(t, 600)
 	settings := DefaultHarnessSettings()
 	settings.MemoryReadTime = 0
-	agent := &harnessAgent{harness: &Harness{settings: settings}, memory: harnessMemoryPrompt{vault: world.vaultId}}
+	agent := &harnessAgent{harness: &Harness{settings: settings, clock: newHarnessTestClock()}, lifeCtx: t.Context(),
+		memory: harnessMemoryPrompt{vault: world.vaultId}}
 	first, second := newTestMemoryNote("use the sample file"), newTestMemoryNote("metric units")
 	agent.storeMemory(t.Context(), store, []HarnessMemoryEntry{first})
 	agent.memory = harnessMemoryPrompt{vault: world.vaultId}

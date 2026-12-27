@@ -15,10 +15,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -160,7 +163,8 @@ func evsTestGit(t *testing.T, dir string, args ...string) string {
 		t.Skip("no system git")
 	}
 	command := exec.Command(gitPath, append([]string{"-C", dir}, args...)...)
-	command.Env = []string{"HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
+	// no home: a folder made for each command is most of what the command costs on a busy disk
+	command.Env = []string{"HOME=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
 	out, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
@@ -521,19 +525,35 @@ func (self *evsTestGitHistory) commit(tree EvsGitOid, email string, parents ...E
 	return oid, &protocol.EvsSealedCommit{Object: object, Changes: changes, Trees: raw}
 }
 
-// The repository at dir holding every object, by git hash-object --literally, with refs.
+// The repository at dir holding every object, with refs. The objects go in as one pack, whose bytes git takes as they are,
+// an odd tree's too: a command and a file for each took minutes for a history of 40 commits on a busy disk.
 func (self *evsTestGitHistory) writeRepository(dir string, refs map[string]EvsGitOid) {
 	self.t.Helper()
-	evsTestGit(self.t, filepath.Dir(dir), "init", "-q", "--bare", "--initial-branch=main", dir)
+	evsTestGit(self.t, filepath.Dir(dir), "init", "-q", "--bare", "--initial-branch=main", "--template=", dir)
+	spool, err := os.Create(filepath.Join(self.t.TempDir(), "spool"))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer spool.Close()
+	writer := NewEvsGitPackWriter(spool)
 	for oid, object := range self.store.objects {
-		gitPath, _ := exec.LookPath("git")
-		command := exec.Command(gitPath, "-C", dir, "hash-object", "-w", "--literally", "-t", object.kind, "--stdin")
-		command.Env = []string{"HOME=" + self.t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
-		command.Stdin = bytes.NewReader(object.content)
-		out, err := command.Output()
-		if err != nil || strings.TrimSpace(string(out)) != hex.EncodeToString(oid[:]) {
-			self.t.Fatalf("git hash-object: %v %s", err, out)
+		if added, err := writer.Add(object.kind, bytes.NewReader(object.content), int64(len(object.content))); err != nil || added != oid {
+			self.t.Fatalf("the pack holds %s as %s, %v", oid, added, err)
 		}
+	}
+	pack := &bytes.Buffer{}
+	if _, err := writer.WriteTo(pack); err != nil {
+		self.t.Fatal(err)
+	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		self.t.Skip("no system git")
+	}
+	command := exec.Command(gitPath, "-C", dir, "-c", "core.fsync=none", "index-pack", "--stdin")
+	command.Env = []string{"HOME=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
+	command.Stdin = pack
+	if out, err := command.CombinedOutput(); err != nil {
+		self.t.Fatalf("git index-pack: %v: %s", err, out)
 	}
 	for gitRef, oid := range refs {
 		evsTestGit(self.t, dir, "update-ref", gitRef, hex.EncodeToString(oid[:]))
@@ -1015,5 +1035,99 @@ func TestExportUnchangedByReplayerOptions(t *testing.T) {
 	againDir, againOids := exportOnce()
 	if len(againOids) != len(allExportOids) || evsTestGit(t, againDir, "show-ref") != evsTestGit(t, exportDir, "show-ref") {
 		t.Fatal("a second export differs from the first")
+	}
+}
+
+// An export while an import takes the ref back, after the export read the ref's history and before it has every push: it
+// begins again, and the folder holds the history of the store in use alone, byte for byte as an export that met no
+// import writes it. Where the lost push no longer came, the export failed; where the last one still did, the folder was
+// a finished repository of the history lost.
+func TestEvsExportBeginsAgainAfterAnImport(t *testing.T) {
+	files := func(dir string) map[string]string {
+		pathContents := map[string]string{}
+		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			content, err := os.ReadFile(path)
+			pathContents[strings.TrimPrefix(path, dir)] = string(content)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pathContents
+	}
+	evsTestExportOverAnImport(t, func(repo *EvsRepo) ([]*EvsExportedRef, map[string]string, error) {
+		dir := filepath.Join(t.TempDir(), "export.git")
+		result, err := repo.Export(t.Context(), &EvsExportArgs{Dir: dir, RefNames: [][]byte{EvsMainRefName}})
+		if err != nil {
+			return nil, nil, err
+		}
+		return result.Refs, files(dir), nil
+	})
+}
+
+// Has a device export main while an import takes it back, at an early and at a late push, and another device export it
+// with no import. Both must come to the same refs, and to the same files, by their names.
+func evsTestExportOverAnImport(t *testing.T, export func(repo *EvsRepo) ([]*EvsExportedRef, map[string]string, error)) {
+	t.Helper()
+	for _, late := range []bool{false, true} {
+		writer := newEvsTestWriter(t)
+		world := writer.world
+		if _, err := writer.write(t, "a.txt", []byte("in the export")); err != nil {
+			t.Fatal(err)
+		}
+		exported := world.snapshot()
+		version, chain := world.head()
+		for _, content := range []string{"after the export", "after it again"} {
+			if _, err := writer.write(t, "a.txt", []byte(content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		exporter := writer.otherDevice(t, "exporter")
+		client := exporter.test.client
+		// the pushes asked for, and where the pin fell, and the store came back, once it is not zero
+		pushCount, fellAt, restoredAt := 0, 0, 0
+		var stateLock sync.Mutex
+		world.beforeRead = func(read *protocol.EvsReadRequest) {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			if 0 < len(read.GetPushes()) {
+				pushCount += 1
+			}
+			falls := fellAt == 0 && (late && pushCount == 3 || !late && pushCount == 2)
+			if falls {
+				fellAt = pushCount
+				// as another call of the client settles the import (settleImport)
+				pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+				if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), exporter.test.clock.Now(), 1); err != nil {
+					t.Error(err)
+				}
+			}
+			// a late one still has the last push from the old store, and the next read is the first of the store in use
+			if restoredAt == 0 && fellAt != 0 && !(late && falls) {
+				restoredAt = pushCount
+				world.restore(exported)
+				client.forgetRefHead(world.repoId, world.refId, version)
+			}
+		}
+		refs, got, err := export(exporter.repo)
+		if err != nil || len(refs) != 1 || refs[0].Versions != version {
+			t.Fatalf("late %t: exported %+v %v", late, refs, err)
+		}
+		if fellAt == 0 || restoredAt == 0 {
+			t.Errorf("late %t: the pin fell at push %d, the store came back at %d", late, fellAt, restoredAt)
+		}
+		if alarms := exporter.test.alarms(); len(alarms) != 0 {
+			t.Errorf("late %t: alarms %v", late, alarms)
+		}
+		alone, want, err := export(writer.otherDevice(t, "exporter alone").repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if refs[0].Tip != alone[0].Tip || !maps.Equal(got, want) {
+			t.Errorf("late %t: at %s with %d files, not at %s with the %d an export alone writes", late, refs[0].Tip, len(got), alone[0].Tip, len(want))
+		}
 	}
 }

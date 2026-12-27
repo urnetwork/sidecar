@@ -158,7 +158,8 @@ func gitDaemonMethods(t *testing.T, network sidecar.DaemonGitNetwork) (*sidecar.
 	methods := sidecar.DaemonGitMethods(&sidecar.DaemonGitBackends{
 		Network: func(call *sidecar.DaemonCall, name string) (sidecar.DaemonGitNetwork, error) { return network, nil },
 	})
-	if len(methods) != 3 || methods[0].Name != sidecar.DaemonMethodGitRun || methods[1].Name != sidecar.DaemonMethodGitStatus || methods[0].Confirm || methods[0].Network {
+	if len(methods) != 3 || methods[0].Name != sidecar.DaemonMethodGitRun || methods[1].Name != sidecar.DaemonMethodGitStatus || methods[0].Confirm || methods[0].Network ||
+		!methods[0].Long || methods[1].Long {
 		t.Fatalf("the git methods: %+v", methods)
 	}
 	return methods[0], methods[1]
@@ -195,6 +196,20 @@ func TestUrGitTaintsAncestorRuns(t *testing.T) {
 	}
 	if status := gitDaemonRun(t, run, 4242, filepath.Join(parent, "trusted"), "status", "-s"); status.ExitCode != 0 || len(network.tainted()) != 0 {
 		t.Fatalf("status of the trusted clone: %d %s; tainted %v", status.ExitCode, status.Stderr, network.tainted())
+	}
+	// clone's directory may be absolute, and is then where it says and not under the one the command runs in
+	elsewhere := filepath.Join(t.TempDir(), "far")
+	if far := gitDaemonRun(t, run, 4242, parent, "clone", gitWorldUrl(world), elsewhere); far.ExitCode != 0 {
+		t.Fatalf("the clone to an absolute directory: %d %s", far.ExitCode, far.Stderr)
+	}
+	if held, err := os.ReadFile(filepath.Join(elsewhere, "README")); err != nil || string(held) != "base\n" {
+		t.Fatalf("the clone to an absolute directory holds %q: %v", held, err)
+	}
+	if status := gitDaemonRun(t, run, 4242, elsewhere, "status", "-s"); status.ExitCode != 0 || status.Stdout != "" {
+		t.Fatalf("status in that clone: %d %s%s", status.ExitCode, status.Stdout, status.Stderr)
+	}
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 1 {
+		t.Fatalf("the directory the clones ran in holds %v: %v", entries, err)
 	}
 	// a tainted run's write on main makes it untrusted
 	if _, err := writer.Client.Repo(world.RepoId()).WriteAtTip(t.Context(), &sidecar.EvsWriteAtTipArgs{

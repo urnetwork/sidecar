@@ -74,8 +74,10 @@ func TestDefaultSidecarTlsSettingsMatchDesign(t *testing.T) {
 	want := SidecarTlsSettings{
 		// §13.8: rotated every 180 days
 		KeyRotationInterval: 180 * 24 * time.Hour,
-		SelfSignedLifetime:  30 * 24 * time.Hour,
-		SelfSignedBackdate:  1 * time.Hour,
+		// how long the swap waits for a custom host's own certificate, a reading
+		KeyRotationCustomWait: 30 * 24 * time.Hour,
+		SelfSignedLifetime:    30 * 24 * time.Hour,
+		SelfSignedBackdate:    1 * time.Hour,
 		// certs' token asked again as gkm's client asks its own (GkmSettings.ExchangeRetryCount; QD-1226's reading)
 		CertsExchangeRetryCount:   3,
 		CertsExchangeRetryWait:    time.Second,
@@ -88,10 +90,12 @@ func TestDefaultSidecarTlsSettingsMatchDesign(t *testing.T) {
 		CertOrderPollMaxInterval:       5 * time.Minute,
 		CertRetryMinInterval:           time.Minute,
 		CertRetryMaxInterval:           time.Hour,
+		RulesCompileTimeout:            5 * time.Second,
 		CertChainMaxCount:              8,
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,
 		CtWatchJitter:                  30 * time.Minute,
+		CtWatchStartMinWait:            5 * time.Minute,
 		CtIdentityPinMinAge:            24 * time.Hour,
 		CtKnownMaxCount:                4096,
 		CtStateMaxByteCount:            1024 * 1024,
@@ -215,6 +219,34 @@ func TestTlsDeviceKeySurvivesARestart(t *testing.T) {
 	}
 	if restarted.pending != nil {
 		t.Error("a pending key appeared")
+	}
+}
+
+// A suspicion replaces a successor pending for another reason, which lay in the suspected record too, and carries its
+// own reason, by which the predecessor's certificate is revoked; a second suspicion answers the same successor.
+func TestTlsDeviceKeySuspicionReplacesAPendingKey(t *testing.T) {
+	_, _, _, secrets := newTlsTestSecrets(t)
+	clock := newTlsTestClock()
+	scheduled, err := rotateTlsDeviceKey(secrets, clock.Now(), TlsKeyRotationScheduled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(time.Hour)
+	suspected, err := rotateTlsDeviceKey(secrets, clock.Now(), TlsKeyRotationSuspicion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suspected.current.SpkiSha256() != scheduled.current.SpkiSha256() || suspected.pending.SpkiSha256() == scheduled.pending.SpkiSha256() ||
+		suspected.pending.Reason() != TlsKeyRotationSuspicion || !suspected.pending.CreateTime().Equal(clock.Now()) {
+		t.Fatalf("after a suspicion the pending key is for reason %d, made %v", suspected.pending.Reason(), suspected.pending.CreateTime())
+	}
+	again, err := rotateTlsDeviceKey(secrets, clock.Now(), TlsKeyRotationSuspicion)
+	if err != nil || again.pending.SpkiSha256() != suspected.pending.SpkiSha256() {
+		t.Errorf("a second suspicion replaced the pending key: %v", err)
+	}
+	stored, err := loadTlsDeviceKeys(secrets)
+	if err != nil || stored.pending == nil || stored.pending.SpkiSha256() != suspected.pending.SpkiSha256() {
+		t.Errorf("the record does not hold the suspicion's successor: %v", err)
 	}
 }
 

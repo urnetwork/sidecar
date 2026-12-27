@@ -21,7 +21,7 @@ import (
 )
 
 // DESIGN-COMPUTE §27, automatic approvals: the tokenizer and classifier, scores, always-ask rules, limits and the
-// digest.
+// history of automatic decisions.
 type SafetySettings struct {
 	// §27.6's windows. The most tokens the model reads at once, its two special tokens included, so 510 of text: 512,
 	// the exported models' maximum input (question compute-plan-safe-window-specials, QD-1373). A format limit the
@@ -99,6 +99,13 @@ type SafetySettings struct {
 	// How long one file's download may take: 30 minutes, the 86M on a link under 2 megabits a second. Past it the fetch
 	// stops, its part kept for the next.
 	FetchTimeout time.Duration
+	// How long after a fetch ended without the files a tainted run's input may start the next: 10 minutes, so an offline
+	// device or a long run asks the release host seldom.
+	FetchRetryInterval time.Duration
+	// How long after a look at the person's mode that wanted no fetch, or did not read yet as just after a start, a
+	// tainted run's input may look again: 30 seconds. It bounds how often a long run reads the member's vault for it, and
+	// the first tainted run after the person turns auto on still brings the files.
+	FetchLookInterval time.Duration
 	// The redirects one file's request may follow: 3, a release asset's redirect to its storage host. Each must be
 	// https, to the url's own host or one under FetchRedirectHostSuffixes.
 	FetchRedirectMaxCount int
@@ -124,9 +131,6 @@ type SafetySettings struct {
 	// a sentence rather than a word (question compute-plan-safe-copied-span, QD-1369). A shorter copy is scored as any
 	// other text.
 	CopiedSpanMinCharCount int
-
-	// §27.9's digest. The local hour its notification comes at unless the person picks another: 18.
-	DigestHour int
 
 	// §27.10's modes. How long reading the person's approvals key and acknowledgment from the member's vault may take at
 	// a decision: 10 seconds, a vault read on a slow link. Past it the decision asks, not_acknowledged.
@@ -184,6 +188,8 @@ func DefaultSafetySettings() *SafetySettings {
 		ModelMaxByteCount:                  2 * 1024 * 1024 * 1024,
 		RuntimeMaxByteCount:                512 * 1024 * 1024,
 		FetchTimeout:                       30 * time.Minute,
+		FetchRetryInterval:                 10 * time.Minute,
+		FetchLookInterval:                  30 * time.Second,
 		FetchRedirectMaxCount:              3,
 		FetchRedirectHostSuffixes:          []string{"github.com", "githubusercontent.com"},
 		FetchFreeSpaceMarginFraction:       0.1,
@@ -193,7 +199,6 @@ func DefaultSafetySettings() *SafetySettings {
 		KnownDestinationDays:               90,
 		AmountRuleNanoUsd:                  1000 * 1000 * 1000,
 		CopiedSpanMinCharCount:             32,
-		DigestHour:                         18,
 		ModeReadTimeout:                    10 * time.Second,
 		HistoryMaxCount:                    200,
 		ScoreQueueMaxCount:                 256,

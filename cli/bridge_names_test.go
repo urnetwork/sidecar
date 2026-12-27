@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
@@ -107,7 +108,7 @@ func TestUrDaemonAnswersTheNetworksPrivateNames(t *testing.T) {
 		if zone == nil {
 			return nil, false
 		}
-		addrs, _, owned := zone.Answer(host, urServiceOverlayQtypeA)
+		addrs, _, owned := zone.Answer(host, uint16(dnsmessage.TypeA))
 		return addrs, owned
 	}
 	want := []netip.Addr{netip.MustParseAddr("100.80.1.14")}
@@ -258,10 +259,13 @@ func TestUrServiceOverlayDialsThroughTheNetworksBridge(t *testing.T) {
 	}
 	const name = "nas.a7q2m9x4k1.users.example"
 	overlay := &urServiceOverlay{
-		zone: func() connect.LocalZone { return testUrNameZone{name: name, addr: farAddress} },
+		zones:     func() []string { return []string{"a7q2m9x4k1.users.example"} },
+		published: func() []string { return []string{"www"} },
+		localZone: func() connect.LocalZone { return testUrNameZone{name: name, addr: farAddress} },
+		routes:    tunBridge.Routes,
 		resolve: func(ctx context.Context, address string) (sidecar.Id, error) {
 			if address != farAddress.String() {
-				return sidecar.Id{}, errUrServiceOverlayUnreachable
+				return sidecar.Id{}, errUrServiceOverlayUnreached
 			}
 			return holderId, nil
 		},

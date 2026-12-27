@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -83,6 +84,40 @@ func TestComputeStorageWarningBalance(t *testing.T) {
 	}
 }
 
+// A balance's read keeps when the broker suspended the account, which an enclave's stop is set against
+// (DESIGN-COMPUTE §11.11), however late this device first reads it, and answers it to no surface.
+func TestComputeBalanceKeepsTheSuspensionsTimes(t *testing.T) {
+	clock := newTestComputeClock()
+	var reply string
+	host := newTestComputeHost(t, testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		computeBalanceRoute: func(*http.Request, []byte) (int, string) { return http.StatusOK, reply },
+	}))
+	client := newTestStorageWarningClient(t, host, clock)
+	start, paid := clock.Now().Add(-72*time.Hour), clock.Now().Add(-24*time.Hour)
+	reply = testComputeBalanceBody(ComputeAccountStateSuspended, 4, fmt.Sprintf(`,"state_time_ms":%d`, start.UnixMilli()))
+	balance, err := client.Balance(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := client.low.lastSuspension(); got == nil || got.Start.UnixMilli() != start.UnixMilli() || !got.Until.IsZero() {
+		t.Fatalf("suspended: %+v", got)
+	}
+	if printed, err := json.Marshal(balance); err != nil || strings.Contains(string(printed), "state_time") {
+		t.Errorf("a surface answers %s %v", printed, err)
+	}
+	reply = testComputeBalanceBody(ComputeAccountStateActive, 5, fmt.Sprintf(`,"state_time_ms":%d`, paid.UnixMilli()))
+	if _, err := client.Balance(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := client.low.lastSuspension(); got == nil || got.Start.UnixMilli() != start.UnixMilli() || got.Until.UnixMilli() != paid.UnixMilli() {
+		t.Fatalf("paid: %+v", got)
+	}
+	reply = testComputeBalanceBody(ComputeAccountStateActive, 6, `,"state_time_ms":-1`)
+	if _, err := client.Balance(t.Context()); !errors.Is(err, ErrSidecarApiReply) {
+		t.Errorf("a time that is no time: %v", err)
+	}
+}
+
 // Token replacement invalidates a warning read on the previous credential.
 func TestComputeStorageWarningBearerReplaced(t *testing.T) {
 	clock := newTestComputeClock()
@@ -133,6 +168,73 @@ func TestComputeStorageWarningRoleReadOvertaken(t *testing.T) {
 	old, err := client.Balance(t.Context())
 	if err != nil || replies != 2 || old.StorageDeleteTime != nil {
 		t.Fatalf("after %d reads got stale answer %+v, %v", replies, old, err)
+	}
+}
+
+// A person's `ur compute status` overlaps the daemon's own read, which a suspension's hint wakes (TIER-25). The read
+// sent later takes the deletion day back by what it answers, never because it was sent: the command showed the
+// suspended state and left the day out.
+func TestComputeStorageWarningBesideTheDaemonsRead(t *testing.T) {
+	clock := newTestComputeClock()
+	day := clock.Now().Add(24 * time.Hour)
+	due := testStorageWarningWire(day)
+	for _, test := range []struct {
+		name string
+		// The later read's answer; no status leaves it waiting until the person has theirs.
+		status int
+		body   string
+		want   bool
+	}{
+		{name: "still waiting", want: true},
+		{name: "no answer", status: http.StatusBadGateway, body: `{}`, want: true},
+		{name: "an hour charged since", status: http.StatusOK, body: testComputeBalanceBody(ComputeAccountStateSuspended, 8, due), want: true},
+		{name: "paid since", status: http.StatusOK, body: testComputeBalanceBody(ComputeAccountStateActive, 8, "")},
+		{name: "role taken since", status: http.StatusOK, body: testComputeBalanceBody(ComputeAccountStateSuspended, 7, "")},
+	} {
+		var client *ComputeClient
+		reads := make(chan struct{}, 2)
+		waiting, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+			computeBalanceRoute: func(*http.Request, []byte) (int, string) {
+				reads <- struct{}{}
+				if len(reads) == 1 {
+					return http.StatusOK, testComputeBalanceBody(ComputeAccountStateSuspended, 7, due)
+				}
+				if test.status == 0 {
+					close(waiting)
+					<-release
+					return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 8, "")
+				}
+				return test.status, test.body
+			},
+			"GET /compute/reserve": func(*http.Request, []byte) (int, string) {
+				go func() {
+					defer close(ended)
+					client.Balance(t.Context())
+				}()
+				if test.status == 0 {
+					<-waiting
+				} else {
+					<-ended
+				}
+				return http.StatusOK, `{"reserves":[]}`
+			},
+		})
+		host := newTestComputeHost(t, transport)
+		host.api.SetByJwt(testRecentComputeToken(host.currentIdentity()))
+		client = newTestStorageWarningClient(t, host, clock)
+		balance, err := client.BalanceView(t.Context())
+		close(release)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		<-ended
+		if len(reads) != 2 || balance.State != ComputeAccountStateSuspended {
+			t.Fatalf("%s: %d reads, state %s", test.name, len(reads), balance.State)
+		}
+		if got := balance.StorageDeleteTime; (got != nil) != test.want || got != nil && !got.Equal(day) {
+			t.Errorf("%s: the deletion day is %v, want it shown %t", test.name, got, test.want)
+		}
 	}
 }
 

@@ -232,7 +232,19 @@ func serviceTlsError(err error) error {
 	return err
 }
 
-// An http.Transport on its own dial, no proxy, held to §6.9 for groups: the compute hosts' and ur.io's default.
+// A copy of transport held to §6.9's rule, its dial, its proxy and its roots kept: for a command that calls a URnetwork
+// host outside any Sidecar, as ur's sign-in and sign-up do. A proxy that opens the TLS is a middlebox like any other,
+// refused unless it has the group and a strong chain.
+func NewServiceTlsTransport(transport *http.Transport) http.RoundTripper {
+	held := transport.Clone()
+	held.TLSClientConfig = serviceTlsConfig(held.TLSClientConfig, serviceKeyExchangeGroups(nil))
+	// a transport with TLS settings of its own speaks HTTP/2 only where it is told to
+	held.ForceAttemptHTTP2 = true
+	return &serviceTlsTransport{transport: held}
+}
+
+// An http.Transport on its own dial, no proxy, held to §6.9 for groups: the default of the compute hosts, their
+// collateral cache, ur.io, and the issuer a members endpoint signs its visitors in at.
 func newServiceHttpTransport(groups []tls.CurveID) http.RoundTripper {
 	return &serviceTlsTransport{transport: &http.Transport{
 		Proxy:             nil,

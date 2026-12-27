@@ -13,8 +13,9 @@
 //	          default: the store is bounded only by its disk. SetCap deletes nothing: a cap below the store's bytes
 //	          refuses new payload from the next decision on, and none lifts it as at once
 //	reserve   Storage.ReserveByteCount (1 GiB) against the disk's free space, sampled by SampleDisk every
-//	          DiskSampleInterval (Run), less the bytes the store has grown by since that sample, so a burst of writes
-//	          between samples meets the reserve by the store's own count. A sample that fails leaves the disk unknown,
+//	          DiskSampleInterval (Run), less the bytes the store's writes added since that sample, so a burst of writes
+//	          between samples meets the reserve by the store's own count. What a recount finds was on the disk when it
+//	          was sampled and is no growth. A sample that fails leaves the disk unknown,
 //	          which refuses as within the reserve until a sample succeeds: a check that cannot be made fails closed
 //	refusal   CapRefusal, with no I/O: QuotaRefusal{store_cap, cap, bytes, upgrade false} at or past the cap (a write
 //	          that would reach it exactly has landed; the next is refused), else {store_disk, reserve, the disk's
@@ -54,6 +55,8 @@ const storageDiskStaysHere = sidecarSettingsLeg == sidecarLegIos
 type StorageCapStore interface {
 	// The bytes of every object's file, and whether they are all counted.
 	ByteCount() (byteCount int64, isCounted bool)
+	// What writes added since the open, less what deletes freed, which no count sets.
+	GrownByteCount() int64
 	// Counts them anew and answers the sum.
 	CountBytes(ctx context.Context) (int64, error)
 	// The disk the store is on.
@@ -105,7 +108,7 @@ type StorageCapStatus struct {
 	StoreBytes int64
 	// 0: none.
 	CapBytes int64
-	// The disk's size and its free space as last sampled, less what the store grew by since; 0 and 0 while unknown.
+	// The disk's size and its free space as last sampled, less what writes added since; 0 and 0 while unknown.
 	DiskBytes int64
 	FreeBytes int64
 	// Whether payload is refused now, at the cap or within the reserve ("Storage full on <device>").
@@ -123,11 +126,11 @@ type StorageCap struct {
 
 	stateLock    sync.Mutex
 	capByteCount int64
-	// the last good sample, and the store's bytes as it was taken; isSampled false while none has succeeded since the
+	// the last good sample, and the store's growth as it was taken; isSampled false while none has succeeded since the
 	// last failure
-	isSampled       bool
-	disk            StorageDiskSpace
-	sampleByteCount int64
+	isSampled            bool
+	disk                 StorageDiskSpace
+	sampleGrownByteCount int64
 	// when the last sample was taken, and its error, nil after a good one
 	sampleTime      time.Time
 	lastSampleError error
@@ -177,7 +180,8 @@ func (self *StorageCap) Cap() int64 {
 
 // Samples the disk's free space now. An error leaves the disk unknown, refusing as within the reserve.
 func (self *StorageCap) SampleDisk() error {
-	byteCount, _ := self.store.ByteCount()
+	// before the disk, so a write between the two is counted twice and never missed
+	grownByteCount := self.store.GrownByteCount()
 	disk, err := self.store.DiskSpace()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -193,7 +197,7 @@ func (self *StorageCap) SampleDisk() error {
 	self.isSampled = true
 	self.lastSampleError = nil
 	self.disk = *disk
-	self.sampleByteCount = byteCount
+	self.sampleGrownByteCount = grownByteCount
 	return nil
 }
 
@@ -259,7 +263,7 @@ func (self *StorageCap) stateWithLock() (storeBytes int64, counted bool, capByte
 		return storeBytes, counted, capBytes, StorageDiskSpace{}, false
 	}
 	disk = self.disk
-	if grown := storeBytes - self.sampleByteCount; 0 < grown {
+	if grown := self.store.GrownByteCount() - self.sampleGrownByteCount; 0 < grown {
 		disk.FreeByteCount = max(0, disk.FreeByteCount-grown)
 	}
 	return storeBytes, counted, capBytes, disk, true

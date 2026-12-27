@@ -35,6 +35,27 @@ type ModelsKeySettings struct {
 	// the steps after it then take the device's own copy without waiting again, 10 s (models_member_held.go).
 	ConfigOfflineAfter   time.Duration
 	ConfigSilenceTimeout time.Duration
+	// How many times one read of the standing instructions tries, starting over each time the network's config moved on
+	// while it read: 4, past which ErrHarnessConfigUnavailable. An agents' enclave reads its sponsor's file as often,
+	// starting over each time the vault's other writers overtook it, past which the read's own error, and so does a
+	// person's own change of the file. A nonpositive count tries once.
+	ConfigReadAttemptCount int
+	// How long a person's own write of the file waits, starting over, while the network's config moves on under it
+	// (Sidecar.harnessConfigAct), and how often it looks: 20 s, as an act on mail and a mount wait for a first key, and
+	// 50 ms. Past it ErrHarnessConfigMoving. A nonpositive timeout tries once.
+	ConfigWriteMovedTimeout  time.Duration
+	ConfigWriteMovedInterval time.Duration
+	// How long a run's read of the file waits for the store before the file as last read answers in its place
+	// (MemberHarnessConfig.ReadKept; D-PAR-10): 2 s. Must be positive.
+	ConfigReadWaitTimeout time.Duration
+	// How long a read of the current model rule, a model call and its way out wait for the policy of a head this device has
+	// applied and is still installing (Sidecar.settledPolicy), and how often they look: 5 s, far past one install, and
+	// 50 ms. Past it the read or the call is refused, the policy unread. Must be positive.
+	ReadRuleMovedTimeout  time.Duration
+	ReadRuleMovedInterval time.Duration
+	// How a person's first change waits for the vault this device files for it (RecordVault.Ensure): one second at a
+	// time, for a minute. Nil takes the default.
+	Vault *RecordVaultSettings
 	// The most UTF-8 bytes the person's standing instructions hold (DESIGN-COMPUTE §33.7): 8 KiB, the format's own
 	// limit, which every device that reads or writes them shares. A longer text is refused, on write and on read
 	// (ErrHarnessInstructionsInvalid). Nonpositive takes the default.
@@ -70,6 +91,13 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 		ConfigWriteAttemptCount:   4,
 		ConfigOfflineAfter:        3 * time.Second,
 		ConfigSilenceTimeout:      10 * time.Second,
+		ConfigReadAttemptCount:    4,
+		ConfigWriteMovedTimeout:   20 * time.Second,
+		ConfigWriteMovedInterval:  50 * time.Millisecond,
+		ConfigReadWaitTimeout:     2 * time.Second,
+		ReadRuleMovedTimeout:      5 * time.Second,
+		ReadRuleMovedInterval:     50 * time.Millisecond,
+		Vault:                     DefaultRecordVaultSettings(),
 		InstructionsMaxByteCount:  8 * 1024,
 		AllowMaxCount:             64,
 		AllowGlobWildcardMaxCount: 4,

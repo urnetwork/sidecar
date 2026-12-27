@@ -177,10 +177,12 @@ func (self *EvsWorldHolds) ToExpiry(label string) func(ctx context.Context, net 
 }
 
 // A step action: api's hold pass at the clock's now, which must end exactly the world's holds labels name, then
-// every evs.sweep run it queued, run as taskworker runs the job, the runs those queue in turn included. A hold the
+// every evs.sweep run due by then, run as taskworker runs the job, the runs those queue in turn included. A hold the
 // pass ends whose sweep queued nothing, or a run that fails, fails the step.
 func (self *EvsWorldHolds) Pass(labels ...string) func(ctx context.Context, net *Net) error {
 	return func(ctx context.Context, net *Net) error {
+		// what an earlier pass's sweeps left for a time still to come
+		waitingCount := self.queuedCount()
 		ended, err := self.Api(net).RunHoldPass(ctx, &evsWorldHoldTasks{holds: self})
 		if err != nil {
 			return fmt.Errorf("api's hold pass: %w", err)
@@ -205,29 +207,33 @@ func (self *EvsWorldHolds) Pass(labels ...string) func(ctx context.Context, net 
 		if !slices.Equal(endedCaseIds, want) {
 			return fmt.Errorf("api's hold pass ended %d of the world's holds, not the %d named", len(endedCaseIds), len(want))
 		}
-		self.stateLock.Lock()
-		queuedCount := len(self.queued)
-		self.stateLock.Unlock()
-		if 0 < len(want) && queuedCount == 0 {
+		if 0 < len(want) && self.queuedCount() == waitingCount {
 			return errors.New("api's hold pass ended a hold and queued no hold-end sweep for it")
 		}
 		return self.runSweeps(ctx, net)
 	}
 }
 
-// The next queued run, nil when none is.
-func (self *EvsWorldHolds) take() *sidecar.TaskRequest {
+func (self *EvsWorldHolds) queuedCount() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if len(self.queued) == 0 {
+	return len(self.queued)
+}
+
+// The next queued run due at now, nil when none is.
+func (self *EvsWorldHolds) take(now time.Time) *sidecar.TaskRequest {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	index := slices.IndexFunc(self.queued, func(request *sidecar.TaskRequest) bool { return !now.Before(request.RunAt) })
+	if index < 0 {
 		return nil
 	}
-	request := self.queued[0]
-	self.queued = self.queued[1:]
+	request := self.queued[index]
+	self.queued = slices.Delete(self.queued, index, index+1)
 	return request
 }
 
-// Runs every queued evs.sweep run until none is left, as taskworker's evs host runs the job.
+// Runs every queued evs.sweep run that is due until none is left, as taskworker's evs host runs the job.
 func (self *EvsWorldHolds) runSweeps(ctx context.Context, net *Net) error {
 	evsSettings, err := self.world.dropEvsSettings(net)
 	if err != nil {
@@ -237,7 +243,7 @@ func (self *EvsWorldHolds) runSweeps(ctx context.Context, net *Net) error {
 	host.Tasks = &evsWorldHoldTasks{holds: self}
 	deps := &evsservice.SweepDeps{Format2: evsservice.NewFormat2Gate(net.Host()), EvsSettings: evsSettings}
 	for count := 0; ; count += 1 {
-		request := self.take()
+		request := self.take(net.Clock().Now())
 		if request == nil {
 			return nil
 		}

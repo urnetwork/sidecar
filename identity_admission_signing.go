@@ -42,21 +42,28 @@ func (self *Sidecar) admissionSigning(authority SidecarAuthority, item *sidecarA
 }
 
 // What this device's signature is worth on the item's admission, as the verified state counts it. A browser's
-// admission, and any under an authority that does not say, is the member's own consented device's alone (§8.5).
+// admission, and any under an authority that does not say, is the member's own consented device's alone (§8.5), and with
+// self_admit off a browser's too takes one signature that the log counts. A device that its member has not consented to
+// lets in no other of that member's.
 func (self *Sidecar) admissionWorth(authority SidecarAuthority, item *sidecarApprovalRecord) SidecarAdmissionSigning {
 	identity := self.currentIdentity()
 	if identity == nil || item.SidecarId == nil || item.MemberId == nil {
 		return SidecarAdmissionSigning{}
 	}
+	consented := self.consentedFor(authority, *item.MemberId)
 	admissions, ok := authority.(SidecarAdmissionAuthority)
-	if !ok || item.Browser != nil {
-		return SidecarAdmissionSigning{Counts: self.consentedFor(authority, *item.MemberId), SignaturesNeeded: 1}
+	if !ok {
+		return SidecarAdmissionSigning{Counts: consented, SignaturesNeeded: 1}
 	}
 	signing := admissions.AdmissionSigning(identity.SidecarId, *item.SidecarId, *item.MemberId)
+	if item.Browser != nil {
+		return SidecarAdmissionSigning{Counts: consented && (sidecarSelfAdmits(authority) || signing.Counts && signing.SignaturesNeeded == 1), SignaturesNeeded: 1}
+	}
 	if item.windowTimeMs != 0 {
 		signing.SignaturesNeeded = item.signaturesNeeded
 	}
-	if _, capable := self.approvalCapableAdmission(authority); !capable || *item.SidecarId == identity.SidecarId {
+	own, capable := self.approvalCapableAdmission(authority)
+	if !capable || *item.SidecarId == identity.SidecarId || own.MemberId == *item.MemberId && !consented {
 		signing.Counts = false
 	}
 	return signing

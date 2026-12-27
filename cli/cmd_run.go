@@ -81,7 +81,7 @@ func (self *urRunCommand) confirm(question string) (bool, error) {
 // controlling terminal return the list, and send nothing.
 func (self *urRunCommand) choose(offers []*sidecar.AttachedModelChoice) (*sidecar.AttachedModelChoice, error) {
 	if len(offers) == 0 {
-		return nil, errors.New("no matching connected harness is open")
+		return nil, errors.New("no matching session of a connected harness is open")
 	}
 	labels := []string{}
 	for i, choice := range offers {
@@ -226,12 +226,18 @@ func urRunSummary(card *sidecar.DaemonRunCard) string {
 			fields = append(fields, field)
 		}
 	}
+	if card.Waits != "" && card.Prompt == nil {
+		fields = append(fields, "waits for "+card.Waits)
+	}
 	text := urSearchSafe(strings.Join(fields, "  "))
 	if card.Result != "" {
 		text += "\n" + sidecar.HarnessUntrustedText("connected harness", urRunDisplay(card.Result))
 	}
-	if card.Prompt != nil {
+	if card.Prompt != nil && card.Prompt.Relayed {
 		text += "\nPrompt " + urSearchSafe(card.Prompt.Id) + "\n" + urRunDisplay(card.Prompt.Text)
+	} else if card.Prompt != nil {
+		// no answer reaches this harness from here, so the id would only invite one
+		text += "\nIt waits for your answer at " + urSearchSafe(card.Prompt.Device) + "\n" + urRunDisplay(card.Prompt.Text)
 	}
 	return text
 }

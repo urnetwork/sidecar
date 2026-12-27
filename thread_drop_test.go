@@ -125,7 +125,9 @@ func threadDropFixture(t *testing.T, root string) (*Harness, *ThreadStore, *thre
 		t.Fatal(err)
 	}
 	drops := &threadDrops{store: func() (*ThreadStore, error) { return store, nil }, clock: clock, resolve: evs.resolve, local: local, settings: store.Settings(), files: &threadDropLocal{local: local, settings: store.Settings()}}
-	return &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{drops: drops}}}, store, evs
+	harness := &Harness{clock: clock}
+	harness.threads = &harnessThreads{harness: harness, store: store, work: threadWorkHost{drops: drops}}
+	return harness, store, evs
 }
 
 func TestThreadDropArchivesBeforeRemovalAndRestoresWorktree(t *testing.T) {
@@ -277,6 +279,151 @@ func TestThreadDropArchivesBeforeRemovalAndRestoresWorktree(t *testing.T) {
 	}
 	if held, err = drops.journals(); err != nil || len(held) != 0 || len(evs.proofs) != 1 || len(evs.body) != 0 {
 		t.Fatal("incomplete erase")
+	}
+}
+
+// The scanner files an attached session's work in a repository whose folder nobody added, and the person drops it there.
+// A repository inside the session's, another beside it, and one a .git file only claims to be a worktree of are not the
+// session's.
+func TestThreadDropOfASessionsWork(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, repo, beside, linked, forged := filepath.Join(root, "added"), filepath.Join(root, "repo"), filepath.Join(root, "beside"),
+		filepath.Join(root, "linked"), filepath.Join(root, "forged")
+	inside := filepath.Join(repo, "inside")
+	for _, directory := range []string{added, forged} {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, repository := range []string{repo, inside, beside} {
+		threadTestGit(t, root, "init", "-q", "-b", "main", repository)
+		threadTestWrite(t, repository, "file", "initial\n")
+		threadTestGit(t, repository, "add", "file")
+		threadTestGit(t, repository, "commit", "-q", "-m", "Initial")
+		for _, branch := range []string{"spike", "other"} {
+			threadTestGit(t, repository, "checkout", "-qb", branch, "main")
+			threadTestWrite(t, repository, "file", branch+"\n")
+			threadTestGit(t, repository, "commit", "-qam", branch)
+		}
+		threadTestGit(t, repository, "checkout", "-q", "main")
+	}
+	threadTestGit(t, repo, "worktree", "add", "-qb", "work", linked)
+	threadTestWrite(t, forged, ".git", "gitdir: "+filepath.Join(repo, ".git", "worktrees", "linked")+"\n")
+	for _, test := range []struct {
+		folder     string
+		repository string
+		branch     string
+		dropped    bool
+	}{
+		{folder: repo, repository: repo, branch: "spike", dropped: true},
+		{folder: linked, repository: repo, branch: "other", dropped: true},
+		{folder: forged, repository: repo, branch: "work"},
+		{folder: repo, repository: inside, branch: "spike"},
+		{folder: repo, repository: beside, branch: "spike"},
+	} {
+		h, store, _ := threadDropFixture(t, added)
+		oid, err := evsGitOidDecodeHex([]byte(strings.TrimSpace(threadTestGit(t, test.repository, "rev-parse", test.branch))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: test.branch,
+			Source: ThreadSource{Kind: ThreadSourceSession, Harness: "claude", Session: "s1", Folder: test.folder},
+			Where:  ThreadWhere{Repository: test.repository, Branch: test.branch, Oid: &oid}})
+		choice := &ThreadChoice{Verb: ThreadDrop, Id: threadReviewId(v.Thread.Id)}
+		preview, err := h.PreviewThread(t.Context(), choice)
+		if !test.dropped {
+			if !errors.Is(err, ErrThreadFolderUnwatched) {
+				t.Fatalf("a session in %s may drop work of %s: %+v %v", test.folder, test.repository, preview, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("a session's own branch %s from %s: %v", test.branch, test.folder, err)
+		}
+		if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		if held := strings.TrimSpace(threadTestGit(t, test.repository, "branch", "--list", test.branch)); held != "" {
+			t.Fatalf("the dropped branch still stands: %q", held)
+		}
+	}
+}
+
+// What a run of the person's filed is dropped as any other work of its folder, only in one they added. Of a folder that is
+// no longer there the thread alone is dropped, and its Restore brings back nothing else.
+func TestThreadDropOfARunsWork(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := filepath.Join(root, "added")
+	if err := os.Mkdir(added, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inside, beside, gone := filepath.Join(added, "repo"), filepath.Join(root, "beside"), filepath.Join(root, "gone")
+	for _, repository := range []string{inside, beside} {
+		threadTestGit(t, root, "init", "-q", "-b", "main", repository)
+		threadTestWrite(t, repository, "file", "initial\n")
+		threadTestGit(t, repository, "add", "file")
+		threadTestGit(t, repository, "commit", "-q", "-m", "Initial")
+		threadTestGit(t, repository, "checkout", "-qb", "spike")
+		threadTestWrite(t, repository, "file", "spike\n")
+		threadTestGit(t, repository, "commit", "-qam", "spike")
+		threadTestGit(t, repository, "checkout", "-q", "main")
+	}
+	for _, test := range []struct {
+		repository string
+		refused    error
+		archived   bool
+		line       string
+	}{
+		{repository: inside, archived: true, line: "Branch spike"},
+		{repository: beside, refused: ErrThreadFolderUnwatched},
+		{repository: gone, line: "Drop only this thread. " + gone + " is no longer on this device, so nothing is removed. Restore the thread within 30 days."},
+	} {
+		h, store, evs := threadDropFixture(t, added)
+		from := test.repository
+		if from == gone {
+			from = beside
+		}
+		oid, err := evsGitOidDecodeHex([]byte(strings.TrimSpace(threadTestGit(t, from, "rev-parse", "spike"))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, agent := NewId(), NewId()
+		v := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "spike",
+			Source: ThreadSource{Kind: ThreadSourceRun, RunId: &run, AgentId: &agent, Harness: "ur"},
+			Where:  ThreadWhere{Repository: test.repository, Branch: "spike", Oid: &oid}})
+		choice := &ThreadChoice{Verb: ThreadDrop, Id: threadReviewId(v.Thread.Id)}
+		preview, err := h.PreviewThread(t.Context(), choice)
+		if !errors.Is(err, test.refused) {
+			t.Fatalf("%s: %+v, %v", test.repository, preview, err)
+		}
+		if test.refused != nil {
+			continue
+		}
+		if !slices.Contains(preview.Lines, test.line) {
+			t.Errorf("%s: the sheet says %q", test.repository, preview.Lines)
+		}
+		if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		if dropped, err := store.Get(t.Context(), v.Thread.Id); err != nil || dropped.Thread.State != ThreadStateDropped || (0 < len(evs.body)) != test.archived {
+			t.Fatalf("%s: dropped as %+v with an archive of %d bytes, %v", test.repository, dropped, len(evs.body), err)
+		}
+		choice.Verb = ThreadRestore
+		if preview, err = h.PreviewThread(t.Context(), choice); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		if restored, err := store.Get(t.Context(), v.Thread.Id); err != nil || restored.Thread.State != ThreadStateOpen {
+			t.Errorf("%s: restored as %+v, %v", test.repository, restored, err)
+		}
 	}
 }
 
@@ -580,5 +727,105 @@ func checkThreadDropStashAndWorkingChanges(t *testing.T, kind ThreadWhat) {
 	if git("rev-parse", "HEAD") != base || git("stash", "list", "--format=%H") != stashes || git("show", ":file") != "staged\n" ||
 		git("status", "--porcelain") != before || read("file") != "unstaged\n" || read("extra") != "untracked\n" || read("build.cache") != "ignored\n" {
 		t.Fatal("restoration did not return the original index, files and stash order")
+	}
+}
+
+// A worktree a person committed in holds the message git kept of that commit. Drop takes it into the archive, and
+// Restore puts it back beside the rest.
+func TestThreadDropOfAWorktreeSomeoneCommittedIn(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, linked := filepath.Join(root, "repo"), filepath.Join(root, "feature")
+	threadTestGit(t, root, "init", "-q", "-b", "main", repo)
+	threadTestGit(t, repo, "commit", "-q", "--allow-empty", "-m", "Initial")
+	threadTestGit(t, repo, "worktree", "add", "-qb", "feature", linked)
+	threadTestWrite(t, linked, "notes", "committed\n")
+	threadTestGit(t, linked, "add", ".")
+	threadTestGit(t, linked, "commit", "-q", "-m", "Write the notes")
+	threadTestWrite(t, linked, "notes", "committed, and changed\n")
+	h, store, _ := threadDropFixture(t, root)
+	scan, err := ThreadScanRepository(t.Context(), &ThreadScanArgs{Path: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finding := threadTestFindings(scan)["worktree:feature"]
+	if finding == nil {
+		t.Fatalf("the scan found %+v", scan.Findings)
+	}
+	finding.Source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
+	filed := threadActionFixture(t, store, finding)
+	choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id)}
+	for _, verb := range []string{ThreadDrop, ThreadRestore} {
+		choice.Verb = verb
+		sheet, err := h.PreviewThread(t.Context(), choice)
+		if err != nil {
+			t.Fatalf("%s: %v", verb, err)
+		}
+		if err := h.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); err != nil {
+			t.Fatalf("%s: %v", verb, err)
+		}
+		if _, err := os.Stat(linked); errors.Is(err, fs.ErrNotExist) != (verb == ThreadDrop) {
+			t.Fatalf("after %s the worktree reads %v", verb, err)
+		}
+	}
+	if status := threadTestGit(t, linked, "status", "--porcelain"); status != " M notes\n" {
+		t.Errorf("the restored worktree's status is %q", status)
+	}
+	if message, err := os.ReadFile(filepath.Join(repo, ".git", "worktrees", "feature", "COMMIT_EDITMSG")); err != nil || string(message) != "Write the notes\n" {
+		t.Errorf("the restored worktree's last message is %q, %v", message, err)
+	}
+}
+
+// A device that did not make its person's vault becomes its admin before the archive it will have to erase is written.
+// Where it cannot, the Drop writes nothing and removes nothing.
+func TestThreadDropJoinsTheVaultsAdminsBeforeItsArchive(t *testing.T) {
+	ctx := t.Context()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "repo")
+	threadTestGit(t, root, "init", "-q", "-b", "main", repo)
+	threadTestWrite(t, repo, "file", "initial\n")
+	threadTestGit(t, repo, "add", ".")
+	threadTestGit(t, repo, "commit", "-q", "-m", "Initial")
+	threadTestWrite(t, repo, "file", "stashed\n")
+	threadTestGit(t, repo, "stash", "push", "-qm", "fixture")
+	h, store, evs := threadDropFixture(t, root)
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repo})
+	if err != nil || scan.Unverified != nil {
+		t.Fatalf("scan %v %v", scan, err)
+	}
+	row := threadTestFindings(scan)["stash:"]
+	row.Source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
+	choice := &ThreadChoice{Id: threadReviewId(threadActionFixture(t, store, row).Thread.Id), Verb: ThreadDrop}
+	refused := errors.New("no admin row")
+	asked, written := 0, 0
+	h.threads.work.drops.admin = func(context.Context) error {
+		asked++
+		written = max(written, len(evs.history))
+		if asked == 1 {
+			return refused
+		}
+		return nil
+	}
+	preview, err := h.PreviewThread(ctx, choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); !errors.Is(err, refused) || len(evs.history) != 0 ||
+		threadTestGit(t, repo, "stash", "list") == "" {
+		t.Fatalf("a refused admin row left %d versions of an archive: %v", len(evs.history), err)
+	}
+	if preview, err = h.PreviewThread(ctx, choice); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 2 || written != 0 || len(evs.history) != 1 || threadTestGit(t, repo, "stash", "list") != "" {
+		t.Fatalf("asked %d times, after %d versions, and the archive has %d", asked, written, len(evs.history))
 	}
 }

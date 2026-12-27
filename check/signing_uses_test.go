@@ -23,6 +23,7 @@ func defaultCurveRows() map[string]string {
 		"record-log":     "The record log's checkpoints (RECORD.md §10.2)",
 		"stack-device":   "A device's key for a stack in the person's own cloud (DESIGN-COMPUTE §11.7, D-ENC-21)",
 		"passkey":        "Passkeys for outside sites (§15.8)",
+		"wallet-sign-in": "A chain wallet that signs in to its network (DESIGN-MCP.md §51.5)",
 	}
 }
 
@@ -78,8 +79,20 @@ func defaultCurveUses() map[string]curveUse {
 			why: "an enclave incarnation's ssh-ed25519 host key, registered from the daemon: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"cli/cmd_signup.go ed25519": {
-			row: "vendors",
-			why: "the Solana wallet an agent signs itself up with, whose signature of api's wallet challenge is that chain's own",
+			row: "wallet-sign-in",
+			why: "an agent's Solana wallet key signs api's sign-in challenge, as Solana signs; the double key taken from its seed signs the same challenge beside it, and api admits neither alone",
+		},
+		"cli/cmd_signup_wallet.go ed25519": {
+			row: "wallet-sign-in",
+			why: "makes and keeps that wallet key, whose seed the double key beside it comes from",
+		},
+		"cli/presence_fido.go p-256": {
+			row: "presence",
+			why: "a FIDO authenticator's presence key, a P-256 point",
+		},
+		"client_key_listing.go ed25519": {
+			row: "session",
+			why: "this device's own ClientKey, compared with the platform's listing of it and published again: connect's own ClientKey proof, on which nothing rests alone",
 		},
 		"cloud_aws_link.go p-256": {
 			row: "stack-device",
@@ -100,6 +113,10 @@ func defaultCurveUses() map[string]curveUse {
 		"computeservice/provider_engy.go ed25519": {
 			row: "vendors",
 			why: "engy's receipt keys, the provider's own",
+		},
+		"computeservice/provider_form_testhooks.go ed25519": {
+			row: "vendors",
+			why: "a stand-in provider's receipt key, the provider's own, in a build with sidecar_testhooks alone",
 		},
 		"config_admin_command.go ed25519": {
 			row: "tokens",
@@ -128,6 +145,10 @@ func defaultCurveUses() map[string]curveUse {
 		"device/bridge_rules.go ed25519": {
 			row: "session",
 			why: "a bridge rule's ClientKey's size: connect's own ClientKey proof, on which nothing rests alone",
+		},
+		"enclave_broker_source.go ed25519": {
+			row: "ssh-host",
+			why: "an enclave incarnation's ssh-ed25519 host key, read from its server's handshake to be registered: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"enclave_daemon.go ed25519": {
 			row: "ssh-host",
@@ -189,6 +210,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "vendors",
 			why: "an engy receipt's signature, the provider's own",
 		},
+		"infer_provider_form_testhooks.go ed25519": {
+			row: "vendors",
+			why: "a stand-in provider's receipt signature, the provider's own, in a build with sidecar_testhooks alone",
+		},
 		"infer_tee_seller.go ed25519": {
 			row: curveUseRestsOnNothing,
 			why: "rejects a seller's price key if its hex encoding has the wrong length for an Ed25519 public key",
@@ -249,6 +274,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "presence",
 			why: "the browser authenticator's presence key, a P-256 point, beside the deciding device's double signature",
 		},
+		"presence_auth_data.go p-256": {
+			row: "presence",
+			why: "a new presence key's P-256 credential key, in its authenticator data",
+		},
 		"protocol/bridge/delegation.go ed25519": {
 			row: "session",
 			why: "a window delegation's window_client_public_key, a ClientKey: connect's own ClientKey proof, on which nothing rests alone",
@@ -284,10 +313,6 @@ func defaultCurveUses() map[string]curveUse {
 		"record_log_note.go ed25519": {
 			row: "record-log",
 			why: "the Ed25519 lines of a checkpoint note and of a witness's cosignature, each beside an ML-DSA-44 line a verifier also needs",
-		},
-		"record_presence_attest.go p-256": {
-			row: "presence",
-			why: "a presence key's WebAuthn attestation and its P-256 credential key",
 		},
 		"record_secret_match.go ed25519": {
 			row: curveUseRestsOnNothing,

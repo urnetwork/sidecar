@@ -17,7 +17,8 @@
 // 5, whose second byte names TDX module 01.
 //
 // The collateral, as Intel PCS writes it: TCB info (version 3, id TDX) for the platform's FMSPC with one platform level
-// (SGX components 2, PCESVN 11, TDX components 03 00 02) and module TDX_01's level, each UpToDate; the TD QE identity
+// (SGX components 2, PCESVN 11, TDX components 03 00 02) and module TDX_01's current level, each UpToDate, and the module's level before it, OutOfDate;
+// the TD QE identity
 // (version 2, id TD_QE) with the QE's MRSIGNER, ISVPRODID 2 and one level at ISVSVN 4, UpToDate; each signed by the TCB
 // signer as Intel signs its JSON, with its issuer chain in its header; the PCK platform CA's CRL and the root's, DER.
 // A platform's collateral faults change its TCB info and the CA's CRL (tee.go's FakeTeeFault).
@@ -67,6 +68,14 @@ const (
 	fakeIntelLevelComponent  = 2
 	fakeIntelLevelPceSvn     = 11
 	fakeIntelModuleIsvSvn    = 2
+	// The module's level before the current one, OutOfDate, and three of Intel's other statuses.
+	fakeIntelOldModuleIsvSvn          = 1
+	fakeIntelConfigurationAndHardened = "ConfigurationAndSWHardeningNeeded"
+	fakeIntelOutOfDateConfiguration   = "OutOfDateConfigurationNeeded"
+	fakeIntelSwHardening              = "SWHardeningNeeded"
+	// TD_ATTRIBUTES' HGS_PLUS_PROF, one of its bits for a TD under profiling, and MIGRATABLE.
+	fakeIntelTdProfiling  = uint64(1) << 4
+	fakeIntelTdMigratable = uint64(1) << 29
 	// The QE's certification data types: 6, the QE report's; 5, a PCK chain in PEM.
 	fakeIntelQeReportDataType = 6
 	fakeIntelPckChainDataType = 5
@@ -391,10 +400,14 @@ func (self *FakeTeeEvidence) TdxQuote(args *FakeTdxQuoteArgs) ([]byte, error) {
 	if args == nil {
 		args = &FakeTdxQuoteArgs{}
 	}
-	if err := fakeTeeCheckFaults(args.Faults, FakeTeeFaults...); err != nil {
+	if err := fakeTeeCheckFaults(args.Faults, FakeTeeFaultsOf(sidecar.ComputePolicyCpuTdx)...); err != nil {
 		return nil, err
 	}
 	version := args.Version
+	if fakeTeeHasFault(args.Faults, FakeTeeFaultTdRelaunchAdvised) || fakeTeeHasFault(args.Faults, FakeTeeFaultServiceTd) {
+		// a version 4 quote has neither TEE_TCB_SVN2 nor SERVTD_HASH
+		version = 5
+	}
 	if version == 0 {
 		version = 4
 	}
@@ -422,6 +435,12 @@ func (self *FakeTeeEvidence) TdxQuote(args *FakeTdxQuoteArgs) ([]byte, error) {
 	if fakeTeeHasFault(args.Faults, FakeTeeFaultDebug) {
 		tdAttributes |= 1
 	}
+	if fakeTeeHasFault(args.Faults, FakeTeeFaultTdProfiling) {
+		tdAttributes |= fakeIntelTdProfiling
+	}
+	if fakeTeeHasFault(args.Faults, FakeTeeFaultTdMigratable) {
+		tdAttributes |= fakeIntelTdMigratable
+	}
 	if fakeTeeHasFault(args.Faults, FakeTeeFaultMeasurement) {
 		measurements.Mrtd[0] ^= 0xff
 	}
@@ -436,6 +455,9 @@ func (self *FakeTeeEvidence) TdxQuote(args *FakeTdxQuoteArgs) ([]byte, error) {
 	teeTcbSvn[0], teeTcbSvn[2] = 3, 2
 	if version == 5 {
 		teeTcbSvn[1] = 1
+	}
+	if fakeTeeHasFault(args.Faults, FakeTeeFaultTdRelaunchAdvised) {
+		teeTcbSvn[0] = fakeIntelOldModuleIsvSvn
 	}
 	quote, err := self.tdxEncode(platform, version, measurements, teeTcbSvn, tdAttributes, args, reportData)
 	if err != nil {
@@ -541,6 +563,13 @@ func (self *FakeTeeEvidence) tdxEncode(platform *fakeTdxPlatform, version uint32
 		bodyRaw, err = tdxabi.TdQuoteBodyToAbiBytes(body)
 		quote = &tdxpb.QuoteV4{Header: header, TdQuoteBody: body, SignedDataSize: signedDataSize, SignedData: signedData}
 	case 5:
+		// the module the platform runs now, whichever the TD was launched under
+		teeTcbSvn2 := slices.Clone(teeTcbSvn)
+		teeTcbSvn2[0] = 3
+		mrServiceTd := make([]byte, tdxabi.MrServiceTdSizeV5)
+		if fakeTeeHasFault(args.Faults, FakeTeeFaultServiceTd) {
+			mrServiceTd = fakeBytes(self.seed, "tee intel service td", tdxabi.MrServiceTdSizeV5)
+		}
 		descriptor := &tdxpb.TDQuoteBodyDescriptor{
 			// a TDX 1.5 TD report body, type 3, of 648 bytes
 			TdQuoteBodyType: 3,
@@ -550,8 +579,7 @@ func (self *FakeTeeEvidence) tdxEncode(platform *fakeTdxPlatform, version uint32
 				MrSignerSeam: make([]byte, tdxabi.MrSeamSize), SeamAttributes: make([]byte, 8), TdAttributes: tdAttributesBytes,
 				Xfam: slices.Clone(measurements.Xfam[:]), MrTd: slices.Clone(measurements.Mrtd[:]), MrConfigId: slices.Clone(args.MrConfigId[:]),
 				MrOwner: slices.Clone(args.MrOwner[:]), MrOwnerConfig: slices.Clone(args.MrOwnerConfig[:]), Rtmrs: rtmrs,
-				ReportData: slices.Clone(reportData[:]), TeeTcbSvn2: slices.Clone(teeTcbSvn),
-				MrServiceTd: make([]byte, tdxabi.MrServiceTdSizeV5),
+				ReportData: slices.Clone(reportData[:]), TeeTcbSvn2: teeTcbSvn2, MrServiceTd: mrServiceTd,
 			},
 		}
 		bodyRaw, err = tdxabi.TdQuoteBodyDescriptorToAbiBytes(descriptor)
@@ -613,12 +641,18 @@ func (self *FakeTeeEvidence) intelCollateral(ref *sidecar.AttestCollateralRef) (
 		if faults[FakeTeeFaultTcbEvaluationLow] {
 			evaluation = self.settings.LowTcbEvaluationDataNumber
 		}
-		status := fakeIntelUpToDate
+		status, advisories := fakeIntelUpToDate, ""
 		switch {
 		case faults[FakeTeeFaultTcbRevoked]:
 			status = fakeIntelRevoked
 		case faults[FakeTeeFaultTcbStale]:
 			status = fakeIntelOutOfDate
+		case faults[FakeTeeFaultConfigurationAndSwHardening]:
+			status = fakeIntelConfigurationAndHardened
+		case faults[FakeTeeFaultOutOfDateConfiguration]:
+			status = fakeIntelOutOfDateConfiguration
+		case faults[FakeTeeFaultSwHardening]:
+			status, advisories = fakeIntelSwHardening, fmt.Sprintf(`,"advisoryIDs":["%s"]`, FakeTeeSwHardeningAdvisory)
 		}
 		components := func(svns []byte) string {
 			entries := []string{}
@@ -630,10 +664,12 @@ func (self *FakeTeeEvidence) intelCollateral(ref *sidecar.AttestCollateralRef) (
 		tdxComponents := make([]byte, tdxabi.TeeTcbSvnSize)
 		tdxComponents[0], tdxComponents[2] = 3, 2
 		mrSignerSeam := hex.EncodeToString(make([]byte, tdxabi.MrSeamSize))
-		level := fmt.Sprintf(`{"tcb":{"sgxtcbcomponents":%s,"pcesvn":%d,"tdxtcbcomponents":%s},"tcbDate":"%s","tcbStatus":"%s"}`,
-			components(bytes.Repeat([]byte{fakeIntelLevelComponent}, 16)), fakeIntelLevelPceSvn, components(tdxComponents), fakeIntelLevelDate, status)
-		module := fmt.Sprintf(`{"id":"%s","mrsigner":"%s","attributes":"0000000000000000","attributesMask":"FFFFFFFFFFFFFFFF","tcbLevels":[{"tcb":{"isvsvn":%d},"tcbDate":"%s","tcbStatus":"%s"}]}`,
-			fakeIntelTdxModuleId, mrSignerSeam, fakeIntelModuleIsvSvn, fakeIntelLevelDate, fakeIntelUpToDate)
+		level := fmt.Sprintf(`{"tcb":{"sgxtcbcomponents":%s,"pcesvn":%d,"tdxtcbcomponents":%s},"tcbDate":"%s","tcbStatus":"%s"%s}`,
+			components(bytes.Repeat([]byte{fakeIntelLevelComponent}, 16)), fakeIntelLevelPceSvn, components(tdxComponents), fakeIntelLevelDate, status, advisories)
+		module := fmt.Sprintf(`{"id":"%s","mrsigner":"%s","attributes":"0000000000000000","attributesMask":"FFFFFFFFFFFFFFFF","tcbLevels":[{"tcb":{"isvsvn":%d},"tcbDate":"%s","tcbStatus":"%s"},`+
+			`{"tcb":{"isvsvn":%d},"tcbDate":"%s","tcbStatus":"%s"}]}`,
+			fakeIntelTdxModuleId, mrSignerSeam, fakeIntelModuleIsvSvn, fakeIntelLevelDate, fakeIntelUpToDate,
+			fakeIntelOldModuleIsvSvn, fakeIntelLevelDate, fakeIntelOutOfDate)
 		tcbInfo := fmt.Sprintf(`{"id":"TDX","version":3,"issueDate":"%s","nextUpdate":"%s","fmspc":"%s","pceId":"%s","tcbType":0,"tcbEvaluationDataNumber":%d,`+
 			`"tdxModule":{"mrsigner":"%s","attributes":"0000000000000000","attributesMask":"FFFFFFFFFFFFFFFF"},"tdxModuleIdentities":[%s],"tcbLevels":[%s]}`,
 			issued.Format(time.RFC3339), nextUpdate.Format(time.RFC3339), fmspc, fakeIntelPceId, evaluation, mrSignerSeam, module, level)

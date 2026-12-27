@@ -23,7 +23,8 @@
 //
 // A kind whose fields alone do not say what approving it gives up also shows a sentence built around those fields,
 // never from an agent's text: mail_tls_unauthenticated's names its domain and that an active URnetwork edge could read
-// the mail (QD-729, §2.8 EX4), and egress_change's its subject's route, by its mode and exits (QD-799).
+// the mail (QD-729, §2.8 EX4), egress_change's its subject's route, by its mode and exits (QD-799), and
+// bridge_expose's the machine and port, the subnets or the internet the device lets others reach through it (§17.9).
 //
 // Every string shown passes ApprovalPrintable, which drops C0 and C1 controls and the bidi controls, so a value cannot
 // move the terminal's cursor, end a line early or reorder what follows it (§16.6's ur approve row). Bytes show as
@@ -36,7 +37,8 @@
 // reason it takes no approval. Versions 1 to 4 render here as before, byte for byte, and so does version 6, a
 // publish's, with its open_routes and its visitor_pays by name (owner decisions 811, 812), each a field of its own,
 // and version 7, a re-file's, with its predecessor_grant_id and publish_generation in hex beside them (QD-1867), so
-// the card names the exact grant the approval replaces.
+// the card names the exact grant the approval replaces. A re-file shows its open_routes and visitor_pays whether set or
+// not: it may clear what its predecessor allowed, which the person must read to agree to.
 //
 // Package-level functions are safe for concurrent use; a render is a value nothing changes. On every leg but the
 // ios_extension legs.
@@ -200,8 +202,8 @@ func approvalKindName(kind SidecarActionKind) string {
 const approvalRenderMailSocket = "sock:smtp/25/mx"
 
 // What approving action allows, in words around its daemon-built fields: mail_tls_unauthenticated's sentence
-// (QD-729), egress_change's (QD-799) and a share's, which half it is and the other network (QD-820), and empty for a
-// kind whose fields say it themselves.
+// (QD-729), egress_change's (QD-799), bridge_expose's (bridgeExposeMeaning) and a share's, which half it is and the
+// other network (QD-820), and empty for a kind whose fields say it themselves.
 func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 	if aclHarnessGrantAction(action) {
 		return fmt.Sprintf("Allow device %x to manage existing sessions on %s until %s. They can prompt, steer or stop sessions using the sponsor’s budget. They cannot start sessions or open a shell.", action.GetSubject(), action.GetGrantDst()[0], time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano))
@@ -248,6 +250,8 @@ func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 				return meaning + " until " + time.UnixMilli(endMs).UTC().Format(time.RFC3339)
 			}
 		}
+	case SidecarActionExpose:
+		return bridgeExposeMeaning(action)
 	case SidecarActionForward:
 		// a share's grant (§8.11; QD-820): the other network, which the fields below name again by id
 		if shareNetworkId := action.GetShareNetworkId(); len(shareNetworkId) != 0 {
@@ -261,6 +265,36 @@ func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 		}
 	}
 	return ""
+}
+
+// What approving a bridge_expose allows (§17.9): the internet through the device, its subnets, or one port, on the
+// machine the map dials. A map's request filed by a device older than its host says that it does not name the machine,
+// since that device may dial any it reaches.
+func bridgeExposeMeaning(action *protocol.CanonicalAction) string {
+	device := hex.EncodeToString(action.GetTargetSidecarId())
+	const reachers = "Let the devices your network's policy allows"
+	cidrs := action.GetCidrs()
+	switch {
+	case slices.Contains(cidrs, "0.0.0.0/0"):
+		return fmt.Sprintf("%s reach the internet through sidecar %s", reachers, device)
+	case len(cidrs) != 0:
+		return fmt.Sprintf("%s reach %s through sidecar %s", reachers, ApprovalPrintable(strings.Join(cidrs, ", ")), device)
+	}
+	what := "a port"
+	if port := action.GetTargetPort(); port != 0 {
+		what = fmt.Sprintf("port %d", port)
+	}
+	host, protocolName, named := strings.Cut(action.GetHost(), "/")
+	if named {
+		what = fmt.Sprintf("%s over %s", what, ApprovalPrintable(protocolName))
+	}
+	switch host {
+	case "":
+		return fmt.Sprintf("%s reach %s through sidecar %s, on a machine the request does not name", reachers, what, device)
+	case "127.0.0.1", "::1":
+		return fmt.Sprintf("%s reach %s of sidecar %s itself", reachers, what, device)
+	}
+	return fmt.Sprintf("%s reach %s of %s, another machine sidecar %s reaches", reachers, what, ApprovalPrintable(host), device)
 }
 
 // Whether every field an action of versions 1 to 4 sets shows as one value: none holds a nested message, which only
@@ -411,6 +445,20 @@ func RenderApprovalRequestDetail(request *StoredApprovalRequest, detail *protoco
 		render.addField(string(field.Name()), field, message.Get(field))
 	}
 	render.addUnsetLines(message)
+	if action.GetVersion() == canonicalActionVersionTlsRefile {
+		// what the re-file clears
+		cleared := func(name protoreflect.Name, value protoreflect.Value, text string) {
+			render.Fields = append(render.Fields, &ApprovalRenderField{Name: string(name), Value: text})
+			render.addLine(string(name), message.Descriptor().Fields().ByName(name), []protoreflect.Value{value}, []string{text})
+		}
+		if !action.GetOpenRoutes() {
+			cleared("open_routes", protoreflect.ValueOfBool(false), "false")
+		}
+		if action.GetVisitorPays() == uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED) {
+			// the wire's default, which is off
+			cleared("visitor_pays", protoreflect.ValueOfUint32(uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF)), "0 (off)")
+		}
+	}
 	// the request's own daemon-built fields, which the parse held to the action's kind
 	requestMessage := request.Request.ProtoReflect()
 	for _, number := range append(slices.Clone(approvalRequestDetailFields), approvalRequestFieldUses) {
@@ -504,7 +552,16 @@ func (self *ApprovalRender) Text() string {
 	lines = append(lines, strings.Join(state, "; "))
 	if self.Summary != "" || self.Preview != "" {
 		lines = append(lines, "untrusted text that came with the request, which is not the action:")
-		if self.Summary != "" {
+		var pull []string
+		if self.Kind == SidecarActionServiceWrite {
+			pull = programPullCardLines(self.Summary)
+		}
+		if 0 < len(pull) {
+			lines = append(lines, "  summary: "+pull[0])
+			for _, line := range pull[1:] {
+				lines = append(lines, "  "+line)
+			}
+		} else if self.Summary != "" {
 			lines = append(lines, "  summary: "+self.Summary)
 		}
 		if parts := parseMailSendPreview(self.mailPreview); parts != nil {

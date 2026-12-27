@@ -7,7 +7,8 @@
 // ingester took among them; merged entries read with their source's log_id and no pin judged, once the merge's
 // EvsMoved closes their stream; a source log_id refused anywhere else, with its alarm; an erased entry staying erased,
 // and a merged erasure entry erasing nothing the destination's own writers wrote; and a writer whose holder is away
-// sealing and journaling as always, its push waiting under its push id, no seq burned, no alarm. External, as
+// sealing and journaling as always, its push waiting under its push id, no seq burned, no alarm. And a merged history
+// whose merge's device was removed: read on by who held it, refused to who did not, until another vouches. External, as
 // record_writer_test.go.
 
 package sidecar_test
@@ -442,6 +443,93 @@ func TestRecordVaultMergeKeepsEveryEntryInTimeOrder(t *testing.T) {
 	}
 }
 
+// The device that drove the merge is removed (record_merge_vouch.go). A reader that holds the merged entries reads on
+// without an alarm, also after a restart; a device admitted later refuses them, with an alarm and a log it calls
+// incomplete, as long as nobody else stands for them; and once another of the member's devices vouches for the very
+// boundary the first one signed, it reads them whole. A vouch by a device that administers nothing changes nothing.
+func TestRecordMergedVaultOutlivesTheDeviceThatMergedIt(t *testing.T) {
+	merge := newTestRecordMerge(t)
+	world := merge.destination
+	writer := merge.source.device(true)
+	merge.know(writer)
+	record := writer.open()
+	testRecordAppend(t, record, testRecordNote(nil, "kept"))
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := merge.run(nil); err != nil {
+		t.Fatal(err)
+	}
+	// what a reader over store holds of the merge, and whether it calls the log whole
+	holds := func(store sidecar.SidecarStore) (*testRecordReader, []string, bool) {
+		t.Helper()
+		reader := world.newReader(store, nil)
+		texts := []string{}
+		for _, entry := range testRecordMerged(reader.sync(t, world), merge.source.vaultId) {
+			texts = append(texts, testRecordMergeText(t, entry))
+		}
+		view, err := reader.reader.ViewSyncedForTest(t.Context(), world.vaultId)
+		if err != nil || view == nil {
+			t.Fatalf("a view of the log: %v", err)
+		}
+		return reader, texts, view.Complete
+	}
+	held, texts, complete := holds(nil)
+	if !slices.Equal(texts, []string{"kept"}) || !complete || len(held.reasons()) != 0 {
+		t.Fatalf("while its device stands the merge reads %v, whole %t, alarms %v", texts, complete, held.reasons())
+	}
+
+	laptop, tablet := world.device(true), world.device(true)
+	repo := world.fixture.Repos[world.vaultId]
+	repo.Admins = []sidecar.Id{laptop.sidecarId}
+	for _, device := range []*testRecordDevice{laptop, tablet} {
+		// evs takes a vouch from both, so that a reader has to tell them apart
+		scope := sidecartest.RecordStreamsScope{Read: true, Write: true, Deposit: true, Admin: true}
+		if err := world.streams.Grant(world.vaultId, device.sidecarId, scope); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.publish()
+	vouch := func(device *testRecordDevice) {
+		t.Helper()
+		head := merge.head()
+		moved, err := sidecar.SignEvsMoved(device.sign, &sidecar.EvsMovedArgs{
+			RepoId: world.vaultId, RefId: head.RefId, Version: head.Version, Chain: [32]byte(head.Chain),
+			MigrationId: merge.migrationId, SourceGenesisSha256: merge.genesis, Auth: world.auth.Tip().Pin(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		streams := world.streams.For(device.sidecarId).(sidecar.RecordMergeStreams)
+		if err := streams.VouchMerged(t.Context(), world.vaultId, merge.driver.sidecarId, merge.migrationId, moved); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held.sync(t, world)
+	if reasons := held.reasons(); len(reasons) != 0 {
+		t.Errorf("a reader that holds the merge alarms %v", reasons)
+	}
+	restarted, texts, complete := holds(held.store)
+	if !slices.Equal(texts, []string{"kept"}) || !complete || len(restarted.reasons()) != 0 {
+		t.Errorf("after a restart the merge reads %v, whole %t, alarms %v", texts, complete, restarted.reasons())
+	}
+	refused := func(when string) {
+		t.Helper()
+		later, texts, complete := holds(nil)
+		if len(texts) != 0 || complete || !slices.Equal(later.reasons(), []sidecar.SidecarRecordAlarm{sidecar.SidecarRecordAlarmBadEntry}) {
+			t.Errorf("%s a new device reads %v, whole %t, alarms %v", when, texts, complete, later.reasons())
+		}
+	}
+	refused("with nobody who stands for the merge")
+	vouch(tablet)
+	refused("with the word of a device that administers nothing")
+	vouch(laptop)
+	later, texts, complete := holds(nil)
+	if !slices.Equal(texts, []string{"kept"}) || !complete || len(later.reasons()) != 0 {
+		t.Errorf("once another repo admin vouched the merge reads %v, whole %t, alarms %v", texts, complete, later.reasons())
+	}
+}
+
 // D-EVS-82's boundary for a merged vault (RECORD.md section 4.1): an entry whose writer has no right in the
 // destination, its push's pin a position of the source's log past any the destination's has, reads in the destination
 // with its source's log_id, its signature and chain checked and no pin judged, and only once the merge's EvsMoved has
@@ -635,7 +723,13 @@ func TestRecordMergeKeepsErasedEntriesErased(t *testing.T) {
 	source := merge.source
 	eraser, _ := source.eraserDevice()
 	admin, _ := source.eraserDevice()
-	merge.know(eraser, admin)
+	depositing, _ := source.eraserDevice()
+	writer := source.device(true)
+	// an owner's consented device deposits as it writes (§8.8's vault row)
+	sourceVault := source.fixture.Repos[source.vaultId]
+	sourceVault.Depositors = append(sourceVault.Depositors, depositing.sidecarId)
+	source.publish()
+	merge.know(eraser, admin, depositing, writer)
 	own := merge.destination.device(true)
 	ownRecord := own.open()
 	ownRef := testRecordAppend(t, ownRecord, testRecordNote(nil, "own"))
@@ -663,8 +757,12 @@ func TestRecordMergeKeepsErasedEntriesErased(t *testing.T) {
 	merge.advance(time.Second)
 	// an erasure entry naming the destination's own entry, which the source holds no entry of
 	admin.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{admin.handChain().sealErasure(ownRef.EntryId)}, nil)
+	// two that name nothing in the source and none in the destination either: a device's that may not erase, by its own
+	// push, and an admin's that came by deposit
+	writer.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{writer.handChain().sealErasure(kept.EntryId)}, nil)
+	source.depositHand(depositing, []*sidecar.RecordSealedEntry{depositing.handChain().sealErasure(after.EntryId)})
 	sourceEntries := source.newReader(nil, nil).sync(t, source)
-	if len(sourceEntries) != 5 {
+	if len(sourceEntries) != 6 {
 		t.Fatalf("the source holds %d entries", len(sourceEntries))
 	}
 
@@ -672,7 +770,7 @@ func TestRecordMergeKeepsErasedEntriesErased(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Deposited != 5 || result.HeaderOnly != 1 || result.Filed != 5 || result.Refused != 0 {
+	if result.Deposited != 7 || result.HeaderOnly != 3 || result.Filed != 7 || result.Refused != 0 {
 		t.Fatalf("the merge did %+v", result)
 	}
 	reader := merge.destination.newReader(nil, nil)
@@ -681,7 +779,7 @@ func TestRecordMergeKeepsErasedEntriesErased(t *testing.T) {
 	for _, entry := range testRecordMerged(entries, source.vaultId) {
 		merged[entry.EntryId] = entry
 	}
-	if len(merged) != 5 {
+	if len(merged) != 7 {
 		t.Fatalf("the destination holds %d merged entries", len(merged))
 	}
 	if entry := merged[erased.EntryId]; entry == nil || entry.State != sidecar.RecordEntryErased || entry.Body != nil || !reader.reader.Erased(merge.destination.vaultId, erased.EntryId) {

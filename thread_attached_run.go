@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -38,6 +39,8 @@ func copyThreadAttachedStep(step ThreadFinishStep) ThreadFinishStep {
 
 // Select the original authenticated session or its registered folder.
 // A user-edited path cannot choose another target on this device.
+// What a run of the person's filed for a folder of this device is that folder's work, whichever run it was: the one
+// session open in the repository takes it (§36.12), as for a folder's own finding.
 func threadAttachedTarget(v *ThreadVersion) (attachedFinishTarget, error) {
 	none := attachedFinishTarget{}
 	if v == nil || v.Thread == nil || v.Forked || v.Pending || v.WriterSidecarId == (Id{}) || v.EntryId == (Id{}) ||
@@ -46,6 +49,13 @@ func threadAttachedTarget(v *ThreadVersion) (attachedFinishTarget, error) {
 	}
 	row := v.Thread
 	source := row.Source
+	if source.Kind == ThreadSourceRun {
+		folder, err := threadMonitorFolder(row.Where.Repository)
+		if err != nil || folder != row.Where.Repository {
+			return none, ErrThreadNoSession
+		}
+		source = ThreadSource{Kind: ThreadSourceFolder, SidecarId: source.SidecarId, Folder: folder}
+	}
 	if row.Where.Oid == nil || row.What == ThreadWhatStash || row.What == ThreadWhatWorkspace || source.RunId != nil || source.AgentId != nil || source.Kind != ThreadSourceSession && source.Kind != ThreadSourceFolder || source.SidecarId != nil && *source.SidecarId != v.WriterSidecarId ||
 		source.Kind == ThreadSourceSession && (source.Session == "" || source.Harness == "") ||
 		source.Kind == ThreadSourceFolder && (source.Session != "" || source.Harness != "") {
@@ -56,9 +66,12 @@ func threadAttachedTarget(v *ThreadVersion) (attachedFinishTarget, error) {
 		return none, ErrThreadFolderRefused
 	}
 	repo := row.Where.Repository
+	if row.Where.Worktree != "" && row.Where.Worktree != repo {
+		// a session saves what is in the repository's own folder, and not what a linked worktree holds
+		return none, errThreadContainerBranch
+	}
 	relative, err := filepath.Rel(folder, repo)
-	if err != nil || !filepath.IsLocal(relative) || !filepath.IsAbs(repo) || filepath.Clean(repo) != repo ||
-		row.Where.Worktree != "" && row.Where.Worktree != repo {
+	if err != nil || !filepath.IsLocal(relative) || !filepath.IsAbs(repo) || filepath.Clean(repo) != repo {
 		return none, ErrThreadFolderRefused
 	}
 	return attachedFinishTarget{Thread: row.Id, Version: v.EntryId, Device: v.WriterSidecarId, Harness: source.Harness, Session: source.Session, Repository: repo}, nil
@@ -85,13 +98,42 @@ func (self *threadAttachedTask) preview(ctx context.Context, practice string, se
 	return step, nil
 }
 
+// Reserves the repository's session, and waits up to SessionReleaseWait for a Finish that holds it. A run's row closes on
+// its evidence while the run still checks the merge, so the person's next Finish in the repository often comes before the
+// session is free.
+func (self *threadAttachedRunner) reserve(ctx context.Context, target attachedFinishTarget) (*attachedFinishReservation, error) {
+	var expired chan struct{}
+	for {
+		reservation, err := self.host.reserveFinish(ctx, target)
+		var busy *attachedFinishBusy
+		if !errors.As(err, &busy) {
+			return reservation, err
+		}
+		if expired == nil {
+			expired = make(chan struct{})
+			stop := self.clock.AfterFunc(self.settings.SessionReleaseWait, func() { close(expired) })
+			defer stop()
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-expired:
+			return nil, ErrThreadSessionBusy
+		case <-busy.ended:
+		}
+	}
+}
+
 // Repeated inspection refreshes the same reservation without starting work.
 func (self *threadAttachedRunner) Inspect(ctx context.Context, version *ThreadVersion, practice string) (*ThreadFinishStep, error) {
 	target, err := threadAttachedTarget(version)
 	if err != nil {
 		return nil, err
 	}
-	reservation, err := self.host.reserveFinish(ctx, target)
+	reservation, err := self.reserve(ctx, target)
+	if errors.Is(err, ErrThreadSessionBusy) {
+		return nil, err
+	}
 	if err != nil || reservation == nil {
 		return nil, ErrThreadNoSession
 	}

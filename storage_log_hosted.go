@@ -295,7 +295,7 @@ func (self *ConfigSequencer) followRun(ctx context.Context, id Id, args *ConfigL
 			return nil, ErrConfigNotYetHosted
 		}
 		if err == nil {
-			err = self.writeRun(ctx, id, run, configAdoptArriving)
+			err = self.writeRun(ctx, id, run, configAdoptArriving, nil)
 		}
 		if err == nil {
 			return run, nil
@@ -328,7 +328,7 @@ func (self *ConfigSequencer) followRun(ctx context.Context, id Id, args *ConfigL
 	if !run.holds(args.Floor) {
 		return nil, ErrConfigHandoffLog
 	}
-	return run, self.writeRun(ctx, id, run, configAdoptArriving)
+	return run, self.writeRun(ctx, id, run, configAdoptArriving, nil)
 }
 
 // Whether the run reaches pin and has it.

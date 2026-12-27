@@ -515,6 +515,7 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 	calls := map[string]*regexp.Regexp{
 		"rememberAlternate":     regexp.MustCompile(`\.rememberAlternate\(`),
 		"InferSetModels":        regexp.MustCompile(`\.InferSetModels\(`),
+		"SetInferTaskPick":      regexp.MustCompile(`\.SetInferTaskPick\b`),
 		"SetModelsKey":          regexp.MustCompile(`\.SetModelsKey\(`),
 		"SetHarnessModelsKey":   regexp.MustCompile(`\bSetHarnessModelsKey\(`),
 		"DaemonMethodModelsSet": regexp.MustCompile(`\bDaemonMethodModelsSet\b`),
@@ -525,6 +526,7 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 		// its row, which refuses it to an agent's shell and calls nothing
 		"daemon_method_rules.go":        {"models.set"},
 		"infer_models.go":               {"SetModelsKey"},
+		"infer_picker_surface.go":       {"InferSetModels"},
 		"cli/cmd_harness_cache.go":      {"DaemonMethodModelsSet"},
 		"cli/harness_console_picker.go": {"DaemonMethodModelsSet"},
 		"harness_alternate.go":          {"SetModelsKey", "rememberAlternate"},
@@ -566,6 +568,13 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 			} else if !strings.Contains(text, "intent.kind != urHarnessIntentChoose") || !strings.Contains(text, "row.Acknowledge && !current.presented") ||
 				!strings.Contains(text, "sidecar.InferModelsChange{Picks: map[string]string{string(task): row.Id}, AcknowledgePair: row.Acknowledge}") {
 				t.Fatal("the picker edit lost its choice or changed fields")
+			}
+		case "infer_picker_surface.go":
+			// ur.io's page hands this one to its frame for the person's pick of a model. Nothing else in the core calls
+			// it, and it saves that pick alone.
+			if text := string(source); len(calls["InferSetModels"].FindAll(source, -1)) != 1 ||
+				!strings.Contains(text, "self.InferSetModels(ctx, &InferModelsChange{Picks: map[string]string{task: combination}})") || strings.Contains(text, "Egress") {
+				t.Fatal("the page's pick changes more than the pick")
 			}
 		case "harness_alternate.go":
 			// A provider edit is offered only by the second UI question. A tool, a one-time choice or a second

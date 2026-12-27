@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // REQUIRETLS admission and the sender's §14.5 delivery status, through an in-memory edge and MX.
 package sidecar_test

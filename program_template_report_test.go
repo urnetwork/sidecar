@@ -48,6 +48,28 @@ func TestProgramTemplateReportView(t *testing.T) {
 	}
 }
 
+// A rule that hurts, or costs more for nothing, can carry the pull request
+// that proposes its removal. A rule that helps, or whose effect the tasks
+// could not detect at the same cost, cannot (§41.19).
+func TestProgramTemplateReportRemoval(t *testing.T) {
+	for _, row := range []struct {
+		mode    string
+		verdict string
+		removes bool
+	}{{mode: "harm", verdict: "hurts", removes: true}, {mode: "cost", verdict: "costs more for nothing", removes: true}, {mode: "neutral", verdict: "no detectable difference", removes: false}, {mode: "gain", verdict: "helps", removes: false}} {
+		plan := testTemplateEvalPlan(t, 36, false, "model")
+		report, err := plan.evaluate(t.Context(), &testTemplateEvalWorker{mode: row.mode}, 6480, nil)
+		if err != nil || report.Verdict != row.verdict {
+			t.Fatalf("%s: %+v %v", row.mode, report, err)
+		}
+		version := &ProgramVersion{EntryId: NewId(), Program: &Program{Id: NewId(), Kind: ProgramKindTemplate, Template: &ProgramTemplate{Id: "evals"}}}
+		view, err := (&templateEvalSnapshot{entry: version.EntryId, program: version.Program.Id, plan: plan, report: report, removal: &ProgramTemplatePullStatus{Pull: "10", Ci: "pending"}}).view(version)
+		if row.removes != (err == nil) || row.removes && (view.Removal == nil || view.Removal.Pull != "10") {
+			t.Errorf("%s: its removal showed %+v, %v", row.verdict, view, err)
+		}
+	}
+}
+
 // Measure actual disjoint arms and attach the helping draft's own review.
 func TestProgramTemplateReportDraft(t *testing.T) {
 	original := testTemplateEvalPlan(t, 36, false, "model")

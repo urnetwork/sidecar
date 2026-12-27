@@ -254,7 +254,7 @@ func (self *ConfigState) checkRoleRightsBody(body *bridge.RoleRights, n uint64) 
 	}
 	row := self.roleRights[Id(body.GetRoleId())]
 	switch {
-	case body.GetReplacesAt() != row.GetAt():
+	case body.GetReplacesAt() != configRoleRightsRowAt(row):
 		return nil, 0, fmt.Errorf("%w: the role's rights changed since this was written", ErrConfigRule)
 	case len(memberIds) == 0:
 		return nil, 0, fmt.Errorf("%w: a RoleRights that changes nothing", ErrConfigRule)
@@ -307,11 +307,14 @@ func configCheckRoleRights(state *ConfigState, statement *configStatement) error
 	return configCheckOwnerSigned(state, statement)
 }
 
-// Refuses a recovery key's hand in a RoleRights, as its proposer or cosigner: the key counts for its member in an
-// AdminSet member's recovery and gives nobody a right. Nil for every other statement.
+// Refuses a recovery key's hand in a RoleRights or a RoleFollow, as its proposer or cosigner: the key counts for its
+// member in an AdminSet member's recovery and gives nobody a right. Nil for every other statement.
 func configCheckRoleRightsSigner(proposed *configStatement, signer ConfigSigner) error {
-	if proposed.signedType == bridge.SignedType_SIGNED_ROLE_RIGHTS && signer.Kind != ConfigSignerSidecar {
-		return fmt.Errorf("%w: only people's devices sign a RoleRights", ErrConfigAuthority)
+	switch proposed.signedType {
+	case bridge.SignedType_SIGNED_ROLE_RIGHTS, bridge.SignedType_SIGNED_ROLE_FOLLOW:
+		if signer.Kind != ConfigSignerSidecar {
+			return fmt.Errorf("%w: only people's devices sign a %s", ErrConfigAuthority, proposed.signedType)
+		}
 	}
 	return nil
 }

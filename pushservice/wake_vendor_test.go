@@ -332,6 +332,28 @@ func newTestFcmVendor(t *testing.T, server *testVendorServer, clock *sidecartest
 	return vendor, exchanges
 }
 
+// Neither vendor's token goes on to where an answer points, which net/http would hand it to on the same host.
+func TestVendorTokensFollowNoRedirect(t *testing.T) {
+	server := newTestVendorServer(t)
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	_, keyPem := testApnsKey(t)
+	apns := newTestApnsVendor(t, server, keyPem, clock)
+	fcm, _ := newTestFcmVendor(t, server, clock)
+	payload := &pushservice.WakePayload{TopicClass: "core", Version: 1}
+	for name, send := range map[string]func() *pushservice.WakeVendorResult{
+		"APNs": func() *pushservice.WakeVendorResult { return apns.Send(t.Context(), strings.Repeat("ab", 32), payload) },
+		"FCM":  func() *pushservice.WakeVendorResult { return fcm.Send(t.Context(), "synthetic-fcm-token", payload) },
+	} {
+		before := len(server.taken())
+		server.answer(testVendorAnswer{status: http.StatusTemporaryRedirect, header: map[string]string{"Location": server.server.URL + "/elsewhere"}})
+		result := send()
+		taken := server.taken()[before:]
+		if result.Outcome == pushservice.WakeVendorSent || len(taken) != 1 || taken[0].path == "/elsewhere" {
+			t.Errorf("%s: %+v after %d requests", name, result, len(taken))
+		}
+	}
+}
+
 // An FCM submission is a data message at high priority posted to the project's messages:send with an access
 // token the vendor exchanged for its own signed assertion, reused until 5 min before it lapses.
 func TestFcmVendorSendsADataMessage(t *testing.T) {

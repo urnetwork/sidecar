@@ -1,7 +1,7 @@
 // ur record export (RECORD.md section 9, RECORD-M6-07).
 //
 //	ur record export --log=<log> [--since=<time>] [--until=<time>] [--run=<id>] [--kind=<kinds>] [--bodies]
-//	                 [--format=<format>] [--out=<path>] [--follow]
+//	                 [--format=<format>] [--out=<path>] [--follow] [--network=<network>]
 //
 // Lines go to --out, a file this command creates and never replaces, or to stdout: never to a network address. A
 // plain jsonl export holds header fields alone and asks nothing. --bodies, --format ocsf or otel, and --follow carry
@@ -37,7 +37,7 @@ func init() {
 	registerUrRecordPart(&urRecordPart{
 		word: "export",
 		usage: []string{
-			"  ur record export --log=<log> [--since=<time>] [--until=<time>] [--run=<id>] [--kind=<kinds>] [--bodies] [--format=<format>] [--out=<path>] [--follow]",
+			"  ur record export --log=<log> [--since=<time>] [--until=<time>] [--run=<id>] [--kind=<kinds>] [--bodies] [--format=<format>] [--out=<path>] [--follow] [--network=<network>]",
 		},
 		run: runUrRecordExport,
 	})
@@ -46,6 +46,8 @@ func init() {
 
 // What an export asks for, as the methods take it.
 type urRecordExportParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network     string      `json:"network,omitempty"`
 	Log         string      `json:"log"`
 	SinceMillis int64       `json:"since_millis,omitempty"`
 	UntilMillis int64       `json:"until_millis,omitempty"`
@@ -80,11 +82,7 @@ type urRecordExportTarget interface {
 // The export request for params on the hosted record. A request that carries body data taints the runs of a harness
 // among the caller's ancestors first, and is refused when that taint fails.
 func (self *urDaemonNetwork) recordExportArgs(ctx context.Context, params *urRecordExportParams, pid int, confirmed bool, follow bool) (*sidecar.SidecarRecord, *sidecar.RecordExportArgs, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, nil, err
-	}
-	record, err := running.Record()
+	running, record, err := self.standingRecordOf(ctx, params.Network)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -215,7 +213,8 @@ func parseUrRecordKinds(text string) ([]uint32, error) {
 // Asks when the export carries body data or follows, then writes the lines the daemon answers.
 func runUrRecordExport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := &urRecordExportParams{
-		Log: urOptionString(options, "--log"), Bodies: urOptionBool(options, "--bodies"), Format: urOptionString(options, "--format"),
+		Network: urOptionString(options, "--network"), Log: urOptionString(options, "--log"),
+		Bodies: urOptionBool(options, "--bodies"), Format: urOptionString(options, "--format"),
 	}
 	format, ok := sidecar.RecordExportFormatNamed(params.Format)
 	if !ok {

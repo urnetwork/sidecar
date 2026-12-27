@@ -43,7 +43,7 @@ type socketStoreNamespace struct {
 
 var _ SocketNamespaceHooks = (*socketStoreNamespace)(nil)
 
-// See SocketNamespaceHooks: a sidecar's evs/store entry, marked network or island, with its store Genesis's hash, the
+// See SocketNamespaceHooks: a sidecar's evs/store entry, marked network, island or moved, with its store Genesis's hash, the
 // evs-store protocol, and a claim whose store_genesis is the entry's. The registration path has checked the claim's
 // other fields and, where the view holds the key, its signature; no listen verdict is passed.
 func (self *socketStoreNamespace) ValidateListen(ctx context.Context, check *SocketListenCheck) error {
@@ -54,10 +54,8 @@ func (self *socketStoreNamespace) ValidateListen(ctx context.Context, check *Soc
 		return fmt.Errorf("%w: only a sidecar holds a store", ErrSocketListenRefused)
 	}
 	registration := check.Registration
-	switch registration.AppMode {
-	case sidecar.SocketStoreAppModeNetwork, sidecar.SocketStoreAppModeIsland:
-	default:
-		return fmt.Errorf("%w: app_mode is neither network nor island", ErrSocketListenRefused)
+	if !sidecar.SocketStoreAppModeValid(registration.AppMode) {
+		return fmt.Errorf("%w: app_mode is not network, island or moved", ErrSocketListenRefused)
 	}
 	if len(registration.StoreGenesis) != self.format.StoreGenesisByteCount {
 		return fmt.Errorf("%w: store_genesis is not a Genesis hash", ErrSocketListenRefused)

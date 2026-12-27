@@ -122,6 +122,64 @@ type DaemonGitBackends struct {
 	SupportLog SupportLogWriter
 }
 
+// The settings the backends' git runs with.
+func (self *DaemonGitBackends) gitSettings() *GitSettings {
+	if self.Settings == nil {
+		return DefaultGitSettings()
+	}
+	return self.Settings
+}
+
+// The hosted network name names on call, "" for §5.8's.
+func (self *DaemonGitBackends) networkFor(call *DaemonCall, name string) (DaemonGitNetwork, error) {
+	if self.Network != nil {
+		return self.Network(call, name)
+	}
+	if call.Sidecar == nil {
+		return nil, errors.New("no network is hosted for the call")
+	}
+	return call.Sidecar, nil
+}
+
+// A worktree directory's file system, and what closes it.
+func (self *DaemonGitBackends) openDirectory(dir string) (GitFileSystem, func() error, error) {
+	if self.FileSystem != nil {
+		return self.FileSystem(dir)
+	}
+	return NewGitOsFileSystem(dir, nil)
+}
+
+// Taints the runs a call comes from, by its process's id, before what an untrusted push brought is read.
+func gitDaemonTaint(ctx context.Context, network DaemonGitNetwork, pid int) error {
+	if network == nil || pid <= 0 {
+		return errors.New("the caller's process cannot be read, so nothing untrusted is fetched")
+	}
+	return network.TaintAncestorRuns(ctx, pid)
+}
+
+// How a call's worktree reaches remote's repo on network: its evs client, once the guard admits a harness run's call to
+// the whole repo; the caller's runs tainted, then the worktree marked, before what an untrusted push brought lands.
+// directory is GitEvsArgs.Directory.
+func gitDaemonConnection(ctx context.Context, call *DaemonCall, network DaemonGitNetwork, remote *GitRemoteUrl, directory string, fileSystem GitFileSystem) (*GitEvsArgs, error) {
+	client := network.EvsClient()
+	if client == nil {
+		return nil, ErrGitNotConnected
+	}
+	if err := call.admitRepo(ctx, client.Repo(remote.RepoId)); err != nil {
+		return nil, err
+	}
+	pid := 0
+	if call.Hello != nil {
+		pid = int(call.Hello.PeerPid)
+	}
+	return &GitEvsArgs{Evs: client, Directory: directory, Taint: func(ctx context.Context) error {
+		if err := gitDaemonTaint(ctx, network, pid); err != nil {
+			return err
+		}
+		return gitMarkUntrusted(fileSystem)
+	}}, nil
+}
+
 // git.run's params.
 type DaemonGitRunParams struct {
 	// git's argv after git.
@@ -175,6 +233,15 @@ func gitFindWorktree(dir string) string {
 		}
 		at = parent
 	}
+}
+
+// The directory a clone run in dir makes, as git reads its argument: an absolute one is itself, any other lies under dir.
+func gitDaemonCloneDirectory(dir string, name string) string {
+	name = filepath.FromSlash(name)
+	if filepath.IsAbs(name) {
+		return filepath.Clean(name)
+	}
+	return filepath.Join(dir, name)
 }
 
 // The network remote's <net> names, where args name a remote: clone's and init's, else the worktree's own.
@@ -261,28 +328,10 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 	if backends == nil {
 		backends = &DaemonGitBackends{}
 	}
-	settings := backends.Settings
-	if settings == nil {
-		settings = DefaultGitSettings()
-	}
+	settings := backends.gitSettings()
 	fallbackSupportLog := backends.SupportLog
 	if fallbackSupportLog == nil && backends.Instance != nil {
 		fallbackSupportLog = backends.Instance.supportLog
-	}
-	networkOf := backends.Network
-	if networkOf == nil {
-		networkOf = func(call *DaemonCall, name string) (DaemonGitNetwork, error) {
-			if call.Sidecar == nil {
-				return nil, errors.New("no network is hosted for the call")
-			}
-			return call.Sidecar, nil
-		}
-	}
-	fileSystemOf := backends.FileSystem
-	if fileSystemOf == nil {
-		fileSystemOf = func(dir string) (GitFileSystem, func() error, error) {
-			return NewGitOsFileSystem(dir, nil)
-		}
 	}
 	decode := func(call *DaemonCall, params any) error {
 		if len(call.Params) == 0 {
@@ -293,7 +342,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		return decoder.Decode(params)
 	}
 	countsOf := func(call *DaemonCall, network string) (*GitUnsupportedCounts, error) {
-		held, err := networkOf(call, network)
+		held, err := backends.networkFor(call, network)
 		if err != nil {
 			return nil, err
 		}
@@ -325,7 +374,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		worktree := dir
 		switch parsed.Command {
 		case "clone":
-			worktree = filepath.Join(dir, filepath.FromSlash(gitCloneDirectory(parsed.Args)))
+			worktree = gitDaemonCloneDirectory(dir, gitCloneDirectory(parsed.Args))
 			fallthrough
 		case "init":
 			if err := os.MkdirAll(worktree, 0o755); err != nil {
@@ -340,7 +389,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 				return &DaemonGitRunResult{Stderr: "fatal: ur " + gitFrontName(params.Jj) + " runs at a worktree's top directory: run it in " + worktree + "\n", ExitCode: 128}, nil
 			}
 		}
-		opened, err := openGitWorktree(worktree, fileSystemOf)
+		opened, err := openGitWorktree(worktree, backends.openDirectory)
 		if err != nil {
 			return nil, err
 		}
@@ -353,45 +402,27 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		// the network a command's commits and fetches take: the worktree's remote's, else §5.8's
 		var network DaemonGitNetwork
 		if name := gitDaemonRemoteNetwork(ctx, parsed, fileSystem, settings); name != "" {
-			network, _ = networkOf(call, name)
+			network, _ = backends.networkFor(call, name)
 		} else {
-			network, _ = networkOf(call, params.Network)
-		}
-		taint := func(ctx context.Context, held DaemonGitNetwork) error {
-			if held == nil || pid <= 0 {
-				return errors.New("the caller's process cannot be read, so nothing untrusted is fetched")
-			}
-			return held.TaintAncestorRuns(ctx, pid)
+			network, _ = backends.networkFor(call, params.Network)
 		}
 		if gitWorktreeUntrusted(fileSystem) {
-			if err := taint(ctx, network); err != nil {
+			if err := gitDaemonTaint(ctx, network, pid); err != nil {
 				return nil, fmt.Errorf("%w: %w", errGitDaemonUntrusted, err)
 			}
 		}
 		transferNetwork := network
 		connect := func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
-			held, err := networkOf(call, remote.Network)
+			held, err := backends.networkFor(call, remote.Network)
 			if err != nil {
 				return nil, err
 			}
 			transferNetwork = held
-			client := held.EvsClient()
-			if client == nil {
-				return nil, ErrGitNotConnected
-			}
-			if err := call.admitRepo(ctx, client.Repo(remote.RepoId)); err != nil {
-				return nil, err
-			}
-			return &GitEvsArgs{Evs: client, Directory: opened.mainDirectory, Taint: func(ctx context.Context) error {
-				if err := taint(ctx, held); err != nil {
-					return err
-				}
-				return gitMarkUntrusted(fileSystem)
-			}}, nil
+			return gitDaemonConnection(ctx, call, held, remote, opened.mainDirectory, fileSystem)
 		}
 		runArgs := &GitRunArgs{
 			FileSystem: fileSystem, Dir: worktree, Settings: settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect,
-			Worktrees: gitDaemonWorktrees(opened, worktree, fileSystemOf),
+			Worktrees: gitDaemonWorktrees(opened, worktree, backends.openDirectory),
 		}
 		if network != nil {
 			if identity := network.Identity(); identity != nil {
@@ -420,7 +451,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		}
 		result := GitRun(ctx, runArgs)
 		recordGitDaemonTransfer(transferNetwork, fallbackSupportLog, strings.TrimPrefix(parsed.Command, "git "), result.ExitCode)
-		stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, settings.OutputByteCount)
+		stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, settings.OutputByteCount, nil)
 		return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
 	}
 	status := func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -443,7 +474,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		if err := decode(call, params); err != nil {
 			return nil, errors.New("git.front takes network and jj alone")
 		}
-		held, err := networkOf(call, params.Network)
+		held, err := backends.networkFor(call, params.Network)
 		if err != nil {
 			return nil, err
 		}
@@ -456,7 +487,8 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		return &DaemonGitFrontResult{Jj: jj}, err
 	}
 	return []*DaemonMethod{
-		{Name: DaemonMethodGitRun, Handler: run},
+		// a clone, a fetch and a push are as long as the history they move
+		{Name: DaemonMethodGitRun, Long: true, Handler: run},
 		{Name: DaemonMethodGitStatus, Handler: status},
 		{Name: DaemonMethodGitFront, Handler: front},
 	}

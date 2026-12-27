@@ -63,7 +63,7 @@ func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *Infer
 		self.tried = append(self.tried, selection.Name)
 	}
 	watched, cacheBody := harnessWatchCacheBody(ctx)
-	child, cancel := context.WithCancel(watched)
+	child, cancel := context.WithCancel(self.agent.scheduledContext(watched))
 	attempt := &harnessTurnAttempt{charge: call.turnCharge, selection: selection, hold: hold, hedge: hedge, cancel: cancel, cacheBody: cacheBody,
 		key: harnessTiming(selection.Entry, self.tokens)}
 	attempt.key.effort = selection.Effort
@@ -76,6 +76,10 @@ func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *Infer
 		}
 	}
 	call.cacheTaskType = self.agent.spec.Task
+	call.programUse = nil
+	if !hedge {
+		call.programUse = self.agent.programUse()
+	}
 	call.cacheFirstTokenP95 = self.router.tokenTimes.delay(attempt.key, selection.Entry, self.agent.harness.settings)
 	call.cacheBypassFanout = hedge
 	if !hedge && self.agent.run != nil {
@@ -87,12 +91,14 @@ func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *Infer
 	}
 	// Check each actual destination, including an alternate or a hedge.
 	checked := self.agent.liveCheckRequest(&call, selection)
+	self.agent.noteRedactedHistory(child, &call, checked)
 	events, err := self.router.inferObserved(child, checked, expected, &attempt.observed)
 	if err != nil {
 		cancel()
 		hold.release()
 		return nil, err
 	}
+	attempt.observed.maskedFrom(&call, checked)
 	attempt.events = events
 	attempt.started = self.agent.harness.clock.Now()
 	if hedge {
@@ -399,6 +405,7 @@ func (self *harnessAgent) noteHedge(usage *InferUsage, opened bool) {
 // Distinguish a person's provider decision from capacity, a race and a
 // one-time alternate. No signed decision is changed by this notification.
 func (self *harnessTurnRoute) moveNotice(hedge bool, provider string, primary string) string {
+	provider, primary = inferProviderWord(provider), inferProviderWord(primary)
 	if hedge && provider == primary {
 		return fmt.Sprintf("A second verified instance at %s answered", provider)
 	}
@@ -407,11 +414,11 @@ func (self *harnessTurnRoute) moveNotice(hedge bool, provider string, primary st
 	}
 	switch self.moveReason {
 	case "provider_stopped":
-		return fmt.Sprintf("%s answered because %s was stopped", provider, primary)
+		return fmt.Sprintf("%s answered: %s was stopped", provider, primary)
 	case "provider_paused":
-		return fmt.Sprintf("%s answered because %s was paused", provider, primary)
+		return fmt.Sprintf("%s answered: %s was paused", provider, primary)
 	default:
-		return fmt.Sprintf("%s answered because %s was busy", provider, primary)
+		return fmt.Sprintf("%s answered: %s was busy", provider, primary)
 	}
 }
 

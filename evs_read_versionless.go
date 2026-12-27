@@ -77,7 +77,12 @@ func (self *EvsRepo) ReadVersion(ctx context.Context, args *EvsReadArgs, out io.
 	if err != nil {
 		return nil, err
 	}
-	return self.readFile(ctx, refId, args, args.Fresh, out, false)
+	out, opened := self.searchOpenedReader(refId, args, out)
+	info, err := self.readFile(ctx, refId, args, args.Fresh, out, false)
+	if err == nil && info != nil && opened != nil {
+		opened(info)
+	}
+	return info, err
 }
 
 // Each listed file's versioning, read from its newest version, ReadMaxPathCount paths a round. A child with no

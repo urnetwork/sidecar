@@ -75,11 +75,6 @@ func computeUsdcRequestPruneRun(env operator.Env, ctx context.Context, settings 
 	if err != nil {
 		return err
 	}
-	before := clock.Now().Add(-settings.ChargeRetention)
-	for {
-		deleted, err := model.ComputeUsdcRequestPrune(env, ctx, before, settings.RecoverBatchRowCount)
-		if err != nil || deleted < int64(settings.RecoverBatchRowCount) {
-			return err
-		}
-	}
+	_, err = controller.ComputeUsdcRequestsPrune(env, ctx, settings, clock.Now())
+	return err
 }

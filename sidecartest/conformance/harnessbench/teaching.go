@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -16,6 +17,9 @@ import (
 type TeacherReleaseSettings struct {
 	// Maximum nano-USD per family per release. Non-positive disables new proposals.
 	BudgetNanoUsd uint64
+	// The pack the family's models run on now, as its JSON. A new pack may add text the model reads on every call only
+	// by cutting as much of this one's (§31.10). Empty for a family without one.
+	ShippedPack string
 }
 
 // About one thousand dollars per model family (§31.10).
@@ -28,6 +32,7 @@ type TeacherRelease struct {
 	family  string
 	release string
 	room    uint64
+	shipped string
 }
 
 // Open a fresh family account only for a new release.
@@ -35,7 +40,50 @@ func NewTeacherRelease(family, release string, settings *TeacherReleaseSettings)
 	if settings == nil {
 		settings = DefaultTeacherReleaseSettings()
 	}
-	return &TeacherRelease{family: family, release: release, room: settings.BudgetNanoUsd}
+	return &TeacherRelease{family: family, release: release, room: settings.BudgetNanoUsd, shipped: settings.ShippedPack}
+}
+
+// What the checks read of a pack, under the names its signed form gives the fields.
+type teacherPackText struct {
+	Effort   string                        `json:"effort"`
+	Workflow string                        `json:"workflow"`
+	Skills   []sidecar.HarnessTeacherSkill `json:"skills"`
+}
+
+// The words of text a pack repeats on every call: the workflow and each skill's line. A body loads only when the model
+// asks, and §31.14.1 names a worked example, as a skill, as what a pack prefers to such text, so neither counts.
+func (self *teacherPackText) repeatedWords() int {
+	words := len(strings.Fields(self.Workflow))
+	for _, skill := range self.Skills {
+		words += len(strings.Fields(skill.Name + " " + skill.WhenToRead))
+	}
+	return words
+}
+
+// Holds a proposed pack to the checks of §31.14.1 before any run of it. A refusal names the part to correct. Each skill
+// needs a body and one line that says when to read it, which its own name does not, and the pack may add no more
+// always-on text than it cuts from the shipped one.
+func (self *TeacherRelease) checkPack(pack *teacherPackText) error {
+	for _, skill := range pack.Skills {
+		file := "skills/" + skill.Name
+		if !skill.NamesSituation() {
+			return &ImprovementRefusal{File: file, Reason: "give this skill one line naming it and when to use it", CanCorrect: true}
+		}
+		if strings.TrimSpace(skill.Body) == "" {
+			return &ImprovementRefusal{File: file, Reason: "empty skill body", CanCorrect: true}
+		}
+	}
+	if self.shipped == "" {
+		return nil
+	}
+	var shipped teacherPackText
+	if err := json.Unmarshal([]byte(self.shipped), &shipped); err != nil {
+		return errors.New("invalid shipped pack")
+	}
+	if shipped.repeatedWords() < pack.repeatedWords() {
+		return &ImprovementRefusal{File: "workflow", Reason: "cut as much repeated text as you add", CanCorrect: true}
+	}
+	return nil
 }
 
 // Only named training fixtures, never run records or members' requests.
@@ -100,11 +148,12 @@ func (self *TeacherRelease) Measure(ctx context.Context, model *ModelCalibration
 		return nil, errors.New("empty teaching proposal")
 	}
 	if setting == "teacher_pack" {
-		var header struct {
-			Effort string `json:"effort"`
-		}
-		if json.Unmarshal([]byte(proposal.Content), &header) != nil || header.Effort != model.selectedEffort {
+		var pack teacherPackText
+		if json.Unmarshal([]byte(proposal.Content), &pack) != nil || pack.Effort != model.selectedEffort {
 			return nil, errors.New("teacher pack does not match the swept effort")
+		}
+		if err := self.checkPack(&pack); err != nil {
+			return nil, err
 		}
 	}
 	openings := &teacherOpenings{}

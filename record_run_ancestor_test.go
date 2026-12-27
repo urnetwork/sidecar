@@ -56,7 +56,7 @@ func TestTaintAncestorRunsTaintsHarnessRuns(t *testing.T) {
 }
 
 // TaintRecorded answers false for an id with no file and no taint, where Tainted answers true; List reads each file;
-// SetProcess moves a run and keeps its taint.
+// SetProcess moves a run and keeps its taint, and SetHarnessVersion changes the version alone.
 func TestRunStoreBinderReads(t *testing.T) {
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	ctx := context.Background()
@@ -74,9 +74,20 @@ func TestRunStoreBinderReads(t *testing.T) {
 	if err := runs.SetProcess(ctx, run.RunId, ProcessIdentity{Pid: 30, StartMillis: 300}); err != nil {
 		t.Fatal(err)
 	}
+	for _, version := range []string{"2.1.333", "2.1.334", "2.1.334"} {
+		if err := runs.SetHarnessVersion(ctx, run.RunId, version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := runs.SetHarnessVersion(ctx, unknown, "2.1.334"); !errors.Is(err, ErrRunUnknown) {
+		t.Errorf("a version of a run with no file: %v", err)
+	}
 	files, err := runs.List(ctx)
 	if err != nil || len(files) != 1 {
 		t.Fatalf("List: %v %v", files, err)
+	}
+	if files[0].HarnessVersion != "2.1.334" || files[0].Harness != "claude" {
+		t.Errorf("the run's harness: %+v", files[0])
 	}
 	if files[0].ProcessId != 30 || files[0].ProcessStartMillis != 300 || !files[0].Tainted || files[0].SessionIds[0] != "s1" {
 		t.Errorf("the run's file: %+v", files[0])

@@ -314,7 +314,7 @@ func storageRepoAdminIs(repo *protocol.AclRepo, sidecarId Id) bool {
 // asked for again.
 func storageMergeNotWhole(err error) bool {
 	refusal, ok := EvsErrorOf(err)
-	return ok && !storageMigrateRetryableRepoError(err) &&
+	return ok && !StoreUnanswered(err) &&
 		(refusal.Status == http.StatusConflict && refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING || storageUpgradeNoRepo(err))
 }
 

@@ -29,7 +29,7 @@ type enclaveHoldDirectory interface {
 	holdStands(ctx context.Context, network sidecar.Id) (bool, error)
 }
 
-// See enclaveHoldDirectory. An incarnation already stopping isn't among them: Upkeep finishes it, as any other's.
+// See enclaveHoldDirectory. An incarnation already stopping isn't among them: ReconcileBalanceStops finishes it, as any other's.
 func (self *EnclaveStore) heldIncarnations(ctx context.Context, network *sidecar.Id, limit int, after *EnclaveIncarnation) ([]EnclaveIncarnation, error) {
 	var from EnclaveIncarnation
 	if after != nil {
@@ -54,6 +54,29 @@ func (self *EnclaveStore) heldIncarnations(ctx context.Context, network *sidecar
 		return err
 	}, operator.DbReadOnly, operator.DbRetryNone)
 	return refs, err
+}
+
+// The incarnations sql answers, each as its network, enclave and number.
+func enclaveIncarnationQuery(ctx context.Context, db operator.DbQuerier, sql string, args ...any) ([]EnclaveIncarnation, error) {
+	rows, err := db.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	refs := []EnclaveIncarnation{}
+	for rows.Next() {
+		var ref EnclaveIncarnation
+		var incarnation int64
+		if err := rows.Scan(&ref.NetworkId, &ref.EnclaveId, &incarnation); err != nil {
+			return nil, err
+		}
+		ref.Incarnation = uint64(incarnation)
+		if incarnation <= 0 || !ref.valid() {
+			return nil, ErrEnclaveInvalid
+		}
+		refs = append(refs, ref)
+	}
+	return refs, rows.Err()
 }
 
 // See enclaveHoldDirectory. The committed row, never its projection.

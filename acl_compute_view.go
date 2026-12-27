@@ -11,7 +11,7 @@
 //	fetch         on, through auto egress (Q-FETCH-2)
 //	calendar      on, through auto egress (§23)
 //	connect       on, every service, service_call offered, members' own definitions, through auto egress (§25)
-//	support       egress on, agents writing and attaching the log (§28.6)
+//	support       egress on, agents writing and attaching the log, no grant for the indexer enclave's reports (§28.6)
 //	approvals     one switch for the classifier, on by default (§27.10, QD-1676)
 //	disclosures   the network's acknowledgments, none by default (§2.8, CO-41), CTRUST-M12-02's to verify
 //	history       a member's share of the network's storage, auto (Q-CTXH-16)
@@ -36,6 +36,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The device has not read its network's verified config head yet, so it cannot say what the compute block allows.
@@ -72,6 +73,20 @@ func (self *Sidecar) ComputePolicy() (*ComputePolicyView, error) {
 	return view, nil
 }
 
+// Whether the policy installed here is of an older head than the one this device has applied, whose own is on its way.
+func (self *Sidecar) computePolicyInstalling() bool {
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return false
+	}
+	engine, client := follower.StandingPolicy()
+	if engine == nil || client == nil || client.Fork() != nil {
+		return false
+	}
+	installed, state := engine.installed.Load(), client.State()
+	return installed != nil && installed.local != nil && state != nil && installed.state.Pin().GetVersion() < state.Pin().GetVersion()
+}
+
 // Reads effective signed config and its installed local ACL policy at one exact pin.
 func (self *Sidecar) computePolicySnapshot() (*ConfigState, *aclEngineInstall, error) {
 	identity := self.Identity()
@@ -99,6 +114,19 @@ func (self *Sidecar) computePolicySnapshot() (*ConfigState, *aclEngineInstall, e
 		return nil, nil, ErrComputePolicyUnread
 	}
 	return state, installed, nil
+}
+
+// computePolicySnapshot for a model call, which waits out the installing of this device's head (settledPolicy).
+func (self *Sidecar) settledPolicySnapshot(ctx context.Context) (state *ConfigState, installed *aclEngineInstall, returnErr error) {
+	var settings *ModelsKeySettings
+	if self.settings != nil {
+		settings = self.settings.ModelsKey
+	}
+	returnErr = self.settledPolicy(ctx, settings, func() (err error) {
+		state, installed, err = self.computePolicySnapshot()
+		return err
+	})
+	return state, installed, returnErr
 }
 
 // Read the view and the policy for automatic approvals together. A new base takes effect before its local policy
@@ -155,8 +183,9 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 	}
 	models.Egress = self.block.ModelEgress
 	models.Residency = self.block.Residency
-	// An ordinary policy edit can be an Admin's. There is no separate Owner attestation on this version, and where the
-	// network is billed is not the policy's to say (Sidecar.computeNetworkModels).
+	// An ordinary policy edit can be an Admin's, so the block alone never proves the Owner's approval, which
+	// sidecarComputeBlockSource reads from who signed it. Where the network is billed is not the policy's to say either
+	// (Sidecar.computeNetworkModels).
 	models.AnonymousEu = self.block.AnonymousEu != nil && *self.block.AnonymousEu
 	models.Tiers = slices.Clone(self.block.Tiers)
 	models.PrivateNamedOnly = self.block.Tiers == nil && self.block.AnonymousPrivate != nil && !*self.block.AnonymousPrivate
@@ -339,6 +368,8 @@ type ComputeSupportPolicy struct {
 	Egress string
 	Agents bool
 	Logs   bool
+	// The network's grant of its indexer enclave's reports, nil for none. Not a narrowing: nothing else lets them go.
+	Indexer *AclComputeSupportIndexer
 }
 
 // Support: egress on, agents writing and attaching the log, unless the block says.
@@ -356,6 +387,7 @@ func (self *ComputePolicyView) Support() *ComputeSupportPolicy {
 	if self.block.Support.Logs != nil {
 		support.Logs = *self.block.Support.Logs
 	}
+	support.Indexer = self.block.Support.Indexer
 	return support
 }
 
@@ -429,19 +461,37 @@ func (self *Sidecar) computeNetworkModels(view *ComputePolicyView) *ComputeNetwo
 	return models
 }
 
+// Whether signerId is a device of the network's Owner that may write the config: a config writer's at this state, its
+// member an Owner here. What the Owner's anonymous_eu needs of the device whose push turned it on (QD-2143): one an
+// Admin turned on is nobody's approval, whoever saves the policy after, until an Owner turns it off and on again, and
+// an Owner's ends when the device loses its standing or its member the role.
+func (self *ConfigState) isOwnersConfigWriter(signerId Id) bool {
+	if signerId == (Id{}) || self.base == nil || !self.IsConfigWriter(signerId) {
+		return false
+	}
+	memberId, untagged := configRowMember(self.sidecars[signerId])
+	return untagged && self.members[memberId].GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER
+}
+
 // The network's floor and providers for INFER's router (InferComputeBlockSource), read at each check.
 type sidecarComputeBlockSource struct {
 	sidecar *Sidecar
 }
 
 // See InferComputeBlockSource: ErrComputePolicyUnread until the device has read its head, which refuses every remote
-// call and never a local one.
+// call and never a local one. A statement moves the head a moment before its policy is installed, and a call made in
+// that moment waits for the policy.
 func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context) (*ComputeNetworkModels, error) {
-	view, err := self.sidecar.ComputePolicy()
+	state, installed, err := self.sidecar.settledPolicySnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
+	view := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy))
 	models := self.sidecar.computeNetworkModels(view)
+	if models.AnonymousEu && self.sidecar.ConfigFollower().approvalPolicyCurrent(state, installed.local) {
+		models.ownerApprovedAnonymousEu = state.isOwnersConfigWriter(installed.local.anonymousEuSignerId)
+		models.unapprovedAnonymousEu = !models.ownerApprovedAnonymousEu
+	}
 	if device, ok := any(self.sidecar).(interface{ pausedDirectProviders() []string }); ok {
 		models.DirectPaused = device.pausedDirectProviders()
 	}

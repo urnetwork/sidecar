@@ -21,9 +21,9 @@
 //	           by a DELETE naming its LastModified (DESIGN-DETAILS 14.2.5, QD-765). A slot id a dead record lists may
 //	           name an object a committed push holds: an honest retoken's, which took over its refused statement's
 //	           object under its own origin, or a committed version's that a refused push listed again (14.1's A and
-//	           B), and neither is the dead record's own. While EvacuatorSettings.DeleteDeadSlots is off, in the
-//	           release that brings origins, none is queued and every one stays, counted (14.2.8's interim, QD-766),
-//	           a leak of objects of at most 8 KiB that loses no key
+//	           B), and neither is the dead record's own. With EvacuatorSettings.DeleteDeadSlots off, the
+//	           brake, none is queued and every one stays, counted: a leak of objects of at most 8 KiB that loses no
+//	           key
 //	pending    the ref's fence is raised, one head CAS with fence_ms, and the record resolved again on the fenced
 //	           head. While this process's clock is unsure no fence is raised and the record stays. A ref with no
 //	           head is fenced by a placeholder head created with its fence raised (DESIGN-DETAILS 2.2.3)
@@ -69,7 +69,9 @@ type evacuateRepoAction int
 const (
 	// Resolve each record, and move the kept ones.
 	evacuateRepoMove evacuateRepoAction = iota + 1
-	// An unheld repo in shredding or shredded, or moved with its frees begun: its records are dropped.
+	// An unheld repo in shredding or shredded, or moved with its frees begun: its records are dropped. moved is a
+	// source's tombstone for the store's life: every route answers for the destination, which holds each object, so
+	// its records keep no other repo's minute.
 	evacuateRepoDrop
 	// A held repo whose removal has taken its history: its records go to the hold's folder.
 	evacuateRepoSetAside
@@ -306,7 +308,11 @@ func (self *evacuateRun) resolveRecord(minute *evacuateMinute, place *protocol.E
 	}
 	repo, err := self.repoOf(record.RepoId, minute.minute)
 	if err != nil || repo == nil {
-		self.alarm("evacuate_repo_place", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s is of a repo place/ does not name here: it stays", minute.minute, self.clusterId)
+		// alarmed only on what place/ says: a read of it that the store did not answer says nothing of the repo, and
+		// fails the run as any unanswered read does
+		if err == nil || errors.Is(err, sidecar.ErrEvsRepoNotPlaced) || errors.Is(err, sidecar.ErrEvsRepoPlaceInvalid) {
+			self.alarm("evacuate_repo_place", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s is of a repo place/ does not name here: it stays", minute.minute, self.clusterId)
+		}
 		wait("place/", err)
 		return
 	}

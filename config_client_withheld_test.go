@@ -111,24 +111,20 @@ func (self *testWithheldProjection) ReadConfigProjection(ctx context.Context, af
 		return self.held, self.release, self.withheldFrom
 	}()
 	if withheldFrom != 0 {
-		served := &sidecar.ConfigProjection{SignedGenesis: projection.SignedGenesis, Rows: projection.Rows, More: projection.More}
-		for _, entryBytes := range projection.Entries {
-			entry := &bridge.AuthEntry{}
-			if err := proto.Unmarshal(entryBytes, entry); err != nil {
-				return nil, err
-			}
-			if withheldFrom <= entry.GetN() {
-				served.More = false
-				break
-			}
-			chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
+		if projection, err = testWithheldCut(projection, withheldFrom); err != nil {
+			return nil, err
+		}
+		if end := min(after, withheldFrom-1); len(projection.Entries) == 0 && 0 < end {
+			// the entry the answers end at, below after where they are cut there, as a holder names it
+			held, err := self.reader.ReadConfigProjection(ctx, end-1)
 			if err != nil {
 				return nil, err
 			}
-			served.Entries = append(served.Entries, entryBytes)
-			served.Tip = &bridge.AuthPin{Version: entry.GetN(), Chain: chain[:]}
+			if held, err = testWithheldCut(held, withheldFrom); err != nil {
+				return nil, err
+			}
+			projection.Tip = held.Tip
 		}
-		projection = served
 	}
 	if !held {
 		return projection, nil
@@ -140,6 +136,28 @@ func (self *testWithheldProjection) ReadConfigProjection(ctx context.Context, af
 		return nil, ctx.Err()
 	}
 	return projection, nil
+}
+
+// A page without its entries from withheldFrom on, its tip its last entry's, none on a page left with none.
+func testWithheldCut(projection *sidecar.ConfigProjection, withheldFrom uint64) (*sidecar.ConfigProjection, error) {
+	served := &sidecar.ConfigProjection{SignedGenesis: projection.SignedGenesis, Rows: projection.Rows, More: projection.More}
+	for _, entryBytes := range projection.Entries {
+		entry := &bridge.AuthEntry{}
+		if err := proto.Unmarshal(entryBytes, entry); err != nil {
+			return nil, err
+		}
+		if withheldFrom <= entry.GetN() {
+			served.More = false
+			break
+		}
+		chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
+		if err != nil {
+			return nil, err
+		}
+		served.Entries = append(served.Entries, entryBytes)
+		served.Tip = &bridge.AuthPin{Version: entry.GetN(), Chain: chain[:]}
+	}
+	return served, nil
 }
 
 // The head_alarms withheld a client raised, each one's evidence, and a channel closed at the first.

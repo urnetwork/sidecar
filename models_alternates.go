@@ -65,6 +65,12 @@ func (self *harnessModelsLimits) checkAlternateNames(name string, names []string
 // Resolve against the base catalog. A stopped primary may still have an approved
 // alternate. Only the alternate needs to be callable for this selection.
 func inferAlternateCall(catalog *InferCatalog, name string, alternate string) (*InferCall, error) {
+	// The broker's catalog holds no subscription, so say why before a listed model is called unknown.
+	for _, named := range []string{name, alternate} {
+		if parsed, err := InferParseModelName(named, catalog.settings); err == nil && planLoginIdKnown(parsed.Provider) {
+			return nil, fmt.Errorf("%w: %s is a subscription's model, which has one provider and takes no alternates", ErrModelsKeyInvalid, named)
+		}
+	}
 	primary, err := catalog.Resolve(name, "")
 	if err != nil {
 		return nil, err

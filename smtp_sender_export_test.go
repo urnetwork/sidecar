@@ -5,7 +5,21 @@
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"strings"
+)
+
+// Has a hosted selector sign only once authority, standing for the root's name servers, serves its key.
+func (self *SmtpDkimKeys) SetAuthorityForTest(root string, authority func(ctx context.Context, name string, rrtype uint16) ([]string, error)) {
+	self.SetDomainAnswers(&SmtpDkimDomainAnswers{Root: strings.TrimSuffix(root, "."), authority: authority})
+}
+
+// Has a custom domain's selector sign only once authority, standing for zone's name servers, serves its key and doh
+// answers it at the domain, as the desktop's mail installs them.
+func (self *SmtpDkimKeys) SetDelegatedAnswersForTest(root string, zone string, doh SmtpDohForwarder, authority func(ctx context.Context, name string, rrtype uint16) ([]string, error)) {
+	self.SetDomainAnswers(&SmtpDkimDomainAnswers{Root: root, Doh: doh, zone: zone, authority: authority})
+}
 
 // What one connection is asked to send.
 type SmtpConnectionArgsForTest = smtpConnectionArgs

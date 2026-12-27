@@ -20,6 +20,10 @@
 //	  <repo>/cache/dir/<name>                       a directory's listing a List verified: its rows' names and kinds,
 //	                                                the head, erasure pin and read record it was listed at, replaced at
 //	                                                each listing; keyed as ver/'s names are
+//	  <repo>/cache/erasures                         the repo's ERASEs as the last read of its erasure ref verified them,
+//	                                                without their keys, and the head read (evs_erase_offline.go)
+//	  <repo>/cache/destroyed                        what this device learned was erased or dropped, and what of it is still
+//	                                                to leave the cache (evs_mirror_cache_destroyed.go)
 //	  cache/index/<page>                            the index: each file's size, coarse last access and pins
 //	  cache/key                                     the key a version's name is keyed under, and the page count
 //	  cache/offline                                 the repos the person keeps offline
@@ -32,6 +36,7 @@
 //	list     List's verified listing of a directory at the newest head (evs_list.go): its rows as evs folds them, which a
 //	         List away from the holder answers from (evs_list_offline.go; QD-1886). A listing under a prefix rule, of
 //	         the listeners kind, or asked by version is not kept
+//	erased   ReadErasures' verified ERASEs, which keep an erased message out of the mail listed from the cache
 //	write    each segment this device uploaded, once the holder's receipt held to it (evs_upload.go): written
 //	         segments stay cached, clean, since the holder holds them
 //	queued   a queued write's content, put with the queued pin by the write queue (storage-queue) and released once
@@ -59,8 +64,9 @@
 // state alone (evs_mirror_coverage.go).
 //
 // The cap: EvsSettings.CacheByteCount at first, D-CORE-24's 2 GiB on phones and browsers and none on desktops, then
-// the person's choice, which storage.state keeps: a client starts at it (EvsClientArgs.CacheCap), and its component takes
-// it again at each generation and when the person changes it (followCacheCap). 0 is none. A lower cap evicts at once.
+// the person's choice, which storage.state keeps: a client starts at it (EvsClientArgs.CacheCap), the cache reads it as
+// it opens, and the client's component takes it again at each generation and when the person changes it
+// (followCacheCap). 0 is none. A lower cap evicts at once.
 //
 // Memory: a page at a time, every file streamed to or from a blob (§11.15's working set; owner decision 814). Safe for
 // concurrent use.
@@ -80,13 +86,12 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
-	"weak"
 
 	"google.golang.org/protobuf/encoding/protowire"
 
@@ -135,6 +140,7 @@ const (
 	evsCacheVersion
 	evsCacheInline
 	evsCacheListing
+	evsCacheErasures
 )
 
 // The cache's names: a repo's files under mirror/<repo>/cache/, the index and its own files under mirror/cache/.
@@ -145,6 +151,7 @@ const (
 	evsCacheVersionDirectory = "ver/"
 	evsCacheInlineDirectory  = "inl/"
 	evsCacheListingDirectory = "dir/"
+	evsCacheErasuresName     = "erasures"
 	evsCacheIndexDirectory   = "index/"
 	evsCacheKeyName          = "key"
 	evsCacheOfflineName      = "offline"
@@ -290,7 +297,7 @@ func decodeEvsCachePage(data []byte) ([]*evsCacheEntry, error) {
 			if entry.version, ok = uvarint(); !ok {
 				return nil, refused
 			}
-		case evsCacheSegment, evsCacheRange, evsCacheSlot, evsCacheInline, evsCacheListing:
+		case evsCacheSegment, evsCacheRange, evsCacheSlot, evsCacheInline, evsCacheListing, evsCacheErasures:
 		default:
 			return nil, refused
 		}
@@ -338,12 +345,13 @@ type evsCacheKeyRecord struct {
 	IndexedDropLayout bool   `json:"indexed_drop_layout,omitempty"`
 }
 
-// One client's cache: see the file header. It holds no reference to its client, so the registry's weak key lets the
-// client go.
+// One client's cache: see the file header.
 type evsMirrorCache struct {
 	// the evs component's sealed directory
 	component SidecarStore
 	settings  *EvsSettings
+	// the cap storage.state keeps (EvsClientArgs.CacheCap), nil for none kept
+	chosenCap func() (int64, error)
 
 	// held while the cap in force is read and set, so of two changes at once the later stays
 	capLock sync.Mutex
@@ -358,6 +366,19 @@ type evsMirrorCache struct {
 	offline           map[Id]bool
 	pages             []evsCachePageSummary
 	total             evsCachePageSummary
+	// what was destroyed of each repo, as its file holds it, the repos a read applies it to now, and when one where that
+	// failed is tried again (evs_mirror_cache_destroyed.go)
+	destroyed  map[Id]*evsCacheDestroyedRecord
+	applying   map[Id]bool
+	applyAfter map[Id]time.Time
+	// the head of each repo's erasure ref through which its ERASEs are applied but for those that don't count in full
+	// (evs_mirror_cache_erased.go)
+	erasedHeldBack map[Id]evsCacheErased
+	// the looks at what this device may read (cacheDropUnread), counted for the reads that begin; and the last one's: the
+	// Genesis of the log it was judged by, and the repos it named readable
+	unreadCount    atomic.Uint64
+	unreadGenesis  []byte
+	unreadReadable map[Id]bool
 	// the reads waiting for an away holder now, and the last holder one waited for: under a lock of their own, so the
 	// apps' status never waits out a copy into the cache
 	waitLock    sync.Mutex
@@ -368,29 +389,18 @@ type evsMirrorCache struct {
 	slotAdded chan struct{}
 }
 
-// Every live client's cache, by the client: weak, so a client dropped takes its cache with it.
-var evsMirrorCaches = struct {
-	lock   sync.Mutex
-	caches map[weak.Pointer[EvsClient]]*evsMirrorCache
-}{caches: map[weak.Pointer[EvsClient]]*evsMirrorCache{}}
-
 // The client's cache, made at first use with the client's settings and store.
 func (self *EvsClient) mirrorCache() *evsMirrorCache {
-	key := weak.Make(self)
-	evsMirrorCaches.lock.Lock()
-	defer evsMirrorCaches.lock.Unlock()
-	if cache := evsMirrorCaches.caches[key]; cache != nil {
-		return cache
+	self.partsLock.Lock()
+	defer self.partsLock.Unlock()
+	cache, ok := self.cache.(*evsMirrorCache)
+	if !ok {
+		cache = &evsMirrorCache{
+			component: self.args.Store, settings: self.settings, chosenCap: self.args.CacheCap, capByteCount: self.cacheCapByteCount,
+			slotAdded: make(chan struct{}, 1),
+		}
+		self.cache = cache
 	}
-	cache := &evsMirrorCache{
-		component: self.args.Store, settings: self.settings, capByteCount: self.cacheCapByteCount, slotAdded: make(chan struct{}, 1),
-	}
-	evsMirrorCaches.caches[key] = cache
-	runtime.AddCleanup(self, func(key weak.Pointer[EvsClient]) {
-		evsMirrorCaches.lock.Lock()
-		defer evsMirrorCaches.lock.Unlock()
-		delete(evsMirrorCaches.caches, key)
-	}, key)
 	return cache
 }
 
@@ -711,6 +721,12 @@ func (self *evsMirrorCache) loadWithLock() error {
 			return err
 		}
 		self.setSummaryWithLock(page, evsCachePageSummaryOf(entries))
+	}
+	if self.chosenCap != nil {
+		// a choice that cannot be read leaves the cap as it was
+		if byteCount, err := self.chosenCap(); err == nil {
+			self.capByteCount = byteCount
+		}
 	}
 	self.loaded = true
 	return nil
@@ -1166,7 +1182,8 @@ type evsCacheStoreRef struct {
 	GenesisSha256 [sha256.Size]byte `json:"genesis_sha256"`
 }
 
-// A repo's record in its cache's directory: how far its ERASEs are applied to the cache (evs_mirror_cache_erased.go).
+// A repo's record in its cache's directory: how far its ERASEs are applied to the cache (evs_mirror_cache_erased.go). The
+// ERASEs themselves are evsCacheErasuresName's.
 const evsCacheErasedName = "erased"
 
 // A place in the erasure ref's history: the version, and the chain there, by which another history shows.
@@ -1206,6 +1223,13 @@ func (self *evsCachedVersion) matchesErasurePin(pin *EvsPin) bool {
 	}
 	return self.erased != nil && *self.erased == evsCacheErased{Version: pin.Version, Chain: pin.Chain} &&
 		self.erasureVersion < pin.Version
+}
+
+// Whether other names the same store, whichever device holds it. A store that moved whole keeps its Genesis, its repos'
+// ids and their histories (§11.13.1's move row), and a device goes over to a holder only once it verified that Genesis
+// there, so what waits for the store is delivered to the device that holds it now.
+func (self evsCacheStoreRef) sameStore(other evsCacheStoreRef) bool {
+	return self.GenesisSha256 == other.GenesisSha256
 }
 
 // A version a read verified, as the cache keeps it: what an offline read reconstructs from (evs_read_offline.go).
@@ -1384,21 +1408,12 @@ func (self *evsMirrorCache) versionRecordWithLock(repoId Id, name string, page i
 	if err != nil {
 		return nil, err
 	}
-	reader, err := store.Open(name)
-	if errors.Is(err, ErrSidecarStoreAbsent) {
+	record, err := evsCacheReadVersionRecord(store, name)
+	if err != nil {
+		return nil, err
+	}
+	if record == nil {
 		return nil, self.removeWithLock(repoId, name, page)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, err
-	}
-	record := &evsCachedVersionRecord{}
-	if err := json.Unmarshal(data, record); err != nil {
-		return nil, fmt.Errorf("%w: a cached version that does not parse", ErrSidecarStoreFailed)
 	}
 	return record, nil
 }
@@ -1573,7 +1588,7 @@ func (self *evsMirrorCache) putVersionWithLock(repoId Id, cached *evsCachedVersi
 // and slots, then the version. Each segment the mirror's family or the cache holds whole is named, never copied.
 func (self *EvsClient) cacheRead(
 	ctx context.Context, repoId Id, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo,
-	store evsCacheStoreRef, erasurePin *EvsPin, swapped <-chan struct{},
+	store evsCacheStoreRef, erasurePin *EvsPin, swapped <-chan struct{}, unreadCount uint64,
 ) error {
 	now := self.clock.Now()
 	pins := self.cacheRepoPins(repoId)
@@ -1648,6 +1663,12 @@ func (self *EvsClient) cacheRead(
 	if !cached.matchesErasurePin(pin) {
 		return nil
 	}
+	if gone, err := self.cacheDestroyedSinceWithLock(cache, repoId, erasurePin, result.head); err != nil || gone {
+		return err
+	}
+	if cache.lostSinceWithLock(unreadCount, repoId, store) {
+		return nil
+	}
 	if cache.offline[repoId] {
 		pins |= EvsCachePinOffline
 	}
@@ -1712,11 +1733,24 @@ func (self *EvsClient) cacheRead(
 				continue
 			}
 			name := evsCacheRangeName(objectId, key.offset, blob.Size())
+			if result.keptRanges[name] {
+				// kept with an earlier file of this reader's
+				if held, err := cache.heldWithLock(repoId, name); err != nil {
+					return err
+				} else if held {
+					cached.objects = append(cached.objects, name)
+					touched = append(touched, name)
+					continue
+				}
+			}
 			entry := &evsCacheEntry{kind: evsCacheRange, name: name, byteCount: blob.Size(), pins: objectPins}
 			if err := cache.putWithLock(repoId, entry, now, func(writer io.Writer) error {
 				return evsCacheCopy(writer, blob.Reader(), blob.Size())
 			}); err != nil {
 				return err
+			}
+			if result.keptRanges != nil {
+				result.keptRanges[name] = true
 			}
 			cached.objects = append(cached.objects, name)
 		case protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT:
@@ -1725,6 +1759,16 @@ func (self *EvsClient) cacheRead(
 			}
 			// a slot copy as this read fetched it, replacing the one held: evs rewrites a slot only to drop erased keys
 			name := evsCacheSlotName(objectId)
+			if result.keptSlots[name] {
+				// this read's own copy, kept with an earlier file of it
+				if held, err := cache.heldWithLock(repoId, name); err != nil {
+					return err
+				} else if held {
+					cached.objects = append(cached.objects, name)
+					touched = append(touched, name)
+					continue
+				}
+			}
 			entry := &evsCacheEntry{kind: evsCacheSlot, name: name, byteCount: blob.Size(), pins: objectPins}
 			if err := cache.putWithLock(repoId, entry, now, func(writer io.Writer) error {
 				return evsCacheCopy(writer, blob.Reader(), blob.Size())
@@ -1734,6 +1778,9 @@ func (self *EvsClient) cacheRead(
 			select {
 			case cache.slotAdded <- struct{}{}:
 			default:
+			}
+			if result.keptSlots != nil {
+				result.keptSlots[name] = true
 			}
 			cached.objects = append(cached.objects, name)
 		}

@@ -72,6 +72,10 @@ func (self *notedTestKeyring) closed() (bool, error) {
 	return self.isClosed, nil
 }
 
+func (self *notedTestKeyring) bare() (bool, error) {
+	return false, nil
+}
+
 func (self *notedTestKeyring) close() {
 	self.closedCount += 1
 }
@@ -88,7 +92,7 @@ func newNotedKeyStoreWorld(t *testing.T) *notedKeyStoreWorld {
 // Starts ur on this computer and unlocks it with pass, nil for the key store alone.
 func (self *notedKeyStoreWorld) start(pass []byte) (*sidecar.SidecarInstance, error) {
 	self.t.Helper()
-	self.store = newNotedKeyStore(nil, self.files, func(ctx context.Context) (secretServiceConnection, error) {
+	self.store = newNotedKeyStore(nil, self.files, 10*time.Second, func(ctx context.Context) (secretServiceConnection, error) {
 		if self.keyring.err != nil {
 			return nil, self.keyring.err
 		}
@@ -356,6 +360,9 @@ func TestTheKeyStoresWaitSaysWhatToDo(t *testing.T) {
 		{kind: osKeyStoreSecretService, wait: osKeyStoreWaitFailed, want: "keyring"},
 		{kind: osKeyStoreKeyFile, wait: osKeyStoreWaitFailed, want: "0600"},
 		{kind: osKeyStoreKeyFile, wait: osKeyStoreWaitUnknown, want: "ur unlock"},
+		{kind: osKeyStoreKeychain, wait: osKeyStoreWaitClosed, want: "your keychain, which is closed"},
+		{kind: osKeyStoreKeychain, wait: osKeyStoreWaitFailed, want: "your keychain, which didn't answer"},
+		{kind: osKeyStoreDpapi, wait: osKeyStoreWaitFailed, want: "Windows"},
 	} {
 		line := osKeyStoreWaitLine(c.kind, c.wait, false)
 		if !strings.Contains(line, c.want) || strings.Contains(line, "pass") || seen[line] {

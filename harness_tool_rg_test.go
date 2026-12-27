@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -89,7 +90,7 @@ func TestHarnessRgOptInRegistry(t *testing.T) {
 		t.Fatalf("rg registration is not a local R/parallel tool: %v %v", tool, spec)
 	}
 	call := &HarnessPiToolCall{Name: HarnessToolRg, Arguments: json.RawMessage(`{"pattern":"needle"}`)}
-	keys := agent.batchKeys([]*HarnessPiToolCall{call}, make([]*harnessCallResult, 1))
+	keys := agent.batchKeys(t.Context(), []*HarnessPiToolCall{call}, make([]*harnessCallResult, 1))
 	if agent.batchTurnWide([]*HarnessPiToolCall{call}, make([]*harnessCallResult, 1)) || len(keys[0]) != 1 ||
 		keys[0][0].Writes || keys[0][0].Kind != "workspace" {
 		t.Fatalf("the call scheduler classifies rg as a writer or turn-wide: %v", keys[0])
@@ -2417,5 +2418,74 @@ func TestHarnessRgSharedDiagnosticUtf8Budget(t *testing.T) {
 				t.Fatalf("diagnostic allowance %d kept %q, want %q", allowance, output.stderr, want)
 			}
 		}
+	}
+}
+
+// The agent's own rg and grep show no part of a value on the person's redaction list, in a file of the workspace: a
+// line that holds one shows whole with its marker.
+func TestHarnessRgWorkspacePartsKeepHiddenValuesHidden(t *testing.T) {
+	const hidden = "hunter2-orchard"
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{"key.txt": "key " + hidden + " end\nnext line\n"})
+	agent := harnessRgTestAgent(t, workspace, nil)
+	list := newTestRedactionList(t, nil, 71)
+	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.harness.liveCheck = check
+	if _, err := list.Redact([]byte(hidden)); err != nil {
+		t.Fatal(err)
+	}
+	grep, err := HarnessGnuGrepToolSpec().New(agent.harness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := harnessGrepTestContext(t, workspace)
+	for _, cell := range []struct {
+		argv []string
+		// what the lines with nothing hidden print
+		rest string
+	}{
+		{argv: []string{"-o", ".{5}"}, rest: "next \n"},
+		{argv: []string{"-o", "key .{8}"}},
+		{argv: []string{"-on", ".{5}"}, rest: "2:next \n"},
+	} {
+		input, err := json.Marshal(map[string][]string{"args": append([]string{"-E"}, append(cell.argv, "key.txt")...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		searched, err := grep.Execute(ctx, "grep-test", input, nil)
+		if err != nil {
+			t.Fatalf("grep %q: %v", cell.argv, err)
+		}
+		for name, text := range map[string]string{"rg": harnessRgTestCall(t, agent, append(cell.argv, "key.txt")...).text, "grep": searched.Text} {
+			line, rest, _ := strings.Cut(text, "\n")
+			if part := testRgPartOf(text, hidden); part != "" || !strings.Contains(line, "key [REDACTED:") || !strings.HasSuffix(line, "] end") || !strings.HasSuffix(rest, cell.rest) || (rest == "") != (cell.rest == "") {
+				t.Errorf("%s %q showed %q of a hidden value in %q", name, cell.argv, part, text)
+			}
+		}
+	}
+}
+
+// Only a search over refs has its whole output checked, so only it keeps the lines that print in parts, and one copy of
+// them until the live check hid something in one. What each check reads is the same as with two.
+func TestHarnessRgKeepsNoSecondCopyOfALine(t *testing.T) {
+	first, second, third := []byte("a long first line\n"), []byte("key hunter2-orchard end\n"), []byte("a long third line\n")
+	shown := []byte("key [REDACTED:1] end\n")
+	output := harnessRgOutput{remaining: 1024}
+	output.trustedFile().wholeLine([]byte("x\n"), first, first)
+	output.trustedFile().wholeLine([]byte("x\n"), second, shown)
+	if len(output.read) != 0 || len(output.shown) != 0 {
+		t.Fatalf("a search of the workspace keeps %q and %q", output.read, output.shown)
+	}
+	output = harnessRgOutput{remaining: 1024, checked: true}
+	output.trustedFile().wholeLine([]byte("x\n"), first, first)
+	if string(output.read) != string(first) || len(output.shown) != 0 || string(output.shownLines()) != string(first) {
+		t.Fatalf("a line with nothing hidden is kept as %q and %q", output.read, output.shown)
+	}
+	output.trustedFile().wholeLine([]byte("x\n"), second, shown)
+	output.trustedFile().wholeLine([]byte("x\n"), third, third)
+	if string(output.read) != string(first)+string(second)+string(third) || string(output.shownLines()) != string(first)+string(shown)+string(third) {
+		t.Fatalf("the lines are kept as %q and %q", output.read, output.shownLines())
 	}
 }

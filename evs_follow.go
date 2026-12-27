@@ -403,7 +403,7 @@ func (self *evsFolderFollower) changesOf(ctx context.Context, head *EvsVerifiedH
 	if push.GetPartCount() != 0 {
 		return nil, signerId, false, nil
 	}
-	payload, err := self.repo.pushPayloadOf(ctx, head, statement, true)
+	payload, err := self.repo.readPushPayload(ctx, head, statement, true)
 	if err != nil {
 		if errors.Is(err, ErrEvsObjectMissing) || !evsDeliveryRetries(err, true) {
 			return nil, signerId, false, nil
@@ -434,7 +434,7 @@ func (self *evsFolderFollower) changesOf(ctx context.Context, head *EvsVerifiedH
 			continue
 		}
 		change := &evsFolderPushChange{change: checked, kind: protocol.EvsEntryKind_EVS_ENTRY_FILE, above: above}
-		if checked.WritesEntry() && !checked.Elided() {
+		if checked.WritesEntry() && !checked.Elided {
 			entry := &protocol.EvsEntryVersion{}
 			if err := proto.Unmarshal(checked.EntryVersion, entry); err != nil {
 				return nil, signerId, false, nil

@@ -125,6 +125,12 @@ type McpResult struct {
 	offline *McpHolderOffline
 	// A compatible Community read supplies its own measurement, even when incomplete.
 	evsRead *mcpEvsReadReport
+	// UnderReadFloor's: what held as the tool began, nil for a tool that reads nothing of the network's, and what a
+	// tool that has acted answers where it holds no longer
+	readFloor    *mcpReadBinding
+	readFloorRan *McpError
+	// the bytes behind each value the data holds encoded (Encoded)
+	encoded [][]byte
 }
 
 // The store's holder a Community result or refusal names while it is away (§16.5's offline row, D-MCP-36): its config
@@ -210,13 +216,18 @@ func (self *McpResult) Untrusted(ctx context.Context) error {
 	if self.call == nil {
 		return errMcpNoCall
 	}
-	if err := self.call.Taint(ctx, sidecar.RunTaintUntrustedData); err != nil {
-		return errMcpTaintFailed
-	}
-	// the read the taint stands for, covered now: the envelope registers what it put in front of the model, and a
-	// call that fails from here put nothing there
-	if inputs := self.safetyInputs(); inputs != nil {
+	// the read the taint stands for, covered before the taint counts it, so an action decided meanwhile, which no text of
+	// this read can have shaped, does not find the run a read short: the envelope registers what it put in front of the
+	// model, and a call that fails from here put nothing there
+	inputs := self.safetyInputs()
+	if inputs != nil {
 		inputs.Cover(self.call.RunId, 1)
+	}
+	if err := self.call.Taint(ctx, sidecar.RunTaintUntrustedData); err != nil {
+		if inputs != nil {
+			inputs.MarkUnknown(self.call.RunId, "the taint of an untrusted read did not persist")
+		}
+		return errMcpTaintFailed
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -238,8 +249,7 @@ var (
 	errMcpServiceModel = NewMcpError(McpCodeRefused, "service_model: this result carries a connected service's limited_use "+
 		"mark, which reaches only a harness whose model calls pass the ur gateway, where each is checked against it: run ur "+
 		"status in your own terminal for the command that sets this harness to the gateway", false)
-	errMcpMarkFailed = NewMcpError(McpCodeFailed, "the run's limited_use mark could not be written, so nothing that carries "+
-		"it is returned", true)
+	errMcpMarkFailed         = NewMcpError(McpCodeFailed, "the run's mark could not be written, so nothing that carries it is returned", true)
 	errMcpUnmarkedLimitedUse = NewMcpError(McpCodeFailed, "the tool returned data carrying the limited_use mark without "+
 		"marking its run", false)
 )
@@ -489,6 +499,21 @@ func (self *McpResult) envelope(data json.RawMessage, meteredBytes int64) (*mcpW
 		self.registerSafetyInputs(data, stubbed)
 	}
 	return envelope, nil
+}
+
+// Gives the framework's credential check the bytes behind a value the result's data holds in an encoding, as a file
+// answered in base64: a credential or a token among them shows in no form a rule reads (I-7).
+func (self *McpResult) Encoded(raw []byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.encoded = append(self.encoded, raw)
+}
+
+// What Encoded was given.
+func (self *McpResult) encodedBytes() [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.encoded)
 }
 
 // The resource an over-limit result names.

@@ -3,7 +3,8 @@
 // A native turn receipt (harness_record.go) over calls whose context or output holds a large part (DESIGN-COMPUTE
 // §24.5): the dispatch is held to the request as rendered to be sent, never to the recorded form's request_sha256,
 // which names each part by its reference; an output part kept whole is checked against the item the Harness wrote;
-// and an output kept by hash and size alone leaves the call a gap. Through the real Prompt path, two calls, a large
+// an input part kept by hash and size alone leaves the call signed over a context that is not exact (§24.10);
+// and an output kept so leaves the call a gap. Through the real Prompt path, two calls, a large
 // prompt and a large answer, each sign a model_call whose request_sha256 a reader recomputes from the signed nodes.
 
 package sidecar
@@ -12,6 +13,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -253,6 +256,39 @@ func TestHarnessStrongReceiptRecordsCallsWithParts(t *testing.T) {
 	}
 }
 
+// Past a storage cap a prompt too large for its node is kept by hash and size alone. Its call, and the one after it over
+// the same context, are still signed: inexact, over the hash of the form recorded, which a reader recomputes (§24.10).
+func TestHarnessStrongReceiptRecordsCallsOverAnOmittedPrompt(t *testing.T) {
+	testHarnessStrongParts(t, "omitted input part")
+}
+
+// A prompt holding a key of ur's own format is sent and recorded with its marker, and every call of the run from then on
+// is recorded over a context that says it is not exact (§24.6), not lost as a gap.
+func TestHarnessStrongReceiptRecordsCallsOverARedaction(t *testing.T) {
+	testHarnessStrongParts(t, "redacted context")
+}
+
+// A mentor's consult, a judge's grade and a summary are calls of the run: each signs a model_call beside the turn's, its
+// request recomputed by a reader and its answer kept whole, and the run's cost counts it. The consult and the grade are
+// sent without the run's tools.
+func TestHarnessStrongReceiptRecordsAdvisoryCalls(t *testing.T) {
+	testHarnessStrongParts(t, "advisory calls")
+}
+
+// A consult whose stream ends before its answer, as the run's end cuts a step review, was sent and wrote nothing: its
+// call is signed with its context and no output, and counts in the run's cost, with no gap. A gap would leave every run a
+// mentor was still reading unmeasured (D-PAR-12).
+func TestHarnessStrongReceiptRecordsACutConsult(t *testing.T) {
+	testHarnessStrongParts(t, "cut consult")
+}
+
+// A prompt and an answer that hold a secret are sealed with its marker, and every call of the run is still signed: inexact,
+// its request_sha256 the recorded form's, which a reader recomputes, and its answer named. Before, the run's record named
+// no call after the first value it kept back (§24.6, D-SCRUB-7).
+func TestHarnessStrongReceiptRecordsCallsWithAMarker(t *testing.T) {
+	testHarnessStrongParts(t, "a kept back value")
+}
+
 // Runs the scenario's prompts through a native Harness on the signed record and checks its model_call entries.
 func testHarnessStrongParts(t *testing.T, scenario string) {
 	t.Helper()
@@ -287,12 +323,13 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	record := world.recordWith(t, recordStore, func(args *SidecarRecordArgs) {
 		args.Clock, args.Runs, args.Spool = clock, sessionGatewayRunStore{runs: runs}, spool
 	})
+	gaps := []string{}
 	sessions, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: sessionStore, Redactor: spool.Redactor(),
-		Clock: clock, Ingest: ingest})
+		Clock: clock, Ingest: ingest, Gap: func(_ Id, code string) { gaps = append(gaps, code) }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if scenario == "omitted output part" {
+	if scenario == "omitted output part" || scenario == "omitted input part" {
 		// past the history cap a part that needs a blob is kept by hash and size (§24.10)
 		sessions.SetCapped(func() bool { return true })
 	}
@@ -312,9 +349,14 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	}
 	settings := DefaultHarnessSettings()
 	settings.RetryCount = 0
+	tools := map[string]*HarnessToolSpec{}
+	if scenario == "advisory calls" {
+		// a weak model's turn is offered the profile's own names only, whatever stands behind them
+		tools["read"] = harnessLoopTool("read", "", HarnessToolTierRead, nil)
+	}
 	harness, err := NewHarness(&HarnessArgs{Settings: settings, Router: &harnessSidecarRouter{sidecar: host}, Journal: journal,
 		Observer: observe, Runs: runs, Skill: &harnessTestSkill{text: "Answer briefly."}, Clock: clock,
-		WorkspaceParent: t.TempDir(), Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{}})
+		WorkspaceParent: t.TempDir(), Tools: tools, TurnHooks: map[string]HarnessTurnHook{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,10 +376,30 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		// a short prompt, so the context holds no part and only the output's part is omitted
 		prompts, answers = []string{"List the deliveries."}, []string{longAnswer}
 	}
+	if scenario == "omitted input part" {
+		answers = []string{"Each delivery was checked.", "Every delivery matched its manifest."}
+	}
+	if scenario == "advisory calls" {
+		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", "PASS", "[]", "The run listed two deliveries."}
+	}
+	if scenario == "cut consult" {
+		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", ""}
+	}
+	secret := testScrubToken("ghp_", testScrubAlnum, 36, 131)
+	if scenario == "a kept back value" {
+		prompts, answers = []string{"Deploy with " + secret + ".", "Did it work?"}, []string{"It deploys with " + secret + ".", "It did."}
+	}
+	key := testScrubToken("ur_sk_", testScrubAlnum, 32, 24)
+	if scenario == "redacted context" {
+		prompts, answers = []string{"The depot's key is " + key + ".", "Which key is it?"}, []string{"Noted.", "The depot's."}
+	}
 	var turn atomic.Int32
 	infer.direct.script = func(ctx context.Context, _ *InferCall, emit InferEmit) error {
 		answer := answers[turn.Add(1)-1]
 		emit(&InferEvent{Kind: InferEventStart})
+		if answer == "" {
+			return errors.New("the provider's stream broke")
+		}
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{InputTokens: 12, OutputTokens: 7, ChargeNanoUsd: 4250}})
 		emit(&InferEvent{Kind: InferEventText, Text: answer})
 		return nil
@@ -350,8 +412,17 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 			t.Fatal(err)
 		}
 	}
+	if scenario == "advisory calls" {
+		testHarnessAdvisoryCalls(t, ctx, agent, testInferHarnessStrengthResolution(t, infer, testHarnessResponseModel), answers[1:])
+	}
+	if scenario == "cut consult" {
+		model := testInferHarnessStrengthResolution(t, infer, testHarnessResponseModel)
+		if answer, err := agent.advisoryCall(ctx, "Review the list.", model, harnessAdvisoryMentor); err == nil || answer != "" {
+			t.Fatalf("a cut consult answered %q: %v", answer, err)
+		}
+	}
 	calls := infer.direct.called()
-	if len(calls) != len(answers) || len(receipts) != len(answers) {
+	if len(calls) != len(answers) || len(receipts) != len(prompts) {
 		t.Fatalf("%d calls dispatched and %d receipts for %d answers", len(calls), len(receipts), len(answers))
 	}
 
@@ -375,6 +446,122 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		}
 		if run := recorder.runs[runId]; run == nil || len(run.cost.Usage) != 1 || run.cost.Usage[0].Calls != 1 {
 			t.Fatal("the gap's call was not counted toward the run's cost")
+		}
+		return
+	}
+	if scenario == "omitted input part" {
+		if len(modelCalls) != 2 || missed != 0 {
+			t.Fatalf("calls over an omitted prompt signed %d model calls with %d missed events, want 2 and 0", len(modelCalls), missed)
+		}
+		prompt := nodes[Id(modelCalls[0].GetContext().GetInputNodeId())]
+		text := sha256.Sum256([]byte(longPrompt))
+		if parts := prompt.GetParts(); len(parts) != 1 || !parts[0].GetOmitted() || len(parts[0].GetBlobEntryIds()) != 0 ||
+			parts[0].GetSize() != uint64(len(longPrompt)) || !bytes.Equal(parts[0].GetSha256(), text[:]) {
+			t.Fatal("the long prompt is not one part kept by hash and size")
+		}
+		for i, body := range modelCalls {
+			call := body.GetContext()
+			recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
+			sent, err := SessionRequestSha256Of(calls[i].Request)
+			if err != nil || call.GetExact() || len(call.GetOutputNodeIds()) != 1 || !bytes.Equal(recorded[:], call.GetRequestSha256()) ||
+				receipts[i].sentSha256 != sent || receipts[i].dispatched.requestSha256 != sent {
+				t.Fatalf("call %d: exact %t with %d outputs, or its hashes are not the recorded form's and the request's: %v", i, call.GetExact(),
+					len(call.GetOutputNodeIds()), err)
+			}
+		}
+		if !slices.Equal(gaps, []string{RecordCoverageGapOversize}) {
+			t.Fatalf("the run does not count its omitted prompt once: %q", gaps)
+		}
+		return
+	}
+	if scenario == "a kept back value" {
+		if len(modelCalls) != len(answers) || missed != 0 {
+			t.Fatalf("a run with a kept back value signed %d model calls with %d missed events", len(modelCalls), missed)
+		}
+		for _, node := range nodes {
+			if bytes.Contains(node.GetItem(), []byte(secret)) {
+				t.Fatal("a session entry holds the value")
+			}
+		}
+		for i, body := range modelCalls {
+			call := body.GetContext()
+			if call.GetExact() || len(call.GetOutputNodeIds()) != 1 {
+				t.Fatalf("call %d: exact %t with %d outputs", i, call.GetExact(), len(call.GetOutputNodeIds()))
+			}
+			sent, err := SessionRequestSha256Of(calls[i].Request)
+			if recorded := testHarnessReceiptRecordedSha256(t, nodes, call); err != nil || !bytes.Equal(recorded[:], call.GetRequestSha256()) || recorded == sent ||
+				receipts[i].sentSha256 != sent {
+				t.Fatalf("call %d: a reader does not recompute the recorded form, or it is the request sent: %v", i, err)
+			}
+		}
+		if output := nodes[Id(modelCalls[0].GetContext().GetOutputNodeIds()[0])]; output.GetRedactions() != 1 || !bytes.Contains(output.GetItem(), []byte("[REDACTED:github-pat:")) {
+			t.Fatalf("the first call's answer is recorded with %d markers", output.GetRedactions())
+		}
+		return
+	}
+	if scenario == "advisory calls" {
+		if len(modelCalls) != len(answers) || missed != 0 {
+			t.Fatalf("a turn and three advisory calls signed %d model calls with %d missed events", len(modelCalls), missed)
+		}
+		for i, body := range modelCalls {
+			call := body.GetContext()
+			recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
+			sent, err := SessionRequestSha256Of(calls[i].Request)
+			if err != nil || !call.GetExact() || !bytes.Equal(recorded[:], call.GetRequestSha256()) || recorded != sent {
+				t.Fatalf("call %d: a reader does not recompute the request sent: %v", i, err)
+			}
+			if noTools := i == 1 || i == 2; noTools != (len(calls[i].Request.Tools) == 0) || noTools != (calls[i].Request.ToolChoice == "none") {
+				t.Fatalf("call %d offers %d tools under %q", i, len(calls[i].Request.Tools), calls[i].Request.ToolChoice)
+			}
+			if len(call.GetOutputNodeIds()) != 1 || !bytes.Contains(nodes[Id(call.GetOutputNodeIds()[0])].GetItem(), []byte(answers[i])) ||
+				body.GetReportedMicroUsd() == 0 {
+				t.Fatalf("call %d: its entry lacks the answer or the charge", i)
+			}
+		}
+		if run := recorder.runs[runId]; run == nil || len(run.cost.Usage) != 1 || run.cost.Usage[0].Calls != uint64(len(answers)) {
+			t.Fatal("the run's cost does not count every advisory call")
+		}
+		return
+	}
+	if scenario == "cut consult" {
+		if len(modelCalls) != 2 || missed != 0 {
+			t.Fatalf("a turn and a cut consult signed %d model calls with %d missed events", len(modelCalls), missed)
+		}
+		call := modelCalls[1].GetContext()
+		recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
+		sent, err := SessionRequestSha256Of(calls[1].Request)
+		if err != nil || !call.GetExact() || !bytes.Equal(recorded[:], call.GetRequestSha256()) || recorded != sent || len(call.GetOutputNodeIds()) != 0 {
+			t.Fatalf("a reader does not recompute the cut consult's request, or it names %d outputs: %v", len(call.GetOutputNodeIds()), err)
+		}
+		if run := recorder.runs[runId]; run == nil || len(run.cost.Usage) != 1 || run.cost.Usage[0].Calls != 2 {
+			t.Fatal("the run's cost does not count the cut consult")
+		}
+		return
+	}
+	if scenario == "redacted context" {
+		if len(modelCalls) != 2 || missed != 0 {
+			t.Fatalf("calls over a redaction signed %d model calls with %d missed events, want 2 and 0", len(modelCalls), missed)
+		}
+		for i, body := range modelCalls {
+			call := body.GetContext()
+			if recorded := testHarnessReceiptRecordedSha256(t, nodes, call); call.GetExact() || len(call.GetOutputNodeIds()) != 1 ||
+				!bytes.Equal(recorded[:], call.GetRequestSha256()) {
+				t.Fatalf("call %d: exact %t, %d outputs, or a reader does not recompute its recorded form", i, call.GetExact(), len(call.GetOutputNodeIds()))
+			}
+			sent, err := SessionRequestSha256Of(calls[i].Request)
+			if err != nil || receipts[i].dispatched.requestSha256 != sent || receipts[i].sentSha256 == sent {
+				t.Fatalf("call %d: the dispatch is not the masked form of the request rendered: %v", i, err)
+			}
+			for _, message := range calls[i].Request.Messages {
+				if strings.Contains(message.Text(), key) {
+					t.Fatalf("call %d sent the key", i)
+				}
+			}
+		}
+		for _, node := range nodes {
+			if bytes.Contains(node.GetItem(), []byte(key)) {
+				t.Fatal("a session entry holds the key")
+			}
 		}
 		return
 	}
@@ -424,6 +611,16 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	if modelCalls[1].GetContext().GetInputNodeId() == nil ||
 		bytes.Equal(modelCalls[0].GetContext().GetInputNodeId(), modelCalls[1].GetContext().GetInputNodeId()) {
 		t.Fatal("the second call did not continue from its own prompt")
+	}
+}
+
+// Asks for a consult, a grade and a summary of the settled run, each on the turn's own model.
+func testHarnessAdvisoryCalls(t *testing.T, ctx context.Context, agent *harnessAgent, model *InferCatalogResolution, answers []string) {
+	t.Helper()
+	for i, mode := range []harnessAdvisoryMode{harnessAdvisoryMentor, harnessAdvisoryJudge, harnessAdvisorySummary} {
+		if answer, err := agent.advisoryCall(ctx, "Review the list.", model, mode); err != nil || answer != answers[i] {
+			t.Fatalf("advisory call %d answered %q: %v", i, answer, err)
+		}
 	}
 }
 
@@ -478,6 +675,7 @@ func TestHarnessTurnReceiptTakesTheWritersPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	exact := true
 	take := func(change func(reopened *harnessSessionNode, live []*SessionRenderNode, input *harnessSessionNode)) *harnessTurnReceipt {
 		t.Helper()
 		reopened, reopenedLive := testHarnessReceiptPathNode(t, runId, agentId, vault, nil, long)
@@ -488,7 +686,7 @@ func TestHarnessTurnReceiptTakesTheWritersPath(t *testing.T) {
 		}
 		receipt := &harnessTurnReceipt{runId: runId, agentId: agentId}
 		receipt.takeRender([]*harnessSessionNode{reopened, input}, live, request,
-			&protocol.CallContext{RequestSha256: make([]byte, sha256.Size), Exact: true})
+			&protocol.CallContext{RequestSha256: make([]byte, sha256.Size), Exact: exact})
 		return receipt
 	}
 	if receipt := take(nil); receipt.context == nil || receipt.sentSha256 != sent || receipt.store != native ||
@@ -527,14 +725,36 @@ func TestHarnessTurnReceiptTakesTheWritersPath(t *testing.T) {
 			}
 			live[0] = &SessionRenderNode{NodeId: live[0].NodeId, Item: edited}
 		},
+		"a changed item with no marker": func(reopened *harnessSessionNode, _ []*SessionRenderNode, _ *harnessSessionNode) {
+			reopened.journaled.Item = []byte(`{"text":"[REDACTED:github-pat:00000000]"}`)
+		},
+		"another writer's node with a marker": func(reopened *harnessSessionNode, _ []*SessionRenderNode, _ *harnessSessionNode) {
+			reopened.journaled.Redactions, reopened.node.recorded = 1, nil
+		},
 		"references without their parts": func(reopened *harnessSessionNode, _ []*SessionRenderNode, _ *harnessSessionNode) {
 			// a same_as node as this journal holds it
 			reopened.journaled.Parts = nil
 		},
 	}
-	for name, change := range refusals {
-		if receipt := take(change); receipt.context != nil {
-			t.Fatalf("%s: the receipt took the render", name)
+	for _, exact = range []bool{true, false} {
+		for name, change := range refusals {
+			if receipt := take(change); receipt.context != nil {
+				t.Fatalf("%s, exact %t: the receipt took the render", name, exact)
+			}
+		}
+	}
+	// a marked node is taken over a context that says it is not exact, and only with each of its parts kept
+	for _, marked := range []struct {
+		exact, omitted, taken bool
+	}{{taken: true}, {exact: true}, {omitted: true}} {
+		exact = marked.exact
+		receipt := take(func(reopened *harnessSessionNode, live []*SessionRenderNode, _ *harnessSessionNode) {
+			reopened.journaled.Redactions = 1
+			reopened.journaled.Parts[0].Omitted = marked.omitted
+			live[0] = &SessionRenderNode{NodeId: live[0].NodeId, Item: []byte(`{"type":"what the model read"}`)}
+		})
+		if taken := receipt.context != nil; taken != marked.taken {
+			t.Fatalf("a redacted node under exact %t with an omitted part %t: taken %t", marked.exact, marked.omitted, taken)
 		}
 	}
 }

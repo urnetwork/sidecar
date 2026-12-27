@@ -146,6 +146,11 @@ var (
 // on it, nothing sent.
 var errGkmNoServiceToken = errors.New("no service token")
 
+// Carried with ErrGkmTokenRefused where a store's holder refused this device's peer and not a token: it judges the peer
+// by the state its gate holds, which may stand behind the log it serves for a moment (StorageService.logLanded), so a
+// device that has just read its own admission there may ask again.
+var errGkmPeerRefused = errors.New("the holder refuses this peer")
+
 // A service token for an audience url with scopes, Sidecar.ServiceToken's shape: for an in-process caller only.
 type GkmServiceTokenFunction func(ctx context.Context, resource string, scopes []string) (string, error)
 
@@ -279,6 +284,8 @@ type GkmApi struct {
 	// whether batchScopes hold an r, rw or admin scope, which a call on no repo presents: what the ReaderKey upkeep
 	// waits on after an upload that found none (accessScopes); set under stateLock with batchScopes
 	accessScopesHeld *MonitorValue[bool]
+	// how many stores the client was pointed at since it was built, which the ReaderKey upkeep reads (storeMoves)
+	storeMoveCount *MonitorValue[int]
 	// whether batchScopes are an unconfirmed state's (SetUnconfirmedRepoScopes), which no verified state gives yet
 	scopesUnconfirmed bool
 }
@@ -309,6 +316,7 @@ func NewGkmApi(args *GkmApiArgs) (*GkmApi, error) {
 		repoIdBatches:      map[Id]int{},
 		repoIdRoles:        map[Id]string{},
 		accessScopesHeld:   NewMonitorValue(false),
+		storeMoveCount:     NewMonitorValue(0),
 	}
 	if args.PeerAuthenticated {
 		api.endpoint.Store(&gkmApiEndpoint{baseUrl: args.GkmUrl, transport: args.Transport, peerAuthenticated: true, repoRoute: args.repoRoute})
@@ -360,6 +368,7 @@ func (self *GkmApi) SetStoreEndpoint(endpoint StorageEndpoint) error {
 		return err
 	}
 	self.endpoint.Store(gkmApiEndpointOf(endpoint))
+	self.storeMoveCount.Update(func(count int) int { return count + 1 })
 	return nil
 }
 
@@ -371,6 +380,12 @@ func gkmApiEndpointOf(endpoint StorageEndpoint) *gkmApiEndpoint {
 		forgetServiceToken: GkmForgetServiceTokenFunction(endpoint.ForgetToken), peerAuthenticated: endpoint.PeerAuthenticated,
 		repoRoute: endpoint.repoRoute,
 	}
+}
+
+// How many stores the client was pointed at since it was built (SetStoreEndpoint), and a channel closed at the next:
+// what the key upkeep waits on, since a new store's gkm may hold none of this device's records.
+func (self *GkmApi) storeMoves() (count int, changed <-chan struct{}) {
+	return self.storeMoveCount.Get()
 }
 
 // Replaces the scopes the client's state gives it, which its calls present in batches of at most 64: what the state
@@ -511,6 +526,24 @@ func gkmUrlId(id Id) string {
 	return hex.EncodeToString(id[:])
 }
 
+// The key of a gkm request's repo in its context.
+type gkmCallRepoKey struct{}
+
+// ctx for a request on repoId, nil for one on no repo. A key group's route names its group alone, so a transport that has
+// to tell which store holds the repo reads it here (storage_follow.go).
+func withGkmCallRepo(ctx context.Context, repoId *Id) context.Context {
+	if repoId == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, gkmCallRepoKey{}, *repoId)
+}
+
+// The repo the gkm request of ctx is on, false for none.
+func gkmCallRepo(ctx context.Context) (Id, bool) {
+	repoId, ok := ctx.Value(gkmCallRepoKey{}).(Id)
+	return repoId, ok
+}
+
 // One call to gkm.
 type gkmCall struct {
 	// The route's template for errors: method and pattern, which hold no id.
@@ -576,8 +609,12 @@ func (self *GkmApi) do(ctx context.Context, call *gkmCall) (int, []byte, error) 
 		var scopeWaitEnd time.Time
 		if errors.Is(err, ErrGkmTokenRefused) {
 			endpoint := self.currentEndpoint()
-			if tokenRenewed || endpoint.peerAuthenticated {
-				// a peer-authenticated store judged the peer, which no token mends; else a token minted after gkm's last 401: it does not authenticate there either, or rev/ voids its subject
+			if endpoint.peerAuthenticated {
+				// a peer-authenticated store judged the peer by its own state, which no token mends
+				return 0, nil, fmt.Errorf("%w: %w", errGkmPeerRefused, err)
+			}
+			if tokenRenewed {
+				// a token minted after gkm's last 401: it does not authenticate there either, or rev/ voids its subject
 				return 0, nil, err
 			}
 			// gkm refused the token before writing anything, which no wait mends and a new token may: drop it, and the
@@ -757,7 +794,7 @@ func (self *GkmApi) doAt(ctx context.Context, call *gkmCall, scopes []string, en
 	if call.body != nil {
 		bodyReader = bytes.NewReader(call.body)
 	}
-	request, err := http.NewRequestWithContext(callCtx, call.method, endpoint.baseUrl+call.path, bodyReader)
+	request, err := http.NewRequestWithContext(withGkmCallRepo(callCtx, call.scopes.repoId), call.method, endpoint.baseUrl+call.path, bodyReader)
 	if err != nil {
 		return 0, nil, grantedScopes, fmt.Errorf("gkm %s: a request that does not build", call.route)
 	}
@@ -780,6 +817,8 @@ func (self *GkmApi) doAt(ctx context.Context, call *gkmCall, scopes []string, en
 	}
 	if !endpoint.peerAuthenticated {
 		request.Header.Set("Authorization", "Bearer "+token)
+	} else if call.retry {
+		askStoreAgain(request)
 	}
 	response, err := endpoint.transport.RoundTrip(request)
 	if raw != nil {
@@ -1229,9 +1268,13 @@ func (self *GkmApi) Epochs(ctx context.Context, repoId Id, groupId Id, after uin
 	if err != nil {
 		return nil, err
 	}
+	return self.epochs(ctx, scopes, gkmGroupPath(groupId, "/epochs?after="+strconv.FormatUint(after, 10)), true)
+}
+
+// One page of a group's epoch objects at path.
+func (self *GkmApi) epochs(ctx context.Context, scopes gkmCallScopes, path string, retry bool) (*protocol.GkmEpochsReply, error) {
 	reply := &protocol.GkmEpochsReply{}
-	path := gkmGroupPath(groupId, "/epochs?after="+strconv.FormatUint(after, 10))
-	call := &gkmCall{route: "GET /gkm/groups/{group_id}/epochs", method: http.MethodGet, path: path, scopes: scopes, retry: true}
+	call := &gkmCall{route: "GET /gkm/groups/{group_id}/epochs", method: http.MethodGet, path: path, scopes: scopes, retry: retry}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
 	}
@@ -1270,7 +1313,7 @@ func (self *GkmApi) CommitEpoch(ctx context.Context, repoId Id, groupId Id, epoc
 
 // GET /gkm/groups/<id>/gen?since=: the Signed GenRotates after a generation, in order, up to gkm's bound.
 func (self *GkmApi) Generations(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
-	return self.generations(ctx, repoId, groupId, since, 0, 0)
+	return self.generations(ctx, repoId, groupId, since, 0, 0, false)
 }
 
 // Signed generations for one bounded page of a moved ladder.
@@ -1279,11 +1322,12 @@ func (self *GkmApi) MovedLadderPage(ctx context.Context, repoId Id, groupId Id, 
 	if count <= 0 || limit <= 0 {
 		return nil, fmt.Errorf("%w: the moved ladder page needs positive reply bounds", errInvalidSettings)
 	}
-	return self.generations(ctx, repoId, groupId, since, count, limit)
+	return self.generations(ctx, repoId, groupId, since, count, limit, false)
 }
 
-// The generation listing, with the caller's optional reply bounds.
-func (self *GkmApi) generations(ctx context.Context, repoId Id, groupId Id, since uint64, count int, limit int64) (*protocol.GkmGenerationsReply, error) {
+// The generation listing, with the caller's optional reply bounds. pinned asks it of a repo the store holds whole
+// alone (gkm_pinned_read.go), once: its 503 is an answer to act on and no outage to wait out.
+func (self *GkmApi) generations(ctx context.Context, repoId Id, groupId Id, since uint64, count int, limit int64, pinned bool) (*protocol.GkmGenerationsReply, error) {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
 	if err != nil {
 		return nil, err
@@ -1293,9 +1337,12 @@ func (self *GkmApi) generations(ctx context.Context, repoId Id, groupId Id, sinc
 	if count > 0 {
 		path += "&limit=" + strconv.Itoa(count)
 	}
+	if pinned {
+		path += gkmPinnedReadQuery
+	}
 	call := &gkmCall{
 		route: "GET /gkm/groups/{group_id}/gen", method: http.MethodGet, path: path,
-		scopes: scopes, replyMaxByteCount: limit, retry: true,
+		scopes: scopes, replyMaxByteCount: limit, retry: !pinned,
 	}
 	if count > 0 {
 		_, raw, err := self.do(ctx, call)
@@ -1598,24 +1645,27 @@ func (self *GkmApi) welcomes(ctx context.Context) ([]*protocol.GkmWelcomeEntry, 
 // GET /gkm/repos/<id>/drop-key?since=: the newest GenRotate of the repo's newest group, up to 64 after since
 // (QD-156), under deposit or any stronger scope.
 func (self *GkmApi) DropKeys(ctx context.Context, repoId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
-	return self.dropKeys(ctx, repoId, "?since="+strconv.FormatUint(since, 10))
-}
-
-// GET /gkm/repos/<id>/drop-key?since=&until=: the same ladder in order, the GenRotates after since up to until, of which
-// a caller names at most gkmDropKeyPageCount. A service from before until answers its newest 64 whatever is asked.
-func (self *GkmApi) DropKeyPage(ctx context.Context, repoId Id, since uint64, until uint64) (*protocol.GkmGenerationsReply, error) {
-	return self.dropKeys(ctx, repoId, "?since="+strconv.FormatUint(since, 10)+"&until="+strconv.FormatUint(until, 10))
-}
-
-// The generations of the repo's drop key that query asks for.
-func (self *GkmApi) dropKeys(ctx context.Context, repoId Id, query string) (*protocol.GkmGenerationsReply, error) {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleDeposit)
 	if err != nil {
 		return nil, err
 	}
+	return self.dropKeys(ctx, scopes, "/gkm/repos/"+gkmUrlId(repoId)+"/drop-key?since="+strconv.FormatUint(since, 10), true)
+}
+
+// The first page of a repo's GenRotates after since, where DropKeys answers the newest.
+func (self *GkmApi) DropKeysFrom(ctx context.Context, repoId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	scopes, err := self.scopesFor(&repoId, GkmScopeRoleDeposit)
+	if err != nil {
+		return nil, err
+	}
+	path := "/gkm/repos/" + gkmUrlId(repoId) + "/drop-key?since=" + strconv.FormatUint(since, 10) + gkmDropKeyFirstQuery
+	return self.dropKeys(ctx, scopes, path, true)
+}
+
+// One page of a repo's drop keys at path.
+func (self *GkmApi) dropKeys(ctx context.Context, scopes gkmCallScopes, path string, retry bool) (*protocol.GkmGenerationsReply, error) {
 	reply := &protocol.GkmGenerationsReply{}
-	path := "/gkm/repos/" + gkmUrlId(repoId) + "/drop-key" + query
-	call := &gkmCall{route: "GET /gkm/repos/{repo_id}/drop-key", method: http.MethodGet, path: path, scopes: scopes, retry: true}
+	call := &gkmCall{route: "GET /gkm/repos/{repo_id}/drop-key", method: http.MethodGet, path: path, scopes: scopes, retry: retry}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
 	}
@@ -1734,6 +1784,23 @@ func (self *GkmLateAsks) Ask(groupId Id, generation uint64, recipient string, no
 	}
 	ask.last = now
 	return ask.since, true
+}
+
+// The first ask of a generation that still waits for its delivery, and when the next may go; false where none waits. A
+// device asks for itself or for the Delegation that covers it: where it asked for both, the later ask counts.
+func (self *GkmLateAsks) next(groupId Id, generation uint64) (since time.Time, at time.Time, ok bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var latest *gkmLateAsk
+	for key, ask := range self.keyAsks {
+		if strings.HasPrefix(key, gkmLateAskKey(groupId, generation, "")) && (latest == nil || latest.last.Before(ask.last)) {
+			latest = ask
+		}
+	}
+	if latest == nil {
+		return time.Time{}, time.Time{}, false
+	}
+	return latest.since, latest.last.Add(self.settings.LateAskInterval), true
 }
 
 // The delivery came, or the generation is no longer newest: the next ask of it starts afresh.

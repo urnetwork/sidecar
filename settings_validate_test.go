@@ -279,6 +279,7 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 	}
 
 	want := []string{
+		"settings.ProtocolSettings.UnhintedRefetchInterval",
 		"settings.KeychainSettings.AutoLockTimeout",
 		"settings.LocalSettings.AppGroupLookInterval",
 		"settings.LocalSettings.IdleExitTimeout",
@@ -289,10 +290,14 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 		"settings.Search.UnusedAllAge",
 		"settings.Evs.ReadShareByteCount",
 		"settings.Evs.ReadShareValueByteCount",
+		"settings.Search.RemoteOpenedSearchCount",
 		"settings.Evs.CacheByteCount",
+		"settings.Evs.NamesCacheByteCount",
+		"settings.EvsLfsPrunes.IndexerStart",
 		"settings.Alarms.AdmissionCapTimeout",
 		"settings.Storage.CapByteCount",
 		"settings.Storage.CacheByteCount",
+		"settings.Storage.HolderWaitWindow",
 	}
 	// the compute components' own, on the legs that build them (enclave_settings_zero_test.go)
 	want = append(want, testComputeZeroSettingNames...)

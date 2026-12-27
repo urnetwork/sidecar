@@ -78,10 +78,11 @@ func (self *programBranchProof) observed() bool {
 
 // Check the historical producer through the same synchronized vault as the live standing spend.
 // A mutable tool scope cannot reintroduce a destination excluded by either approved scope.
-func (self *programBranchProof) admitted(ctx context.Context, view *programScheduleView, head *programScheduleVersion, checked *ProgramStandingStart, member, runner Id) bool {
+// nil admits it. Another entry since view was read refuses nothing (errProgramScheduleMoved).
+func (self *programBranchProof) admitted(ctx context.Context, view *programScheduleView, head *programScheduleVersion, checked *ProgramStandingStart, member, runner Id) error {
 	if !self.observed() || view == nil || view.vaultId != self.owner.Vault || member != self.owner.Member || runner != self.owner.Holder ||
 		checked == nil || checked.Scope == nil || checked.Version == nil || checked.Version.Program == nil {
-		return false
+		return ErrProgramScheduleRefused
 	}
 	origin := self.running.schedule
 	source := self.version.Thread.Source
@@ -89,13 +90,18 @@ func (self *programBranchProof) admitted(ctx context.Context, view *programSched
 	if checked.Version.EntryId != origin.version || definition.Id != origin.program || definition.Kind != ProgramKindPrompt ||
 		definition.Parent != nil || definition.Source != "" || definition.Template != nil || checked.Scope.Template != nil || checked.Scope.Schedule.RunnerSidecarId != runner ||
 		!slices.Contains(checked.Scope.Scope.FinishThreads, self.grant) ||
-		!view.history.finishedBranchRun(head, runner, *source.RunId) ||
-		view.scheduledRoot(ctx, *source.RunId, *source.AgentId, origin.program, origin.schedule) != nil {
-		return false
+		!view.history.finishedBranchRun(head, runner, *source.RunId) {
+		return ErrProgramScheduleRefused
 	}
-	observed := false
+	if err := view.scheduledRoot(ctx, *source.RunId, *source.AgentId, origin.program, origin.schedule); err != nil {
+		return err
+	}
+	observed, moved := false, false
 	err := view.record.Reader().viewSynced(ctx, view.vaultId, nil, func(log *recordReadLog) {
-		if log == nil || !log.complete || log.searchRevision != view.catalog.revision {
+		if log == nil {
+			return
+		}
+		if moved = !log.complete || log.searchRevision != view.catalog.revision; moved {
 			return
 		}
 		for _, entry := range log.ordered {
@@ -114,7 +120,16 @@ func (self *programBranchProof) admitted(ctx context.Context, view *programSched
 			return
 		}
 	})
-	return err == nil && observed && ctx.Err() == nil && view.store.checkReadVault(ctx, view.vaultId) == nil
+	if err != nil {
+		return err
+	}
+	if moved {
+		return errProgramScheduleMoved
+	}
+	if !observed || ctx.Err() != nil {
+		return ErrProgramScheduleRefused
+	}
+	return view.store.checkReadVault(ctx, view.vaultId)
 }
 
 // Re-read the exact record and active grant before each effect and within the final CAS.

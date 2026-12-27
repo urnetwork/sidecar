@@ -30,6 +30,7 @@ func configLogPart(rows *ConfigCompileRows) (*bridge.ProjectionRows, error) {
 		Ring:           configSortRows(rows.Ring, configRingRowKey, "ring", &sortErr),
 		TagClaims:      configSortRows(rows.TagClaims, (*bridge.TagClaimRow).GetTagId, "tag_claims", &sortErr),
 		RoleRights:     configSortRows(rows.RoleRights, (*bridge.RoleRightsRow).GetRoleId, "role_rights", &sortErr),
+		RoleFollows:    configSortRows(rows.RoleFollows, configRoleFollowRowKey, "role_follows", &sortErr),
 		HostedMerges:   configSortRows(rows.HostedMerges, (*bridge.HostedMergeRow).GetSourceGenesisSha256, "hosted_merges", &sortErr),
 	}
 	return part, sortErr
@@ -63,6 +64,7 @@ func configCompareLogPart(rows *bridge.ProjectionRows, part *bridge.ProjectionRo
 		{name: "ring", equal: configRowsEqual(rows.GetRing(), part.GetRing())},
 		{name: "tag_claims", equal: configRowsEqual(rows.GetTagClaims(), part.GetTagClaims())},
 		{name: "role_rights", equal: configRowsEqual(rows.GetRoleRights(), part.GetRoleRights())},
+		{name: "role_follows", equal: configRowsEqual(rows.GetRoleFollows(), part.GetRoleFollows())},
 		{name: "hosted_merges", equal: configRowsEqual(rows.GetHostedMerges(), part.GetHostedMerges())},
 	} {
 		if !c.equal {

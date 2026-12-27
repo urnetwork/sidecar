@@ -98,7 +98,7 @@ func newUrAppSignIn(cli *urCli) (*urAppSignIn, error) {
 func (self *urAppSignIn) plan(program string) (*unitPlan, error) {
 	plan, err := unitPlanFor(self.env, self.cli.instance, program, 0)
 	if err == nil && self.env.goos == "linux" {
-		plan.content = systemdUserUnit(program, self.cli.instance, true)
+		plan.content = systemdUserUnit(program, self.cli.instance, true, unitStopTimeout())
 	}
 	return plan, err
 }

@@ -15,7 +15,7 @@ import (
 
 // Numbers as the design writes them, or for 0x10xx, 0x13xx and 0x14xx as §6.11's list orders them, with §10's two and
 // §11.6's two more statements after it, 0x11xx and 0x12xx as §8.8's and §7.9's rows do, with 0x1111 as DESIGN-DETAILS
-// 16.2.2 numbers RepoPrefixRules (QD-212), 0x1110 left for QD-013's ApprovalDelivery, 0x15xx as
+// 16.2.2 numbers RepoPrefixRules (QD-212) and 0x1110 as owner decision 447 numbers ApprovalDelivery, 0x15xx as
 // plan-TLS-small-readings#2 numbers §13.8's attestation and M6's edge login and QD-134 the link token, and
 // 0x1Axx as plan-CORE-binding-wire #1 numbers the binding and §6.4 the session proof at 0x1A03, QD-159's agent
 // certificate at 0x1A02 being withdrawn (owner decision 821; TestWithdrawnSignedTypesStayReserved). Values are permanent
@@ -27,6 +27,8 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 	}{
 		{signedType: SignedType_SIGNED_SOCKET_REGISTRATION, number: 0x1001},
 		{signedType: SignedType_SIGNED_SOCKET_TICKET, number: 0x1002},
+		{signedType: SignedType_SIGNED_PAIRED_REACH, number: 0x1003},
+		{signedType: SignedType_SIGNED_PAIRED_SSH_KEY, number: 0x1004},
 
 		{signedType: SignedType_SIGNED_GRANT_ACTIVATE, number: 0x1101},
 		{signedType: SignedType_SIGNED_GRANT_REVOKE, number: 0x1102},
@@ -43,6 +45,7 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_REPO_VERSIONING, number: 0x110D},
 		{signedType: SignedType_SIGNED_AUDIT_OPT_IN, number: 0x110E},
 		{signedType: SignedType_SIGNED_AUDIT_OPT_OUT, number: 0x110F},
+		{signedType: SignedType_SIGNED_APPROVAL_DELIVERY, number: 0x1110},
 		{signedType: SignedType_SIGNED_REPO_PREFIX_RULES, number: 0x1111},
 
 		{signedType: SignedType_SIGNED_GENESIS, number: 0x1201},
@@ -113,6 +116,7 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_BRIDGE_WITHDRAW, number: 0x1907},
 		{signedType: SignedType_SIGNED_WINDOW_DELEGATION, number: 0x1908},
 		{signedType: SignedType_SIGNED_SHARE_CERT, number: 0x1909},
+		{signedType: SignedType_SIGNED_SHARE_STATEMENT, number: 0x190A},
 
 		{signedType: SignedType_SIGNED_SIDECAR_BINDING, number: 0x1A01},
 		{signedType: SignedType_SIGNED_SESSION_PROOF, number: 0x1A03},

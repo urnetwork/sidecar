@@ -24,6 +24,8 @@ type harnessStepReceipt struct {
 	Step   string         `json:"step"`
 	Launch string         `json:"launch"`
 	State  AgentWorkState `json:"state"`
+	// The step's files its child was refused and did not write after that, for a parent opened again after a restart.
+	Refused []string `json:"refused,omitempty"`
 }
 
 // Give the parent a detached terminal receipt for this execution.
@@ -60,6 +62,14 @@ func (self *agentWorkRun) stepWithLock(receipt *harnessStepReceipt) *agentWorkSt
 	return nil
 }
 
+// Whether the step still waits for this launch, and not for one of a plan
+// that replaced it.
+func (self *agentWorkRun) awaitsStep(receipt *harnessStepReceipt) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stepWithLock(receipt.finish(AgentWorkDone)) != nil
+}
+
 // A receipt commits only once its encrypted entry is durable. Reopening
 // reads the launch and its end as state and never launches it a second time.
 func (self *agentWorkRun) applyStep(receipt *harnessStepReceipt, at time.Time) error {
@@ -90,6 +100,7 @@ func (self *harnessAgent) recordStep(ctx context.Context, receipt *harnessStepRe
 	if receipt == nil {
 		return nil
 	}
+	self.delivery.endLaterItem(receipt)
 	work := &self.run.work
 	work.writeLock.Lock()
 	defer work.writeLock.Unlock()
@@ -122,8 +133,11 @@ func (self *harnessAgent) recordStep(ctx context.Context, receipt *harnessStepRe
 }
 
 // Snapshot under the work lock. The caller owns the parent turn and
-// releases that lock before any activity that could wait on a child.
-func (self *agentWorkRun) readyChildren() (uint64, []AgentWorkStep) {
+// releases that lock before any activity that could wait on a child. In a
+// weak harness the steps keep the plan's own order, later ones included:
+// the model ordered them, and canStartStep holds back only what is past
+// the first pass's due point (§42.14).
+func (self *agentWorkRun) readyChildren(weak bool) (uint64, []AgentWorkStep) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.current == nil {
@@ -146,9 +160,12 @@ func (self *agentWorkRun) readyChildren() (uint64, []AgentWorkStep) {
 	}
 	var ready []AgentWorkStep
 	for _, step := range plan.Steps {
-		if step.Agent != nil && slices.Contains(graph.Ready, step.Id) && !(first && step.Pass == AgentWorkLater) {
+		if step.Agent != nil && slices.Contains(graph.Ready, step.Id) && (weak || !(first && step.Pass == AgentWorkLater)) {
 			ready = append(ready, step)
 		}
+	}
+	if weak {
+		return self.current.revision, ready
 	}
 	slices.SortStableFunc(ready, func(left, right AgentWorkStep) int {
 		a, b := slices.Contains(graph.CriticalPath, left.Id), slices.Contains(graph.CriticalPath, right.Id)
@@ -175,20 +192,48 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 	if self.worksForGuest() {
 		return nil
 	}
+	// Work starts on a plan that fits (§35.11). The turn asked to cut an unfit
+	// first draft answers before any child of the draft launches.
+	self.deadline.lock.Lock()
+	refitting := self.deadline.refitting
+	self.deadline.lock.Unlock()
+	if refitting {
+		return nil
+	}
 
-	goal, ready := self.run.work.readyChildren()
-	if self.harness.hosts != nil && !self.weakHarness() && len(ready) > 1 {
+	weak := self.weakHarness()
+	goal, ready := self.run.work.readyChildren(weak)
+	if self.harness.hostPool() != nil && !weak && len(ready) > 1 {
 		if plan, _ := self.run.work.deadlinePlan(); plan != nil {
-			if forecast, err := self.harness.hosts.forecast(plan, self.profile == HarnessProfileEnclave); err == nil {
+			if forecast, err := self.forecast(plan); err == nil {
 				slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
 					return slices.Index(forecast.Order, a.Id) - slices.Index(forecast.Order, b.Id)
 				})
 			}
 		}
 	}
+	if !weak {
+		// the skeleton first, each part in the order above
+		slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
+			switch {
+			case a.Skeleton == b.Skeleton:
+				return 0
+			case a.Skeleton:
+				return -1
+			}
+			return 1
+		})
+	}
 	for _, step := range ready {
 		now := self.harness.clock.Now()
 		if self.canStartStep(step, self.deadlineSnapshot(now), now) != nil {
+			continue
+		}
+		// each launch above changed the plan, so read it again
+		if plan, _ := self.run.work.deadlinePlan(); self.checkSkeletonFirst(plan, step) != nil {
+			continue
+		}
+		if self.offersLaterStep(step) || self.holdsLaterStep(step) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -233,10 +278,22 @@ func (self *harnessAgent) launchWorkStep(ctx context.Context, receipt *harnessSt
 		AnswerSchema: slices.Clone(child.AnswerSchema),
 		Tools:        slices.Clone(child.Tools), Workspace: child.Workspace, Paths: slices.Clone(step.Makes),
 	}
-	if placed, err := self.placeStep(ctx, receipt, step, specification); placed {
+	if self.separatesStep(step) {
+		return self.launchLaterItem(ctx, receipt, step, specification)
+	}
+	place := self.newStepPlace(receipt, step, specification)
+	if placed, err := self.placeStep(ctx, place); placed {
 		return err
 	}
-	_, err := self.harness.launchStep(ctx, self.id, specification, receipt)
+	return self.startHere(ctx, place)
+}
+
+// Starts a step's child in this Harness, which its host's scheduler may
+// still ask to move (harness_host_move.go).
+func (self *harnessAgent) startHere(ctx context.Context, place *harnessStepPlace) error {
+	spec := *place.spec
+	spec.place = place
+	_, err := self.harness.launchStep(ctx, self.id, &spec, place.receipt)
 	return err
 }
 
@@ -263,9 +320,15 @@ func (self *agentWorkRun) graphReminder() string {
 	if err != nil {
 		return ""
 	}
+	// a ready child is started for the model, so it holds back nothing here
+	starts := func(id string) bool {
+		return slices.Contains(graph.Ready, id) &&
+			slices.ContainsFunc(plan.Steps, func(step AgentWorkStep) bool { return step.Id == id && step.Agent != nil })
+	}
 	ready := []string{}
 	for _, step := range plan.Steps {
-		if step.Agent == nil && slices.Contains(graph.Ready, step.Id) && !(first && step.Pass == AgentWorkLater) {
+		if step.Agent == nil && slices.Contains(graph.Ready, step.Id) && !(first && step.Pass == AgentWorkLater) &&
+			len(slices.DeleteFunc(harnessSkeletonFirst(&plan, step), starts)) == 0 {
 			ready = append(ready, step.Id)
 		}
 	}
@@ -297,7 +360,7 @@ func (self *harnessAgent) deliverGraphReminder(ctx context.Context, messages *[]
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
 	now := self.harness.clock.Now()
-	const kind = "ur-work-ready"
+	const kind = harnessGraphReminderCustomType
 	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, kind, text, false)
 	untrusted := self.run.Tainted()
 	if err := self.journalWith(ctx, entry, nil, untrusted, "work plan"); err != nil {

@@ -6,7 +6,8 @@
 // or index entry shows the path (I-13). What it holds is what evs's folded table gave once each row opened and checked
 // against its token: the names and kinds, in the cache's sealed store as every cached file is; and what binds it to
 // this device's pins as a cached version is bound: the head it was listed at, the erasure ref's pin before it was
-// listed, the directory's entry and commit version its read record names, and the store whose holder served it.
+// listed, the directory's entry and commit version its read record names, and the store whose holder served it. A path
+// the ref never wrote is kept too, as absent, with neither rows nor an entry.
 //
 // A listing is clean content: it takes the repo's own pins (a control repo's, a repo the person keeps offline) and
 // nothing else, so past the cap it goes as any, and a List away from the holder then answers EVS_HOLDER_OFFLINE.
@@ -14,6 +15,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -42,6 +44,8 @@ type evsCachedListing struct {
 	// every row of evs's folded table, the index files' root among them
 	Rows       []*evsCachedListRow `json:"rows"`
 	CachedAtMs int64               `json:"cached_at_ms"`
+	// the ref never wrote the path: there is no directory, no entry and no read record of one
+	Absent bool `json:"absent,omitempty"`
 	// how far the repo's ERASEs were applied to the cache before this was looked up, nil for none
 	erased *evsCacheErased
 }
@@ -62,7 +66,8 @@ func (self *evsCachedListing) pinView() *evsCachedVersion {
 	}
 }
 
-// The read record a listing was made under: the directory's entry and commit version.
+// The read record a listing was made under: the directory's entry and commit version, both 0 for an absent one, which
+// cachedPinsMatch takes as a path this device has read no entry of.
 func (self *evsCachedListing) readRecord() *EvsReadRecord {
 	return &EvsReadRecord{Path: self.Path, EntryVersion: self.EntryVersion, CommitVersion: self.CommitVersion}
 }
@@ -88,6 +93,10 @@ func (self *evsMirrorCache) putListingWithLock(repoId Id, refId Id, listing *evs
 		return err
 	}
 	if held != nil && listing.HeadVersion < held.HeadVersion {
+		return nil
+	}
+	if held != nil && held.saysAbsentAs(listing) {
+		// a file read for each call, which is not there, is written to the cache once a head
 		return nil
 	}
 	data, err := json.Marshal(listing)
@@ -138,4 +147,11 @@ func (self *evsMirrorCache) listingWithLock(repoId Id, refId Id, path string) (*
 		return nil, "", fmt.Errorf("%w: a cached listing under another's name", ErrSidecarStoreFailed)
 	}
 	return listing, name, nil
+}
+
+// Whether both listings say of one head of one store that the path was never written.
+func (self *evsCachedListing) saysAbsentAs(other *evsCachedListing) bool {
+	return self.Absent && other.Absent && self.Store == other.Store && self.HeadVersion == other.HeadVersion && self.HeadChain == other.HeadChain &&
+		bytes.Equal(self.ReseedId, other.ReseedId) && self.ErasureVersion == other.ErasureVersion &&
+		(self.ErasureChain == nil) == (other.ErasureChain == nil) && (self.ErasureChain == nil || *self.ErasureChain == *other.ErasureChain)
 }

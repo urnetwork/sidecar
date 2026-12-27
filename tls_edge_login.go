@@ -116,10 +116,13 @@ type tlsEdgeLogin struct {
 	stateLock sync.Mutex
 	// each pending login's state, as base64url, to when it ends
 	pendingStates map[string]time.Time
-	// the issuer's id- keys by kid, when they were read and when a read was last tried
-	jwksKeys      map[string]*TokenPairPublicKey
-	jwksReadTime  time.Time
-	jwksTriedTime time.Time
+	// the issuer's id- keys by kid and when they were read
+	jwksKeys     map[string]*TokenPairPublicKey
+	jwksReadTime time.Time
+	// when the issuer last gave no set, the zero time once it gave one since
+	jwksFailTime time.Time
+	// closed as the read of the key set under way ends, whatever came of it; nil while none is
+	jwksReading chan struct{}
 
 	// the token responses' charge grants dropped, past ChargeGrantMaxByteCount or malformed
 	chargeGrantDropCount atomic.Uint64
@@ -156,15 +159,16 @@ func tlsEdgeLoginPathAudience(audience protocol.AclAudience) string {
 	return tlsEdgeLoginAudienceMembers
 }
 
-// A login against issuerUrl, through client or a client of its own.
+// A login against issuerUrl, through client or a client of its own, its TLS held to §6.9's rule, as the issuer is
+// URnetwork's and what goes to it signs a visitor in.
 func newTlsEdgeLogin(front *TlsFront, issuerUrl string, client *http.Client) *tlsEdgeLogin {
 	if client == nil {
-		client = &http.Client{Transport: &http.Transport{ForceAttemptHTTP2: true}}
+		client = &http.Client{Transport: newServiceHttpTransport(serviceKeyExchangeGroups(nil))}
 	}
 	return &tlsEdgeLogin{
 		front:         front,
 		issuerUrl:     strings.TrimSuffix(issuerUrl, "/"),
-		client:        client,
+		client:        HttpClientWithoutRedirects(client),
 		pendingStates: map[string]time.Time{},
 		jwksKeys:      map[string]*TokenPairPublicKey{},
 	}
@@ -585,41 +589,87 @@ func (self *tlsEdgeLogin) redeem(ctx context.Context, origin string, code string
 	return tokenAnswer, nil
 }
 
-// The id- key kid names, reading the issuer's key set when it is older than JwksLifetime or lacks kid, at most once
-// per JwksRefetchMinInterval. Nil when no such key is known.
+// The id- key kid names, reading the issuer's key set when it is older than JwksLifetime or lacks kid, which a set read
+// less than JwksRefetchMinInterval ago is not read again for. Nil when no such key is known.
+//
+// The code this visitor signed in with is spent by now, so no answer may rest on another visitor's read. One that comes
+// while the set is being read waits for that read, and where it failed, its visitor gone say, reads the set itself. A
+// read that failed holds no one whose key is unknown off the next: each follows a code the issuer redeemed. One whose key
+// is held signs in with it for JwksRefetchMinInterval after such a read, for the next would keep it waiting only to give
+// the same key.
 func (self *tlsEdgeLogin) key(ctx context.Context, kid string, now time.Time) *TokenPairPublicKey {
+	for waited := false; ; waited = true {
+		key, reading, lead := self.jwksStep(kid, now, waited)
+		if lead {
+			return self.readJwks(ctx, kid, now, key, reading)
+		}
+		if reading == nil {
+			return key
+		}
+		testHookBarrier("tls.edge_login_jwks_wait", "")
+		select {
+		case <-reading:
+		case <-ctx.Done():
+			return key
+		}
+	}
+}
+
+// What key does next for kid at now: answers the key held, nil for none, with no channel; waits for the read whose
+// channel it gives; or, lead true, reads the set and closes the channel it gives. A caller that waited once reads for
+// itself, so it waits for at most two reads.
+func (self *tlsEdgeLogin) jwksStep(kid string, now time.Time, waited bool) (key *TokenPairPublicKey, reading chan struct{}, lead bool) {
 	settings := self.front.settings
-	key, read := func() (*TokenPairPublicKey, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	key = self.jwksKeys[kid]
+	useTime := settings.JwksRefetchMinInterval
+	if key != nil {
+		useTime = settings.JwksLifetime
+	}
+	switch {
+	case !self.jwksReadTime.IsZero() && now.Before(self.jwksReadTime.Add(useTime)):
+		return key, nil, false
+	case key != nil && !self.jwksFailTime.IsZero() && now.Before(self.jwksFailTime.Add(settings.JwksRefetchMinInterval)):
+		return key, nil, false
+	case self.jwksReading != nil && !waited:
+		return key, self.jwksReading, false
+	}
+	self.jwksReading = make(chan struct{})
+	return key, self.jwksReading, true
+}
+
+// Reads the issuer's key set and answers kid's key from it, or held, the key known before, where the issuer gives no
+// set. reading closes as it ends, so whoever waits on it looks again. Two reads may run beside each other, and the set of
+// the one that began first never takes the place of the other's.
+func (self *tlsEdgeLogin) readJwks(ctx context.Context, kid string, now time.Time, held *TokenPairPublicKey, reading chan struct{}) *TokenPairPublicKey {
+	defer func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		key := self.jwksKeys[kid]
-		fresh := !self.jwksReadTime.IsZero() && now.Before(self.jwksReadTime.Add(settings.JwksLifetime))
-		if key != nil && fresh {
-			return key, false
+		if self.jwksReading == reading {
+			self.jwksReading = nil
 		}
-		if !self.jwksTriedTime.IsZero() && now.Before(self.jwksTriedTime.Add(settings.JwksRefetchMinInterval)) {
-			return key, false
-		}
-		self.jwksTriedTime = now
-		return key, true
+		close(reading)
 	}()
-	if !read {
-		return key
-	}
 	body, err := self.call(ctx, func(ctx context.Context) (*http.Request, error) {
 		return http.NewRequestWithContext(ctx, http.MethodGet, self.issuerUrl+tlsEdgeLoginJwksPath, nil)
 	})
-	if err != nil {
-		return key
-	}
-	keys, err := tlsEdgeLoginParseJwks(body)
-	if err != nil {
-		return key
+	keys := map[string]*TokenPairPublicKey(nil)
+	if err == nil {
+		keys, err = tlsEdgeLoginParseJwks(body)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.jwksKeys = keys
-	self.jwksReadTime = now
+	if err != nil {
+		if ctx.Err() == nil && self.jwksReadTime.Before(now) {
+			// the issuer's failure, and not that of a visitor who left
+			self.jwksFailTime = now
+		}
+		return held
+	}
+	if !now.Before(self.jwksReadTime) {
+		self.jwksKeys, self.jwksReadTime, self.jwksFailTime = keys, now, time.Time{}
+	}
 	return keys[kid]
 }
 

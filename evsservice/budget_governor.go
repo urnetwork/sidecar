@@ -29,15 +29,19 @@
 //   - A1 = T - A_U;
 //   - A2 = max(0, min(W, (B - T k - in flight k) / k)), so funded P2 spends only what B holds beyond T
 //     and never T itself: a push's P2 work is paid once (D-EVS-33's trap);
-//   - shares: A1 by each process's P1 demand, its queued and last interval's admitted priced bytes,
-//     evenly while no process has any; A_U by unfunded demand; A2 by funded demand rank by rank, then
-//     by the backlog not yet due, rank by rank (§11.13's order row).
+//   - shares: A1 by each process's P1 demand, its queued and last interval's admitted priced bytes, the
+//     smallest first and none past an even part of what is left while others wait, so a flood that reached
+//     one process cannot price out the pushes of the others' networks; and what that demand leaves of it
+//     evenly, so a process that was idle admits a burst at once while the cluster has room; A_U by unfunded
+//     demand; A2 by funded demand rank by rank, then by the backlog not yet due, rank by rank (§11.13's
+//     order row).
 //
 // Not safe for concurrent use: one loop owns a Governor.
 
 package evsservice
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -460,6 +464,24 @@ func (self *Governor) takeReports(nowMs int64, reports []*WriteBudgetReport) []*
 	return lives
 }
 
+// total split by demands, none given more than it asks: the smallest first, each at most an even part of what is left
+// for it and the larger ones, so where total does not meet them all the small are met and the large share the rest
+// alike. The shares never pass total, and a demand at or below zero takes nothing.
+func splitByDemand(total int64, demands []int64) []int64 {
+	order := make([]int, len(demands))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a int, b int) int { return cmp.Compare(demands[a], demands[b]) })
+	shares := make([]int64, len(demands))
+	left := max(0, total)
+	for i, index := range order {
+		shares[index] = min(max(0, demands[index]), left/int64(len(order)-i))
+		left -= shares[index]
+	}
+	return shares
+}
+
 // total split in proportion to weights, each share rounded down, so the shares never pass total. A
 // weight at or below zero takes nothing, and all of them so leaves total unsplit.
 func splitByWeights(total int64, weights []int64) []int64 {
@@ -717,20 +739,19 @@ func (self *Governor) Step(now time.Time, measuredByteCount int64, reports []*Wr
 
 	// shares
 	count := len(lives)
-	p1Weights := make([]int64, count)
-	allIdle := true
+	p1Demands := make([]int64, count)
 	for i, live := range lives {
-		p1Weights[i] = live.report.P1QueuedByteCount + live.p1ByteCount + live.creditByteCount
-		if 0 < p1Weights[i] {
-			allIdle = false
+		p1Demands[i] = live.report.P1QueuedByteCount + live.p1ByteCount + live.creditByteCount
+	}
+	p1Shares := splitByDemand(p1Allowance, p1Demands)
+	if 0 < count {
+		// by demand alone the first writer after a quiet spell would wait up to three intervals, for the report
+		// that asks and the share that answers
+		spareShare := (p1Allowance - sumByteCounts(p1Shares)) / int64(count)
+		for i := range p1Shares {
+			p1Shares[i] += spareShare
 		}
 	}
-	if allIdle {
-		for i := range p1Weights {
-			p1Weights[i] = 1
-		}
-	}
-	p1Shares := splitByWeights(p1Allowance, p1Weights)
 
 	fundedDemandShares, fundedLeft := funding.split(fundedAllowance, func(i int, rank int) int64 {
 		return rankByteCount(lives[i].report.FundedDemandByteCounts, rank)

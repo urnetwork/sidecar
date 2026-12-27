@@ -185,6 +185,17 @@ func (self *InferPulls) Status(name string) *InferPullStatus {
 // and answers the end: or ctx's error, or ErrInferPullLeft once left closes (nil never closes), the pull going on
 // either way. A status tell refuses is told again with the next news.
 func (self *InferPulls) Follow(ctx context.Context, name string, left <-chan struct{}, tell func(*InferPullStatus) error) (*InferPullStatus, error) {
+	followCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	if left != nil {
+		go func() {
+			select {
+			case <-left:
+				cancel(ErrInferPullLeft)
+			case <-followCtx.Done():
+			}
+		}()
+	}
 	state, status, changed := self.join(name)
 	var heard *InferPullStatus
 	for !status.Ended() {
@@ -193,12 +204,13 @@ func (self *InferPulls) Follow(ctx context.Context, name string, left <-chan str
 				heard = status
 			}
 		}
-		select {
-		case <-changed:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-left:
-			return nil, ErrInferPullLeft
+		// no deadline: the download shows its progress, and goes on without its followers
+		wait := &HarnessWait{Row: "K-12", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the download of " + name}
+		if err := WaitRegistered(followCtx, nil, wait, changed, nil); err != nil {
+			if context.Cause(followCtx) == ErrInferPullLeft {
+				return nil, ErrInferPullLeft
+			}
+			return nil, err
 		}
 		status, changed = self.read(name, state)
 	}

@@ -94,6 +94,9 @@ type ComputeNotice struct {
 	BalanceNanoUsd   int64
 	AtRiskEnclaveIds []operator.Id
 	IndexerDaysLeft  *int64
+	// A month reserve's: whether its enclave is the network's mail indexer, which a contact can know it by. The name its
+	// sponsor gave it never reaches the server.
+	Indexer bool
 	// A closure's: what went back to the card, and what was forfeited.
 	RefundedNanoUsd  int64
 	ForfeitedNanoUsd int64

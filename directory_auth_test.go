@@ -43,6 +43,8 @@ type DirectoryAuthTestNetwork struct {
 	Tagged Id
 	// Tagged, its sponsor the member who left.
 	Orphan Id
+	// The member's agents' enclave, which its row names beside its tag.
+	Enclave Id
 
 	DirectoryId   Id
 	GeneralRepoId Id
@@ -138,6 +140,9 @@ func NewDirectoryAuthTestNetwork(t testing.TB) *DirectoryAuthTestNetwork {
 	}
 	self.Tagged = addTagged("directory tagged", member)
 	self.Orphan = addTagged("directory orphan", leftMember)
+	self.Enclave = addTagged("directory enclave", member)
+	enclaveRow := rows.Sidecars[len(rows.Sidecars)-1]
+	enclaveRow.MemberId, enclaveRow.Capabilities = member.Bytes(), uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
 	if verdict := net.pushBase(net.owner, rows, net.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {
 		t.Fatal(verdict.Refusal)
 	}
@@ -208,6 +213,7 @@ func TestDirectoryAuthSignerStandingTable(t *testing.T) {
 		{name: "a device its member confirmed", sidecarId: network.Confirmed, want: DirectoryStandingStanding},
 		{name: "a tagged sidecar", sidecarId: network.Tagged, want: DirectoryStandingStanding},
 		{name: "a tagged sidecar whose sponsor left", sidecarId: network.Orphan, want: DirectoryStandingStanding},
+		{name: "a member's agents' enclave", sidecarId: network.Enclave, want: DirectoryStandingStanding},
 		{name: "never admitted", sidecarId: testConfigId("directory stranger"), want: DirectoryStandingUnadmitted},
 		{name: "revoked", sidecarId: network.Revoked, want: DirectoryStandingRevoked},
 		{name: "its member removed", sidecarId: network.LeftDevice, want: DirectoryStandingRevoked},
@@ -241,8 +247,8 @@ func TestDirectoryAuthSignerStandingTable(t *testing.T) {
 	}
 }
 
-// The directory's admins are its creator and every config writer, each consented, standing and not read_only: an
-// admin who leaves the AdminSet stops being one at that position, and the creator stays one while it stands.
+// The directory's admins are the config writers, each consented, standing and not read_only, its creator while it is one:
+// an admin who leaves the AdminSet stops being one at that position (directory_creator_admin_test.go has the creator's).
 func TestDirectoryAuthAdminWhoLeftTheAdminSet(t *testing.T) {
 	network := NewDirectoryAuthTestNetwork(t)
 	if directoryId, ok := network.View().Directory(); !ok || directoryId != network.DirectoryId {
@@ -401,6 +407,55 @@ func TestDirectoryAuthEligibleApprovers(t *testing.T) {
 	}
 }
 
+// A reach request names as its approvers those of its rule's group who are members still, and once the last of them left
+// it is refused, since nobody could decide it.
+func TestDirectoryAuthReachApproversAreMembersStill(t *testing.T) {
+	network := NewDirectoryAuthTestNetwork(t)
+	net := network.net
+	first, _ := net.consentedMember("directory first approver")
+	last, lastDevice := net.consentedMember("directory last approver")
+	groupId, ruleId := testConfigId("directory approvers"), testConfigId("directory reach rule")
+	net.withAclRows(func(rows *protocol.AclRows) {
+		rows.Atoms = append(rows.Atoms, &protocol.AclAtom{Atom: groupId.Bytes(), MemberIds: [][]byte{first.Bytes(), last.Bytes()}})
+		rows.Requests = append(rows.Requests, &protocol.AclRequestRule{
+			RuleId:        ruleId.Bytes(),
+			SrcAtoms:      [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()},
+			Targets:       []*protocol.AclTarget{aclAutogroupTarget(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)},
+			Actions:       []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
+			ApproverAtoms: [][]byte{groupId.Bytes()},
+		})
+	})
+	requester, worker := network.MemberDevice, network.Confirmed
+	request := &protocol.DirectoryRequest{
+		Target: &protocol.RequestTarget{SidecarId: worker.Bytes()},
+		Approval: &protocol.ApprovalRequest{
+			CanonicalAction: testConfigMarshal(t, aclTestGrantAction(ruleId.Bytes(), requester, []string{aclTestDst(worker)}, []string{"dial"}, 0)),
+		},
+	}
+	leaves := func(memberId Id) {
+		t.Helper()
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: memberId.Bytes()})
+	}
+	approversAre := func(step string, want ...Id) {
+		t.Helper()
+		slices.SortFunc(want, Id.Cmp)
+		approvers, err := network.View().EligibleApprovers(request, requester, network.Pin())
+		if err != nil || !slices.Equal(approvers.MemberIds, want) || approvers.Autogroups != 0 {
+			t.Fatalf("%s: %+v, %v", step, approvers, err)
+		}
+		if decides, err := network.View().Decides(request, requester, lastDevice.sidecarId, network.Pin()); err != nil || !decides {
+			t.Fatalf("%s, the last approver's device decides: %t, %v", step, decides, err)
+		}
+	}
+	approversAre("both are members", first, last)
+	leaves(first)
+	approversAre("one has left", last)
+	leaves(last)
+	if approvers, err := network.View().EligibleApprovers(request, requester, network.Pin()); !errors.Is(err, ErrDirectoryAuthNoApprovers) {
+		t.Fatalf("both have left: %+v, %v", approvers, err)
+	}
+}
+
 // Whom a sidecar speaks for, and whom a removal masks: a member device's member, a tagged sidecar's sponsor until it
 // leaves, and every device a revocation or its member's removal revoked, at the position it came in.
 func TestDirectoryAuthMembersSponsorsAndMasks(t *testing.T) {
@@ -423,6 +478,9 @@ func TestDirectoryAuthMembersSponsorsAndMasks(t *testing.T) {
 	}
 	if who, ok := DirectoryWhoMember(view, network.Tagged); !ok || who != network.MemberId {
 		t.Errorf("who of the tagged sidecar: %s %v", who, ok)
+	}
+	if who, ok := DirectoryWhoMember(view, network.Enclave); !ok || who != network.MemberId {
+		t.Errorf("an enclave announces for %s, %t; want its sponsor", who, ok)
 	}
 	if _, ok := DirectoryWhoMember(view, network.Orphan); ok {
 		t.Error("who of an orphan is not autogroup:admin")

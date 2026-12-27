@@ -155,6 +155,7 @@ func (self *configRecordsReplay) saved() (*configReplaySaved, error) {
 		TagClaims: state.tagClaimRows(),
 		// a load asks no feature of them, since a replay does not know when one turned on (config_rights.go)
 		RoleRights:   state.RoleRights(),
+		RoleFollows:  state.RoleFollows(),
 		HostedMerges: state.hostedMergeRows(),
 		// an enclave's proposal has a row only where the feature is on (proposalRowStatement)
 		Settings: &bridge.ProjectionSettings{AuthFeatures: uint32(AuthFeatureEnclaves)},

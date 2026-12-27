@@ -95,6 +95,33 @@ func testProgramUnavailable(t *testing.T, store *sidecar.ProgramStore, program *
 	}
 }
 
+// What a program's settings answer after: the person's other device, and the next run, read the version at once. One the
+// vault did not take is told as such.
+func TestProgramStorePutLandedIsReadAtOnce(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device, other := world.device(true), world.device(true)
+	store, reader := testOpenProgramStore(t, device.open()), testOpenProgramStore(t, other.open())
+	args := &sidecar.ProgramPutArgs{Program: testVaultProgram(), Source: sidecar.RecordSourceApprover, Confirmed: true}
+	if err := store.PutLanded(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+	version, err := reader.Get(t.Context(), args.Program.Id)
+	if err != nil || version == nil || version.Program.Name != args.Program.Name {
+		t.Fatalf("the other device reads %+v, %v", version, err)
+	}
+	// the person changes what their own device shows them, which it has read before it loses the vault
+	if version, err = store.Get(t.Context(), args.Program.Id); err != nil || version == nil {
+		t.Fatalf("the device reads its own version: %+v, %v", version, err)
+	}
+	renamed := *args.Program
+	renamed.Name = "Renamed"
+	device.tap.setDown(true)
+	err = store.PutLanded(t.Context(), &sidecar.ProgramPutArgs{Program: &renamed, Replaces: &version.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true})
+	if !errors.Is(err, sidecar.ErrRecordNotLanded) {
+		t.Fatalf("a version the vault did not take: %v", err)
+	}
+}
+
 func TestProgramStoreVersionsNewestHolds(t *testing.T) {
 	world := newTestRecordWorld(t)
 	first, second := world.device(true), world.device(true)
@@ -737,6 +764,7 @@ func (self *testProgramJournalInterleave) Streams(ctx context.Context, logId sid
 	return self.RecordStreams.Streams(ctx, logId)
 }
 
+// A version is signed only at the head its audit read: an entry that comes between has the store audit again.
 func TestProgramStoreRechecksAuditedHeadBeforeSigning(t *testing.T) {
 	world := newTestRecordWorld(t)
 	device := world.device(true)
@@ -747,27 +775,36 @@ func TestProgramStoreRechecksAuditedHeadBeforeSigning(t *testing.T) {
 	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{first}); err != nil {
 		t.Fatal(err)
 	}
+	// two audits in a row meet another entry of this writer's after their snapshot, as a run at work writes them
 	var concurrent *sidecar.RecordEntryRef
-	device.tap.RecordStreams = &testProgramJournalInterleave{
-		RecordStreams: device.tap.RecordStreams,
-		beforeRead: func() {
-			concurrent = testRecordAppend(t, record, testRecordNote(nil, "A note appended after the audit snapshot."))
-		},
+	interleave := &testProgramJournalInterleave{RecordStreams: device.tap.RecordStreams}
+	interleave.beforeRead = func() {
+		concurrent = testRecordAppend(t, record, testRecordNote(nil, "A note appended after the audit snapshot."))
+		interleave.beforeRead = func() {
+			concurrent = testRecordAppend(t, record, testRecordNote(nil, "A note appended after the second audit's."))
+		}
 	}
+	device.tap.RecordStreams = interleave
 	edit := *program
 	edit.Favorite = true
-	if ref, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
+	ref, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 		Program: &edit, Replaces: &first.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
-	}); ref != nil || !errors.Is(err, sidecar.ErrProgramJournalUnavailable) {
-		t.Errorf("signed a version at a head that changed during its audit: %+v, %v", ref, err)
+	})
+	if err != nil {
+		t.Fatalf("a person's edit was refused for the entries that came between: %v", err)
+	}
+	if interleave.beforeRead != nil || concurrent == nil || ref.Seq != concurrent.Seq+1 {
+		t.Fatalf("signed a version at a head that changed during its audit: %+v after %+v", ref, concurrent)
 	}
 	head, err := sidecar.NewRecordChainStore(device.store, device.sidecarId).Head(world.vaultId)
-	if err != nil || concurrent == nil || head.Seq != concurrent.Seq || head.Leaf != concurrent.Leaf {
-		t.Fatalf("the journal must end at the interleaved record: %+v, %v", head, err)
+	if err != nil || head.Seq != ref.Seq {
+		t.Fatalf("the journal must end at the version: %+v, %v", head, err)
 	}
-	retried := testPutVaultProgram(t, store, &edit, &first.EntryId, sidecar.RecordSourceApprover)
-	if retried.Seq != concurrent.Seq+1 {
-		t.Errorf("the retried write did not extend the newly audited head: %+v", retried)
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+		t.Fatal(err)
+	}
+	if version, err := store.Get(t.Context(), program.Id); err != nil || version.EntryId != ref.EntryId || !version.Program.Favorite {
+		t.Fatalf("the edit does not read back: %+v, %v", version, err)
 	}
 }
 

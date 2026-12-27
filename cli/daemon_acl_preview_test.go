@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -61,7 +63,7 @@ func TestDaemonOwnerConfirmsPolicyAndRetriesPreparedCommit(t *testing.T) {
 	path := testUrAclPolicyFile(t, policy)
 	old := urAdminRunCommand
 	t.Cleanup(func() { urAdminRunCommand = old })
-	urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
+	urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) ([]byte, error) {
 		if command.Method != "GET" || command.Path != "/network/members" || len(command.Body) != 0 {
 			t.Fatalf("unexpected directory read: %+v", command)
 		}
@@ -168,6 +170,19 @@ func TestDaemonOwnerConfirmsPolicyAndRetriesPreparedCommit(t *testing.T) {
 	head, err := follower.Heads().ReadConfigHead(ctx, state.Base().GetConfigVersion(), state.Base().GetConfigHeadSha256())
 	if err != nil || !bytes.Equal(head.File(sidecar.ConfigHeadPolicyPath), []byte(policy)) || !bytes.Equal(head.File(sidecar.ConfigHeadNamesPath), names) {
 		t.Fatalf("confirmed head differs from the approved policy or the independent update: %v", err)
+	}
+	// the daemon keeps the head its follower read, for a start with the store away
+	evsStore, err := running.LocalStore().Directory("evs", "evs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	heads, err := evsStore.Directory("config-heads", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keptName := fmt.Sprintf("%020d-%x", state.Base().GetConfigVersion(), state.Base().GetConfigHeadSha256()[:8])
+	if kept, err := heads.List(""); err != nil || !slices.ContainsFunc(kept, func(entry sidecar.SidecarStoreEntry) bool { return entry.Name == keptName }) {
+		t.Fatalf("the daemon keeps the heads %v, not %s: %v", kept, keptName, err)
 	}
 	walk, err := evs.Verifier().Walk(ctx, first.ConfigRepoId, first.MainRefId, 1, first.Chain, 3)
 	if err != nil || len(walk) != 2 {

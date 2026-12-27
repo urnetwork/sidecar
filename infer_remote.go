@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -62,6 +63,31 @@ type InferCall struct {
 	// The head retention which paid for this call. Zero means shortest.
 	cacheRetention time.Duration
 	cacheStart     time.Time
+	// Counts the call's charge in the device's budgets, nil where none here counts it.
+	charge *inferBudgetCharge
+}
+
+// One call's charge as the device's budgets count it. The broker's answer can come in the call's own usage or, where it
+// settles later, to the settlement keeper, and either may repeat it, so only what was not yet counted is added.
+type inferBudgetCharge struct {
+	count func(chargeNanoUsd uint64)
+
+	stateLock      sync.Mutex
+	countedNanoUsd uint64
+}
+
+// Counts the call at chargeNanoUsd in all.
+func (self *inferBudgetCharge) record(chargeNanoUsd uint64) {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if chargeNanoUsd <= self.countedNanoUsd {
+		return
+	}
+	self.count(chargeNanoUsd - self.countedNanoUsd)
+	self.countedNanoUsd = chargeNanoUsd
 }
 
 // A pending remote admission check. Its pointer keeps InferCall comparable.
@@ -74,6 +100,21 @@ type InferRemotePath interface {
 	// Runs one call the router checked: emits its events, the attestation before its first token on the TEE path, and
 	// returns nil at its end or why it failed, an *InferError where it can say which. Returns promptly once ctx ends.
 	Infer(ctx context.Context, call *InferCall, emit InferEmit) error
+}
+
+// A remote path whose sellers may speak another form than their kind's.
+type inferRemotePathForms interface {
+	apiForm(entry *InferCatalogEntry) InferApiForm
+}
+
+// The form entry's route speaks: its path's word where it has one, else its kind's.
+func (self *inferRemotePaths) apiForm(entry *InferCatalogEntry) InferApiForm {
+	if self != nil && entry != nil {
+		if path, ok := self.paths[entry.Kind].(inferRemotePathForms); ok {
+			return path.apiForm(entry)
+		}
+	}
+	return inferApiFormOf(entry)
 }
 
 // What builds a remote path for one Sidecar: the path's own constructor, which reads the Sidecar's settings, broker

@@ -10,8 +10,10 @@
 //	        The body streams on the wire: the paired device reads it into its cache's file or the result's text,
 //	        never more than the bound. The receiver writes it from the text its own read parsed, which that read
 //	        holds whole within MailSettings.ReadMaxByteCount; writing it from the message's blob through the Blobs
-//	        streaming seals is not built
-//	error   any other status: mailRemoteError as plain JSON, its code one of mailRemoteCode*, naming no input
+//	        streaming seals is not built. An attachment's is its bytes, its transfer encoding undone
+//	error   any other status: mailRemoteError as plain JSON, its code one of mailRemoteCode*, naming no input. A
+//	        message absent from what reads of its month says so beside the code, which a device that knows no such
+//	        word reads as absent
 //
 // A message's IndexEntry crosses as its proto bytes inside the JSON, so it is the entry ingest sealed, byte for byte.
 // Every other value is the call's Go result as JSON, which the sdk's C ABI carries alike.
@@ -35,12 +37,15 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -130,12 +135,13 @@ const (
 )
 
 // The send calls (STORAGE-814.md T77), each a route under MailRemoteRoutePrefix beside send: identifiers, format values
-// both ends share. None is cached: a send's mode, check and result are asked as they stand, and the rest are acts.
+// both ends share. None is cached: a send's mode, check, result and list are asked as they stand, and the rest are acts.
 const (
 	MailRemoteCallSendMode     = "send_mode"
 	MailRemoteCallCheckSend    = "check_send"
 	MailRemoteCallSendResult   = "send_result"
 	MailRemoteCallCancelSend   = "cancel_send"
+	MailRemoteCallSends        = "sends"
 	MailRemoteCallTakenBack    = "taken_back"
 	MailRemoteCallFileSent     = "file_sent"
 	MailRemoteCallOutcomes     = "outcomes"
@@ -146,8 +152,8 @@ const (
 // Whether call is one of the send calls.
 func mailRemoteSendCallKnown(call string) bool {
 	switch call {
-	case MailRemoteCallSendMode, MailRemoteCallCheckSend, MailRemoteCallSendResult, MailRemoteCallCancelSend, MailRemoteCallTakenBack, MailRemoteCallFileSent,
-		MailRemoteCallOutcomes, MailRemoteCallFileOutcomes, MailRemoteCallFileDsn:
+	case MailRemoteCallSendMode, MailRemoteCallCheckSend, MailRemoteCallSendResult, MailRemoteCallSends, MailRemoteCallCancelSend,
+		MailRemoteCallTakenBack, MailRemoteCallFileSent, MailRemoteCallOutcomes, MailRemoteCallFileOutcomes, MailRemoteCallFileDsn:
 		return true
 	}
 	return false
@@ -217,6 +223,17 @@ var errMailRemoteBurnerLimit = errors.New("mail: the receiver's burner limit ref
 // A refusal's JSON.
 type mailRemoteError struct {
 	Code string `json:"code"`
+	// absent's alone: part of the message's month does not read at the receiver, so it may stand all the same
+	// (errMailViewMonthPart)
+	Part bool `json:"part,omitempty"`
+}
+
+// The error the refusal stands for on the paired device (mailRemoteCodeError).
+func (self *mailRemoteError) asError() error {
+	if self.Code == mailRemoteCodeAbsent && self.Part {
+		return fmt.Errorf("%w: %w", errMailViewMonthPart, ErrMailRemoteRefused)
+	}
+	return mailRemoteCodeError(self.Code)
 }
 
 // One call's reply as the paired device reads it: the JSON part, and the body, which the caller closes.
@@ -253,9 +270,14 @@ func writeMailRemoteReply(w http.ResponseWriter, payload []byte, body io.Reader)
 
 // Writes a refusal under status.
 func writeMailRemoteError(w http.ResponseWriter, status int, code string) {
+	writeMailRemoteRefusal(w, status, &mailRemoteError{Code: code})
+}
+
+// Writes refusal under status.
+func writeMailRemoteRefusal(w http.ResponseWriter, status int, refusal *mailRemoteError) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(&mailRemoteError{Code: code})
+	json.NewEncoder(w).Encode(refusal)
 }
 
 // Reads a 200 reply's frame from body: its JSON, at most jsonMaxByteCount bytes, and the rest, which reads at most
@@ -404,7 +426,7 @@ func mailRemoteErrorCode(err error) (int, string) {
 	case errors.Is(err, ErrSidecarEffectNotDone):
 		return http.StatusConflict, mailRemoteCodeNotDone
 	case errors.Is(err, ErrMailUnbound), errors.Is(err, ErrMailNoMailbox), errors.Is(err, ErrMailNoConfig),
-		errors.Is(err, ErrMailConfigNotSynced), errors.Is(err, ErrMailReposNoState):
+		errors.Is(err, ErrMailConfigNotSynced), errors.Is(err, ErrMailConfigUnopened), errors.Is(err, ErrMailReposNoState):
 		return http.StatusServiceUnavailable, mailRemoteCodeUnavailable
 	}
 	return http.StatusInternalServerError, mailRemoteCodeFailed
@@ -540,6 +562,13 @@ type mailRemoteErasedReply struct {
 type mailRemoteFileRequest struct {
 	mailRemoteMessageRequest
 	File int `json:"file"`
+}
+
+// attachment's request; its reply is a MailAttachmentPart, its body the part's bytes.
+type mailRemoteAttachmentRequest struct {
+	Month MailYearMonth `json:"month"`
+	Id    Id            `json:"id"`
+	Index int           `json:"index"`
 }
 
 // read's reply beside its body, the text: MailReadResult less Text.
@@ -780,10 +809,73 @@ type mailRemoteOutcomesResult struct {
 	Record []byte `json:"record,omitempty"`
 }
 
-// changes' reply: a revision that rises at each message the receiver's ingest writes and at each act it takes from
-// a paired device, which a poll compares with the last it saw.
+// changes' reply: a revision that moves at each message the receiver's ingest writes, each flag change and erasure made
+// there and each act it takes from a paired device, and at its restart: a poll compares it with the last it saw.
 type mailRemoteChangesResult struct {
 	Revision uint64 `json:"revision"`
+}
+
+// kept's request: the message reads the paired device keeps.
+type mailRemoteKeptRequest struct {
+	Messages []*mailRemoteKeptMessage `json:"messages"`
+}
+
+// One message as the paired device keeps it: its <yyyymm>/<id>, and the state it was read in.
+type mailRemoteKeptMessage struct {
+	Message string `json:"message"`
+	State   string `json:"state"`
+}
+
+// kept's reply: the messages erased or no longer in the state they were read in, and the revision the receiver was at
+// before it looked.
+type mailRemoteKeptResult struct {
+	Revision uint64   `json:"revision"`
+	Gone     []string `json:"gone"`
+}
+
+// What a message's flags make of it, as a kept read shows it: seen, flagged, in Trash, spam and its labels, less the
+// reports', which no reader of a kept message is shown. Both ends word it alike, and only equality is read.
+func mailRemoteKeptState(flags *MailFlags, spam bool) string {
+	if flags == nil {
+		flags = &MailFlags{}
+	}
+	labels := slices.DeleteFunc(slices.Clone(flags.Labels), func(label string) bool {
+		return label == MailLabelReported || label == MailLabelReportedProvider
+	})
+	hash := sha256.New()
+	fmt.Fprintf(hash, "%t %t %t %t %q", flags.Seen, flags.Flagged, flags.Trash, spam, labels)
+	return hex.EncodeToString(hash.Sum(nil)[:8])
+}
+
+// The state of a reply that shows no flags, a message as it was sent, its pictures and files: it stands as long as the
+// message does.
+const mailRemoteStateNone = "none"
+
+// The state of the message in the reply to a read or a read_message; "" for a reply that does not read, which matches
+// none.
+func mailRemoteReplyState(call string, payload []byte) string {
+	if call == MailRemoteCallReadSent || call == MailRemoteCallReadSentPicture || call == MailRemoteCallOpenFile {
+		return mailRemoteStateNone
+	}
+	if call == MailRemoteCallRead {
+		read := &mailRemoteReadResult{}
+		if mailRemoteUnjsonReply(payload, read) != nil {
+			return ""
+		}
+		return mailRemoteKeptState(read.Flags, read.Spam)
+	}
+	// MailInboxMessage's own fields, which the page Worker's leg lacks
+	row := &struct {
+		Seen    bool     `json:"seen"`
+		Flagged bool     `json:"flagged"`
+		Trash   bool     `json:"trash"`
+		Labels  []string `json:"labels"`
+		Spam    bool     `json:"spam"`
+	}{}
+	if mailRemoteUnjsonReply(payload, row) != nil {
+		return ""
+	}
+	return mailRemoteKeptState(&MailFlags{Seen: row.Seen, Flagged: row.Flagged, Trash: row.Trash, Labels: row.Labels}, row.Spam)
 }
 
 // lookup's request: an act's kind and canonical bytes as the paired device's gate holds them, and the use's effect
@@ -879,6 +971,7 @@ type mailRemoteVaultUpdateRequest struct {
 	Title     *string   `json:"title,omitempty"`
 	Username  *string   `json:"username,omitempty"`
 	Password  *string   `json:"password,omitempty"`
+	Rotate    bool      `json:"rotate,omitempty"`
 	Notes     *string   `json:"notes,omitempty"`
 	Urls      *[]string `json:"urls,omitempty"`
 	Totp      []byte    `json:"totp,omitempty"`
@@ -893,6 +986,7 @@ func mailRemoteVaultUpdateRequestOf(update *MailVaultEntryUpdate) (*mailRemoteVa
 		Title:     update.Title,
 		Username:  update.Username,
 		Password:  update.Password,
+		Rotate:    update.Rotate,
 		Notes:     update.Notes,
 		Urls:      update.Urls,
 		ClearTotp: update.ClearTotp,
@@ -915,6 +1009,7 @@ func (self *mailRemoteVaultUpdateRequest) update() (*MailVaultEntryUpdate, error
 		Title:     self.Title,
 		Username:  self.Username,
 		Password:  self.Password,
+		Rotate:    self.Rotate,
 		Notes:     self.Notes,
 		Urls:      self.Urls,
 		ClearTotp: self.ClearTotp,

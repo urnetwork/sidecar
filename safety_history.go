@@ -31,6 +31,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -203,19 +204,15 @@ func ReadSafetyHistory(ctx context.Context, vault *SafetyVault, args *SafetyHist
 	}
 	history := &SafetyHistory{Items: []*SafetyHistoryItem{}, Summary: ApprovalPrintable(summary), Complete: complete,
 		UncheckedCount: safetyHistoryUncheckedCount(vault, args.SinceMillis, summary)}
-	// newest first; the vault's read order breaks a tie
-	for i := len(decisions) - 1; 0 <= i && len(history.Items) < settings.HistoryMaxCount; i -= 1 {
-		history.Items = append(history.Items, safetyHistoryItemOf(decisions[i], requests, verdicts, summary))
-	}
-	slices.SortStableFunc(history.Items, func(a *SafetyHistoryItem, b *SafetyHistoryItem) int {
-		switch {
-		case a.TimeMillis > b.TimeMillis:
-			return -1
-		case a.TimeMillis < b.TimeMillis:
-			return 1
-		}
-		return 0
+	// newest first, before any is left out: the vault reads one device's stream after another's, so what it read last is
+	// not what was decided last. The vault's read order breaks a tie
+	slices.Reverse(decisions)
+	slices.SortStableFunc(decisions, func(a *safetyHistoryDecision, b *safetyHistoryDecision) int {
+		return cmp.Compare(b.millis, a.millis)
 	})
+	for _, decision := range decisions[:min(len(decisions), max(settings.HistoryMaxCount, 0))] {
+		history.Items = append(history.Items, safetyHistoryItemOf(decision, requests, verdicts, summary))
+	}
 	return history, nil
 }
 

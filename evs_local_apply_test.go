@@ -87,6 +87,24 @@ func (self *evsTestDevice) journal(name string, updates ...*EvsJournalUpdate) {
 	}
 }
 
+// git answers the refs below a name too, as work/a for work. They are no ref of that name: a mount holds none of it.
+func TestEvsLocalRefTakesNoRefBelowTheName(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	below := publisher.commit(map[string]string{"a.txt": "below\n"})
+	if _, err := publisher.publish("main", &below); err != nil {
+		t.Fatal(err)
+	}
+	device := newEvsTestDevice(t, publisher, "device b")
+	device.replay("main")
+	device.moveLocal("refs/heads/work/a", &below)
+	if local := device.local("refs/heads/work"); local != nil {
+		t.Errorf("work is read at %v, where only work/a stands", local)
+	}
+	if local := device.local("refs/heads/work/a"); local == nil || *local != below {
+		t.Errorf("work/a is read at %v, want %v", local, below)
+	}
+}
+
 // Settle's follow rows: the local ref at the applied tip follows evs, and so does one a client moved to an ancestor of
 // evs's new tip; a SENT update evs's tip now covers is deleted, and no conflict branch is made (8.1's E).
 func TestEvsLocalSettleFollows(t *testing.T) {
@@ -219,6 +237,7 @@ func TestEvsLocalGitRefRecordRoundTrips(t *testing.T) {
 		LastTip: &last, Base: &protocol.EvsOverlay{RefId: evsTestId("base").Bytes(), Version: 4}, StuckAt: 7,
 		Stopped: [][2]uint64{{7, 0}}, Tainted: []EvsTaintedPath{{Epoch: 1, Key: "t"}}, WaitingSource: &waiting, WaitingVersion: 5,
 		AppliedOrder: 11, PathEpoch: &protocol.EvsPathEpoch{Current: 2}, SettleStopped: true,
+		PastLossMs: 1767225600000, SettleFrom: 6,
 	}
 	if err := state.writeGitRef(ref); err != nil {
 		t.Fatal(err)
@@ -230,7 +249,7 @@ func TestEvsLocalGitRefRecordRoundTrips(t *testing.T) {
 	if read.record().PathEpoch == nil || !bytes.Equal(read.Name, ref.Name) || *read.OwnerSidecarId != owner || read.Version != 9 ||
 		!evsOidEqual(read.Tip, &tip) || !evsOidEqual(read.AppliedTip, &last) || read.Base.GetVersion() != 4 ||
 		read.StuckAt != 7 || len(read.Tainted) != 1 || *read.WaitingSource != waiting || read.PathEpoch.GetCurrent() != 2 ||
-		!read.SettleStopped || read.AppliedOrder != 11 {
+		!read.SettleStopped || read.AppliedOrder != 11 || read.PastLossMs != 1767225600000 || read.SettleFrom != 6 {
 		t.Fatalf("read back %+v", read)
 	}
 }

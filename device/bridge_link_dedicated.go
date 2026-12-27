@@ -27,10 +27,9 @@ import (
 // the bridge enforces, less a link whose target the denials held past that state deny, or whose exit route they reset
 // or withdraw to drain (the posture's overlay and Revoke's narrowing), as the router leaves its own links
 // (bridge_route.go), since a compute exit is one not draining. None while the bridge enforces no state, its rules were
-// refused, or they hold no such exit. A measured enclave's bridge answers any selector with the exits of the enclave's
-// own egress while exits is in force there, and with none otherwise: its daemon's fetches leave as its agents do. What a
-// dedicated link's owner opens to and holds at each change; off the packet path, since it waits out a publish. The
-// caller must not change them.
+// refused, or they hold no such exit. A measured enclave's own fetches have EnclaveExitLinks instead. What a dedicated
+// link's owner opens to and holds at each change; off the packet path, since it waits out a publish. The caller must not
+// change them.
 func (self *Bridge) ComputeExitLinks(selector string) []*bridge.BridgeRuleLink {
 	var rules *bridge.BridgeRules
 	var overlayEntries []PostureOverlayEntry
@@ -58,13 +57,6 @@ func (self *Bridge) ComputeExitLinks(selector string) []*bridge.BridgeRuleLink {
 			}
 			links = append(links, link)
 		}
-	}
-	if self.settings.EnclaveEgressNone {
-		egress := bridgeRouteRulesFor(rules, self.settings, bridge.BridgeEgressMode(self.enclaveEgress.Load())).GetEgress()
-		if egress.GetMode() == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS {
-			stand(egress.GetExits())
-		}
-		return links
 	}
 	for _, computeExit := range rules.GetComputeExits() {
 		if computeExit.GetExit() == selector {

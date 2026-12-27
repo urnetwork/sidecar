@@ -305,6 +305,22 @@ func (self *FakeBlobs) RequestCount(clusterId string, op string) int {
 	return cluster.requestCounts[op]
 }
 
+// Keeps what one cluster serves from here on, each request as its operation and key ("get ref/..."), until the func it
+// returns answers them in order: a test that finds a cost over its bound can say which requests made it.
+func (self *FakeBlobs) WatchRequests(clusterId string) func() []string {
+	cluster := self.clusters[clusterId]
+	watched := &[]string{}
+	unlock := cluster.lock()
+	defer unlock()
+	cluster.requestWatches = append(cluster.requestWatches, watched)
+	return func() []string {
+		unlock := cluster.lock()
+		defer unlock()
+		cluster.requestWatches = slices.DeleteFunc(cluster.requestWatches, func(each *[]string) bool { return each == watched })
+		return *watched
+	}
+}
+
 // The Gets, GetRanges and PutStreams that reached one cluster on a ctx sidecar.WithBlobClientPaced marks, in order,
 // each as its operation and key ("get seg/..."), so a test can see which of a route's requests go outside a real
 // store's cap on a host's connections.
@@ -366,6 +382,8 @@ type fakeBlobCluster struct {
 	sortedKeys    []string
 	delayed       []*delayedBlobRequest
 	requestCounts map[string]int
+	// What each WatchRequests under way has seen.
+	requestWatches []*[]string
 	// each Get, GetRange and PutStream on a client-paced ctx, as its operation and key
 	clientPacedRequests []string
 }
@@ -537,6 +555,8 @@ func (self *fakeBlobCluster) request(
 	switch result {
 	case FailBeforeApply:
 		return blobClientError(errBlobTransport, isWrite)
+	case Unsent:
+		return blobClientError(sidecar.ErrBlobUnsent, isWrite)
 	case Precondition:
 		return sidecar.ErrBlobPrecondition
 	case Held:
@@ -551,6 +571,9 @@ func (self *fakeBlobCluster) request(
 		unlock := self.lock()
 		defer unlock()
 		self.requestCounts[op] += 1
+		for _, watched := range self.requestWatches {
+			*watched = append(*watched, op+" "+key)
+		}
 		self.settleWithLock(matches)
 		if self.pastDeadline(deadline) {
 			return errBlobDeadline

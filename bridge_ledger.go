@@ -104,6 +104,11 @@ type BridgeLedgerSettings struct {
 	// How long a released overlay address routes to no new holder, by the log's time (§17.4, I-14): 30 days.
 	// Non-positive is the default.
 	AddressTombstoneTimeout time.Duration
+	// The most addresses one standing host may have left by moving (§17.4's Role ranges) whose tombstones still hold:
+	// 8, so no device can fill a range or the block by moving through it. Past them a move is void unless it goes back
+	// to one of them. Every reader of a network reads the default, since a verdict rides on it. Non-positive is the
+	// default.
+	AddressMoveHoldMaxCount int
 	// The longest drain a route's or map's drain_seconds may name (§17.8's disposition): 3,600 s. Non-positive is the
 	// default.
 	DrainMaximum time.Duration
@@ -116,6 +121,10 @@ type BridgeLedgerSettings struct {
 	// 12.2.2): 300 s. Every reader of a network reads the default, since when a block is free again rides on it.
 	// Non-positive is the default.
 	AliasDrainTimeout time.Duration
+	// The least time a withdrawn route's exposed prefix is given to no new alias or exposed prefix, where its
+	// drain_seconds are fewer: 600 s, for which its host's hook still takes flows to it (§17.5's removed row). What a
+	// filer proposes alone: the log gives the prefix up at once, and no verdict rides on it. Non-positive is the default.
+	ExposedDrainMinimum time.Duration
 }
 
 // DESIGN-DETAILS 12.2.2's values, with §17.4's and §17.8's limits and QD-761's and QD-773's times.
@@ -128,10 +137,12 @@ func DefaultBridgeLedgerSettings() *BridgeLedgerSettings {
 		GenerationFormGrace:      time.Hour,
 		UnformedVoidWaitMargin:   30 * time.Minute,
 		AddressTombstoneTimeout:  30 * 24 * time.Hour,
+		AddressMoveHoldMaxCount:  8,
 		DrainMaximum:             time.Hour,
 		BodyListMaxCount:         64,
 		SiteIdMaxByteCount:       32,
 		AliasDrainTimeout:        300 * time.Second,
+		ExposedDrainMinimum:      600 * time.Second,
 	}
 }
 
@@ -156,6 +167,9 @@ func bridgeLedgerSettingsOrDefault(settings *BridgeLedgerSettings) *BridgeLedger
 	if read.AddressTombstoneTimeout <= 0 {
 		read.AddressTombstoneTimeout = defaults.AddressTombstoneTimeout
 	}
+	if read.AddressMoveHoldMaxCount <= 0 {
+		read.AddressMoveHoldMaxCount = defaults.AddressMoveHoldMaxCount
+	}
 	if read.DrainMaximum <= 0 {
 		read.DrainMaximum = defaults.DrainMaximum
 	}
@@ -164,6 +178,9 @@ func bridgeLedgerSettingsOrDefault(settings *BridgeLedgerSettings) *BridgeLedger
 	}
 	if read.AliasDrainTimeout <= 0 {
 		read.AliasDrainTimeout = defaults.AliasDrainTimeout
+	}
+	if read.ExposedDrainMinimum <= 0 {
+		read.ExposedDrainMinimum = defaults.ExposedDrainMinimum
 	}
 	if read.SiteIdMaxByteCount <= 0 {
 		read.SiteIdMaxByteCount = defaults.SiteIdMaxByteCount
@@ -722,7 +739,7 @@ func (self *BridgeLedger) loadAddressRow(row *protocol.BridgeLedgerAddressRow) e
 	}
 	address := &BridgeLedgerAddress{SidecarId: sidecarId, HostBits: hostBits, ClaimedAt: row.GetClaimedAt()}
 	if row.GetReleasedAt() != 0 {
-		address.folded = &bridgeRelease{n: row.GetReleasedAt(), timeMs: row.GetReleasedMs(), timeMsKnown: true}
+		address.released = &bridgeRelease{n: row.GetReleasedAt(), timeMs: row.GetReleasedMs(), timeMsKnown: true}
 	} else if self.bySidecar[sidecarId] != nil {
 		return errors.New("two live addresses for one sidecar")
 	}

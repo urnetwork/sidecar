@@ -23,6 +23,7 @@ import (
 	"sync"
 	"testing"
 
+	sevabi "github.com/google/go-sev-guest/abi"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -729,14 +730,20 @@ type testEnclaveGuestTableQuoter struct {
 	stateLock        sync.Mutex
 	provider         string
 	certificateTable []byte
+	// the evidence of every quote; nil for one that is no report, over its report data
+	report []byte
 }
 
 func (self *testEnclaveGuestTableQuoter) Quote(ctx context.Context, reportData [attestReportDataByteCount]byte) (*EnclaveGuestQuote, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	evidence := bytes.Clone(self.report)
+	if evidence == nil {
+		evidence = append([]byte("synthetic-quote:"), reportData[:]...)
+	}
 	return &EnclaveGuestQuote{
 		Provider:         self.provider,
-		Evidence:         append([]byte("synthetic-quote:"), reportData[:]...),
+		Evidence:         evidence,
 		CertificateTable: bytes.Clone(self.certificateTable),
 	}, nil
 }
@@ -780,6 +787,31 @@ func testEnclaveGuestAtPoll(t *testing.T, quoter EnclaveGuestQuoter, settings *E
 	return guest, bootstrapBytes, func() {
 		cancel()
 		<-done
+	}
+}
+
+// An incarnation answers for as long as it runs: past the nonces it remembers it forgets the oldest and refuses no new
+// one, or the devices and SSH sessions of a few months would leave an enclave that nobody can verify or enter.
+func TestEnclaveGuestAnswersPastTheNoncesItRemembers(t *testing.T) {
+	settings := DefaultEnclaveGuestSettings()
+	settings.NonceMaxCount = 3
+	guest, _, end := testEnclaveGuestAtPoll(t, &testEnclaveGuestTableQuoter{provider: "tdx_guest"}, settings)
+	defer end()
+	nonce := func(number int) []byte {
+		return bytes.Repeat([]byte{byte(number)}, settings.Formats.NonceByteCount)
+	}
+	for number := 1; number <= 4*settings.NonceMaxCount; number += 1 {
+		if _, err := guest.Evidence(t.Context(), nonce(number)); err != nil {
+			t.Fatalf("nonce %d: %v", number, err)
+		}
+		for last := max(1, number-settings.NonceMaxCount+1); last <= number; last += 1 {
+			if _, err := guest.Evidence(t.Context(), nonce(last)); !errors.Is(err, ErrEnclaveGuestNonce) {
+				t.Errorf("nonce %d was answered again after nonce %d: %v", last, number, err)
+			}
+		}
+		if remembered := len(guest.nonces); settings.NonceMaxCount < remembered || remembered != len(guest.nonceOrder) {
+			t.Fatalf("after nonce %d the guest remembers %d nonces, %d in order", number, remembered, len(guest.nonceOrder))
+		}
 	}
 }
 
@@ -836,6 +868,28 @@ func TestEnclaveEvidenceCarriesCertificateTable(t *testing.T) {
 	quoter.set(enclaveGuestProviderSnp, make([]byte, settings.Formats.EvidenceMaxByteCount+1))
 	if answer, err := evidence(); !errors.Is(err, ErrEnclaveGuestQuote) {
 		t.Errorf("a table past the bound: %v, %v", answer, err)
+	}
+}
+
+// The table rides with a report its chip's cloud key signed, which only the table proves, and not with one the chip's own
+// key signed, though the host hands a table with either (QD-1526).
+func TestEnclaveEvidenceCarriesATableForAVlekReportAlone(t *testing.T) {
+	settings := DefaultEnclaveGuestSettings()
+	quoter := &testEnclaveGuestTableQuoter{provider: enclaveGuestProviderSnp}
+	guest, _, end := testEnclaveGuestAtPoll(t, quoter, settings)
+	defer end()
+	world := newTestSnpWorld(t)
+	table := world.table()
+	for index, c := range []struct {
+		signer sevabi.ReportSigner
+		want   []byte
+	}{{signer: sevabi.VcekReportSigner}, {signer: sevabi.VlekReportSigner, want: table}} {
+		world.report.SignerInfo = sevabi.ComposeSignerInfo(sevabi.SignerInfo{SigningKey: c.signer})
+		quoter.report, quoter.certificateTable = world.raw(), table
+		answer, err := guest.Evidence(context.Background(), bytes.Repeat([]byte{byte(index + 1)}, settings.Formats.NonceByteCount))
+		if err != nil || !bytes.Equal(answer.GetEvidence(), quoter.report) || !bytes.Equal(answer.GetCertificateTable(), c.want) {
+			t.Errorf("a report of signer %d: a table of %d bytes, want %d, %v", c.signer, len(answer.GetCertificateTable()), len(c.want), err)
+		}
 	}
 }
 
@@ -943,6 +997,45 @@ func TestEnclaveGuestUnattestedAnswersKeysAlone(t *testing.T) {
 		if _, err := EnclaveGuestBuildQuoter(DefaultEnclaveGuestSettings()); !errors.Is(err, ErrEnclaveGuestQuote) {
 			t.Errorf("a build with no TEE gave a quoter: %v", err)
 		}
+	}
+}
+
+// A TEE that answers with nothing.
+type testEnclaveGuestSilentQuoter struct{}
+
+// An empty quote: hardware that vouches for nothing.
+func (testEnclaveGuestSilentQuoter) Quote(ctx context.Context, reportData [attestReportDataByteCount]byte) (*EnclaveGuestQuote, error) {
+	return &EnclaveGuestQuote{}, nil
+}
+
+// A room's guest answers its device's nonce with its five keys and no evidence, which the Cathedral path alone takes;
+// a guest whose TEE gives nothing answers no nonce, and neither binds an SSH session.
+func TestEnclaveGuestRoomAnswersItsNonce(t *testing.T) {
+	for _, row := range []struct {
+		quoter EnclaveGuestQuoter
+		room   bool
+	}{
+		{quoter: EnclaveGuestUnattested{}, room: true},
+		{quoter: &EnclaveGuestUnattested{}, room: true},
+		{quoter: testEnclaveGuestSilentQuoter{}},
+	} {
+		func() {
+			settings := DefaultEnclaveGuestSettings()
+			guest, _, end := testEnclaveGuestAtPoll(t, row.quoter, settings)
+			defer end()
+			answer, err := guest.Evidence(context.Background(), bytes.Repeat([]byte{1}, settings.Formats.NonceByteCount))
+			if !row.room {
+				if !errors.Is(err, ErrEnclaveGuestQuote) {
+					t.Errorf("a TEE that gave nothing: %v, %v", answer, err)
+				}
+			} else if err != nil || !enclaveRoomAnswer(answer, false) {
+				t.Errorf("a room's answer from %T: %v, %v", row.quoter, answer, err)
+			}
+			answer, err = guest.quoteEvidence(context.Background(), bytes.Repeat([]byte{2}, settings.Formats.NonceByteCount), []byte("exchange"))
+			if err == nil {
+				t.Errorf("%T bound an SSH session with %v", row.quoter, answer)
+			}
+		}()
 	}
 }
 

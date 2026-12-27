@@ -280,6 +280,61 @@ func (self *SearchCache) EvictUnused(unusedSince time.Time) (int64, error) {
 	return before - self.ByteCount(), nil
 }
 
+// Drops all partitions, least recently searched first, until what is left of all is at most byteCount (§18.4's caps row:
+// a phone's cap falls with its free space). A served repo's all goes last. Answers the bytes freed.
+func (self *SearchCache) EvictAllPast(byteCount int64) (int64, error) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	evictables, err := self.evictablesWithLock()
+	if err != nil {
+		return 0, err
+	}
+	kept := int64(0)
+	for _, evictable := range evictables {
+		if evictable.all {
+			kept += evictable.bytes
+		}
+	}
+	before := self.ByteCount()
+	for _, evictable := range evictables {
+		if !evictable.all || kept <= byteCount {
+			break
+		}
+		for _, key := range evictable.files {
+			if err := self.removeFileWithLock(key); err != nil {
+				return before - self.ByteCount(), err
+			}
+		}
+		kept -= evictable.bytes
+	}
+	return before - self.ByteCount(), nil
+}
+
+// The bytes of all the cache keeps of every ref but refId of repoId: what else counts against a device's cap on all,
+// which is its network's (§18.4's caps row).
+func (self *SearchCache) allByteCountBut(repoId Id, refId Id) (int64, error) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	evictables, err := self.evictablesWithLock()
+	if err != nil {
+		return 0, err
+	}
+	byteCount := int64(0)
+	for _, evictable := range evictables {
+		if evictable.all && (evictable.repoId != repoId || evictable.refId != refId) {
+			byteCount += evictable.bytes
+		}
+	}
+	return byteCount, nil
+}
+
+// Whether the cache can take byteCount of files it evicted before and keep them: room for them twice, since a kept
+// file's frames and meta take more than its content, and files taken again only to be evicted again would be read, and
+// paid for, at every round.
+func (self *SearchCache) hasRoomFor(byteCount int64) bool {
+	return byteCount <= (self.bound()-self.ByteCount())/2
+}
+
 // Keeps the files of a bucket a roll-up dropped while this device's all is stale: until ApplyRolledThrough shows it
 // rolled up, DropRetained ends it at an ERASE, or SweepRetained finds two bucket lengths past rolledUpAt.
 func (self *SearchCache) RetainBucket(repoId Id, refId Id, startDay uint32, windowDays uint32, rolledUpAt time.Time) error {

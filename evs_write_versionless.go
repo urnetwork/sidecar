@@ -60,13 +60,23 @@ func (self *EvsClient) SetVersioningRules(rules func(repoId Id, filePath string,
 // The versioning of the version write makes over what the plan read of its path: EvsVersioningFor's answer for these
 // options (evs_plan.go's evsWriteVersioning).
 func (self *EvsWriteOptions) writeVersioning(repo *EvsRepo, plan *EvsWritePlan, write *EvsPathWrite, verified *EvsVerifiedPath) (uint32, error) {
-	admitted := repo.client.Format2Admitted()
+	admitted := plan.admitsFormat2(repo.client)
 	if self.Versioning == EvsVersioningOff && !admitted {
 		return 0, fmt.Errorf("%w: versioning off is format 2's, outside this network's gate", ErrEvsFormatUnsupported)
+	}
+	if self.reservedIndex() && self.Versioning != EvsVersioningOn && !admitted {
+		// never written versioned: every reader ignores such a version, and its writer refuses the path from then on
+		return 0, fmt.Errorf("%w: an index file is format 2's, outside this network's gate", ErrEvsFormatUnsupported)
 	}
 	state, err := repo.client.verifier.config()
 	if err != nil {
 		return 0, err
+	}
+	locked := state.Repo(repo.repoId).GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED
+	if self.reservedLfs() && self.Versioning != EvsVersioningOn && !admitted && !locked {
+		// the same for a git-lfs object, which counts versioned in a locked repo alone: git push says so while the
+		// person still has the file, where the object would look stored and open nowhere
+		return 0, fmt.Errorf("%w: git-lfs files need storage format 2, which this network does not have yet", ErrEvsFormatUnsupported)
 	}
 	rules := func() func(repoId Id, filePath string, size uint64) (uint32, error) {
 		repo.client.stateLock.Lock()
@@ -77,7 +87,7 @@ func (self *EvsWriteOptions) writeVersioning(repo *EvsRepo, plan *EvsWritePlan, 
 		Options: self, RepoId: repo.repoId, RepoKind: plan.repoKind, RefName: plan.refName, RefMode: plan.RefMode,
 		CreatesOnly:     evsEpochExempt(plan.RefKind) || (plan.RefKind == protocol.EvsRefKind_EVS_REF_OWNED && EvsRepoKindRecordClass(plan.repoKind)),
 		Path:            write.Path,
-		Locked:          state.Repo(repo.repoId).GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED,
+		Locked:          locked,
 		Format2Admitted: admitted,
 		Rules:           rules,
 	}
@@ -518,7 +528,7 @@ func (self *EvsRepo) SetVersioning(ctx context.Context, args *EvsSetVersioningAr
 	if len(writes) == 0 {
 		return result, nil
 	}
-	written, err := self.WritePaths(ctx, &EvsWritePathsArgs{RefName: args.RefName, Writes: writes})
+	written, err := self.WritePaths(ctx, &EvsWritePathsArgs{RefName: args.RefName, Writes: writes, insists: true})
 	if err != nil {
 		return nil, err
 	}

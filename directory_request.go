@@ -125,7 +125,8 @@ type DirectoryRequestView struct {
 	Decisions []*DirectoryDecisionView
 	// This sidecar filed it.
 	Mine bool
-	// This device decides it now: pending, and this sidecar eligible for its target at the state now.
+	// This device decides it now: pending, this sidecar eligible for its target at the state now, and its own decision
+	// not made yet.
 	Decidable bool
 	// Past one of its requester's limits: ignored by this reader, with an over_limit alarm.
 	OverLimit bool
@@ -134,6 +135,8 @@ type DirectoryRequestView struct {
 
 	// the newest file the path holds, taken or not, nil for none
 	noticeFile *DirectoryCardFile
+	// noticeFile's push is pinned past what this device's state can be asked about, so no rule judged it yet
+	noticeUnjudged bool
 	// the requester's own cancel entry, nil for none
 	cancelEntry *DirectoryDecisionView
 }
@@ -195,6 +198,10 @@ type DirectoryEndorsement struct {
 	FiledBy DirectoryFiledBy
 	// The decision the caller holds, nil for none.
 	Decision *bridge.Signed
+	// Whether the request filed under the decision of that hash has ended, so that the decision speaks for no ask made
+	// now: it expired or was cancelled, or the access it was approved for is over. One still pending, whose access
+	// stands, or that an approver denied has not.
+	Ended func(decisionSha256 []byte) bool
 }
 
 // What the member's endorsement came to.
@@ -205,6 +212,9 @@ type DirectoryEndorsed struct {
 	DecisionSha256 []byte
 	// The endorsing person widened an agent's repo request to the member.
 	ForMember bool
+	// The decision stands for one request: an ask it endorses again answers the request already filed under it, and
+	// files nothing more.
+	Once bool
 }
 
 // §5.4's gate for a request (the endorse row): nil with the endorsement once the member decided, *ApprovalPendingError
@@ -228,6 +238,10 @@ type DirectoryRequestsBinding struct {
 	Person func(ctx context.Context) error
 	// Seals a reach action's detail (Sidecar.SealActionDetail); unbound, no worker request is filed.
 	Sealer CanonicalActionDetailSealer
+	// The grant an approved reach activates (§8.6's requests): a stored action that names the requests rule taking
+	// access, its rule's expiry in it, which the approvers decide in place of the endorsed access_request. nil with no
+	// error for a target no grant kind serves. Unbound, the access_request itself is what they decide.
+	Grant  func(ctx context.Context, access *DirectoryAccess) (*StoredCanonicalAction, error)
 	Events DirectoryRequestEvents
 	// Pushes what this sidecar's record holds (SidecarRecord.Flush), so an entry lands before its notice names it;
 	// unbound, the record's own schedule pushes it.
@@ -242,9 +256,11 @@ type DirectoryRequestsBinding struct {
 	Receipts DirectoryReceipts
 	// Opens a reach action's sealed detail (Sidecar.OpenActionDetail), for an approver's check of a worker's services;
 	// unbound, no worker request that seals one is approved.
-	Opener   CanonicalActionDetailOpener
-	Settings *DirectoryRequestSettings
-	Random   io.Reader
+	Opener CanonicalActionDetailOpener
+	// Told as this device files a reach request, which then waits for its approvers (K-80); nil for none.
+	reachFiled func()
+	Settings   *DirectoryRequestSettings
+	Random     io.Reader
 }
 
 // A request this process filed, counted toward its limits until a sync reads its entry back.
@@ -254,6 +270,9 @@ type directoryRequestFiling struct {
 	timeMillis int64
 	notAfter   int64
 	noticePath string
+	// The endorsement a once-only decision gave it, nil for none, and what its filing answered.
+	endorsementSha256 []byte
+	filed             *DirectoryRequestFiled
 }
 
 // The requests of one network's team directory, as this sidecar files, reads and decides them.
@@ -271,6 +290,8 @@ type DirectoryAccessRequests struct {
 	breached map[string]uint64
 	// requests an alarm or an event was raised for, by its kind
 	raised map[string]bool
+	// requests whose approval's statement could not be filed at its last try, other than one signed whose post goes again
+	unfiled map[Id]bool
 	// prefix or path -> its lease's release
 	leases map[string]func()
 	filed  []*directoryRequestFiling
@@ -291,6 +312,7 @@ func (self *DirectoryClient) Requests() *DirectoryAccessRequests {
 			accepted: map[string]*directoryNoticeAccepted{},
 			breached: map[string]uint64{},
 			raised:   map[string]bool{},
+			unfiled:  map[Id]bool{},
 			leases:   map[string]func(){},
 		}
 	}).(*DirectoryAccessRequests)
@@ -339,6 +361,7 @@ func (self *Sidecar) BindDirectoryRequests(binding *DirectoryRequestsBinding) *D
 			bound.Journal = ledger
 		}
 	}
+	bound.reachFiled = self.noteReachWait
 	if bound.Sealer == nil {
 		bound.Sealer = self
 	}
@@ -626,6 +649,7 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 	if ask == nil {
 		return nil, directoryRefusal("no request")
 	}
+	client.syncForAsk(ctx, true)
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 
@@ -719,19 +743,32 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 		request.AnnouncementId = ask.AnnouncementId.Bytes()
 	}
 	// the access_request the member endorses and, for reach, the approvers decide: always the spending sidecar's
-	action, err := self.storedAccessAction(ctx, &DirectoryAccess{
+	access := &DirectoryAccess{
 		Target: target, Subject: sidecarId, Role: ask.Role, ExpiresMillis: ask.GrantExpiresMillis, Ports: ports,
-	})
+	}
+	action, err := self.storedAccessAction(ctx, access)
 	if err != nil {
 		return nil, err
 	}
 	if reach {
-		payloadSha256 := ApprovalPayloadSha256(action.Bytes)
-		actionId := ApprovalActionId(requestId, action.Bytes)
+		decided := action
+		if binding.Grant != nil {
+			grant, err := binding.Grant(ctx, access)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrDirectoryAuthNoApprovers, err)
+			}
+			if grant != nil {
+				// the approvers decide the grant itself, whose end is its rule's where none was asked
+				decided = grant
+				request.GrantExpiresMillis = grant.Action.GetExpiresMillis()
+			}
+		}
+		payloadSha256 := ApprovalPayloadSha256(decided.Bytes)
+		actionId := ApprovalActionId(requestId, decided.Bytes)
 		request.Approval = &protocol.ApprovalRequest{
 			ApprovalId:         requestId.Bytes(),
 			ActionId:           actionId[:],
-			CanonicalAction:    action.Bytes,
+			CanonicalAction:    decided.Bytes,
 			PayloadSha256:      payloadSha256[:],
 			Risk:               uint32(SidecarRiskNormal),
 			RequesterSidecarId: sidecarId.Bytes(),
@@ -758,6 +795,7 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 	}
 
 	channel := protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED
+	var onceSha256 []byte
 	if filedBy != DirectoryFiledByPerson {
 		if binding.Endorse == nil {
 			return nil, fmt.Errorf("%w: nothing endorses a request here", ErrDirectoryRequestUnendorsed)
@@ -765,6 +803,11 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 		endorsed, err := binding.Endorse(ctx, &DirectoryEndorsement{
 			RequestId: requestId, Action: action, RunId: ask.RunId, AgentId: ask.AgentId, Tainted: ask.Tainted, FiledBy: filedBy,
 			Decision: ask.Decision,
+			Ended: func(decisionSha256 []byte) bool {
+				return slices.ContainsFunc(fold.views, func(view *DirectoryRequestView) bool {
+					return view.Mine && bytes.Equal(view.Request.GetEndorsementSha256(), decisionSha256) && view.ended(nowMillis)
+				})
+			},
 		})
 		if err != nil {
 			return nil, err
@@ -785,6 +828,12 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 		}
 		request.EndorsementChannel = uint32(channel)
 		request.EndorsementSha256 = bytes.Clone(endorsed.DecisionSha256)
+		if endorsed.Once {
+			if filed, err := self.endorsedBefore(fold, endorsed.DecisionSha256); filed != nil || err != nil {
+				return filed, err
+			}
+			onceSha256 = bytes.Clone(endorsed.DecisionSha256)
+		}
 		if endorsed.ForMember && ask.ForMember && !reach && isMember {
 			request.Subject, request.SubjectIsMember = memberId.Bytes(), true
 		}
@@ -813,13 +862,9 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 	if err != nil {
 		return nil, err
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.filed = append(self.filed, &directoryRequestFiling{
-			requestId: requestId, runId: ask.RunId, timeMillis: nowMillis, notAfter: request.NotAfterMillis, noticePath: noticePath,
-		})
-	}()
+	if reach && binding.reachFiled != nil {
+		binding.reachFiled()
+	}
 	filed := &DirectoryRequestFiled{
 		RequestId:       requestId,
 		Subject:         Id(request.GetSubject()),
@@ -828,6 +873,14 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 		NoticePath:      noticePath,
 		Channel:         channel,
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.filed = append(self.filed, &directoryRequestFiling{
+			requestId: requestId, runId: ask.RunId, timeMillis: nowMillis, notAfter: request.NotAfterMillis, noticePath: noticePath,
+			endorsementSha256: onceSha256, filed: filed,
+		})
+	}()
 	for _, ref := range refs {
 		if ref != nil && !ref.Spooled && ref.LogId == directoryId {
 			filed.EntrySeq = ref.Seq
@@ -861,6 +914,73 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 	}
 	filed.NoticeWritten = true
 	return filed, nil
+}
+
+// Whether nothing of a request stands any more: it expired or was cancelled, or the access it was approved for is over.
+func (self *DirectoryRequestView) ended(nowMillis int64) bool {
+	switch self.State {
+	case DirectoryRequestExpired, DirectoryRequestCancelled:
+		return true
+	case DirectoryRequestApproved:
+		expiresMillis := self.Request.GetGrantExpiresMillis()
+		for _, decision := range self.Decisions {
+			// an approver gives no longer than was asked
+			if at := decision.Decision.GetGrantExpiresMillis(); at != 0 && decision.Eligible && (expiresMillis == 0 || at < expiresMillis) {
+				expiresMillis = at
+			}
+		}
+		return expiresMillis != 0 && expiresMillis <= nowMillis
+	}
+	return false
+}
+
+// A request its approvers have decided, which an ask under its own endorsement answers.
+type DirectoryRequestDecidedError struct {
+	RequestId Id
+	State     DirectoryRequestState
+}
+
+// Names the request and the state its directory reads.
+func (self *DirectoryRequestDecidedError) Error() string {
+	return fmt.Sprintf("%s: the request %s filed under this endorsement reads %s", ErrDirectoryRequestDecided, self.RequestId, self.State)
+}
+
+// Lets errors.Is find ErrDirectoryRequestDecided.
+func (self *DirectoryRequestDecidedError) Unwrap() error {
+	return ErrDirectoryRequestDecided
+}
+
+// The request this sidecar filed under a once-only endorsement, nil for none: an agent that asks again after a lost
+// answer reads the same request. One that is decided is a *DirectoryRequestDecidedError, and files nothing: the gate
+// asks the member anew once it has ended (DirectoryEndorsement.Ended).
+func (self *DirectoryAccessRequests) endorsedBefore(fold *directoryRequestFold, endorsementSha256 []byte) (*DirectoryRequestFiled, error) {
+	for _, view := range fold.views {
+		if !view.Mine || !bytes.Equal(view.Request.GetEndorsementSha256(), endorsementSha256) {
+			continue
+		}
+		if view.State != DirectoryRequestPending {
+			return nil, &DirectoryRequestDecidedError{RequestId: view.RequestId, State: view.State}
+		}
+		return &DirectoryRequestFiled{
+			RequestId:       view.RequestId,
+			Subject:         Id(view.Request.GetSubject()),
+			SubjectIsMember: view.Request.GetSubjectIsMember(),
+			NotAfterMillis:  view.Request.GetNotAfterMillis(),
+			NoticePath:      view.NoticePath,
+			EntrySeq:        view.EntrySeq,
+			NoticeWritten:   view.Notice != nil,
+			Channel:         protocol.ApprovalChannel(view.Request.GetEndorsementChannel()),
+		}, nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, filing := range self.filed {
+		if len(filing.endorsementSha256) != 0 && bytes.Equal(filing.endorsementSha256, endorsementSha256) {
+			filed := *filing.filed
+			return &filed, nil
+		}
+	}
+	return nil, nil
 }
 
 // The requests of this sidecar's own whose outcome this device received: its kept receipts, and on a phone the rows
@@ -1120,7 +1240,9 @@ func (self *DirectoryAccessRequests) fold(ctx context.Context) (*directoryReques
 			return cmp.Compare(a.PushTimeMillis, b.PushTimeMillis)
 		})
 		view.noticeFile = notices[view.NoticePath]
-		if accepted := self.acceptNotice(auth, view, view.noticeFile); accepted != nil {
+		accepted, unjudged := self.acceptNotice(auth, view, view.noticeFile)
+		view.noticeUnjudged = unjudged
+		if accepted != nil {
 			view.Notice = accepted.notice
 			view.NoticeVersion = accepted.version
 		}
@@ -1256,6 +1378,7 @@ func (self *DirectoryAccessRequests) List(ctx context.Context, filter *Directory
 	if filter == nil {
 		filter = &DirectoryRequestFilter{}
 	}
+	self.client.syncForAsk(ctx, false)
 	fold, err := self.fold(ctx)
 	if err != nil {
 		return nil, err
@@ -1282,7 +1405,7 @@ func (self *DirectoryAccessRequests) List(ctx context.Context, filter *Directory
 		}
 		if view.State == DirectoryRequestPending && !self.client.readOnly {
 			if decides, err := auth.Decides(view.Request, view.RequesterSidecarId, sidecarId, auth.Pin()); err == nil {
-				view.Decidable = decides
+				view.Decidable = decides && !self.answered(view.RequestId)
 			}
 		}
 		if filter.Decidable && !view.Decidable {

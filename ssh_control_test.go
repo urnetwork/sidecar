@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A reviewed synthetic endpoint in place of the EVS directory. The
@@ -34,7 +36,7 @@ func (self *testSshControlRoute) invoke(ctx context.Context, client *sshCommandC
 	if args != nil {
 		return ErrSshCommandRefused
 	}
-	return errors.Join(err, <-done)
+	return errors.Join(sshEnclaveRefusal("enclave:harbor-bench", err), <-done)
 }
 
 // A fresh synthetic root review bound to one control.
@@ -50,6 +52,24 @@ func newTestSshControl(t *testing.T) (*HarnessRemoteControl, *testSshControlRout
 		pending: &sshPersonReview{review: SshReview{Reference: reference}, route: route, op: client.op, expires: clockOrReal(core.clock).Now().Add(time.Minute)}}
 	raw, _ := json.Marshal(HarnessRemoteKeyConfirmation{Reference: reference, Confirmed: true})
 	return control, route, &HarnessRemoteParams{Operation: "ssh_open", Body: raw}
+}
+
+// What the daemon's own method answers the terminal whose review control holds.
+func testSshControlDaemon(t *testing.T, control *HarnessRemoteControl, params *HarnessRemoteParams) (any, error) {
+	t.Helper()
+	networkId, done := NewId(), make(chan struct{})
+	control.core.networkId = &networkId
+	remote := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return true }, nil, nil)
+	asked := *params
+	asked.Network = "example"
+	data, err := json.Marshal(&asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := &DaemonCall{Sidecar: control.core, Network: asked.Network, NetworkId: networkId, SessionDone: done, Confirmed: true,
+		Hello: &DaemonHello{PeerPid: 12}, Params: data}
+	remote.controls[harnessDaemonRemoteOwner{done: call.SessionDone, network: networkId, core: call.Sidecar, peer: 12}] = control
+	return remote.method().Handler(t.Context(), call)
 }
 
 // A second control, changed selection, impersonated user, expired
@@ -83,6 +103,39 @@ func TestSshControlRequiresCurrentConfirmation(t *testing.T) {
 			if reply, err := control.Call(t.Context(), request); err == nil || reply != nil || route.test.backend.calls != 0 {
 				t.Fatal(mode, "released a command")
 			}
+		}
+	}
+}
+
+// The person who confirmed reads which enclave was refused and which
+// proof it failed (DESIGN-COMPUTE 12.6), and nothing of another failure.
+func TestSshControlNamesTheFailedProof(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		spoil func(devices *testSshDevices)
+		want  string
+	}{
+		{name: "another host key", want: "enclave SSH command refused: enclave harbor-bench: its host key is not the one registered for it",
+			spoil: func(devices *testSshDevices) { devices.server.local.signer = devices.local.signer }},
+		{name: "no evidence", want: "enclave SSH command refused: enclave harbor-bench: it gave no valid evidence for this session",
+			spoil: func(devices *testSshDevices) {
+				devices.server.quote = func(context.Context, []byte, []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+					return nil, ErrEnclaveGuestQuote
+				}
+			}},
+		{name: "no server", want: ErrHarnessRpcRefused.Error(), spoil: func(devices *testSshDevices) { devices.server.commands = nil }},
+	} {
+		control, route, open := newTestSshControl(t)
+		c.spoil(route.test.caller)
+		reply, err := control.Call(t.Context(), open)
+		if err == nil || reply != nil || !errors.Is(err, ErrSshCommandRefused) || route.test.backend.calls != 0 {
+			t.Fatalf("%s: opened %+v, %v", c.name, reply, err)
+		}
+		// what the daemon answers ur, which another daemon's control of the same review asks
+		control, route, open = newTestSshControl(t)
+		c.spoil(route.test.caller)
+		if said, err := testSshControlDaemon(t, control, open); err == nil || said != nil || err.Error() != c.want {
+			t.Errorf("%s reads as %v, want %q", c.name, err, c.want)
 		}
 	}
 }

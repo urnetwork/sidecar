@@ -311,7 +311,7 @@ func TestAdminTeamLostAnswerSaysToRead(t *testing.T) {
 		"a role that can't":  {err: &urcliHttpError{Status: http.StatusForbidden}},
 	} {
 		commands := 0
-		urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
+		urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) ([]byte, error) {
 			commands += 1
 			return nil, test.err
 		}

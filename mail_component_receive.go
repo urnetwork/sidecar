@@ -41,6 +41,8 @@ type mailReceiverLookups struct {
 	validator DnsWatchStrictValidator
 	// URnetwork's own zones, beside the zone's root, which hold no customer-signed chain
 	platformZones []string
+	// how the operator's name servers are reached, nil for the device's own dialer
+	dialAuthority MailAuthorityDial
 	clock         Clock
 	close         func()
 }
@@ -81,6 +83,7 @@ func newMailReceiverLookups(settings *MailReceiveSettings, clock Clock, inTest b
 		checker:       NewMailAuthChecker(stub, clock, settings.Auth),
 		validator:     NewDnsWatchStrictValidator(resolver.Doh, resolver.Anchors, nil),
 		platformZones: DefaultDnsWatchSettings().UrnetworkZones,
+		dialAuthority: resolver.DialAuthority,
 		clock:         clock,
 		close: func() {
 			if resolver.Close != nil {

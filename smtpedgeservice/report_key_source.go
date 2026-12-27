@@ -10,7 +10,8 @@
 //	checks    CheckSmtpReportSealKey: the newest generation gkm serves (the answer's last, generations rising)
 //	          verifies under its signer's admitted identity key; §10.9's rotation checks pass at its own pin, so it
 //	          names the repo, its signer writes it, its holders are the state's and its drop key's life is in
-//	          bounds, its parent being the answer's entry before it; it publishes a drop key; and at api's newest
+//	          bounds, its parent being the answer's entry before it, or one a merge carried in, which another
+//	          network's log judges; it publishes a drop key; and at api's newest
 //	          state it covers the repo's holders_shrunk_at and every holder expiry up to now (§10.6's gate), with now
 //	          before its drop_not_after_ms
 //	cache     api keeps what it read at most 5 minutes, running SmtpReportSealKey.Check again at each answer, so a
@@ -145,8 +146,14 @@ func CheckSmtpReportSealKey(view sidecar.GkmAuthView, repoId sidecar.Id, reply *
 	}
 	generation := newest.Rotate.GetGeneration()
 	var parent *sidecar.GkmGeneration
+	parentCarried := false
 	if 1 < generation && 0 < newestIndex && rotates[newestIndex-1].GetGeneration()+1 == generation {
-		if parent, err = parse(newestIndex - 1); err != nil {
+		signerId, idErr := sidecar.IdFromBytes(signeds[newestIndex-1].GetSignerId())
+		if idErr == nil && len(view.IdentityKey(signerId)) == 0 {
+			// a merge carried it in from another network's log (§10.5's merge row): the newest names its commitment
+			parent = &sidecar.GkmGeneration{Signed: signeds[newestIndex-1], SignerId: signerId, Rotate: rotates[newestIndex-1]}
+			parentCarried = true
+		} else if parent, err = parse(newestIndex - 1); err != nil {
 			return nil, none("generation %d does not verify: %v", generation-1, err)
 		}
 	}
@@ -154,6 +161,7 @@ func CheckSmtpReportSealKey(view sidecar.GkmAuthView, repoId sidecar.Id, reply *
 		RepoId:          repoId,
 		Generation:      newest,
 		Parent:          parent,
+		ParentCarried:   parentCarried,
 		DropKeyLifetime: dropKeyLifetime,
 		Now:             now,
 	})

@@ -7,18 +7,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 )
-
-// The K_sock file a head holds, which must parse.
-func testSocketKeyFileOf(t *testing.T, head *sidecar.ConfigHead) *protocol.SocketKeyFile {
-	t.Helper()
-	file, err := sidecar.ParseSocketKeyFile(head.File(sidecar.ConfigHeadSocketKeyPath))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return file
-}
 
 // The network's first head holds K_sock, drawn anew for each network, and one that the caller's files hold stands.
 func TestBootstrapNetworkMakesTheSocketKey(t *testing.T) {

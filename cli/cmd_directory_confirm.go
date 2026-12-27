@@ -31,18 +31,28 @@ func urDirectoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok || network.daemon == nil {
 		return nil
 	}
-	return sidecar.DaemonDirectoryMethods(network.daemon, urDirectoryBackends())
+	return sidecar.DaemonDirectoryMethods(network.daemon, urDirectoryBackends(network))
 }
 
 // The acts' backends this ur has: the Sidecar's own list, taint and announcement, the revocation and the directory
 // admin's erasure (RECORD-M6-20), and the decisions (RECORD-M6-19, through ur directory's directory_cmd.go), which
-// refuse while their statements seam is unbound.
-func urDirectoryBackends() *sidecar.DaemonDirectoryBackends {
+// refuse while their statements seam is unbound. A decision takes the daemon's presence prompt, which the network's log
+// may require of the grant it signs.
+func urDirectoryBackends(network *urDaemonNetwork) *sidecar.DaemonDirectoryBackends {
 	return &sidecar.DaemonDirectoryBackends{
 		Revoke: sidecar.DirectoryRevokeBackend,
-		Decide: urDirectoryDecideBackend,
-		Erase:  sidecar.DirectoryEraseBackend,
+		Decide: func(ctx context.Context, running *sidecar.Sidecar, args *sidecar.DirectoryDecideArgs) (any, error) {
+			return urDirectoryDecideBackend(ctx, running, network.checkedDirectoryDecision(ctx, running, args))
+		},
+		Erase: sidecar.DirectoryEraseBackend,
 	}
+}
+
+// args with this host's presence check, as ur approve's decisions take it.
+func (self *urDaemonNetwork) checkedDirectoryDecision(ctx context.Context, running *sidecar.Sidecar, args *sidecar.DirectoryDecideArgs) *sidecar.DirectoryDecideArgs {
+	checked := *args
+	checked.Check = self.presenceCheck(ctx, running)
+	return &checked
 }
 
 // A person act refused for want of the person's yes: nothing was sent.

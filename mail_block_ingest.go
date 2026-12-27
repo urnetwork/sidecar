@@ -86,12 +86,16 @@ func (self *MailVault) blockDelivery(ctx context.Context, deposit *protocol.Mail
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}
-		if err != nil {
+		unopened := mailStoreUnopened(err)
+		if err != nil && !unopened {
 			return answer, err
 		}
 		var record mailBlockDecision
-		if json.Unmarshal(content, &record) != nil || record.Sender != key {
-			return answer, errMailBlockInvalid
+		if unopened || json.Unmarshal(content, &record) != nil || record.Sender != key {
+			// An error here ends the pass, and the next read finds the same file: the mailbox would take no mail, this
+			// sender's or anyone's, for as long as it stands. It decides nothing, so the message is filed as any other.
+			self.log.Warningf("[mail]a block decision does not decode as its sender's, passed over")
+			continue
 		}
 		if record.blocked() {
 			return mailBlockDelivery{blocked: true}, nil
@@ -103,15 +107,16 @@ func (self *MailVault) blockDelivery(ctx context.Context, deposit *protocol.Mail
 	return answer, nil
 }
 
-// Applies mailbox decisions to personal deposits only, before the message is indexed.
+// Applies mailbox decisions to personal deposits only, before the message is indexed. It writes nothing: a list of
+// the mail that waits in a read-only mailbox asks it too (mail_grace.go).
 func (self *MailClient) mailBlockIngest(ctx context.Context, repo Id, deposit *protocol.MailDeposit, message BlobSource) (mailBlockDelivery, error) {
+	mailbox, err := self.mailboxId()
+	if err != nil || mailbox != repo {
+		return mailBlockDelivery{}, nil
+	}
 	// Delivery notices use the null reverse path. Keep the same exemption
 	// as the SMTP session, including when the notice mentions a blocked list.
 	if len(deposit.GetMailFrom()) == 0 {
-		return mailBlockDelivery{}, nil
-	}
-	mailbox, err := self.mailboxId()
-	if err != nil || mailbox != repo {
 		return mailBlockDelivery{}, nil
 	}
 	vault, err := self.Vault()

@@ -5,6 +5,7 @@
 //	           PushRetryCount's 40 s and not at once (question evs-refusal-retry-followups-grant-gate-window)
 //	typed      Sidecar.ServiceToken's own refusals are typed: no enrolled client ends a call at once, a keychain still
 //	           locked and no api yet go again within the call's bound
+//	creates    a create's place call rides out its own RepoCreate's way to api's gate the same way
 //	leases     a lease classifies as retryRefusingNothing does: a refusal for good ends Subscribe at once, the lb's 502
 //	           and 504 and a request past its RequestTimeout go again, the caller's own cancel ending it, and a final
 //	           refusal in the rounds waits SubscribeResyncInterval, which SubscribeRetryMaxWait no longer caps
@@ -758,5 +759,44 @@ func TestEvsDeliveryTriesAgainAfterTheLbsLostAnswer(t *testing.T) {
 	test.client.subscriber.runDue(ctx)
 	if unauthenticated != 2 || len(listened.versions()) != 1 {
 		t.Errorf("401: %d log reads, %d changes", unauthenticated, len(listened.versions()))
+	}
+}
+
+// A create's place call is the first to need the admin scope the repo's own RepoCreate gives its filer. Where that entry
+// reaches api's gate 2 s after the exchange first refused the scope, the one RepoCreate is placed and activated; where
+// it never does, the create ends at the window's end with the refusal and nothing sent to evs. The code before ended
+// either at the first refusal, its RepoCreate filed.
+func TestEvsCreateRepoRidesOutAnEntryTheExchangeLoadsLate(t *testing.T) {
+	window := DefaultEvsSettings().ExchangeScopeWaitTimeout
+	for _, resume := range []bool{false, true} {
+		for _, never := range []bool{false, true} {
+			routes := []string{}
+			test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				routes = append(routes, request.Method+" "+request.URL.Path)
+				writer.WriteHeader(http.StatusOK)
+			}), newEvsTestStore(t))
+			repoId := evsTestId("late entry")
+			args, filedCount := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, proposedRepoId: &repoId}, 1
+			if resume {
+				args, filedCount = &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, ResumeRepoId: &repoId}, 0
+			}
+			grant := newEvsTestLateGrant(t, test.client, test.clock, evsRepoScope(repoId, evsScopeAdmin), 2*time.Second, never)
+			_, err := test.client.CreateRepo(t.Context(), args)
+			asked := grant.asked()
+			if len(test.poster.bodies) != filedCount {
+				t.Errorf("resumed %v: %d RepoCreates were filed, want %d", resume, len(test.poster.bodies), filedCount)
+			}
+			if never {
+				if !evsTestIsScopeRefusal(err) || len(routes) != 0 || asked[len(asked)-1] != window {
+					t.Errorf("resumed %v: a scope never granted ended %v, asked at %v, with %v sent", resume, err, asked, routes)
+				}
+				continue
+			}
+			// the last ask is the activate's
+			placed := []string{"PUT /evs/v1/repos/" + evsUrlId(repoId), "POST /evs/v1/repos/" + evsUrlId(repoId) + "/activate"}
+			if err != nil || !slices.Equal(routes, placed) || !slices.Equal(asked, []time.Duration{0, time.Second, 2 * time.Second, 2 * time.Second}) {
+				t.Errorf("resumed %v: a late entry's create ended %v, asked at %v, with %v sent", resume, err, asked, routes)
+			}
+		}
 	}
 }

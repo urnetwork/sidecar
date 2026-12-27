@@ -39,6 +39,31 @@ func (self *HarnessRun) scheduledPauseExpired(view *HarnessParkedCall, now time.
 	return true
 }
 
+// What a scheduled occurrence takes from a parked call whose watch ended with the call unsettled: its agent closed
+// because the device lost the session, as it does when it sleeps. The call never ran, so the occurrence did not
+// complete. Past the shared limit it ended there (K-86). Before it, it stopped. An agent closed for another reason,
+// such as a child its parent is done with, leaves the occurrence to the work that goes on.
+func (self *harnessParkedCalls) unsettledEnd(entry *harnessParkedCall) error {
+	run := entry.agent.run
+	if run == nil || run.schedule == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	view := entry.view
+	self.stateLock.Unlock()
+	if view.Outcome != "" && view.Outcome != HarnessParkedChanged {
+		return nil
+	}
+	view.Outcome = HarnessParkedExpired
+	if run.scheduledPauseExpired(&view, self.harness.clock.Now()) {
+		return ErrProgramSchedulePausedTimeout
+	}
+	if !entry.agent.lease.admitsWork() {
+		return ErrProgramScheduledStopped
+	}
+	return nil
+}
+
 // QD-2192. The failed agent owns a separate reservation for the exact
 // linked review. Leave that reservation in place until its registered
 // watcher completes. Never create another one on a receipt or a retry.

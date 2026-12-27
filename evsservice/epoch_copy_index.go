@@ -24,7 +24,7 @@ import (
 // path) to an order row. Every occupied row is authenticated under this run's memory-only key.
 type copyMoveIndex struct {
 	// where its spools are made (newEvacuateSpool)
-	directory string
+	place spoolPlace
 
 	data   *evacuateSpool
 	order  *evacuateSpool
@@ -50,8 +50,8 @@ const (
 	copyMoveNameSpanSize = 8 + 4
 )
 
-func newCopyMoveIndex(directory string) (*copyMoveIndex, error) {
-	index := &copyMoveIndex{directory: directory, slots: copyMoveInitialSlots}
+func newCopyMoveIndex(place spoolPlace) (*copyMoveIndex, error) {
+	index := &copyMoveIndex{place: place, slots: copyMoveInitialSlots}
 	var sealKey [chacha20poly1305.KeySize]byte
 	if _, err := rand.Read(sealKey[:]); err != nil {
 		return nil, err
@@ -66,7 +66,7 @@ func newCopyMoveIndex(directory string) (*copyMoveIndex, error) {
 		return nil, err
 	}
 	for _, target := range []**evacuateSpool{&index.data, &index.order, &index.points} {
-		*target, err = newEvacuateSpool(directory)
+		*target, err = newEvacuateSpool(place)
 		if err != nil {
 			index.close()
 			return nil, err
@@ -76,7 +76,7 @@ func newCopyMoveIndex(directory string) (*copyMoveIndex, error) {
 		index.close()
 		return nil, err
 	}
-	index.names, err = newPathMapReadScratch(directory)
+	index.names, err = newPathMapReadScratch(place)
 	if err != nil {
 		index.close()
 		return nil, err
@@ -329,7 +329,7 @@ func (self *copyMoveIndex) put(ctx context.Context, epoch uint64, path sidecar.E
 }
 
 func (self *copyMoveIndex) grow(ctx context.Context) error {
-	next, err := newEvacuateSpool(self.directory)
+	next, err := newEvacuateSpool(self.place)
 	if err != nil {
 		return err
 	}

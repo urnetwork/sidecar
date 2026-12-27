@@ -249,6 +249,9 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 				self.emitGateDecisions(action.Outcome, announcedIds)
 			} else if self.emitApprovalGateRefusals(err, announcedIds) {
 				err = fmt.Errorf("%w: %w", ErrHarnessApprovalRefused, err)
+			} else if errors.Is(err, errApprovalInputOwed) {
+				// the person decided the card: what the call lacks now is asked for elsewhere, or was refused
+				self.emitGateDecisions(nil, announcedIds)
 			} else {
 				self.emitLeft(announcedIds)
 			}
@@ -291,7 +294,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		// nothing new for the gate (no decision yet, or one it did not count): the loop parks the call where it may,
 		// else waits for the approval to move
 		if loopCall != nil && loopCall.parkable != nil && loopCall.parkable() {
-			return nil, &harnessParkedError{ApprovalId: approvalId, Kind: request.Kind, NotAfter: status.NotAfter, actVersion: actVersion}
+			return nil, &harnessParkedError{ApprovalId: approvalId, Kind: request.Kind, Action: request.Action, facts: request.yesFacts(), NotAfter: status.NotAfter, actVersion: actVersion}
 		}
 		setWaiting(true)
 		for moved := false; !moved; {

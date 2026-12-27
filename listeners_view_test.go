@@ -5,10 +5,12 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -25,6 +27,8 @@ type testListenersViewFiles struct {
 	absent  bool
 	reads   map[sidecar.Id]*sidecar.ListenersFileRead
 	version uint64
+	// what every read ends in, nil for none
+	refused error
 	// the lease's callback while one is held, and how many were taken and released
 	changed  func()
 	leases   int
@@ -40,6 +44,9 @@ func (self *testListenersViewFiles) Read(ctx context.Context, known []sidecar.Id
 	defer self.stateLock.Unlock()
 	if self.absent {
 		return sidecar.Id{}, nil, sidecar.ErrListenersRepoNoState
+	}
+	if self.refused != nil {
+		return sidecar.Id{}, nil, self.refused
 	}
 	reads := []*sidecar.ListenersFileRead{}
 	for sidecarId, read := range self.reads {
@@ -95,9 +102,18 @@ func (self *testListenersViewFiles) remove(sidecarId sidecar.Id, signer sidecar.
 type testListenersViewNetwork struct {
 	stateLock sync.Mutex
 	config    *sidecar.ListenersViewConfig
+	// each read waits until it closes, nil for none
+	held chan struct{}
 }
 
 func (self *testListenersViewNetwork) Config(ctx context.Context, viewerId sidecar.Id) (*sidecar.ListenersViewConfig, error) {
+	if self.held != nil {
+		select {
+		case <-self.held:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.config, nil
@@ -351,6 +367,43 @@ func TestListenersViewWaitingNamesItsCause(t *testing.T) {
 	}
 }
 
+// The log names the listeners repo some seconds before its filer has formed its key: the list of a device asked in
+// between shows the network's devices as waiting for their first list, as before the repo is filed, and theirs once the
+// key is there. A read refused for anything else, for a newer key than this device holds, or for the first once lists were
+// taken, ends in its error.
+func TestListenersViewBeforeTheReposFirstKey(t *testing.T) {
+	world := newTestListenersViewWorld(t)
+	refuse := func(err error) {
+		world.files.stateLock.Lock()
+		defer world.files.stateLock.Unlock()
+		world.files.refused = err
+	}
+	keyMissing := fmt.Errorf("%w: %w", sidecar.ErrGkmUnavailable, sidecar.ErrGkmKeyMissing)
+	noKey := fmt.Errorf("%w: %w", sidecar.ErrListenersRepoNoKey, keyMissing)
+	for _, err := range []error{errors.New("the store is gone"), keyMissing} {
+		refuse(err)
+		if view, listErr := world.viewer.List(t.Context()); !errors.Is(listErr, err) {
+			t.Fatalf("a read that ended in %q reads as a repo with no file: %+v, %v", err, view, listErr)
+		}
+	}
+	refuse(noKey)
+	view := world.list()
+	if deviceView := testListenersDeviceIn(t, view, world.laptop); view.RepoStands || deviceView.Listed ||
+		deviceView.Badge.Kind != sidecar.ListenersBadgeWaiting {
+		t.Fatalf("before the first key: stands %t, %+v", view.RepoStands, deviceView)
+	}
+	refuse(nil)
+	world.files.write(world.laptop.SidecarId, world.laptop.SidecarId,
+		world.file(world.laptop, world.clock.Now(), protocol.ListenersWithheld_LISTENERS_WITHHELD_HIDDEN))
+	if view := world.list(); !view.RepoStands || !testListenersDeviceIn(t, view, world.laptop).Listed {
+		t.Fatalf("with the key: stands %t", view.RepoStands)
+	}
+	refuse(noKey)
+	if _, err := world.viewer.List(t.Context()); !errors.Is(err, sidecar.ErrGkmKeyMissing) {
+		t.Fatalf("a key that went missing after lists were taken: %v", err)
+	}
+}
+
 // §26.6's writers and admins rows: a version at another sidecar's path, a file whose writer no longer stands, a file
 // its readers refuse and an admin's delete of a standing sidecar's file are each ignored and alarmed once, the last
 // list taken standing through the delete; the owner's own removal ends its list without an alarm.
@@ -583,4 +636,39 @@ func TestListenersComponentCloseEndsTheViewersLease(t *testing.T) {
 	if _, err := viewer.Open(func() {}); !errors.Is(err, sidecar.ErrComputeComponentUnavailable) {
 		t.Fatalf("a view after the close: %v", err)
 	}
+}
+
+// A listing whose caller leaves ends at once, also while it waits behind another one that has no answer yet.
+func TestListenersViewListEndsWithItsCallerBehindAnother(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestListenersViewWorld(t)
+		world.network.held = make(chan struct{})
+		list := func(ctx context.Context) chan error {
+			ended := make(chan error, 1)
+			go func() {
+				_, err := world.viewer.List(ctx)
+				ended <- err
+			}()
+			// it stands where only the network or its turn lets it go on
+			synctest.Wait()
+			return ended
+		}
+		first := list(t.Context())
+		ctx, cancel := context.WithCancel(t.Context())
+		second := list(ctx)
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-second:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("the listing whose caller left ended in %v", err)
+			}
+		default:
+			t.Error("a listing whose caller left waits on behind another")
+		}
+		close(world.network.held)
+		if err := <-first; err != nil {
+			t.Errorf("the listing before it: %v", err)
+		}
+	})
 }

@@ -32,6 +32,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/connect"
@@ -66,6 +67,12 @@ type WakeLeasesHeld struct {
 type sidecarWakeLeases struct {
 	// one call at a time
 	holdLock sync.Mutex
+
+	// the person wants no approval on this phone while its app is closed, so the open app leases none either: each would
+	// outlive it
+	approvalsOff atomic.Bool
+	// asks the open app to read the approvals again (followApprovalNotices), nil while none does
+	resync atomic.Pointer[func()]
 
 	client       *EvsClient
 	leaser       *approvalPhoneEvsLeaser
@@ -115,9 +122,18 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context, args *WakeLeasesArgs) (
 	}
 	held := &WakeLeasesHeld{}
 	var err, mailErr, endsErr, requestsErr error
+	wereOff := leases.approvalsOff.Swap(!args.Approvals)
 	if args.Approvals {
+		phoneArgs := &ApprovalPhoneArgs{Leaser: leases.leaser}
+		if resync := leases.resync.Load(); resync != nil {
+			phoneArgs.Hinted = *resync
+			if wereOff {
+				// the open app follows them again
+				defer phoneArgs.Hinted()
+			}
+		}
 		var phone *ApprovalPhone
-		if phone, err = self.BindApprovalPhone(&ApprovalPhoneArgs{Leaser: leases.leaser}); err == nil {
+		if phone, err = self.BindApprovalPhone(phoneArgs); err == nil {
 			held.Approvals, err = phone.Resync(ctx)
 		}
 	} else {
@@ -156,7 +172,7 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context, args *WakeLeasesArgs) (
 		// all that this device is to be woken by is held: what else an earlier process left goes, as after its member may
 		// approve nothing here any more
 		client.subscriber.endEach(func(state *evsSubscriptionState) bool {
-			return state.kept && (requestsErr == nil || !evsLeasesRequests(state)) && (endsErr == nil || !evsLeasesEnds(state))
+			return state.stored && state.wakes && (requestsErr == nil || !evsLeasesRequests(state)) && (endsErr == nil || !evsLeasesEnds(state))
 		})
 	}
 	return held, errors.Join(err, mailErr, endsErr, requestsErr)
@@ -429,7 +445,7 @@ func (self *approvalPhoneEvsLeaser) kept(repoId Id) (map[ApprovalPhoneLease][]Id
 	defer subscriber.stateLock.Unlock()
 	kept := map[ApprovalPhoneLease][]Id{}
 	for _, state := range subscriber.subscriptions {
-		if !state.kept || state.repoId != repoId || evsLeasesEnds(state) {
+		if !state.stored || !state.wakes || state.repoId != repoId || evsLeasesEnds(state) {
 			continue
 		}
 		lease := ApprovalPhoneLease{RepoId: repoId}

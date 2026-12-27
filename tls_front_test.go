@@ -1136,10 +1136,12 @@ func TestTlsFrontFirstRequestStopsItsBound(t *testing.T) {
 	}
 }
 
-// §9.9's SetServing follows the target: false while it refuses, true once a probe reaches it again.
+// §9.9's SetServing follows the target: false while it refuses, true once a probe reaches it again. The probe of a
+// target that is away comes sooner than one of a target that answers.
 func TestTlsFrontServingFollowsTheTarget(t *testing.T) {
 	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
 		fixture.settings.TargetProbeInterval = 10 * time.Second
+		fixture.settings.TargetProbeAwayInterval = 3 * time.Second
 		fixture.backend.setRefusing(true)
 	})
 	if serving := fixture.listener.waitServing(t, 1); serving {
@@ -1148,12 +1150,16 @@ func TestTlsFrontServingFollowsTheTarget(t *testing.T) {
 	fixture.backend.setRefusing(false)
 	fixture.clock.waitArmed(t, fixture.settings.TargetProbeMinInterval, 1)
 	fixture.clock.advance(fixture.settings.TargetProbeMinInterval)
-	rest := fixture.settings.TargetProbeInterval - fixture.settings.TargetProbeMinInterval
+	rest := fixture.settings.TargetProbeAwayInterval - fixture.settings.TargetProbeMinInterval
 	fixture.clock.waitArmed(t, rest, 1)
 	fixture.clock.advance(rest)
 	if serving := fixture.listener.waitServing(t, 2); !serving {
 		t.Fatal("not serving once the target answers")
 	}
+	// while it answers, the probe is the usual one
+	fixture.clock.waitArmed(t, fixture.settings.TargetProbeMinInterval, 1)
+	fixture.clock.advance(fixture.settings.TargetProbeMinInterval)
+	fixture.clock.waitArmed(t, fixture.settings.TargetProbeInterval-fixture.settings.TargetProbeMinInterval, 1)
 	if _, byteCount := fixture.backend.counts(); byteCount != 0 {
 		t.Errorf("a probe carried %d bytes", byteCount)
 	}
@@ -1217,6 +1223,30 @@ func TestTlsFrontCountsOlderVisitorSessions(t *testing.T) {
 		fixture.backend.nextRequest(t)
 		if got := fixture.front.OlderTlsSessionCount(); got != test.count {
 			t.Fatalf("after %v: counted %d older sessions, want %d", test.group, got, test.count)
+		}
+	}
+}
+
+// A listen on a tls/ name that states no ALPN ids serves the two that http's visitors offer, as its publish does, or the
+// find would give no visitor who offers one to it; raw's none, stated ids and another namespace's name stay as they are.
+func TestSocketListenTlsAlpnDefaults(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		namespace SocketNamespace
+		settings  SocketListenSettings
+		want      []string
+	}{
+		{name: tlsFrontTestName, namespace: SocketNamespaceTls, want: []string{tlsAlpnH2, tlsAlpnHttp11}},
+		{name: tlsFrontTestName, namespace: SocketNamespaceTls, settings: SocketListenSettings{Alpn: []string{tlsAlpnHttp11}}, want: []string{tlsAlpnHttp11}},
+		{name: tlsFrontTestName, namespace: SocketNamespaceTls, settings: SocketListenSettings{AppMode: socketListenTlsAppModeRaw}},
+		{name: "db/primary", namespace: SocketNamespaceApplication},
+	} {
+		args, err := socketListenArgs(DefaultSocketFormatSettings(), DefaultSidecarSocketSettings(), c.name, c.namespace, &c.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(args.Alpns, c.want) {
+			t.Errorf("%s with %+v registers %q, want %q", c.name, c.settings, args.Alpns, c.want)
 		}
 	}
 }
@@ -1294,9 +1324,16 @@ func TestTlsFrontEndsWithItsListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	publish := &tlsPublish{endpoint: &sidecarTlsPublishEndpoint{front: fixture.front}}
+	if publish.isOver() {
+		t.Fatal("a publish is over while its front serves")
+	}
 	fixture.listener.Close()
 	if _, err := conn.Read(make([]byte, 1)); err == nil {
 		t.Fatal("a connection outlived its listener")
+	}
+	if !publish.isOver() {
+		t.Fatal("a publish outlived the front that closed with its listener")
 	}
 }
 
@@ -1466,6 +1503,28 @@ func (self *tlsFrontFixture) nextUpdate() *TlsFrontUpdate {
 	case <-time.After(tlsFrontTestGuard):
 		self.t.Fatal("no update")
 		return nil
+	}
+}
+
+// The front lists the endpoint's name under each alias from its start, beside its custom names and never the network's own
+// name: tlsedge's Find reaches an alias's name only where a registration lists it (TLS-M6-03).
+func TestTlsFrontListsItsNameUnderEachAlias(t *testing.T) {
+	const aliasName = "app.ravenwood.ur.example"
+	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		fixture.target.ServerNames = []string{tlsFrontTestServerName, aliasName}
+	})
+	if update, _ := fixture.front.update(fixture.clock.Now()); !slices.Equal(update.CertifiedNames, []string{aliasName}) || len(update.AcmeNames) != 0 {
+		t.Fatalf("with no custom name: %+v", update)
+	}
+	both := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		fixture.target.ServerNames = []string{tlsFrontTestServerName, aliasName}
+		custom := tlsFrontTestCustomCertificate(t, fixture.clock, tlsFrontTestCustomName)
+		fixture.custom = newTestTlsFrontCustomSource(&TlsFrontCustomCertificate{
+			Name: tlsFrontTestCustomName, Certificate: custom, NotAfter: fixture.clock.Now().Add(3 * time.Hour),
+		})
+	})
+	if update := both.nextUpdate(); !slices.Equal(update.CertifiedNames, []string{tlsFrontTestCustomName, aliasName}) {
+		t.Fatalf("with a custom name: %+v", update)
 	}
 }
 

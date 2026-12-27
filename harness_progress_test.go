@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -110,5 +111,44 @@ func TestHarnessProgressCountsTheBatch(t *testing.T) {
 	progress.settle()
 	if progress.stalled != 0 {
 		t.Fatal("a file change did not reset the counter")
+	}
+}
+
+// HSTR-3. The question a person is asked at either limit names that limit, and offers to go on, another model or a local
+// one. Left unanswered, the run ends with the same reason.
+func TestHarnessProgressQuestionNamesTheLimit(t *testing.T) {
+	for reason, words := range map[string]string{HarnessStopNoProgress: "turns without progress", HarnessStopCost: "measured cost stop"} {
+		world, _, worst, charge := newHarnessRunBudgetWeakWorld(t)
+		world.harness.settings.MaxTurnCount = 100
+		const pin = `"provider_model_id": "test/model-35b"`
+		fields := `, "harness":"strong","measured":true`
+		if reason == HarnessStopCost {
+			fields += fmt.Sprintf(`, "harness_settings":{"measured_on":"2026-12-14","cost_stop_nano_usd":%d}`, 3*charge)
+		}
+		policy, err := testAttestVerifyDocument(t, testAttestPolicyEdit(t, pin, pin+fields))
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.check.policy.setPolicy(policy, nil)
+		agent := harnessRunBudgetWeakTestAgent(t, world, harnessStrengthTestWeakModel, 1000*worst, 0)
+		defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+		log := harnessCollect(t, agent)
+		if err := agent.Prompt(t.Context(), "List the files.", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventUiRequest)
+		request := events[len(events)-1].UiRequest()
+		if request.Title != harnessStrengthTestWeakModel+" failed: "+reason || !strings.Contains(request.Message, words) ||
+			!slices.Contains(request.Options, HarnessFailureRetry) || !slices.Contains(request.Options, HarnessFailureAnotherModel) ||
+			!slices.Contains(request.Options, HarnessFailureLocal) {
+			t.Fatalf("the question at %s: %+v", reason, request)
+		}
+		if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true}); err != nil {
+			t.Fatal(err)
+		}
+		events = log.until(t, HarnessEventAgentSettled)
+		if stop := harnessStopReason(events[len(events)-1]); stop != reason {
+			t.Fatalf("the run stopped for %s, want %s", stop, reason)
+		}
 	}
 }

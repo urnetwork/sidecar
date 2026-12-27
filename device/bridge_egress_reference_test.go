@@ -390,7 +390,7 @@ func egressReferenceResolve(
 			return admitted("1", connect.EgressVerdictMap, netip.AddrPortFrom(target, targetPort), ruleMap.GetMapId())
 		}
 		// rule 6's remaps
-		for _, served := range rules.GetServed() {
+		for _, served := range egressReferenceServed(rules) {
 			exposed, hasExposed := egressReferencePrefix(served.GetExposedPrefix())
 			if served.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET || !hasExposed || !exposed.Contains(addr) {
 				continue
@@ -444,7 +444,7 @@ func egressReferenceResolve(
 	}
 	// rule 6
 	if !sdk {
-		for _, served := range rules.GetServed() {
+		for _, served := range egressReferenceServed(rules) {
 			prefix, _ := egressReferencePrefix(served.GetPrefix())
 			if served.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET || !prefix.Contains(addr) {
 				continue
@@ -703,7 +703,7 @@ func egressReferenceShare(
 		return admitted("1", netip.AddrPortFrom(mapTarget, targetPort))
 	}
 	// rule 6's remaps
-	for _, served := range rules.GetServed() {
+	for _, served := range egressReferenceServed(rules) {
 		exposed, hasExposed := egressReferencePrefix(served.GetExposedPrefix())
 		if served.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET || !hasExposed || !exposed.Contains(mapped) {
 			continue
@@ -742,7 +742,7 @@ func egressReferenceShare(
 		return deny("5")
 	}
 	// rule 6
-	for _, served := range rules.GetServed() {
+	for _, served := range egressReferenceServed(rules) {
 		prefix, _ := egressReferencePrefix(served.GetPrefix())
 		if served.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET || !prefix.Contains(mapped) {
 			continue
@@ -755,6 +755,20 @@ func egressReferenceShare(
 	}
 	// never rule 4, an exit or a LAN with no route
 	return deny("8")
+}
+
+// The served rows in the order a new flow takes them (§17.8's disposition): those in force before those that drain, each
+// in the rows' own order.
+func egressReferenceServed(rules *bridge.BridgeRules) []*bridge.BridgeRuleServed {
+	ordered := make([]*bridge.BridgeRuleServed, 0, len(rules.GetServed()))
+	for _, draining := range []bool{false, true} {
+		for _, served := range rules.GetServed() {
+			if draining == (served.GetDrainingSince() != 0) {
+				ordered = append(ordered, served)
+			}
+		}
+	}
+	return ordered
 }
 
 // A rules address, read on its own.

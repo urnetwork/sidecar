@@ -100,8 +100,7 @@ func runUrCalendarLinkSet(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprint(tty, prompt)
-	secret, err := tty.readSecretLine()
+	secret, err := tty.readSecretLine(prompt)
 	fmt.Fprint(tty, "\n")
 	if err != nil {
 		return err

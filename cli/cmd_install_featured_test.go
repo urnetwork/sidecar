@@ -3,6 +3,8 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/docopt/docopt-go"
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 func testFeaturedInstallRequest(t *testing.T, socket string, skill sidecar.ProgramFeaturedSkill, imports *atomic.Int32) {
@@ -59,5 +62,52 @@ func TestUrInstallFeatured(t *testing.T) {
 	selection.reviews = make([]*sidecar.ProgramPackReview, 2)
 	if got := selection.question(3); got != "Write these changes to 3 harnesses' files and import 2 featured skills?" {
 		t.Fatal(got)
+	}
+}
+
+// One answer asks for every import at once: each Get here answers only once all have arrived, as the phone decides them
+// in whatever order (§43.17; IMP-18). One that fails is named, one the person declined says so, and the other still ends.
+func TestUrInstallAsksForImportsTogether(t *testing.T) {
+	var arrived atomic.Int32
+	both := make(chan struct{})
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodPackGet, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			var request sidecar.ProgramPackRequest
+			if json.Unmarshal(call.Params, &request) != nil || !call.Confirmed {
+				return nil, sidecar.ErrProgramImportTree
+			}
+			if arrived.Add(1) == 3 {
+				close(both)
+			}
+			select {
+			case <-both:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			switch request.Reference.Name {
+			case "gluing":
+				return nil, sidecar.ErrProgramImportChanged
+			case "cutting":
+				return nil, sidecar.ErrProgramImportDeclined
+			}
+			return &sidecar.ProgramImportProgress{Phase: "ready"}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	skills := &urInstallSkills{}
+	for _, name := range []string{"folding", "gluing", "cutting"} {
+		skills.reviews = append(skills.reviews, &sidecar.ProgramPackReview{
+			Reference: &sidecar.ProgramImportReference{Name: name, Task: "build", Fields: &protocol.ImportFields{}},
+			Offer:     &sidecar.ProgramImportOffer{Provider: "hippius", PricePerHour: 1},
+		})
+	}
+	err := skills.request(t.Context(), cli)
+	if err == nil || err.Error() != "check the import of gluing in Programs before retrying\ncutting: This import was declined, so nothing was imported." {
+		t.Fatalf("got %v", err)
+	}
+	if stdout.String() != "folding · ready\n" || !strings.Contains(stderr.String(), "folding, gluing, cutting: waiting for your approval") {
+		t.Fatalf("got %q and %q", stdout, stderr)
 	}
 }

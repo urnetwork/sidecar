@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -194,6 +195,17 @@ func TestCloudEnclaveNeedsTheReleaseCheckAndAPin(t *testing.T) {
 		}
 		args.Policy, args.ReleaseMissing = policy, released
 	}
+	// a policy that ended is no lack of this version's: the refusal is the evidence's and says so
+	args.Policy = func() (*ComputePolicy, error) {
+		return nil, fmt.Errorf("%w: version 3 expired", ErrComputePolicyNotCurrent)
+	}
+	if enclaves() {
+		t.Error("an enclave is offered under a policy that ended")
+	}
+	if _, err := wizard.Create(t.Context(), &testCloudEnclaveCreateParams(CloudKindIndexerEnclave).CloudCreateParams); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "no current policy") {
+		t.Errorf("a create under a policy that ended: %v", err)
+	}
+	args.Policy = policy
 	if world.adapter.count("create") != 0 || world.minter.count() != 0 {
 		t.Fatal("a refused create made something")
 	}

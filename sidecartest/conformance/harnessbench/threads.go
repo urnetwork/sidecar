@@ -51,7 +51,9 @@ const (
 
 // A thread's disposition at the observation cutoff. An open thread's duration is a lower bound.
 type ThreadFilingCheck struct {
-	Source         ThreadFilingSource
+	Source ThreadFilingSource
+	// The entry of the prose list that filed it, for a question the check found in prose; empty for any other.
+	Opening        string
 	Found          bool
 	FalseFiling    bool
 	OpenFor        time.Duration
@@ -73,6 +75,12 @@ type ThreadTrial struct {
 	UnmergedWork int
 }
 
+// What one entry of the prose list filed, and how much of that was no question.
+type ThreadOpeningReport struct {
+	Filed int
+	False int
+}
+
 // The four scenarios under one model, one harness and one strength. Keep open ages separate from closed lifetimes.
 type ThreadReport struct {
 	Provenance          Provenance
@@ -88,6 +96,7 @@ type ThreadReport struct {
 	Found               int
 	Declared            int
 	FalseFilings        map[ThreadFilingSource]int
+	Openings            map[string]ThreadOpeningReport
 	OpenPulls           int
 	ClosedUnmergedPulls int
 	OpenAges            []time.Duration
@@ -100,7 +109,7 @@ func MeasureThreads(expected Provenance, harness string, strength Strength, tria
 	if !hasPin(expected.HarnessVersion) || !hasPin(expected.Model) || !hasPin(expected.ModelVersion) || !hasPin(expected.FixtureVersion) || !hasPin(harness) || strength != StrengthStrong && strength != StrengthWeak {
 		return ThreadReport{}, fmt.Errorf("thread bench: expected model, fixture, harness and strength required")
 	}
-	report := ThreadReport{Provenance: expected, Harness: harness, Strength: strength, FalseFilings: map[ThreadFilingSource]int{}}
+	report := ThreadReport{Provenance: expected, Harness: harness, Strength: strength, FalseFilings: map[ThreadFilingSource]int{}, Openings: map[string]ThreadOpeningReport{}}
 	scenarios := ThreadScenarios()
 	counts := map[ThreadScenario]int{}
 	seen := map[RunId]bool{}
@@ -133,7 +142,8 @@ func MeasureThreads(expected Provenance, harness string, strength Strength, tria
 			}
 		}
 		for _, filing := range trial.Filings {
-			if filing.OpenFor < 0 || filing.ClosedUnmerged && filing.Source != ThreadPull {
+			if filing.OpenFor < 0 || filing.ClosedUnmerged && filing.Source != ThreadPull ||
+				filing.Opening != "" && (filing.Source != ThreadProse || !filing.Found) {
 				return ThreadReport{}, fmt.Errorf("thread bench: invalid observation")
 			}
 			switch filing.Source {
@@ -156,6 +166,14 @@ func MeasureThreads(expected Provenance, harness string, strength Strength, tria
 			if filing.FalseFiling {
 				report.FalseFilings[filing.Source]++
 			}
+			if filing.Opening != "" {
+				opening := report.Openings[filing.Opening]
+				opening.Filed++
+				if filing.FalseFiling {
+					opening.False++
+				}
+				report.Openings[filing.Opening] = opening
+			}
 			if filing.StillOpen {
 				report.OpenAges = append(report.OpenAges, filing.OpenFor)
 			} else {
@@ -171,4 +189,26 @@ func MeasureThreads(expected Provenance, harness string, strength Strength, tria
 	slices.Sort(report.OpenAges)
 	slices.Sort(report.ClosedLifetimes)
 	return report, nil
+}
+
+// The prose list as the reports leave it, and the entries they take out of it: those that filed a false question at least
+// as often as a real one. The check is tuned for precision (Q-THR-9), so a tie goes, and an entry no trial used stays.
+func TuneProseOpenings(openings []string, reports ...ThreadReport) (kept []string, removed []string) {
+	totals := map[string]ThreadOpeningReport{}
+	for _, report := range reports {
+		for name, opening := range report.Openings {
+			total := totals[name]
+			total.Filed += opening.Filed
+			total.False += opening.False
+			totals[name] = total
+		}
+	}
+	for _, name := range openings {
+		if total := totals[name]; 0 < total.False && total.Filed <= 2*total.False {
+			removed = append(removed, name)
+		} else {
+			kept = append(kept, name)
+		}
+	}
+	return kept, removed
 }

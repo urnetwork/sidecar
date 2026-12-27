@@ -372,7 +372,7 @@ func TestRecordKindNumbersKeepSectionSixOne(t *testing.T) {
 		t.Error("a kind outside 64 to 79 reads as derived")
 	}
 	// A block's unassigned numbers are kinds this build does not know, kept and shown generically.
-	for _, kind := range []RecordKind{11, 15, 31, 44, 62} {
+	for _, kind := range []RecordKind{11, 15, 31, 45, 47} {
 		if kind.Known() || kind.String() != "kind "+strconv.Itoa(int(kind)) {
 			t.Errorf("unassigned kind %d reads %q, known %v", kind, kind, kind.Known())
 		}
@@ -562,6 +562,7 @@ func TestSidecarActionKindsTakeTheProtoNumbers(t *testing.T) {
 		{kind: SidecarActionThreadsFinish, name: "SIDECAR_ACTION_KIND_THREADS_FINISH"},
 		{kind: SidecarActionGitRepositoryUse, name: "SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE"},
 		{kind: SidecarActionGitPush, name: "SIDECAR_ACTION_KIND_GIT_PUSH"},
+		{kind: SidecarActionAssistantUse, name: "SIDECAR_ACTION_KIND_ASSISTANT_USE"},
 		{kind: SidecarActionGivenFolderChange, name: "SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE"},
 	}
 	for _, c := range kindCases {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math/big"
 	"slices"
 	"testing"
 	"time"
@@ -98,6 +99,28 @@ func TestCalibrateEffortAndTaskBudgets(t *testing.T) {
 	}
 	if _, err := report.ComparePaired(rounds); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// HSTR-5. One point more success does not pay for an effort of half the goodput, and more than three points do. The sweep's
+// 17 tasks an effort can't show one point, so the choice is asked over 100.
+func TestCalibrateKeepsTheCheaperEffortWithinTheMargin(t *testing.T) {
+	goodputs := []*big.Rat{big.NewRat(4, 1), big.NewRat(2, 1), big.NewRat(1, 1)}
+	choose := func(low, medium, high int) string {
+		return bestEffort([]SettingReport{{Value: "low", Passed: low, Runs: 100}, {Value: "medium", Passed: medium, Runs: 100},
+			{Value: "high", Passed: high, Runs: 100}}, goodputs, defaultScoreSettings())
+	}
+	if effort := choose(80, 90, 91); effort != "medium" {
+		t.Errorf("one point behind high, medium is passed over for %s", effort)
+	}
+	if effort := choose(80, 88, 91); effort != "medium" {
+		t.Errorf("at the margin the choice is %s", effort)
+	}
+	if effort := choose(80, 87, 91); effort != "high" {
+		t.Errorf("four points behind high the choice is %s", effort)
+	}
+	if effort := choose(90, 90, 90); effort != "low" {
+		t.Errorf("of equal successes the choice is %s", effort)
 	}
 }
 

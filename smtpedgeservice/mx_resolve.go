@@ -308,7 +308,7 @@ var errSmtpMxNoSendingAddress = errors.New("smtp mx: no usable sending address")
 // Dials one MX address from a picked sending address and runs the pre-TLS dialog, both under
 // PreTlsTimeout on the connector's clock.
 func (self *smtpMxConnector) dial(ctx context.Context, mxHost string, mxAddress netip.Addr, limits *sidecar.QuotaLimits) (*smtpMxConnection, error) {
-	sendingAddress, release, ok := self.sendingSet.pick(mxAddress, self.caps, smtpLimit(limits, SmtpLimitDestinationConcurrency))
+	sendingAddress, release, ok := self.sendingSet.pickFor(ctx, mxAddress, self.caps, limits)
 	if !ok {
 		return nil, errSmtpMxNoSendingAddress
 	}

@@ -124,16 +124,19 @@ type computeProviderSpec struct {
 	// none for the person's own cloud, whose gate is each incarnation's evidence (§11.3). The reference provider's is
 	// the plan's reading: ENC's gate suite run against it in staging (ENC-M14-19), which §4.7 does not name.
 	gate string
+	// Whether nobody says who holds its machines, so its gates ask for its written commitment on their places (§4.3.1,
+	// D-TEE-6). Cathedral's are such until its evidence names a custodian.
+	anonymousHolders bool
 }
 
 // Every provider, in code order. Identifiers only.
 var computeProviderSpecs = []*computeProviderSpec{
-	{id: ComputeProviderIdChutes, code: ComputeProviderCodeChutes, kind: ComputeProviderKindInference, gate: "G-PROV-chutes"},
+	{id: ComputeProviderIdChutes, code: ComputeProviderCodeChutes, kind: ComputeProviderKindInference, gate: "G-PROV-chutes", anonymousHolders: true},
 	{id: ComputeProviderIdEngy, code: ComputeProviderCodeEngy, kind: ComputeProviderKindInference, gate: "G-PROV-engy"},
 	{id: ComputeProviderIdSaygm, code: ComputeProviderCodeSaygm, kind: ComputeProviderKindInference, gate: "G-PROV-saygm"},
-	{id: ComputeProviderIdHippius, code: ComputeProviderCodeHippius, kind: ComputeProviderKindEnclave, gate: "G-PROV-hippius"},
-	{id: ComputeProviderIdLium, code: ComputeProviderCodeLium, kind: ComputeProviderKindEnclave, gate: "G-PROV-lium"},
-	{id: ComputeProviderIdCathedral, code: ComputeProviderCodeCathedral, kind: ComputeProviderKindEnclave, gate: "G-PROV-cathedral"},
+	{id: ComputeProviderIdHippius, code: ComputeProviderCodeHippius, kind: ComputeProviderKindEnclave, gate: "G-PROV-hippius", anonymousHolders: true},
+	{id: ComputeProviderIdLium, code: ComputeProviderCodeLium, kind: ComputeProviderKindEnclave, gate: "G-PROV-lium", anonymousHolders: true},
+	{id: ComputeProviderIdCathedral, code: ComputeProviderCodeCathedral, kind: ComputeProviderKindEnclave, gate: "G-PROV-cathedral", anonymousHolders: true},
 	{id: ComputeProviderIdReference, code: ComputeProviderCodeReference, kind: ComputeProviderKindEnclave, gate: "G-PROV-reference"},
 	{id: ComputeProviderIdParallel, code: ComputeProviderCodeParallel, kind: ComputeProviderKindSearch, gate: "G-SRCH-parallel"},
 	{id: ComputeProviderIdGcp, code: ComputeProviderCodeGcp, kind: ComputeProviderKindCloud},
@@ -276,7 +279,8 @@ type ComputeProviderBatch struct {
 type ComputeProviderModel struct {
 	// The provider's own id for it, which the catalog normalizes into its canonical model part (§6.3).
 	ModelId string
-	// What the catalog normalizes instead, where the id names no model, as Chutes' chute_id. Empty for the id.
+	// The provider's public name for it where ModelId is no name, as Chutes' chute_id: normalized in ModelId's place,
+	// while a TEE model's row still needs the signed policy to pin that name to ModelId (§5.4). Empty: ModelId names it.
 	Name string
 	// The label it is offered under: none for a direct provider, AP or A1 for a TEE one (§4.3).
 	Label sidecar.ComputeLabel

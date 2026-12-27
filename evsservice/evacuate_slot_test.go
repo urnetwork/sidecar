@@ -112,7 +112,7 @@ func (self *pushFixture) requireSlotReadBack(named map[uint64]sidecar.EvsTokenPa
 	}
 }
 
-// An evacuation fixture with the delete of a dead record's own slots on, as the release after the origin's runs it.
+// An evacuation fixture with the delete of a dead record's own slots on, as every release runs it.
 func newSlotEvacuateFixture(t *testing.T) *evacuateFixture {
 	return newEvacuateFixture(t, func(settings *EvacuatorSettings) { settings.DeleteDeadSlots = true })
 }
@@ -214,13 +214,13 @@ func TestEvacuationDecidesEachDeadRecordsSlotOnItsObject(t *testing.T) {
 	}
 }
 
-// With the delete off, as the release that brings origins runs it (14.2.8, 14.7), no slot a dead record lists is
-// judged: each stays, counted kept, and none is HEADed.
+// The delete is on by default. With it off, the brake, no slot a dead record lists is judged: each stays, counted
+// kept, and none is HEADed.
 func TestEvacuationKeepsEveryDeadRecordsSlotWhileTheDeleteIsOff(t *testing.T) {
-	fixture := newEvacuateFixture(t, nil)
-	if fixture.settings.DeleteDeadSlots {
-		t.Fatal("the delete is on by default")
+	if !DefaultEvacuatorSettings().DeleteDeadSlots {
+		t.Fatal("the delete is off by default")
 	}
+	fixture := newEvacuateFixture(t, nil)
 	rows := fixture.putSlotRows(t)
 	fixture.requireEvacuated(func(result *EvacuationResult) bool {
 		return result.DeadCount == len(rows) && result.SlotKeptCount == len(rows) && result.SlotDeletedCount == 0 &&

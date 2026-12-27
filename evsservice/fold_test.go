@@ -8,12 +8,15 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -115,6 +118,7 @@ type gatedBudget struct {
 
 	stateLock   sync.Mutex
 	closed      bool
+	tryCount    int
 	opened      chan struct{}
 	waiting     chan struct{}
 	waitingOnce sync.Once
@@ -139,7 +143,19 @@ func (self *gatedBudget) isClosed() bool {
 	return self.closed
 }
 
+// How often a caller asked without waiting.
+func (self *gatedBudget) tries() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.tryCount
+}
+
 func (self *gatedBudget) TryAcquireP2(ctx context.Context, clusterId string, work *sidecar.WriteP2Work) (sidecar.WriteGrant, bool, error) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.tryCount += 1
+	}()
 	if self.isClosed() {
 		return nil, false, nil
 	}
@@ -562,12 +578,119 @@ func TestPageOutWhoseFoldMeets412s(t *testing.T) {
 	}
 }
 
+// DUE-18, step 5: a page-out the budget refuses is finished off the reply path, its writes queued in the budget where
+// they are demand a share is made for. The next commit then drops the page's entries with no budget of its own, and a
+// commit that finds no page of its window written ahead asks again. While the page is written off the reply path, a
+// commit folds nothing beside it.
+func TestAPageOutTheBudgetRefusesIsFinishedOffTheReplyPath(t *testing.T) {
+	world := newEvsWorld(t)
+	files := []sidecar.EvsTokenPath{worldPath("a"), worldPath("b"), worldPath("c")}
+	push := func() {
+		t.Helper()
+		if _, err := world.commit(world.pageOutStep(), world.nextWrite(files[world.head.Version()%3])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for world.head.Version() < EvsWindowPageOutEntryCount {
+		push()
+	}
+	for _, pageLast := range []uint64{63, 127} {
+		for int(world.head.Version()-EvsHeadWindowFirstVersion(world.head.Head))+1 < EvsWindowPageOutEntryCount {
+			push()
+		}
+		first := EvsHeadWindowFirstVersion(world.head.Head)
+		budget := newGatedBudget(world.host.Budget)
+		world.folder.budget = budget
+		_, finished := world.folder.BackgroundFolds()
+		push()
+		if EvsHeadWindowFirstVersion(world.head.Head) != first {
+			t.Fatalf("a page went out without budget: the window starts at %d", EvsHeadWindowFirstVersion(world.head.Head))
+		}
+		awaitClosed(t, budget.waiting, "the page-out's wait in P2's queue")
+		tries := budget.tries()
+		push()
+		if start := EvsHeadWindowFirstVersion(world.head.Head); start != first || budget.tries() != tries {
+			t.Fatalf("a commit beside the page-out off the reply path: the window starts at %d, %d writes asked for", start, budget.tries()-tries)
+		}
+		budget.open()
+		awaitClosed(t, finished, "the page-out off the reply path")
+		if _, err := world.cluster.Head(world.ctx, LogPageKey(world.repoId, world.refId, EvsLogPageOf(pageLast))); err != nil {
+			t.Fatalf("the page of version %d: %v", pageLast, err)
+		}
+
+		world.folder.budget = newGatedBudget(world.host.Budget)
+		push()
+		if start := EvsHeadWindowFirstVersion(world.head.Head); start != pageLast+1 || world.head.Head.GetFoldedThrough() < pageLast {
+			t.Fatalf("the window starts at %d, folded through %d, with page %d written ahead", start, world.head.Head.GetFoldedThrough(), EvsLogPageOf(pageLast))
+		}
+		world.folder.budget = world.host.Budget
+	}
+	for _, path := range files {
+		world.requireNewest(path)
+	}
+}
+
+// A process that keeps as many refs as it may forgets none whose fold or page-out waits for budget off the reply path.
+// Forgotten, the ref's next commit would start the same work a second time, and ask the budget again.
+func TestAFullMapKeepsTheRefWhoseWorkWaitsOffTheReplyPath(t *testing.T) {
+	files := []sidecar.EvsTokenPath{worldPath("a"), worldPath("b"), worldPath("c")}
+	for _, tc := range []struct {
+		name  string
+		start func(world *evsWorld) func()
+	}{
+		{name: "a path epoch's fold", start: func(world *evsWorld) func() {
+			for version := uint64(1); version <= 10; version += 1 {
+				world.push(world.nextWrite(files[version%3]))
+			}
+			return func() {
+				readAt := world.clock.Now()
+				if _, err := world.folder.FoldAll(world.ctx, world.foldCluster, world.repoId, world.refId, world.head, readAt, readAt.Add(5*time.Second)); !errors.Is(err, ErrEvsFoldDeferred) {
+					t.Fatalf("a fold with no budget: %v", err)
+				}
+			}
+		}},
+		{name: "a page-out", start: func(world *evsWorld) func() {
+			push := func() {
+				if _, err := world.commit(world.pageOutStep(), world.nextWrite(files[world.head.Version()%3])); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for world.head.Version() < EvsWindowPageOutEntryCount {
+				push()
+			}
+			return push
+		}},
+	} {
+		func() {
+			world := newEvsWorld(t)
+			world.folder.settings.FoldRefStateCount = 1
+			work := tc.start(world)
+			budget := newGatedBudget(world.host.Budget)
+			world.folder.budget = budget
+			_, finished := world.folder.BackgroundFolds()
+			work()
+			awaitClosed(t, budget.waiting, tc.name+" in P2's queue")
+
+			world.folder.NoteCommit("meta-1", world.repoId, testId("another ref"), &protocol.EvsHead{Version: 1})
+			tries := budget.tries()
+			work()
+			if asked := budget.tries() - tries; asked != 0 {
+				t.Errorf("%s: %d writes asked for beside the one that waits, once another ref came", tc.name, asked)
+			}
+			budget.open()
+			awaitClosed(t, finished, tc.name+" off the reply path")
+		}()
+	}
+}
+
 // FS-58: folds blocked until the window reaches 255, when the next push gets 429 FOLD_BEHIND with retry_after_ms and
 // commits nothing; released, each push pages one page out until the window is back under 127.
 func TestFoldsBlockedUntilTheWindowReaches255ThenReleased(t *testing.T) {
 	world := newEvsWorld(t)
 	budget := newGatedBudget(world.host.Budget)
 	world.folder = world.otherFolder(budget)
+	lines := []string{}
+	world.folder.log = &capturingLogger{lines: &lines}
 	files := []sidecar.EvsTokenPath{worldPath("a"), worldPath("b"), worldPath("c"), worldPath("d")}
 	step := world.pageOutStep()
 	for version := uint64(1); version <= 255; version += 1 {
@@ -583,7 +706,14 @@ func TestFoldsBlockedUntilTheWindowReaches255ThenReleased(t *testing.T) {
 	if !errors.As(err, &behind) || behind.RetryAfterMs() != 1000 || world.head.Version() != 255 {
 		t.Fatalf("past 255: %v at version %d", err, world.head.Version())
 	}
+	// the one refusal says what stands in the way
+	if len(lines) != 1 || !strings.Contains(lines[0], sidecar.EvsKeyId(world.repoId)) || !strings.Contains(lines[0], "no P2 budget now") {
+		t.Fatalf("the refusal's log is %q", lines)
+	}
+	// the page the process was writing off the reply path, which the pushes leave to it, first
+	_, finished := world.folder.BackgroundFolds()
 	budget.open()
+	awaitClosed(t, finished, "the page-out off the reply path")
 	for _, want := range []struct {
 		first      uint64
 		entryCount int
@@ -625,6 +755,211 @@ func TestPathEpochFoldsEveryUnfoldedVersionOfAnIdleRef(t *testing.T) {
 	}
 	for _, path := range files {
 		world.requireNewest(path)
+	}
+}
+
+// A PATH_EPOCH whose folds the budget refuses doesn't only ask again: its process folds the ref's versions off the reply
+// path, queued in the budget, where the governor sees the demand it funds. A retry meanwhile asks for no write of its
+// own, and one after it finds nothing left to fold, whatever the budget has.
+func TestAPathEpochsFoldTheBudgetRefusesIsFinishedOffTheReplyPath(t *testing.T) {
+	world := newEvsWorld(t)
+	files := []sidecar.EvsTokenPath{worldPath("a"), worldPath("b"), worldPath("c")}
+	for version := uint64(1); version <= 10; version += 1 {
+		world.push(world.nextWrite(files[version%3]))
+	}
+	foldAll := func() error {
+		readAt := world.clock.Now()
+		_, err := world.folder.FoldAll(world.ctx, world.foldCluster, world.repoId, world.refId, world.head, readAt, readAt.Add(5*time.Second))
+		return err
+	}
+	budget := newGatedBudget(world.host.Budget)
+	world.folder.budget = budget
+	_, finished := world.folder.BackgroundFolds()
+	if err := foldAll(); !errors.Is(err, ErrEvsFoldDeferred) {
+		t.Fatalf("a fold with no budget: %v", err)
+	}
+	awaitClosed(t, budget.waiting, "the epoch's fold in P2's queue")
+	tries := budget.tries()
+	if err := foldAll(); !errors.Is(err, ErrEvsFoldDeferred) || budget.tries() != tries {
+		t.Fatalf("a retry beside the fold off the reply path: %v, %d writes asked for", err, budget.tries()-tries)
+	}
+	budget.open()
+	awaitClosed(t, finished, "the epoch's fold off the reply path")
+	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 10 {
+		t.Fatalf("the epoch's commit would carry %d", horizon)
+	}
+	world.folder.budget = newGatedBudget(world.host.Budget)
+	if err := foldAll(); err != nil {
+		t.Fatalf("the retry after it: %v", err)
+	}
+	world.folder.budget = world.host.Budget
+	world.raiseHorizon()
+	for _, path := range files {
+		world.requireNewest(path)
+	}
+}
+
+// With no credit left in the budget a retry of the epoch's fold is refused however long it asks: it never queues, so the
+// governor sees no demand to fund. The fold off the reply path queues, and is funded entry by entry (§11.13).
+func TestAnEpochsFoldIsFundedOnceItQueues(t *testing.T) {
+	const pathCount, retryCount, entryByteCount = 6, 12, 5
+	world, budget := newEvsWorld(t), newBudgetFixture(t)
+	changes := []*worldChange{}
+	for index := range pathCount {
+		changes = append(changes, world.nextWrite(worldPath(fmt.Sprintf("f%d", index))))
+	}
+	world.push(changes...)
+	// an interval refills 1,000 B, so its room is no bound here
+	prices := *world.folder.priceTable
+	prices.CreateByteCount, prices.OverwriteByteCount = entryByteCount, entryByteCount
+	world.folder.priceTable = &prices
+	world.folder.budget = budget.client
+	budget.warm(1)
+	for retry := range retryCount {
+		readAt := world.clock.Now()
+		_, err := world.folder.Fold(world.ctx, &EvsFoldRequest{
+			Cluster: world.foldCluster, RepoId: world.repoId, RefId: world.refId, Head: world.head, HeadReadAt: readAt,
+			Through: world.head.Version(), Rank: sidecar.WriteP2RankPageOutFold, NoWait: true, Deadline: readAt.Add(5 * time.Second),
+		})
+		if !errors.Is(err, ErrEvsFoldDeferred) {
+			t.Fatalf("retry %d with no credit: %v", retry, err)
+		}
+		budget.interval(0)
+	}
+
+	_, finished := world.folder.BackgroundFolds()
+	readAt := world.clock.Now()
+	if _, err := world.folder.FoldAll(world.ctx, world.foldCluster, world.repoId, world.refId, world.head, readAt, readAt.Add(5*time.Second)); !errors.Is(err, ErrEvsFoldDeferred) {
+		t.Fatalf("the epoch's fold with no credit: %v", err)
+	}
+	budget.awaitWaits(1)
+	entry := func() *writeBudgetP2Waiter {
+		budget.account.stateLock.Lock()
+		defer budget.account.stateLock.Unlock()
+		if len(budget.account.p2.waiters) == 0 {
+			return nil
+		}
+		return budget.account.p2.waiters[0]
+	}
+	for intervals := 1; intervals <= 3*pathCount; intervals += 1 {
+		waiting := entry()
+		budget.interval(0)
+		if entry() == waiting {
+			// not funded yet, so the fold stands where it was
+			continue
+		}
+		// the interval's share is spent once the fold waits again or has ended
+		select {
+		case <-budget.waits:
+			continue
+		case <-finished:
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+		if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 1 {
+			t.Errorf("the fold ended at version %d", horizon)
+		}
+		t.Logf("%d entries took %d intervals", pathCount, intervals)
+		return
+	}
+	t.Fatalf("%d entries are not folded after %d intervals", pathCount, 3*pathCount)
+}
+
+// A push pays for the folds of each path it changed, so a version declares each of its changes from its commit on:
+// counted once, its credit lapsed down to one entry's, and the fold then waited two intervals an entry (§11.13).
+func TestAPushOfManyPathsKeepsTheCreditOfItsFold(t *testing.T) {
+	const pathCount, entryByteCount, idleIntervalCount = 24, 5, 3
+	world, budget := newEvsWorld(t), newBudgetFixture(t)
+	prices := *world.folder.priceTable
+	prices.CreateByteCount, prices.OverwriteByteCount = entryByteCount, entryByteCount
+	world.folder.priceTable = &prices
+	world.folder.budget = budget.client
+	budget.warm(1000)
+	changes := []*worldChange{}
+	for index := range pathCount {
+		changes = append(changes, world.nextWrite(worldPath(fmt.Sprintf("f%d", index))))
+	}
+	credit := int64(pathCount * entryByteCount)
+	budget.setPools(&WriteBudgetShare{P1ByteCount: 1000})
+	grant, err := budget.client.AdmitP1(t.Context(), "meta-1", connect.NewId(), sidecar.WriteCost{ImmediateByteCount: 63, DeferredByteCount: credit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.push(changes...)
+	world.folder.NoteCommit("meta-1", world.repoId, world.refId, world.head.Head)
+	grant.Close()
+	declared := func() int64 {
+		return budget.report().FundedBacklogByteCounts[sidecar.WriteP2RankFold]
+	}
+	if backlog := declared(); backlog != credit {
+		t.Errorf("a push of %d paths declares %d B, want %d", pathCount, backlog, credit)
+	}
+	// the fold comes intervals after the push, and nothing else pays meanwhile
+	for range idleIntervalCount {
+		budget.interval(0)
+	}
+	if wallet := budget.governor.State().WalletByteCount; wallet != credit {
+		t.Errorf("%d B of the push's %d are left for its fold", wallet, credit)
+	}
+
+	_, finished := world.folder.BackgroundFolds()
+	world.clock.Advance(world.settings.FoldIdleDelay)
+	for range 2 {
+		select {
+		case <-finished:
+		case <-budget.waits:
+			budget.interval(0)
+			continue
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+		break
+	}
+	awaitClosed(t, finished, "the fold its push paid for")
+	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 1 {
+		t.Errorf("the fold ended at version %d", horizon)
+	}
+	if backlog := declared(); backlog != 0 {
+		t.Errorf("%d B still declared once folded", backlog)
+	}
+}
+
+// Versions the state does not hold the changes of count one each, and a fold of the oldest leaves the changes of the
+// rest (§11.13).
+func TestUnfoldedVersionsCountTheirChanges(t *testing.T) {
+	world := newEvsWorld(t)
+	ref := foldRef{repoId: world.repoId, refId: world.refId}
+	count := func() uint64 {
+		world.folder.stateLock.Lock()
+		defer world.folder.stateLock.Unlock()
+		return world.folder.clusterUnfoldedCounts["meta-1"]
+	}
+	for version, pathCount := range []int{3, 1, 5} {
+		changes := []*worldChange{}
+		for index := range pathCount {
+			changes = append(changes, world.nextWrite(worldPath(fmt.Sprintf("v%d-%d", version, index))))
+		}
+		world.push(changes...)
+	}
+	world.folder.NoteCommit("meta-1", world.repoId, world.refId, world.head.Head)
+	if unfolded := count(); unfolded != 9 {
+		t.Errorf("3, 1 and 5 changes count %d", unfolded)
+	}
+	world.folder.finished(ref, "meta-1", 0, 0, 1)
+	if unfolded := count(); unfolded != 6 {
+		t.Errorf("with the first version folded %d are left", unfolded)
+	}
+	// a head whose window does not decode
+	torn := CloneEvsHead(world.head.Head)
+	torn.Version += 1
+	torn.Window = torn.Window[1:]
+	world.folder.NoteCommit("meta-1", world.repoId, world.refId, torn)
+	if unfolded := count(); unfolded != 3 {
+		t.Errorf("3 versions of unknown changes count %d", unfolded)
+	}
+	world.folder.finished(ref, "meta-1", 0, 1, torn.Version)
+	if unfolded := count(); unfolded != 0 {
+		t.Errorf("%d are left once all are folded", unfolded)
 	}
 }
 
@@ -1025,6 +1360,68 @@ func TestFoldRemovingADirectoryEmptiesItsNamedSourceBelowIt(t *testing.T) {
 	}
 }
 
+// A folder's end takes each ref's idle wait with it, ten minutes long, which would hold a closed engine and its stores
+// that long; a commit it is told of afterward arms none.
+func TestFolderEndTakesItsIdleWaits(t *testing.T) {
+	world := newEvsWorld(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	clock := &stopNotingClock{FakeClock: sidecartest.NewFakeClock(sidecartest.DefaultClockStart()), stopped: make(chan struct{})}
+	folder := NewFolder(ctx, clock, world.host.ClockCheck, world.budgetedBlob, world.host.Budget, world.heads, NewRecordCache(world.settings), nil,
+		NewRepoCache(world.clock, world.settings), world.folder.priceTable, world.settings, sidecar.NewNoopLogger())
+	folder.NoteCommit("meta-1", world.repoId, world.refId, &protocol.EvsHead{Version: 1})
+	if pending := clock.PendingTimers(); len(pending) != 1 {
+		t.Fatalf("%d waits after a commit, 1 wanted", len(pending))
+	}
+	cancel()
+	awaitClosed(t, clock.stopped, "the idle wait's end")
+	folder.NoteCommit("meta-1", world.repoId, world.refId, &protocol.EvsHead{Version: 2})
+	if pending := clock.PendingTimers(); len(pending) != 0 {
+		t.Errorf("%d waits outlive the folder", len(pending))
+	}
+	// a wait that came due as the folder ended, beside a fold still under way, begins no other
+	ref := foldRef{repoId: world.repoId, refId: world.refId}
+	func() {
+		folder.stateLock.Lock()
+		defer folder.stateLock.Unlock()
+		folder.refStates[ref].running = true
+	}()
+	folder.ctx = &onceLiveContext{Context: t.Context()}
+	folder.runIdleFold(ref)
+	if pending := clock.PendingTimers(); len(pending) != 0 {
+		t.Errorf("a wait due as the folder ended left %d more", len(pending))
+	}
+}
+
+// A context that ends right after it was first asked.
+type onceLiveContext struct {
+	context.Context
+	asked bool
+}
+
+// Nil the first time, then its end.
+func (self *onceLiveContext) Err() error {
+	if !self.asked {
+		self.asked = true
+		return nil
+	}
+	return context.Canceled
+}
+
+// A clock that tells when the one AfterFunc set on it is stopped.
+type stopNotingClock struct {
+	*sidecartest.FakeClock
+	stopped chan struct{}
+}
+
+func (self *stopNotingClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
+	stopTimer := self.FakeClock.AfterFunc(timeout, function)
+	return func() bool {
+		defer close(self.stopped)
+		return stopTimer()
+	}
+}
+
 // §11.7's when row: a commit leaving FoldUnfoldedTriggerCount unfolded has its process fold the oldest
 // FoldVersionCount, at most once per FoldTriggerInterval, and FoldIdleDelay after a ref's last commit the rest; the
 // horizon rises with that process's next commit, and the folds the ref owes are declared to the budget.
@@ -1091,6 +1488,89 @@ func TestCommitsTriggerFoldsOfTheOldestAndAfterIdlingTheRest(t *testing.T) {
 	for _, path := range files {
 		world.requireNewest(path)
 	}
+}
+
+// A budget whose next wait for P2 panics where a test says so.
+type panickingBudget struct {
+	sidecar.WriteBudget
+	panics atomic.Bool
+}
+
+func (self *panickingBudget) AcquireP2(ctx context.Context, clusterId string, work *sidecar.WriteP2Work) (sidecar.WriteGrant, error) {
+	if self.panics.Swap(false) {
+		panic("a fold met what it did not expect")
+	}
+	return self.WriteBudget.AcquireP2(ctx, clusterId, work)
+}
+
+// A fold off the reply path that panics ends alone, logged as any other failure: the process serves on, and the ref's
+// next trigger folds what this one left.
+func TestAFoldThatPanicsOffTheReplyPathEndsAlone(t *testing.T) {
+	world := newEvsWorld(t)
+	world.settings.FoldUnfoldedTriggerCount = 3
+	world.settings.FoldVersionCount = 2
+	lines := []string{}
+	world.folder.log = &capturingLogger{lines: &lines}
+	budget := &panickingBudget{WriteBudget: world.host.Budget}
+	world.folder.budget = budget
+	commit := func() {
+		t.Helper()
+		// a path of its own each: a fold leaves a path that a later version changes again to that version's fold, and a
+		// fold with nothing to write asks no budget
+		if _, err := world.commit(nil, world.nextWrite(worldPath(fmt.Sprintf("a%d", world.head.Version())))); err != nil {
+			t.Fatal(err)
+		}
+		world.folder.NoteCommit("meta-1", world.repoId, world.refId, world.head.Head)
+	}
+	budget.panics.Store(true)
+	_, finished := world.folder.BackgroundFolds()
+	for range world.settings.FoldUnfoldedTriggerCount {
+		commit()
+	}
+	awaitClosed(t, finished, "the end of the fold that panicked")
+	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 0 || budget.panics.Load() {
+		t.Fatalf("the fold that panicked left the horizon at %d", horizon)
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], sidecar.EvsKeyId(world.repoId)) || !strings.Contains(lines[0], "a fold met what it did not expect") {
+		t.Fatalf("the fold's log is %q", lines)
+	}
+	world.clock.Advance(world.settings.FoldTriggerInterval)
+	_, finished = world.folder.BackgroundFolds()
+	commit()
+	awaitClosed(t, finished, "the next trigger's fold")
+	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 2 {
+		t.Fatalf("after the next trigger the horizon is %d", horizon)
+	}
+}
+
+// A page-out off the reply path that panics ends alone: the ref's window stays whole, and the next commit pages it out.
+func TestAPageOutThatPanicsOffTheReplyPathEndsAlone(t *testing.T) {
+	world := newEvsWorld(t)
+	push := func() {
+		t.Helper()
+		if _, err := world.commit(world.pageOutStep(), world.nextWrite(worldPath("a"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for world.head.Version() < EvsWindowPageOutEntryCount {
+		push()
+	}
+	gated := newGatedBudget(world.host.Budget)
+	budget := &panickingBudget{WriteBudget: gated}
+	budget.panics.Store(true)
+	world.folder.budget = budget
+	_, finished := world.folder.BackgroundFolds()
+	push()
+	awaitClosed(t, finished, "the end of the page-out that panicked")
+	if start := EvsHeadWindowFirstVersion(world.head.Head); start != 1 || budget.panics.Load() {
+		t.Fatalf("the page-out that panicked left the window starting at %d", start)
+	}
+	gated.open()
+	push()
+	if start := EvsHeadWindowFirstVersion(world.head.Head); start != 64 || world.head.Head.GetFoldedThrough() < 63 {
+		t.Fatalf("the next commit's window starts at %d, folded through %d", start, world.head.Head.GetFoldedThrough())
+	}
+	world.requireNewest(worldPath("a"))
 }
 
 // §11.13's skip row: a fold of a repo neither active nor deleted issues no write.

@@ -87,7 +87,7 @@ func (self *evsExportLogins) note(changes []*EvsCheckedChange, pathKey *EvsPathK
 	}
 	for _, change := range changes {
 		inVault := change.TokenPath.HasPrefix(vault)
-		if !change.WritesEntry() || change.Elided() || !inVault && len(self.fileIds) == 0 {
+		if !change.WritesEntry() || change.Elided || !inVault && len(self.fileIds) == 0 {
 			continue
 		}
 		entry := &protocol.EvsEntryVersion{}
@@ -127,7 +127,7 @@ func evsExportFields(entry *protocol.EvsEntryVersion, fieldsKey *EvsManifestKey)
 // Whether change's file entry at pathNames is left out, its fields under fieldsKey noted if it is. A withheld one is
 // older than any login (checkExportLogins).
 func (self *evsExportLogins) take(change *EvsCheckedChange, pathNames [][]byte, entry *protocol.EvsEntryVersion, fieldsKey *EvsManifestKey) (bool, error) {
-	if self == nil || change.Elided() {
+	if self == nil || change.Elided {
 		return false, nil
 	}
 	tokenPath, inVault := change.TokenPath, bytes.Equal(pathNames[0], []byte(mailVaultFamily))
@@ -170,8 +170,8 @@ func (self *evsExportLogins) clear() {
 // the export writes nothing of among them.
 func (self *evsExportFormat2) pass(statement *EvsVerifiedStatement, change *EvsCheckedChange, entry *protocol.EvsEntryVersion) {
 	version := entry.GetVersion()
-	if change.Elided() {
-		version = change.elidedVersion(statement.Statement.Push)
+	if change.Elided {
+		version = evsElidedVersion(statement.Statement, change)
 	}
 	self.replayed = append(self.replayed, &evsExportReplayed{commitVersion: statement.Version, version: &EvsDropReplayVersion{
 		Epoch: max(1, statement.Statement.Push.GetPathEpoch()), TokenPath: slices.Clone(change.TokenPath), Version: version,

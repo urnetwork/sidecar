@@ -11,6 +11,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"go/ast"
 	"go/build"
 	"go/parser"
@@ -24,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func sidecarHttpBuildContext() build.Context {
@@ -238,17 +240,38 @@ var workerHarnessMemoryPattern = regexp.MustCompile(`worker harness: wasm memory
 // Runs a js/wasm binary in the harness, with these arguments after its path.
 func runInWorkerHarness(t *testing.T, wasmPath string, args ...string) ([]byte, error) {
 	t.Helper()
-	return runInHarness(t, workerHarness, wasmPath, nil, args...)
+	return runInHarness(t, workerHarness, wasmPath, nil, nil, args...)
 }
 
-// Runs a js/wasm binary in harness, which is workerHarness or a test's variant of it.
-func runInHarness(t *testing.T, harness string, wasmPath string, extraEnv []string, args ...string) ([]byte, error) {
+// What the failed tests of a verbose run printed, and the run's last lines, where a crash or its limit shows: a leg
+// runs thousands of tests, and the few that failed are lost between them.
+func failedTestOutput(output []byte) string {
+	lines := strings.Split(string(output), "\n")
+	kept := []string{}
+	begun := 0
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "=== RUN ") && !strings.Contains(line, "/"):
+			begun = i
+		case strings.HasPrefix(line, "--- FAIL: "):
+			kept = append(kept, lines[begun:i+1]...)
+			begun = i + 1
+		}
+	}
+	return strings.Join(append(kept, lines[max(begun, len(lines)-40):]...), "\n")
+}
+
+// How long before go test's own limit a program in the harness is ended.
+const harnessEndTimeout = 10 * time.Second
+
+// Runs a js/wasm binary in harness, which is workerHarness or a test's variant of it, in a node started with nodeArgs.
+func runInHarness(t *testing.T, harness string, wasmPath string, nodeArgs []string, extraEnv []string, args ...string) ([]byte, error) {
 	t.Helper()
-	return workerHarnessCommand(t, harness)(wasmPath, extraEnv, args...).CombinedOutput()
+	return workerHarnessCommand(t, harness)(wasmPath, nodeArgs, extraEnv, args...).CombinedOutput()
 }
 
-// What runs a js/wasm binary in harness, as often as asked and from any goroutine.
-func workerHarnessCommand(t *testing.T, harness string) func(wasmPath string, extraEnv []string, args ...string) *exec.Cmd {
+// What runs a js/wasm binary in harness, in a node started with nodeArgs, as often as asked and from any goroutine.
+func workerHarnessCommand(t *testing.T, harness string) func(wasmPath string, nodeArgs []string, extraEnv []string, args ...string) *exec.Cmd {
 	t.Helper()
 	// a failure and not a skip: a leg that did not run has not passed
 	node, err := exec.LookPath("node")
@@ -264,8 +287,15 @@ func workerHarnessCommand(t *testing.T, harness string) func(wasmPath string, ex
 		t.Fatal(err)
 	}
 	wasmExecPath := filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js")
-	return func(wasmPath string, extraEnv []string, args ...string) *exec.Cmd {
-		command := exec.Command(node, append([]string{harnessPath, wasmPath, wasmExecPath}, args...)...)
+	ctx := t.Context()
+	if deadline, ok := t.Deadline(); ok {
+		// a program still at work is ended here, with what it printed: go test's own limit would leave its node running
+		deadlineCtx, cancel := context.WithDeadline(ctx, deadline.Add(-harnessEndTimeout))
+		t.Cleanup(cancel)
+		ctx = deadlineCtx
+	}
+	return func(wasmPath string, nodeArgs []string, extraEnv []string, args ...string) *exec.Cmd {
+		command := exec.CommandContext(ctx, node, slices.Concat(nodeArgs, []string{harnessPath, wasmPath, wasmExecPath}, args)...)
 		command.Env = append(os.Environ(), extraEnv...)
 		return command
 	}
@@ -385,7 +415,7 @@ func main() {
 	fmt.Println(os.Getenv("`+testTimeFactorVariable+`"))
 }
 `)
-	output, err := runInHarness(t, workerHarness, wasmPath, []string{testTimeFactorVariable + "=2.5"})
+	output, err := runInHarness(t, workerHarness, wasmPath, nil, []string{testTimeFactorVariable + "=2.5"})
 	if err != nil || !slices.Contains(strings.Split(string(output), "\n"), "2.5") {
 		t.Fatalf("the Worker did not receive the guard factor: %v\n%s", err, output)
 	}
@@ -423,7 +453,7 @@ func TestWorkerHarnessFinishesEachGcCycleBeforeItsProgramGoesOn(t *testing.T) {
 	wasmPath := buildWorkerProgram(t, workerGcProgram)
 	memoryByteCount := func(harness string) int64 {
 		t.Helper()
-		output, err := runInHarness(t, harness, wasmPath, nil)
+		output, err := runInHarness(t, harness, wasmPath, nil, nil)
 		if err != nil {
 			t.Fatalf("the program failed: %v\n%s", err, output)
 		}
@@ -489,6 +519,11 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 		parts[index%len(parts)] = append(parts[index%len(parts)], name)
 	}
 
+	// a Worker ends half a minute before go test's own limit, naming the test it was at, and leaves no node running
+	timeout := "-test.timeout=0"
+	if deadline, ok := t.Deadline(); ok {
+		timeout = "-test.timeout=" + max(time.Second, time.Until(deadline)-30*time.Second).String()
+	}
 	command := workerHarnessCommand(t, workerHarness)
 	outputs, errs := make([][]byte, len(parts)), make([]error, len(parts))
 	turns := make(chan struct{}, 8)
@@ -497,13 +532,13 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 		group.Go(func() {
 			turns <- struct{}{}
 			defer func() { <-turns }()
-			outputs[part], errs[part] = command(wasmPath, nil, "-test.v", "-test.count=1", "-test.timeout=0", "-test.run", "^("+strings.Join(names, "|")+")$").CombinedOutput()
+			outputs[part], errs[part] = command(wasmPath, nil, nil, "-test.v", "-test.count=1", timeout, "-test.run", "^("+strings.Join(names, "|")+")$").CombinedOutput()
 		})
 	}
 	group.Wait()
 	for part, output := range outputs {
 		if errs[part] != nil {
-			t.Errorf("the leg's tests failed: %v\n%s", errs[part], output)
+			t.Errorf("the leg's tests failed: %v\n%s", errs[part], failedTestOutput(output))
 			continue
 		}
 		memoryByteCount, ok := workerHarnessMemoryByteCount(output)
@@ -588,8 +623,6 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 		"TestTlsKeyAttestationVectorsVerify",
 		"TestPresenceVectorsAreByteEqual",
 		"TestPresenceVectorsVerify",
-		"TestPresenceAttestationVectorsAreByteEqual",
-		"TestPresenceAttestationVectorsVerify",
 		"TestPresenceCborRefusesNonCanonicalForms",
 		"TestRefreshNotSentWithoutSigner",
 		"TestEnrollRefusesBundle",

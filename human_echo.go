@@ -45,6 +45,23 @@ func (self *humanValues) mask(text []byte) []byte {
 	return clean
 }
 
+// The part of a masked stream cut at a limit that can hold no half value:
+// the filter matches whole ones alone, so the cut's end goes, as long as the
+// run's longest value can be in any form the filter decodes. Masked first,
+// or a whole value would lose its own end here.
+func (self *humanValues) uncut(text []byte) []byte {
+	if self == nil || self.echoes == nil {
+		return text
+	}
+	list := self.echoes
+	list.stateLock.Lock()
+	defer list.stateLock.Unlock()
+	if list.loadWithLock() != nil {
+		return nil
+	}
+	return text[:max(0, len(text)-list.longestWithLock()*scrubEncodedByteCount)]
+}
+
 // Traverses a JSON value in canonical key order. Request keys are
 // validated and left alone. Response keys may also echo a supplied value.
 func humanJson(data []byte, keys bool, visit func(string) (string, error)) ([]byte, error) {

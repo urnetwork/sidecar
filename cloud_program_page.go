@@ -638,7 +638,7 @@ func (self *cloudProgramAws) MissingToMake(kind string) string {
 	if err != nil {
 		return "the AWS settings can't be read"
 	}
-	return cloudAwsMissingToMake(config, kind)
+	return cloudAwsMissingToMake(config)
 }
 
 // See cloudConsolePager.

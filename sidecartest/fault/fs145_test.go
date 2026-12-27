@@ -16,8 +16,16 @@ func TestFs145(t *testing.T) {
 
 // An indexer enclave on GCP's TDX and an agents' enclave on AWS's SEV-SNP admitted with bit 4 once the device verified
 // their evidence against the policy and the signed release; nine made and refused, each VM deleted with the disk its
-// create made and nothing admitted; six more refused whose disk is any other, kept and named to the person; and nine
+// create made and nothing admitted; six more refused whose disk is any other, kept and named to the person; and eleven
 // never made, for a fault of the release.
 func TestFs145CloudEnclavesAdmittedOnlyOnVerifiedEvidence(t *testing.T) {
 	fsCloudRun(t, "FS-145", Fs145Evidence)
+}
+
+// The SEV-SNP states an enclave's device refuses, each naming its check, with the device's daemon restarted among them
+// and without (INTEGRATION.md TEE-10).
+func TestFs145SnpFloorsRefusedByTheirChecks(t *testing.T) {
+	for _, restartAt := range []int{-1, 3} {
+		fsCloudRun(t, "TEE-10", func(net *Net) *Schedule { return Fs145SnpFloors(net, restartAt) })
+	}
 }

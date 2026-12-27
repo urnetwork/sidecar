@@ -7,6 +7,9 @@ package mcp
 
 import (
 	"context"
+	"time"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -65,15 +68,29 @@ func (self *attachedObservation) abort() {
 	}
 }
 
+// Runs the observation for as long as its relay lives, and holds the caller
+// no longer than wait. A hook's process exits and a handshake is answered
+// well before a session's lease, card and offer reach the network, so neither
+// caller's end may cut the registration short.
+func (self *attachedObservation) start(ctx context.Context, wait time.Duration) {
+	go self.run(self.queue.ctx)
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	select {
+	case <-self.done:
+	case <-ctx.Done():
+	}
+}
+
 // A delayed reply from a closed or recycled process cannot publish a
 // replacement session. Host admission rechecks the enrolled claim.
 func (self *attachedObservation) run(ctx context.Context) {
 	defer close(self.done)
-	if self.ingest == nil || self.ingest.HookExitTimeout <= 0 {
+	if self.ingest == nil || self.ingest.AttachedObserveTimeout <= 0 {
 		self.abort()
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, self.ingest.HookExitTimeout)
+	ctx, cancel := context.WithTimeout(ctx, self.ingest.AttachedObserveTimeout)
 	defer cancel()
 	stopRelay := context.AfterFunc(self.queue.ctx, cancel)
 	defer stopRelay()
@@ -96,6 +113,16 @@ func (self *attachedObservation) run(ctx context.Context) {
 	if ctx.Err() != nil || self.queue.ctx.Err() != nil {
 		return
 	}
+	// The adapters read what another program wrote, and no caller is left
+	// to take their panic. One that panics observed nothing: its end is the
+	// bound's, which withdraws the session before a successor runs.
+	connect.HandleError(func() {
+		self.report(ctx)
+	}, cancel)
+}
+
+// Completes the hook through its adapter and gives it to the host.
+func (self *attachedObservation) report(ctx context.Context) {
 	relay, hook := self.relay, self.hook
 	if relay.Current == nil || !relay.Current() {
 		return
@@ -109,6 +136,9 @@ func (self *attachedObservation) run(ctx context.Context) {
 			}
 		case "claude", "grok":
 			self.bindModels(ctx)
+		}
+		if starter := self.commands.starter(ctx, &self.bindings.own, relay, hook); starter != nil {
+			hook.Starter = starter
 		}
 	}
 	if ctx.Err() == nil && self.queue.ctx.Err() == nil && relay.Current() {

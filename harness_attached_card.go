@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -42,6 +43,7 @@ type attachedCard struct {
 	Acknowledged bool            `json:"acknowledged"`
 	Position     int             `json:"position,omitempty"`
 	Reason       string          `json:"reason,omitempty"`
+	NewSession   bool            `json:"new_session,omitempty"`
 	AfterTurn    bool            `json:"after_turn,omitempty"`
 	Tool         string          `json:"tool,omitempty"`
 	LastWords    string          `json:"last_words,omitempty"`
@@ -51,13 +53,17 @@ type attachedCard struct {
 	Stoppable    bool            `json:"stoppable"`
 	Steer        string          `json:"steer,omitempty"`
 	SwitchTo     string          `json:"switch_to,omitempty"`
-	opening      *AgentMessageRead
-	hostId       Id
-	started      bool
-	withdrawing  bool
-	stopId       AgentMessageId
-	receipt      AgentMessageId
-	latest       uint64
+	// What the run request or the run waits on that nobody here can end: the session's own next turn, its device's
+	// return, or the person at that device.
+	Waits       string `json:"waits,omitempty"`
+	opening     *AgentMessageRead
+	hostId      Id
+	relayed     bool
+	started     bool
+	withdrawing bool
+	stopId      AgentMessageId
+	receipt     AgentMessageId
+	latest      uint64
 
 	// what an app says in the person's language: why the run waits, an
 	// attachedReason* id, or the code it was refused with
@@ -69,9 +75,27 @@ type attachedCard struct {
 	Task   string `json:"task,omitempty"`
 }
 
+// Why a run ended whose session closed under it.
+const attachedSessionClosed = "session_closed"
+
 // Any terminal response removes every interactive control.
 func (self *attachedCard) finished() bool {
 	return self.State == "failed" || self.State == "finished" || self.State == "stopped"
+}
+
+// What the card waits on now, "" while it waits on nothing of the three.
+func (self *attachedCard) waitsOn(now time.Time, awayAfter time.Duration) string {
+	sent := time.UnixMilli(self.SentMs)
+	switch {
+	case self.finished() || self.withdrawing:
+	case self.Prompt != nil && !self.Prompt.Relayed:
+		return heldWaitOn(&HarnessWait{Row: "K-39", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsRun, On: "an answer at " + self.Device}, now)
+	case !self.Acknowledged && !now.Before(sent.Add(awayAfter)):
+		return heldWaitOn(&HarnessWait{Row: "K-37", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: self.Device + ", which is away"}, sent)
+	case self.AfterTurn && !self.started:
+		return heldWaitOn(&HarnessWait{Row: "K-36", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsCall, On: "the session's next turn"}, sent)
+	}
+	return ""
 }
 
 // Authorization also requires the same current local identity as the original sender.
@@ -81,9 +105,38 @@ func (self *attachedCard) answerable(prompt string, now time.Time) bool {
 		current.Personal && current.Local && current.Relayed && now.UnixMilli() < current.DeadlineMs
 }
 
+// Which of a run's messages its asker writes; every other is the session's
+// device's.
+func attachedAsks(run *AgentAttachedRun) bool {
+	return run != nil && (run.Op == "answer" || run.Op == "steer" || run.Op == "stop")
+}
+
+// A run's messages after its request, as its card takes them. The asker and the
+// session's device each number a message one past the highest they read, so two
+// that crossed carry one number (§20.7). The asker's stands first there: it was
+// written for the run as it stood without the other, and the other is good after
+// it. A stop stands behind what else its asker sent at once.
+func attachedInOrder(messages []*AgentMessageRead) []*AgentMessageRead {
+	rank := func(run *AgentAttachedRun) int {
+		switch {
+		case !attachedAsks(run):
+			return 2
+		case run.Op == "stop":
+			return 1
+		}
+		return 0
+	}
+	ordered := slices.Clone(messages)
+	slices.SortStableFunc(ordered, func(a, b *AgentMessageRead) int {
+		return cmp.Or(cmp.Compare(a.Message.Seq, b.Message.Seq), cmp.Compare(rank(a.Message.Run), rank(b.Message.Run)))
+	})
+	return ordered
+}
+
 // A duplicate request, message gap, conflicting actor or delivery after the end
 // makes the thread unsafe to resume. The UI cannot turn a forged inbox file
-// into an authorization.
+// into an authorization. Two messages that crossed are no conflict, and one its
+// asker sent before it could read what ended the run, or its prompt, does nothing.
 func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, offers []*attachedOffer) (*attachedCard, error) {
 	if thread.Withheld != 0 || len(thread.Messages) == 0 || !self.place.authority.MemberAgentRepo(self.place.memberId, thread.RepoId) {
 		return nil, errAttachedStale
@@ -101,7 +154,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 	}
 	recipient := AgentAddress{MemberId: msg.From.MemberId, Name: msg.From.Name, RepoId: msg.From.RepoId}
 	if msg.From.Person {
-		recipient.Name, recipient.RepoId = self.agents.personRepo(ctx, self.place)
+		recipient.Name, recipient.RepoId = self.person(ctx)
 	}
 	if recipient.Name == "" || recipient.RepoId == (Id{}) {
 		return nil, errAttachedStale
@@ -127,39 +180,52 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 		}
 	}
 	now := self.agents.clock.Now()
-	for _, read := range thread.Messages[1:] {
+	// who wrote the newest number, and whether the asker's next message may come
+	// from before it read one of the session's device's
+	asked, told, crossed := false, false, false
+	for _, read := range attachedInOrder(thread.Messages[1:]) {
 		message := read.Message
-		if message.Seq != card.latest+1 || message.Seq <= 1 {
+		asks, beside := attachedAsks(message.Run), message.Seq == card.latest
+		switch {
+		case message.Seq <= 1:
 			return nil, errAttachedStale
+		case message.Seq == card.latest+1:
+			// the device's alone at its number was read by whoever wrote the next
+			asked, told, crossed = asks, !asks, crossed && asks
+		case !beside || !asked || told:
+			return nil, errAttachedStale
+		case !asks:
+			told, crossed = true, true
 		}
 		card.latest = message.Seq
-		if card.finished() || message.Kind != AgentMessageKindRun || message.Run == nil || message.Thread != msg.Thread ||
+		if card.finished() && !(asks && crossed) || message.Kind != AgentMessageKindRun || message.Run == nil || message.Thread != msg.Thread ||
 			message.To == nil || message.To.MemberId != self.place.memberId || !self.place.attachedSender(read, false) {
 			return nil, errAttachedStale
 		}
 		run := message.Run
 		switch run.Op {
 		case "answer", "stop", "steer":
-			if card.withdrawing || read.SignerSidecarId != opening.SignerSidecarId || *msg.To != *message.To {
+			if card.withdrawing && !beside && !card.finished() || read.SignerSidecarId != opening.SignerSidecarId || *msg.To != *message.To ||
+				run.Op == "answer" && !self.place.attachedSender(read, true) || run.Op != "answer" && message.From != msg.From {
 				return nil, errAttachedStale
 			}
+			if card.finished() || card.withdrawing || crossed && run.Op == "answer" && (card.Prompt == nil || card.Prompt.Id != run.Prompt) {
+				// the run ended, was stopped at once with this, or went on from the prompt before its asker read so
+				continue
+			}
 			if run.Op == "answer" {
-				if !self.place.attachedSender(read, true) || card.Prompt == nil || card.Prompt.Id != run.Prompt ||
+				if card.Prompt == nil || card.Prompt.Id != run.Prompt ||
 					!card.Prompt.Relayed || !message.Created.Before(time.UnixMilli(card.Prompt.DeadlineMs)) {
 					return nil, errAttachedStale
 				}
+				// the session goes on with the answer it waited for
+				card.Prompt, card.State = nil, "started"
+			} else if run.Op == "stop" {
+				card.Stoppable = false
+				card.Steer = ""
 				card.Prompt = nil
-			} else {
-				if message.From != msg.From {
-					return nil, errAttachedStale
-				}
-				if run.Op == "stop" {
-					card.Stoppable = false
-					card.Steer = ""
-					card.Prompt = nil
-					card.withdrawing = true
-					card.stopId = message.Id
-				}
+				card.withdrawing = true
+				card.stopId = message.Id
 			}
 			continue
 		}
@@ -174,16 +240,23 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 				return nil, errAttachedStale
 			}
 			card.Position, card.Project = run.Place, run.Label
-			card.Reason, card.ReasonId = "waiting for the session to finish its turn", attachedReasonSessionTurn
+			card.Reason, card.ReasonId = run.Reason, ""
+			if card.Reason == "" {
+				card.Reason, card.ReasonId = "starts when that session next finishes a turn", attachedReasonSessionTurn
+			}
 		case "started":
 			if card.started {
 				return nil, errAttachedStale
 			}
 			card.State, card.started, card.Reason, card.ReasonId = "started", true, run.Path, ""
-			card.Stoppable = local && !card.withdrawing && (binary == "claude" || binary == "gemini" || binary == "codex" && run.Path == "app-server")
+			if run.Path == AttachedNewSessionPath {
+				// the session is the run's own, so its card says why it has one
+				card.NewSession, card.Reason = true, run.Reason
+			}
+			card.Stoppable = local && !card.withdrawing && (card.NewSession || binary == "claude" || binary == "gemini" || binary == "codex" && run.Path == "app-server")
 			if local && !card.withdrawing {
 				card.Steer = "after_turn"
-				if run.Path == "app-server" || run.Path == "mod" {
+				if run.Path == "app-server" || run.Path == "mod" || card.NewSession && binary == "codex" {
 					card.Steer = "immediate"
 				}
 			}
@@ -233,7 +306,8 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 				return nil, errAttachedStale
 			}
 			card.State, card.Result, card.Stopped, card.Reason, card.ReasonId = "finished", *run.Text, run.StopReason, run.Limit, ""
-			if run.StopReason == "stopped" || run.StopReason == "withdrawn" {
+			if run.StopReason == "stopped" || run.StopReason == "withdrawn" || run.StopReason == attachedSessionClosed ||
+				attachedPolicyStop(run.StopReason) {
 				card.State = "stopped"
 			}
 		case "refused":
@@ -242,7 +316,8 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 			return nil, errAttachedStale
 		}
 	}
-	if card.Acknowledged && card.Position > 0 && !card.started && !card.withdrawing && local && opening.isOwnPerson() {
+	if card.Acknowledged && card.Position > 0 && !card.started && !card.withdrawing && local && opening.isOwnPerson() &&
+		card.Reason != harnessQueuedNoStart {
 		card.SwitchTo = "new_session"
 		if msg.Run.WhenBusy == "new_session" {
 			card.SwitchTo = "queue"
@@ -253,6 +328,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 	} else if card.Prompt != nil && now.UnixMilli() >= card.Prompt.DeadlineMs {
 		card.Prompt.Relayed = false
 	}
+	card.Waits = card.waitsOn(now, self.agents.settings.Attached.AwayAfter)
 	return card, nil
 }
 
@@ -263,25 +339,26 @@ func (self *attachedVault) cards(ctx context.Context, offers []*attachedOffer) (
 	if err != nil {
 		return nil, err
 	}
+	repoIds = slices.DeleteFunc(slices.Clone(repoIds), func(repoId Id) bool {
+		return !self.place.authority.MemberAgentRepo(self.place.memberId, repoId)
+	})
+	place, err := self.agents.placeWithRepo()
+	if err != nil {
+		return nil, err
+	}
+	readCard := self.agents.cardReader(ctx, place)
 	cards := []*attachedCard{}
-	for _, repoId := range repoIds {
-		if !self.place.authority.MemberAgentRepo(self.place.memberId, repoId) {
-			continue
+	err = self.agents.eachThread(ctx, place, self.agents.threadJudge(ctx, place, readCard), repoIds, nil, func(thread *AgentThreadRead) {
+		if self.personRepoId == (Id{}) {
+			// the first run's reader finds the person for all of them (see person)
+			self.personName, self.personRepoId = self.agents.personRepo(ctx, place, readCard)
 		}
-		ids, err := self.agents.Threads(ctx, repoId)
-		if err != nil {
-			return nil, err
+		if card, err := self.card(ctx, thread, offers); err == nil {
+			cards = append(cards, card)
 		}
-		for _, id := range ids {
-			thread, err := self.agents.Thread(ctx, repoId, id)
-			if err != nil {
-				return nil, err
-			}
-			card, err := self.card(ctx, thread, offers)
-			if err == nil {
-				cards = append(cards, card)
-			}
-		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	slices.SortFunc(cards, func(a, b *attachedCard) int {
 		if a.SentMs != b.SentMs {

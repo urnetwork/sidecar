@@ -63,6 +63,50 @@ func TestProgramFinishCommitObservation(t *testing.T) {
 	}
 }
 
+// The branch a run pushed is one thread, the program's own. What the scan of its workspace finds beside it stays, and so
+// does the branch once a later commit has moved it.
+func TestProgramFinishOneThreadForABranch(t *testing.T) {
+	remote := (&GitRemoteUrl{Network: "test", RepoId: NewId()}).String()
+	pushed, later := EvsGitOid{1}, EvsGitOid{2}
+	observations := &programScheduledThreads{}
+	observations.observe(remote, "nightly", &GitCommitResult{Oid: pushed, Branch: "nightly"}, nil, false)
+	found := func(what ThreadWhat, branch string, tip EvsGitOid) *Thread {
+		return &Thread{Kind: ThreadKindWork, What: what, Where: ThreadWhere{Repository: "/work/notes", Branch: branch, Oid: &tip}}
+	}
+	unpushed := []*Thread{found(ThreadWhatUnpushed, "nightly", pushed)}
+	if left := observations.others(unpushed); len(left) != 1 {
+		t.Fatal("a branch that was never pushed was left out")
+	}
+	observations.observe(remote, "nightly", nil, &GitPushResult{Branch: "nightly", RemoteBranch: "nightly", NewTip: &pushed, Created: true, PushId: NewId(),
+		Version: 1, Commits: []EvsGitOid{pushed}}, false)
+	findings := []*Thread{found(ThreadWhatUnmerged, "nightly", pushed), found(ThreadWhatUnmerged, "ideas", pushed), found(ThreadWhatUnmerged, "nightly", later),
+		{Kind: ThreadKindWork, What: ThreadWhatUncommitted, Where: ThreadWhere{Repository: "/work/notes"}}}
+	if left := observations.others(findings); len(left) != 3 || left[0] != findings[1] || left[1] != findings[2] || left[2] != findings[3] || len(findings) != 4 {
+		t.Fatalf("the scan's findings are now %d of %d", len(left), len(findings))
+	}
+}
+
+// Commits beside the branch the approval names are said to be on another one, whether or not each was verified.
+func TestProgramFinishNamesTheWrongBranch(t *testing.T) {
+	remote, other := (&GitRemoteUrl{Network: "test", RepoId: NewId()}).String(), (&GitRemoteUrl{Network: "test", RepoId: NewId()}).String()
+	threads := &programScheduledThreads{grants: []ProgramStandingFinish{{Repository: remote, Branch: "nightly"}}}
+	for _, c := range []struct {
+		repository, branch string
+		verified           bool
+		want               string
+	}{
+		{repository: remote, branch: "nightly", verified: true, want: "Review the program's branch"},
+		{repository: remote, branch: "nightly", want: "Check this branch. The run's commits could not all be verified there."},
+		{repository: remote, branch: "main-notes", verified: true, want: "Check this branch. The run's commits are on it, not on nightly."},
+		{repository: remote, branch: "main-notes", want: "Check this branch. The run's commits are on it, not on nightly."},
+		{repository: other, branch: "main-notes", verified: true, want: "Review the program's branch"},
+	} {
+		if next := threads.next(&programBranchObservation{name: c.branch, repository: c.repository}, c.verified, DefaultThreadSettings().NextMaxCharCount); next != c.want {
+			t.Errorf("%s in %s, verified %t: %q", c.branch, c.repository, c.verified, next)
+		}
+	}
+}
+
 // A held claim needs a complete signed predecessor on this same manifest and runner.
 func TestProgramFinishClaimContinuity(t *testing.T) {
 	runner, prior, now := NewId(), NewId(), NewId()

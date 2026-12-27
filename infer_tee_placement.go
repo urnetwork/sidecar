@@ -107,7 +107,7 @@ type inferTeeCustody struct {
 // endpoint only. Evidence that is missing means anonymous, and evidence
 // that is there but not valid refuses the host (unread).
 func (self *inferTeeCustody) valid(pass *AttestPass, policy *ComputePolicy, now time.Time) bool {
-	return self != nil && policy != nil && self.policy == policy && policy.Current(now) && now.Before(self.expires) &&
+	return self != nil && policy != nil && self.policy == policy && policy.Current(now) && clockBeforeEnd(now, self.expires) &&
 		pass != nil && self.chipKind == pass.ChipKind && self.chipId != "" && self.chipId == pass.ChipId &&
 		self.name != "" && self.place != "" && computeResidencyCountry(self.country)
 }
@@ -119,6 +119,7 @@ type inferTeePlacement struct {
 	// a private run takes a named holder's machine alone: a network's older word (ComputeNetworkModels)
 	privateNamedOnly bool
 	anonymousEu      bool
+	unapprovedEu     bool
 	outsideEuAndUk   bool
 	private          bool
 }
@@ -131,6 +132,7 @@ func inferTeePlacementOf(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 		result.privateNamedOnly = network.PrivateNamedOnly
 		result.outsideEuAndUk = network.outsideEuAndUk
 		result.anonymousEu = network.AnonymousEu && network.ownerApprovedAnonymousEu
+		result.unapprovedEu = network.AnonymousEu && network.unapprovedAnonymousEu
 	}
 	if key != nil && key.Key != nil {
 		result.member = key.Key.Residency
@@ -155,6 +157,8 @@ func (self inferTeePlacement) refusal(custody *inferTeeCustody) string {
 		return "residency requires a verified custodian"
 	case self.private && self.privateNamedOnly:
 		return "the network keeps private runs from a machine whose holder isn't named"
+	case !self.outsideEuAndUk && !self.anonymousEu && self.unapprovedEu:
+		return "anonymous_eu is on, but not by a current device of the network's Owner, who can approve it by turning it off and on again"
 	case !self.outsideEuAndUk && !self.anonymousEu:
 		return "anonymous_eu has no verified exception for this network"
 	}
@@ -236,7 +240,7 @@ func (self *InferCall) allowsVerifiedPlacement(current inferTeePlacement, inv *i
 
 // Evidence bound under an older policy cannot carry a name forward.
 func (self *inferTeeVerifiedInvocation) currentCustody(now time.Time) *inferTeeCustody {
-	if self.custody != nil && self.scope != nil && self.custody.policy == self.scope.policy && now.Before(self.custody.expires) {
+	if self.custody != nil && self.scope != nil && self.custody.policy == self.scope.policy && clockBeforeEnd(now, self.custody.expires) {
 		return self.custody
 	}
 	return nil

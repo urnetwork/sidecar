@@ -8,6 +8,9 @@ package sidecar
 // past several leads raises the newest alone; a device that is no Owner's raises none. Synthetic values only.
 
 import (
+	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -116,6 +119,99 @@ func TestStorageGraceStatusWarnsOncePerLead(t *testing.T) {
 	}
 }
 
+// A grace.notices that does not read, cut short, too long or of another version, holds back no warning: the one due is
+// raised, and the file written then keeps a restart from raising it again.
+func TestStorageGraceStatusWarnsPastNoticesItCannotRead(t *testing.T) {
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(90 * testGraceDay)
+	for _, content := range []string{
+		"",
+		`{"version":1,"keys":["a`,
+		`{"version":2,"keys":[]}`,
+		`{"version":1,"keys":["` + strings.Repeat("a", storageGraceNoticesMaxByteCount) + `"]}`,
+	} {
+		clock := &testStorageClock{now: end.Add(-6 * testGraceDay)}
+		instance, _, _ := enrolledInstance(t)
+		sidecarId := NewId()
+		sidecar := newTestGraceSidecar(t, instance, sidecarId, clock, "lapse", end)
+		store, _, err := sidecar.storageStateStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer, err := store.Create(storageGraceNoticesFileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		writer.Close()
+		for run, want := range []int{1, 0} {
+			if 0 < run {
+				sidecar = newTestGraceSidecar(t, instance, sidecarId, clock, "lapse", end)
+			}
+			events := recordStorageEvents(sidecar)
+			status := NewStorageGraceStatus(sidecar, func() bool { return true })
+			status.Check()
+			if got := len(graceEvents(events)); got != want {
+				t.Errorf("notices of %d bytes, start %d: %d warnings, want %d", len(content), run, got, want)
+			}
+			status.Close()
+		}
+	}
+}
+
+// A store whose disk has no room while full: no new file is made, and those there read.
+type testFullDiskBackend struct {
+	SidecarStoreBackend
+	full atomic.Bool
+}
+
+func (self *testFullDiskBackend) CreateTemp() (SidecarStoreBackendFile, error) {
+	if self.full.Load() {
+		return nil, errors.New("no space left on device")
+	}
+	return self.SidecarStoreBackend.CreateTemp()
+}
+
+// On a disk with no room the warning is raised all the same, once by a running device, since the copies it warns of are
+// deleted at the grace's end whether or not it was kept. Once there is room it is kept, and a restart raises none.
+func TestStorageGraceStatusWarnsThoughItCannotKeepTheNotice(t *testing.T) {
+	end := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
+	clock := &testStorageClock{now: end.Add(-6 * testGraceDay)}
+	backend := &testFullDiskBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
+	instance := newInstanceOn(t, backend, newFakeKeyStore())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, testNetworkId)
+	sidecarId := NewId()
+	isOwner := func() bool { return true }
+	sidecar := newTestGraceSidecar(t, instance, sidecarId, clock, "lapse", end)
+	events := recordStorageEvents(sidecar)
+	backend.full.Store(true)
+	status := NewStorageGraceStatus(sidecar, isOwner)
+	status.Check()
+	if got := len(graceEvents(events)); got != 1 {
+		t.Fatalf("%d warnings on a full disk, want 1", got)
+	}
+	backend.full.Store(false)
+	status.Check()
+	status.Close()
+	if got := len(graceEvents(events)); got != 1 {
+		t.Errorf("%d warnings once there is room, want 1", got)
+	}
+	restarted := newTestGraceSidecar(t, instance, sidecarId, clock, "lapse", end)
+	restartedEvents := recordStorageEvents(restarted)
+	NewStorageGraceStatus(restarted, isOwner).Close()
+	if got := len(graceEvents(restartedEvents)); got != 0 {
+		t.Errorf("%d warnings after a restart, want 0", got)
+	}
+}
+
 func TestStorageGraceStatusAwayPastLeadsRaisesTheNewest(t *testing.T) {
 	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := start.Add(90 * testGraceDay)
@@ -160,5 +256,38 @@ func TestStorageGraceStatusOnlyOnAnOwnersDevice(t *testing.T) {
 		}
 		status.Close()
 		clock = &testStorageClock{now: start}
+	}
+}
+
+// GraceReason follows api's answer with its grace: payment_failed in a lapse it came with, "" once an answer names none,
+// for a grace of another kind, and with no grace at all.
+func TestStorageGraceStatusNamesAFailedPayment(t *testing.T) {
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	clock := &testStorageClock{now: start}
+	instance, _, _ := enrolledInstance(t)
+	end := start.Add(90 * testGraceDay)
+	sidecar := newTestGraceSidecar(t, instance, NewId(), clock, StorageGraceKindLapse, end)
+	status := NewStorageGraceStatus(sidecar, nil)
+	defer status.Close()
+	graced := func(kind string) *QuotaLimits {
+		return &QuotaLimits{Tier: storageTierCommunity, Limits: map[string]int64{}, GraceKind: kind, GraceEndTime: &end}
+	}
+	networkId := sidecar.enrolledNetworkId()
+	for _, c := range []struct {
+		limits *QuotaLimits
+		reason string
+		want   string
+	}{
+		{limits: graced(StorageGraceKindLapse), reason: StorageGraceReasonPaymentFailed, want: StorageGraceReasonPaymentFailed},
+		{limits: graced(StorageGraceKindLapse), reason: "", want: ""},
+		{limits: graced(StorageGraceKindChosen), reason: StorageGraceReasonPaymentFailed, want: ""},
+		{limits: graced(StorageGraceKindChange), reason: StorageGraceReasonPaymentFailed, want: ""},
+		{limits: &QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{}}, reason: StorageGraceReasonPaymentFailed, want: ""},
+	} {
+		sidecar.setNetworkStorageLimitsWithReason(networkId, c.limits, c.reason)
+		state := sidecar.StorageStatus()
+		if state.GraceReason != c.want || state.GraceKind != c.limits.GraceKind {
+			t.Errorf("%q with %q: the status reads %q with %q", c.limits.GraceKind, c.reason, state.GraceKind, state.GraceReason)
+		}
 	}
 }

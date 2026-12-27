@@ -181,7 +181,7 @@ func runUrAdminScopes(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		}
 		// on stderr, so stdout stays the scopes' lines
 		if line := urAdminCarriedServiceSettingsLine("the scopes", reply.Carried, reply.CarriedUnknown); line != "" {
-			fmt.Fprintf(cli.stderr, "ur admin scopes: %s\n", line)
+			fmt.Fprintf(cli.stderr, "ur admin scopes: %s\n", urTerminalText(line))
 		}
 		return nil
 	}

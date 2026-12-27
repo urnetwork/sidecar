@@ -6,12 +6,16 @@
 package sidecar
 
 import (
+	"context"
 	"strings"
 	"unicode/utf8"
 )
 
 // The place a model call's text is met. A format value.
 const harnessScrubPlaceModelCall = "model_call"
+
+// The place a tool's result is met before a part of it shows. A format value.
+const harnessScrubPlaceToolResult = "tool_result"
 
 // request as the model may read it (scrub_live.go): every listed value the person chose to redact and every match of
 // ur's formats replaced by its marker, each marker kept in the run's fills; the call's model noted on each value that
@@ -33,6 +37,53 @@ func (self *harnessAgent) liveCheckRequest(request *InferRequest, expected *Infe
 		return request
 	}
 	return safe
+}
+
+// text as the model, the record and the screens may read it, for a place about to show a part of it: the check of what it
+// shows reads no value in a part of one (§37.8).
+func (self *HarnessRun) checkedText(text string) string {
+	if self == nil || self.harness == nil {
+		return text
+	}
+	runId := self.runId
+	return self.harness.liveCheck.RedactText(text, &RedactWhere{RunId: &runId, Place: harnessScrubPlaceToolResult}, self.ScrubFills(), nil)
+}
+
+// The run whose tool ctx runs, nil outside one.
+func harnessRunOf(ctx context.Context) *HarnessRun {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	return call.Run()
+}
+
+// A tool's text from a command of the enclave's own container, checked as a run's own is: its host does not know the run.
+func (self *Harness) checkedText(text string) string {
+	return self.liveCheck.RedactText(text, &RedactWhere{Place: harnessScrubPlaceToolResult}, nil, nil)
+}
+
+// checkedText for a text its source cut at a limit or has not finished: the end that may be the beginning of a value goes.
+func (self *HarnessRun) checkedStart(text string) string {
+	text = self.checkedText(text)
+	if self == nil || self.harness == nil {
+		return text
+	}
+	return self.harness.liveCheck.uncut(text)
+}
+
+// checkedText for what a running command has written so far: its last line, unfinished, may be the beginning of a value,
+// and so may the whole lines before it of an encoded value printed over many.
+func (self *HarnessRun) checkedSoFar(text string) string {
+	text = self.checkedText(text)
+	if self == nil || self.harness == nil {
+		return text
+	}
+	whole := text[:strings.LastIndexAny(text, "\r\n")+1]
+	for minRun := self.harness.liveCheck.decodeMinRun(); scrubWrapsAfter(whole, minRun); {
+		whole = whole[:strings.LastIndexAny(strings.TrimRight(whole, " \t\r\n"), "\r\n")+1]
+	}
+	return text[:max(len(self.harness.liveCheck.uncut(text)), len(whole))]
 }
 
 // The lines a tool's result opens with for each marker kept back from its destination, as the person reads them
@@ -99,8 +150,10 @@ func (self *harnessScrubStream) accept(event *InferEvent) {
 	}
 	// A boundary at the start of a delta also completes the prior word.
 	if scrubStreamSpace(event.Text[0]) {
-		self.release(false)
-		if !self.hold {
+		if !self.wraps(event.Text[:len(event.Text)-len(strings.TrimLeft(event.Text, " \r\n\t"))]) {
+			self.release(false)
+		}
+		if len(self.pending) == 0 {
 			self.lookback = ""
 		}
 	}
@@ -129,7 +182,7 @@ func (self *harnessScrubStream) accept(event *InferEvent) {
 // prefix still needs lookahead. release keeps the listed-value window.
 func (self *harnessScrubStream) plainWordEnd(text string) bool {
 	last := text[strings.LastIndexAny(text, " \r\n\t")+1:]
-	if self.list != nil || len(last) == 0 || len(last) >= self.check.Settings().DecodeMinRunByteCount {
+	if self.list != nil || len(last) == 0 || len(last) >= self.check.Settings().decodeMinRun() {
 		return false
 	}
 	for _, b := range []byte(last) {
@@ -170,10 +223,24 @@ func (self *harnessScrubStream) withhold() {
 	self.receive(&InferEvent{Kind: self.kind, Text: "[REDACTED]"})
 }
 
+// scrubWrapsAfter for what waits, with next after it, read no further back than it takes: to the word that went ahead of
+// what waits, which begins its line's run.
+func (self *harnessScrubStream) wraps(next string) bool {
+	minRun := self.check.decodeMinRun()
+	line, i := next, len(self.pending)-1
+	for ; 0 <= i && len(strings.TrimRight(line, " \r\n\t")) < minRun; i -= 1 {
+		line = self.pending[i] + line
+	}
+	if i < 0 {
+		line = self.lookback + line
+	}
+	return scrubWrapsAfter(line, minRun)
+}
+
 // Check the whole spelling before making any marker. A credential prefix
 // can be a valid key itself. Masking it early would expose the suffix.
 func (self *harnessScrubStream) release(final bool) {
-	if self.hidden || self.hold && !final || len(self.pending) == 0 && (!final || self.tail == "") {
+	if self.hidden || self.hold && !final || len(self.pending) == 0 && (!final || self.tail == "") || !final && self.wraps("") {
 		return
 	}
 	raw := strings.Join(self.pending, "")
@@ -208,6 +275,10 @@ func (self *harnessScrubStream) release(final bool) {
 			keep = max(keep, length-1)
 		}
 		self.list.stateLock.Unlock()
+		if strings.Contains(clean, "&") {
+			// a value may stand here with each of its characters as an entity, whose spaces end no run
+			keep *= scrubEncodedByteCount
+		}
 	}
 	// Unchanged responses keep the provider's original event boundaries
 	// for the checked collector's length-framed digest.
@@ -225,7 +296,7 @@ func (self *harnessScrubStream) release(final bool) {
 	for cut < len(self.tail) && cut > 0 && !utf8.RuneStart(self.tail[cut]) {
 		cut--
 	}
-	for _, span := range redactMarkerPattern.FindAllStringIndex(self.tail, -1) {
+	for _, span := range redactMarkerPattern().FindAllStringIndex(self.tail, -1) {
 		if span[0] < cut && cut < span[1] {
 			cut = span[1]
 		}

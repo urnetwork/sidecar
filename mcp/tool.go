@@ -216,6 +216,7 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 			catalog.sink.RecordMcpCall(ctx, call, spec.Name, arguments, resultBytes, started.UnixMilli(), catalog.clock.Now().UnixMilli(), err)
 		}
 		if err != nil {
+			testHookToolFailed(spec.Name, err)
 			// a skewed clock is named beside an answer that the call couldn't be served (clock_skew.go)
 			return nil, mcpWithClockSkew(mcpWireError(mcpCheckedError(call, err)))
 		}
@@ -293,6 +294,15 @@ func mcpImportPrivateRepo(kind protocol.RepoKind) bool {
 		kind == protocol.RepoKind_REPO_KIND_UNSPECIFIED
 }
 
+// The reads that take the private mark whatever they name (§7.8): the person's mail, calendar and connections.
+func mcpImportPrivateTool(name string) bool {
+	switch name {
+	case "mail_list", "mail_read", sidecar.CalendarToolList, sidecar.ServiceToolConnectionsList:
+		return true
+	}
+	return false
+}
+
 // Never infer privacy from search terms. Inspect the actual returned
 // identities, including the highlighted rows of grouped hits.
 func mcpImportPrivateHits(network McpToolNetwork, value any) bool {
@@ -339,7 +349,7 @@ func mcpImportCall(ctx context.Context, call *McpCall, network McpToolNetwork, s
 		call.Session.server.binder == nil || call.Taint(ctx, sidecar.RunTaintEnclaveContainer) != nil || !call.Tainted() {
 		return nil, errMcpImportHeld
 	}
-	ctx, err := scope.AdmitTool(ctx, call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write || private)
+	ctx, err := scope.AdmitCall(sidecar.WithProgramImportWait(ctx, mcpCallTimeOf(ctx).pause), call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write, private)
 	if err != nil {
 		return nil, errMcpImportHeld
 	}
@@ -387,16 +397,16 @@ func mcpRunTool[In, Out any](
 		return nil, nil, false, errMcpNoPolicy
 	}
 	if spec.Tier == McpTierRead {
-		binding, err := mcpReadFloor(ctx, call)
-		if err != nil {
+		if err := result.UnderReadFloor(ctx, nil); err != nil {
 			return nil, nil, false, err
 		}
-		defer func() {
-			if err := binding.recheck(ctx, call); err != nil {
-				answer, body, granted, callErr = nil, nil, false, err
-			}
-		}()
 	}
+	// a W tool that reads the network's own content holds itself to the floor before it does
+	defer func() {
+		if err := result.recheckReadFloor(ctx, callErr); err != nil {
+			answer, body, granted, callErr = nil, nil, false, err
+		}
+	}()
 
 	if err := sidecar.CheckHumanInput(spec.Name, arguments); err != nil {
 		return nil, nil, false, errMcpInvalidArguments
@@ -447,8 +457,12 @@ func mcpRunTool[In, Out any](
 	// after the wait because an ordinary grant can expire during it.
 	scope := mcpImportScope(network)
 	private := false
-	if scope != nil {
-		private = spec.Name == sidecar.ServiceToolConnectionsList
+	if scope == nil {
+		if err := mcpContainerMailbox(network, accesses...); err != nil {
+			return nil, nil, false, err
+		}
+	} else {
+		private = mcpImportPrivateTool(spec.Name)
 		for _, access := range accesses {
 			if access.Resource.Kind == sidecar.AclResourceRepo && mcpImportPrivateRepo(network.RepoKind(access.Resource.RepoId)) {
 				private = true
@@ -457,10 +471,12 @@ func mcpRunTool[In, Out any](
 		if uses > 1 {
 			return nil, nil, false, errMcpImportHeld
 		}
-		ctx, err = mcpImportCall(ctx, call, network, scope, spec.Name, arguments, spec.Tier != McpTierRead || spec.MayAct, private)
+		// a refused call answers no context, and the floor's last check above still reads with this one
+		admitted, err := mcpImportCall(ctx, call, network, scope, spec.Name, arguments, spec.Tier != McpTierRead || spec.MayAct, private)
 		if err != nil {
 			return nil, nil, false, err
 		}
+		ctx = admitted
 		now = catalog.clock.Now()
 		for _, access := range accesses {
 			if check, installed := network.Allow(access.Action, access.Resource, now); !installed || !check.Allowed {
@@ -514,7 +530,7 @@ func mcpRunTool[In, Out any](
 		return nil, nil, covering.covered, errMcpMatcher
 	}
 	if matcher.Matches(data) && !mcpSearchDocumentKeys(ctx, call, spec.Name, out, data, matcher) ||
-		matcher.Matches([]byte(envelope.Source)) {
+		matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
 		return nil, nil, covering.covered, errMcpResultSecret
 	}
 	resource := result.resourceUri()
@@ -560,7 +576,7 @@ func mcpRunReleaseTool[In, Out any](
 	}
 	// nil matches the redactor's token forms alone
 	var matcher *sidecar.SecretMatcher
-	if matcher.Matches(data) || matcher.Matches([]byte(envelope.Source)) {
+	if matcher.Matches(data) || matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
 		return nil, nil, false, errMcpResultSecret
 	}
 	shaped, shapedBytes, err := mcpShapeResult(envelope, mcpProtocolVersion(request), catalog.settings.ResultByteCount, "")
@@ -650,7 +666,8 @@ func mcpDecodeInput[In any](inResolved *jsonschema.Resolved, arguments []byte, m
 
 // err as it may reach the caller: an error whose text holds a credential or a token form becomes "the tool failed",
 // so no error echoes a secret, whoever wrote it (I-7). While the daemon's credentials cannot be read, only the
-// framework's and the server's own errors pass, whose texts are constant.
+// framework's and the server's own errors pass, whose texts are constant; for any other the caller is told of a lock or a
+// sign-out that came during the call, which is why they cannot be read.
 func mcpCheckedError(call *McpCall, err error) error {
 	// nil matches the redactor's token forms alone
 	var matcher *sidecar.SecretMatcher
@@ -660,6 +677,12 @@ func mcpCheckedError(call *McpCall, err error) error {
 			var mcpError *McpError
 			var wire *jsonrpc.Error
 			if !errors.As(err, &mcpError) && !errors.As(err, &wire) {
+				switch {
+				case errors.Is(buildErr, sidecar.ErrSidecarStoreLocked):
+					return errMcpLocked
+				case errors.Is(buildErr, sidecar.ErrSidecarNoIdentity):
+					return errMcpUnenrolled
+				}
 				return errMcpFailed
 			}
 		} else {

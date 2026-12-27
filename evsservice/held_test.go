@@ -69,8 +69,8 @@ func (self *evsFixture) historyBodies(repoId sidecar.Id) map[string][]byte {
 			}
 		}
 	}
-	take(self.rawCluster("meta-1"), append([]string{"drops/"}, evsShredFamilyPrefixes...))
-	take(segmentCluster, evsShredSegmentFamilyPrefixes)
+	take(self.rawCluster("meta-1"), append([]string{"drops/"}, evsShredMetadataFamilies...))
+	take(segmentCluster, evsShredSegmentFamilies)
 	return bodies
 }
 
@@ -91,7 +91,7 @@ func (self *evsFixture) movedAway(repoId sidecar.Id, admin sidecar.Id) {
 		}
 	}
 	cluster := self.rawCluster("meta-1")
-	for _, prefix := range evsShredFamilyPrefixes {
+	for _, prefix := range evsShredMetadataFamilies {
 		if _, err := cluster.PutIfNoneMatch(self.ctx, prefix+sidecar.EvsKeyId(repoId)+"/own.e", []byte("of "+prefix), nil); err != nil {
 			self.t.Fatal(err)
 		}

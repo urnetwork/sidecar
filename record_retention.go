@@ -26,9 +26,12 @@
 //	           search leave it out. Every reader marks these at each sync, from the policies it reads
 //	expiry     once a UTC day on each log admin's daemon, ExpiryDelay's 0 to 10 min after it first syncs the work:
 //	           the expired entries are erased by the record's eraser, reason 2, every copy of each, one erasure entry
-//	           a batch; a pass that finds nothing is done. Another admin's daemon that ran first leaves this one
-//	           nothing, since an erased entry is not expired again. A preservation hold pauses only §11.13's GC, so
-//	           nothing here asks for one. The directory's pass is its erasure runner's (RECORD-M6-20), through Expire
+//	           a batch, in smaller batches where the log's search index has no room for one of them all; an entry too
+//	           large for it by itself stays, with the others whose erasure lists the same turns of its run, and holds up
+//	           no other: the next pass tries it again. A pass that finds nothing is done. Another admin's daemon that ran
+//	           first leaves this one nothing, since an erased entry is not expired again. A preservation hold pauses only
+//	           §11.13's GC, so nothing here asks for one. The directory's pass is its erasure runner's (RECORD-M6-20),
+//	           through Expire
 //	base       weekly, an admin BASE through the seam SetBase binds (EvsRepo.Base) removes from each stream the files
 //	           of entries whose erasure is complete, and never a class 7 entry (QD-783). Unbound, nothing is removed
 //	set        `ur record retention set`: a log admin's device, in a vault a consented device of its owner; never
@@ -157,8 +160,10 @@ type RecordRetentionPass struct {
 	LogId Id
 	// The entries it erased, every copy's key gone.
 	Expired []Id
-	// One a batch.
+	// One a batch, or several where the log's search index had no room for one of them all.
 	Erasures []*RecordEraseResult
+	// Entries past their time that stay until a later pass: the search index has no room for their run's erasure.
+	Refused []Id
 	// The entries that read archived after it.
 	Archived []Id
 }
@@ -647,12 +652,14 @@ func (self recordArchiveObserver) due(logId Id, archive bool, hold func(entry *R
 			return
 		}
 		for _, entry := range log.shownWithLock() {
-			class := entry.Kind().Class()
+			// a replacement is kept as long as what it stands for
+			kind, pushTimeMillis := log.retainedAsWithLock(entry)
+			class := kind.Class()
 			policy := policies[class]
 			if class == RecordClassLog || policy == nil || policy.Archive != archive || !archive && policy.Waits || entry.State.KeyGone() || entry.State == RecordEntryLost {
 				continue
 			}
-			if !self.settings.past(entry.PushTimeMillis, policy.KeepDays, now) {
+			if !self.settings.past(pushTimeMillis, policy.KeepDays, now) {
 				continue
 			}
 			if hold == nil {
@@ -737,15 +744,12 @@ func (self *RecordRetention) expire(ctx context.Context, args *RecordRetentionEx
 	if batchCount <= 0 {
 		return nil, fmt.Errorf("%w: an expiry batch of no entries", ErrRecordRetentionInvalid)
 	}
+	refusals := recordRetentionRefusals{}
 	for start := 0; start < len(expired); start += batchCount {
 		batch := expired[start:min(start+batchCount, len(expired))]
-		testHookBarrier("record.retention.erase.before", recordChainIdText(args.LogId))
-		result, err := eraser.Erase(ctx, &RecordEraseArgs{LogId: args.LogId, EntryIds: batch, Reason: RecordErasureReasonRetention})
-		if err != nil {
+		if err := self.expireBatch(ctx, eraser, batch, pass, refusals); err != nil {
 			return pass, fmt.Errorf("record retention: expiry of %s: %w", args.LogId, err)
 		}
-		pass.Erasures = append(pass.Erasures, result)
-		pass.Expired = append(pass.Expired, result.Erased...)
 	}
 	// Each batch can sync again. Keep completed erasures and existing
 	// archive marks if the final snapshot fails.
@@ -755,6 +759,78 @@ func (self *RecordRetention) expire(ctx context.Context, args *RecordRetentionEx
 	}
 	pass.Archived = observer.applyMark(args.LogId, policies)
 	return pass, nil
+}
+
+// The turns that a pass's log had no room for in one erasure: by run, the streams of each entry that was refused by itself.
+type recordRetentionRefusals map[Id][][]Id
+
+// Whether an erasure that lists runId's turns in streamIds lists all that one refused before did.
+func (self recordRetentionRefusals) covers(runId Id, streamIds []Id) bool {
+	return slices.ContainsFunc(self[runId], func(refusedStreamIds []Id) bool {
+		return !slices.ContainsFunc(refusedStreamIds, func(streamId Id) bool { return !slices.Contains(streamIds, streamId) })
+	})
+}
+
+// Expires entryIds of pass's log as one erasure, or as several of fewer entries each where one of them all is more than the
+// log's search index has room for. An entry that is too large by itself joins refusals, and another whose erasure lists the
+// same turns stays untried.
+func (self *RecordRetention) expireBatch(ctx context.Context, eraser *RecordEraser, entryIds []Id, pass *RecordRetentionPass, refusals recordRetentionRefusals) error {
+	if 0 < len(refusals) {
+		left := make([]Id, 0, len(entryIds))
+		for _, entryId := range entryIds {
+			if runId, streamIds, ok := self.turnsListedWith(pass.LogId, entryId); ok && refusals.covers(runId, streamIds) {
+				pass.Refused = append(pass.Refused, entryId)
+			} else {
+				left = append(left, entryId)
+			}
+		}
+		entryIds = left
+	}
+	if len(entryIds) == 0 {
+		return nil
+	}
+	testHookBarrier("record.retention.erase.before", recordChainIdText(pass.LogId))
+	result, err := eraser.Erase(ctx, &RecordEraseArgs{LogId: pass.LogId, EntryIds: entryIds, Reason: RecordErasureReasonRetention})
+	switch {
+	case err == nil:
+		pass.Erasures = append(pass.Erasures, result)
+		pass.Expired = append(pass.Expired, result.Erased...)
+		return nil
+	case !errors.Is(err, ErrRecordEraseTooLarge):
+		return err
+	case len(entryIds) == 1:
+		if runId, streamIds, ok := self.turnsListedWith(pass.LogId, entryIds[0]); ok {
+			refusals[runId] = append(refusals[runId], streamIds)
+		}
+		pass.Refused = append(pass.Refused, entryIds[0])
+		self.record.writer.log.Warningf("[record]an entry past its time stays: %s", err)
+		return nil
+	}
+	half := len(entryIds) / 2
+	if err := self.expireBatch(ctx, eraser, entryIds[:half], pass, refusals); err != nil {
+		return err
+	}
+	return self.expireBatch(ctx, eraser, entryIds[half:], pass, refusals)
+}
+
+// The run whose turns an erasure of an entry of logId lists, and the streams it lists them in, which hold the entry
+// (RecordEraser.documentsOf). False for an entry of no run, and for one of a kind that no run card folds, as a note or a
+// decision, which lists its own document alone. Only a vault's turns are documents.
+func (self *RecordRetention) turnsListedWith(logId Id, entryId Id) (runId Id, streamIds []Id, ok bool) {
+	entry, held := self.record.reader.Entry(logId, entryId)
+	if !held || entry.Header == nil || entry.Header.Header == nil || !slices.Contains(indexRunCardSources(protocol.RepoKind_REPO_KIND_VAULT), entry.Kind()) {
+		return Id{}, nil, false
+	}
+	id := entry.Header.Header.GetRunId()
+	if len(id) != len(Id{}) {
+		return Id{}, nil, false
+	}
+	for _, entryCopy := range entry.Copies {
+		if entryCopy.Path != "" {
+			streamIds = append(streamIds, entryCopy.StreamSidecarId)
+		}
+	}
+	return Id(id), streamIds, true
 }
 
 // The file of logId's mark.
@@ -984,7 +1060,10 @@ func (self *RecordRetention) rebase(ctx context.Context, logId Id) (int, error) 
 type recordRetentionBasePaths map[Id]map[string]struct{}
 
 // The paths of the copies, by stream, that a base pass removes: those of logId's entries that an ERASE that counts
-// erased; log-class entries and those pending names are left out.
+// erased. Log-class entries and those pending names are left out, and a redacted entry, whose header holds the place its
+// replacement is shown in. So are the entries of an erasure whoever began that is not complete, and one a late copy of
+// which still opens: the device that goes on with it lists the search index's documents by those copies, and would find
+// none to list (DESIGN-DETAILS 15.2.10's BASE).
 func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) recordRetentionBasePaths {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -992,9 +1071,16 @@ func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) reco
 	if log == nil {
 		return nil
 	}
+	open := map[Id]bool{}
+	for _, erasure := range log.erasuresOpenWithLock() {
+		for _, entryId := range erasure.entryIds {
+			open[entryId] = true
+		}
+	}
 	streams := recordRetentionBasePaths{}
 	for _, entry := range log.shownWithLock() {
-		if !entry.State.KeyGone() || entry.Kind().Class() == RecordClassLog || pending[entry.EntryId] {
+		if !entry.State.KeyGone() || entry.State == RecordEntryRedacted || entry.Kind().Class() == RecordClassLog || pending[entry.EntryId] ||
+			open[entry.EntryId] || log.copyStandsWithLock(entry) {
 			continue
 		}
 		if !log.erasedEntryIds[entry.EntryId] && !log.erasedCopyWithLock(entry) {
@@ -1102,10 +1188,18 @@ func (self *RecordRetention) Set(ctx context.Context, args *RecordRetentionSetAr
 	}
 	writer := self.record.writer
 	auth := writer.auth()
-	if err := recordEraseAdmin(auth, writer.sidecarId, args.LogId); err != nil {
+	teamRecordId, _ := recordTeamLogs(auth)
+	team := teamRecordId != nil && *teamRecordId == args.LogId
+	if team {
+		// any of its admins, also one that deposits its entries there: it erases nothing by this, and the device that
+		// keeps the log expires what the policy ends
+		if !auth.Admins(args.LogId, writer.sidecarId) {
+			return nil, fmt.Errorf("%w: %s", ErrRecordEraseNotAdmin, args.LogId)
+		}
+	} else if err := recordEraseAdmin(auth, writer.sidecarId, args.LogId); err != nil {
 		return nil, err
 	}
-	if teamRecordId, _ := recordTeamLogs(auth); teamRecordId != nil && *teamRecordId == args.LogId && !self.settings.meetsTeamFloor(args.KeepDays, args.SearchableDays) {
+	if team && !self.settings.meetsTeamFloor(args.KeepDays, args.SearchableDays) {
 		return nil, fmt.Errorf("%w: the team record keeps entries at least %d days and searchable at least %d, or with no limit",
 			ErrRecordRetentionInvalid, self.settings.TeamKeepFloorDays, self.settings.TeamSearchableFloorDays)
 	}

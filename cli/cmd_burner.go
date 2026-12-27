@@ -10,7 +10,7 @@
 //	                                             terminal, after the computer's unlock (burner_password_cmd.go)
 //	ur burner rotate, logins, password --new, done, trash, put-back   burner_login_cmd.go
 //
-// Creating a burner is an outward action (I-8): it goes through §5.4's gate, and while a person's decision is awaited
+// Creating or rotating a burner is an outward action (I-8): it goes through §5.4's gate, and while a person's decision is awaited
 // the command asks for it on its terminal, or prints ur approve <id> and exits 1, as ur id does. Before this
 // member's first burner it prints §15.9's foreground-only copy while coverage is foreground-only or none, and never
 // refuses for coverage (owner decision 12). Burn and pause are local and need no approval (owner decision 32); burn is
@@ -132,8 +132,8 @@ func urBurnerState(state protocol.MailBurnerState) string {
 }
 
 // The burner methods over target, when it hosts Sidecars that run mail. burn is a Confirm method: only a control call
-// a person confirmed on the terminal runs it. rotate, a remote-mode app's Burner's (B13), is an outward action as
-// create is, held by the daemon's gate (I-8).
+// a person confirmed on the terminal runs it. rotate, ur's and a remote-mode app's Burner's (B13), is an outward action as
+// create is, held by the daemon's gate (I-8), and a Confirm method too, since it ends an address (owner decision 1171).
 func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	mail, ok := target.(urMailTarget)
 	if !ok {
@@ -218,7 +218,7 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			// an outward action as create is, so plain: the daemon's gate holds it for I-8
+			// an outward action as create is, which the daemon's gate holds for I-8, and the person's yes, as burn
 			Name:    urMethodBurnerRotate,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {

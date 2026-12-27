@@ -187,7 +187,7 @@ type ComputePolicyGate struct {
 	refresh  func(ctx context.Context) error
 	// One refresh at a time: a slot taken within the caller's context.
 	refreshSlot chan struct{}
-	// Closed at the first remote work asked, or the first turn to support, which starts the fetcher's own schedule.
+	// Closed at the first Want, or the first turn to support, which starts the fetcher's own schedule.
 	wanted     chan struct{}
 	wantedOnce sync.Once
 
@@ -223,7 +223,7 @@ func (self *ComputePolicyGate) RemoteWork(ctx context.Context, operation Compute
 	if !slices.Contains(ComputeRemoteOperations, operation) {
 		return &ComputeRemoteLapsedError{Operation: operation, Reason: ComputeRemoteLapseOperationUnknown}
 	}
-	self.want()
+	self.Want()
 	lapsed := self.check(operation)
 	if lapsed == nil || !lapsed.Reason.fetchable() || self.refresh == nil {
 		return computeRemoteLapseError(lapsed)
@@ -257,6 +257,17 @@ func (self *ComputePolicyGate) PolicyCurrent() (*ComputePolicy, error) {
 	return policy, nil
 }
 
+// PolicyCurrent for work the policy alone judges, with no ticket: the evidence of an enclave a device attaches to. With
+// none current it asks Refresh once first, within ctx, as a device that does no remote work of its own has fetched none.
+func (self *ComputePolicyGate) FetchCurrent(ctx context.Context) (*ComputePolicy, error) {
+	self.Want()
+	policy, err := self.PolicyCurrent()
+	if err == nil || self.refresh == nil || !self.refreshOnce(ctx) {
+		return policy, err
+	}
+	return self.PolicyCurrent()
+}
+
 // Whether the apps show the staging banner: a staging or CI build holding a staging policy still in force.
 func (self *ComputePolicyGate) Staging() bool {
 	if !self.verifier.Staging() {
@@ -281,16 +292,17 @@ func (self *ComputePolicyGate) Ticket() []byte {
 	return ticket.File()
 }
 
-// Starts the fetcher's own schedule, once: remote work was asked for, or somebody turned to support, whose address and
-// readers the policy names (support_component.go).
-func (self *ComputePolicyGate) want() {
+// Starts the fetcher's schedule, once: for remote work, for work that needs a current policy and no ticket, a person's
+// plan (§30.7), which a newer policy turns off (§30.4), and for somebody who turned to support, whose address and readers
+// the policy names (support_component.go).
+func (self *ComputePolicyGate) Want() {
 	self.wantedOnce.Do(func() {
 		close(self.wanted)
 	})
 }
 
-// A channel closed at the first want, which the fetcher's schedule waits on, so a device that uses neither remote
-// compute nor support fetches nothing.
+// A channel closed once Want was called, which the fetcher's schedule waits on, so a device that uses neither remote
+// compute, nor a plan, nor support fetches nothing.
 func (self *ComputePolicyGate) Wanted() <-chan struct{} {
 	return self.wanted
 }

@@ -56,10 +56,8 @@ const (
 	SupportKindFixCheck = "fix_check"
 )
 
-// A review's rating, from 1 to 5, and a fix check's answers (§51.24).
+// A fix check's answers, and what an item's own check has come to (§51.24).
 const (
-	SupportRatingMin        = 1
-	SupportRatingMax        = 5
 	SupportWorkedYes        = "yes"
 	SupportWorkedNo         = "no"
 	supportFixCheckAsked    = "asked"
@@ -78,6 +76,17 @@ func supportKindNumber(kind string) (uint32, bool) {
 	return uint32(index + 1), true
 }
 
+// A fix check's answer's field 80 number, 0 for none.
+func supportWorkedNumber(worked string) uint32 {
+	switch worked {
+	case SupportWorkedYes:
+		return supportWorkedNumberYes
+	case SupportWorkedNo:
+		return supportWorkedNumberNo
+	}
+	return 0
+}
+
 // Who wrote a message, as the platform reads it with the message (§28.10, FB section 3's agent_ref).
 type SupportBodySender struct {
 	// The person, typing in an app or confirming on /dev/tty.
@@ -92,6 +101,13 @@ type SupportBodySender struct {
 	Tainted  bool   `json:"tainted,omitempty"`
 	Approved string `json:"approved,omitempty"`
 }
+
+// Where an agent runs, as a message names it: a member's own device, or a tagged sidecar that writes in its sponsor's
+// conversation (§28.5).
+const (
+	supportWhereDevice = "this device"
+	supportWhereTagged = "a tagged sidecar"
+)
 
 // Who let a message go (§28.5, §28.8): none for the person's own and a clean run's, else kind 27's decider.
 const (

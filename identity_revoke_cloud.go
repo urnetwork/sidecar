@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"slices"
+	"sync"
 
 	"google.golang.org/protobuf/proto"
 
@@ -293,9 +294,55 @@ func (self deviceCloudRevoke) retryPresenceStatement() *SidecarStatement {
 	)
 }
 
+// Why a check of a cloud revocation ended without saying anything of its authorization: other work of the device held a
+// lock the check takes, or the log moved past the state the check read. The zero value where a fact ended it.
+type cloudRevokeCrossed struct {
+	lock  sync.Locker
+	moved bool
+}
+
+// Takes lock, or notes it as held by other work and answers false. A nil receiver waits for the lock instead.
+func (self *cloudRevokeCrossed) take(lock interface {
+	sync.Locker
+	TryLock() bool
+}) bool {
+	if self == nil {
+		lock.Lock()
+		return true
+	}
+	if lock.TryLock() {
+		return true
+	}
+	self.lock = lock
+	return false
+}
+
 // Checks that the same enrollment, authority, and exact standing target still authorize the attempt. A new landing
 // also has to be on the verified log's chain. An unverified api acknowledgement leaves access open.
-func (self *Sidecar) cloudRevokeVerified(cloud deviceCloudRevoke, landing *bridge.AuthPin) bool {
+//
+// A landed revocation is checked once and has no later chance, so what other work of the device does meanwhile is no
+// refusal: a reader of the keychain, a statement being kept, the entry after the revocation's. A lock such work holds is
+// waited out with none held here, since an enrollment, a pairing or a logout may hold it and end this enrollment, and
+// every fact is then read anew from the start. False once ctx ends.
+func (self *Sidecar) cloudRevokeVerified(ctx context.Context, cloud deviceCloudRevoke, landing *bridge.AuthPin) bool {
+	for {
+		crossed := &cloudRevokeCrossed{}
+		if self.cloudRevokeVerifiedNow(cloud, landing, crossed) {
+			return true
+		}
+		if crossed.lock != nil {
+			if err := recordLockContext(ctx, crossed.lock); err != nil {
+				return false
+			}
+			crossed.lock.Unlock()
+		} else if !crossed.moved || ctx.Err() != nil {
+			return false
+		}
+	}
+}
+
+// One check of cloudRevokeVerified, which notes in crossed what other work kept it from judging.
+func (self *Sidecar) cloudRevokeVerifiedNow(cloud deviceCloudRevoke, landing *bridge.AuthPin, crossed *cloudRevokeCrossed) bool {
 	enrollment := cloud.scope.enrollment
 	if cloud.revokedAt == 0 || !enrollment.matches(self.cloudRevokeEnrollment()) {
 		return false
@@ -354,17 +401,20 @@ func (self *Sidecar) cloudRevokeVerified(cloud deviceCloudRevoke, landing *bridg
 		return false
 	}
 	managed := self.configFollower.Load()
-	if native && !self.cloudRevokeConfigLive(config.client, state, identity.NetworkId, managed, true) {
-		return false
+	if (!native || self.cloudRevokeConfigLive(config.client, state, identity.NetworkId, managed, nil)) &&
+		self.cloudRevokeCurrent(cloud.scope, opened, binding, config, state, managed, invalidated, crossed) {
+		return true
 	}
-	return self.cloudRevokeCurrent(cloud.scope, opened, binding, config, state, managed, invalidated)
+	crossed.moved = native && config.client.State() != state
+	return false
 }
 
 // A reader of the selected device must not consume the watch's one chance to run. Wait for that
 // reader before taking any writer lock. Try the enrollment, instance and keychain locks without
-// waiting, then check the exact binding and all current authority and effect facts. The locks
-// are released before contacting the provider.
-func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *keychain, binding [sha256.Size]byte, config *ConfigAuthority, state *ConfigState, managed any, invalidated <-chan struct{}) bool {
+// waiting, since other work may hold one and wait for the device's, and note the one held in crossed.
+// Then check the exact binding and all current authority and effect facts. The locks are released
+// before contacting the provider.
+func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *keychain, binding [sha256.Size]byte, config *ConfigAuthority, state *ConfigState, managed any, invalidated <-chan struct{}, crossed *cloudRevokeCrossed) bool {
 	enrollment := scope.enrollment
 	networkId := enrollment.identity.NetworkId
 	if !self.stateLock.TryLock() {
@@ -372,22 +422,22 @@ func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *ke
 		self.stateLock.Lock()
 	}
 	defer self.stateLock.Unlock()
-	if !self.enrollLock.TryLock() {
+	if !crossed.take(&self.enrollLock) {
 		return false
 	}
 	defer self.enrollLock.Unlock()
 	instance := self.instance
-	if !instance.operationLock.TryLock() {
+	if !crossed.take(&instance.operationLock) {
 		return false
 	}
 	defer instance.operationLock.Unlock()
 	row, keychain := instance.cloudRevokeNetwork(networkId)
 	if instance.ctx.Err() != nil || instance.stateError() != nil || row != enrollment.record ||
-		keychain != opened || !opened.persistLock.TryLock() {
+		keychain != opened || !crossed.take(opened.persistLock) {
 		return false
 	}
 	defer opened.persistLock.Unlock()
-	if !opened.stateLock.TryLock() {
+	if !crossed.take(&opened.stateLock) {
 		return false
 	}
 	defer opened.stateLock.Unlock()
@@ -396,11 +446,11 @@ func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *ke
 		return false
 	}
 	now := self.cloudRevokeEnrollmentWithLock()
-	if !enrollment.sameSelection(now) || !self.authorities.stateLock.TryLock() {
+	if !enrollment.sameSelection(now) || !crossed.take(&self.authorities.stateLock) {
 		return false
 	}
 	defer self.authorities.stateLock.Unlock()
-	if self.authorities.changes != scope.authorityVersion || !self.revokePlans.stateLock.TryLock() {
+	if self.authorities.changes != scope.authorityVersion || !crossed.take(&self.revokePlans.stateLock) {
 		return false
 	}
 	defer self.revokePlans.stateLock.Unlock()
@@ -408,7 +458,7 @@ func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *ke
 		return false
 	}
 	if config != nil {
-		return self.cloudRevokeConfigLive(config.client, state, networkId, managed, false)
+		return self.cloudRevokeConfigLive(config.client, state, networkId, managed, crossed)
 	}
 	// The alternate authority's channel linearizes admission with its state changes without a callback under locks.
 	select {
@@ -420,33 +470,33 @@ func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *ke
 }
 
 // Whether the config client, and the managed follower when there is one, still stand on state for the network and
-// are still the installed ones. Without wait it gives up rather than block on a busy lock.
-func (self *Sidecar) cloudRevokeConfigLive(client *ConfigClient, state *ConfigState, networkId Id, managed any, wait bool) bool {
+// are still the installed ones. It waits for their locks where crossed is nil, and else gives up at one held and notes it.
+func (self *Sidecar) cloudRevokeConfigLive(client *ConfigClient, state *ConfigState, networkId Id, managed any, crossed *cloudRevokeCrossed) bool {
 	if managed == nil {
-		return cloudRevokeClientLive(client, state, networkId, wait) && self.configFollower.Load() == nil
+		return cloudRevokeClientLive(client, state, networkId, crossed) && self.configFollower.Load() == nil
 	}
 	follower, ok := managed.(interface {
-		cloudRevokeStanding(*ConfigClient, *ConfigState, Id, bool) bool
+		cloudRevokeStanding(*ConfigClient, *ConfigState, Id, *cloudRevokeCrossed) bool
 	})
-	return ok && follower.cloudRevokeStanding(client, state, networkId, wait) && self.configFollower.Load() == managed
+	return ok && follower.cloudRevokeStanding(client, state, networkId, crossed) && self.configFollower.Load() == managed
 }
 
 // Whether the client is open on the network with state as its verified state and no fork or rederivation pending.
-// Without wait it gives up rather than block on a busy log lock.
-func cloudRevokeClientLive(client *ConfigClient, state *ConfigState, networkId Id, wait bool) bool {
+// It waits for the log's locks where crossed is nil, and else gives up at one held and notes it.
+func cloudRevokeClientLive(client *ConfigClient, state *ConfigState, networkId Id, crossed *cloudRevokeCrossed) bool {
 	if client == nil || client.args == nil || state == nil || client.NetworkId() != networkId || client.ctx == nil {
 		return false
 	}
-	if wait {
+	if crossed == nil {
 		return client.Fork() == nil && client.State() == state && client.ctx.Err() == nil
 	}
 	confirmed, unconfirmed := client.Log(), client.unconfirmed.Load()
-	if confirmed == nil || !confirmed.stateLock.TryLock() {
+	if confirmed == nil || !crossed.take(&confirmed.stateLock) {
 		return false
 	}
 	defer confirmed.stateLock.Unlock()
 	if unconfirmed != nil && unconfirmed != confirmed {
-		if !unconfirmed.stateLock.TryLock() {
+		if !crossed.take(&unconfirmed.stateLock) {
 			return false
 		}
 		defer unconfirmed.stateLock.Unlock()
@@ -461,12 +511,12 @@ func cloudRevokeClientLive(client *ConfigClient, state *ConfigState, networkId I
 // Whether the host durably confirms this exact attempt, with the authorization verified both before and after the
 // read. A provider is never contacted here.
 func (self *Sidecar) cloudRevocationConfirmed(ctx context.Context, effects deviceCloudRevokeEffects, cloud deviceCloudRevoke, landing *bridge.AuthPin) bool {
-	if effects == nil || ctx.Err() != nil || !self.cloudRevokeVerified(cloud, landing) {
+	if effects == nil || ctx.Err() != nil || !self.cloudRevokeVerified(ctx, cloud, landing) {
 		return false
 	}
 	attempt := cloud.attempt()
 	confirmation, err := effects.ConfirmedCloudRevocation(ctx, attempt)
-	return err == nil && confirmation == attempt && self.cloudRevokeVerified(cloud, landing) && ctx.Err() == nil
+	return err == nil && confirmation == attempt && self.cloudRevokeVerified(ctx, cloud, landing) && ctx.Err() == nil
 }
 
 // Adds the cloud status to the returned preview. Its kept plan and id still come from the verified log alone.
@@ -499,7 +549,7 @@ func (self *Sidecar) previewCloudRevoke(ctx context.Context, derivation *deviceR
 func (self *Sidecar) retryCloudRevoke(ctx context.Context, cloud deviceCloudRevoke, presence bool) {
 	cloud.standingRetry = true
 	effects, version, _ := self.cloudRevokeEffects(cloud.scope.enrollment)
-	if presence || effects == nil || version != cloud.scope.effectsVersion || !self.cloudRevokeVerified(cloud, nil) {
+	if presence || effects == nil || version != cloud.scope.effectsVersion || !self.cloudRevokeVerified(ctx, cloud, nil) {
 		return
 	}
 	if hold, ok := ctx.Value(sidecarActHoldKey{}).(sidecarActHold); ok && hold != nil {
@@ -522,7 +572,7 @@ func (self *Sidecar) runCloudRevoke(ctx context.Context, cloud deviceCloudRevoke
 		cloud.revokedAt = landing.GetVersion()
 	}
 	effects, version, _ := self.cloudRevokeEffects(cloud.scope.enrollment)
-	if effects == nil || version != cloud.scope.effectsVersion || ctx.Err() != nil || !self.cloudRevokeVerified(cloud, landing) {
+	if effects == nil || version != cloud.scope.effectsVersion || ctx.Err() != nil || !self.cloudRevokeVerified(ctx, cloud, landing) {
 		return
 	}
 	attempt := cloud.attempt()
@@ -553,7 +603,7 @@ func (self *Sidecar) runCloudRevoke(ctx context.Context, cloud deviceCloudRevoke
 		return
 	}
 	testHookBarrier("identity.revoke.cloud.before", cloud.targetId.String())
-	if !self.cloudRevokeVerified(cloud, landing) || ctx.Err() != nil {
+	if !self.cloudRevokeVerified(ctx, cloud, landing) || ctx.Err() != nil {
 		return
 	}
 	defer testHookBarrier("identity.revoke.cloud.after", cloud.targetId.String())

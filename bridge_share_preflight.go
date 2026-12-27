@@ -5,7 +5,9 @@
 // no room.
 //
 //	held   the upper /17's host bits that are taken: aliases, a released one until its drain's end; exposed prefixes
-//	       of routes in force or draining; host addresses spilled there, live or tombstones
+//	       of routes in force or draining, a withdrawn one for max(drain_seconds, ExposedDrainMinimum), which is how
+//	       long its host's hook takes flows to it; host addresses spilled there, live or tombstones. An exposed prefix
+//	       a filer draws (AllocateBridgeUpperBlock) reads the same
 //	size   a target wider than /17 is refused_too_large: aliases live in the upper /17 (§17.4)
 //	space  for each target in index order, the first aligned block of its prefix length from the bottom of the upper
 //	       /17 that holds no taken bit, a /32 avoiding x.y.z.0 and x.y.z.255; none: refused_no_space with the shortfall
@@ -64,8 +66,16 @@ type bridgeUpperMap struct {
 	held []bool
 }
 
-// The file's held row over ledger.
+// The file's held row over ledger at its time.
 func newBridgeUpperMap(ledger *BridgeLedger) *bridgeUpperMap {
+	return newBridgeUpperMapAt(ledger, ledger.TimeMs())
+}
+
+// The file's held row over ledger, its withdrawn routes' drains read at nowMs, or at the ledger's time where that is
+// later: a network that logs nothing has no other time, and a drain that ended there frees its block all the same.
+func newBridgeUpperMapAt(ledger *BridgeLedger, nowMs int64) *bridgeUpperMap {
+	nowMs = max(nowMs, ledger.TimeMs())
+	drainMinimumMs := bridgeLedgerSettingsOrDefault(ledger.settings).ExposedDrainMinimum.Milliseconds()
 	upper := &bridgeUpperMap{held: make([]bool, 0x10000-int(bridgeUpperHostBits))}
 	// aliases in force, released ones until their drain's end, and the exposed prefixes of routes in force
 	for _, held := range ledger.UpperRanges() {
@@ -80,7 +90,7 @@ func newBridgeUpperMap(ledger *BridgeLedger) *bridgeUpperMap {
 		if rule.Withdrawn.Mode != bridge.BridgeWithdrawMode_BRIDGE_WITHDRAW_MODE_DRAIN {
 			continue
 		}
-		if rule.Withdrawn.TimeMs+int64(rule.Route.GetDrainSeconds())*1000 <= ledger.TimeMs() {
+		if rule.Withdrawn.TimeMs+max(int64(rule.Route.GetDrainSeconds())*1000, drainMinimumMs) <= nowMs {
 			continue
 		}
 		if first, last, err := bridgeUpperRangeOf(rule.Route.GetExposedPrefix()); err == nil {

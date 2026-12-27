@@ -24,9 +24,13 @@ type HarnessManagement struct {
 	stop     func() bool
 	watch    *HarnessWatchOptions
 	listener func(*HarnessRemoteSession, *HarnessEvent)
-	// the seq each agent's events came after as the watch began, nil until it has
+	// The seq each agent's events came after as the watch began, nil until it has. From then on the watch's cursors are
+	// what the view was shown, and the next link takes them up.
 	starts map[string]uint64
-	// why the view ended while the connection it shares goes on, nil for one that has not
+	// Told that the host no longer has all of what the view's agents did while the link was down, or nil. Never blocks.
+	missed func()
+	// why the view ended while the connection it shares goes on, nil for one that has not: it misses events and has no
+	// missed to say so
 	ended error
 	// set as the view closes: from then on it gets no event and may call nothing
 	isClosed atomic.Bool
@@ -194,6 +198,9 @@ func (self *harnessManagementHost) acquire(ctx context.Context) (view *HarnessMa
 			}
 			return nil, ErrHarnessRpcClosed
 		}
+	} else if err := self.redialWithLock(); err != nil {
+		// a view the link left behind still holds the host, and its person attaches again
+		return nil, err
 	}
 	if self.link == nil || !self.link.allowed(ctx) {
 		if len(self.owners) == 0 {
@@ -211,8 +218,8 @@ func (self *harnessManagementHost) acquire(ctx context.Context) (view *HarnessMa
 
 // A reconnect can neither acquire a replacement grant nor cross a host,
 // caller, key, network, enrollment or attested incarnation boundary.
-func sameHarnessManagementGrant(previous, next *sshDeviceGrant) bool {
-	if previous == nil || next == nil || previous.local == nil || next.local == nil || previous.verify() != nil || next.verify() != nil ||
+func sameHarnessManagementGrant(ctx context.Context, previous, next *sshDeviceGrant) bool {
+	if previous == nil || next == nil || previous.local == nil || next.local == nil || previous.verifyFollowed(ctx) != nil || next.verifyFollowed(ctx) != nil ||
 		previous.local.network != next.local.network || previous.source.Id != next.source.Id || previous.target != next.target ||
 		!bytes.Equal(previous.identity, next.identity) || !bytes.Equal(previous.requested, next.requested) ||
 		!bytes.Equal(previous.targetKey.Marshal(), next.targetKey.Marshal()) || !bytes.Equal(previous.sourceKey.Marshal(), next.sourceKey.Marshal()) {
@@ -226,7 +233,7 @@ func sameHarnessManagementGrant(previous, next *sshDeviceGrant) bool {
 
 // Subscribe only when at least one view has explicitly requested events.
 func (self *harnessManagementHost) connectWithLock() error {
-	if self.open == nil || self.life.Err() != nil || self.grant != nil && self.grant.verify() != nil {
+	if self.open == nil || self.life.Err() != nil || self.grant != nil && self.grant.verifyFollowed(self.life) != nil {
 		return ErrHarnessRpcRefused
 	}
 	if self.core == nil || self.core.settings == nil || self.core.settings.Ssh == nil || self.core.settings.Ssh.EvidenceTimeout <= 0 {
@@ -250,7 +257,7 @@ func (self *harnessManagementHost) connectWithLock() error {
 	}
 	native, ok := link.codec.link.(*sshDeviceLink)
 	if !ok || !sshAgentManagement(native) || link.targetName != self.name || !link.allowed(self.life) ||
-		self.grant != nil && !sameHarnessManagementGrant(self.grant, native.grant) {
+		self.grant != nil && !sameHarnessManagementGrant(self.life, self.grant, native.grant) {
 		link.Close()
 		return ErrHarnessRpcRefused
 	}
@@ -358,14 +365,19 @@ func (self *harnessManagementHost) lost(link *HarnessRemoteSession) {
 	if self.link != link || len(self.owners) == 0 || self.open == nil {
 		return
 	}
+	if self.core != nil && self.core.log != nil {
+		// no name: an enclave's is its person's own word for it
+		self.core.log.Infof("[harness]a link to another Harness ended and is dialed again: %v", link.codec.endedErr())
+	}
 	self.disconnectWithLock()
 	self.retryWithLock()
 }
 
 // Schedule a fresh dial only under the original authority and only for
-// an enrolled device that still owns a live view.
+// an enrolled device that still owns a live view. A configuration on its
+// way is followed first: it ends the link of a grant it doesn't change too.
 func (self *harnessManagementHost) retryWithLock() {
-	if self.retry != nil || self.grant == nil || self.grant.verify() != nil || len(self.owners) == 0 || self.life.Err() != nil {
+	if self.retry != nil || self.grant == nil || len(self.owners) == 0 || self.life.Err() != nil || self.grant.verifyFollowed(self.life) != nil {
 		return
 	}
 	interval := self.grant.local.settings.RemoteHarnessProbeInterval
@@ -421,37 +433,89 @@ func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRem
 	if self.ended != nil && isOpen {
 		return nil, self.ended
 	}
-	if _, run := HarnessCallFromContext(ctx); run || !isOpen || self.life.Err() != nil || host.link == nil || !host.link.allowed(ctx) {
+	if _, run := HarnessCallFromContext(ctx); run || !isOpen || self.life.Err() != nil || host.link == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	if err := host.link.refusal(ctx, host.link.codec.Mode()); err != nil {
+		if host.link.down() {
+			// it may have ended since the act found it up, and carried nothing of it
+			return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
+		}
+		if ctx.Err() == nil && host.core != nil && host.core.log != nil {
+			// by its id: an enclave's name is what its person calls it (I-13)
+			target := Id{}
+			if host.grant != nil {
+				target = host.grant.target
+			}
+			host.core.log.Infof("[harness]the link to %s may not be used: %v", target, err)
+		}
 		return nil, ErrHarnessRpcRefused
 	}
 	return host.link, nil
 }
 
+// Where the shared link is down, dial it now for a person who acts, instead
+// of refusing them until the next scheduled dial.
+func (self *harnessManagementHost) redialWithLock() error {
+	if self.grant == nil || self.link != nil && !self.link.down() {
+		return nil
+	}
+	self.disconnectWithLock()
+	err := self.connectWithLock()
+	if err != nil {
+		self.retryWithLock()
+	}
+	return err
+}
+
+// The link for an act of this view's person, dialed now where it is down.
+// The act was never sent, so nothing is replayed.
+func (self *HarnessManagement) dialedWithLock(ctx context.Context) (*HarnessRemoteSession, error) {
+	if _, run := HarnessCallFromContext(ctx); !run && ctx.Err() == nil && self.host.owners[self] && !self.isClosed.Load() &&
+		self.ended == nil && self.life.Err() == nil {
+		if err := self.host.redialWithLock(); err != nil {
+			return nil, &harnessRemoteUnsent{err: err}
+		}
+	}
+	return self.currentWithLock(ctx)
+}
+
+// Why an act was not sent: its link could not be dialed, or ended before the act was written to it. An act that fails any
+// other way may have reached the host.
+type harnessRemoteUnsent struct {
+	err error
+}
+
+// The link's own error, in its words.
+func (self *harnessRemoteUnsent) Error() string {
+	return self.err.Error()
+}
+
+// So that errors.Is and errors.As find what ended the link.
+func (self *harnessRemoteUnsent) Unwrap() error {
+	return self.err
+}
+
 // Runs one call in its turn, on the link of then. The target may take up to limit to answer, and its events reach every view meanwhile. An
-// answer that comes later finds the link closed, and one to a view that closed, or on a link that is gone, is dropped.
+// answer that comes later finds the link closed, and one to a view that closed, or once another link took its link's place, is dropped.
 func (self *HarnessManagement) ask(ctx context.Context, limit time.Duration, call func(ctx context.Context, link *HarnessRemoteSession) error) error {
 	return self.askInTurn(ctx, &harnessLinkTurn{limit: self.answerTimeout()}, limit, call)
 }
 
-// Makes a call over the link when its turn comes, connecting again for a stop that waited on a call never answered.
+// Makes a call over the link when its turn comes, dialing again first where the link is down, as after a call before it that was never
+// answered.
 func (self *HarnessManagement) askInTurn(ctx context.Context, turn *harnessLinkTurn, limit time.Duration, call func(ctx context.Context, link *HarnessRemoteSession) error) error {
 	host := self.host
 	end, ok := host.turn(ctx, turn)
 	defer end()
 	if !ok {
-		return ErrHarnessRpcRefused
+		return &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
 	}
-	current := func() (*HarnessRemoteSession, error) {
+	link, err := func() (*HarnessRemoteSession, error) {
 		host.lock.Lock()
 		defer host.lock.Unlock()
-		return self.currentWithLock(ctx)
-	}
-	link, err := current()
-	if err != nil && turn.isStop && turn.hasWaited {
-		// the call before it wasn't answered, which closed the link
-		self.reconnect()
-		link, err = current()
-	}
+		return self.dialedWithLock(ctx)
+	}()
 	if err != nil {
 		return err
 	}
@@ -465,24 +529,22 @@ func (self *HarnessManagement) askInTurn(ctx context.Context, turn *harnessLinkT
 		}
 		return err
 	}
-	if now, err := current(); err != nil || now != link {
+	if !self.answeredBy(ctx, link) {
 		return ErrHarnessRpcClosed
 	}
 	return nil
 }
 
-// Opens a link that broke again now, and not only at the next interval. The caller has the turn.
-func (self *HarnessManagement) reconnect() {
+// Whether what link answered counts for this view still. Not once the view closed, its right ended or another link took link's place.
+// A link that only ended after the answer takes nothing back: the act is done, and a refusal would say that it is not.
+func (self *HarnessManagement) answeredBy(ctx context.Context, link *HarnessRemoteSession) bool {
 	host := self.host
 	host.lock.Lock()
 	defer host.lock.Unlock()
-	if !host.owners[self] || self.isClosed.Load() || self.ended != nil || host.link != nil && host.link.codec.endedErr() == nil {
-		return
+	if !host.owners[self] || self.isClosed.Load() || self.ended != nil || self.life.Err() != nil || host.link != nil && host.link != link {
+		return false
 	}
-	host.disconnectWithLock()
-	if err := host.connectWithLock(); err != nil {
-		host.retryWithLock()
-	}
+	return link.allowed(ctx) || ctx.Err() == nil && link.down() && host.grant != nil && host.grant.verifyFollowed(ctx) == nil
 }
 
 // The time that the target has to answer a call that it takes at once.
@@ -493,13 +555,6 @@ func (self *HarnessManagement) answerTimeout() time.Duration {
 // The time that it has to answer a call that starts an agent there.
 func (self *HarnessManagement) startTimeout() time.Duration {
 	return self.host.core.settings.Ssh.RemoteHarnessStartTimeout
-}
-
-// Whether the view ended for events it missed.
-func (self *HarnessManagement) missed() bool {
-	self.host.lock.Lock()
-	defer self.host.lock.Unlock()
-	return self.ended != nil && self.host.owners[self] && !self.isClosed.Load()
 }
 
 // List only what this caller is allowed to see.
@@ -550,6 +605,16 @@ func (self *HarnessManagement) Launch(ctx context.Context, spec *HarnessAgentSpe
 	}
 	var agent Id
 	err := self.ask(ctx, self.startTimeout(), func(ctx context.Context, link *HarnessRemoteSession) (err error) {
+		if _, isEnclave := enclaveOfTarget(self.host.name); isEnclave {
+			// the enclave registers the agent in the person's agents repo, which only a device of theirs makes (§20.4)
+			agents, err := self.host.core.AgentsClient()
+			if err == nil {
+				err = agents.OpenRepo(ctx)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		agent, err = link.LaunchAgent(ctx, spec)
 		return err
 	})
@@ -594,60 +659,35 @@ func (self *HarnessManagement) watchLink(ctx context.Context, options *HarnessWa
 	}
 	host.lock.Lock()
 	defer host.lock.Unlock()
-	link, err := self.currentWithLock(ctx)
-	if errors.Is(err, ErrHarnessRemoteMissed) {
+	link, err := self.dialedWithLock(ctx)
+	if err != nil {
 		return nil, err
 	}
-	if err != nil || !harnessSponsorPerson(link.codec.link) {
+	if !harnessSponsorPerson(link.codec.link) {
 		return nil, ErrHarnessRpcRefused
 	}
 	old, prior, begun := self.watch, self.listener, self.starts
-	endedCount := func() (count int) {
-		for owner := range host.owners {
-			if owner.ended != nil {
-				count += 1
-			}
-		}
-		return count
+	self.watch = &HarnessWatchOptions{Agents: slices.Clone(options.Agents), From: maps.Clone(options.From), Level: options.Level}
+	if self.watch.From == nil {
+		self.watch.From = map[string]uint64{}
 	}
-	for isFirst := true; ; isFirst = false {
+	self.listener, self.starts = listener, nil
+	if host.watched == host.link {
 		// a link takes one subscription, and keeps it when the last view that it was for ended
-		replacement := host.watched == host.link
-		self.watch = &HarnessWatchOptions{Agents: slices.Clone(options.Agents), From: maps.Clone(options.From), Level: options.Level}
-		if self.watch.From == nil {
-			self.watch.From = map[string]uint64{}
-		}
-		self.listener = listener
-		self.starts = nil
-		if replacement {
-			host.disconnectWithLock()
-			err = host.connectWithLock()
-		} else {
-			err = host.subscribeOpenWithLock()
-		}
-		if err == nil {
-			break
-		}
-		self.watch, self.listener, self.starts = old, prior, begun
-		if host.link != nil {
-			return nil, err
-		}
-		if !errors.Is(err, errHarnessWatchDeclined) {
-			host.retryWithLock()
-			return nil, err
-		}
-		// what is declined to this view is no matter of the others', which go on now and not at the next interval
-		count := endedCount()
-		if host.connectWithLock() != nil {
-			host.retryWithLock()
-			return nil, err
-		}
-		if !isFirst || endedCount() == count || self.ended != nil {
-			return nil, err
-		}
-		// it was the gap of another view, which ended of it
+		host.disconnectWithLock()
+		err = host.connectWithLock()
+	} else {
+		err = host.subscribeOpenWithLock()
 	}
-	return maps.Clone(self.starts), nil
+	if err == nil {
+		return maps.Clone(self.starts), nil
+	}
+	self.watch, self.listener, self.starts = old, prior, begun
+	// what is declined to this view is no matter of the others', which go on now and not at the next interval
+	if host.link == nil && (!errors.Is(err, errHarnessWatchDeclined) || host.connectWithLock() != nil) {
+		host.retryWithLock()
+	}
+	return nil, err
 }
 
 // The union of the views' watches, nil where none has one. A status-only group never receives message deltas. Each view
@@ -666,6 +706,11 @@ func (self *harnessManagementHost) unionWithLock() *HarnessWatchOptions {
 		}
 		if len(watch.Agents) == 0 {
 			all = true
+		}
+		if owner.starts != nil && len(watch.Agents) == 0 {
+			options.resume = harnessWatchResumeAll
+		} else if owner.starts != nil && options.resume == "" {
+			options.resume = harnessWatchResumeNamed
 		}
 		for _, id := range watch.Agents {
 			if !slices.Contains(options.Agents, id) {
@@ -698,144 +743,135 @@ func (self *harnessManagementHost) subscribeOpenWithLock() error {
 	return self.subscribeWithLock()
 }
 
-// Subscribes the link to what the views watch. Those that go on from an earlier link do so from the event that each has.
-// The receiver declines all of it for one cursor that it cannot serve, now and at any later try, so the views that such a
-// cursor belongs to end here with ErrHarnessRemoteMissed, and the others go on. A watch that begins with this link and is
-// declined is its own view's to settle (watchLink).
+// Subscribes the link to what the views watch. Those that go on from an earlier link do so from the event that each has, and what the
+// host no longer keeps of that is said and not refused, since a refusal would be met again at every dial. A watch that begins with this
+// link and is declined is its own view's to settle (watchLink).
 func (self *harnessManagementHost) subscribeWithLock() error {
-	link := self.link
 	self.isWide = false
-	watch := func(from func(name string, after uint64) uint64) error {
-		options := self.unionWithLock()
-		if options == nil {
-			return nil
-		}
-		for name, after := range options.From {
-			options.From[name] = from(name, after)
-		}
-		starts, err := link.Watch(self.life, options, func(event *HarnessEvent) { self.relay(link, event) })
-		if err == nil {
-			self.watched = link
-			self.startWithLock(starts)
-		}
-		return err
+	options := self.unionWithLock()
+	if options == nil {
+		return nil
 	}
-	// the agents that the receiver has open now
-	openAgents := func() (map[string]bool, error) {
-		rows, err := link.ManagedAgents(self.life)
-		if err != nil {
-			return nil, err
-		}
-		open := map[string]bool{}
-		for _, row := range rows {
-			open[row.Id.String()] = true
-		}
-		return open, nil
+	link := self.link
+	relay := func(event *HarnessEvent) { self.relay(link, event) }
+	start, err := link.watchFrom(self.life, options, relay)
+	if options.resume != "" && errors.Is(err, errHarnessWatchDeclined) && !link.down() {
+		start, err = self.watchOlderWithLock(link, options, relay)
 	}
-	// it names an agent that closed while the link was down
-	namesClosed := func(open map[string]bool) func(watch *HarnessWatchOptions) bool {
-		return func(watch *HarnessWatchOptions) bool {
-			return slices.ContainsFunc(watch.Agents, func(name string) bool { return !open[name] })
-		}
-	}
-	if self.namesBesideAllWithLock() {
-		// beside a view of every agent the link names none, so the receiver has nothing to decline for one that closed
-		open, err := openAgents()
-		if err != nil {
-			return err
-		}
-		self.endWithLock(namesClosed(open))
-	}
-	asHeld := func(_ string, after uint64) uint64 { return after }
-	err := watch(asHeld)
-	begins := false
-	for owner := range self.owners {
-		begins = begins || owner.watch != nil && owner.starts == nil
-	}
-	if begins || !errors.Is(err, errHarnessWatchDeclined) {
-		return err
-	}
-	open, err := openAgents()
 	if err != nil {
 		return err
 	}
-	// asked from the oldest event that it keeps of an agent, the receiver says where that is, which shows whose is gone
-	fromOldest := func(name string, after uint64) uint64 {
-		if open[name] {
-			return 0
-		}
-		return after
-	}
-	for _, isMissing := range []func(watch *HarnessWatchOptions) bool{
-		namesClosed(open),
-		// it watches every agent, and does not have all of one that closed, whose last events are out of reach
-		func(watch *HarnessWatchOptions) bool {
-			for name := range watch.From {
-				if !open[name] {
-					return true
-				}
-			}
-			return false
-		},
-		// a receiver of an earlier version doesn't say where its events begin, so whose is gone cannot be told
-		func(watch *HarnessWatchOptions) bool { return 0 < len(watch.From) },
-	} {
-		self.endWithLock(isMissing)
-		for _, from := range []func(name string, after uint64) uint64{asHeld, fromOldest} {
-			if err = watch(from); !errors.Is(err, errHarnessWatchDeclined) {
-				return err
-			}
-		}
-	}
-	return err
+	self.watched = link
+	return self.startWithLock(start, options)
 }
 
-// Whether a view that goes on from an earlier link names its agents beside one that watches every agent.
-func (self *harnessManagementHost) namesBesideAllWithLock() bool {
-	names, all := false, false
+// Takes options' watch up again on a host of an earlier build, which refuses the whole command for a field it does not
+// know, at every dial, and with it each act of the person's that dials. It refuses as well an agent that ended and a
+// cursor whose next events it no longer keeps. So it is asked for the agents that stand there, each from its cursor, and
+// where it can't read on from all of these, for what comes next. What that leaves out is answered as lost.
+func (self *harnessManagementHost) watchOlderWithLock(link *HarnessRemoteSession, options *HarnessWatchOptions, relay func(*HarnessEvent)) (*harnessWatchStarted, error) {
+	rows, err := link.ManagedAgents(self.life)
+	if err != nil {
+		return nil, err
+	}
+	stands := func(id string) bool {
+		return slices.ContainsFunc(rows, func(row HarnessManageAgent) bool { return row.Id.String() == id })
+	}
+	asked := &HarnessWatchOptions{From: map[string]uint64{}, Level: options.Level}
+	for _, id := range options.Agents {
+		if stands(id) {
+			asked.Agents = append(asked.Agents, id)
+		}
+	}
+	lost := []string{}
+	for id, seq := range options.From {
+		if stands(id) {
+			asked.From[id] = seq
+		} else {
+			lost = append(lost, id)
+		}
+	}
+	if len(options.Agents) != 0 && len(asked.Agents) == 0 {
+		// nothing is left to watch, and a watch that names no agent is of them all
+		return &harnessWatchStarted{Lost: lost}, nil
+	}
+	start, err := link.watchFrom(self.life, asked, relay)
+	if len(asked.From) != 0 && errors.Is(err, errHarnessWatchDeclined) && !link.down() {
+		lost = slices.AppendSeq(lost, maps.Keys(asked.From))
+		asked.From = map[string]uint64{}
+		start, err = link.watchFrom(self.life, asked, relay)
+	}
+	if err != nil {
+		return nil, err
+	}
+	start.Lost = lost
+	return start, nil
+}
+
+// Tells each view where its events begin on the link that was just subscribed with options, before any of them reaches it.
+// An error declines a view whose watch begins with this link, and has moved none.
+func (self *harnessManagementHost) startWithLock(start *harnessWatchStarted, options *HarnessWatchOptions) error {
+	for owner := range self.owners {
+		// beside a watch that is taken up again the host refuses no cursor and no agent, so a view's first is checked here
+		if options.resume != "" && owner.watch != nil && owner.starts == nil && !start.serves(owner.watch) {
+			return errHarnessWatchDeclined
+		}
+	}
 	for owner := range self.owners {
 		if owner.watch != nil {
-			all = all || len(owner.watch.Agents) == 0
-			names = names || 0 < len(owner.watch.Agents) && owner.starts != nil
+			owner.startWithLock(start, options)
 		}
 	}
-	return names && all
+	return nil
 }
 
-// Ends the views that go on from an earlier link and miss events by what each watches. All that such a view is asked from
-// now on answers why it ended.
-func (self *harnessManagementHost) endWithLock(isMissing func(watch *HarnessWatchOptions) bool) {
-	for owner := range self.owners {
-		if owner.watch != nil && owner.starts != nil && isMissing(owner.watch) {
-			owner.watch, owner.listener, owner.starts = nil, nil, nil
-			owner.ended = ErrHarnessRemoteMissed
+// Moves the view's cursors to where the host says the events begin. A view that the link leaves before its first event
+// resumes there, and not at whatever is newest by then. One that goes on from an earlier link and misses events of its own
+// is told so, or ends where it has no way to be told. With the host's lock held.
+func (self *HarnessManagement) startWithLock(start *harnessWatchStarted, options *HarnessWatchOptions) {
+	watch := self.watch
+	isAll := len(watch.Agents) == 0
+	if self.starts == nil {
+		self.starts = map[string]uint64{}
+		for id, seq := range start.Starts {
+			if isAll || slices.Contains(watch.Agents, id) {
+				seq = max(seq, watch.From[id])
+				self.starts[id], watch.From[id] = seq, seq
+			}
+		}
+		return
+	}
+	isMissing := false
+	for id, after := range watch.From {
+		seq, follows := start.Starts[id]
+		isLost := slices.Contains(start.Lost, id)
+		switch {
+		case !follows && isLost:
+			isMissing = true
+			delete(watch.From, id)
+		case !follows && options.resume != "":
+			// an agent that ended, and whose end was shown
+			delete(watch.From, id)
+		case follows && (after < seq || isLost && seq < options.From[id]):
+			// events between are gone, or the agent's are numbered anew since
+			isMissing = true
+			watch.From[id] = seq
 		}
 	}
-}
-
-// Tells each view that begins where its events do, before any of them reaches it, and keeps that as its place in each
-// agent, so that what the receiver drops while the link is down is a gap to it. A view that goes on from an earlier link
-// ends where the events now begin after those it had: also of an agent that it had none of, or that was started since.
-func (self *harnessManagementHost) startWithLock(starts map[string]uint64) {
-	self.endWithLock(func(watch *HarnessWatchOptions) bool {
-		for name, start := range starts {
-			if (len(watch.Agents) == 0 || slices.Contains(watch.Agents, name)) && watch.From[name] < start {
-				return true
-			}
+	for id, seq := range start.Starts {
+		if _, held := watch.From[id]; !held && (isAll || slices.Contains(watch.Agents, id)) {
+			// a view of every agent is owed all of one launched since
+			isMissing = isMissing || isAll && 0 < seq
+			watch.From[id] = seq
 		}
-		return false
-	})
-	for owner := range self.owners {
-		if owner.watch == nil || owner.starts != nil {
-			continue
-		}
-		owner.starts = map[string]uint64{}
-		for name, start := range starts {
-			if len(owner.watch.Agents) == 0 || slices.Contains(owner.watch.Agents, name) {
-				start = max(start, owner.watch.From[name])
-				owner.starts[name], owner.watch.From[name] = start, start
-			}
-		}
+	}
+	switch {
+	case !isMissing:
+	case self.missed != nil:
+		self.missed()
+	default:
+		self.watch, self.listener, self.starts = nil, nil, nil
+		self.ended = ErrHarnessRemoteMissed
 	}
 }
 

@@ -32,7 +32,7 @@ func (self *testEnclaveKeeperChoice) ObserveEnclaveKeeper(ctx context.Context, n
 }
 
 // The host never adjusts this commitment as a side effect of changing settings.
-func (self *testEnclaveKeeperChoice) EnclaveCommitment(networkId Id, enclaveId Id) (int64, bool) {
+func (self *testEnclaveKeeperChoice) EnclaveCommitment(_ context.Context, networkId Id, enclaveId Id) (int64, bool) {
 	return self.amount, self.file.EnclaveId == enclaveId && networkId == self.net.log.State().NetworkId()
 }
 
@@ -96,7 +96,7 @@ func TestEnclaveKeeperChoiceCurrentDevice(t *testing.T) {
 		review, err := test.settings.Plan(t.Context(), test.file.EnclaveId, next.String())
 		if err != nil || !review.Eligible || review.Current != test.file.Keeper.String() || review.Choice != next.String() ||
 			!review.ReserveDefault || !review.CommitmentKnown || review.CommitmentNanoUsd != test.amount ||
-			!strings.Contains(review.Terms, "cannot undo a stop") || strings.Contains(review.Terms, "Owners") != indexer {
+			!strings.Contains(review.Terms, "cannot undo a stop") || !strings.Contains(review.Terms, "keychain stays open") || strings.Contains(review.Terms, "Owners") != indexer {
 			t.Fatal("review", review, err)
 		}
 		raw, err := json.Marshal(review)

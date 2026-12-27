@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/rsa"
@@ -332,5 +333,77 @@ func TestSshKeysListAndRemove(t *testing.T) {
 	}
 	if err := world.sidecar.RevokePresenceKey(t.Context(), rsaKey.KeyId, nil, SidecarActMcp, nil); !errors.Is(err, ErrSidecarActMode) {
 		t.Errorf("an SSH key's removal from MCP: %v", err)
+	}
+}
+
+// A member's SSH key is in the list they read right after they register it, and out of it right after they remove it,
+// on a device whose log follows another device's store: each act answers once this device's own log holds its entry,
+// since the entry's position alone would let the next ur keys ls miss it.
+func TestSshKeyActsAnswerOnceThisDevicesLogHoldsThem(t *testing.T) {
+	device, net, client, transport := newTestSshRegistration(t)
+	transport.followsLater = true
+	client.wake = make(chan struct{}, 1)
+	client.stopped = NewMonitorValue[*ConfigForkError](nil)
+	client.position = NewMonitorValue(client.Pin().GetVersion())
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// runs act, which must wait for the follower, brings the entry, and lists the keys once act answers
+	keysAfter := func(what string, act func() error) []*SidecarSshKey {
+		t.Helper()
+		acted := make(chan error, 1)
+		go func() { acted <- act() }()
+		select {
+		case <-client.wake:
+		case err := <-acted:
+			t.Fatalf("%s answered before this device's log held it: %v", what, err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		if err := transport.publish(); err != nil {
+			t.Fatal(err)
+		}
+		client.position.Set(net.log.Pin().GetVersion())
+		select {
+		case err := <-acted:
+			if err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		keys, err := device.SshKeys()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keys
+	}
+	file := testSshKeyFile(testSshEd25519PublicKey(t, "listed at once"), "member@laptop")
+	var key *SidecarSshKey
+	keys := keysAfter("the registration", func() (err error) {
+		key, err = device.RegisterSshKey(ctx, file, SidecarActConfirmed, nil)
+		return err
+	})
+	if len(keys) != 1 || !bytes.Equal(keys[0].KeyId, key.KeyId) || keys[0].Position != key.Position {
+		t.Fatalf("the keys after the registration of %x: %+v", key.KeyId, keys)
+	}
+	if keys := keysAfter("the removal", func() error {
+		return device.RevokePresenceKey(ctx, key.KeyId, nil, SidecarActConfirmed, nil)
+	}); len(keys) != 0 {
+		t.Fatalf("the keys after the removal: %+v", keys)
+	}
+	// a presence key's registration too, since the person's next act needs the device to know of the key
+	var presenceKey *SidecarPresenceKey
+	keysAfter("a presence key's registration", func() (err error) {
+		presenceKey, err = device.RegisterPresenceKey(ctx, newTestPresenceProvider(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256), SidecarActConfirmed, nil)
+		return err
+	})
+	if live := client.State().LiveKeys(net.sponsorDevice.sidecarId); len(live) != 1 || !bytes.Equal(live[0].GetKeyId(), presenceKey.KeyId) {
+		t.Fatalf("the presence keys after the registration of %x: %+v", presenceKey.KeyId, live)
+	}
+
+	// a store out of reach: the act landed, and answers within its bound
+	device.settings.ActFollowTimeout = time.Millisecond
+	if key, err := device.RegisterSshKey(ctx, testSshKeyFile(testSshEd25519PublicKey(t, "late"), "member@laptop"), SidecarActConfirmed, nil); err != nil || key.Position != net.log.Pin().GetVersion() {
+		t.Fatalf("an act this device's log does not hold yet: %+v, %v", key, err)
 	}
 }

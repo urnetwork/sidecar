@@ -1,10 +1,17 @@
 // ur mail (§15.6, §15.15; MAIL-M7-17): a network's mail, which the daemon's mail component runs and keeps the daemon up
 // while it is on (§5.8).
 //
-//	ur mail enable [--network=<net>]   turns mail on: mailcfg, this device's member's mailbox and its RepoAdmin, then
-//	                                   POST /mail/enable, which turns on the network's mail records (§12). Where
-//	                                   another device began that and never finished, asks on /dev/tty whether this one
-//	                                   starts again in its place
+//	ur mail enable [--network=<net>]   asks on /dev/tty, then turns mail on: mailcfg, this device's member's mailbox and
+//	                                   its RepoAdmin, their statements filed by that yes, then POST /mail/enable, which
+//	                                   turns on the network's mail records (§12). Where another device began that and
+//	                                   never finished, asks on /dev/tty whether this one starts again in its place, and
+//	                                   on a Community network whose mail another device has, whether that one is gone
+//	ur mail enable --here [--network=<net>]
+//	                                   asks on /dev/tty, then makes this device the Community network's receiver, its
+//	                                   store holding a new mailbox: for a network whose receiving device is gone, and
+//	                                   refused while another of its devices still receives (§15.4)
+//	ur mail disable [--network=<net>]  asks on /dev/tty, then turns mail off on this device alone (cmd_mail_waiting.go);
+//	                                   for the whole network it is ur admin mail disable (owner decision 1166)
 //	ur mail status [--network=<net>]   the network's mail status, this device's receiver and sender, each with why it
 //	                                   does not run where it does not, and §15.6's prompt for a desktop, NAS or VPS
 //	                                   indexer while none stands
@@ -55,7 +62,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name: "mail",
-		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
+		usage: "  ur mail enable [--here] [--network=<net>]\n  ur mail disable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
 			"  ur mail indexer [--network=<net>]\n  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
 			urMailTlsUsage + "\n" + urMailWaitingUsage + "\n" + urMailDeletionsUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
@@ -108,11 +115,17 @@ const urMailExamples = "  ur mail address add bo                          make t
 // Said where the daemon's status says that it has no prover, as an ephemeral one's does.
 const urMailNoProver = "ur with --ephemeral can't send mail to addresses outside the network. Mail inside the network works"
 
+// What ur mail enable asks before it makes anything.
+const urMailEnableQuestion = "Turn mail on for your network? It makes the network's mail settings and your mailbox, and the daemon stays up while mail is on."
+
+// What ur mail enable --here asks before it makes a mailbox beside one a lost device held.
+const urMailHereQuestion = "Receive your network's mail on this device from now on? Do this only when the device that received it is gone: this one starts a new mailbox, and mail kept only on the other device stays there."
+
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {
-	Enable(ctx context.Context) (*sidecar.MailEnabled, error)
-	EnableOver(ctx context.Context, repoId sidecar.Id, origin sidecar.SidecarActOrigin) (*sidecar.MailEnabled, error)
-	ChooseReceiverHere(ctx context.Context, origin sidecar.SidecarActOrigin) (*sidecar.MailEnabled, error)
+	EnableFiledBy(ctx context.Context, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error)
+	EnableOverFiledBy(ctx context.Context, repoId sidecar.Id, origin sidecar.SidecarActOrigin, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error)
+	ChooseReceiverFiledBy(ctx context.Context, origin sidecar.SidecarActOrigin, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error)
 	Status(ctx context.Context) (*sidecar.MailClientStatus, error)
 	Aliases(ctx context.Context) ([]*sidecar.MailAddressLookup, error)
 	CreateAlias(ctx context.Context, args *sidecar.MailAliasCreateArgs) (*sidecar.MailAddressLookup, error)
@@ -129,6 +142,37 @@ type urMailTarget interface {
 
 // The hosted network's MailClient.
 func (self *urDaemonNetwork) mailClient(network string) (urMailClient, error) {
+	running, err := self.mailSidecar(network)
+	if err != nil {
+		return nil, err
+	}
+	return startUrMailClient(running)
+}
+
+// A target whose confirmed mail commands file statements on the network they name.
+type urMailStatementTarget interface {
+	mailStatements(ctx context.Context, network string) (sidecar.EvsFileStatementFunction, error)
+}
+
+// The poster of the person's yes on network, picked as mailClient picks it.
+func (self *urDaemonNetwork) mailStatements(ctx context.Context, network string) (sidecar.EvsFileStatementFunction, error) {
+	running, err := self.mailSidecar(network)
+	if err != nil {
+		return nil, err
+	}
+	return running.ConfirmedStatements(self.presenceCheck(ctx, running)), nil
+}
+
+// The poster of a confirmed mail command over target, nil where the target has none, which leaves the client's own.
+func urMailStatements(ctx context.Context, target any, network string) (sidecar.EvsFileStatementFunction, error) {
+	if statements, ok := target.(urMailStatementTarget); ok {
+		return statements.mailStatements(ctx, network)
+	}
+	return nil, nil
+}
+
+// The hosted network's running sidecar, by name or by §5.8's pick.
+func (self *urDaemonNetwork) mailSidecar(network string) (*sidecar.Sidecar, error) {
 	if self.daemon == nil {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
@@ -140,7 +184,7 @@ func (self *urDaemonNetwork) mailClient(network string) (urMailClient, error) {
 	if !ok {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
-	return startUrMailClient(running)
+	return running, nil
 }
 
 // mail.enable's params. Over is the repo another device left unfinished that the person said to replace, as mail.status
@@ -188,6 +232,13 @@ type urMailStatusReply struct {
 	MailIndexer      bool                 `json:"mail_indexer"`
 	MailIndexerKnown bool                 `json:"mail_indexer_known"`
 	Prompt           string               `json:"prompt,omitempty"`
+	// What the member is told of an indexer enclave that reads their incoming mail (DESIGN-COMPUTE §11.10).
+	IndexerNotice *sidecar.MailIndexerNotice `json:"indexer_notice,omitempty"`
+	// The mail apps on other computers that connect without post-quantum protection, or were refused for their TLS
+	// (Daemon.MailApps, which the daemon sets).
+	MailApps []*sidecar.MailAppConnection `json:"mail_apps,omitempty"`
+	// The receiver's MailClientReceiverStatus.OlderTlsSessionCount.
+	OlderTlsSessionCount uint64 `json:"older_tls_session_count,omitempty"`
 	// What the network's rules want before the person here can have an address, nil for nothing.
 	Rules *sidecar.MailRulesStatus `json:"rules,omitempty"`
 	// What another device began of turning mail on and never finished, nil for nothing.
@@ -340,6 +391,9 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		MailIndexerKnown: status.MailIndexerKnown,
 		Prompt:           status.Prompt,
 		Rules:            status.Rules,
+		IndexerNotice:    status.IndexerNotice,
+
+		OlderTlsSessionCount: status.Receiver.OlderTlsSessionCount,
 	}
 	if !status.Receiver.ServeTime.IsZero() {
 		reply.ServeTimeMillis = status.Receiver.ServeTime.UnixMilli()
@@ -416,7 +470,8 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	return []*sidecar.DaemonMethod{
 		{
-			Name:    urMethodMailEnable,
+			Name: urMethodMailEnable,
+			// it makes repos in the person's name, so it is their yes: ur's on /dev/tty, or an app's button
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urMailEnableParams{}
@@ -427,13 +482,17 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				statements, err := urMailStatements(ctx, target, params.Network)
+				if err != nil {
+					return nil, err
+				}
 				var enabled *sidecar.MailEnabled
 				if params.ReceiveHere {
-					enabled, err = client.ChooseReceiverHere(ctx, sidecar.SidecarActConfirmed)
+					enabled, err = client.ChooseReceiverFiledBy(ctx, sidecar.SidecarActConfirmed, statements)
 				} else if params.Over != nil {
-					enabled, err = client.EnableOver(ctx, *params.Over, sidecar.SidecarActConfirmed)
+					enabled, err = client.EnableOverFiledBy(ctx, *params.Over, sidecar.SidecarActConfirmed, statements)
 				} else {
-					enabled, err = client.Enable(ctx)
+					enabled, err = client.EnableFiledBy(ctx, statements)
 				}
 				// as the core says it, which an app reads too; turnOnUrMail has the words
 				if err != nil {
@@ -457,7 +516,13 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return urMailStatusReplyOf(status), nil
+				reply := urMailStatusReplyOf(status)
+				// mail this device keeps itself: one that reads another's serves no mail app
+				network, hosts := target.(*urDaemonNetwork)
+				if own, ok := client.(*sidecar.MailClient); ok && hosts && network.daemon != nil {
+					reply.MailApps = network.daemon.MailApps(own)
+				}
+				return reply, nil
 			},
 		},
 	}
@@ -467,7 +532,12 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // whether this one starts again in its place, for each repo that was left; with ask false, or no terminal, nobody is, and
 // the error says what to do.
 func turnOnUrMail(ctx context.Context, cli *urCli, network string, ask bool) error {
-	params := &urMailEnableParams{Network: network}
+	return turnOnUrMailWith(ctx, cli, &urMailEnableParams{Network: network}, ask)
+}
+
+// turnOnUrMail with what the person chose already.
+func turnOnUrMailWith(ctx context.Context, cli *urCli, params *urMailEnableParams, ask bool) error {
+	network := params.Network
 	for {
 		err := cli.callDaemon(ctx, urMethodMailEnable, params, true, &urMailEnableReply{})
 		switch {
@@ -578,7 +648,24 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["records"] == true:
 		return runUrMailRecords(ctx, cli, options)
 	case options["enable"] == true:
-		if err := turnOnUrMail(ctx, cli, network, true); err != nil {
+		here, question := options["--here"] == true, urMailEnableQuestion
+		if here {
+			question = urMailHereQuestion
+		}
+		status := &urMailStatusReply{}
+		if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, status); err == nil && status.TurnedOffTimeMillis != 0 {
+			// a yes would change nothing
+			return errUrMailTurnedOff
+		}
+		confirmed, err := confirmOnTty(cli, question)
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			cli.printf("mail is as it was\n")
+			return nil
+		}
+		if err := turnOnUrMailWith(ctx, cli, &urMailEnableParams{Network: network, ReceiveHere: here}, true); err != nil {
 			return err
 		}
 		cli.printf("mail is on for the network; the daemon stays up while it is\n")
@@ -683,6 +770,9 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		receiver += ": " + reply.Problem
 	}
 	lines = append(lines, "receiver:   "+receiver)
+	if 0 < reply.OlderTlsSessionCount {
+		lines = append(lines, fmt.Sprintf("older TLS:  %d deliveries came without post-quantum protection, as the sending server's software lacks it", reply.OlderTlsSessionCount))
+	}
 	if reply.Sender != nil {
 		sender := "not sending"
 		if reply.Sender.Running {
@@ -707,6 +797,12 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 	}
 	if reply.Prompt != "" {
 		lines = append(lines, "note:       "+reply.Prompt)
+	}
+	if reply.IndexerNotice != nil {
+		lines = append(lines, "note:       "+sidecar.HarnessSanitizeLine(reply.IndexerNotice.Text()))
+	}
+	for _, app := range reply.MailApps {
+		lines = append(lines, "mail app:   "+sidecar.HarnessSanitizeLine(app.Text()))
 	}
 	return lines
 }

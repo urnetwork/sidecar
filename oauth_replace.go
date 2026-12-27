@@ -189,8 +189,8 @@ func (self *ConnectionReplace) LinkOffers(ctx context.Context) ([]*CalendarLinkR
 	return offers, nil
 }
 
-// Whether Begin can sign connection in again on a device of platform: it holds a token of its own, or asks an Android
-// phone's account picker.
+// Whether Begin can sign connection in again on a device of platform: the service has a client for it, whichever
+// platforms' tokens the connection holds (D-CONN-12), or an Android phone asks its account picker.
 func connectionReplacedHere(connection *Connection, definition *ServiceDefinition, platform DeviceSealPlatform) bool {
 	switch {
 	case definition == nil:
@@ -198,7 +198,7 @@ func connectionReplacedHere(connection *Connection, definition *ServiceDefinitio
 	case platform == DeviceSealPlatformAndroid && connectionAndroidClient(definition) != nil:
 		return connectionUsable(connection) == nil
 	}
-	return connection.TokenFor(platform) != nil
+	return connectionClientFor(definition, platform) != nil
 }
 
 // Every offer that stands, the connections' first.

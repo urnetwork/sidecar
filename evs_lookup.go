@@ -127,6 +127,9 @@ type EvsLookupArgs struct {
 	Path    string
 	// The path version the action was made on, §16.2's base_version: 0 for a path read as absent.
 	BaseVersion uint64
+	// The push that made base_version's version, as the action's caller read it, nil where it named none: a path that
+	// stands at base_version by another push was never at the action's base, and reads other.
+	BasePushId *Id
 	// A removal (evs_delete); else a write, whose content one of the two hashes names: its git blob oid, which the
 	// version's sealed fields answer with none of its content read (owner decision 815), or SHA-256 of its bytes, the
 	// stored action's content_sha256, which reads the version.
@@ -185,7 +188,31 @@ func ParseEvsEffectRef(effectRef []byte) (Id, uint64, error) {
 }
 
 // Finds the path's first version after args.BaseVersion and whether it is the effect args names: see the file header.
+// Where the ref's pin fell before the content of the version found was read, that version may be of a history lost, and
+// the path is looked up again from its head, at most EvsSettings.ReadStaleRetryCount times (errEvsRoundStale). A path
+// that stands at base_version by another push than args names, or then than the first walk found, was never at the
+// action's base: other.
 func (self *EvsRepo) Lookup(ctx context.Context, args *EvsLookupArgs) (*EvsLookupResult, error) {
+	base := &evsLookupBase{}
+	if args != nil {
+		base.pushId = args.BasePushId
+	}
+	for staleCount := 0; ; staleCount += 1 {
+		result, err := self.lookupOnce(ctx, args, base)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return result, err
+		}
+	}
+}
+
+// The push that made the path's version at base_version, as the lookup's caller names it, else as a Lookup's first walk
+// that met it found it; nil until then.
+type evsLookupBase struct {
+	pushId *Id
+}
+
+// Lookup's one walk, its head read past evs's head cache.
+func (self *EvsRepo) lookupOnce(ctx context.Context, args *EvsLookupArgs, base *evsLookupBase) (*EvsLookupResult, error) {
 	if args != nil {
 		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
 			return nil, err
@@ -223,6 +250,7 @@ func (self *EvsRepo) Lookup(ctx context.Context, args *EvsLookupArgs) (*EvsLooku
 	newest := uint64(0)
 	reached := false
 	unread := false
+	otherBase := false
 	for {
 		history, err := self.History(ctx, &EvsReadArgs{
 			RefName: refName, Path: args.Path, Version: version, Fresh: version == 0, NewestLife: args.BaseVersion == 0,
@@ -248,6 +276,12 @@ func (self *EvsRepo) Lookup(ctx context.Context, args *EvsLookupArgs) (*EvsLooku
 		}
 		for _, read := range history.Versions {
 			if args.BaseVersion != 0 && read.Version <= args.BaseVersion {
+				if read.Version == args.BaseVersion {
+					if base.pushId == nil {
+						base.pushId = &read.PushId
+					}
+					otherBase = *base.pushId != read.PushId
+				}
 				reached = true
 				break
 			}
@@ -282,6 +316,10 @@ func (self *EvsRepo) Lookup(ctx context.Context, args *EvsLookupArgs) (*EvsLooku
 		return nil, fmt.Errorf("%w: the path's removal is no longer shown", ErrEvsLookupUnknown)
 	case unread:
 		return nil, fmt.Errorf("%w: evs could not read below version %d", ErrEvsLookupUnknown, last.Version)
+	case otherBase:
+		// the history the action's base was of went as the path was looked up, and another push made that version since
+		result.State, result.Version = EvsLookupOther, first
+		return result, nil
 	case first == nil && newest == args.BaseVersion:
 		result.State = EvsLookupNone
 		return result, nil
@@ -365,8 +403,9 @@ type EvsWriteAtTipArgs struct {
 	RefName []byte
 	Path    string
 	// The path version the write was made on: each try commits only while the path's newest version is still it,
-	// 0 for a path that does not stand.
+	// 0 for a path that does not stand; and the push that made it, nil where the caller named none (EvsPathWrite.IfPushId).
 	BaseVersion uint64
+	BasePushId  *Id
 	// The new content, nil with Remove: read at any offset, once for its oid and again each try, never held whole; a
 	// *Blob stays its caller's to close once WriteAtTip returns. git's mode, 0 keeping the path's, or a regular file's
 	// for a new one.
@@ -400,6 +439,9 @@ type EvsWriteEffect struct {
 	RefName     []byte
 	Path        string
 	BaseVersion uint64
+	// The push that made base_version's version, nil where the caller named none (EvsLookupArgs.BasePushId). The stored
+	// action does not carry it, so a restart's Lookup judges the base by its number.
+	BasePushId *Id
 	// The new content, nil with Remove: read at any offset, once for its oid and again by each write, never held
 	// whole; a *Blob stays its caller's to close once the gate's Authorize, which runs Run, returns. git's mode, 0
 	// keeping the path's.
@@ -437,7 +479,7 @@ func (self *EvsWriteEffect) HolderAway() error {
 
 // What Lookup asks of the effect: its content by git oid, which the live effect can compute.
 func (self *EvsWriteEffect) lookupArgs() (*EvsLookupArgs, error) {
-	args := &EvsLookupArgs{RefName: self.RefName, Path: self.Path, BaseVersion: self.BaseVersion, Remove: self.Remove}
+	args := &EvsLookupArgs{RefName: self.RefName, Path: self.Path, BaseVersion: self.BaseVersion, BasePushId: self.BasePushId, Remove: self.Remove}
 	if self.Remove {
 		if self.Content != nil {
 			return nil, fmt.Errorf("%w: content for a removal", ErrEvsLookupInvalid)
@@ -615,7 +657,7 @@ func (self *EvsWriteEffect) write(ctx context.Context, queueKey string) ([]byte,
 		return nil, fmt.Errorf("%w: versioning off on a git-mode ref", ErrEvsWriteInvalid)
 	}
 	written, err := self.Repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{
-		RefName: self.RefName, Path: self.Path, BaseVersion: self.BaseVersion, Content: self.Content, Mode: self.Mode,
+		RefName: self.RefName, Path: self.Path, BaseVersion: self.BaseVersion, BasePushId: self.BasePushId, Content: self.Content, Mode: self.Mode,
 		Remove: self.Remove, Message: self.Message, AgentLabel: self.AgentLabel, Tainted: self.Tainted, AgentId: self.AgentId,
 	})
 	if err != nil {
@@ -627,7 +669,7 @@ func (self *EvsWriteEffect) write(ctx context.Context, queueKey string) ([]byte,
 // The write through WritePaths, held to base_version, its content read from its source by each plan.
 func (self *EvsWriteEffect) writePaths(ctx context.Context) ([]byte, error) {
 	base := self.BaseVersion
-	write := &EvsPathWrite{Path: self.Path, Mode: self.Mode, Remove: self.Remove, IfBaseVersion: &base}
+	write := &EvsPathWrite{Path: self.Path, Mode: self.Mode, Remove: self.Remove, IfBaseVersion: &base, IfPushId: self.BasePushId}
 	if !self.Remove {
 		write.Content = self.Content
 		// each plan takes the version's setting from the one asked, on its own read of the path
@@ -635,7 +677,7 @@ func (self *EvsWriteEffect) writePaths(ctx context.Context) ([]byte, error) {
 	}
 	result, err := self.Repo.WritePaths(ctx, &EvsWritePathsArgs{
 		RefName: self.RefName, Writes: []*EvsPathWrite{write}, AgentId: self.AgentId, Tainted: self.Tainted,
-		LimitedUse: self.LimitedUse,
+		LimitedUse: self.LimitedUse, insists: true,
 	})
 	if err != nil {
 		return nil, err
@@ -650,7 +692,7 @@ func (self *EvsWriteEffect) writeQueueing(ctx context.Context, queueKey string) 
 	base := self.BaseVersion
 	args := &EvsWriteArgs{
 		RefName: self.RefName, AgentId: self.AgentId, Tainted: self.Tainted, LimitedUse: self.LimitedUse, Path: self.Path,
-		Mode: self.Mode, Remove: self.Remove, IfBaseVersion: &base, EffectKey: queueKey,
+		Mode: self.Mode, Remove: self.Remove, IfBaseVersion: &base, IfPushId: self.BasePushId, EffectKey: queueKey,
 	}
 	if !self.Remove {
 		reader := NewBlobReader(self.Content)

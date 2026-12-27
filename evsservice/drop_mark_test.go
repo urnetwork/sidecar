@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,6 +169,37 @@ func TestDropMarkForADryRunTakesItsListedVersionsAsNamingNothing(t *testing.T) {
 	}
 	if slices.Contains(world.marks(world.jobId), DropSegmentId(history.s5)) {
 		t.Fatal("a dry run's listed version marked its candidate")
+	}
+}
+
+// §19.8's drop_index_corrupt: a mark that meets a list file failing its trailer marks nothing, names the file's job for
+// the command that writes it again, and counts it; a store that does not answer is no corrupt file.
+func TestDropMarkCountsACorruptListFile(t *testing.T) {
+	history := newDropMarkHistory(t)
+	world := history.world
+	brokenJobId := testId("broken-job")
+	if _, err := world.segment.PutIfNoneMatch(world.paidCtx, DropFileKey(world.repoId, brokenJobId, DropFileList, 0), []byte("not a list file"), nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err := world.mark(world.marker(nil), nil, dropLivenessOf(history.doneDrop, DropStateDone), nil, nil)
+	if !errors.Is(err, ErrDropFileInvalid) || !strings.Contains(err.Error(), sidecar.EvsKeyId(brokenJobId)) {
+		t.Fatalf("a mark beside a corrupt list file: %v", err)
+	}
+	if marks := world.marks(world.jobId); len(marks) != 0 {
+		t.Fatalf("a mark that could not read the lists marked %x", marks)
+	}
+	if count := world.host.Metrics.Value(dropIndexCorruptMetricName); count != 1 {
+		t.Fatalf("%v corrupt files counted, want 1", count)
+	}
+	lines := []string{}
+	corrupt := newDropIndexCorrupt(world.host.Metrics)
+	noteDropIndexCorrupt(corrupt, &capturingLogger{lines: &lines}, world.repoId, sidecar.ErrBlobHeld)
+	if count := world.host.Metrics.Value(dropIndexCorruptMetricName); count != 1 || len(lines) != 0 {
+		t.Fatalf("a store that did not answer counted a corrupt file: %v %q", count, lines)
+	}
+	noteDropIndexCorrupt(corrupt, &capturingLogger{lines: &lines}, world.repoId, err)
+	if len(lines) != 1 || !strings.Contains(lines[0], "drop_index_corrupt") || !strings.Contains(lines[0], sidecar.EvsKeyId(world.repoId)) || !strings.Contains(lines[0], sidecar.EvsKeyId(brokenJobId)) {
+		t.Fatalf("the log names no repo and job to write again: %q", lines)
 	}
 }
 

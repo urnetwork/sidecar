@@ -20,6 +20,7 @@ import (
 	"compress/zlib"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -46,8 +47,8 @@ type EvsExportBundleResult struct {
 	ObjectCount int
 }
 
-// Writes the refs named to out as one git bundle: see the file header. What a failure leaves in out is the caller's
-// to drop.
+// Writes the refs named to out as one git bundle: see the file header. An export that begins again, as Export's does,
+// has written nothing to out yet. What a failure leaves in out is the caller's to drop.
 func (self *EvsRepo) ExportBundle(ctx context.Context, args *EvsExportBundleArgs, out io.Writer) (*EvsExportBundleResult, error) {
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
@@ -61,16 +62,15 @@ func (self *EvsRepo) ExportBundle(ctx context.Context, args *EvsExportBundleArgs
 			return nil, err
 		}
 	}
-	files, err := newEvsGitScratchFiles(self.client.args.Store)
+	files, exported, err := self.exportScratch(ctx, args.RefNames)
+	for staleCount := 0; errors.Is(err, errEvsRoundStale) && staleCount < self.client.settings.ReadStaleRetryCount; staleCount += 1 {
+		files, exported, err = self.exportScratch(ctx, args.RefNames)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer files.close()
 	writer := &evsGitObjectWriter{files: files}
-	exported, _, err := self.exportRefs(ctx, writer, args.RefNames)
-	if err != nil {
-		return nil, err
-	}
 	settings := args.Settings
 	if settings == nil {
 		settings = DefaultGitSettings()
@@ -102,6 +102,20 @@ func (self *EvsRepo) ExportBundle(ctx context.Context, args *EvsExportBundleArgs
 		return nil, err
 	}
 	return result, buffered.Flush()
+}
+
+// Rebuilds the refs named into scratch files of their own, which the caller closes. An error leaves none.
+func (self *EvsRepo) exportScratch(ctx context.Context, refNames [][]byte) (*evsGitScratchFiles, *EvsExportResult, error) {
+	files, err := newEvsGitScratchFiles(self.client.args.Store)
+	if err != nil {
+		return nil, nil, err
+	}
+	exported, _, err := self.exportRefs(ctx, &evsGitObjectWriter{files: files}, refNames)
+	if err != nil {
+		files.close()
+		return nil, nil, err
+	}
+	return files, exported, nil
 }
 
 // An object's content as a stream, for a pack, which holds it to its size. Its oid was held when it was written.
@@ -294,16 +308,12 @@ func (self *EvsRepo) standingRefs(ctx context.Context) (*evsStandingRefs, error)
 			main = &evsStandingRef{Name: EvsMainRefName, Head: head}
 			continue
 		}
-		manifest, err := keys.manifest(ctx, head.GetGeneration())
+		refName, err := self.listedRefName(ctx, keys, refId, head)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		refName := []byte(nil)
-		if err == nil {
-			refName, err = EvsOpenRefName(manifest, refId, head.GetSealedRefName())
-		}
 		switch {
-		case err != nil:
+		case err != nil || refName == nil:
 			standing.UnreadCount += 1
 		case bytes.Equal(refName, EvsLfsRefName):
 			standing.Lfs = head

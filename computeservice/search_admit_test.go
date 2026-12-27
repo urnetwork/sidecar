@@ -260,6 +260,61 @@ func TestSearchAdmitFollowsEachEnginesTier(t *testing.T) {
 	}
 }
 
+// A device asks before its query leaves whether the broker takes its searches: each refusal that needs no offer, with the
+// code and reason the authorization gives, else 200 with no body. It holds, signs and counts nothing, so a network
+// without a balance is told of it by the authorization alone.
+func TestSearchAdmissionCheck(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		prepare func(fixture *computeSearchFixture)
+		code    ComputeRefusalCode
+		reason  string
+	}{
+		{name: "no search line", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonPolicyLine, prepare: func(fixture *computeSearchFixture) {
+			fixture.setPolicy(&sidecar.ComputePolicy{})
+		}},
+		{name: "a line that does not read", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonPolicyLine, prepare: func(fixture *computeSearchFixture) {
+			fixture.setPolicy(&sidecar.ComputePolicy{Search: []byte(`{"host":7}`)})
+		}},
+		{name: "no clause", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonClause, prepare: func(fixture *computeSearchFixture) {
+			fixture.ledger.setClause(fixture.networkId, false)
+		}},
+		{name: "search off", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonPolicy, prepare: func(fixture *computeSearchFixture) {
+			fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{rows: &protocol.AclComputeRows{SearchEnabled: false}, allowed: true})
+		}},
+		{name: "compute:search denied", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonQuery, prepare: func(fixture *computeSearchFixture) {
+			fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{allowed: false})
+		}},
+		{name: "a refused payee under review", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonReview, prepare: func(fixture *computeSearchFixture) {
+			if err := fixture.admission().Suspend().Record(fixture.ctx, fixture.networkId, fixture.sidecarId,
+				model.ComputeSearchFlagReasonPayeeRefused, bytes.Repeat([]byte{0x5a}, 20), nil); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "payments stopped", code: ComputeRefusalPaused, prepare: func(fixture *computeSearchFixture) {
+			fixture.engine.deps.testPaymentStopped = func(context.Context) (bool, error) { return true, nil }
+		}},
+		{name: "no balance", prepare: func(fixture *computeSearchFixture) {
+			fixture.ledger.account(fixture.networkId, func(account *fakeSearchAccount) { account.availableNanoUsd = -1 })
+		}},
+		{name: "nothing amiss", prepare: func(fixture *computeSearchFixture) {}},
+	} {
+		fixture := newComputeSearchFixture(t, nil)
+		c.prepare(fixture)
+		available := fixture.ledger.available(fixture.networkId)
+		recorder := fixture.checkAdmission()
+		if c.code != "" {
+			requireComputeSearchRefusal(t, recorder, c.code, c.reason)
+		} else if recorder.Code != http.StatusOK || recorder.Body.Len() != 0 {
+			t.Errorf("%s: answered %d %q, want 200 with no body", c.name, recorder.Code, recorder.Body.String())
+		}
+		if fixture.ledger.openCount() != 0 || len(fixture.ledger.holdList()) != 0 || fixture.ledger.available(fixture.networkId) != available ||
+			len(fixture.signer.signList()) != 0 || fixture.metrics.Value("urnetwork_compute_search_authorizations_total", computeSearchAuthorizationAuthorized) != 0 {
+			t.Errorf("%s: the question held, signed or counted a search", c.name)
+		}
+	}
+}
+
 // Two networks at the global rate each get half of a window before either takes more, once both are active.
 func TestSearchAdmitEqualShare(t *testing.T) {
 	fixture := newComputeSearchFixture(t, nil)

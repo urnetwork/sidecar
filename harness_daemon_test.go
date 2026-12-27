@@ -7,11 +7,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The daemon's harness methods over a test world's Harness, by name; the callers under a harness are those whose pid
@@ -26,6 +31,9 @@ func newTestHarnessDaemonMethods(world *harnessTestWorld, harnessPids map[int64]
 				return true
 			}
 			return harnessPids[call.Hello.PeerPid]
+		},
+		statements: func(call *DaemonCall) EvsFileStatementFunction {
+			return func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error { return nil }
 		},
 	})
 	byName := map[string]*DaemonMethod{}
@@ -118,6 +126,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "harness.model_switch"},
 		{name: "harness.close", confirm: true},
 		{name: "harness.stop_asking_away", confirm: true},
+		{name: "harness.console_session", confirm: true},
 		{name: "harness.agents"},
 		{name: "harness.compact", confirm: true},
 		{name: "harness.work.state"},
@@ -202,6 +211,35 @@ func TestHarnessDaemonThreadAdmission(t *testing.T) {
 			} else if !errors.Is(err, ErrComputeComponentUnavailable) || lookups != before+1 {
 				t.Errorf("%s did not reach exactly one lookup: %v", method.Name, err)
 			}
+		}
+	}
+}
+
+// A person's view reads the model the run moved to with the events that tell of its answer. A view under a harness reads
+// no model there.
+func TestHarnessDaemonEventsNameTheRunsModel(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh),
+		testInferRemoteEntry("engy", "backup", ComputeLabelA1, InferEffortHigh))
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{})
+	log := harnessCollect(t, agent)
+	router.script(harnessTextCall("Done."))
+	if err := agent.SetModel("engy-backup-high"); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.Prompt(t.Context(), "Name a color.", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	method := newTestHarnessDaemonMethods(world, map[int64]bool{11: true})[HarnessDaemonMethodEvents]
+	for pid, want := range map[int64]string{100: "engy-backup-high", 11: ""} {
+		reply := &HarnessEventsReply{}
+		caller := &testHarnessCaller{pid: pid, confirmed: pid == 100}
+		if err := caller.call(method, &HarnessEventsParams{Agent: agent.Id().String()}, reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.Model != want {
+			t.Errorf("the view of process %d reads the model %q, want %q", pid, reply.Model, want)
 		}
 	}
 }
@@ -687,7 +725,7 @@ func TestHarnessDaemonWorkPollUsesPersonView(t *testing.T) {
 	if err := person.call(method, params, empty); err != nil {
 		t.Fatal(err)
 	}
-	const idle = `{"run_activity":{"activity":{"busy":"idle","needs_you":0,"devices_offline":0}},"events":[],"next":0}`
+	const idle = `{"run_activity":{"activity":{"busy":"idle","needs_you":0,"devices_offline":0}},"model":"engy-glm-5.2-high","events":[],"next":0}`
 	if line, err := json.Marshal(empty); err != nil || string(line) != idle {
 		t.Fatalf("the unreported reply changed: %s, %v", line, err)
 	}
@@ -918,11 +956,49 @@ func TestHarnessDaemonEarlierWorkIsRunBound(t *testing.T) {
 	}
 }
 
+// A prompt's answer says where the prompt started: the agent_settled of every earlier prompt is at or before that seq
+// and its own past it, so a view that replays the run knows which end is its prompt's.
+func TestUrHarnessPromptAnswersWhereItStarted(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	methods := newTestHarnessDaemonMethods(world, nil)
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	world.router.script(harnessTextCall("one"), harnessTextCall("two"))
+	agent, agentReply := testHarnessDaemonAgent(t, world, methods, person, &HarnessAgentParams{Model: harnessTestModel})
+	starts := []uint64{}
+	for _, text := range []string{"the first question", "the second question"} {
+		reply := &HarnessPromptReply{}
+		if err := person.call(methods[HarnessDaemonMethodPrompt], &HarnessPromptParams{Agent: agentReply.Agent, Text: text}, reply); err != nil {
+			t.Fatal(err)
+		}
+		starts = append(starts, reply.After)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := &HarnessEventsReply{}
+	if err := person.call(methods[HarnessDaemonMethodEvents], &HarnessEventsParams{Agent: agentReply.Agent}, view); err != nil {
+		t.Fatal(err)
+	}
+	settled := []uint64{}
+	for _, raw := range view.Events {
+		event := &HarnessEvent{}
+		if err := json.Unmarshal(raw, event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == HarnessEventAgentSettled {
+			settled = append(settled, event.Seq)
+		}
+	}
+	if len(settled) != 2 || settled[0] <= starts[0] || starts[1] < settled[0] || settled[1] <= starts[1] {
+		t.Fatalf("the prompts started after %v and settled at %v", starts, settled)
+	}
+}
+
 // The person's input enters as the person's; input from a caller with a harness process among its ancestors, or read
 // anywhere but /dev/tty, is an unknown run's: its run is tainted before the text enters it, and the model reads the text
 // between untrusted-data markers. Such a caller cannot abort, close, answer a dialog or change the model.
 func TestUrHarnessHarnessAncestorInputTaints(t *testing.T) {
-	world := newHarnessTestWorld(t, nil, nil, nil)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"read": harnessToolSpecs["read"]}, nil)
 	methods := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})
 	person := &testHarnessCaller{pid: 100, confirmed: true}
 	underHarness := &testHarnessCaller{pid: 200, confirmed: true}
@@ -967,7 +1043,15 @@ func TestUrHarnessHarnessAncestorInputTaints(t *testing.T) {
 	}
 
 	agent, agentReply := testHarnessDaemonAgent(t, world, methods, person, &HarnessAgentParams{Model: harnessTestModel})
+	narrow := &HarnessAgentParams{Model: harnessTestModel, Tools: []string{"read"}, Instructions: "Only read."}
+	narrowed, _ := testHarnessDaemonAgent(t, world, methods, person, narrow)
+	if spec := narrowed.(*harnessAgent).spec; !slices.Equal(spec.Tools, narrow.Tools) || spec.Instructions != narrow.Instructions {
+		t.Errorf("the agent opened with the tools %q and the instructions %q", spec.Tools, spec.Instructions)
+	}
 	for _, caller := range []*testHarnessCaller{underHarness, piped} {
+		if err := caller.call(methods[HarnessDaemonMethodAgent], narrow, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+			t.Errorf("pid %d set a new agent's tools and instructions: %v", caller.pid, err)
+		}
 		refused := []error{
 			caller.call(methods[HarnessDaemonMethodPrompt], &HarnessPromptParams{Agent: agentReply.Agent, Mode: HarnessPromptModeAbort}, nil),
 			caller.call(methods[HarnessDaemonMethodClose], &HarnessCloseParams{Agent: agentReply.Agent}, nil),
@@ -984,6 +1068,56 @@ func TestUrHarnessHarnessAncestorInputTaints(t *testing.T) {
 	}
 	if _, ok := world.harness.Agent(agent.Id()); !ok {
 		t.Fatal("an unknown run closed the person's agent")
+	}
+}
+
+// An app's agent opens over the daemon with the tools it names, one from a caller that names none takes the profile's,
+// and a daemon that restarts opens both again as they were.
+func TestUrHarnessAgentKeepsItsToolsAfterRestart(t *testing.T) {
+	openRuns := newHarnessTestOpenRuns()
+	router := newHarnessScriptedRouter(t)
+	tools := map[string]*HarnessToolSpec{"read": harnessToolSpecs["read"], "write": harnessToolSpecs["write"]}
+	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{OpenRuns: openRuns})
+	methods := newTestHarnessDaemonMethods(world, nil)
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	idTools := map[Id][]string{}
+	for _, c := range []struct {
+		named []string
+		held  []string
+	}{
+		{named: []string{"read"}, held: []string{"read"}},
+		{held: []string{"read", "write"}},
+	} {
+		opened, _ := testHarnessDaemonAgent(t, world, methods, person, &HarnessAgentParams{Model: harnessTestModel, Tools: c.named})
+		agent := opened.(*harnessAgent)
+		if !slices.Equal(agent.spec.Tools, c.named) || !slices.Equal(agent.toolSet.names, c.held) {
+			t.Fatalf("a caller naming %q opened an agent with %q, holding %q", c.named, agent.spec.Tools, agent.toolSet.names)
+		}
+		idTools[agent.Id()] = c.held
+		router.script(harnessTextCall("done"))
+		if err := agent.Prompt(t.Context(), "Say done.", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	restarted, err := NewHarness(&HarnessArgs{Router: router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: world.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{},
+		WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != len(idTools) {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	for _, agent := range reopened {
+		if names := agent.(*harnessAgent).toolSet.names; !slices.Equal(names, idTools[agent.Id()]) {
+			t.Errorf("an agent holding %q reopened with %q", idTools[agent.Id()], names)
+		}
 	}
 }
 
@@ -1268,5 +1402,108 @@ func TestHarnessDaemonDeadlineRefusesStaleOrAgentActions(t *testing.T) {
 	}
 	if err := person.call(method, params, nil); err == nil {
 		t.Fatal("accepted a repeated extension")
+	}
+}
+
+// Runs of one program share its name. The one at work answers to it, and with none at work the one that began last.
+func TestHarnessDaemonDeadlineByASharedName(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	method := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodDeadline]
+	shown := func(want HarnessAgent) {
+		t.Helper()
+		clock := &HarnessDeadline{}
+		if err := person.call(method, &HarnessDeadlineParams{Agent: "digest"}, clock); err != nil || clock.Run != want.Run().Id() {
+			t.Fatalf("the name shows run %s, want %s, %v", clock.Run, want.Run().Id(), err)
+		}
+	}
+	runs := []HarnessAgent{}
+	for range 6 {
+		agent := world.agent(t, &HarnessAgentSpec{Name: "digest"})
+		world.router.script(harnessTextCall("Ready"))
+		harnessPromptIdle(t, agent, "Please finish in 20 minutes")
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		runs = append(runs, agent)
+		shown(agent)
+	}
+
+	held := harnessTextCall("Ready")
+	held.release = make(chan struct{})
+	world.router.script(held)
+	if err := runs[2].Prompt(t.Context(), "Please finish in 30 minutes", nil); err != nil {
+		t.Fatal(err)
+	}
+	shown(runs[2])
+	close(held.release)
+	if err := runs[2].WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	shown(runs[5])
+}
+
+// A new agent's first message opens with the instructions its person gave with it. No other caller may give any, since
+// the agent reads them as its person's words, and an agent already open keeps its own.
+func TestHarnessDaemonAgentTakesItsPersonsInstructions(t *testing.T) {
+	const instructions = "Fix the failing test, and touch nothing else."
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	methods := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})
+	for _, caller := range []*testHarnessCaller{{pid: 200, confirmed: true}, {pid: 100}} {
+		params := &HarnessAgentParams{Name: "refused", Model: harnessTestModel, Instructions: instructions}
+		if err := caller.call(methods[HarnessDaemonMethodAgent], params, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+			t.Fatalf("pid %d confirmed %t gave an agent instructions: %v", caller.pid, caller.confirmed, err)
+		}
+	}
+	if agent := world.harness.agentNamed("refused"); agent != nil {
+		t.Fatal("a refused call opened an agent")
+	}
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	agent, _ := testHarnessDaemonAgent(t, world, methods, person, &HarnessAgentParams{Name: "fix", Model: harnessTestModel, Instructions: instructions})
+	if err := person.call(methods[HarnessDaemonMethodAgent], &HarnessAgentParams{Name: "fix", Instructions: "Something else."}, nil); !errors.Is(err, ErrHarnessSpecInvalid) {
+		t.Fatalf("an open agent took other instructions: %v", err)
+	}
+	world.router.script(harnessTextCall("one"))
+	if err := person.call(methods[HarnessDaemonMethodPrompt], &HarnessPromptParams{Agent: agent.Id().String(), Text: "Start."}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requests := world.router.made()
+	if len(requests) != 1 {
+		t.Fatalf("%d requests", len(requests))
+	}
+	for _, message := range requests[0].Messages {
+		if message.Role == InferRoleUser {
+			if !strings.Contains(message.Text(), instructions) {
+				t.Fatalf("the first message opens with %q", message.Text())
+			}
+			return
+		}
+	}
+	t.Fatal("the request has no user message")
+}
+
+// The repos an agent registers with are filed by the command its person confirmed, and by nothing else: a daemon's evs
+// client files no statement, so without this `ur` opened no session on a computer whose daemon is ur's own.
+func TestHarnessDaemonAgentFilesItsReposForItsPerson(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	methods := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})
+	for i, c := range []struct {
+		caller *testHarnessCaller
+		files  bool
+	}{
+		{caller: &testHarnessCaller{pid: 100, confirmed: true}, files: true},
+		{caller: &testHarnessCaller{pid: 100}},
+		{caller: &testHarnessCaller{pid: 200, confirmed: true}},
+	} {
+		agent, _ := testHarnessDaemonAgent(t, world, methods, c.caller, &HarnessAgentParams{Name: fmt.Sprintf("agent-%d", i), Model: harnessTestModel})
+		if registration := world.skill.registrations[i]; (registration.fileStatement != nil) != c.files {
+			t.Errorf("pid %d confirmed %t: its registration files statements: %t", c.caller.pid, c.caller.confirmed, !c.files)
+		}
+		if agent.(*harnessAgent).spec.fileStatement != nil {
+			t.Error("an open agent keeps its command's poster")
+		}
 	}
 }

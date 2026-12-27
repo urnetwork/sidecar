@@ -152,13 +152,17 @@ func (self *EvsClient) CatchUpRef(ctx context.Context, through *protocol.RefHead
 		return HeadCheckCatchUpForked, ErrEvsHeadForked
 	}
 	raised := &EvsPin{RepoId: repoId, RefId: refId, Version: through.GetVersion(), Chain: [sha256.Size]byte(reached), PinnedAt: self.clock.Now()}
+	head := &EvsVerifiedHead{
+		RepoId: repoId, RefId: refId, Version: raised.Version, Chain: raised.Chain, FromVersion: fromVersion, Statements: walked,
+	}
+	if evsCacheDestroyed != nil {
+		evsCacheDestroyed(self, head)
+	}
 	if err := self.pins.Raise(raised); err != nil {
 		return HeadCheckCatchUpUnserved, err
 	}
 	// the statements walked pass the pin: the ref's subscriptions raise their changes (evs_subscribe.go's marks row)
-	self.subscriber.notePinned(&EvsVerifiedHead{
-		RepoId: repoId, RefId: refId, Version: raised.Version, Chain: raised.Chain, FromVersion: fromVersion, Statements: walked,
-	})
+	self.subscriber.notePinned(head)
 	return HeadCheckCaughtUp, nil
 }
 

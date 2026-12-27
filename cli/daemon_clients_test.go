@@ -17,8 +17,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -247,6 +249,37 @@ func TestDaemonBuildsEachNetworksClients(t *testing.T) {
 	}
 }
 
+// Each generation asks for all its groups' state once as it attaches, rather than an hour later: the notices of its start
+// may have come before it listened, and here none come at all, its dispatcher having no push client.
+func TestDaemonAsksForItsGroupsStateAsEachGenerationAttaches(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	running := world.host(world.networks[0], nil)
+	world.standing(running, world.networks[0])
+	clients := testUrClientsOf(running)
+	_, hints, err := clients.intake()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := make(chan struct{}, 1)
+	hints.AddResync(func(ctx context.Context) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+	})
+	component := &urNetworkClientsComponent{clients: clients}
+	for generation := range 2 {
+		if err := component.Attach(&sidecar.SidecarEnv{Ctx: world.ctx, Subprotocol: &sidecar.Subprotocol{}}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-asked:
+		case <-world.ctx.Done():
+			t.Fatalf("generation %d asked for nothing: %v", generation, world.ctx.Err())
+		}
+	}
+}
+
 // urDaemonEvsClient refuses a network whose follower refused its log, naming the refusal, and git's service through the
 // daemon answers that network's session with git's ERR line saying so; a standing network's session goes to its own
 // evs client's git service, which answers with its local tier's own reason where evs serves nothing, its mount's hooks
@@ -306,6 +339,20 @@ func TestDaemonEvsClientWaitsForTheFollowerToStand(t *testing.T) {
 	if !strings.Contains(answer, "ERR ur: the repo cannot be read from evs now") {
 		t.Fatalf("the standing network's session: %q", answer)
 	}
+	// a daemon git itself started still reads its log again when git asks: the session waits for it
+	build, asked := urDaemonEvsClient, 0
+	t.Cleanup(func() { urDaemonEvsClient = build })
+	urDaemonEvsClient = func(running *sidecar.Sidecar) (*sidecar.EvsClient, error) {
+		asked += 1
+		if asked == 1 {
+			return nil, fmt.Errorf("%w (catching_up)", errUrEvsNotFollowing)
+		}
+		return build(running)
+	}
+	if answer := session(goodSidecar); asked != 2 || !strings.Contains(answer, "ERR ur: the repo cannot be read from evs now") {
+		t.Fatalf("the session of a daemon that catches up, asked %d times: %q", asked, answer)
+	}
+	urDaemonEvsClient = build
 	client, err := urDaemonEvsClient(goodSidecar)
 	if err != nil {
 		t.Fatal(err)
@@ -411,6 +458,36 @@ func TestDaemonReadsBaseOneAtTheStartsState(t *testing.T) {
 	}
 }
 
+// What the root package asks of a key client beside GkmClient reaches this host's group client, whose answer before it is
+// built is that it is unavailable: a client that lacked one of them passed for one with nothing to do, so no computer took
+// the group of a repo it had moved, vouched for the keys that a lost phone had moved in, or handed an inbox's key on.
+func TestDaemonKeyClientPassesOnWhatAMergeAndAnInboxAsk(t *testing.T) {
+	ctx, repoId := t.Context(), sidecar.NewId()
+	var keys sidecar.GkmClient = &urNetworkGkm{clients: &urNetworkClients{closed: true}}
+	moved, ok := keys.(sidecar.GkmMovedKeys)
+	if !ok {
+		t.Fatal("the daemon's key client does nothing about a merge's keys")
+	}
+	if _, err := moved.AdoptReform(ctx, repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("a moved group with no group client: %v", err)
+	}
+	if _, owed, err := moved.MovedFormOwed(ctx, nil, repoId); owed || !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("who vouches with no group client: %t, %v", owed, err)
+	}
+	if err := moved.VouchMovedForm(ctx, repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("a vouch with no group client: %v", err)
+	}
+	inbox, ok := keys.(interface {
+		HandOnRepoKey(ctx context.Context, repoId sidecar.Id) (bool, error)
+	})
+	if !ok {
+		t.Fatal("the daemon's key client hands no inbox's key on")
+	}
+	if handed, err := inbox.HandOnRepoKey(ctx, repoId); handed || !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("a key handed on with no group client: %t, %v", handed, err)
+	}
+}
+
 // Member devices, ephemeral devices and tagged agents all use the stock KeyDelivery client.
 func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
 	world := newTestUrFollowWorld(t, 3)
@@ -481,5 +558,111 @@ func TestDaemonKeyClientHearsOfARemovalPastAHold(t *testing.T) {
 	}
 	if sidecar.GkmAuthNewer(after, after) || sidecar.GkmAuthNewer(held, after) || !sidecar.GkmAuthNewer(after, held) || !sidecar.GkmAuthNewer(held, nil) {
 		t.Fatal("the state without the device is no newer one")
+	}
+}
+
+// A state that counts who looks for a repo in it.
+type testUrRepoCountView struct {
+	sidecar.GkmAuthView
+	reads atomic.Int64
+}
+
+func (self *testUrRepoCountView) Repo(repoId sidecar.Id) *protocol.AclRepo {
+	self.reads.Add(1)
+	return nil
+}
+
+// Once the group client is built each of those calls is its to answer, here as one of a process that does not hold the
+// network's state.
+func TestDaemonKeyClientsAnswersAreItsGroupClients(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	world.standing(running, network)
+	api, _, err := testUrClientsOf(running).intake()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := running.GkmGroupClientArgs(api, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.HoldsState = func() bool { return false }
+	group, err := sidecar.NewGkmGroupClient(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, repoId, keys := world.ctx, network.ConfigRepoId(), &urNetworkGkm{clients: &urNetworkClients{group: group}}
+	_, adoptErr := keys.AdoptReform(ctx, repoId)
+	_, handErr := keys.HandOnRepoKey(ctx, repoId)
+	for what, err := range map[string]error{"a moved group": adoptErr, "a vouch": keys.VouchMovedForm(ctx, repoId), "a key handed on": handErr} {
+		if err == nil || !strings.Contains(err.Error(), "does not hold the network's state") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	state := &testUrRepoCountView{}
+	if _, owed, err := keys.MovedFormOwed(ctx, state, repoId); owed || err != nil || state.reads.Load() == 0 {
+		t.Errorf("who vouches: %t, %v, the state read %d times", owed, err, state.reads.Load())
+	}
+}
+
+// A follower's rows-only state, at a position of its own, that counts who asks for it.
+type testUrUnconfirmedView struct {
+	sidecar.GkmAuthView
+	version uint64
+	reads   atomic.Int64
+}
+
+func (self *testUrUnconfirmedView) Pin() *bridge.AuthPin {
+	self.reads.Add(1)
+	return &bridge.AuthPin{Version: self.version, Chain: make([]byte, sha256.Size)}
+}
+
+// A standing device's key client passes a rows-only state past the one it stands on to its group client, which takes a
+// newer config key at it, and goes on answering from the state it verified. One it stands on already goes no further.
+func TestDaemonPassesAStateAheadToItsGroupClientAlone(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	world.standing(running, network)
+	clients := testUrClientsOf(running)
+	if _, err := clients.groupClient(); err != nil {
+		t.Fatal(err)
+	}
+	stands := clients.gkm.newestState()
+	if stands == nil {
+		t.Fatal("a standing device's key client holds no verified state")
+	}
+	reached := &testUrUnconfirmedView{GkmAuthView: stands, version: stands.Pin().GetVersion()}
+	clients.gkm.AuthUnconfirmed(reached, network.ConfigRepoId())
+	ahead := &testUrUnconfirmedView{GkmAuthView: stands, version: stands.Pin().GetVersion() + 1}
+	clients.gkm.AuthUnconfirmed(ahead, network.ConfigRepoId())
+	if reached.reads.Load() != 1 || ahead.reads.Load() < 2 {
+		t.Errorf("the group client was passed the state reached (%d reads) or not the one ahead (%d)", reached.reads.Load(), ahead.reads.Load())
+	}
+	if state, _, confirmed := clients.gkm.joiningState(); state != stands || !confirmed {
+		t.Errorf("the key client answers another state than the one it verified, confirmed %t", confirmed)
+	}
+}
+
+// git runs a mount's hooks in a cleaned environment, so the hook is told where its daemon's socket is: without it a
+// push to a mount finds no daemon wherever the socket is under the session's own directory (STORE-1 island).
+func TestUrGitHookIsToldWhereTheDaemonsSocketIs(t *testing.T) {
+	directory := t.TempDir()
+	name := "XDG_RUNTIME_DIR"
+	if runtime.GOOS == "darwin" {
+		name = "TMPDIR"
+	}
+	t.Setenv(name, directory)
+	command, environment := urDaemonGitHookCommand("/opt/ur/bin/ur", "work")
+	if !slices.Equal(command, []string{"/opt/ur/bin/ur", "git-hook"}) {
+		t.Fatalf("the hook runs %q", command)
+	}
+	want := []string{"UR_INSTANCE=work", name + "=" + directory}
+	if runtime.GOOS == "windows" {
+		want = want[:1]
+	}
+	if !slices.Equal(environment, want) {
+		t.Fatalf("the hook runs in %q, want %q", environment, want)
 	}
 }

@@ -173,6 +173,9 @@ func (self *agentWorkActivity) parallelAt(at, started time.Time, previous *Harne
 		waits[cause] = total
 	}
 	for _, wait := range clock.open {
+		if wait.within {
+			continue
+		}
 		elapsed := max(time.Duration(0), at.Sub(wait.Started))
 		waits[wait.Cause] += min(time.Duration(math.MaxInt64)-waits[wait.Cause], elapsed)
 	}
@@ -212,6 +215,23 @@ func (self *harnessAgent) parallelMeter(at time.Time) *HarnessParallelMeter {
 func (self *HarnessEvent) ParallelMeter() *HarnessParallelMeter {
 	meter := &HarnessParallelMeter{}
 	if self.Type != HarnessEventUsage || !self.Decode("parallel", meter) || !meter.valid() {
+		return nil
+	}
+	return meter
+}
+
+// The run's parallel counters as this message was made: a tool result's turn meter holds them, and so does the usage of a
+// response that called no tool, which no result follows.
+func (self *HarnessPiMessage) ParallelMeter() *HarnessParallelMeter {
+	var meter *HarnessParallelMeter
+	if turn := self.TurnMeter(); turn != nil {
+		meter = turn.Parallel
+	} else if self.Role() == HarnessPiRoleAssistant {
+		if response := harnessResponseUsageOf(self); response != nil {
+			meter = response.Parallel
+		}
+	}
+	if !meter.valid() {
 		return nil
 	}
 	return meter

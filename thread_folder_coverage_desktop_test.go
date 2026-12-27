@@ -21,7 +21,7 @@ func TestThreadFolderCoverageSnapshot(t *testing.T) {
 	}
 	core, _ := newTestRemoteHarnessRoster(t)
 	holder := core.Identity().SidecarId
-	host := &harnessSidecarThreads{sidecar: core}
+	host := &harnessSidecarThreads{sidecar: core, clock: core.settings.ClockOrReal()}
 	register := func() *fileFolder {
 		canonical, anchor, err := fileFolderAnchor(path, home)
 		if err != nil {

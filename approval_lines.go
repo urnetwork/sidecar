@@ -329,6 +329,7 @@ const (
 	ApprovalWordProgramNew      = "program_not_trusted"
 	ApprovalWordFromContainer   = "from_container"
 	ApprovalWordFromEnclave     = "from_enclave"
+	ApprovalWordFromAssistant   = "from_assistant"
 	ApprovalWordReadsUnseen     = "reads_unseen"
 	// The same line of a program's request that needs no reason but its schedule.
 	ApprovalWordScheduled = "scheduled"
@@ -488,7 +489,7 @@ var approvalLineKinds = []SidecarActionKind{
 	SidecarActionComputeBudgetRaise,
 	SidecarActionCalendarWrite,
 	SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete, SidecarActionRestore,
-	SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange,
+	SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionAssistantUse, SidecarActionGivenFolderChange,
 	SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish,
 	SidecarActionPublish, SidecarActionListen, SidecarActionForward, SidecarActionExpose, SidecarActionEgressChange,
 	SidecarActionAccessRequest, SidecarActionSupportSend,
@@ -499,17 +500,18 @@ var approvalLineKinds = []SidecarActionKind{
 // every leg this one is on (RunTaintUntrustedProgram, RunTaintEnclaveContainer, attachedEnclaveReasons,
 // ServiceTaintSession).
 var approvalLineReasons = map[string]string{
-	string(RunTaintUntrustedData): ApprovalWordReadOutside,
-	string(RunTaintWebTool):       ApprovalWordWebTool,
-	string(RunTaintCoverageLapse): ApprovalWordUnwatched,
-	string(RunTaintConfigChanged): ApprovalWordSettingsChanged,
-	string(RunTaintInherited):     ApprovalWordSameProgram,
-	string(RunTaintFileMissing):   ApprovalWordRecordUnread,
-	"untrusted_program":           ApprovalWordProgramNew,
-	"enclave_container":           ApprovalWordFromContainer,
-	"enclave_request":             ApprovalWordFromEnclave,
-	"mcp_session":                 ApprovalWordReadsUnseen,
-	approvalScheduledScopeReason:  ApprovalWordScheduled,
+	string(RunTaintUntrustedData):    ApprovalWordReadOutside,
+	string(RunTaintWebTool):          ApprovalWordWebTool,
+	string(RunTaintCoverageLapse):    ApprovalWordUnwatched,
+	string(RunTaintConfigChanged):    ApprovalWordSettingsChanged,
+	string(RunTaintInherited):        ApprovalWordSameProgram,
+	string(RunTaintFileMissing):      ApprovalWordRecordUnread,
+	"untrusted_program":              ApprovalWordProgramNew,
+	"enclave_container":              ApprovalWordFromContainer,
+	"enclave_request":                ApprovalWordFromEnclave,
+	string(RunTaintOutsideAssistant): ApprovalWordFromAssistant,
+	"mcp_session":                    ApprovalWordReadsUnseen,
+	approvalScheduledScopeReason:     ApprovalWordScheduled,
 }
 
 // What a version-2 write says of a file's earlier versions (§11.7): keeping them is unset, as every file has it.

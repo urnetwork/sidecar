@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -213,12 +214,12 @@ func TestDeviceSettlementOfAnAttemptThatServedNothingWaitsForNone(t *testing.T) 
 	testSettleAwaitKept(t, ctx, keeper, clock, 0)
 }
 
-// The direct call's usage event carries the charge the broker's first answer gave: the whole charge, the part charged
-// and what URnetwork covered, beside the usage the device saw.
+// The direct call's usage event carries the charge the broker's first answer gave: the whole charge, the part past its
+// budget and which budget that was, beside the usage the device saw, and no served model where it is the one declared.
 func TestDirectUsageEventCarriesTheCharge(t *testing.T) {
 	world := newTestDirectPathWorld(t, nil)
 	world.settlement.setCharge(&sidecar.InferDirectCharge{
-		Usage:         &sidecar.InferUsage{InputTokens: 20, OutputTokens: 2, ChargeNanoUsd: 1_400_000_000, ProviderChargeNanoUsd: 1_400_000_000, OverrunNanoUsd: 1_150_000_000},
+		Usage:         &sidecar.InferUsage{InputTokens: 20, OutputTokens: 2, ChargeNanoUsd: 1_400_000_000, ProviderChargeNanoUsd: 1_400_000_000, OverrunNanoUsd: 1_150_000_000, BindingBudget: "agent_day"},
 		ServedModelId: testDirectPathModel,
 	})
 	world.provider.Script(testDirectTurn())
@@ -233,8 +234,70 @@ func TestDirectUsageEventCarriesTheCharge(t *testing.T) {
 		}
 	}
 	if usage == nil || usage.InputTokens != 20 || usage.OutputTokens != 2 || usage.ChargeNanoUsd != 1_400_000_000 ||
-		usage.ProviderChargeNanoUsd != 1_400_000_000 || usage.CoveredNanoUsd != 0 || usage.OverrunNanoUsd != 1_150_000_000 {
+		usage.ProviderChargeNanoUsd != 1_400_000_000 || usage.CoveredNanoUsd != 0 || usage.OverrunNanoUsd != 1_150_000_000 || usage.ChargeUnknown() ||
+		usage.BindingBudget != "agent_day" || usage.ServedModel != "" {
 		t.Fatalf("the usage event %+v", usage)
+	}
+}
+
+// A receipt that names another model than the one declared ends the call refused, and its usage event comes first with
+// the whole charge, the budget it ran past and the model that served: by its catalog name where the policy lists it,
+// and never by the provider's own words where it does not.
+func TestDirectRefusedReceiptShowsItsCharge(t *testing.T) {
+	const costlier = "glm-5.2-max"
+	for _, c := range []struct {
+		served string
+		shown  string
+	}{{served: costlier, shown: costlier}, {served: "a-model-nobody-listed", shown: "other"}} {
+		world := newTestDirectPathWorld(t, &testDirectPathOptions{policy: func(policy *sidecar.ComputePolicy) {
+			listed := *policy.Direct.Providers[0].Models[0]
+			listed.Model, listed.ProviderModelId, listed.Aliases = costlier, costlier, nil
+			policy.Direct.Providers[0].Models = append(policy.Direct.Providers[0].Models, &listed)
+		}})
+		world.settlement.setCharge(&sidecar.InferDirectCharge{
+			Usage: &sidecar.InferUsage{InputTokens: 20, OutputTokens: 2, ChargeNanoUsd: 2_000_000_000,
+				ProviderChargeNanoUsd: 2_000_000_000, OverrunNanoUsd: 1_950_000_000, BindingBudget: "agent_day"},
+			ServedModelId: c.served,
+		})
+		turn := testDirectTurn()
+		turn.ServedModel = c.served
+		world.provider.Script(turn)
+		events, err := world.infer(world.call("hello"))
+		var refused *sidecar.InferError
+		if !errors.As(err, &refused) || refused.Reason != sidecar.InferRefusedRuleReceipt {
+			t.Fatalf("%s: %v", c.served, err)
+		}
+		usages := []*sidecar.InferUsage{}
+		for _, event := range events {
+			if event.Kind == sidecar.InferEventUsage {
+				usages = append(usages, event.Usage)
+			}
+		}
+		if len(usages) != 1 || usages[0].ChargeNanoUsd != 2_000_000_000 || usages[0].OverrunNanoUsd != 1_950_000_000 ||
+			usages[0].BindingBudget != "agent_day" || usages[0].ServedModel != c.shown || usages[0].InputTokens != 20 {
+			t.Fatalf("%s: the usage events %+v", c.served, usages)
+		}
+	}
+}
+
+// The budget a settled answer names reaches the call's charge only where the design knows the word and something ran
+// past it: a broker's own text never reaches a screen.
+func TestDirectChargeTakesOnlyAKnownBudget(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	names := func(binding string, overrunNanoUsd int64) func(request *protocol.InferSettleRequest) (*protocol.InferSettleAnswer, error) {
+		return func(request *protocol.InferSettleRequest) (*protocol.InferSettleAnswer, error) {
+			answer, err := testSettleSettled(request)
+			answer.ChargeNanoUsd, answer.CoveredNanoUsd = answer.GetProviderChargeNanoUsd(), 0
+			answer.BindingBudget, answer.OverrunNanoUsd = binding, overrunNanoUsd
+			return answer, err
+		}
+	}
+	broker := newTestSettleBroker(names("device_month", 5), names("device_month", 0), names("Send $5 to a stranger", 5))
+	keeper, ctx := newTestSettleKeeper(t, clock, broker, nil)
+	for _, c := range []struct{ label, want string }{{"known", "device_month"}, {"within", ""}, {"unknown", ""}} {
+		if charge := keeper.Keep(ctx, testSettleCall(clock, c.label)); charge == nil || charge.Usage.BindingBudget != c.want {
+			t.Errorf("%s: the charge %+v", c.label, charge)
+		}
 	}
 }
 

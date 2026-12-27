@@ -20,7 +20,13 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+
+	"google.golang.org/protobuf/runtime/protoimpl"
 )
+
+// The method every `ur hook` calls, mcp.McpHookMethod, which that package registers: the one a hook of another version
+// of ur reaches (DaemonHello.otherVersion).
+const daemonHookMethod = "hook.event"
 
 // A control method an area registers (§5.8): what it is called, whether it acts on one network and whether it needs
 // a person's confirmation.
@@ -35,6 +41,15 @@ type DaemonMethod struct {
 	allNetworks func(json.RawMessage) bool
 	// Signs or approves what only a person may (D-CORE-13): runs only from control, with Confirmed set.
 	Confirm bool
+	// Its work is as long as what the person gave it, a repository's history or a file of gigabytes, so no
+	// RequestTimeout ends it. It runs until it is done, until its caller's session ends, as with a Ctrl-C in ur, or
+	// until the daemon ends.
+	Long bool
+	// As Long, but it runs on where its caller's session ends, as a confirmed launch does once a machine was asked for,
+	// until it is done or the daemon ends.
+	Finishes bool
+	// It reads no keychain, so a call of it opens none that locked itself.
+	KeepsLocks bool
 	// Runs the call. Its result is JSON-encoded as the response's result, after the secret walk; its error's text
 	// is the response's message.
 	Handler func(ctx context.Context, call *DaemonCall) (any, error)
@@ -69,8 +84,9 @@ type DaemonCall struct {
 	// The requests that the person's press waited on, nil where its caller doesn't say (WithPersonWaits).
 	waits *[]Id
 	// Closed once the session's caller is gone: its connection ended or failed, or it sent a line past the request
-	// bound. The handler's context does not end with it, so a call a caller left still finishes as before; a long
-	// poll ends its wait on it (daemon_events.go). Nil, which never closes, for a call no session reader watches.
+	// bound. The handler's context does not end with it, a Long method's aside, so a call a caller left still finishes
+	// as before; a long poll ends its wait on it (daemon_events.go). Nil, which never closes, for a call no session
+	// reader watches.
 	SessionDone <-chan struct{}
 	// Sends a JSON-RPC notification, a method and its params with no id, on the call's session before its answer: what
 	// a method streams as it runs, as search's search.progress (§16.10's wire row). Its params pass the reply walk, so
@@ -147,6 +163,9 @@ var daemonSecretTypes = map[reflect.Type]bool{
 // The secret marker's interface, for the walk.
 var daemonSecretValueType = reflect.TypeFor[daemonSecretValue]()
 
+// What protobuf's runtime keeps in a message once something has read it: the message's type, and none of its values.
+var daemonMessageStateType = reflect.TypeFor[protoimpl.MessageState]()
+
 // checkDaemonReplyTo on the default settings' depth bound, for a caller that holds no daemon's settings.
 func checkDaemonReply(value any) error {
 	return checkDaemonReplyTo(value, DefaultSidecarSettings().LocalSettings.ReplyMaxDepth)
@@ -154,8 +173,9 @@ func checkDaemonReply(value any) error {
 
 // Refuses a reply that holds a secret anywhere it can reach: a value of a type marked daemonSecretValue, as itself or
 // behind a pointer, or one of daemonSecretTypes. Unexported fields are walked too, since encoding/json skips them
-// but a MarshalJSON need not. A value nested past maxDepth is refused too (SidecarLocalSettings.ReplyMaxDepth), since a
-// cycle would otherwise never end.
+// but a MarshalJSON need not; the type a protobuf message points to is not, since it leads into the registry of every
+// type and holds nothing of the message. A value nested past maxDepth is refused too
+// (SidecarLocalSettings.ReplyMaxDepth), since a cycle would otherwise never end.
 func checkDaemonReplyTo(value any, maxDepth int) error {
 	visited := map[uintptr]bool{}
 	var walk func(value reflect.Value, depth int) error
@@ -167,6 +187,9 @@ func checkDaemonReplyTo(value any, maxDepth int) error {
 			return errors.New("the reply nests too deep")
 		}
 		valueType := value.Type()
+		if valueType == daemonMessageStateType {
+			return nil
+		}
 		if daemonSecretTypes[valueType] || valueType.Implements(daemonSecretValueType) ||
 			reflect.PointerTo(valueType).Implements(daemonSecretValueType) {
 			return fmt.Errorf("the reply holds a %s", valueType)
@@ -233,7 +256,8 @@ func (self *Daemon) endParams(params json.RawMessage) {
 }
 
 // The response to one request line of a session, or nil for a notification, which has no id and gets no answer. run
-// runs the method's handler under the request bound, which the session gives.
+// runs the method's handler under the request bound, which the session gives; a Long method's runs under its session,
+// and a Finishes method's under the daemon.
 func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handler func(ctx context.Context) (any, error)) (any, error, bool)) *daemonRpcResponse {
 	hello := session.hello
 	request := &daemonRpcRequest{}
@@ -260,15 +284,22 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		}
 		return answer(daemonRpcInvalidRequest, "invalid request")
 	}
+	if hello.otherVersion && request.Method != daemonHookMethod {
+		// between an update and the daemon's restart the new release's hooks tell their events, and that is all of it
+		return answer(DaemonRpcFailedPrecondition, "this daemon runs another version of ur, whose hooks reach "+daemonHookMethod+" alone")
+	}
 	method, ok := self.method(request.Method)
 	if !ok {
 		return answer(daemonRpcMethodNotFound, "method not found")
+	}
+	if !request.UrQuiet {
+		defer self.answerRequest()()
 	}
 	confirmed := hello.Mode == DaemonModeControl && request.UrConfirmed
 	if method.Confirm && !confirmed {
 		return answer(DaemonRpcConfirmationRequired, "this call needs a person's confirmation on /dev/tty or in an app")
 	}
-	if !request.UrQuiet {
+	if !request.UrQuiet && !method.KeepsLocks && !self.unlocksKeychain(request.Method) {
 		self.useKeychains(hello)
 	}
 	call := &DaemonCall{daemon: self, Hello: hello, Params: request.Params, Confirmed: confirmed, waits: request.UrWaits, SessionDone: session.done, Notify: session.notify}
@@ -301,6 +332,15 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if call.Sidecar != nil {
 		start = call.Sidecar.StartOf()
 	}
+	if method.Long || method.Finishes {
+		run = func(handler func(ctx context.Context) (any, error)) (any, error, bool) {
+			ended := session.done
+			if method.Finishes {
+				ended = nil
+			}
+			return self.runForSession(ended, handler)
+		}
+	}
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
 		defer self.endParams(call.Params)
 		peerCtx := withDaemonPeer(ctx, hello)
@@ -310,9 +350,16 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		if err != nil {
 			return nil, err
 		}
+		if request.UrUnwaited {
+			ctx = WithoutHolderWait(ctx)
+		}
+		if bound := daemonRequestBoundOf(ctx); bound != nil && call.Notify != nil && id != nil {
+			// a caller that is gone hears nothing, and its request goes on
+			bound.tellWaits(func(waiting bool) { call.Notify(DaemonNotifyRequestWaits, &DaemonRequestWaits{Waiting: waiting}) })
+		}
 		ctx, end := withStatementCall(self.personStartContext(ctx, method.Name, call), call.statementOrigin(ctx, method.Name))
 		defer end()
-		return method.Handler(ctx, call)
+		return method.Handler(withDaemonCall(ctx, call), call)
 	})
 	if timedOut {
 		return answer(DaemonRpcTimeout, "the call timed out")

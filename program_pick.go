@@ -92,8 +92,13 @@ func (self *ProgramList) SetPick(ctx context.Context, programId Id, pick *Progra
 		spec.Mentor, spec.Fallback = mentor, fallback
 		spec.MentorLabelAcknowledged = mentor != "" && acknowledged
 		replaces := version.EntryId
-		_, err = self.sources.Put(ctx, &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
-		return err
+		ref, err := self.sources.Put(ctx, &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
+		if err != nil || self.sources.Land == nil {
+			return err
+		}
+		// a run reads published versions alone: one started right after this answer would still take the model, and
+		// the price, the person just replaced
+		return self.sources.Land(ctx, []*RecordEntryRef{ref})
 	}
 	return ErrProgramInvalid
 }

@@ -112,7 +112,7 @@ func DaemonTeamAccessMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 				if err := decodeDaemonTeamAccessParams(call, &DaemonTeamAccessParams{}); err != nil {
 					return nil, err
 				}
-				return call.Sidecar.TeamAccess()
+				return call.Sidecar.ReadTeamAccess(ctx)
 			},
 		},
 		{

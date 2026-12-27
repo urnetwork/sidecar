@@ -42,6 +42,7 @@
 //	                private, changing the claims setting, a worker's announcement or ServiceSettings.directory, and
 //	                erasing directory items (16.11)
 //	drop            DROP pushes and their cancels (§11.7; D-MCP-32)
+//	outside         every repo but an ordinary one, for an assistant outside URnetwork (§51.9)
 //
 // Each refusal is an McpError of McpCodeRefused whose text names the row, never the target. Package-level functions
 // are safe for concurrent use: the table never changes.
@@ -136,6 +137,8 @@ type McpTarget struct {
 	// This general repo is the network's Team inbox, or the network could not say it is not (mcpTeamInbox): its
 	// inbox/ takes messages only (DESIGN-COMPUTE §20.4).
 	TeamInbox bool
+	// The call is an outside assistant's, which reaches ordinary repos only (outside_session.go).
+	Outside bool
 
 	// McpTargetStatement's: its type, and for an acl or bridge statement, whether the tool checked it is one of this
 	// sidecar's own-resource filings, or for an ApprovalDecision, whether it is the daemon's own harness decision.
@@ -242,6 +245,7 @@ func (self *McpCall) bindRecipientGuard(ctx context.Context) {
 
 // §16.6's table, in its order.
 var mcpGuardRows = []mcpGuardRow{
+	{refusal: errMcpOutsideRepo, refuses: (*McpTarget).outsideRepo},
 	{
 		refusal: NewMcpError(McpCodeRefused, "MCP never reaches a secret repo", false),
 		refuses: func(target *McpTarget) bool {

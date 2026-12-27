@@ -259,8 +259,11 @@ func TestRecordEntryTitleAndText(t *testing.T) {
 			title: "opened expose", text: "01\n8080\n192.0.2.0/24"},
 		{kind: RecordKindPublish, body: &protocol.PublishBody{Event: 2, Host: "app.example.com", Audience: 3},
 			title: "closed app.example.com", text: "app.example.com\n3"},
+		{kind: RecordKindReach, body: &protocol.ReachReceipt{Kind: 5, Relays: []string{"mx-1.example - -"}, StreamCount: 4, ByteCount: 4096},
+			title: "send", text: "mx-1.example - -\n4\n4096"},
+		// a forward's endpoint proves no relay, so the one its writer names is none of the receipt's (§16.8)
 		{kind: RecordKindReach, body: &protocol.ReachReceipt{Kind: 3, Relays: []string{"edge-1"}, StreamCount: 4, ByteCount: 4096},
-			title: "forward", text: "edge-1\n4\n4096"},
+			title: "forward", text: "4\n4096"},
 		{kind: RecordKindCoverage, body: &protocol.Coverage{Harness: "claude", Version: "2.1", Sources: []string{"hooks"}, Gaps: []string{"downtime:2"}},
 			title: "coverage", text: "claude\n2.1\nhooks\ndowntime:2"},
 		{kind: RecordKindRead, body: &protocol.ReadBody{Purpose: 2}, title: "read", text: "search"},

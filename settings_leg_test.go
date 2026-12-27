@@ -30,6 +30,10 @@ func testLegProtocolSettings(settings SidecarProtocolSettings) SidecarProtocolSe
 	if sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker {
 		ApplyMobileSidecarProtocolSettings(&settings)
 	}
+	if sidecarSettingsLeg == sidecarLegWorker {
+		// a browser alone asks again where its socket is refused (§6.8)
+		settings.UnhintedRefetchInterval = 15 * time.Second
+	}
 	return settings
 }
 
@@ -63,6 +67,10 @@ func TestMobileEvsSettingsMatchDesign(t *testing.T) {
 	want.MapperMobile = true
 	want.SubscribeBackground = false
 	want.SubscribeWakesOnly = true
+	want.NamesCacheByteCount = 32 * 1024 * 1024
+	want.NamesCacheWhere = "on this phone"
+	want.NamesHeldCount = 20_000
+	want.HolderStatementCount = 128
 	if *settings != *want {
 		t.Errorf("%+v, want %+v", *settings, *want)
 	}
@@ -88,13 +96,18 @@ func TestWorkerEvsSettingsMatchDesign(t *testing.T) {
 	settings := DefaultEvsSettings()
 	ApplyWorkerEvsSettings(settings)
 
-	// the defaults with one upload at a time and a Worker's shared reads written over them, so a value this leaves alone
-	// or one it should not touch both fail
+	// the defaults with one upload at a time, a names cache in bytes, fewer of a ref's statements read for an erasure's
+	// holders and a Worker's shared reads written over them, so a value this leaves alone or one it should not touch
+	// both fail
 	want := DefaultEvsSettings()
 	want.UploadConcurrency = 1
 	want.PartConcurrency = 1
 	want.MapUploadCount = 1
 	want.ReadShareByteCount = 4 * 1024 * 1024
+	want.NamesCacheByteCount = 32 * 1024 * 1024
+	want.NamesCacheWhere = "in this browser"
+	want.NamesHeldCount = 20_000
+	want.HolderStatementCount = 128
 	if *settings != *want {
 		t.Errorf("%+v, want %+v", *settings, *want)
 	}

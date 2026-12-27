@@ -61,7 +61,8 @@ func (self *programTemplateGuest) Tool(ctx context.Context, tool, version string
 	key := tool + "@" + version
 	pin := self.pins[key]
 	limit := self.settings.TemplateToolMaxByteCount
-	if limit <= 0 || pin == empty || !slices.ContainsFunc(self.checks, func(c ProgramTemplateCheck) bool { return c.Tool == tool && c.Version == version }) {
+	index := slices.IndexFunc(self.checks, func(c ProgramTemplateCheck) bool { return c.Tool == tool && c.Version == version })
+	if limit <= 0 || pin == empty || index < 0 {
 		return nil, empty, ErrProgramTemplateUnavailable
 	}
 	if err := self.current(ctx, Id{}); err != nil {
@@ -72,12 +73,15 @@ func (self *programTemplateGuest) Tool(ctx context.Context, tool, version string
 		if stream != nil {
 			_ = stream.Close()
 		}
-		return nil, empty, ErrProgramTemplateUnavailable
+		return nil, empty, templateRefused(err)
 	}
 	data, readErr := io.ReadAll(io.LimitReader(stream, limit+1))
 	closeErr := stream.Close()
-	if readErr != nil || closeErr != nil || len(data) == 0 || int64(len(data)) > limit || expected != pin || sha256.Sum256(data) != pin {
+	if readErr != nil || closeErr != nil {
 		return nil, empty, ErrProgramInvalid
+	}
+	if len(data) == 0 || int64(len(data)) > limit || expected != pin || sha256.Sum256(data) != pin {
+		return nil, empty, templateToolMismatch(self.checks[index])
 	}
 	if err := self.current(ctx, Id{}); err != nil {
 		return nil, empty, err
@@ -107,9 +111,19 @@ func (self *programTemplateGuest) ready() bool {
 // No additional flags, environment, checker version or command can be
 // supplied through a repository. Both paths turn telemetry off.
 func (self *programTemplateGuest) command(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) error {
+	if err := self.approved(ctx, check, pin, env); err != nil {
+		return err
+	}
+	return self.current(ctx, Id{})
+}
+
+// Whether the command is one of the release's, by its verified tool and in the one environment.
+func (self *programTemplateGuest) approved(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) error {
 	_, bounded := ctx.Deadline()
 	if !bounded || !self.ready() || pin == (ProgramSha256{}) || pin != self.verified[check.Tool+"@"+check.Version] ||
-		!slices.ContainsFunc(self.checks, func(allowed ProgramTemplateCheck) bool { return reflect.DeepEqual(check, allowed) }) {
+		!slices.ContainsFunc(self.checks, func(allowed ProgramTemplateCheck) bool {
+			return reflect.DeepEqual(check, allowed) || allowed.step() && templateStepOf(allowed, check)
+		}) {
 		return ErrProgramStandingNotCovered
 	}
 	want := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1"}
@@ -121,7 +135,7 @@ func (self *programTemplateGuest) command(ctx context.Context, check ProgramTemp
 	if !maps.Equal(want, env) {
 		return ErrProgramStandingNotCovered
 	}
-	return self.current(ctx, Id{})
+	return nil
 }
 
 // An unparseable or oversized check cannot yield a green result.
@@ -142,5 +156,6 @@ func (self *programTemplateGuest) output(ctx context.Context, data []byte, exit 
 func templateGuestCheck(check ProgramTemplateCheck) ProgramTemplateCheck {
 	check.Command = slices.Clone(check.Command)
 	check.Config = slices.Clone(check.Config)
+	check.Setup = cloneTemplateSetup(check.Setup)
 	return check
 }

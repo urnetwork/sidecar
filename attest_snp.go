@@ -67,17 +67,32 @@ import (
 	sevtrust "github.com/google/go-sev-guest/verify/trust"
 )
 
-// The MEASUREMENT report names, unverified: it only picks the document that vouches for the firmware, whose signature
-// and pin decide. Bytes that are no report refuse by their format.
-func attestSnpLaunchMeasurement(report []byte) ([]byte, error) {
-	if len(report) != sevabi.ReportSize {
-		return nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckFormat, "a report of %d bytes, where the ABI's is %d", len(report), sevabi.ReportSize)
+// The endorsement key a report's signer info names, empty for any other key.
+func attestSnpSigner(info sevabi.SignerInfo) string {
+	switch info.SigningKey {
+	case sevabi.VcekReportSigner:
+		return AttestSnpSignerVcek
+	case sevabi.VlekReportSigner:
+		return AttestSnpSignerVlek
 	}
-	parsed, err := sevabi.ReportToProto(report)
+	return ""
+}
+
+// The endorsement key a report says signed it, empty for bytes that are no report. It verifies nothing: a guest asks it
+// of its own report, to know whether the report needs the host's certificate table.
+func attestSnpReportSigner(reportBytes []byte) string {
+	if len(reportBytes) != sevabi.ReportSize {
+		return ""
+	}
+	report, err := sevabi.ReportToProto(reportBytes)
 	if err != nil {
-		return nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckFormat, "not an attestation report: %w", err)
+		return ""
 	}
-	return parsed.GetMeasurement(), nil
+	info, err := sevabi.ParseSignerInfo(report.GetSignerInfo())
+	if err != nil {
+		return ""
+	}
+	return attestSnpSigner(info)
 }
 
 // Verifies args.Report as §5.3's SEV-SNP block says (the file header): the claims of a report that passes every check,
@@ -145,13 +160,8 @@ func attestVerifySnp(ctx context.Context, args *attestSnpArgs) (*AttestSnpClaims
 	if err != nil {
 		return nil, refuse(AttestTeeCheckFormat, "the report's signer info: %w", err)
 	}
-	signer := ""
-	switch signerInfo.SigningKey {
-	case sevabi.VcekReportSigner:
-		signer = AttestSnpSignerVcek
-	case sevabi.VlekReportSigner:
-		signer = AttestSnpSignerVlek
-	default:
+	signer := attestSnpSigner(signerInfo)
+	if signer == "" {
 		return nil, refuse(AttestTeeCheckSignature, "a report no endorsement key signed")
 	}
 	chipId := report.GetChipId()

@@ -5,7 +5,7 @@
 //
 //   - The first RPC or stream per peer per HeadCheckInterval: a call this side makes, or a stream it
 //     opens (PROTO-M5-02 calls the hook), starts an exchange with that peer in the background, unless
-//     one ran within the interval, either way. The side that starts the RPC or stream runs it: one
+//     one ran within the interval, either way, the time this device slept counted. The side that starts the RPC or stream runs it: one
 //     exchange reconciles and witnesses on both sides, so the side that serves the request does not
 //     start a second. HeadCheck's own messages and Hello do not count. A restricted peer gets none, its
 //     session carrying no HeadCheck (D-PROTO-25); a paired device of another island does, and compares
@@ -18,10 +18,15 @@
 //     client comes from its standing Hello or from api's binding, checked against its admission before
 //     dialing; its Hello runs first, and a pick that fails it is skipped this round. Each call waits
 //     HeadCheckTimeout, and an own app host that leaves it unanswered is summoned through POST
-//     /sidecar/wake, once a WakeInterval (rpc_headcheck_wake.go). The round first runs HeadStopState's
+//     /sidecar/wake where this device needs its witness (rpc_headcheck_wake.go). The round first runs HeadStopState's
 //     round step, which asks claimants api is past due for and retries the highest UNVERIFIED pin.
-//   - At once when HeadStopState asks (RequestRound: the revoker's retries), but never closer than
-//     HeadCheckTimeout after the last round, so a burst of asks is one round.
+//   - A start's round that found no one to pick runs again, at once and once, when someone may be picked
+//     (HeadCheckEnv.AwaitCandidates): the transport attaches with the dispatcher, often before the state
+//     that names the peers has loaded, and the next round is an interval away. A start that picked
+//     someone, or an earlier round that did since, owes none.
+//   - At once when HeadStopState asks (RequestRound: the revoker's retries, a seal's or a clock check's
+//     where the device slept past the next round, and a seal's that is refused for want of a witness), but
+//     never closer than HeadCheckTimeout after the last round, so a burst of asks is one round.
 //
 // The random source is injected (HeadCheckEnv.Random), so a schedule is deterministic in a test. The run
 // loop takes the transport's ctx and waits on the dispatcher's clock.
@@ -140,19 +145,26 @@ func (self *headCheckTransport) requestRound() {
 }
 
 // Rounds at each start, each HeadCheckInterval and at each request, until the transport ends. A
-// request inside HeadCheckTimeout of the last round waits out the rest of it, so the loop never spins. No round
+// request inside HeadCheckTimeout of the last round waits out the rest of it, so the loop never spins; the round a
+// start still owes waits for nothing but someone to pick, and is owed once. No round
 // starts once the transport has ended, a timer or a request taken as it ended included, so the stop state takes no
 // round step and no act runs past the end, and an ended transport asks the clock for nothing.
 func (self *headCheckTransport) run() {
 	defer self.workers.Done()
+	owedCtx, settleOwed := context.WithCancel(self.ctx)
+	defer settleOwed()
+	// closed once the round this start still owes would pick someone; nil while none is owed
+	var owed <-chan struct{}
 	lastRound := time.Time{}
 	// select takes any of its ready cases at random: a case taken as the transport ended reads as the end
-	for self.ctx.Err() == nil {
+	for first := true; self.ctx.Err() == nil; first = false {
 		if !lastRound.IsZero() {
 			// the next round may start HeadCheckTimeout after the last, a wait for that time itself (QD-1425)
 			if roundAt := lastRound.Add(self.settings.HeadCheckTimeout); self.clock.Now().Before(roundAt) {
 				select {
 				case <-ClockAfterAt(self.clock, roundAt):
+				case <-owed:
+					owed = nil
 				case <-self.ctx.Done():
 				}
 				if self.ctx.Err() != nil {
@@ -161,10 +173,16 @@ func (self *headCheckTransport) run() {
 			}
 		}
 		lastRound = self.clock.Now()
-		self.round(self.ctx)
+		picked := self.round(self.ctx)
 		if self.ctx.Err() != nil {
 			// a transport that ended as the round ran asks the clock for nothing
 			return
+		}
+		if picked {
+			settleOwed()
+			owed = nil
+		} else if first {
+			owed = self.pickable(owedCtx)
 		}
 		// armed before the round is counted, so whoever waits on roundCount finds the next round's timer set
 		interval := self.clock.After(self.settings.HeadCheckInterval)
@@ -174,19 +192,38 @@ func (self *headCheckTransport) run() {
 		select {
 		case <-interval:
 		case <-self.roundRequests:
+		case <-owed:
+			owed = nil
+			lastRound = time.Time{}
 		case <-self.ctx.Done():
 		}
 	}
 }
 
-// One round: HeadStopState's round step and its acts, then an exchange with each pick, at once.
-func (self *headCheckTransport) round(ctx context.Context) {
-	testHookBarrier("rpc.head_check_round.before", self.stop.env.SidecarId.String())
-	defer testHookBarrier("rpc.head_check_round.after", self.stop.env.SidecarId.String())
-	step := self.stop.round()
-	self.runActs(ctx, step.acts)
-	self.prune()
-	self.pruneWakes()
+// Closed once a round would pick someone, unless ctx ends first. Nil where the env cannot tell.
+func (self *headCheckTransport) pickable(ctx context.Context) <-chan struct{} {
+	if self.env.AwaitCandidates == nil {
+		return nil
+	}
+	// any draw tells whether there is someone, and the env's own is the run loop's alone
+	first := func(n int) int { return 0 }
+	stands := make(chan struct{})
+	self.goWorker(func() {
+		if self.env.AwaitCandidates(ctx, func() bool { return 0 < len(self.picks(first).sidecarIds) }) {
+			close(stands)
+		}
+	})
+	return stands
+}
+
+// Whom a round exchanges with, and which of the candidates are this member's own.
+type headCheckPicks struct {
+	sidecarIds []Id
+	ownIds     map[Id]bool
+}
+
+// The picks of a round now, drawn by random.
+func (self *headCheckTransport) picks(random func(n int) int) *headCheckPicks {
 	// in the foreground, the first-choice own search indexer counts among the own picks (D-SDK-27)
 	var firstOwn *Id
 	if sidecarId, ok := self.subprotocol.foregroundSearchIndexer(); ok {
@@ -199,9 +236,22 @@ func (self *headCheckTransport) round(ctx context.Context) {
 			ownIds[candidate.SidecarId] = true
 		}
 	}
-	picks := headCheckRoundPicksWith(candidates, self.sources.Peers, self.stop.env.SidecarId, self.settings.HeadCheckRoundPeerCount, self.settings.HeadCheckRoundOtherMemberCount, self.random, firstOwn)
+	return &headCheckPicks{
+		sidecarIds: headCheckRoundPicksWith(candidates, self.sources.Peers, self.stop.env.SidecarId, self.settings.HeadCheckRoundPeerCount, self.settings.HeadCheckRoundOtherMemberCount, random, firstOwn),
+		ownIds:     ownIds,
+	}
+}
+
+// One round: HeadStopState's round step and its acts, then an exchange with each pick, at once. Whether it picked anyone.
+func (self *headCheckTransport) round(ctx context.Context) bool {
+	testHookBarrier("rpc.head_check_round.before", self.stop.env.SidecarId.String())
+	defer testHookBarrier("rpc.head_check_round.after", self.stop.env.SidecarId.String())
+	step := self.stop.round()
+	self.runActs(ctx, step.acts)
+	self.prune()
+	picks := self.picks(self.random)
 	var wait sync.WaitGroup
-	for _, sidecarId := range picks {
+	for _, sidecarId := range picks.sidecarIds {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
@@ -216,12 +266,13 @@ func (self *headCheckTransport) round(ctx context.Context) {
 				if self.subprotocol.log.V(1).Enabled() {
 					self.subprotocol.log.Infof("[headcheck]round with %s: %s\n", sidecarId, err)
 				}
-				// a silent own app host is summoned (M8)
-				self.wakeIfSilent(sidecarId, ownIds[sidecarId], err)
+				// a silent own app host is summoned where this device needs a witness (M8)
+				self.wakeIfSilent(sidecarId, picks.ownIds[sidecarId], err)
 			}
 		}()
 	}
 	wait.Wait()
+	return 0 < len(picks.sidecarIds)
 }
 
 // Drops what is kept of peers past an interval: rotations and exchange times of peers no exchange has
@@ -272,8 +323,9 @@ func (self *Subprotocol) headCheckOnExchange(clientId connect.Id, messageType pr
 		if transport.peerExchangesRunning[peer.SidecarId] {
 			return false
 		}
+		// the time the device slept counts, as it does toward the bound a witness ends
 		exchangeTime, exchanged := transport.peerExchangeTimes[peer.SidecarId]
-		if exchanged && now.Sub(exchangeTime) < self.settings.HeadCheckInterval {
+		if exchanged && headStopElapsed(exchangeTime, now) < self.settings.HeadCheckInterval {
 			return false
 		}
 		// counted now, so a burst of calls starts one exchange

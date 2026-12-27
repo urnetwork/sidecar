@@ -10,6 +10,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -43,9 +44,46 @@ func (self *gatewayCallRun) sealPlanCarry(nodeId Id, carry *planReasoning) (stri
 	return (&GatewayReasoningBlob{NodeId: nodeId, Text: string(raw)}).Seal(key, self.fronts.random)
 }
 
+// The private items a harness sent back, each beside the assistant message its own response's other items gathered into.
+// It walks the harness's items as the translators gather them (gatewayMessageBuilder).
+type gatewayPlanCarries struct {
+	// what each assistant message is given, by its place among them
+	turns [][]*planReasoning
+	open  bool
+	// an item that came ahead of its response's others
+	waiting []*planReasoning
+}
+
+// An item of an assistant that a model reads.
+func (self *gatewayPlanCarries) assistant() {
+	if !self.open {
+		self.turns = append(self.turns, nil)
+		self.open = true
+	}
+	last := len(self.turns) - 1
+	self.turns[last] = append(self.turns[last], self.waiting...)
+	self.waiting = nil
+}
+
+// An item of any other role, which ends the assistant's message. A private item whose response left nothing a model
+// reads goes back to no one.
+func (self *gatewayPlanCarries) other() {
+	self.open, self.waiting = false, nil
+}
+
+// A private item. The gateway sends it after its response's others.
+func (self *gatewayPlanCarries) carry(carry *planReasoning) {
+	self.waiting = append(self.waiting, carry)
+	if self.open {
+		self.assistant()
+	}
+}
+
 // Decode only authenticated blobs for the same provider, alongside the
 // assistant messages the normal translator already accepted. Never treat an
 // encrypted item or its summary as ordinary text, including on a provider switch.
+// Each goes back with its own response's message, whatever other responses had
+// none or another provider's.
 func (self *gatewayPreparedCall) restorePlanCarry(raw []byte) {
 	provider, _, _ := strings.Cut(self.request.Model, "-")
 	key := self.planReplayKey(provider)
@@ -54,19 +92,13 @@ func (self *gatewayPreparedCall) restorePlanCarry(raw []byte) {
 	}
 	defer clear(key)
 	var object struct {
-		Input []struct {
-			Type string `json:"type"`
-			Blob string `json:"encrypted_content"`
-		} `json:"input"`
-		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		} `json:"messages"`
+		Input    json.RawMessage                  `json:"input"`
+		Messages []*gatewayMessagesRequestMessage `json:"messages"`
 	}
 	if json.Unmarshal(raw, &object) != nil {
 		return
 	}
-	carries := []*planReasoning{}
+	carries := &gatewayPlanCarries{}
 	take := func(blob string) {
 		opened, ok := OpenGatewayReasoningBlob(key, blob)
 		if !ok {
@@ -74,36 +106,92 @@ func (self *gatewayPreparedCall) restorePlanCarry(raw []byte) {
 		}
 		carry := &planReasoning{}
 		if json.Unmarshal([]byte(opened.Text), carry) == nil && carry.Provider == provider {
-			carries = append(carries, carry)
+			carries.carry(carry)
 		}
 	}
-	for _, item := range object.Input {
-		if item.Type == gatewayItemTypeReasoning {
-			take(item.Blob)
+	carries.takeItems(object.Input, take)
+	carries.takeMessages(object.Messages, take)
+	assistants := []*InferMessage{}
+	for _, message := range self.request.Messages {
+		if message.Role == InferRoleAssistant {
+			assistants = append(assistants, message)
 		}
 	}
-	for _, message := range object.Messages {
-		if message.Role != "assistant" {
+	if len(assistants) != len(carries.turns) {
+		// Another response's private item is worse than none.
+		return
+	}
+	for i, turn := range carries.turns {
+		if len(turn) == 0 {
 			continue
 		}
-		var blocks []struct {
-			Type      string `json:"type"`
-			Signature string `json:"signature"`
+		assistants[i].planReasoning = &planReasoning{Provider: provider}
+		for _, carry := range turn {
+			assistants[i].planReasoning.Items = append(assistants[i].planReasoning.Items, carry.Items...)
 		}
-		if json.Unmarshal(message.Content, &blocks) != nil {
+	}
+}
+
+// Walks a Responses request's items (gatewayTranslateResponsesItem).
+func (self *gatewayPlanCarries) takeItems(input json.RawMessage, take func(blob string)) {
+	var items []*struct {
+		Type string `json:"type"`
+		Role string `json:"role"`
+		Blob string `json:"encrypted_content"`
+	}
+	if json.Unmarshal(input, &items) != nil {
+		// a prompt alone
+		return
+	}
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		switch {
+		case item.Type == gatewayItemTypeReasoning:
+			take(item.Blob)
+		case item.Type == gatewayItemTypeMessage || item.Type == "" && item.Role != "":
+			if item.Role == gatewayRoleAssistant {
+				self.assistant()
+			} else {
+				self.other()
+			}
+		case item.Type == gatewayItemTypeFunctionCall || item.Type == gatewayItemTypeCustomToolCall:
+			self.assistant()
+		case item.Type == gatewayItemTypeFunctionCallOutput || item.Type == gatewayItemTypeCustomToolCallOutput:
+			self.other()
+		}
+	}
+}
+
+// Walks a Messages request's blocks (gatewayTranslateMessages).
+func (self *gatewayPlanCarries) takeMessages(messages []*gatewayMessagesRequestMessage, take func(blob string)) {
+	for _, message := range messages {
+		if message == nil || message.Role == gatewayRoleSystem {
+			continue
+		}
+		blocks, err := gatewayMessagesBlocksOf(message.Content)
+		if err != nil {
+			return
+		}
+		if message.Role != gatewayRoleAssistant {
+			if 0 < len(gatewayMessagesParts(blocks)) || slices.ContainsFunc(blocks, func(block *gatewayMessagesRequestBlock) bool {
+				return block != nil && block.Type == gatewayMessagesBlockToolResult
+			}) {
+				self.other()
+			}
 			continue
 		}
 		for _, block := range blocks {
-			if block.Type == gatewayMessagesBlockThinking {
-				take(block.Signature)
+			if block == nil {
+				continue
 			}
-		}
-	}
-	index := len(carries) - 1
-	for i := len(self.request.Messages) - 1; i >= 0 && index >= 0; i-- {
-		if message := self.request.Messages[i]; message.Role == InferRoleAssistant {
-			message.planReasoning = carries[index]
-			index--
+			switch block.Type {
+			case gatewayMessagesBlockThinking:
+				take(block.Signature)
+			case gatewayMessagesBlockText, gatewayMessagesBlockToolUse:
+				self.assistant()
+			}
 		}
 	}
 }

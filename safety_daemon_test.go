@@ -87,12 +87,29 @@ func newTestDaemonApprovalSettingsWorld(t *testing.T, data string) (*testSafetyA
 	defer cancel()
 	client, err := follower.WaitStanding(ctx)
 	if err != nil {
-		t.Fatal(err)
+		// the world's clock moves for nobody, so one follow that failed is not tried again: say what stopped it
+		following := error(nil)
+		if started := follower.followingClient(); started != nil {
+			following = started.FollowError()
+		}
+		t.Fatalf("the follower does not stand: %v (%+v), its last follow: %v", err, follower.Status(), following)
 	}
 	if client.Pin().GetVersion() != pin.GetVersion() || core.MemberReplica() != nil || core.EvsClient() != evs {
 		t.Fatal("the anchored daemon components did not stand on the selected member vault")
 	}
-	return world, follower
+	// the follower stands at its verified state, and its policy reads once the head's local policy is installed beside it
+	for {
+		_, installed := follower.AclFollower().Local()
+		_, err := core.ComputePolicy()
+		if err == nil {
+			return world, follower
+		}
+		select {
+		case <-installed:
+		case <-ctx.Done():
+			t.Fatalf("the network's policy never read: %v", err)
+		}
+	}
 }
 
 // Serves signed projection pages and accepts the follower's acknowledgment in process.
@@ -183,7 +200,7 @@ func TestDaemonApprovalSettingsReadsSelectedVault(t *testing.T) {
 	}
 	world.core.InstallAuthority(nil)
 	if response := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, selected, false); response.Error == nil ||
-		response.Error.Message != ErrHarnessConfigUnavailable.Error() || len(response.Result) != 0 {
+		response.Error.Message != ErrHarnessConfigUnavailable.Error()+": the network's config does not vouch for this device" || len(response.Result) != 0 {
 		t.Fatalf("the unavailable vault answered %s, %v", response.Result, response.Error)
 	}
 	if nextHead, nextChain := world.vault.head(); nextHead != head || nextChain != chain || world.vault.reads != reads {
@@ -242,22 +259,28 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 		inFinalPolicy
 		inFinalEvsGetter
 	)
+	const (
+		notStanding = ": the network's config does not stand verified here"
+		stopped     = ": the network's config stopped standing during the read"
+	)
 	cases := []struct {
-		name       string
-		when       int
-		wantErr    error
+		name    string
+		when    int
+		wantErr error
+		// what follows ErrHarnessConfigUnavailable, where that is the error
+		reason     string
 		transition func(*testing.T, *testSafetyApprovalWorld, *SidecarConfigFollower)
 	}{
-		{name: "refused genesis before read", when: beforeVault, transition: refuseGenesis},
-		{name: "refused genesis during read", when: inVault, transition: refuseGenesis},
-		{name: "refused genesis during final disclosure", when: inFinalPolicy, transition: refuseGenesis},
-		{name: "closed follower still standing", when: inVault,
+		{name: "refused genesis before read", when: beforeVault, reason: notStanding, transition: refuseGenesis},
+		{name: "refused genesis during read", when: inVault, reason: notStanding, transition: refuseGenesis},
+		{name: "refused genesis during final disclosure", when: inFinalPolicy, reason: stopped, transition: refuseGenesis},
+		{name: "closed follower still standing", when: inVault, reason: notStanding,
 			transition: func(_ *testing.T, _ *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
 				follower.cancel()
 			}},
-		{name: "closed client still standing", when: inVault, transition: closeClient},
-		{name: "refused genesis in final EVS getter", when: inFinalEvsGetter, transition: refuseGenesis},
-		{name: "closed client in final EVS getter", when: inFinalEvsGetter, transition: closeClient},
+		{name: "closed client still standing", when: inVault, reason: notStanding, transition: closeClient},
+		{name: "refused genesis in final EVS getter", when: inFinalEvsGetter, reason: stopped, transition: refuseGenesis},
+		{name: "closed client in final EVS getter", when: inFinalEvsGetter, reason: stopped, transition: closeClient},
 		{name: "new signed policy in final EVS getter", when: inFinalEvsGetter, wantErr: ErrDisclosureChanged,
 			transition: func(t *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
 				world.offerPolicy(t, 4, 2)
@@ -266,7 +289,7 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 			transition: func(_ *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
 				world.attest.clock.Set(world.policy.Newest().NotAfter().Add(time.Second))
 			}},
-		{name: "removed component in final EVS getter", when: inFinalEvsGetter,
+		{name: "removed component in final EVS getter", when: inFinalEvsGetter, reason: ": the vault's client was replaced",
 			transition: func(t *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
 				if !world.core.leg.(*sidecarConnectLeg).removeComponent(evsComponentName) {
 					t.Error("the fixture had no EVS component to remove")
@@ -276,7 +299,7 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 			transition: func(_ *testing.T, world *testSafetyApprovalWorld, follower *SidecarConfigFollower) {
 				world.core.InstallAuthority(follower.Client().Authority())
 			}},
-		{name: "another EVS config source", transition: func(_ *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
+		{name: "another EVS config source", reason: ": the vault's client judges by another config or identity", transition: func(_ *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
 			world.core.EvsClient().args.Config = func() GkmAuthView { return world.config.log.State() }
 		}},
 		{name: "superseded generation", transition: func(t *testing.T, world *testSafetyApprovalWorld, _ *SidecarConfigFollower) {
@@ -350,7 +373,7 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 		if wantErr == nil {
 			wantErr = ErrHarnessConfigUnavailable
 		}
-		if response.Error == nil || response.Error.Message != wantErr.Error() || len(response.Result) != 0 {
+		if response.Error == nil || response.Error.Message != wantErr.Error()+current.reason || len(response.Result) != 0 {
 			t.Errorf("%s: wanted %v, obtained %s, %v", current.name, wantErr, response.Result, response.Error)
 		}
 		wantRead := current.when != beforeVault

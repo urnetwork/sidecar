@@ -9,9 +9,12 @@
 package sidecar
 
 import (
+	"strings"
 	"testing"
 )
 
+// A review takes a rating of 1 to 5 and only where one belongs. The one fix check waits from support's word that the
+// item is fixed until its person answers.
 func TestSupportReviewsAndTheOneFixCheck(t *testing.T) {
 	world := newTestSupportWorld(t)
 
@@ -105,6 +108,51 @@ func TestSupportReviewsAndTheOneFixCheck(t *testing.T) {
 	for _, update := range updates {
 		if update.Type == SupportUpdateFixCheck {
 			t.Fatalf("a second fix check: %+v", update)
+		}
+	}
+}
+
+// Over MCP a person decides on every message, so the card names what the message carries beside its text: a review's
+// rating and a fix check's answer. Each once left in the approved body with nothing on the card to show it.
+func TestSupportReviewAndFixCheckCardsShowTheirAnswer(t *testing.T) {
+	world := newTestSupportWorld(t)
+	report := world.harnessArgs("the dns tools time out", testSupportCleanRun("call-1"))
+	if _, err := world.send(report); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	world.service.addEvent(&SupportServiceEvent{Entry: "100171", Seq: 2, Type: "fixed_in", Status: "fixed", FixedIn: "2026.12.20", At: world.clock.Now()})
+	world.pass()
+
+	for _, step := range []struct {
+		args  *SupportSendArgs
+		shown []string
+	}{
+		{args: &SupportSendArgs{Kind: SupportKindReview, Rating: 1, Text: "I used the dns tools."}, shown: []string{"support.kind: 7 (review)", "support.rating: 1"}},
+		{
+			args:  &SupportSendArgs{Kind: SupportKindFixCheck, Entry: "100171", Worked: SupportWorkedNo, Text: "I checked it."},
+			shown: []string{"support.kind: 8 (fix_check)", "support.worked: 2 (no)"},
+		},
+	} {
+		step.args.Surface, step.args.Sender = SupportSurfaceMcp, &SupportSender{AgentName: "claude"}
+		sent, err := world.send(step.args)
+		if err != nil || sent.Outcome != SupportOutcomeApprovalPending {
+			t.Fatalf("%s: %+v, %v", step.args.Kind, sent, err)
+		}
+		requests := world.host.requests
+		stored, err := ParseStoredCanonicalAction(requests[len(requests)-1].Canonical)
+		if err != nil {
+			t.Fatal(err)
+		}
+		card := testComputeRender(t, stored, nil)
+		text := card.Text()
+		for _, shown := range step.shown {
+			if !strings.Contains(text, shown) {
+				t.Errorf("%s: the card does not show %q:\n%s", step.args.Kind, shown, text)
+			}
+		}
+		if !card.Whole() {
+			t.Errorf("%s: the card takes no approval: %v", step.args.Kind, card.Compute.Withheld)
 		}
 	}
 }

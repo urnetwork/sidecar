@@ -358,6 +358,41 @@ func TestSshKeySigningDuringRegistration(t *testing.T) {
 	}
 }
 
+// DUE-21 and DUE-24. A check of a member's scope holds the enrollment for a moment, and a link that opens meanwhile
+// reads and uses its key once the check is done. The use counts as a check too, so a run that reads its instructions
+// during it waits and is not refused.
+func TestSshKeySigningWaitsOutACheck(t *testing.T) {
+	device, _, _, _ := newTestSshRegistration(t)
+	keys := testSshComponent(t, device)
+	signer, err := keys.Signer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, use := range map[string]func() error{
+		"the signer":  func() error { _, err := keys.Signer(); return err },
+		"a signature": func() error { _, err := signer.Sign(nil, []byte("synthetic SSH signature during a check")); return err },
+	} {
+		device.enrollLock.Lock()
+		used := make(chan error, 1)
+		go func() { used <- use() }()
+		// The use holds the checks' own lock while it waits for this one.
+		for device.enrollCheckLock.TryLock() {
+			device.enrollCheckLock.Unlock()
+			select {
+			case err := <-used:
+				device.enrollLock.Unlock()
+				t.Fatalf("%s did not wait for the check: %v", name, err)
+			default:
+				runtime.Gosched()
+			}
+		}
+		device.enrollLock.Unlock()
+		if err := <-used; err != nil {
+			t.Fatalf("%s after the check: %v", name, err)
+		}
+	}
+}
+
 // A reply lost after the server applied the signed registration leaves the exact bytes for a retry. The local
 // follower starts behind the committed entry, so it cannot satisfy that retry by reading the local row.
 func TestSshKeyRegistrationRetriesExactPendingBytes(t *testing.T) {
@@ -791,6 +826,8 @@ type testSshConfigTransport struct {
 	pin         *bridge.AuthPin
 	loseReply   bool
 	beforeReply func(context.Context) error
+	// the follower learns of an entry some time after its reply, as from a store on another device
+	followsLater bool
 }
 
 // Delivers the server's signed entries to the local follower through its verifier.
@@ -832,8 +869,10 @@ func (self *testSshConfigTransport) RoundTrip(request *http.Request) (*http.Resp
 			return nil, err
 		}
 	}
-	if err := self.publish(); err != nil {
-		return nil, err
+	if !self.followsLater {
+		if err := self.publish(); err != nil {
+			return nil, err
+		}
 	}
 	pin := self.pin
 	answer, err := json.Marshal(&sidecarConfigPinReply{N: pin.GetVersion(), Chain: pin.GetChain()})

@@ -5,8 +5,9 @@
 // share's own file. Each runs from a local control session alone, so no hook or MCP session reaches a program
 // (D-PROG-2), and acts on one network, resolved as program.*'s are:
 //
-//	program.share.review  {program, goal?, history?}: the person's act; reviews the program's share and answers the
-//	                      sheet with its review id (ProgramShareReview); goal and history are refused as not built
+//	program.share.review  {program, goal?, history?, description?}: the person's act; reviews the program's share and
+//	                      answers the sheet with its review id (ProgramShareReview); goal and history are refused as
+//	                      not built, and a description is an import's alone
 //	program.share         {review}: the person's act; files kind 28, answering pending with the approval's id until a
 //	                      person approves it on an approval-capable device, then shared with the link
 //	                      (ProgramShareResult); call it again with the same review while pending
@@ -45,6 +46,8 @@ type DaemonProgramShareReviewParams struct {
 	Binary    []string `json:"binary,omitempty"`
 	// Who may sign in to the graph and the file: team, the network's members, which none reads as, or anyone.
 	Audience string `json:"audience,omitempty"`
+	// What the sharer says of an import (§43.5).
+	Description string `json:"description,omitempty"`
 }
 
 // program.share's params.
@@ -121,12 +124,13 @@ func programShareDaemonMethods(shares func(ctx context.Context, call *DaemonCall
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
+			ctx = withDaemonMemberTeamScope(ctx)
 			component, err := shares(ctx, call, params.Network)
 			if err != nil {
 				return nil, err
 			}
 			return component.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: params.Goal, History: params.History, Proposal: params.Proposal, Citations: params.Citations, Binary: params.Binary,
-				Audience: params.Audience, daemon: true}, true)
+				Audience: params.Audience, Description: params.Description, daemon: true}, true)
 		}},
 		{Name: DaemonMethodProgramShare, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramShareParams

@@ -32,7 +32,8 @@ const (
 
 // Whether the person alone decides on a kind, by their own act on a device or by presence.
 func approvalPersonAlone(kind SidecarActionKind) bool {
-	return kind == SidecarActionDeliveryReview || kind == SidecarActionGitRepositoryUse || kind == SidecarActionGitPush || kind == SidecarActionGivenFolderChange
+	return kind == SidecarActionDeliveryReview || kind == SidecarActionGitRepositoryUse || kind == SidecarActionGitPush ||
+		kind == SidecarActionAssistantUse || kind == SidecarActionGivenFolderChange
 }
 
 // Whether a decision is one the person made themselves, for one use.

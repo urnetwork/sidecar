@@ -145,6 +145,39 @@ func TestBudgetRaiseLiftsUntilExpiry(t *testing.T) {
 	}
 }
 
+// A gateway grant spends its agent's day and month where it names no amount, and its own smaller one where it does. No
+// amount passes its agent's, which a raise lifts for both (§8.6, QD-1436). A raise asked for the grant lifts its own
+// amount too, until it ends.
+func TestBudgetsOfAGatewayGrant(t *testing.T) {
+	now := time.Date(2026, time.November, 27, 12, 0, 0, 0, time.UTC)
+	agent := NewId()
+	raise := &ComputeBudgetRaise{Name: ComputeBudgetNameAgent, SubjectId: agent, Period: ComputeBudgetPeriodDay, CapNanoUsd: testBudgetUsd(20), NotAfter: now.Add(time.Hour), ApprovalId: NewId()}
+	ended := *raise
+	ended.NotAfter = now
+	for name, c := range map[string]struct {
+		grant  *ComputeBudgetGrant
+		raises []*ComputeBudgetRaise
+		want   []string
+	}{
+		"its agent's":        {grant: &ComputeBudgetGrant{}, want: []string{"grant:day:$5.00", "grant:month:$50.00"}},
+		"its own":            {grant: &ComputeBudgetGrant{DayNanoUsd: testBudgetUsd(2)}, want: []string{"grant:day:$2.00", "grant:month:$50.00"}},
+		"past its agent's":   {grant: &ComputeBudgetGrant{DayNanoUsd: testBudgetUsd(9), MonthNanoUsd: testBudgetUsd(90)}, want: []string{"grant:day:$5.00", "grant:month:$50.00"}},
+		"its agent's raised": {grant: &ComputeBudgetGrant{}, raises: []*ComputeBudgetRaise{raise}, want: []string{"grant:day:$20.00", "grant:month:$50.00"}},
+		"its own under one":  {grant: &ComputeBudgetGrant{DayNanoUsd: testBudgetUsd(9)}, raises: []*ComputeBudgetRaise{raise}, want: []string{"grant:day:$9.00", "grant:month:$50.00"}},
+		"its own raised": {grant: &ComputeBudgetGrant{DayNanoUsd: testBudgetUsd(2), MonthNanoUsd: testBudgetUsd(30), RaiseApprovalIds: []Id{raise.ApprovalId}},
+			raises: []*ComputeBudgetRaise{raise}, want: []string{"grant:day:$20.00", "grant:month:$30.00"}},
+		"its own after its raise": {grant: &ComputeBudgetGrant{DayNanoUsd: testBudgetUsd(2), RaiseApprovalIds: []Id{raise.ApprovalId}},
+			raises: []*ComputeBudgetRaise{&ended}, want: []string{"grant:day:$2.00", "grant:month:$50.00"}},
+	} {
+		c.grant.Id = NewId()
+		budgets := ComputeBudgetsFor(&ComputeBudgetCall{SidecarId: NewId(), AgentId: &agent, Grant: c.grant, Raises: c.raises}, nil, now)
+		granted := slices.DeleteFunc(slices.Clone(budgets), func(budget *ComputeBudget) bool { return budget.Name != ComputeBudgetNameGrant })
+		if shown := testBudgetsShown(granted); !slices.Equal(shown, c.want) || len(budgets) != 5 || budgets[4].SubjectId != c.grant.Id || !budgets[4].DeviceCounts {
+			t.Errorf("%s: %v, want %v, of %v", name, shown, c.want, testBudgetsShown(budgets))
+		}
+	}
+}
+
 // A local model's call touches no budget (CO-9): none applies, and the router's gate admits it reading nothing.
 func TestLocalCallTouchesNoBudget(t *testing.T) {
 	agent := NewId()

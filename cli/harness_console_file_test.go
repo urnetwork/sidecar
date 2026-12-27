@@ -3,8 +3,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,8 +68,20 @@ func TestUrOpenConsoleSlash(t *testing.T) {
 	if err := screen.submit(t.Context(), "/open notes from Tuesday"); err != nil || screen.fileCommand != "notes from Tuesday" {
 		t.Fatal("wrong open selection")
 	}
-	if err := screen.submit(t.Context(), "/open"); err == nil {
-		t.Fatal("empty command accepted")
+	for _, empty := range []string{"/open", "/open \nfix the tests"} {
+		if err := screen.submit(t.Context(), empty); err == nil {
+			t.Fatalf("empty command %q accepted", empty)
+		}
+	}
+	// the prompt's other lines wait for the person, and never name a file
+	screen.settings = defaultUrHarnessConsoleSettings()
+	decoder := newUrHarnessConsoleDecoder(screen.settings.draftBytes)
+	defer decoder.close()
+	screen.input.lifetime = decoder.lifetime
+	screen.input.frame.insertPaste("/open notes/123.md\nfix the tests\nthen push")
+	decoder.feed([]byte("\r"), func(event *urHarnessConsoleInputEvent) { screen.receive(t.Context(), event) })
+	if screen.fileCommand != "notes/123.md" || screen.input.frame.draft != "fix the tests\nthen push" {
+		t.Fatalf("opening %q left the prompt %q", screen.fileCommand, screen.input.frame.draft)
 	}
 }
 
@@ -122,6 +137,79 @@ func TestUrOpenConsoleMore(t *testing.T) {
 		for _, shown := range []string{"495 more", "500 matches", "build1 is offline", "1 match", "notes/needle.md", "Choose a displayed number"} {
 			if !strings.Contains(tty.written.String(), shown) {
 				t.Fatalf("did not show %q", shown)
+			}
+		}
+	}
+}
+
+// One strong match shows its card with nothing to answer first, and says that weaker matches were left out.
+func TestUrOpenConsoleStrongMatch(t *testing.T) {
+	tty := &testTty{}
+	editor := &urFileEditor{tty: tty}
+	strong := &sidecar.FileCard{Path: "notes/attic.md", Location: "laptop", Why: "name"}
+	card, err := editor.chooseConsoleCard(t.Context(), sidecar.FileOpenArgs{AgentId: "agent", Query: "attic"}, &sidecar.FileCardResult{Cards: []*sidecar.FileCard{strong}, More: 2})
+	if err != nil || card != strong {
+		t.Fatalf("the strong match gave %+v, %v", card, err)
+	}
+	if said := tty.written.String(); said != "2 more. Use /open with more words to find them.\n" {
+		t.Errorf("the console said %q", said)
+	}
+}
+
+// What became of the file is the notice the console shows as it is drawn again, and the agent of the session names the
+// open, for a file outside its workspace too.
+func TestUrOpenConsoleSaysWhatBecameOfTheFile(t *testing.T) {
+	for _, words := range []string{"/shared/plan.pdf", "ur://dana/notes/plan.pdf", "out/plan.pdf"} {
+		t.Chdir(t.TempDir())
+		target, err := filepath.Abs("plan.pdf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		agents := make(chan string, 8)
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+			for method, answer := range map[string]*sidecar.FileEditorAnswer{
+				"files.card":     {Card: &sidecar.FileCardResult{Cards: []*sidecar.FileCard{{Name: "plan.pdf", Path: words, Kind: "application/pdf", HandOver: true}}}},
+				"files.open":     {Editor: &sidecar.FileEditorResult{SessionId: "editor", Path: words, State: "opened"}},
+				"files.export":   {Export: &sidecar.FileExportData{Name: "plan.pdf", Ticket: "ticket", Content: []byte("synthetic")}},
+				"files.disclose": {},
+				"files.leave":    {},
+			} {
+				if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: method, Handler: func(_ context.Context, call *sidecar.DaemonCall) (any, error) {
+					args := &sidecar.FileEditorCall{}
+					if err := json.Unmarshal(call.Params, args); err != nil {
+						return nil, err
+					}
+					if method == "files.card" || method == "files.open" {
+						agents <- args.AgentId
+					}
+					return answer, nil
+				}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+		cli, _, _ := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"", ""}}, nil }
+		notices := []string{}
+		console := &urHarnessConsole{local: func(ctx context.Context, in io.Reader, out io.Writer, args urHarnessConsoleArgs) (bool, error) {
+			notices = append(notices, args.file.notice)
+			if len(notices) == 1 {
+				args.file.agent, args.file.words = "agent", words
+			}
+			return true, nil
+		}}
+		if handled, err := cli.fileConsole(console).local(t.Context(), nil, nil, urHarnessConsoleArgs{}); !handled || err != nil {
+			t.Fatalf("%s: %t, %v", words, handled, err)
+		}
+		if want := []string{"", "Exported to " + target}; !slices.Equal(notices, want) {
+			t.Errorf("%s: the console shows %q, not %q", words, notices, want)
+		}
+		if len(agents) != 2 {
+			t.Fatalf("%s: %d cards and opens", words, len(agents))
+		}
+		for range 2 {
+			if agent := <-agents; agent != "agent" {
+				t.Errorf("%s: asked for as agent %q", words, agent)
 			}
 		}
 	}

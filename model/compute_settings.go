@@ -188,6 +188,14 @@ type ComputeLedgerSettings struct {
 	// counts it twice. Past it, compute_settle's drop releases the hold with its charge counted. Must stay below
 	// ProjectionMemoTtl.
 	SettleScriptWindow time.Duration
+	// How long a compute tier's change on Stripe and its record may take, whatever becomes of the request that asked
+	// for it (§48.6): 2 minutes, past two calls of 30 s and their tries again. A reading: no section names a figure.
+	// The host's repeat time of a change (ComputeStripeSettings.TierChangeRepeatTime) must stay above it.
+	TierChangeTimeout time.Duration
+	// How long one change of a network's tier may keep the network's others waiting (ComputeTierLock): 3 minutes, past
+	// TierChangeTimeout, so only a process that died lets it lapse; and how often one that waits asks again: 100 ms.
+	TierChangeLockTime     time.Duration
+	TierChangeLockPollTime time.Duration
 	// The grain a search's and a direct call's times are kept to, and a search's key is timed to: a minute (§9.7,
 	// §14.6's compute-1 and compute-10).
 	OpMinuteGrain time.Duration
@@ -322,6 +330,9 @@ type ComputeLedgerSettings struct {
 	// billing contacts told MonthReserveWarning (3 days) before when available cannot cover the next (D-TIER-6).
 	MonthReserveTime    time.Duration
 	MonthReserveWarning time.Duration
+	// How long the person's on or off waits for a change of the enclave under way, a provider's call in it, before it
+	// is refused: under the 30 seconds a device gives the request.
+	MonthReserveChoiceWait time.Duration
 	// §48.17: a reserve's rows, and what it returned, are kept 400 days, as the day rollups are.
 	ReserveRetention time.Duration
 	// §48.7's credit expiry (D-TIER-39, CO-140; tier-credit-expiry): a network's free balance, a Team's shared one,
@@ -579,7 +590,12 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		OpRowWriteMaxTime:     10 * time.Second,
 		CapacityRetry:         5 * time.Second,
 		SettleScriptWindow:    5 * time.Minute,
-		OpMinuteGrain:         time.Minute,
+		TierChangeTimeout:     2 * time.Minute,
+
+		TierChangeLockTime:     3 * time.Minute,
+		TierChangeLockPollTime: 100 * time.Millisecond,
+
+		OpMinuteGrain: time.Minute,
 
 		EnclaveHostEgressInterval: time.Hour,
 		CatalogIdMaxByteCount:     96,
@@ -646,6 +662,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		ReserveEstimateAboveNanoUsd: usd(1),
 		MonthReserveTime:            30 * day,
 		MonthReserveWarning:         3 * day,
+		MonthReserveChoiceWait:      20 * time.Second,
 		ReserveRetention:            400 * day,
 		CreditLifetimeMonthCount:    12,
 		CreditExpiryNoticeOffsets:   []time.Duration{30 * day, 7 * day},

@@ -5,7 +5,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -23,17 +22,7 @@ func (self *Sidecar) computeConfigHead() (*ConfigState, *ConfigHead, bool) {
 	if state == nil || state.Base() == nil {
 		return nil, nil, false
 	}
-	base := state.Base()
-	var head *ConfigHead
-	if held := client.localHead.Load(); held != nil && base.GetConfigVersion() == held.version && bytes.Equal(base.GetConfigHeadSha256(), held.chain[:]) {
-		head = held.head
-	} else if client.args != nil {
-		if local, ok := client.args.Heads.(interface {
-			CachedConfigHead(uint64, []byte) *ConfigHead
-		}); ok {
-			head = local.CachedConfigHead(base.GetConfigVersion(), base.GetConfigHeadSha256())
-		}
-	}
+	head := client.heldHead(state)
 	return state, head, head != nil
 }
 
@@ -80,4 +69,16 @@ func (self *Sidecar) deviceNames() map[Id]string {
 		return nil
 	}
 	return names
+}
+
+// See ApprovalDeviceNames.
+func (self *Sidecar) ApprovalDeviceNames(ctx context.Context) (map[Id]string, error) {
+	return self.computeConfigSidecarNames(ctx)
+}
+
+var _ ApprovalDeviceNames = (*Sidecar)(nil)
+
+// The members' names where a person reads who signs an act (identity_own_proposals.go).
+func (self *Sidecar) proposalMemberNames() map[Id]string {
+	return self.computeConfigMemberEmails()
 }

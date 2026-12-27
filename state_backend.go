@@ -24,9 +24,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // Bytes by path, with / between segments and relative to the instance's state. A read that finds
@@ -110,7 +112,8 @@ type SidecarStoreBackendFile interface {
 	// Makes what was written survive a power cut.
 	Sync() error
 	// Ends the file and swaps it in at path whole, making path's directories as needed. A reader
-	// sees the old file or this one, never a part (§22.9's no torn writes).
+	// sees the old file or this one, never a part (§22.9's no torn writes). A caller that reads the file at path closes
+	// it first, as before a Remove: Windows replaces and removes none that is open.
 	Rename(path string) error
 	// Drops the file. Does nothing after Rename, and is safe to call again.
 	Discard() error
@@ -189,7 +192,21 @@ func storeFault(err error) error {
 	for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(err) {
 		err = cause
 	}
+	if storeDiskFull(err) {
+		// kept as an error, so that a person can be told; no other cause is, since a missing file must not read as absent
+		return fmt.Errorf("%w: %w", ErrSidecarStoreFailed, err)
+	}
 	return fmt.Errorf("%w: %v", ErrSidecarStoreFailed, err)
+}
+
+// Whether err says that this device's disk, or the user's quota on it, has no room.
+func storeDiskFull(err error) bool {
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		return true
+	}
+	errno := syscall.Errno(0)
+	// ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL and ERROR_DISK_QUOTA_EXCEEDED
+	return runtime.GOOS == "windows" && errors.As(err, &errno) && slices.Contains([]syscall.Errno{39, 112, 1295}, errno)
 }
 
 // Everything in memory, for an ephemeral sidecar and for tests. Dies with the process, and writes
@@ -200,8 +217,8 @@ func NewSidecarMemoryBackend() SidecarStoreBackend {
 	}
 }
 
-// A file's bytes never change once committed, so a reader needs no copy: an append or a truncate
-// swaps in a new slice rather than writing into the one a reader holds.
+// A file's bytes never change once committed, so a reader needs no copy: an append writes past the
+// end of the slice a reader holds, and a truncate swaps in a new one.
 type memoryStoreBackend struct {
 	stateLock    sync.Mutex
 	pathContents map[string][]byte
@@ -215,7 +232,18 @@ func (self *memoryStoreBackend) Open(path string) (io.ReadCloser, error) {
 	if !ok {
 		return nil, ErrSidecarStoreAbsent
 	}
-	return io.NopCloser(bytes.NewReader(content)), nil
+	return memoryStoreReader{Reader: bytes.NewReader(content)}, nil
+}
+
+// A file's bytes open for reading. It seeks as an OS file's reader does, so a record deep in a sealed file costs the
+// chunk it is in and not every chunk before it (keys_keychain_stream.go's seekKeychainValue).
+type memoryStoreReader struct {
+	*bytes.Reader
+}
+
+// Holds nothing to give back.
+func (self memoryStoreReader) Close() error {
+	return nil
 }
 
 // A buffer, which reaches the map at Rename.
@@ -346,7 +374,8 @@ func (self *memoryStoreBackend) OpenAppend(path string) (SidecarStoreBackendAppe
 	return &memoryAppendFile{backend: self, path: path}, !ok, nil
 }
 
-// One appender. Each change copies, so a reader holding the old slice keeps reading what it opened.
+// One appender. A write never touches the bytes a reader opened. It copies the file only when its
+// room runs out, since a record's log takes many small writes and only grows.
 type memoryAppendFile struct {
 	backend *memoryStoreBackend
 	path    string
@@ -360,7 +389,7 @@ func (self *memoryAppendFile) Write(p []byte) (int, error) {
 	}
 	self.backend.stateLock.Lock()
 	defer self.backend.stateLock.Unlock()
-	self.backend.pathContents[self.path] = slices.Concat(self.backend.pathContents[self.path], p)
+	self.backend.pathContents[self.path] = append(self.backend.pathContents[self.path], p...)
 	return len(p), nil
 }
 

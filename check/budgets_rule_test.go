@@ -10,7 +10,7 @@
 //     which hold on any machine, so a regression fails make check; its time waits for a quiet T5 host.
 //
 // The size rows hold the numbers make size enforces, read from this package's settings, so the two never
-// part. This package imports no first-party package (TestNoQuotedFirstPartyPathHere), so it reads the
+// part. This package imports only sidecartest's own tables (TestNoQuotedFirstPartyPathHere), so it reads the
 // ledger's few fields it needs itself; sidecartest.ParseBudgets is the strict reader, and
 // sidecartest.CheckBudget the full one, which T5 runs.
 
@@ -22,6 +22,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -216,13 +217,27 @@ func TestBudgetSizeRowsHoldTheSizeGatesNumbers(t *testing.T) {
 // pairs.
 var budgetBenchLinePattern = regexp.MustCompile(`^(Benchmark[^\s]*?)(-[0-9]+)?\s+[0-9]+\s+(.*)$`)
 
+// One benchmark of a run: its package's import path, from the run's pkg: line, and its name.
+type budgetBench struct {
+	packagePath string
+	name        string
+}
+
 // Each benchmark's allocs/op and B/op in a run's output, the worst of any repeats.
-func budgetBenchAllocations(output []byte) (map[string]map[string]float64, error) {
-	results := map[string]map[string]float64{}
+func budgetBenchAllocations(output []byte) (map[budgetBench]map[string]float64, error) {
+	results := map[budgetBench]map[string]float64{}
+	packagePath := ""
 	for _, line := range strings.Split(string(output), "\n") {
+		if after, found := strings.CutPrefix(line, "pkg: "); found {
+			packagePath = strings.TrimSpace(after)
+			continue
+		}
 		match := budgetBenchLinePattern.FindStringSubmatch(strings.TrimSpace(line))
 		if match == nil {
 			continue
+		}
+		if packagePath == "" {
+			return nil, fmt.Errorf("%q: no pkg: line above it says whose benchmark it is", line)
 		}
 		fields := strings.Fields(match[3])
 		values := map[string]float64{}
@@ -241,44 +256,79 @@ func budgetBenchAllocations(output []byte) (map[string]map[string]float64, error
 		if len(values) != 2 {
 			return nil, fmt.Errorf("%q: no allocs/op and B/op, so the run was not -benchmem", line)
 		}
-		if results[match[1]] == nil {
-			results[match[1]] = values
+		bench := budgetBench{packagePath: packagePath, name: match[1]}
+		if results[bench] == nil {
+			results[bench] = values
 			continue
 		}
 		for name, value := range values {
-			results[match[1]][name] = max(results[match[1]][name], value)
+			results[bench][name] = max(results[bench][name], value)
 		}
 	}
 	return results, nil
 }
 
+// A run of several packages gives each benchmark to the package that ran it, the worst of its repeats, so one package's
+// benchmark never passes for another's of the same name; a line with no allocations, or of no package, is refused.
+func TestBudgetBenchmarksAreReadByPackage(t *testing.T) {
+	results, err := budgetBenchAllocations([]byte("goos: darwin\npkg: example.test/budgets\ncpu: a processor\n" +
+		"BenchmarkGate-2 \t 100\t 12.5 ns/op\t 0 B/op\t 0 allocs/op\nBenchmarkGate-2 \t 100\t 11.5 ns/op\t 16 B/op\t 1 allocs/op\nPASS\nok  \texample.test/budgets\t0.1s\n" +
+		"goos: darwin\npkg: example.test/budgets/device\nBenchmarkGate \t 100\t 9 ns/op\t 48 B/op\t 3 allocs/op\nPASS\nok  \texample.test/budgets/device\t0.1s\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[budgetBench]map[string]float64{
+		{packagePath: "example.test/budgets", name: "BenchmarkGate"}:        {"bytes_per_op": 16, "allocs_per_op": 1},
+		{packagePath: "example.test/budgets/device", name: "BenchmarkGate"}: {"bytes_per_op": 48, "allocs_per_op": 3},
+	}
+	if !maps.EqualFunc(results, want, maps.Equal[map[string]float64, map[string]float64]) {
+		t.Errorf("the run was read as %v, not %v", results, want)
+	}
+	for _, refused := range []string{
+		"pkg: example.test/budgets\nBenchmarkGate-2 100 12.5 ns/op\n",
+		"BenchmarkGate-2 100 12.5 ns/op 0 B/op 0 allocs/op\n",
+	} {
+		if results, err := budgetBenchAllocations([]byte(refused)); err == nil {
+			t.Errorf("%q was read as %v", refused, results)
+		}
+	}
+}
+
 // Each bench row of this module whose benchmark has landed holds its allocations and bytes at every make
 // check, over 100 iterations; time is t5's. A row whose benchmark has not landed is reported missing.
+//
+// One go command runs every package's benchmarks: it builds the packages side by side, as far as the caller's
+// compile gate lets it, and then runs them one after the other, as go test does whenever -bench is given. The builds
+// are the root package's, once with its tests and once for the packages above it, and take most of this test's time,
+// more than go test's own 10 minutes on a busy machine: run it under make check's TEST_TIMEOUT.
 func TestBudgetBenchmarksHoldTheirAllocations(t *testing.T) {
 	repository := openThisCheckout(t)
 	ledger := repository.budgets(t)
 	packageRows := map[string][]*budgetRow{}
+	names := []string{}
 	for _, row := range ledger.Budgets {
 		if row.Kind == "bench" && row.Module == "sidecar" {
 			packageRows[row.Package] = append(packageRows[row.Package], row)
-		}
-	}
-	held := 0
-	for _, packageName := range slices.Sorted(maps.Keys(packageRows)) {
-		names := []string{}
-		for _, row := range packageRows[packageName] {
 			names = append(names, row.Name)
 		}
-		output, err := runGo(repository.moduleDirectory, goEnvironment(), "test", "-run", "^$", "-bench", "^("+strings.Join(names, "|")+")$", "-benchtime", "100x", "-benchmem", "-count", "1", "./"+packageName)
-		if err != nil {
-			t.Fatal(err)
-		}
-		results, err := budgetBenchAllocations(output)
-		if err != nil {
-			t.Fatal(err)
-		}
+	}
+	arguments := []string{"test", "-run", "^$", "-bench", "^(" + strings.Join(names, "|") + ")$", "-benchtime", "100x", "-benchmem", "-count", "1"}
+	packageNames := slices.Sorted(maps.Keys(packageRows))
+	for _, packageName := range packageNames {
+		arguments = append(arguments, "./"+packageName)
+	}
+	output, err := runGo(repository.moduleDirectory, goEnvironment(), arguments...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := budgetBenchAllocations(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := 0
+	for _, packageName := range packageNames {
 		for _, row := range packageRows[packageName] {
-			result, ran := results[row.Name]
+			result, ran := results[budgetBench{packagePath: path.Join(repository.modulePath, packageName), name: row.Name}]
 			if !ran {
 				repository.report("budgets: missing, which is never a pass: %s's %s did not run in %s (%s)", row.Id, row.Name, packageName, row.Owner)
 				continue

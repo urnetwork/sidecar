@@ -211,6 +211,8 @@ type testDirectLedger struct {
 	settled     map[sidecar.Id]*ComputeDirectSettleRequest
 	settles     []*ComputeDirectSettleRequest
 	charged     map[sidecar.Id]*ComputeDirectSettleAnswer
+	// the charges booked, whose operations' rows are deleted
+	booked map[sidecar.Id]*ComputeDirectHoldRequest
 	// each settled call's charge past its reservation, which the network was charged with the rest
 	overruns     map[sidecar.Id]int64
 	providerByOp map[sidecar.Id]ComputeProviderCode
@@ -225,6 +227,7 @@ func newTestDirectLedger() *testDirectLedger {
 		open:            map[sidecar.Id]*ComputeDirectHoldRequest{},
 		settled:         map[sidecar.Id]*ComputeDirectSettleRequest{},
 		charged:         map[sidecar.Id]*ComputeDirectSettleAnswer{},
+		booked:          map[sidecar.Id]*ComputeDirectHoldRequest{},
 		overruns:        map[sidecar.Id]int64{},
 		providerByOp:    map[sidecar.Id]ComputeProviderCode{},
 	}
@@ -261,6 +264,9 @@ func (self *testDirectLedger) SettleDirect(ctx context.Context, request *Compute
 	self.providerByOp[request.OpKey] = hold.Provider
 	self.overruns[request.OpKey] = max(0, request.ChargeNanoUsd-reservation)
 	answer.OverrunNanoUsd = self.overruns[request.OpKey]
+	if 0 < answer.OverrunNanoUsd {
+		answer.BindingBudget = "agent_day"
+	}
 	self.balanceNanoUsd -= answer.AmountNanoUsd
 	result := *answer
 	return &result, nil
@@ -296,6 +302,34 @@ func (self *testDirectLedger) DirectAllowed(ctx context.Context, networkId sidec
 	return true, nil
 }
 
+func (self *testDirectLedger) HeldFor(ctx context.Context, networkId sidecar.Id, opKey sidecar.Id, sidecarId sidecar.Id) (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.err != nil {
+		return false, self.err
+	}
+	hold := self.open[opKey]
+	return hold != nil && hold.NetworkId == networkId && hold.SidecarId == sidecarId, nil
+}
+
+func (self *testDirectLedger) ChargedTo(ctx context.Context, networkId sidecar.Id, chargeId sidecar.Id, sidecarId sidecar.Id) (bool, error) {
+	if held, err := self.HeldFor(ctx, networkId, chargeId, sidecarId); held || err != nil {
+		return held, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	charge := self.booked[chargeId]
+	return charge != nil && charge.NetworkId == networkId && charge.SidecarId == sidecarId, nil
+}
+
+// Books opKey's charge as compute_settle does, the operation's row deleted.
+func (self *testDirectLedger) book(opKey sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.booked[opKey] = self.open[opKey]
+	delete(self.open, opKey)
+}
+
 func (self *testDirectLedger) Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -324,6 +358,9 @@ func (self *testDirectLedger) Release(ctx context.Context, networkId sidecar.Id,
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.released = append(self.released, opKey)
+	if _, ok := self.charged[opKey]; ok {
+		return controller.ComputeReleaseSettled, nil
+	}
 	if _, ok := self.open[opKey]; !ok {
 		return controller.ComputeReleaseGone, nil
 	}

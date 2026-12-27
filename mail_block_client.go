@@ -62,6 +62,11 @@ func (self *MailClient) scanMailMessages(ctx context.Context, only Id, everywher
 	}
 	cutoff := self.clock.Now().AddDate(0, 0, -self.settings.Vault.blockSettings().ScanDays)
 	protected := map[string]bool{}
+	for _, contact := range self.heldContactAddresses() {
+		if address, _ := mailBlockAddress(contact); address != "" {
+			protected[address] = true
+		}
+	}
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, nil, "", err
@@ -171,6 +176,22 @@ func (self *MailClient) scanMailMessages(ctx context.Context, only Id, everywher
 	return messages, own, selected, nil
 }
 
+// Takes the email addresses in the contacts of the device's person, which an app reads where they allow it: Block Wizard
+// offers none of them (§15.9.2, D-BW-12). Each call replaces the last, and none, as once they no longer allow it, leaves
+// the wizard's other rules. The addresses stay in this process's memory: nothing writes, logs or sends one.
+func (self *MailClient) SetContactAddresses(addresses []string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.contactAddresses = slices.Clone(addresses)
+}
+
+// The contacts' addresses an app handed over last.
+func (self *MailClient) heldContactAddresses() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.contactAddresses
+}
+
 // Resumes unfinished work before scanning the inbox for eligible senders.
 func (self *MailClient) beginBlockBatch(ctx context.Context, only Id, spamOnly, preview bool) (*MailBlockBatch, error) {
 	book, err := self.blockBook(ctx)
@@ -181,6 +202,7 @@ func (self *MailClient) beginBlockBatch(ctx context.Context, only Id, spamOnly, 
 		if only != (Id{}) {
 			return nil, ErrMailBlockChoice
 		}
+		self.sidecar.noteHeldWait(&HarnessWait{Row: "K-132", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your Done"})
 		return mailBlockBatchOf(records, true, false), nil
 	}
 	messages, own, ref, err := self.scanBlockMessages(ctx, only)
@@ -260,11 +282,28 @@ func (self *MailClient) BlockSender(ctx context.Context, messageId Id) (*MailBlo
 
 // Stages one choice in the mailbox so another owner device can resume it.
 func (self *MailClient) DecideBlock(ctx context.Context, key, choice string) error {
-	book, err := self.blockBook(ctx)
-	if err != nil {
-		return err
+	_, err := self.changeBlock(ctx, key, func(book *mailBlockBook) error { return book.decide(ctx, key, choice) })
+	return err
+}
+
+// Makes a person's change to one sender's decision. A finished decision is written by her devices too, as one teaches
+// the filter its messages or takes a step of its work, so a change that met such a write is made again on what it
+// left. A card of an open batch is hers alone, and there the write that came first stands.
+func (self *MailClient) changeBlock(ctx context.Context, key string, change func(book *mailBlockBook) error) (*mailBlockBook, error) {
+	for attempt := 0; ; attempt++ {
+		book, err := self.blockBook(ctx)
+		if err != nil {
+			return nil, err
+		}
+		record := book.decisions[key]
+		err = change(book)
+		if err == nil {
+			return book, nil
+		}
+		if record == nil || record.Finished == 0 || !errors.Is(err, ErrMailStoreConflict) || book.vault.settings.WriteRetryCount <= attempt {
+			return nil, err
+		}
 	}
-	return book.decide(ctx, key, choice)
 }
 
 // Commits the choices together before publishing the receiver set and scheduling work.
@@ -281,11 +320,19 @@ func (self *MailClient) finishBlockBatch(ctx context.Context, review string) (*M
 	if review != "" && review != mailBlockReview(book.open()) {
 		return nil, ErrMailBlockChoice
 	}
+	// a block changed to Keep is undone in the history, as an unblock is (D-BW-11)
+	undone := 0
+	for _, record := range book.open() {
+		if record.Prior != nil && record.Prior.blocked() && record.Card.Decision == "keep" {
+			undone++
+		}
+	}
 	batch, err := book.finish(ctx, self.clock.Now())
 	if err != nil {
 		return nil, err
 	}
 	if mailbox, err := self.mailboxId(); err == nil {
+		self.blockCounts(mailbox, self.clock.Now(), undone, 0)
 		for _, card := range batch.Cards {
 			record := book.decisions[card.Key]
 			if record.FromMessage && record.blocked() {
@@ -293,7 +340,7 @@ func (self *MailClient) finishBlockBatch(ctx context.Context, review string) (*M
 			}
 		}
 	}
-	if err := self.publishMailBlocks(ctx, book); err != nil {
+	if err := self.publishMailChoice(ctx, book); err != nil {
 		return batch, err
 	}
 	self.changedMailBlocks()
@@ -311,17 +358,14 @@ func (self *MailClient) GetBlockHistory(ctx context.Context) (*MailBlockHistory,
 
 // Removes one sender from the active set and publishes its replacement.
 func (self *MailClient) Unblock(ctx context.Context, key string) error {
-	book, err := self.blockBook(ctx)
+	book, err := self.changeBlock(ctx, key, func(book *mailBlockBook) error { return book.unblock(ctx, key) })
 	if err != nil {
-		return err
-	}
-	if err := book.unblock(ctx, key); err != nil {
 		return err
 	}
 	if mailbox, err := self.mailboxId(); err == nil {
 		self.blockCounts(mailbox, self.clock.Now(), 1, 0)
 	}
-	return self.publishMailBlocks(ctx, book)
+	return self.publishMailChoice(ctx, book)
 }
 
 // Wakes the mail component after a choice or a relevant repo change.

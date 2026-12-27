@@ -51,14 +51,41 @@ type SettingReport struct {
 	Minutes             float64
 }
 
+// What set the budget of a size's runs (§42.11).
+type BudgetSource string
+
+const (
+	// The passing runs of the calibration round spent more than the tier allows.
+	BudgetSourceCalibrated BudgetSource = "calibrated"
+	// The tier holds: the passing runs stayed under it, or none passed.
+	BudgetSourceTier BudgetSource = "tier"
+	// A local model's runs are bounded by time alone.
+	BudgetSourceTime BudgetSource = "time"
+)
+
+// The limit of a model's runs of one task size, and how it was set: the calibration round's passing runs, the percentile
+// of what they spent, and the tier it is never below.
+type SizeBudget struct {
+	Size                string        `json:"size"`
+	SetBy               BudgetSource  `json:"set_by"`
+	BudgetNanoUsd       uint64        `json:"budget_nano_usd,omitempty"`
+	TierNanoUsd         uint64        `json:"tier_nano_usd,omitempty"`
+	PassingRuns         int           `json:"passing_runs"`
+	PassingSpendNanoUsd uint64        `json:"passing_spend_nano_usd,omitempty"`
+	PassingSpendPercent int           `json:"passing_spend_percent,omitempty"`
+	Duration            time.Duration `json:"duration,omitempty"`
+}
+
 // The result for these exact pins and this default strength. Only a complete calibration may change
 // the paired runner's task budgets. A missing passing sample retains the original size floor.
 type ModelCalibration struct {
-	Provenance      Provenance
-	Strength        Strength
-	Effort          string
-	Efforts         []SettingReport
-	Budgets         SettingReport
+	Provenance Provenance
+	Strength   Strength
+	Effort     string
+	Efforts    []SettingReport
+	Budgets    SettingReport
+	// Each size's limit from here on, small first.
+	Sizes           []SizeBudget
 	settings        scoreSettings
 	pins            Provenance
 	selectedEffort  string
@@ -73,11 +100,15 @@ type modelCalibrationSettings struct {
 	BudgetMultiplier    uint64
 	PassingPercentile   int
 	BootstrapDrawCount  int
+	// What a model that drifts or runs late is tried at (§35.21).
+	DeadlineDriftTurns  int
+	DeadlineWrapPercent int
 }
 
 // The same protocol for each model in the release.
 func defaultModelCalibrationSettings() modelCalibrationSettings {
-	return modelCalibrationSettings{EffortSampleDivisor: 3, BudgetMultiplier: 5, PassingPercentile: 99, BootstrapDrawCount: 2000}
+	return modelCalibrationSettings{EffortSampleDivisor: 3, BudgetMultiplier: 5, PassingPercentile: 99, BootstrapDrawCount: 2000,
+		DeadlineDriftTurns: 2, DeadlineWrapPercent: 15}
 }
 
 // Token and time totals are aggregated across all tasks. A failed run contributes only to spend and time.
@@ -134,6 +165,30 @@ func calibrationEfforts(supported []string) ([]string, error) {
 		return nil, errors.New("no supported effort at or above low")
 	}
 	return levels, nil
+}
+
+// The effort of the best goodput among those whose success rate is within the paired margin of the best one's, in points.
+// A tie stays with the lower effort. An effort more than the margin behind is out however cheap it is.
+func bestEffort(efforts []SettingReport, goodputs []*big.Rat, settings scoreSettings) string {
+	top := big.NewRat(0, 1)
+	rates := make([]*big.Rat, len(efforts))
+	for i, report := range efforts {
+		rates[i] = big.NewRat(100*int64(report.Passed), int64(report.Runs))
+		if rates[i].Cmp(top) > 0 {
+			top = rates[i]
+		}
+	}
+	margin := big.NewRat(int64(-settings.MinPairedScorePercentagePoints), 1)
+	best, effort := (*big.Rat)(nil), ""
+	for i, report := range efforts {
+		if new(big.Rat).Sub(top, rates[i]).Cmp(margin) > 0 {
+			continue
+		}
+		if best == nil || goodputs[i].Cmp(best) > 0 {
+			best, effort = goodputs[i], report.Value
+		}
+	}
+	return effort
 }
 
 // Runs one sweep on a fixed third of the canonical task list, then one full budget round at the winning
@@ -200,36 +255,41 @@ func CalibrateModel(ctx context.Context, pins Provenance, strength Strength, sup
 		bestPassCount = max(bestPassCount, report.Passed)
 		goodputs = append(goodputs, goodput)
 	}
-	var best *big.Rat
-	for i, report := range result.Efforts {
-		if 100*(bestPassCount-report.Passed) > -result.settings.MinPairedScorePercentagePoints*report.Runs {
-			continue
-		}
-		if best == nil || goodputs[i].Cmp(best) > 0 {
-			best = goodputs[i]
-			result.Effort = report.Value
-		}
-	}
 	if len(efforts) > 0 && bestPassCount == 0 {
 		return nil, errors.New("no effort solved a calibration task")
+	}
+	if len(efforts) > 0 {
+		result.Effort = bestEffort(result.Efforts, goodputs, result.settings)
 	}
 	result.selectedEffort = result.Effort
 	result.Budgets, _, err = measure(result.Effort, true)
 	if err != nil {
 		return nil, err
 	}
-	if pins.Billing != BillingLocal {
-		for size, samples := range passing {
+	for _, size := range []taskSize{taskSizeSmall, taskSizeMedium, taskSizeLarge} {
+		samples := passing[size]
+		tier := result.settings.TaskTiers[size]
+		budget := SizeBudget{Size: string(size), PassingRuns: len(samples), SetBy: BudgetSourceTime, Duration: tier.localDuration}
+		if pins.Billing != BillingLocal {
+			budget.SetBy, budget.Duration, budget.TierNanoUsd = BudgetSourceTier, 0, tier.budgetNanoUsd
+		}
+		if pins.Billing != BillingLocal && len(samples) != 0 {
 			slices.Sort(samples)
 			value := samples[(len(samples)*config.PassingPercentile-1)/100]
 			const dollar = uint64(1_000_000_000)
 			if value > math.MaxUint64-(dollar-1) {
 				return nil, errors.New("calibration price overflows the next dollar")
 			}
-			tier := result.settings.TaskTiers[size]
-			tier.budgetNanoUsd = max(tier.budgetNanoUsd, (value+dollar-1)/dollar*dollar)
-			result.settings.TaskTiers[size] = tier
+			budget.PassingSpendNanoUsd, budget.PassingSpendPercent = value, config.PassingPercentile
+			if rounded := (value + dollar - 1) / dollar * dollar; tier.budgetNanoUsd < rounded {
+				tier.budgetNanoUsd, budget.SetBy = rounded, BudgetSourceCalibrated
+				result.settings.TaskTiers[size] = tier
+			}
 		}
+		if pins.Billing != BillingLocal {
+			budget.BudgetNanoUsd = tier.budgetNanoUsd
+		}
+		result.Sizes = append(result.Sizes, budget)
 	}
 	result.runIds, result.profiles = seen, profiles
 	return result, nil
@@ -243,6 +303,17 @@ func (self *ModelCalibration) Limit(taskId string) (RunLimit, bool) {
 		}
 	}
 	return RunLimit{}, false
+}
+
+// The model's budgets by size, as its tag cells take them (§42.11).
+func (self *ModelCalibration) TagBudgets() map[string]int64 {
+	budgets := map[string]int64{}
+	for _, size := range self.Sizes {
+		if size.BudgetNanoUsd != 0 && size.BudgetNanoUsd <= math.MaxInt64 {
+			budgets[size.Size] = int64(size.BudgetNanoUsd)
+		}
+	}
+	return budgets
 }
 
 // The paired runner uses the same calibrated limit on both arms, never limits named by incoming evidence.

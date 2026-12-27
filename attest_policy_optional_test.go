@@ -14,7 +14,7 @@ import (
 )
 
 // A synthetic enclaves line, its one image expiring at expiresMs.
-func testEnclavePolicyLine(expiresMs int64) string {
+func testEnclavePolicyLineUntil(expiresMs int64) string {
 	return `{"cathedral": {"host": "host-test-1", "amd_chip_id": "` + testAttestMeasured("chip", 32) + `", "images": [{"version": "1.4.0", "sha256": "` +
 		testAttestMeasured("image", 32) + `", "expires_ms": ` + strconv.FormatInt(expiresMs, 10) + `}]}}`
 }
@@ -94,7 +94,7 @@ func TestComputePolicyOptionalReadersOnlyOffer(t *testing.T) {
 // The enclaves line pins the host, the chip and the first image that hasn't expired; with no line, one that doesn't
 // read, a revoked chip or no image left, there are no pins, and the policy's other lines still stand.
 func TestComputePolicyEnclavePins(t *testing.T) {
-	line := testEnclavePolicyLine(testAttestNow.Add(time.Hour).UnixMilli())
+	line := testEnclavePolicyLineUntil(testAttestNow.Add(time.Hour).UnixMilli())
 	policy, err := testAttestVerifyDocument(t, testAttestPolicyOptional(t, `{"enclaves": `+line+`}`))
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestComputePolicyEnclavePins(t *testing.T) {
 		"no chip":           strings.Replace(line, testAttestMeasured("chip", 32), "", 1),
 		"a short digest":    strings.Replace(line, testAttestMeasured("image", 32), "cd", 1),
 		"no version":        strings.Replace(line, `"1.4.0"`, `""`, 1),
-		"no expiry":         testEnclavePolicyLine(0),
+		"no expiry":         testEnclavePolicyLineUntil(0),
 	} {
 		policy, err := testAttestVerifyDocument(t, testAttestPolicyOptional(t, `{"enclaves": `+broken+`}`))
 		if err != nil {
@@ -159,7 +159,7 @@ func TestComputePolicyEnclavePins(t *testing.T) {
 // or whose reader refuses it, in a build and in a document made elsewhere.
 func TestPolicyBuilderSignsOnlyOptionalLinesItReads(t *testing.T) {
 	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
-	line := testEnclavePolicyLine(testAttestNow.Add(time.Hour).UnixMilli())
+	line := testEnclavePolicyLineUntil(testAttestNow.Add(time.Hour).UnixMilli())
 	changes := testAttestFirstChanges()
 	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(line)}
 	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
@@ -278,7 +278,7 @@ func TestPolicyBuilderProductionReleaseStatesEveryAudit(t *testing.T) {
 	}
 
 	changes := testAttestReleaseChanges()
-	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(testEnclavePolicyLine(testAttestNow.Add(time.Hour).UnixMilli()))}
+	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(testEnclavePolicyLineUntil(testAttestNow.Add(time.Hour).UnixMilli()))}
 	built, err := legacy.Build(&ComputePolicyBuildArgs{Changes: changes})
 	if err != nil {
 		t.Fatal(err)

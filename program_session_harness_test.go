@@ -319,6 +319,10 @@ func TestRootEntryNamesProgram(t *testing.T) {
 	router.script(harnessTextCall("Ran."))
 	testProgramPrompt(t, run, "Run the nightly report")
 	testProgramRootOnly(t, world, run.Run().Id(), &existing)
+	// the run's own file names both, by which a program's history export finds its runs (QD-2057)
+	if file, err := world.runs.Get(run.Run().Id()); err != nil || file.Program == nil || *file.Program != existing || file.AgentName != "scheduled" {
+		t.Fatalf("the run's file: %+v %v", file, err)
+	}
 	if asked := programs.asked(); len(asked) != 0 {
 		t.Fatalf("a run of an existing program recorded %+v", asked)
 	}

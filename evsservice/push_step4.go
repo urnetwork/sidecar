@@ -28,6 +28,7 @@
 package evsservice
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"sync"
@@ -266,24 +267,26 @@ func (self *pushAttempt) readGateView() *pushOutcome {
 	return nil
 }
 
-// The places of the window versions after the head's folded_through whose digest may touch a changed path or a
-// prefix holding it: what the newest rule reads for this push (§11.8 step 4's statements).
+// The places of the window versions after the head's folded_through that may touch a changed path or a prefix holding
+// it, by their digest and the paths they are known to change: what the newest rule reads for this push (§11.8 step 4's
+// statements).
 func (self *pushAttempt) windowPlacesTouching(head *protocol.EvsHead) []*protocol.EvsPlace {
 	window, err := EvsHeadWindow(head)
 	if err != nil {
 		return nil
 	}
 	first := EvsHeadWindowFirstVersion(head)
+	tokenPaths := make([]sidecar.EvsTokenPath, len(self.payload.Changes))
+	for i, change := range self.payload.Changes {
+		tokenPaths[i] = change.TokenPath
+	}
 	places := []*protocol.EvsPlace{}
 	for i, entry := range window {
 		if first+uint64(i) <= head.GetFoldedThrough() {
 			continue
 		}
-		for _, change := range self.payload.Changes {
-			if entry.PathsDigest.MayChange(change.TokenPath) {
-				places = append(places, entry.Place)
-				break
-			}
+		if self.engine.records.mayTouchAny(self.cluster.ClusterId(), entry, self.repoId, self.refId, tokenPaths) {
+			places = append(places, entry.Place)
 		}
 	}
 	return places
@@ -457,7 +460,7 @@ func (self *pushAttempt) buildView() (*pushOutcome, bool) {
 		return self.unavailableOn(err), false
 	}
 	view.HeadFlags = flags
-	baseChain, err := self.baseChainAt(head.Head, push.GetBaseVersion())
+	baseChain, err := self.claimedBaseChain(head.Head, push.GetBaseVersion(), push.GetBaseChain())
 	if err != nil {
 		return self.unavailableOn(err), false
 	}
@@ -669,6 +672,36 @@ func (self *pushAttempt) headFlags(head *protocol.EvsHead) (uint32, error) {
 		return 0, err
 	}
 	return statement.Push.GetFlags(), nil
+}
+
+// baseChainAt for the C a push names at its base b (5f). Each version read here is one record, the window holds up to
+// 127, and a base is mostly a version or a few behind the head. So where fewer versions lie after b than up to it in
+// the window, the claim is carried forward to v instead: C is a hash over all before it, so a claim that gives the
+// head's own chain is C at b. Any other claim is held to baseChainAt, which 5f answers by.
+func (self *pushAttempt) claimedBaseChain(head *protocol.EvsHead, baseVersion uint64, claimed []byte) (*[32]byte, error) {
+	version, first := head.GetVersion(), EvsHeadWindowFirstVersion(head)
+	chain, err := sidecar.EvsChainFromBytes(claimed)
+	if err != nil || baseVersion == 0 || version <= baseVersion || baseVersion+1 < first ||
+		baseVersion+1-first <= version-baseVersion {
+		return self.baseChainAt(head, baseVersion)
+	}
+	window, err := EvsHeadWindow(head)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrEvsHeadInvalid, err)
+	}
+	base := chain
+	for next := baseVersion + 1; next <= version; next += 1 {
+		entry := window[next-first]
+		statement, err := self.pushes.statementAt(self.ctx, next, entry)
+		if err != nil {
+			return nil, err
+		}
+		chain = sidecar.EvsChainNext(chain, entry.PushId, statement.Sha256)
+	}
+	if !bytes.Equal(chain[:], head.GetChain()) {
+		return self.baseChainAt(head, baseVersion)
+	}
+	return &base, nil
 }
 
 // C at version b as the head establishes it: its chain at v, its window from window_base_chain forward through

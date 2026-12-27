@@ -32,6 +32,15 @@ const (
 	ComputeCheckoutRefusalDailyLimit ComputeCheckoutRefusal = "daily_limit"
 	// A part of the request auto-renew (BAL-M12-11) builds: a compute tier, or the card threshold top-up saves.
 	ComputeCheckoutRefusalNotBuilt ComputeCheckoutRefusal = "not_built"
+	// The tier asked for is on already, or another member pays for the network's tier, which only they change (§48.6): a
+	// second subscription would be a second payment.
+	ComputeCheckoutRefusalMonthlyOn ComputeCheckoutRefusal = "monthly_on"
+	// The card the network's plan on Stripe renews with did not pay a move to another tier (§48.6): nothing changed and
+	// nothing was charged, and the same move may be asked again.
+	ComputeCheckoutRefusalCardDeclined ComputeCheckoutRefusal = "card_declined"
+	// A plan of the network's was just paid for on another page, a second device's or another member's (owner decision
+	// 1601): nothing was sold, and the plan shows once its payment is recorded.
+	ComputeCheckoutRefusalPlanPaid ComputeCheckoutRefusal = "plan_paid"
 )
 
 var (

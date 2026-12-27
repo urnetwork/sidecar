@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Exercise the model policy that keeps attended questions synchronous, including abort and reopen.
@@ -156,6 +158,30 @@ func TestHarnessAskPersonTimeoutWinsAtDeadline(t *testing.T) {
 	}
 }
 
+// A question that holds its agent waits no longer than the run may: one wait, closed unanswered at the run's limit.
+func TestHarnessAskPersonEndsAtRunLimit(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
+	agent := world.agent(t, nil)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"held", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Stopped without an answer."))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	world.clock.Advance(3 * settings.Deadline.Default)
+	events = append(events, log.until(t, HarnessEventAgentSettled)...)
+	if openCount, closeCount := testHarnessQuestionWaits(events); openCount != 1 || closeCount != 1 {
+		t.Fatalf("the question's wait opened %d times and closed %d times", openCount, closeCount)
+	}
+	index := slices.IndexFunc(events, func(event *HarnessEvent) bool { return event.QuestionAnswered() != nil })
+	if index < 0 || events[index].QuestionAnswered().Source != HarnessQuestionCanceled || len(events[index].QuestionAnswered().Decisions) != 0 {
+		t.Fatal("the unanswered question was not closed undecided")
+	}
+	if pending := world.harness.PendingQuestions(agent.Id(), agent.Run().Id()); len(pending) != 0 {
+		t.Fatalf("the ended question still holds the agent: %+v", pending[0])
+	}
+}
+
 func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
 	inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
 	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
@@ -183,8 +209,73 @@ func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
 	if !agent.Run().Tainted() || !strings.Contains(text, `"choices":[1]`) || strings.Contains(text, "Markdown") || strings.Contains(text, `"other"`) {
 		t.Fatalf("tainted choice turned into person text: %s", text)
 	}
-	if words := inputs.RunInputs(agent.Run().Id()).PersonWords; len(words) != 0 {
+	if words := inputs.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(words, []string{"Prepare the report."}) {
 		t.Fatalf("a selection became person words: %q", words)
+	}
+}
+
+// A recipient that only a tainted run's question names stays copied from untrusted text when the person picks it, and is
+// theirs once they type it.
+func TestHarnessAskPersonOptionIsAnUntrustedTarget(t *testing.T) {
+	const arguments = `{"questions":[{"question":"Who should hear?","header":"Who","options":[{"label":"The checker","description":"Tell build1"},{"label":"Nobody","description":"Keep it here"}]}]}`
+	typed := "Tell build1 yourself."
+	for _, tainted := range []bool{true, false} {
+		for _, answer := range []HarnessQuestionAnswer{{Choices: []int{0}}, {Other: &typed}} {
+			inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
+			world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
+				return inputs, nil
+			}})
+			agent := world.agent(t, nil)
+			t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+			if tainted {
+				if err := agent.Run().Taint(t.Context(), RunTaintUntrustedData); err != nil {
+					t.Fatal(err)
+				}
+			}
+			log := harnessCollect(t, agent)
+			world.router.script(harnessToolsCall([3]string{"who", HarnessToolAskPerson, arguments}), harnessTextCall("Continued."))
+			harnessPromptIdle(t, agent, "Pass it on.")
+			events := log.until(t, HarnessEventQuestion)
+			request := events[len(events)-1].Question()
+			if request == nil {
+				t.Fatal("no question")
+			}
+			if err := world.harness.AnswerQuestion(agent.Id(), agent.Run().Id(), &HarnessQuestionResponse{Id: request.Id, Answers: []HarnessQuestionAnswer{answer}}); err != nil {
+				t.Fatal(err)
+			}
+			log.until(t, HarnessEventAgentSettled)
+			action := &protocol.CanonicalAction{Kind: uint32(SidecarActionTaintedSend), Send: &protocol.SendFields{TargetAgent: "build1"}}
+			if got, want := inputs.RunInputs(agent.Run().Id()).untrustedTarget(action), tainted && answer.Other == nil; got != want {
+				t.Fatalf("tainted %t, typed %t: an untrusted target %t, want %t", tainted, answer.Other != nil, got, want)
+			}
+		}
+	}
+}
+
+// DUE-27. An agent in an enclave asks its person as one on a device does, and
+// the answer reaches its next call.
+func TestHarnessAskPersonInEnclave(t *testing.T) {
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Container: newTestHarnessBashContainer()})
+	if profile := world.harness.profile(); profile != HarnessProfileEnclave {
+		t.Fatalf("the Harness serves %s", profile)
+	}
+	agent := world.agent(t, nil)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"enclave", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Continued."))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	request := events[len(events)-1].Question()
+	if request == nil || !request.Attended || request.AgentId != agent.Id() {
+		t.Fatalf("question from the enclave: %+v", request)
+	}
+	answer := &HarnessQuestionResponse{Id: request.Id, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}
+	if err := world.harness.AnswerQuestion(agent.Id(), agent.Run().Id(), answer); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if text := testHarnessAskToolText(t, world.router.made()[1], "enclave"); !strings.Contains(text, `"choices":[1]`) {
+		t.Fatalf("the model saw %s", text)
 	}
 }
 
@@ -547,8 +638,10 @@ func TestHarnessAskPersonWordsCatchUpWhenSafetyBecomesAvailable(t *testing.T) {
 			available.Store(true)
 		}
 	}
-	if got := inputs.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(got, words) {
-		t.Fatalf("person-word catch-up got %q, want %q", got, words)
+	// the prompts sent since the source came are the person's words too, each before its question's answer
+	want := []string{"Prepare the report.", words[0], words[1], "Prepare the report.", words[2]}
+	if got := inputs.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(got, want) {
+		t.Fatalf("person-word catch-up got %q, want %q", got, want)
 	}
 }
 
@@ -586,7 +679,7 @@ func TestHarnessAskPersonWordsSkipUnverifiedPreviousPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	log.until(t, HarnessEventAgentSettled)
-	if got := inputs.RunInputs(agent.run.Id()).PersonWords; !slices.Equal(got, []string{words}) {
+	if got := inputs.RunInputs(agent.run.Id()).PersonWords; !slices.Equal(got, []string{"An older unqualified prompt.", "Now prepare the report.", words}) {
 		t.Fatalf("qualified words after an unverifiable historical prompt: %q", got)
 	}
 }

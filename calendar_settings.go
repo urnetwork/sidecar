@@ -29,6 +29,9 @@ import (
 type CalendarSettings struct {
 	// The links a member keeps (§23.6): at most 8, each its own secret repo. A ninth is refused at save.
 	MemberLinkMaxCount int
+	// How long a save waits to hear whether the network can keep a link: 10 s, OauthSettings.ConnectionGateWaitMax's
+	// reason. Zero asks once.
+	LinkGateWaitMax time.Duration
 	// The most of the member's secret repos a listing of links reads, in id order: 64, past the 16 connections, 8 links,
 	// the cache's and the ACME key's repos a member holds at most (DeviceSealSettings.RepoScanMaxCount's reading).
 	// Non-positive reads none.
@@ -42,6 +45,12 @@ type CalendarSettings struct {
 	// reads link.json again and reapplies: 3, the keeper's count. Past it the write answers its conflict. Negative counts
 	// as 0.
 	LinkWriteRetryCount int
+	// How long a listing of the member's links waits before it reads their repos again where another of the person's
+	// devices is making or deleting one at that moment, and how many times it does before it ends with the repo's error:
+	// a quarter of a second and 40, ten seconds in all, as a listing of their connections does. settings:"zero": a zero
+	// count waits never.
+	LinkListRepoWait      time.Duration
+	LinkListRepoWaitCount int `settings:"zero"`
 	// The longest URL a link keeps, its collection's or its principal's: 2,048 bytes, a reading (§23.6 bounds none),
 	// past what a CalDAV server's paths take.
 	LinkUrlMaxByteCount int
@@ -175,10 +184,13 @@ type CalendarSettings struct {
 func DefaultCalendarSettings() *CalendarSettings {
 	return &CalendarSettings{
 		MemberLinkMaxCount:     8,
+		LinkGateWaitMax:        10 * time.Second,
 		LinkRepoScanMaxCount:   64,
 		LinkLabelMaxByteCount:  32,
 		LinkRecordMaxByteCount: 4 * 1024 * 1024,
 		LinkWriteRetryCount:    3,
+		LinkListRepoWait:       250 * time.Millisecond,
+		LinkListRepoWaitCount:  40,
 		LinkUrlMaxByteCount:    2048,
 		LinkFieldMaxByteCount:  1024,
 

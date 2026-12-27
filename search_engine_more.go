@@ -442,9 +442,15 @@ func (self *searchEngineStream) runWindow(ctx context.Context, timeUp *atomic.Bo
 		if ref == nil {
 			return searchMoreEndFinished
 		}
+		searched := []SearchVersionFile{}
+		for _, file := range ref.snap.Files() {
+			if file.Partition.All {
+				searched = append(searched, SearchVersionFile{Path: file.Path, Version: file.Version})
+			}
+		}
 		search, err := NewSearchMore(&SearchMoreArgs{
 			Sync: engine.args.Sync, Policy: engine.args.Policy, Settings: engine.args.Settings, RepoId: ref.repoId, RefId: ref.snap.ref.args.refId,
-			AllowMetered: self.request.AllowMetered, Cursor: cursor, Clock: engine.clock,
+			AllowMetered: self.request.AllowMetered, Cursor: cursor, Searched: searched, Clock: engine.clock,
 			OnShard: func(ctx context.Context, file *SearchManifestFile) error {
 				key := SearchCacheKey{RepoId: ref.repoId, RefId: ref.snap.ref.args.refId, Path: file.Path, Version: file.Version}
 				if err := ref.snap.holdLanded(key); err != nil {

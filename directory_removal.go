@@ -144,7 +144,7 @@ func (self *Sidecar) DirectoryRemoval() (*DirectoryRemoval, error) {
 		return nil, err
 	}
 	var made error
-	removal, _ := client.part(directoryRemovalPart+" cleanup", func() any {
+	removal, _ := client.composedPart(directoryRemovalPart+" cleanup", func() any {
 		removal, err := NewDirectoryRemoval(&DirectoryRemovalArgs{
 			Client: client,
 			Indexers: func() []Id {

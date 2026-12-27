@@ -1,6 +1,6 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension
 
-// A held store verifies the runner's admitted identity and exposes the sponsor's vault scopes only (QD-1987).
+// A held store verifies the runner's admitted identity and exposes the sponsor's vault scopes and the config's r only (QD-1987).
 
 package sidecar
 
@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// The caller is a vault reader and writer at evs and gkm. It reaches no other store role or owner operation.
+// The caller is a vault reader and writer and a config reader at evs and gkm. It reaches no other store role or owner operation.
 func TestStorageAgentsVaultBinding(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	vaultId, runner := net.sponsorVaultRunner(true)
@@ -41,7 +41,13 @@ func TestStorageAgentsVaultBinding(t *testing.T) {
 			t.Errorf("%s: accepted the sponsor's key as the incarnation's, %v", phase.name, err)
 		}
 		ctx := WithStoragePeer(context.Background(), peer)
-		want := []string{aclExchangeScope(vaultId, "deposit"), aclExchangeScope(vaultId, "r"), aclExchangeScope(vaultId, "rw")}
+		configRepoId, err := IdFromBytes(phase.state.Genesis().GetConfigRepoId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{aclExchangeScope(vaultId, "deposit"), aclExchangeScope(vaultId, "r"), aclExchangeScope(vaultId, "rw"),
+			aclExchangeScope(configRepoId, "r")}
+		slices.Sort(want)
 		for _, audience := range []string{"evs", "gkm"} {
 			principal, err := auth.Authenticate(ctx, audience, "")
 			if err != nil || principal.MemberId != nil || principal.SidecarId == nil || Id(*principal.SidecarId) != runner.sidecarId ||

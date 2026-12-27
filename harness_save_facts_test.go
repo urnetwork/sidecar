@@ -25,6 +25,15 @@ func testHarnessSaveFacts(text string) []*ApprovalLine {
 	return harnessSaveFact(func(facts *harnessSaveFacts) { facts.whole(HarnessSaveFactInstructions, text) })
 }
 
+// testFactTexts of each sheet.
+func testSheetTexts(sheets [][]*ApprovalLine) [][]string {
+	texts := [][]string{}
+	for _, facts := range sheets {
+		texts = append(texts, testFactTexts(facts))
+	}
+	return texts
+}
+
 // The lines as text, each value on its own: "2 role: role_admin" of the second thing.
 func testFactTexts(facts []*ApprovalLine) []string {
 	texts := []string{}

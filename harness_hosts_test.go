@@ -7,6 +7,8 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +43,63 @@ func testHarnessHostPool(t *testing.T, clock Clock, samples ...*HarnessHostSampl
 		}
 	}
 	return &Harness{settings: settings, clock: clock, hosts: pool}
+}
+
+// DUE-22. A run's reporter and a step that looks for a host read the same
+// host at once. The read the other one overtook goes on with the newer sample
+// and does not lose the host.
+func TestHarnessHostsOvertakenRead(t *testing.T) {
+	clock := newHarnessTestClock()
+	id := Id{1}
+	first := testHarnessHostSample(clock, id)
+	pool := testHarnessHostPool(t, clock, &first).hosts
+	for _, lost := range []bool{false, true} {
+		var newer HarnessHostSample
+		later := pool.sources[id]
+		later.Sample = func(context.Context) (*HarnessHostSample, error) { return &newer, nil }
+		overtaken := pool.sources[id]
+		overtaken.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
+			clock.Advance(time.Second)
+			older := testHarnessHostSample(clock, id)
+			clock.Advance(time.Second)
+			newer = testHarnessHostSample(clock, id)
+			newer.Load = .5
+			if _, err := pool.refresh(ctx, later, false); err != nil {
+				t.Fatal(err)
+			}
+			if lost {
+				gone := pool.sources[id]
+				gone.Sample = func(context.Context) (*HarnessHostSample, error) { return nil, errors.New("no answer") }
+				if _, err := pool.refresh(ctx, gone, false); err == nil {
+					t.Fatal("a host that gave no answer was read")
+				}
+			}
+			return &older, nil
+		}
+		sample, err := pool.refresh(t.Context(), overtaken, false)
+		if host := pool.hosts[id]; host.reachable == lost || !host.sample.At.Equal(newer.At) {
+			t.Fatalf("lost %t left the host reachable %t with the sample of %s, want %s", lost, host.reachable, host.sample.At, newer.At)
+		}
+		if lost {
+			if err == nil {
+				t.Fatalf("an old answer brought back a lost host: %+v", sample)
+			}
+			continue
+		}
+		if err != nil || !sample.At.Equal(newer.At) || sample.Load != newer.Load {
+			t.Fatalf("the overtaken read answered %+v, %v", sample, err)
+		}
+	}
+}
+
+// DUE-20. Many rounds of shards leave a host's simulated time as short to
+// search as one, so an agent's largest plan costs its device little.
+func TestHarnessHostsPlanManyRounds(t *testing.T) {
+	host := newHarnessScheduleHost(harnessForecastHost{cores: 1, commands: true})
+	item := &harnessScheduleStep{commands: true, step: AgentWorkStep{Id: "tests", Estimate: 1, Width: DefaultAgentWorkSettings().StepWidth, Shards: true}}
+	if end := harnessSchedulePlace([]*harnessScheduleHost{host}, item, 0); end != item.step.Width || len(host.line) != 2 {
+		t.Fatalf("%d rounds on one core ended at %d with %d times kept", item.step.Width, end, len(host.line))
+	}
 }
 
 // Admission waits are observed by advancing the actual wait helper's
@@ -102,6 +161,67 @@ func TestHarnessHostsHeadroomAndAdmission(t *testing.T) {
 	peak, _ = h.hosts.hosts[id].history["large"].demand(clock.Now(), h.hosts.settings)
 	if peak != 0 {
 		t.Fatal("peak outlived history")
+	}
+}
+
+// D-DUE-21. Each class of host takes work up to the target measured for it.
+// A person's other device may be a phone, so the lower of the two holds there.
+func TestHarnessHostsClassTarget(t *testing.T) {
+	clock := newHarnessTestClock()
+	fits := func(targets map[HarnessHostClass]float64) map[string]string {
+		t.Helper()
+		settings := DefaultHarnessSettings().Hosts
+		settings.ClassCpuTargets = targets
+		names := map[Id]string{{1}: "desktop", {2}: "other device", {3}: "enclave"}
+		sources := []HarnessHostSource{}
+		for id := range names {
+			sample := testHarnessHostSample(clock, id)
+			sample.Load = .70
+			sources = append(sources, HarnessHostSource{SidecarId: id, Local: id == Id{1}, Phone: id == Id{2}, Enclave: id == Id{3},
+				Allowed: func(context.Context) bool { return true }, Sample: func(context.Context) (*HarnessHostSample, error) { return &sample, nil }})
+		}
+		pool, err := NewHarnessHostPool(settings, clock, sources...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := map[string]string{}
+		for _, source := range sources {
+			if _, err := pool.refresh(t.Context(), source, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := pool.measure(source.SidecarId, "job", 1024*1024, .2, false); err != nil {
+				t.Fatal(err)
+			}
+			work := testHarnessHostWork(source.SidecarId, "job")
+			held[names[source.SidecarId]] = pool.fitWithLock(pool.hosts[source.SidecarId], work, work.targets[0], clock.Now()).resource
+		}
+		return held
+	}
+	for _, test := range []struct {
+		targets map[HarnessHostClass]float64
+		held    []string
+	}{
+		{targets: nil, held: nil},
+		{targets: map[HarnessHostClass]float64{HarnessHostEnclave: .50}, held: []string{"enclave"}},
+		{targets: map[HarnessHostClass]float64{HarnessHostPhone: .60}, held: []string{"other device"}},
+		{targets: map[HarnessHostClass]float64{HarnessHostDesktop: .60, HarnessHostPhone: .90, HarnessHostEnclave: 1}, held: []string{"desktop", "other device"}},
+	} {
+		for name, resource := range fits(test.targets) {
+			want := ""
+			if slices.Contains(test.held, name) {
+				want = "CPU"
+			}
+			if resource != want {
+				t.Errorf("at %v the %s holds work for %q, want %q", test.targets, name, resource, want)
+			}
+		}
+	}
+	for _, targets := range []map[HarnessHostClass]float64{{HarnessHostDesktop: 0}, {HarnessHostPhone: 1.01}, {"watch": .5}} {
+		settings := DefaultHarnessSettings().Hosts
+		settings.ClassCpuTargets = targets
+		if _, err := NewHarnessHostPool(settings, clock); err == nil {
+			t.Errorf("took the targets %v", targets)
+		}
 	}
 }
 
@@ -305,9 +425,10 @@ func TestHarnessHostsBatteryHeatAndLocalEngine(t *testing.T) {
 	host.sample.Thermal = "fair"
 	check("CPU")
 	host.sample.Load = .2
-	work.rank = harnessHostHelp
 	host.sample.Thermal = "serious"
-	check("thermal")
+	for _, work.rank = range []harnessHostRank{harnessHostWider, harnessHostHelp} {
+		check("thermal")
+	}
 	work.rank = harnessHostFirst
 	check("")
 	host.sample.Thermal = "critical"
@@ -326,21 +447,80 @@ func TestHarnessHostsPlanBounds(t *testing.T) {
 		{Id: "a", Estimate: 8}, {Id: "b", Estimate: 7}, {Id: "c", Estimate: 6}, {Id: "d", Estimate: 5},
 		{Id: "check", Estimate: 3, After: []string{"a", "b", "c", "d"}},
 	}}
-	single, err := harnessSimulatePlan(plan, 1, 3)
+	single, err := harnessSimulatePlan(plan, []int{1}, 3)
 	if err != nil || single.Minutes != 29 || single.Order[0] != "a" {
 		t.Fatalf("serial schedule %+v, %v", single, err)
 	}
-	two, err := harnessSimulatePlan(plan, 2, 3)
+	two, err := harnessSimulatePlan(plan, []int{1, 1}, 3)
 	if err != nil || two.Minutes != 16 || two.Floor != 15 || two.Ceiling != 26 || two.Order[len(two.Order)-1] != "check" {
 		t.Fatalf("two-core schedule %+v, %v", two, err)
 	}
-	four, err := harnessSimulatePlan(plan, 4, 3)
+	four, err := harnessSimulatePlan(plan, []int{4}, 3)
 	if err != nil || four.Minutes != 11 || four.Floor != 11 {
 		t.Fatalf("four-core schedule %+v, %v", four, err)
 	}
 	plan.Steps[0].After = []string{"check"}
-	if _, err := harnessSimulatePlan(plan, 2, 3); err == nil {
+	if _, err := harnessSimulatePlan(plan, []int{2}, 3); err == nil {
 		t.Fatal("scheduled a cycle")
+	}
+}
+
+// DUE-20. Builds that each fill a host run one after another on one host and
+// at once on three, and a suite's shards spread over every host's cores. A
+// wide step that isn't split sits on one host, longer on a smaller one.
+func TestHarnessHostsPlanWidth(t *testing.T) {
+	plan := &AgentWorkPlan{Goal: "ship", Steps: []AgentWorkStep{
+		{Id: "build-a", Estimate: 10, Width: 16}, {Id: "build-b", Estimate: 10, Width: 16}, {Id: "build-c", Estimate: 10, Width: 16},
+		{Id: "tests", Estimate: 20, Width: 48, Shards: true, After: []string{"build-a", "build-b", "build-c"}},
+	}}
+	check := func(hosts []int, minutes int) {
+		t.Helper()
+		forecast, err := harnessSimulatePlan(plan, hosts, 3)
+		if err != nil || forecast.Minutes != minutes || forecast.Minutes < forecast.Floor || forecast.Ceiling < forecast.Minutes {
+			t.Fatalf("on %v wanted %d minutes, got %+v, %v", hosts, minutes, forecast, err)
+		}
+	}
+	// 3 builds of 10 and 3 rounds of 20, then 1 build and 1 round.
+	check([]int{16}, 90)
+	check([]int{16, 16, 16}, 30)
+	// 48 cores in one machine take the same as three of 16.
+	check([]int{48}, 30)
+	// Without its shards the suite fits no more than one host at a time.
+	plan.Steps[3].Shards = false
+	check([]int{16, 16, 16}, 70)
+	// One long step keeps a build that needs all four cores waiting, unless it
+	// can have a smaller host to itself.
+	plan.Steps = []AgentWorkStep{{Id: "wide", Estimate: 10, Width: 4}, {Id: "small", Estimate: 10}, {Id: "long", Estimate: 25}}
+	check([]int{4}, 35)
+	check([]int{4, 1}, 25)
+}
+
+// DUE-20. A plan's step says how wide it is, and only within the bounds.
+func TestAgentWorkStepWidth(t *testing.T) {
+	settings := DefaultAgentWorkSettings()
+	declare := func(fields string) (*AgentWorkPlan, error) {
+		update, err := decodeAgentWorkUpdate(AgentToolWorkPlan, []byte(`{"goal":"Ship it","steps":[{"id":"tests","title":"Run the tests","state":"todo","estimate":20`+fields+`}]}`), settings)
+		if err != nil {
+			return nil, err
+		}
+		return update.Plan, nil
+	}
+	plan, err := declare(`,"width":48,"shards":true`)
+	if err != nil || plan.Steps[0].Width != 48 || !plan.Steps[0].Shards {
+		t.Fatalf("a sharded step was read as %+v, %v", plan, err)
+	}
+	raw, err := encodeProgramDeclaredWork(plan, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := decodeProgramDeclaredWork(raw, settings)
+	if err != nil || kept.Steps[0].Width != 48 || !kept.Steps[0].Shards {
+		t.Fatalf("a program kept the sharded step as %+v, %v", kept, err)
+	}
+	for _, fields := range []string{`,"width":-1`, `,"width":4097`, `,"shards":true`, `,"width":1,"shards":true`, `,"width":1.5`} {
+		if _, err := declare(fields); !errors.Is(err, ErrAgentToolArguments) {
+			t.Errorf("a step with %s was taken: %v", fields, err)
+		}
 	}
 }
 
@@ -483,6 +663,32 @@ func TestHarnessHostsPersonReturns(t *testing.T) {
 	}
 }
 
+// DUE-22. What a person sends an agent from their other device doesn't say
+// that somebody is at this one. What they type here does.
+func TestHarnessHostsPersonElsewhere(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	sample.LastInput = clock.Now().Add(-time.Hour)
+	h := testHarnessHostPool(t, clock, &sample)
+	host := h.hosts.hosts[sample.SidecarId]
+	host.source.Enclave = false
+	agent := &harnessAgent{harness: h}
+	for _, check := range []struct {
+		origin *HarnessOrigin
+		want   time.Time
+	}{
+		{origin: HarnessPersonOrigin().elsewhere(), want: sample.LastInput},
+		{origin: HarnessPersonOrigin(), want: clock.Now()},
+	} {
+		if err := agent.admit(t.Context(), check.origin, "Go on.", nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := host.sample.LastInput; !got.Equal(check.want) {
+			t.Fatalf("after %+v the last input here is %s, want %s", check.origin, got, check.want)
+		}
+	}
+}
+
 // DUE-21. Reclaim only the needed interruptible capacity. Never hand a
 // token to the first pass while its previous holder is still cleaning up.
 func TestHarnessHostsPreemptHelpers(t *testing.T) {
@@ -533,6 +739,225 @@ func TestHarnessHostsPreemptHelpers(t *testing.T) {
 		t.Fatal("first pass lost the released capacity")
 	}
 	first.close()
+}
+
+// DUE-13. The host's own counters show the cores of a later search as busy. The first pass takes them back and starts as
+// soon as the search has stopped, not at the next sample. What another program keeps busy, no later call can give back.
+func TestHarnessHostsPreemptMeasuredLoad(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	pool, id := h.hosts, sample.SidecarId
+	host, idle := pool.hosts[id], sample.Load
+	observe := func(load float64) {
+		t.Helper()
+		clock.Advance(pool.settings.SampleInterval)
+		sample.At, sample.Load = clock.Now(), load
+		if _, err := pool.refresh(t.Context(), pool.sources[id], false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, cores := range map[string]float64{"grep": sample.cores(pool.settings), "read": .1} {
+		if err := pool.measure(id, kind, 1024*1024, cores, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later, first := testHarnessHostWork(id, "grep"), testHarnessHostWork(id, "read")
+	later.rank, later.restartable = harnessHostLater, true
+	search, err := h.reserveHost(t.Context(), later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer search.close()
+	observe(1)
+	first.on.Deadline = clock.Now().Add(time.Hour)
+	result := make(chan *harnessHostLease, 1)
+	go func() {
+		lease, _ := h.reserveHost(t.Context(), first)
+		result <- lease
+	}()
+	if err := clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if !search.interrupted() {
+		t.Fatal("the first pass waits for the cores of a later search")
+	}
+	search.close()
+	read := <-result
+	if read == nil {
+		t.Fatal("the first pass lost the cores given back to it")
+	}
+	read.close()
+
+	observe(idle)
+	later.kind = "read"
+	small, err := h.reserveHost(t.Context(), later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer small.close()
+	observe(1)
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	fit := pool.fitWithLock(host, first, first.targets[0], clock.Now())
+	if fit.resource != "CPU" || len(pool.yieldWithLock(&harnessHostRequest{work: first}, &fit, clock.Now())) != 0 || small.stopped {
+		t.Fatalf("a later read was stopped for cores another program holds: %+v", fit)
+	}
+}
+
+// K-97, PAR-3. The calls of one response ask at once. Those the host has room for start whatever order they come to it
+// in, so none of them is shown queued or answers its turn as a job, and one the calls before it leave no room for waits.
+func TestHarnessHostsCallsAskAtOnce(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	pool, id := h.hosts, sample.SidecarId
+	for kind, size := range map[string]int64{"read": 1024 * 1024, "build": 9 * 1024 * 1024 * 1024} {
+		if err := pool.measure(id, kind, size, .1, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, item := range []struct {
+		kind string
+		// the most of them the host's memory holds at once
+		room int
+	}{{kind: "read", room: 9}, {kind: "build", room: 1}} {
+		asking := []*harnessHostRequest{}
+		for range 9 {
+			pool.next++
+			asking = append(asking, &harnessHostRequest{work: testHarnessHostWork(id, item.kind), ordinal: pool.next})
+		}
+		pool.queue = slices.Clone(asking)
+		// the last to ask comes first to the pool
+		for index, request := range slices.Backward(asking) {
+			answer, err := h.tryHost(t.Context(), pool, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if starts := index < item.room; starts != (answer.lease != nil) || starts == answer.behind {
+				t.Fatalf("%s %d of 9 had a lease %t and waits on %q", item.kind, index+1, answer.lease != nil, answer.on)
+			}
+			defer answer.lease.close()
+		}
+		held := len(pool.hosts[id].active)
+		if held != item.room {
+			t.Fatalf("the host holds %d of %s, not the %d it has room for", held, item.kind, item.room)
+		}
+		for lease := range pool.hosts[id].active {
+			lease.close()
+		}
+		pool.queue = nil
+	}
+}
+
+// DUE-13. The first pass's quick calls keep a short queue of their own: a few
+// start at once on cores a long job of the first pass keeps busy, and none waits
+// behind that job in the queue. Later calls, long ones, and quick ones beside
+// another program's load wait as before, and later work still gives its cores up.
+func TestHarnessHostsQuickCalls(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	pool, id := h.hosts, sample.SidecarId
+	observe := func(load float64) {
+		t.Helper()
+		clock.Advance(pool.settings.SampleInterval)
+		sample.At, sample.Load = clock.Now(), load
+		if _, err := pool.refresh(t.Context(), pool.sources[id], false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, cores := range map[string]float64{"build": sample.cores(pool.settings), "grep": sample.cores(pool.settings), "read": .1} {
+		if err := pool.measure(id, kind, 1024*1024, cores, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	try := func(work harnessHostWork) *harnessHostLease {
+		t.Helper()
+		answer, err := h.tryHost(t.Context(), pool, &harnessHostRequest{work: work})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer.lease == nil && !answer.behind && !strings.HasSuffix(answer.on, ": CPU") {
+			t.Fatalf("a call waits on %q, want the CPU", answer.on)
+		}
+		return answer.lease
+	}
+	quick := testHarnessHostWork(id, "read")
+	quick.short, quick.bounded, quick.quick = true, true, true
+	plain, later := quick, quick
+	plain.quick, later.rank = false, harnessHostLater
+
+	// the queue: a long job that has room stands before other work and not before a quick call
+	job := testHarnessHostWork(id, "build")
+	pool.queue = []*harnessHostRequest{{work: job}}
+	if try(plain) != nil {
+		t.Fatal("a call went before one that asked first")
+	}
+	read := try(quick)
+	if read == nil {
+		t.Fatal("a quick call waits behind a long job in the queue")
+	}
+	read.close()
+	pool.queue = nil
+
+	// the cores
+	observe(1)
+	if try(quick) != nil {
+		t.Fatal("a quick call took the cores another program holds")
+	}
+	observe(.1)
+	build := try(job)
+	if build == nil {
+		t.Fatal("an idle host has no room for the job")
+	}
+	defer build.close()
+	observe(1)
+	if try(plain) != nil || try(later) != nil {
+		t.Fatal("a call that is not the first pass's quick kind started over the target")
+	}
+	fill := func() []*harnessHostLease {
+		t.Helper()
+		var reads []*harnessHostLease
+		for range pool.settings.QuickCount {
+			read := try(quick)
+			if read == nil {
+				t.Fatalf("quick call %d waits behind a long job", len(reads)+1)
+			}
+			reads = append(reads, read)
+		}
+		if try(quick) != nil {
+			t.Fatalf("more than %d quick calls started over the target", pool.settings.QuickCount)
+		}
+		return reads
+	}
+	reads := fill()
+	// one that outlives its time is a long job, and holds no quick call up either
+	clock.Advance(pool.settings.QuickInterval)
+	observe(1)
+	reads = append(reads, fill()...)
+	if build.interrupted() {
+		t.Fatal("a quick call stopped a job of the first pass")
+	}
+	for _, read := range reads {
+		read.close()
+	}
+	build.close()
+
+	// a later search: the call starts at once, and the search gives its cores back
+	observe(.1)
+	later.kind, later.restartable = "grep", true
+	search := try(later)
+	if search == nil {
+		t.Fatal("an idle host has no room for the search")
+	}
+	defer search.close()
+	observe(1)
+	read = try(quick)
+	if read == nil || !search.interrupted() {
+		t.Fatalf("beside a later search the quick call started %t and stopped it %t", read != nil, search.interrupted())
+	}
+	read.close()
 }
 
 // DUE-21. Even a first pass cannot preempt a writer or discard work
@@ -669,7 +1094,7 @@ func TestHarnessHostsForecastAdmittedBuilders(t *testing.T) {
 	plan := &AgentWorkPlan{Goal: "build", Steps: []AgentWorkStep{{Id: "src", Estimate: 6}, {Id: "docs", Estimate: 5}, {Id: "test", Estimate: 3, After: []string{"src", "docs"}}}}
 	check := func(cores, minutes int) {
 		t.Helper()
-		forecast, err := h.hosts.forecast(plan, true)
+		forecast, err := h.hosts.forecast(plan, true, false)
 		if err != nil || forecast.Cores != cores || forecast.Minutes != minutes {
 			t.Fatalf("wanted %d cores over %d minutes, got %+v, %v", cores, minutes, forecast, err)
 		}

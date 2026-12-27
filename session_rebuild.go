@@ -155,6 +155,9 @@ func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map
 	rebuilt := &SessionRebuilt{Renderer: call.GetRenderer(), Exact: call.GetExact(), CallSha256: bytes.Clone(call.GetRequestSha256())}
 	// a node the render needs is not held, a part is not held, a node or part failed its checks
 	missingNode, partUnheld, alarm := false, false, false
+	// a redaction rewrote a node of the path since the call (DESIGN-COMPUTE §37.9): what was sent held words that are
+	// gone, so the rebuild shows their markers and compares no hash with the call's
+	redacted := false
 	fault := func(kind string) {
 		alarm = true
 		if rebuilt.Fault == "" {
@@ -233,6 +236,10 @@ func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map
 			missingNode = true
 			continue
 		}
+		if node.State == RecordEntryRedacted || itemNode.State == RecordEntryRedacted {
+			mark.State, redacted = RecordEntryRedacted, true
+			mark.Check, mark.Why = SessionCheckUnverifiable, "redacted since the call"
+		}
 		rebuilt.Redactions += int(node.Body.GetRedactions())
 		rebuilt.Stubs += int(node.Body.GetStubs())
 		for _, part := range itemNode.Body.GetParts() {
@@ -247,6 +254,8 @@ func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map
 		}
 		reference, textSha256, err := sessionMailReferenceOf(itemNode.Body.GetItem())
 		switch {
+		case err != nil && itemNode.State == RecordEntryRedacted:
+			// a marker stands in the reference
 		case err != nil:
 			mark.Check, mark.Why = SessionCheckAlarm, err.Error()
 			fault(SessionFaultIntegrity)
@@ -351,7 +360,7 @@ func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map
 				rebuilt.Request, err = SessionRenderDisplay(renderer, input)
 			}
 		}
-		if err != nil || !bytes.Equal(rebuilt.RequestSha256[:], call.GetRequestSha256()) {
+		if !redacted && (err != nil || !bytes.Equal(rebuilt.RequestSha256[:], call.GetRequestSha256())) {
 			// with every node held, under a renderer this release holds, a context it cannot take, or a hash that
 			// differs, is a fault
 			fault(SessionFaultRenderer)
@@ -360,7 +369,7 @@ func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map
 	switch {
 	case alarm:
 		rebuilt.Check = SessionCheckAlarm
-	case !held || missingNode || partUnheld || len(steps) == 0:
+	case !held || missingNode || partUnheld || redacted || len(steps) == 0:
 		rebuilt.Check = SessionCheckUnverifiable
 	case !call.GetExact():
 		rebuilt.Check = SessionCheckInexact

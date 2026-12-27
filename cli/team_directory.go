@@ -26,8 +26,9 @@ type urTeamMember struct {
 }
 
 // Reads the list page by page into found, until enough says that nothing more is wanted, the list ends or the settings'
-// AclMemberPageCount is read. next is told of each further page before its authorization. True where more follow.
-func (self *urCli) readTeamMembers(ctx context.Context, options docopt.Opts, found func(member *urTeamMember) error, enough func() bool, next func(pages int, after sidecar.Id)) (bool, error) {
+// AclMemberPageCount is read. next is told of each further page before its authorization. True where more follow. Each
+// sign-in must be for network, the one whose people the caller asks about (cmd_admin_same_network.go).
+func (self *urCli) readTeamMembers(ctx context.Context, options docopt.Opts, network *urAdminNetwork, found func(member *urTeamMember) error, enough func() bool, next func(pages int, after sidecar.Id)) (bool, error) {
 	after := sidecar.Id{}
 	more := false
 	for page := 0; page < self.settings.AclMemberPageCount; page += 1 {
@@ -42,7 +43,7 @@ func (self *urCli) readTeamMembers(ctx context.Context, options docopt.Opts, fou
 			Members []*urTeamMember `json:"members"`
 			More    bool            `json:"more"`
 		}{}
-		if err := urAdminRun(ctx, self, options, command, &roster); err != nil {
+		if err := urAdminRunOn(ctx, self, options, command, network, &roster); err != nil {
 			return false, err
 		}
 		for _, member := range roster.Members {

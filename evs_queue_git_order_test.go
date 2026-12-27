@@ -175,3 +175,104 @@ func TestEvsQueueOrdersGitFileGitDepositAcrossRestart(t *testing.T) {
 		}(t)
 	}
 }
+
+// A device that takes the store over itself, whole, delivers to it the git push and the file change it had queued for the
+// store's last holder, in the order made, and a push it receives meanwhile goes behind them (DESIGN 11.11's queue row).
+// With nothing left to wait, the next push goes to the store at once.
+func TestEvsQueueGitDeliversToItsOwnStoreWhatWaitedForTheLastHolder(t *testing.T) {
+	ctx := t.Context()
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	writer := evsGitQueueWriter(t, publisher)
+	client := writer.test.client
+	dir := receiver.clone()
+	push := func(text string) EvsGitOid {
+		t.Helper()
+		tip := receiver.commit(dir, map[string]string{"edit.txt": text})
+		if output, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatal(output)
+		}
+		if !evsOidEqual(receiver.local("refs/heads/main"), &tip) {
+			t.Fatalf("the push of %q is missing locally", text)
+		}
+		return tip
+	}
+	stands := func(tip EvsGitOid, version uint64) {
+		t.Helper()
+		device := newEvsTestDevice(t, publisher, "checking device")
+		device.replay("main")
+		if got := device.local("refs/heads/main"); !evsOidEqual(got, &tip) || receiver.headVersion("main") != version {
+			t.Fatalf("the store holds main at %v, version %d, want %s at version %d", got, receiver.headVersion("main"), tip, version)
+		}
+	}
+	writer.holder.goAway()
+	push("at the last holder")
+	file, err := evsGitQueueFile(t, writer)
+	if err != nil || file == nil || file.Queued == nil {
+		t.Fatalf("queue FILE: %+v, %v", file, err)
+	}
+
+	own := writer.takeOver(t, writer.holder.genesis)
+	behind := push("at its own store")
+	if own.pushCount() != 0 || receiver.headVersion("main") != 0 || client.QueueCount() != 3 {
+		t.Fatalf("a push behind waiting changes: %d posts, main at version %d, %d changes wait", own.pushCount(), receiver.headVersion("main"), client.QueueCount())
+	}
+	if err := client.DeliverQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommitted(t, file.Queued.QueueId)
+	if own.pushCount() != 3 || writer.holder.pushCount() != 0 || client.QueueCount() != 0 {
+		t.Fatalf("%d posts at the own store and %d at the last holder, %d changes wait", own.pushCount(), writer.holder.pushCount(), client.QueueCount())
+	}
+	stands(behind, 2)
+	journal, err := receiver.mount.receiver.engine.state.journal(publisher.ref("main").refId)
+	if err != nil || len(journal.Updates) != 0 || len(journal.Attempts) != 0 {
+		t.Fatalf("the journal after the delivery: %+v, %v", journal, err)
+	}
+
+	next := push("with nothing left to wait")
+	if own.pushCount() != 4 || client.QueueCount() != 0 {
+		t.Fatalf("the next push: %d posts, %d changes wait", own.pushCount(), client.QueueCount())
+	}
+	stands(next, 3)
+}
+
+// The store moves whole to another holder between two pushes of one branch that both wait: they are one run there, so the
+// next holder takes both in one push.
+func TestEvsQueueGitSendsOneRunAcrossAWholeMove(t *testing.T) {
+	ctx := t.Context()
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	writer := evsGitQueueWriter(t, publisher)
+	client := writer.test.client
+	dir := receiver.clone()
+	push := func(text string) EvsGitOid {
+		t.Helper()
+		tip := receiver.commit(dir, map[string]string{"edit.txt": text})
+		if output, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatal(output)
+		}
+		return tip
+	}
+	writer.holder.goAway()
+	push("at the last holder")
+	writer.holder.holderId = evsTestId("the next ordered holder")
+	writer.hold(t)
+	tip := push("at the next holder")
+	if client.QueueCount() != 2 {
+		t.Fatalf("%d pushes wait", client.QueueCount())
+	}
+	writer.holder.comeBack()
+	pushes := writer.holder.pushCount()
+	if err := client.DeliverQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if delivered := writer.holder.pushCount() - pushes; delivered != 1 || client.QueueCount() != 0 {
+		t.Fatalf("the run went out in %d pushes, and %d changes wait", delivered, client.QueueCount())
+	}
+	device := newEvsTestDevice(t, publisher, "checking device")
+	device.replay("main")
+	if got := device.local("refs/heads/main"); !evsOidEqual(got, &tip) || receiver.headVersion("main") != 1 {
+		t.Fatalf("the store holds main at %v, version %d", got, receiver.headVersion("main"))
+	}
+}

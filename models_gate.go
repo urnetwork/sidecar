@@ -83,6 +83,10 @@ type ComputeNetworkModels struct {
 	AnonymousEu              bool
 	outsideEuAndUk           bool
 	ownerApprovedAnonymousEu bool
+	// AnonymousEu is on in the current policy and no Owner's device
+	// turned it on, which the refusal says, since saving it again
+	// approves nothing.
+	unapprovedAnonymousEu bool
 	// True only when the signed projection is enforced by a current
 	// compatible broker, or no broker projection applies to the path.
 	ResidencyEnforced bool
@@ -209,9 +213,9 @@ func (self *ComputeModelGate) Allows(name string, label ComputeLabel) error {
 		case computeProvidersRefusal(self.providers, parsed.Provider) != "":
 			return refuse(ComputeModelRuleProvider, computeProvidersRefusal(self.providers, parsed.Provider))
 		case label == ComputeLabelNone && slices.Contains(self.directStopped, parsed.Provider):
-			return refuse(ComputeModelRuleProviderStopped, "your network stopped using "+parsed.Provider)
+			return refuse(ComputeModelRuleProviderStopped, "your network stopped using "+inferProviderWord(parsed.Provider))
 		case label == ComputeLabelNone && slices.Contains(self.directPaused, parsed.Provider):
-			return refuse(ComputeModelRuleProviderPaused, parsed.Provider+" is paused for your network")
+			return refuse(ComputeModelRuleProviderPaused, inferProviderWord(parsed.Provider)+" is paused for your network")
 		}
 	}
 	// what this device can say from the label alone: a model outside protected hardware is Not private whatever its

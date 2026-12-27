@@ -19,6 +19,8 @@ import (
 // The one admitted incarnation and vault. Losing either invalidates
 // both services even during an existing share request.
 type programEnclaveBinding struct {
+	// Claims a person's Run of an installed template on this binding's own runner.
+	personal  func(context.Context, Id, func(context.Context) error) (*programPersonalStart, error)
 	ending    atomic.Bool
 	entryLock sync.Mutex
 	harness   *Harness
@@ -96,6 +98,11 @@ func (self *programEnclaveBinding) store() (*ProgramStore, error) {
 // Neither service exposes a program method to the container. The daemon
 // cancels the binding as soon as this Harness ends.
 func (self *Sidecar) HostEnclavePrograms(ctx context.Context, enclaveId Id) (func(), error) {
+	return self.hostEnclavePrograms(ctx, enclaveId, nil)
+}
+
+// report, if any, also gets each notice of the hosted schedules.
+func (self *Sidecar) hostEnclavePrograms(ctx context.Context, enclaveId Id, report func(ProgramScheduleNotice)) (func(), error) {
 	if self == nil || ctx.Err() != nil || self.ConfigFollower() == nil {
 		return nil, ErrProgramVaultUnavailable
 	}
@@ -112,8 +119,16 @@ func (self *Sidecar) HostEnclavePrograms(ctx context.Context, enclaveId Id) (fun
 	if _, err := binding.store(); err != nil {
 		return nil, err
 	}
+	host := self.localProgramScheduleHost()
+	if report != nil {
+		shown := host.Report
+		host.Report = func(notice ProgramScheduleNotice) {
+			shown(notice)
+			report(notice)
+		}
+	}
 	scheduler := &programScheduleComponent{
-		lifetime: ctx, network: identity.NetworkId, local: self, host: *self.localProgramScheduleHost(),
+		lifetime: ctx, network: identity.NetworkId, local: self, host: *host,
 		hosted: func() bool {
 			current, err := self.Harness()
 			if err != nil || current != harness {
@@ -123,6 +138,7 @@ func (self *Sidecar) HostEnclavePrograms(ctx context.Context, enclaveId Id) (fun
 			return err == nil && binding.scope == scope
 		},
 	}
+	binding.personal = scheduler.startPersonal
 	remove, err := self.AddComponent(scheduler)
 	if err != nil {
 		return nil, err
@@ -212,12 +228,23 @@ func (self *programEnclaveBinding) acceptEntry(ctx context.Context, peer Id, cmd
 		}
 		return version, nil
 	}
-	if _, err := read(ctx, entry.program); err != nil {
+	version, err := read(ctx, entry.program)
+	if err != nil {
 		return nil, err
 	}
 	claims, err := self.local.LocalStore().Directory("program-entry", "record")
 	if err != nil || self.claimEntry(claims, entry.effect) != nil {
 		return nil, ErrHarnessRpcRefused
+	}
+	if version.Program.Kind == ProgramKindTemplate || version.Program.Template != nil {
+		result, err := self.startTemplate(ctx, entry, version, func(ctx context.Context) error {
+			_, err := read(ctx, entry.program)
+			return err
+		})
+		if err != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		return NewHarnessRpcSuccess(cmd.Id, cmd.Type, result)
 	}
 	run, err := NewProgramRun(&ProgramRunSources{
 		Program:    read,
@@ -239,4 +266,18 @@ func (self *programEnclaveBinding) acceptEntry(ctx context.Context, peer Id, cmd
 		return nil, ErrHarnessRpcRefused
 	}
 	return NewHarnessRpcSuccess(cmd.Id, cmd.Type, result)
+}
+
+// The sponsor's own Run of a template they installed (§41.7, QD-2149). Its instructions never reach an ordinary
+// prompt: this enclave's runner claims the run in the schedule's signed history and does what the schedule's own
+// occurrence would. The reply names the claim, and how it ends stands in that history.
+func (self *programEnclaveBinding) startTemplate(ctx context.Context, entry *programEnclaveEntry, version *ProgramVersion, control func(context.Context) error) (*ProgramRunResult, error) {
+	if self.personal == nil || len(entry.inputs) != 0 || version.Program.Kind != ProgramKindTemplate || version.Program.Template == nil || !version.Program.Trusted {
+		return nil, ErrProgramScheduleRefused
+	}
+	claim, err := self.personal(ctx, entry.program, control)
+	if err != nil {
+		return nil, err
+	}
+	return &ProgramRunResult{Program: entry.program, Name: version.Program.Name, Run: claim.run, Schedule: &claim.schedule}, nil
 }

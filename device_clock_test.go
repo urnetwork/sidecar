@@ -16,6 +16,7 @@ import (
 	"time"
 )
 
+// How far a clock is off, in a person's words.
 func TestDeviceClockDurationWords(t *testing.T) {
 	for millis, want := range map[int64]string{
 		(8 * time.Hour).Milliseconds():                   "8 hours",
@@ -32,6 +33,8 @@ func TestDeviceClockDurationWords(t *testing.T) {
 	}
 }
 
+// A wrong clock tells its person which way it is off, with the dual boot hint only off a Mac. A right one and one never
+// measured say nothing.
 func TestDeviceClockMessages(t *testing.T) {
 	ahead := DeviceClockSkew{Known: true, Wrong: true, DeviceAheadMillis: (8 * time.Hour).Milliseconds()}
 	if got := DeviceClockMessages(ahead, "darwin"); !slices.Equal(got, []string{
@@ -57,12 +60,15 @@ func TestDeviceClockMessages(t *testing.T) {
 	}
 }
 
+// A source that measured one skew and always answers it.
 type testDeviceClockSource DeviceClockSkew
 
+// The skew it measured.
 func (self testDeviceClockSource) DeviceClockSkew() DeviceClockSkew {
 	return DeviceClockSkew(self)
 }
 
+// The skew is the installed source's.
 func TestDeviceClockSource(t *testing.T) {
 	defer SetDeviceClockSkewSource(nil)
 	SetDeviceClockSkewSource(testDeviceClockSource{Known: true, Wrong: true, DeviceAheadMillis: 1})

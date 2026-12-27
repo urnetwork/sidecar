@@ -8,8 +8,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"math/rand"
+	"math/rand/v2"
 	"reflect"
 	"slices"
 	"testing"
@@ -21,6 +22,10 @@ import (
 )
 
 const testShardVectorPath = "testdata/index/shard/vectors.json"
+
+// The keys drawn once for the documents that the stored shard and merge vectors hold, by those documents' label: kept,
+// so a change of the generator moves no vector.
+const testShardKeyPath = "testdata/index/shard/keys.json"
 
 // A shard's header on fixed tables, so a vector's bytes do not ride on the build running the test.
 func testShardHeader(fileType uint32) *protocol.IndexFileHeader {
@@ -43,11 +48,16 @@ func testPadKey(t testing.TB, generation uint64) *indexPadKey {
 	return padKey
 }
 
+// The draws of seed, the same at each run, so documents that show a fault show it again.
+func testIndexRandom(seed int64) *rand.Rand {
+	return rand.New(rand.NewPCG(uint64(seed), 0))
+}
+
 // count distinct keys drawn from [low, low+span), ascending.
 func testRandomKeys(random *rand.Rand, count int, low int, span int) indexKeySet {
 	keys := make(indexKeySet, 0, count)
 	for range count {
-		keys = append(keys, uint32(low+random.Intn(span)))
+		keys = append(keys, uint32(low+random.IntN(span)))
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
@@ -76,16 +86,54 @@ func testShardDocument(label string, index int, docKind indexDocKind, keys index
 // count documents whose keys come from a small range, so lists repeat, and whose first few share one key range
 // densely enough that their lists are bitsets.
 func testShardDocuments(seed int64, label string, count int, docKind indexDocKind) []*indexShardDocument {
-	random := rand.New(rand.NewSource(seed))
+	random := testIndexRandom(seed)
+	keySets := []indexKeySet{}
+	for range count {
+		keySets = append(keySets, testRandomKeys(random, 20+random.IntN(60), 0x616100, 600))
+	}
+	return testShardDocumentsOf(label, docKind, keySets)
+}
+
+// label's documents over keySets in turn, a few of them with one key range more, as testShardDocuments has it.
+func testShardDocumentsOf(label string, docKind indexDocKind, keySets []indexKeySet) []*indexShardDocument {
 	documents := []*indexShardDocument{}
-	for index := range count {
-		keys := testRandomKeys(random, 20+random.Intn(60), 0x616100, 600)
+	for index, keys := range keySets {
 		if index%3 == 0 {
 			keys = keys.with(testIndexKeys(0x700000, 8, 1).without(keys))
 		}
 		documents = append(documents, testShardDocument(label, index, docKind, keys))
 	}
 	return documents
+}
+
+// The key set of each of label's documents, as testShardKeyPath keeps them.
+func testKeptKeys(t testing.TB, label string) []indexKeySet {
+	t.Helper()
+	encoded, err := testIndexFiles.ReadFile(testShardKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// each document's keys, counted from Low
+	kept := map[string]struct {
+		Low       uint32     `json:"low"`
+		Documents [][]uint32 `json:"documents"`
+	}{}
+	if err := json.Unmarshal(encoded, &kept); err != nil {
+		t.Fatal(err)
+	}
+	held := kept[label]
+	if len(held.Documents) == 0 {
+		t.Fatalf("%s keeps no keys of %q", testShardKeyPath, label)
+	}
+	keySets := []indexKeySet{}
+	for _, offsets := range held.Documents {
+		keys := make(indexKeySet, 0, len(offsets))
+		for _, offset := range offsets {
+			keys = append(keys, held.Low+offset)
+		}
+		keySets = append(keySets, keys)
+	}
+	return keySets
 }
 
 // A tombstone of kind for label's index-th key.
@@ -146,7 +194,7 @@ func testShardCases(t testing.TB) []testShardCase {
 	t.Helper()
 	bucket := &indexShard{
 		header:    testShardHeader(indexFileBucketShard),
-		documents: testShardDocuments(1, "bucket", 40, indexDocFile),
+		documents: testShardDocumentsOf("bucket", indexDocFile, testKeptKeys(t, "bucket")),
 		tombstones: []*indexShardTombstone{
 			testShardTombstone(indexEntryTombstone, "gone", 1),
 			testShardTombstone(indexEntryTombstone, "gone", 2),
@@ -155,11 +203,11 @@ func testShardCases(t testing.TB) []testShardCase {
 	}
 	all := &indexShard{
 		header:    testShardHeader(indexFileAllShard),
-		documents: testShardDocuments(2, "all", 30, indexDocMail),
+		documents: testShardDocumentsOf("all", indexDocMail, testKeptKeys(t, "all")),
 	}
 	companion := &indexShard{
 		header:    testShardHeader(indexFileBucketShard),
-		documents: testShardDocuments(3, "companion", 12, indexDocDerived),
+		documents: testShardDocumentsOf("companion", indexDocDerived, testKeptKeys(t, "companion")),
 		tombstones: []*indexShardTombstone{
 			testShardTombstone(indexEntryTombstone, "gone", 4),
 			testShardTombstone(indexEntryRefTombstone, "ref", 9),
@@ -824,7 +872,7 @@ func (self *testOneFrameSource) indexReadFrame(index int, dst []byte) ([]byte, e
 
 // §11.14's plan row: a list that spans a frame boundary reads whole through one frame at a time.
 func TestListAcrossAFrameBoundaryWithOneFrame(t *testing.T) {
-	random := rand.New(rand.NewSource(10))
+	random := testIndexRandom(10)
 	documents := []*indexShardDocument{}
 	for index := range 2400 {
 		documents = append(documents, testShardDocument("frames", index, indexDocFile, testRandomKeys(random, 200, 0x616100, 400)))
@@ -958,13 +1006,13 @@ func TestRewritePastItsReplacedLengthFailsClosed(t *testing.T) {
 // blocks of 64 would not fit.
 func TestRewriteWithoutOnRandomShards(t *testing.T) {
 	for seed := int64(1); seed <= 40; seed += 1 {
-		random := rand.New(rand.NewSource(seed))
+		random := testIndexRandom(seed)
 		documents := []*indexShardDocument{}
-		for index := range 1 + random.Intn(60) {
-			documents = append(documents, testShardDocument("random", int(seed)*1000+index, indexDocFile, testRandomKeys(random, random.Intn(300), random.Intn(1<<20), 1+random.Intn(5000))))
+		for index := range 1 + random.IntN(60) {
+			documents = append(documents, testShardDocument("random", int(seed)*1000+index, indexDocFile, testRandomKeys(random, random.IntN(300), random.IntN(1<<20), 1+random.IntN(5000))))
 		}
 		tombstones := []*indexShardTombstone{}
-		for index := range random.Intn(5) {
+		for index := range random.IntN(5) {
 			tombstones = append(tombstones, testShardTombstone(indexEntryTombstone, "random gone", int(seed)*1000+index))
 		}
 		file := testBuildShard(t, &indexShard{header: testShardHeader(indexFileBucketShard), documents: documents, tombstones: tombstones}, false, testPadKey(t, uint64(1+seed%3)))
@@ -976,12 +1024,12 @@ func TestRewriteWithoutOnRandomShards(t *testing.T) {
 		for round := range 3 {
 			dropped := map[[indexIdByteCount]byte]bool{}
 			for _, document := range shard.documents {
-				if random.Intn(4) == 0 {
+				if random.IntN(4) == 0 {
 					dropped[document.key] = true
 				}
 			}
 			for _, tombstone := range shard.tombstones {
-				if random.Intn(2) == 0 {
+				if random.IntN(2) == 0 {
 					dropped[tombstone.key] = true
 				}
 			}
@@ -1415,5 +1463,53 @@ func TestShardLayoutReopensTheShard(t *testing.T) {
 		if _, err := indexDecodeShardLayout(append(encoded, 0)); !errors.Is(err, errIndexMalformed) {
 			t.Errorf("%s: bytes past a layout: %v", c.name, err)
 		}
+	}
+}
+
+// The inversion of many documents holds each key's documents in docid order, as gathering them key by key does, and
+// allocates for its lists, not for its documents: a push into a large repo inverts millions of postings.
+func TestIndexInvertPostings(t *testing.T) {
+	const documentCount, keyCount = 4096, 64
+	random := testIndexRandom(14)
+	documents := make([]*indexShardDocument, documentCount)
+	docIds := map[uint32][]uint32{}
+	for docId := range documents {
+		documents[docId] = &indexShardDocument{}
+		for key := range uint32(keyCount) {
+			// some documents hold no key
+			if docId%7 == 0 || random.IntN(4) != 0 {
+				continue
+			}
+			if key == keyCount-1 {
+				// the largest key there is
+				key = 1<<24 - 1
+			}
+			documents[docId].keys = append(documents[docId].keys, key)
+			docIds[key] = append(docIds[key], uint32(docId))
+		}
+	}
+	keys, postings := indexInvertPostings(documents)
+	if len(keys) != len(docIds) {
+		t.Fatalf("inverted to %d keys, want %d", len(keys), len(docIds))
+	}
+	for index, key := range keys {
+		if 0 < index && key.key <= keys[index-1].key {
+			t.Fatalf("key %d follows key %d", key.key, keys[index-1].key)
+		}
+		want, bitset := indexAppendList(nil, docIds[key.key], documentCount)
+		if key.documentCount != uint64(len(docIds[key.key])) || key.bitset != bitset || key.listByteCount != uint64(len(want)) ||
+			!bytes.HasPrefix(postings, want) {
+			t.Fatalf("key %d inverted to %+v, not to the list of its %d documents", key.key, key, len(docIds[key.key]))
+		}
+		postings = postings[len(want):]
+	}
+	if len(postings) != 0 {
+		t.Errorf("%d bytes follow the last list", len(postings))
+	}
+	if keys, postings := indexInvertPostings(nil); len(keys) != 0 || len(postings) != 0 {
+		t.Errorf("no documents inverted to %d keys and %d bytes", len(keys), len(postings))
+	}
+	if allocated := testing.AllocsPerRun(1, func() { indexInvertPostings(documents) }); documentCount/4 < allocated {
+		t.Errorf("inverting %d documents of %d keys allocated %.0f times", documentCount, keyCount, allocated)
 	}
 }

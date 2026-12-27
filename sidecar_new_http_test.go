@@ -38,6 +38,8 @@ type httpTestApi struct {
 	// polls answer these, in order: a PollResponse, or an int status
 	pollAnswers chan any
 	coreReply   *MonitorValue[string]
+	// where set, a versions page waits for it to close; set before the sidecar is made
+	versionsOpen chan struct{}
 
 	stateLock sync.Mutex
 	// each request's path and bearer, in order
@@ -144,6 +146,13 @@ func (self *httpTestApi) RoundTrip(request *http.Request) (*http.Response, error
 			return nil, request.Context().Err()
 		}
 	case "/sidecar/sync/versions":
+		if self.versionsOpen != nil {
+			select {
+			case <-self.versionsOpen:
+			case <-request.Context().Done():
+				return nil, request.Context().Err()
+			}
+		}
 		return respondPoll(&protocol.PollResponse{Reset_: &protocol.PushReset{Epoch: 1, Complete: true}})
 	case "/sidecar/sync/core":
 		if body := self.coreReply.Value(); body != "" {
@@ -305,6 +314,8 @@ func (self *testHttpTokenSource) AddByJwtCallback(callback func(byJwt string)) f
 // rides it: the hint reaches the core, which counts it.
 func TestHttpSidecarCarriesCoreOnTheLongPoll(t *testing.T) {
 	instance, keyStore, api := newHttpTestEnrollment(t, time.Now(), 7*24*time.Hour)
+	// no versions page answers, so Online is the poll's alone
+	api.versionsOpen = make(chan struct{})
 	instance.Lock()
 	sidecar := newHttpTestSidecar(t, instance, keyStore, api)
 	awaitHttpSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked })
@@ -339,6 +350,39 @@ func TestHttpSidecarCarriesCoreOnTheLongPoll(t *testing.T) {
 	})
 	if sidecar.Stats().CoreHintCount == 0 {
 		t.Error("the core hint never reached the core")
+	}
+}
+
+// A page just opened is Online once its versions page answers, while its first poll is still held for want of news; once
+// a poll has ended, only polls say whether the page is Online.
+func TestHttpSidecarIsOnlineBeforeItsFirstPollEnds(t *testing.T) {
+	instance, keyStore, api := newHttpTestEnrollment(t, time.Now(), 7*24*time.Hour)
+	api.versionsOpen = make(chan struct{})
+	sidecar := newHttpTestSidecar(t, instance, keyStore, api)
+	api.await(t, func(requests []httpTestRequest) bool {
+		paths := map[string]bool{}
+		for _, request := range requests {
+			paths[request.path] = true
+		}
+		return paths["/sidecar/sync/poll"] && paths["/sidecar/sync/versions"]
+	})
+	if status := sidecar.Status(); status.State != SidecarStateOffline {
+		t.Fatalf("%v before anything answered", status.State)
+	}
+	close(api.versionsOpen)
+	awaitHttpSidecarStatus(t, sidecar, func(status SidecarStatus) bool {
+		return status.State == SidecarStateOnline && status.Generation == 1
+	})
+	// no poll was answered so far; one that fails ends it
+	api.pollAnswers <- http.StatusInternalServerError
+	awaitHttpSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateOffline })
+	generation, ok := sidecar.runningGeneration().leg.(*sidecarHttpGeneration)
+	if !ok {
+		t.Fatal("the generation is not the HTTP leg's")
+	}
+	generation.reportVersions()
+	if status := sidecar.Status(); status.State != SidecarStateOffline {
+		t.Errorf("a versions page put the page %v after a poll had failed", status.State)
 	}
 }
 
@@ -461,6 +505,8 @@ func TestHttpPollRefusedRefreshesAndPollsAgain(t *testing.T) {
 	api.stateLock.Lock()
 	api.refreshByJwt = next
 	api.stateLock.Unlock()
+	// no versions page answers, so Online is the poll's alone
+	api.versionsOpen = make(chan struct{})
 	api.pollAnswers <- http.StatusUnauthorized
 	sidecar := newHttpTestSidecar(t, instance, keyStore, api)
 

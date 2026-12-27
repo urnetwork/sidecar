@@ -112,6 +112,10 @@ func TestEnclaveBrokerHostRetailQuote(t *testing.T) {
 	if enclaveSellerTerms(ctx, source, catalog, &shape, rate+1) {
 		t.Fatal("changed price")
 	}
+	// what the catalog lists is what a create is held to
+	if listed := computeEnclaveCatalogShapes(catalog, source.settings.ledger()); len(listed) != len(catalog.Shapes) || listed[0].GetShapeId() != shape.ShapeId || listed[0].GetHourNanoUsd() != rate {
+		t.Fatal("the listed price is not the accepted one", listed)
+	}
 	shape.VcpuCount++
 	if enclaveSellerTerms(ctx, source, catalog, &shape, rate) {
 		t.Fatal("changed template")
@@ -181,9 +185,10 @@ func TestEnclaveBrokerHostDeployment(t *testing.T) {
 	settings.Providers = testComputeProviderSettings("main", ComputeDeploymentProduction, ComputeProviderIdCathedral)
 	cfg := DefaultCathedralEnclaveProviderSettings()
 	cfg.ApiBaseUrl = "https://rooms.example"
-	cfg.ChipId = "synthetic-chip"
-	cfg.DedicatedHotel = "synthetic-hotel"
+	cfg.ChipId = testCathedralChipId
+	cfg.DedicatedHotel = testCathedralHost
 	cfg.RoomImages[testCathedralImageVersion] = testCathedralImage
+	policy := testCathedralPolicy(t, nil)
 	bound := enclaveDeploymentCopy(cfg)
 	spec := testCathedralSpec(t, sidecar.NewEnclaveId(), 1, "cpu-2")
 	b, err := sidecar.ParseEnclaveBootstrap(spec.Bootstrap, cfg.Formats)
@@ -225,6 +230,7 @@ func TestEnclaveBrokerHostDeployment(t *testing.T) {
 	f := newComputeFixture(t, &computeFixtureOptions{settings: settings, editDeps: func(deps *ComputeEngineDeps) {
 		deps.Env = &testEnclaveWindowEnv{}
 		deps.EnclaveInstallation = installation
+		deps.Policy = func() *sidecar.ComputePolicy { return policy }
 	}})
 	if f.engine.deps.enclaves == nil {
 		t.Fatal("missing explicit host")
@@ -241,6 +247,19 @@ func TestEnclaveBrokerHostDeployment(t *testing.T) {
 	if !gate.permits(t.Context(), caller, check) || !gate.permits(t.Context(), caller, check) || calls != 2 {
 		t.Fatal("room configuration was substituted")
 	}
+	// the deployment's own check never runs for a room the policy does not pin (QD-1698)
+	policy = nil
+	if gate.permits(t.Context(), caller, check) || calls != 2 {
+		t.Fatal("a launch without the policy's pins")
+	}
+	policy = testCathedralPolicy(t, func(line *sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine {
+		line.Cathedral.AmdChipId = "00c41b0000000002"
+		return line
+	})
+	if gate.permits(t.Context(), caller, check) || calls != 2 {
+		t.Fatal("a launch on another chip than the policy's")
+	}
+	policy = testCathedralPolicy(t, nil)
 	denied = true
 	if gate.permits(t.Context(), caller, check) {
 		t.Fatal("lost permission")

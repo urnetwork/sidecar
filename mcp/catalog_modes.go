@@ -10,10 +10,9 @@
 //	                   enclave holds (and `ur`, which only the enclave serves): the answer names enclave_create and the
 //	                   one-line `ur` install
 //
-// The rows are §16.5's table and §15.2's additions as catalog.go holds them (mcpCatalogDesign), the agent track's own
-// (DESIGN-MCP.md change item 16, and §51.4's control-plane tools), and §15.2's rows the second pass registers
-// (mcpCatalogSecondPassRows), which leave this file once mcpCatalogDesign holds them. catalog.go is not edited here:
-// the second pass changes it, and this file only reads it.
+// The rows are §16.5's table and §15.2's additions as catalog.go holds them (mcpCatalogDesign), the second pass's among
+// them, and the agent track's own (DESIGN-MCP.md change item 16, and §51.4's control-plane tools). catalog.go is not
+// edited here: this file only reads it.
 //
 // McpCatalogDocumentOf renders a daemon's catalog with every row's modes into McpCatalogDocument, the JSON the other
 // consumers read: server/mcp embeds it to list and answer on mcp.bringyour.com, and ur.io's local `ur` MCP page builds
@@ -150,8 +149,7 @@ var mcpCatalogControlPlane = map[string]string{
 	"enclave_stop":      "M14",
 }
 
-// One row the agent track adds (DESIGN-MCP.md change item 16, §51.4), or one of §15.2's that the second pass
-// registers: its tier and hints, its group and milestone, and the input schema both modes declare for it until its
+// One row the agent track adds (DESIGN-MCP.md change item 16, §51.4): its tier and hints, its group and milestone, and the input schema both modes declare for it until its
 // owner registers it here.
 type mcpCatalogAgentRow struct {
 	name        string
@@ -269,12 +267,6 @@ var mcpCatalogAgentRows = []*mcpCatalogAgentRow{
 	},
 }
 
-// §15.2's rows that DESIGN-SECOND-PASS.md's entries register, at §15.2's tiers, until mcpCatalogDesign holds them: a row
-// here is listed as not_available_yet with a schema of network alone, and its registration's schema replaces that one.
-// None is left: catalog.go's table holds the run tools (tools_harness_run.go), threads_list, thread_file, evs_rg and
-// evs_find.
-var mcpCatalogSecondPassRows = []*mcpCatalogAgentRow{}
-
 // providerLocations' output as the hosted MCP declares it today (server/mcp/tools.go's ProviderLocationsResult);
 // server/mcp's catalog test holds the two equal.
 func mcpCatalogProviderLocationsOutput() *jsonschema.Schema {
@@ -350,7 +342,11 @@ var mcpCatalogMilestonePattern = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`-M([0-9]+[a-z]?)-`)
 })
 
-// A design row's milestone, from its owning task's id (MCP-M3-13 is M3), and its gate where §16.5's owner names one.
+// The milestone of the second pass's work (DESIGN-SECOND-PASS.md), whose tasks' ids (AU-62) name none.
+const mcpCatalogSecondPassMilestone = "M11"
+
+// A design row's milestone, from its owning task's id (MCP-M3-13 is M3, AU-62 the second pass's), and its gate where
+// §16.5's owner names one.
 func mcpCatalogMilestoneOf(design *mcpCatalogDesignTool) (milestone string, gate string) {
 	if design.owner == "support-skill" {
 		// registered only once the release's support switch is on (DESIGN-COMPUTE §28.21)
@@ -358,6 +354,9 @@ func mcpCatalogMilestoneOf(design *mcpCatalogDesignTool) (milestone string, gate
 	}
 	if match := mcpCatalogMilestonePattern().FindStringSubmatch(design.owner); match != nil {
 		return "M" + match[1], ""
+	}
+	if strings.HasPrefix(design.owner, "AU-") {
+		return mcpCatalogSecondPassMilestone, ""
 	}
 	return "", ""
 }
@@ -413,11 +412,10 @@ func McpCatalogDocumentOf(catalog *McpCatalog) *McpCatalogDocument {
 			Gate:      gate,
 		}
 	}
-	rows := slices.Concat(mcpCatalogAgentRows, mcpCatalogSecondPassRows)
 	declared := map[string]*mcpCatalogAgentRow{}
-	for _, row := range rows {
+	for _, row := range mcpCatalogAgentRows {
 		if _, inDesign := entries[row.name]; inDesign {
-			// the second pass registered it: catalog.go's row stands
+			// catalog.go's row stands
 			continue
 		}
 		declared[row.name] = row

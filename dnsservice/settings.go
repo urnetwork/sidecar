@@ -245,14 +245,18 @@ type DnsUserRecordSettings struct {
 	MxMaxCount int `yaml:"mx_max_count"`
 	// The most bytes of text one TXT RRset holds, every string together: §12.7's 1024. Must be positive.
 	TxtMaxByteCount int `yaml:"txt_max_bytes"`
+	// The most bytes of text the whole TXT RRset at a zone's apex holds, the system's records with a network's own:
+	// §12.7's 1,000, so the set with its signature stays under the edge's 1,232 (§15.9.1). Must be positive.
+	ApexTxtMaxByteCount int `yaml:"apex_txt_max_bytes"`
 }
 
 // §12.7's table's values.
 func DefaultDnsUserRecordSettings() *DnsUserRecordSettings {
 	return &DnsUserRecordSettings{
-		AddressMaxCount: 8,
-		MxMaxCount:      4,
-		TxtMaxByteCount: 1024,
+		AddressMaxCount:     8,
+		MxMaxCount:          4,
+		TxtMaxByteCount:     1024,
+		ApexTxtMaxByteCount: 1000,
 	}
 }
 
@@ -265,6 +269,8 @@ func (self *DnsUserRecordSettings) validate() error {
 		return errors.New("mx_max_count is not positive")
 	case self.TxtMaxByteCount <= 0:
 		return errors.New("txt_max_bytes is not positive")
+	case self.ApexTxtMaxByteCount <= 0:
+		return errors.New("apex_txt_max_bytes is not positive")
 	}
 	return nil
 }

@@ -114,7 +114,7 @@ func newEvsTestReceiver(t *testing.T, publisher *evsTestPublisher) *evsTestRecei
 func (self *evsTestReceiver) clone() string {
 	self.t.Helper()
 	dir := filepath.Join(self.t.TempDir(), "clone")
-	evsTestGit(self.t, filepath.Dir(dir), "clone", "-q", self.mount.BareDir, dir)
+	evsTestGit(self.t, filepath.Dir(dir), "clone", "-q", "--template=", self.mount.BareDir, dir)
 	evsTestGit(self.t, dir, "config", "user.name", "agent one")
 	evsTestGit(self.t, dir, "config", "user.email", self.publisher.email)
 	evsTestGit(self.t, dir, "config", "committer.name", "agent one")
@@ -235,11 +235,41 @@ func TestEvsLocalReceiveSiblingIsNonFastForward(t *testing.T) {
 	dir := receiver.clone()
 	receiver.commit(dir, map[string]string{"a.txt": "sibling\n"})
 	out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main")
-	if ok || !strings.Contains(out, "non-fast-forward") {
+	if ok || !strings.Contains(out, "non-fast-forward") || !strings.Contains(out, "git pull, then push again") {
 		t.Fatalf("a sibling push: %v %s", ok, out)
 	}
 	if statuses, _ := receiver.mount.receiver.JournalStatus(); len(statuses) != 0 {
 		t.Fatalf("the journal %+v", statuses)
+	}
+}
+
+// A store whose device has no room refuses a push to main: git says storage full, not that evs is busy, with nothing left
+// in the journal, and the same push lands once there is room.
+func TestEvsLocalReceiveSaysTheStoreIsFull(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	dir := receiver.clone()
+	c1 := receiver.commit(dir, map[string]string{"a.txt": "one\n"})
+	for _, limitKey := range []string{QuotaLimitKeyStoreDisk, QuotaLimitKeyStoreCap} {
+		// one refusal alone, so a second send of the push would land
+		publisher.writer.server.stateLock.Lock()
+		publisher.writer.server.pushRefusals = []*evsTestRefusal{{status: http.StatusTooManyRequests, reply: &protocol.EvsRefusalReply{
+			Code: protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, Quota: &protocol.EvsQuotaRefusal{LimitKey: limitKey, Limit: 73, Used: 80},
+		}}}
+		publisher.writer.server.stateLock.Unlock()
+		out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main")
+		if ok || !strings.Contains(out, evsGitStorageFullRefusal) {
+			t.Fatalf("a push refused by %s: %v %s", limitKey, ok, out)
+		}
+		if statuses, err := receiver.mount.receiver.JournalStatus(); err != nil || len(statuses) != 0 || receiver.local("refs/heads/main") != nil {
+			t.Fatalf("a push refused by %s left %+v, %v", limitKey, statuses, err)
+		}
+	}
+	if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the push with room again: %s", out)
+	}
+	if local := receiver.local("refs/heads/main"); local == nil || *local != c1 || receiver.headVersion("main") != 1 {
+		t.Fatalf("main is %v at %d", local, receiver.headVersion("main"))
 	}
 }
 
@@ -790,7 +820,8 @@ func TestEvsLocalReceivePublishesBranchesBeforeTags(t *testing.T) {
 	}
 }
 
-// The same holder may open another Genesis. Its old Git journal is only eligible on the original store.
+// The same holder may open another Genesis. Its old Git journal is only eligible on the original store, whichever device
+// holds that now.
 func TestEvsLocalReceiveKeepsQueuedGitAtItsOriginalStore(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
 	receiver := newEvsTestReceiver(t, publisher)
@@ -825,6 +856,8 @@ func TestEvsLocalReceiveKeepsQueuedGitAtItsOriginalStore(t *testing.T) {
 	if version := receiver.headVersion(owned); version != 0 {
 		t.Fatalf("the Git update committed on another Genesis at %d", version)
 	}
+	// its store, which another device holds since it moved whole
+	holderId = evsTestId("the next git store holder")
 	setHolder(1)
 	if err := git.publishQueued(t.Context(), refId); err != nil {
 		t.Fatal(err)

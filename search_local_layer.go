@@ -11,8 +11,8 @@
 // here as in the index, so the index's older entry is masked meanwhile; a version with fewer chunks than the one it
 // replaces tombstones the chunks past its own.
 //
-// The device's own journal of committed documents not yet in a companion push (SEARCH-M10-14's IndexJournal) joins it
-// through searchLocalJournal: its entries are searched and masked as the layer's are. An erasure reaches both: the
+// A journal of committed documents not yet in a companion push (SEARCH-M10-14's IndexJournal) can join it through
+// searchLocalJournal: its entries are then searched and masked as the layer's are. An erasure reaches both: the
 // layer drops an erased document's entries at once (Erase, which CORE-M10-04's ApplyErase and ApplyCut call), and the
 // version table masks them meanwhile.
 //
@@ -32,8 +32,9 @@ import (
 // The sealed local layer's format.
 const searchLocalLayerFormat = 1
 
-// The device's journal of its own committed documents not yet pushed, as the local layer reads it (SEARCH-M10-14's
-// IndexJournal implements it when it lands). Safe for concurrent use.
+// A device's journal of its own committed documents not yet pushed, as the local layer reads it (IndexJournal). A git
+// push's unit is stripped of its text and holds nothing to match, so a search here binds none and reads the push's
+// documents from searchLocalWrites, as it does a file-mode push's. Safe for concurrent use.
 type searchLocalJournal interface {
 	// Visits each journaled entry of the index root, a full entry or a tombstone as its companion push will carry it.
 	searchJournalEntries(visit func(entry *indexEntry) error) error

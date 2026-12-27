@@ -147,6 +147,15 @@ type SmtpOutboundMessage struct {
 	CreateTime time.Time
 	// The approval's not_after, whence its retry window (§16 D-MCP-11). Zero is no approval.
 	ApprovalNotAfter time.Time
+	// From when no host sends the message any more: an automatic unsubscribe reply's end (D-BW-9). Zero is never.
+	SendBefore time.Time
+	// The outbox runner's word on a domain whose message of byteCount passes this host's DATA cap: whether it goes to
+	// another host of the member's whose recorded cap fits (§14.5). Asked before the domain ends, so a person hears
+	// too_large only where no host can prove it. nil, any other caller's, ends it here.
+	leavesTooLarge func(byteCount uint64) bool
+	// The outbox runner's: the queue is held past the message's give-up time, so every domain left ends with its DSN and
+	// nothing is dialed.
+	givenUp bool
 
 	// A check's alone: the bytes of the message's files, which its Source leaves out.
 	checkByteCount uint64
@@ -199,6 +208,10 @@ type SmtpDomainOutcome struct {
 	// queued, on the device that sends it itself: about what the send uploads, in whole MB, as SmtpDomainCheck's. 0
 	// for not known, and on every other device: it stays in this process, so neither or/ nor a paired device has it.
 	UploadByteCount uint64 `json:"-"`
+	// deferred: the daily limit the network has used up, which holds the message back. MailClient.SendResult reads it
+	// from GET /smtp/status with each result (smtp_day_limit.go), so no record of the send and no other device's answer
+	// carries it. nil where none is, or where it could not be read.
+	DayLimit *SmtpDayLimit `json:"-"`
 }
 
 // What Check found for each recipient domain.

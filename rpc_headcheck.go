@@ -18,10 +18,11 @@
 //
 // Each message carries network_id, this side's auth pin, at most HeadCheckMaxListCount each of groups,
 // gens and refs, rotating per peer so a fork between two communicating peers shows within
-// ceil(shared items / 16) exchanges, at most HeadCheckMaxVetoCount vetoes, and the relay rows' proven
-// and unverified (at most HeadCheckMaxUnverifiedSendCount): about 5.2 KB at its caps, which Call chunks
-// into two envelopes. Any admitted sidecar answers, agents and read_only devices included; the sources
-// answer only what both sides hold, so agents and wrap-reading member devices send no group heads.
+// ceil(shared items / 16) exchanges, at most HeadCheckMaxVetoCount vetoes, this device's own before those
+// it holds for others, which rotate in the places left, and the relay rows' proven and unverified (at most
+// HeadCheckMaxUnverifiedSendCount): about 5.2 KB at its caps, which Call chunks into two envelopes. Any
+// admitted sidecar answers, agents and read_only devices included; the sources answer only what both sides
+// hold, so agents and wrap-reading member devices send no group heads.
 //
 // On Community (owner decision 816) the auth rows' api is the current store's holder (D-PROTO-23), whose
 // log routes the auth source fetches through, and the store's devices, the holder among them, witness
@@ -40,6 +41,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -59,13 +61,18 @@ var (
 	errHeadCheckPeerUnresolved = errors.New("head check: peer not resolved")
 )
 
-// What HeadCheck's transport runs on for one network. Every field but Random is required.
+// What HeadCheck's transport runs on for one network. Stop, Candidates and Identity are required.
 type HeadCheckEnv struct {
 	// The network's stops and head check state, which hold its HeadCheckSources (PROTO-M2-04). One per
 	// network, outliving each client generation's dispatcher.
 	Stop *HeadStopState
 	// The admitted sidecars a round picks from, as this device's state holds them (§6.4's round row).
 	Candidates func() []HeadCheckCandidate
+	// Asks ready at once, and again after each change of what Candidates and the peer state read, until it answers
+	// true, which this answers too; false once ctx ends. A start's round that found no one to pick waits on it: the
+	// transport may attach before this device's state has loaded, or while no other sidecar is admitted yet. Nil
+	// leaves such a start to the next round.
+	AwaitCandidates func(ctx context.Context, ready func() bool) bool
 	// A sidecar's identity as api holds it: SidecarApi.GetIdentity with no page. Its binding counts only
 	// once it verifies and its identity key is the admission's.
 	Identity func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error)
@@ -74,8 +81,9 @@ type HeadCheckEnv struct {
 	// §6.4's Bound from M8: POST /sidecar/wake for a silent own app host (SidecarApi.WakeSidecar,
 	// rpc_headcheck_wake.go). Nil summons no one.
 	Wake func(ctx context.Context, sidecarId Id) error
-	// Whether an own pick is an app host, which a wake may summon: never a desktop. Nil names none, so with
-	// no source of it no one is summoned, the closed default.
+	// Whether an own pick may be an app host, which a wake may summon. No row says which device is a phone, so the
+	// product names the member's other devices, and api pushes only to one that holds a wake token, never a desktop.
+	// Nil names none, so with no source of it no one is summoned, the closed default.
 	AppHost func(sidecarId Id) bool
 }
 
@@ -138,6 +146,22 @@ type headCheckRotation struct {
 	groups int
 	gens   int
 	refs   int
+	// this device's own vetoes, and those it holds for others
+	ownVetoes  int
+	peerVetoes int
+}
+
+// The next message's vetoes. A peer hears this device's own at each exchange, however many a stolen device had this one
+// hold beside them; others' take turns in the places left, one at least.
+func (self *headCheckRotation) vetoes(own [][]byte, peers [][]byte) [][]byte {
+	ownCount := min(len(own), HeadCheckMaxVetoCount)
+	if 0 < len(peers) {
+		ownCount = min(ownCount, HeadCheckMaxVetoCount-1)
+	}
+	return slices.Concat(
+		headCheckRotate(own, &self.ownVetoes, ownCount),
+		headCheckRotate(peers, &self.peerVetoes, HeadCheckMaxVetoCount-ownCount),
+	)
 }
 
 // Joins HeadCheck to this dispatcher until the answer is called: the HEAD_CHECK and
@@ -221,18 +245,18 @@ func (self *headCheckTransport) goWorker(work func()) bool {
 }
 
 // The next window of items, rotating from where the peer's last one ended: at most
-// HeadCheckMaxListCount, in the source's stable order, wrapping at its end.
-func headCheckRotate[T any](items []T, offset *int) []T {
-	if len(items) <= HeadCheckMaxListCount {
+// maxCount, in the source's stable order, wrapping at its end.
+func headCheckRotate[T any](items []T, offset *int, maxCount int) []T {
+	if len(items) <= maxCount {
 		*offset = 0
 		return items
 	}
 	start := *offset % len(items)
-	window := make([]T, 0, HeadCheckMaxListCount)
-	for i := 0; i < HeadCheckMaxListCount; i += 1 {
+	window := make([]T, 0, maxCount)
+	for i := 0; i < maxCount; i += 1 {
 		window = append(window, items[(start+i)%len(items)])
 	}
-	*offset = (start + HeadCheckMaxListCount) % len(items)
+	*offset = (start + maxCount) % len(items)
 	return window
 }
 
@@ -246,17 +270,14 @@ func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool) (*pro
 		return nil, errHeadCheckNoState
 	}
 	var groups []*protocol.GroupHead
+	var ownVetoes, peerVetoes [][]byte
 	gens := self.sources.Gens.GenHeads(peerSidecarId)
 	refs := self.sources.Refs.RefHeads(peerSidecarId)
 	message := &protocol.HeadCheck{NetworkId: self.stop.env.NetworkId.Bytes()}
 	if !otherStore {
 		groups = self.sources.Groups.GroupHeads(peerSidecarId)
-		vetoes := self.sources.Auth.Vetoes()
-		if HeadCheckMaxVetoCount < len(vetoes) {
-			vetoes = vetoes[:HeadCheckMaxVetoCount]
-		}
+		ownVetoes, peerVetoes = headCheckVetoOrigins(self.sources.Auth)
 		message.Auth = headCheckPinCopy(pin)
-		message.Vetoes = vetoes
 		message.Proven, message.Unverified = self.stop.relayed(peerSidecarId)
 	}
 	func() {
@@ -267,9 +288,12 @@ func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool) (*pro
 			rotation = &headCheckRotation{}
 			self.peerRotations[peerSidecarId] = rotation
 		}
-		message.Groups = headCheckRotate(groups, &rotation.groups)
-		message.Gens = headCheckRotate(gens, &rotation.gens)
-		message.Refs = headCheckRotate(refs, &rotation.refs)
+		message.Groups = headCheckRotate(groups, &rotation.groups, HeadCheckMaxListCount)
+		message.Gens = headCheckRotate(gens, &rotation.gens, HeadCheckMaxListCount)
+		message.Refs = headCheckRotate(refs, &rotation.refs, HeadCheckMaxListCount)
+		if !otherStore {
+			message.Vetoes = rotation.vetoes(ownVetoes, peerVetoes)
+		}
 	}()
 	return message, nil
 }
@@ -294,6 +318,14 @@ func (self *headCheckTransport) noteExchanged(peerSidecarId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.peerExchangeTimes[peerSidecarId] = now
+}
+
+// Hands the heads the peer named to a ref source that keeps them, never on a dispatcher's handler. A peer that showed a
+// fork is not taken at its word.
+func (self *headCheckTransport) notePeerRefs(peerSidecarId Id, refs []*protocol.RefHead, forked bool) {
+	if noter, ok := self.sources.Refs.(headCheckPeerRefNoter); ok && !forked {
+		noter.NotePeerRefs(peerSidecarId, refs)
+	}
 }
 
 // The responder's half: reconciles the peer's HeadCheck and answers HeadCheckResult with this side's
@@ -345,6 +377,7 @@ func (self *headCheckTransport) handleHeadCheck(ctx context.Context, request *Su
 			forked = true
 		}
 		self.stop.witness(peerSidecarId, message, forked)
+		self.notePeerRefs(peerSidecarId, message.GetRefs(), forked)
 	})
 	if !started {
 		ended()
@@ -458,6 +491,7 @@ func (self *headCheckTransport) exchange(ctx context.Context, clientId connect.I
 	if self.runActs(ctx, step.acts) {
 		forked = true
 	}
+	self.notePeerRefs(peerSidecarId, result.GetRefs(), forked)
 	return self.stop.witness(peerSidecarId, result, forked), nil
 }
 

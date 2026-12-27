@@ -19,7 +19,8 @@
 //	        MAP_SOURCE, final; its tail covers every token path a window version after S creates (base_entry_version
 //	        0), else 409 naming the paths, a creation between S and the window being the mapper's to cover; and its
 //	        own process's fold leaves nothing unfolded before step 7, whose head then carries folded_through = v
-//	        (§11.7's when row (4)), a fold that cannot finish answering 503, refusing nothing. The head makes p_new
+//	        (§11.7's when row (4)), a fold that cannot finish answering 503, refusing nothing. A tail past one part
+//	        goes in parts, each held to all of this but the tail, which its seal is. The head makes p_new
 //	        current, lists the old current epoch first among its sources with the committed map's hash, clears the
 //	        block, and clears the due once p_new reaches its generation.
 //
@@ -162,6 +163,11 @@ func (self *pushAttempt) readPathEpoch(head *protocol.EvsHead) (*pathEpochReads,
 		return nil, err
 	}
 	reads.partsPresent = present
+	if self.stage() == PushStagePart {
+		// a part of a PATH_EPOCH in parts holds a slice of the tail, so only its seal, which joins them all, is held to
+		// the creations the tail must cover; the seal alone commits
+		return reads, nil
+	}
 	covered := map[string]bool{}
 	current := EvsHeadCurrentEpoch(head)
 	if err := self.walkPathTail(func(move *sidecar.EvsScannedPathMove) error {

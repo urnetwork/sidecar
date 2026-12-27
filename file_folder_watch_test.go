@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -79,14 +80,12 @@ func TestFileFindFolderJjWorkspace(t *testing.T) {
 	if err := workspace.rescanNames("."); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := workspace.names.snapshot().candidates(".", DefaultFileFindSettings())
-	if err != nil {
-		t.Fatal(err)
+	set, held := workspace.names.findSetUnder(".", DefaultFileFindSettings())
+	if !held {
+		t.Fatal("the workspace's own folder is not held")
 	}
 	ignored := map[string]bool{}
-	for _, row := range rows {
-		ignored[row.file.Path] = row.file.Ignored
-	}
+	set.current(func(row *fileCandidate) { ignored[row.file.Path] = row.file.Ignored })
 	if len(ignored) != 3 || ignored["notes.md"] || !ignored["build.log"] || ignored[".gitignore"] {
 		t.Fatalf("indexed %v", ignored)
 	}
@@ -94,6 +93,40 @@ func TestFileFindFolderJjWorkspace(t *testing.T) {
 	batch.changed(".jj/repo/op_heads/heads/lock")
 	if dir := batch.take(); dir != "." {
 		t.Fatalf("jj's own files changed under %q", dir)
+	}
+}
+
+// The home folder is refused by what it is, since one folder has several paths: in other letters where the file system
+// ignores case, as on most Macs, and through the data volume.
+func TestFileFindFolderHomeByAnotherPath(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(parent, "dana")
+	work := filepath.Join(home, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for folder, holds := range map[string]bool{parent: true, home: true, work: false} {
+		info, err := os.Stat(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fileFolderHolds(info, home) != holds {
+			t.Errorf("that %s holds the home folder is not %v", folder, holds)
+		}
+	}
+	other := filepath.Join(parent, "DANA")
+	if _, err := os.Stat(other); err != nil {
+		// this file system tells the two apart, so the other path is no folder
+		return
+	}
+	if _, err := fileFolderPath(other, home); err == nil {
+		t.Error("the home folder is a worktree by its name in capitals")
+	}
+	if _, err := fileFolderPath(filepath.Join(other, "work"), home); err != nil {
+		t.Errorf("a folder in it is refused: %v", err)
 	}
 }
 
@@ -148,14 +181,14 @@ func TestFileFindFolderRestart(t *testing.T) {
 	if err := os.Remove(filepath.Join(folder, "moved.md")); err != nil {
 		t.Fatal(err)
 	}
-	rows, _, err := sc.folderCandidates(context.Background(), FileFindArgs{Path: index.root})
-	if err != nil || len(rows) != 2 || rows[0].scope.where != 3 {
-		t.Fatalf("held snapshot looked at the tree: %d %v", len(rows), err)
+	sets, _, err := sc.folderSets(context.Background(), FileFindArgs{Path: index.root})
+	if err != nil || len(sets) != 1 || sets[0].rowCount() != 2 || sets[0].scope.where != 3 || sets[0].own {
+		t.Fatalf("held snapshot looked at the tree: %d %v", len(sets), err)
 	}
 	sc.identity.SidecarId = NewId()
-	rows, _, err = sc.folderCandidates(context.Background(), FileFindArgs{Everywhere: true})
-	if err != nil || len(rows) != 0 {
-		t.Fatalf("other enrollment: %d %v", len(rows), err)
+	sets, _, err = sc.folderSets(context.Background(), FileFindArgs{Everywhere: true})
+	if err != nil || len(sets) != 0 {
+		t.Fatalf("other enrollment: %d %v", len(sets), err)
 	}
 }
 
@@ -272,6 +305,51 @@ func TestFileFindFolderReplacement(t *testing.T) {
 	}
 	if _, err := registry.register(name, &fileFolder{root: name, anchor: replacement, deviceId: held.deviceId}); err == nil {
 		t.Fatal("new directory redirected active watch")
+	}
+}
+
+// The daemon ranks a person's find by the folder they ask from: of two files alike in every other way the one held in
+// that folder is first, which the order of the folders alone never decides for both.
+func TestFileFindFromTheCallersFolder(t *testing.T) {
+	core, _ := newTestRemoteHarnessRoster(t)
+	// the daemon's method answers for an unlocked enrollment alone
+	if !core.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) ||
+		!core.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: core.Identity().Generation}) {
+		t.Fatal("could not unlock the fixture enrollment")
+	}
+	roots := []string{}
+	for _, name := range []string{"alpha", "beta"} {
+		folder := filepath.Join(t.TempDir(), name)
+		if err := os.MkdirAll(folder, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "budget.md"), []byte("notes"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		tree, err := os.OpenRoot(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tree.Close()
+		workspace, root := &harnessWorkspace{root: tree}, filepath.ToSlash(folder)
+		if err := workspace.rescanNames("."); err != nil {
+			t.Fatal(err)
+		}
+		core.folderSet().folders[root] = &fileFolder{root: root, deviceId: core.Identity().SidecarId, names: &workspace.names, ready: true}
+		roots = append(roots, root)
+	}
+	for _, from := range roots {
+		params, err := json.Marshal(map[string]string{"query": "budget", "from": from})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, err := DaemonFileFindMethod().Handler(t.Context(), &DaemonCall{Params: params, Sidecar: core})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if files := found.(*FileFindResult).Files; len(files) != 2 || files[0].Path != from+"/budget.md" {
+			t.Fatalf("from %s the find gives %+v", from, files)
+		}
 	}
 }
 

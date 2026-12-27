@@ -201,6 +201,14 @@ func DefaultSupportSettings() *SupportSettings {
 	return &SupportSettings{}
 }
 
+// DESIGN-COMPUTE §30's, which these legs do not run (plan_settings.go on the others).
+type PlanSettings struct{}
+
+// Nothing: these legs run no such component.
+func DefaultPlanSettings() *PlanSettings {
+	return &PlanSettings{}
+}
+
 // What a component writes the support log through (support_log.go on the others): these legs keep no support log,
 // so nothing here writes one, and a write is refused at compile time.
 type SupportLogWriter interface{}
@@ -236,6 +244,9 @@ func (self vaultSupport) configBase() {}
 
 // No event on this leg.
 func (self vaultSupport) configWithheld() {}
+
+// No event on this leg.
+func (self vaultSupport) configRolledBack() {}
 
 // No event on this leg.
 func (self vaultSupport) configStopped(fork *ConfigForkError) {}
@@ -277,4 +288,9 @@ func (self *Sidecar) gkmReaderKeyHeld(keySha256 []byte) (bool, error) {
 // These legs have no session journal to export in Pi format.
 func sessionExportPi(ctx context.Context, export *RecordExport, args *RecordExportArgs) (*RecordExported, error) {
 	return nil, fmt.Errorf("%w: this leg writes no pi export", ErrRecordExportArgs)
+}
+
+// This leg reads no config head, so a member who signs an act is shown by its id.
+func (self *Sidecar) proposalMemberNames() map[Id]string {
+	return nil
 }

@@ -4,9 +4,15 @@
 // version (§11.9's request row) and verified against its own statement as a head read's is. The walk follows each
 // version's prev_push_id and prev_commit_version: a write replaces the version one below it, so the walk asks for
 // that one by number with commit_version (DESIGN-DETAILS 9.2.4's history) and checks the entry it gets names the push
-// and commit the newer one said it replaced. At most EvsSettings.HistoryVersionCount versions, or the caller's
-// VersionCount; a walk that ended at its bound goes on in another History (EvsReadArgs.After), held to the same checks
-// as within one.
+// and commit the newer one said it replaced. At most EvsSettings.HistoryVersionCount versions, or the fewer a caller
+// names (EvsReadArgs.VersionCount); a walk that ended at its bound goes on in another History (EvsReadArgs.After), held
+// to the same checks as within one.
+//
+// A directory keeps no versions: evs answers a read by number at one that stands with the directory itself, whatever the
+// number. So a walk ends at a directory, which it lists where it was asked for the path's newest, and one that meets it by
+// number, the walk asked for a number or another device having put the directory in the file's place meanwhile, ends
+// where it is. It is no answer that descends, so there the path's own head read has to show the directory standing; one
+// it does not show is held to the rule below as any answer is.
 //
 // Lives (§11.9's reply row; owner decision 380; QD-888). A creation names no version it replaces, and a removal names
 // only the number one past the path's last, so below each the walk asks by number alone, which evs answers with the
@@ -81,7 +87,7 @@ func (self *EvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistor
 }
 
 // History's reading, past the listeners kind's refusal of a generic view, for a caller that has checked the path is a
-// named slot (listeners_merge.go).
+// named slot (listeners_repo_file.go).
 func (self *EvsRepo) history(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
@@ -128,6 +134,10 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 	var head *EvsVerifiedHead
 	var keys *evsReadKeys
 	var err error
+	var keepAbsence evsListCacheFunction
+	if args.KeepAbsence && token == nil && ruled == nil && args.Version == 0 && args.After == nil && evsListCache != nil {
+		keepAbsence = evsListCache(self)
+	}
 	for {
 		if versionCount <= len(history.Versions) {
 			history.next = &evsHistoryStep{
@@ -168,6 +178,9 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 				self.client.alarm(self.repoId, refId, SidecarEvsAlarmVersionRule, args.Path, nil)
 			}
 			if newer == nil {
+				if keepAbsence != nil {
+					keepAbsence(ctx, result, verified, nil)
+				}
 				return nil, ErrEvsPathAbsent
 			}
 			// nothing stands below the path's first creation, unless its number named a removal evs did not show;
@@ -175,6 +188,17 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 			// replaced reaches no first version
 			history.Whole = impliedRemoval == 0 && newer.Created
 			break
+		}
+		directory := verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY)
+		if directory && version != 0 {
+			stands, err := self.directoryStands(ctx, refId, path, verified)
+			if err != nil {
+				return nil, err
+			}
+			if stands {
+				history.underDirectory = true
+				break
+			}
 		}
 		ignored := false
 		if ruled != nil {
@@ -220,6 +244,7 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 				ClientId:        clientId,
 				Time:            evsTime(verified.Statement.Push.GetTimeMs()),
 				AuthVersion:     authVersionOf(verified.Statement.Push, removal.GetRemovalVersion()),
+				AuthPosition:    verified.Statement.Push.GetAuth().GetVersion(),
 				Removed:         true,
 				Ignored:         ignored,
 				State:           "kept",
@@ -281,6 +306,7 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 			ClientId:        info.ClientId,
 			Time:            info.Time,
 			AuthVersion:     authVersionOf(verified.Statement.Push, verified.CommitVersion),
+			AuthPosition:    verified.Statement.Push.GetAuth().GetVersion(),
 			Created:         created,
 			Versioning:      entry.GetVersioning(),
 			Ignored:         ignored,
@@ -296,6 +322,9 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 		}
 		history.Versions = append(history.Versions, newer)
 		statements = append(statements, &EvsVerifiedStatement{Version: verified.CommitVersion, Statement: verified.Statement})
+		if directory && version == 0 {
+			break
+		}
 		if entry.GetVersion() <= 1 {
 			history.Whole = true
 			break
@@ -339,6 +368,18 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 		}
 	}
 	return history, nil
+}
+
+// Whether the directory evs served for a read of path by number stands there: the path's newest, read and held to the ref's
+// head as any head read is, is a directory committed no earlier.
+func (self *EvsRepo) directoryStands(ctx context.Context, refId Id, path *evsReadPath, served *EvsVerifiedPath) (bool, error) {
+	result, err := self.readPaths(ctx, refId, []*evsReadPath{{path: path.path, token: path.token}}, true)
+	if err != nil {
+		return false, err
+	}
+	result.objects.close()
+	newest := result.replies[0]
+	return newest.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY) && served.CommitVersion <= newest.CommitVersion, nil
 }
 
 // Whether a caller paging History, whose last page ended at below (a creation or a removal), reads the next page's

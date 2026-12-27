@@ -36,6 +36,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -46,6 +47,12 @@ import (
 // _domainkey.<domain> nor the selector's CNAME, which GET /network/dns names, is in place, so nothing signs for the
 // domain and the send holds as deferred.
 var ErrSmtpDkimSelectorUnanswered = errors.New("smtp dkim: the domain does not answer the selector yet")
+
+// URnetwork's own name servers do not serve this device's selector yet: it was published moments ago, or posted again
+// because a restore lost it, and they load the row within seconds. The send holds for DkimServeRetryTimeout and not for
+// the schedule's first slot, which would keep every burner's first reply back for half an hour, until
+// DkimServeHoldTimeout has passed.
+var ErrSmtpDkimSelectorUnserved = fmt.Errorf("%w: its zone does not serve it", ErrSmtpDkimSelectorUnanswered)
 
 // What tells SmtpDkimKeys whether a Team custom domain answers a selector (QD-1130).
 type SmtpDkimDomainAnswers struct {
