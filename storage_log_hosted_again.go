@@ -32,6 +32,23 @@ func configLogWentOnFrom(state *ConfigState, tip *bridge.AuthPin) bool {
 	return own == nil || bytes.Equal(own.GetChain(), tip.GetChain())
 }
 
+// Whether pin is an entry of this store's log, whose newest state is state. A state forgets the digests before the base
+// before its newest one, so an older entry is judged by the stored one that follows it, whose previous digest is the one
+// that the holder of that copy compares too.
+func (self *ConfigSequencer) logStartsAt(ctx context.Context, id Id, state *ConfigState, pin *bridge.AuthPin) (bool, error) {
+	if state.OnChain(pin) {
+		return true, nil
+	}
+	if state.Pin().GetVersion() <= pin.GetVersion() || state.pinAt(pin.GetVersion()) != nil {
+		return false, nil
+	}
+	next, err := self.entry(ctx, id, pin.GetVersion()+1)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(next.value.GetPrevChain(), pin.GetChain()), nil
+}
+
 // Stops the log for the hosted store as StopForHosted does, at its own tip, where the hosted store's copy ends at from,
 // an entry of this log: it is handed what follows alone. The same stop again answers nil, and one that stands for
 // another move refuses. ErrConfigAdoptDisagrees where from is no entry of this log.
@@ -70,7 +87,9 @@ func (self *ConfigSequencer) StopForHostedPast(ctx context.Context, id Id, sourc
 	if source, moving := state.HostedStorageSource(); !moving || source.SidecarId != sourceId {
 		return configSequencerRefused(held, ErrConfigHandoffNotStarted)
 	}
-	if !state.OnChain(from) {
+	if starts, err := self.logStartsAt(ctx, id, state, from); err != nil {
+		return configSequencerUnavailable(held, err)
+	} else if !starts {
 		return fmt.Errorf("%w: the hosted store's copy is not this log's start", ErrConfigAdoptDisagrees)
 	}
 	if err := self.barrier(ctx, "handoff.before", id, held.GetVersion()); err != nil {

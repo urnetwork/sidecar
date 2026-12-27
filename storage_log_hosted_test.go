@@ -449,7 +449,16 @@ func TestStorageAgainAfterItsLogWentUpAndCameHome(t *testing.T) {
 	if err := world.appendAt(world.source); err != nil {
 		t.Fatalf("at home: %v", err)
 	}
+	// some days at home: after two bases the state no longer keeps the digest at the tip that the log came home with
+	world.fold(world.source)
+	if state, err := world.source.State(t.Context(), networkId); err != nil || state.OnChain(released) {
+		t.Fatalf("the state still keeps the tip that the log came home with: %v", err)
+	}
 	tip, moveId := world.tip(world.source), sidecar.NewId()
+	other := &bridge.AuthPin{Version: released.GetVersion(), Chain: make([]byte, len(released.GetChain()))}
+	if err := world.source.StopForHostedPast(t.Context(), networkId, world.world.OwnerSidecarId(), moveId, other); !errors.Is(err, sidecar.ErrConfigAdoptDisagrees) {
+		t.Fatalf("it stopped for a copy of another log: %v", err)
+	}
 	if err := world.source.StopForHostedPast(t.Context(), networkId, world.world.OwnerSidecarId(), moveId, released); err != nil {
 		t.Fatal(err)
 	}
