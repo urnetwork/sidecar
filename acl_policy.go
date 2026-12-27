@@ -190,7 +190,7 @@ type AclGrant struct {
 	// An ssh grant's users and check period (DESIGN-COMPUTE §16.2, §12.5), nil for any other grant. They stay on
 	// devices, as ports do.
 	Ssh *AclLocalSsh
-	// A compute:enclave rule's shapes (§16.2), nil for every shape. They stay on devices.
+	// A compute:enclave rule's shapes (§16.2), nil for every shape.
 	Shapes []string
 }
 

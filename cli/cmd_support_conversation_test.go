@@ -171,6 +171,9 @@ func TestUrSupportStateWatchLongPollsTheHostedClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// this world files its member no vault, where a change of the person's switches would be written, so they stand on this
+	// device alone
+	client.SetSources(&sidecar.SupportSources{Network: &testUrSupportNetwork{Egress: sidecar.SupportEgressOn, Agents: true}})
 	methods := map[string]*sidecar.DaemonMethod{}
 	for _, method := range urDaemonMethods("default", &testUrDaemonTarget{}, osKeyStoreKeyFile, nil) {
 		methods[method.Name] = method
@@ -201,6 +204,10 @@ func TestUrSupportStateWatchLongPollsTheHostedClient(t *testing.T) {
 		return check(revision, answer, err)
 	}
 	first := poll(0, nil)
+	for first.Settings == nil || first.Settings.NetworkLogs {
+		// what the client published before it took the sources above, whose network allows no logs
+		first = poll(first.Revision, nil)
+	}
 	encoded, err := json.Marshal(first)
 	if err != nil {
 		t.Fatal(err)
@@ -587,9 +594,25 @@ func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
 func TestUrSupportListShowsThePausedSender(t *testing.T) {
 	cli, out, _ := newTestUrCli("")
 	renderUrSupportList(cli, &urSupportListReply{Items: []*sidecar.SupportItemStub{
-		{Status: "not_sent", Hold: sidecar.SupportHoldPaused}, {Status: "sending"},
+		{Status: "not_sent", Hold: sidecar.SupportHoldPaused}, {Status: "sending"}, {Status: "not_sent", Hold: sidecar.SupportHoldSecret},
+		{Status: "sending", Hold: sidecar.SupportHoldUnscanned},
 	}})
+	if strings.Count(out.String(), "scan_unavailable") != 1 {
+		t.Fatal("the list does not say why a message that cannot be scanned waits")
+	}
+	if !strings.Contains(out.String(), "so it waits here and is tried again by itself") || strings.Contains(out.String(), "no longer tried") {
+		t.Fatalf("a message that waits to be scanned: %s", out.String())
+	}
+	if strings.Count(out.String(), "secret_in_message") != 1 {
+		t.Fatal("the list does not say why a message with a hidden value was not sent")
+	}
 	if strings.Count(out.String(), "support_paused") != 1 || !strings.Contains(out.String(), "not_sent") {
 		t.Fatal("sender pause was hidden or applied to another draft")
+	}
+	// given up while it could still not be scanned
+	cli, out, _ = newTestUrCli("")
+	renderUrSupportList(cli, &urSupportListReply{Items: []*sidecar.SupportItemStub{{Status: "not_sent", Hold: sidecar.SupportHoldUnscanned}}})
+	if strings.Contains(out.String(), "tried again") || !strings.Contains(out.String(), "so it is no longer tried and remains on this device") {
+		t.Fatalf("a message given up unscanned: %s", out.String())
 	}
 }

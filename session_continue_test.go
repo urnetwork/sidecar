@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -149,7 +150,7 @@ func (self testSessionRunStoreView) RunTainted(runId sidecar.Id) bool {
 }
 
 // The device's record, its runs read from runs rather than the world's view.
-func (self *testRecordDevice) openOver(runs sidecar.RecordRunView) *sidecar.SidecarRecord {
+func (self *testRecordDevice) openOverRuns(runs sidecar.RecordRunView) *sidecar.SidecarRecord {
 	self.t.Helper()
 	record, err := sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId:         self.sidecarId,
@@ -201,13 +202,22 @@ func newTestSessionHarnessHost(t *testing.T, world *testRecordWorld, mobile bool
 // The same record and journal with the host's registration and device or enclave profile.
 func newTestSessionHostWithSkill(t *testing.T, world *testRecordWorld, mobile bool, skill sidecar.HarnessSkill, container sidecar.HarnessContainer) *testSessionHarnessHost {
 	t.Helper()
+	router := newTestSessionRouter(t)
+	host := newTestSessionHostWithRouter(t, world, mobile, skill, container, router)
+	host.router = router
+	return host
+}
+
+// The same host, its calls answered by router.
+func newTestSessionHostWithRouter(t *testing.T, world *testRecordWorld, mobile bool, skill sidecar.HarnessSkill, container sidecar.HarnessContainer, router sidecar.InferRouter) *testSessionHarnessHost {
+	t.Helper()
 	device := world.device(true)
 	files := sidecartest.NewFakeStore()
 	runs, err := sidecar.NewRunStore(files.Root(), sidecar.DefaultSidecarSettings().Mcp, world.clock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := device.openOver(testSessionRunStoreView{runs: runs})
+	record := device.openOverRuns(testSessionRunStoreView{runs: runs})
 	store, err := files.Root().Directory("session", "session")
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +230,6 @@ func newTestSessionHostWithSkill(t *testing.T, world *testRecordWorld, mobile bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := newTestSessionRouter(t)
 	sources := sidecar.NewSessionHarnessSources(&sidecar.SessionHarnessSourcesArgs{
 		Journal: journal, Writer: record.Writer(), Redactor: redactor, Runs: runs, Version: "1.0.0", Clock: world.clock, Catalog: router.Catalog,
 	})
@@ -239,7 +248,7 @@ func newTestSessionHostWithSkill(t *testing.T, world *testRecordWorld, mobile bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testSessionHarnessHost{t: t, device: device, record: record, journal: journal, runs: runs, router: router, harness: harness,
+	return &testSessionHarnessHost{t: t, device: device, record: record, journal: journal, runs: runs, harness: harness,
 		live: live, continues: continues}
 }
 
@@ -268,11 +277,14 @@ func (self *testSessionHarnessHost) prompt(agent sidecar.HarnessAgent, text stri
 
 // A run journaled as the Harness journals one, on the world's own device: its system message, its model, a prompt and
 // the model's answer, with the call's model_call; answering the recorder and the answer's key, the run's tip.
-func testSessionContinueSource(t *testing.T, world *testSessionJournalWorld, prompt string, answer string) (*testSessionRecorder, string) {
+func testSessionContinueSource(t *testing.T, world *testSessionJournalWorld, prompt string, answer string, more ...*sidecar.HarnessPiMessage) (*testSessionRecorder, string) {
 	t.Helper()
 	recorder := newTestSessionRecorder(t, world)
 	recorder.model = testSessionContinueModel
-	system := recorder.message("", testSessionRebuildSystem("Plan the launch."), "")
+	system := ""
+	for _, message := range append([]*sidecar.HarnessPiMessage{testSessionRebuildSystem("Plan the launch.")}, more...) {
+		system = recorder.message(system, message, "")
+	}
 	change := sidecar.NewHarnessPiEntryId()
 	recorder.journal(sidecar.NewHarnessPiModelChangeEntry(change, system, recorder.now(), &sidecar.HarnessPiModelChange{
 		Provider: "engy", ModelId: recorder.model, ChangedBy: sidecar.HarnessModelChangedByPerson}), "", nil)
@@ -311,6 +323,25 @@ func testSessionContinueRoot(t *testing.T, view *sidecar.SessionRunView) *protoc
 		}
 	}
 	t.Fatalf("run %s has no node hanging from another run", view.RunId)
+	return nil
+}
+
+// The stage-2 context entry of runId that names the run and the entry it continues, nil for none.
+func testSessionContinueContext(t *testing.T, reader *sidecar.SidecarRecord, vaultId sidecar.Id, runId sidecar.Id, continuesRunId sidecar.Id, continuesEntryId sidecar.Id) *protocol.ContextBody {
+	t.Helper()
+	contexts, _ := reader.Reader().EntriesOfKinds(vaultId, 0, sidecar.RecordKindContext)
+	for _, entry := range contexts {
+		if !bytes.Equal(entry.Header.Header.GetRunId(), runId.Bytes()) || entry.Body == nil {
+			continue
+		}
+		body := &protocol.ContextBody{}
+		if err := proto.Unmarshal(entry.Body, body); err != nil {
+			t.Fatal(err)
+		}
+		if body.GetStage() == 2 && bytes.Equal(body.GetContinuesRunId(), continuesRunId.Bytes()) && bytes.Equal(body.GetContinuesEntryId(), continuesEntryId.Bytes()) {
+			return body
+		}
+	}
 	return nil
 }
 
@@ -373,20 +404,7 @@ func TestSessionContinueOnSecondDevice(t *testing.T) {
 			t.Fatal("a node of the new run copies the old run's answer")
 		}
 	}
-	contexts, _ := reader.Reader().EntriesOfKinds(world.world.vaultId, 0, sidecar.RecordKindContext)
-	named := false
-	for _, entry := range contexts {
-		if !bytes.Equal(entry.Header.Header.GetRunId(), continued.NewRunId.Bytes()) || entry.Body == nil {
-			continue
-		}
-		body := &protocol.ContextBody{}
-		if err := proto.Unmarshal(entry.Body, body); err != nil {
-			t.Fatal(err)
-		}
-		if body.GetStage() == 2 && bytes.Equal(body.GetContinuesRunId(), source.run.RunId.Bytes()) && bytes.Equal(body.GetContinuesEntryId(), plan.EntryId.Bytes()) {
-			named = true
-		}
-	}
+	named := testSessionContinueContext(t, reader, world.world.vaultId, continued.NewRunId, source.run.RunId, plan.EntryId) != nil
 	if !named || tipNode.Entry == nil || plan.EntryId != tipNode.Entry.EntryId {
 		t.Fatalf("no stage-2 context entry names the continued run and its tip's entry (%v)", named)
 	}
@@ -412,6 +430,42 @@ func TestSessionContinueOnSecondDevice(t *testing.T) {
 	}
 	if crossed == 0 {
 		t.Fatal("the rebuild did not cross into the continued run")
+	}
+}
+
+// A run that ended here a moment ago is still in the record's next batch: taking it up again sends the batch first, so it
+// goes on from the run's last turn. While the vault takes no push, that run is unknown for the reason its batch did not
+// leave, and one the vault holds is planned all the same.
+func TestSessionContinueOfARunThatEndedHereAMomentAgo(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	source, _ := testSessionContinueSource(t, world, "Which venue fits forty people?", "The loft on Fifth Street.")
+	desktop := newTestSessionHarnessHost(t, world.world, false)
+	first, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := desktop.harness.Agent(first.AgentId)
+	desktop.prompt(agent, "Book it for Friday.")
+
+	desktop.device.tap.setRepoRefused(world.world.vaultId, true)
+	if _, err := desktop.continues.Plan(t.Context(), &sidecar.SessionContinueSpec{RunId: first.NewRunId}); !errors.Is(err, sidecar.ErrSessionRunUnknown) || !errors.Is(err, errTestRecordEvsDown) {
+		t.Fatalf("a run whose batch the vault refused: %v", err)
+	}
+	if _, err := desktop.continues.Plan(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId}); err != nil {
+		t.Fatalf("a run the vault holds, while it takes no push: %v", err)
+	}
+	desktop.device.tap.setRepoRefused(world.world.vaultId, false)
+
+	second, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: first.NewRunId})
+	if err != nil {
+		t.Fatalf("a run that ended a moment ago: %v", err)
+	}
+	agent, _ = desktop.harness.Agent(second.AgentId)
+	desktop.prompt(agent, "And the caterer.")
+	requests := desktop.router.made()
+	texts := testSessionContinueTexts(requests[len(requests)-1])
+	if !slices.Contains(texts, "Book it for Friday.") || !slices.Contains(texts, "done") || texts[len(texts)-1] != "And the caterer." {
+		t.Fatalf("the request after the run's last turn: %q", texts)
 	}
 }
 
@@ -464,6 +518,115 @@ func TestSessionContinueOnPhoneHostSmallerModelRecordsModelChange(t *testing.T) 
 	}
 	if !found {
 		t.Fatal("no model_change names the smaller model and the one it replaced")
+	}
+}
+
+// A run taken up on a model whose name is longer than a context entry's 64 bytes: the new run's context entry names the
+// model by its start and still says which run it continues, which an erasure of that run reads there.
+func TestSessionContinueOnALongModelNameNamesTheRun(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	source, _ := testSessionContinueSource(t, world, "Draft the invite.", "Here is a draft.")
+	entry := testSessionContinueEntry("glm-5.2-with-a-context-window-for-the-text-of-a-whole-library", 128*1024)
+	model := entry.Name(sidecar.InferEffortHigh)
+	catalog, err := sidecar.NewInferCatalog([]*sidecar.InferCatalogEntry{testSessionContinueEntry("glm-5.2", 128*1024), entry}, sidecar.DefaultInferSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktop := newTestSessionHostWithRouter(t, world.world, false, testSessionSkill{}, nil, &testSessionRouter{catalog: catalog})
+	continued, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId, Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if continued.Plan.Model != model {
+		t.Fatalf("the plan: %+v", continued.Plan)
+	}
+	agent, _ := desktop.harness.Agent(continued.AgentId)
+	desktop.prompt(agent, "Shorter, please.")
+	if err := desktop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reader := world.world.device(true).open()
+	if _, err := reader.SessionReader().Open(t.Context(), world.world.vaultId, continued.NewRunId); err != nil {
+		t.Fatal(err)
+	}
+	body := testSessionContinueContext(t, reader, world.world.vaultId, continued.NewRunId, source.run.RunId, continued.Plan.EntryId)
+	if body == nil {
+		t.Fatal("no stage-2 context entry names the continued run")
+	}
+	if held := body.GetModel(); held != model[:sidecar.DefaultRecordBodySettings().ModelByteCount] {
+		t.Fatalf("the new run's context names %q", held)
+	}
+}
+
+// A run whose tools pass the tool budget of the model that takes it up: the new run declares its own set, takes back the
+// tools and the skill the old run had beside it, so its call is one that model may be sent, and rebuilds from the
+// record. On a model that holds them it takes back nothing.
+func TestSessionContinueOnSmallerModelTakesBackToolsPastItsBudget(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	schema := json.RawMessage(`{"type":"object","description":"` + strings.Repeat("a room and its seats ", 330) + `"}`)
+	wide, more := []string{}, []*sidecar.HarnessPiMessage{}
+	for i := range 6 {
+		wide = append(wide, fmt.Sprintf("venue_%d", i))
+		sections := []*sidecar.HarnessPiSection{}
+		if i == 0 {
+			sections = append(sections, &sidecar.HarnessPiSection{Name: "venues", Text: "How to book a venue."})
+		}
+		more = append(more, sidecar.NewHarnessPiSystemMessage(sections, []*sidecar.HarnessPiTool{{Name: wide[i], Description: "Read a venue.", Parameters: schema}},
+			1_800_000_000_000))
+	}
+	source, _ := testSessionContinueSource(t, world, "Which venue fits forty people?", "The loft on Fifth Street.", more...)
+	for _, model := range []string{testSessionContinueSmallModel, testSessionContinueModel} {
+		phone := newTestSessionHarnessHost(t, world.world, true)
+		continued, err := phone.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId, Model: model})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, _ := phone.harness.Agent(continued.AgentId)
+		phone.prompt(agent, "Book it for Friday.")
+		requests := phone.router.made()
+		if len(requests) != 1 {
+			t.Fatalf("%s: %d requests", model, len(requests))
+		}
+		byteCount, held := 0, []string{}
+		for _, tool := range requests[0].Tools {
+			byteCount += len(tool.Name) + len(tool.Description) + len(tool.Schema)
+			if slices.Contains(wide, tool.Name) {
+				held = append(held, tool.Name)
+			}
+		}
+		told := strings.Contains(requests[0].Messages[0].Text(), "How to book a venue.")
+		if model == testSessionContinueSmallModel {
+			if budget := 32 * 1024; len(held) != 0 || told || budget < byteCount {
+				t.Errorf("the smaller model is sent %d tools of %d bytes, %v of them the old run's, its skill %t", len(requests[0].Tools), byteCount, held, told)
+			}
+			if texts := testSessionContinueTexts(requests[0]); !slices.Equal(texts[:2], []string{"Which venue fits forty people?", "The loft on Fifth Street."}) {
+				t.Errorf("the smaller model is sent %q", texts)
+			}
+		} else if !slices.Equal(held, wide) || !told {
+			t.Errorf("a model that holds the old run's tools is sent %v of them, its skill %t", held, told)
+		}
+		if err := phone.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		sessions := world.world.device(true).open().SessionReader()
+		view, err := sessions.Open(t.Context(), world.world.vaultId, continued.NewRunId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, ok := view.Call(1)
+		if !ok {
+			t.Fatalf("%s: the new run holds %d calls", model, len(view.Calls))
+		}
+		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: call,
+			OtherRun: func(ctx context.Context, runId sidecar.Id) (*sidecar.SessionRunView, error) {
+				return sessions.Open(ctx, world.world.vaultId, runId)
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rebuilt.Check != sidecar.SessionCheckVerified {
+			t.Errorf("%s: the call rebuilds %s (%s)", model, rebuilt.Check, rebuilt.Fault)
+		}
 	}
 }
 
@@ -530,6 +693,94 @@ func TestSessionForkNotRefusedWhileLive(t *testing.T) {
 	}
 	if _, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId, Act: sidecar.SessionContinueActFork}); !errors.Is(err, sidecar.ErrSessionContinueInvalid) {
 		t.Fatalf("a fork naming no node: %v", err)
+	}
+}
+
+// A forked or continued run's call through a Sidecar's own router is recorded with the context it took from the run
+// before, and rebuilds across the runs to the request that was sent (§24.6, §24.7): forked on the device that wrote the
+// run, continued on another, and continued again from a continuation. No run counts a missed event.
+func TestSessionForkRecordsCallsWithInheritedContext(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	host := func(answers ...string) (*testSessionHarnessHost, string) {
+		router, model := sidecar.NewHarnessReceiptRouterForTest(t, answers...)
+		return newTestSessionHostWithRouter(t, world.world, false, testSessionSkill{}, nil, router), model
+	}
+	desktop, model := host("Two deliveries came.", "Every delivery matched its manifest.")
+	laptop, _ := host("The second came late.", "Tell the carrier.")
+	source, err := desktop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// an outside sender's words keep their mark in the context the next run takes
+	if err := source.PromptAs(t.Context(), sidecar.HarnessUnknownOrigin("a forwarded note"), "List the deliveries.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := desktop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	take := func(host *testSessionHarnessHost, runId sidecar.Id, act sidecar.SessionContinueAct, prompt string) sidecar.Id {
+		t.Helper()
+		taken, err := host.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: runId, Act: act})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, ok := host.harness.Agent(taken.AgentId)
+		if !ok {
+			t.Fatal("the new run has no agent")
+		}
+		host.prompt(agent, prompt)
+		if err := host.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return taken.NewRunId
+	}
+	sourceId := source.Run().Id()
+	forkedId := take(desktop, sourceId, sidecar.SessionContinueActClone, "Summarize the checks.")
+	continuedId := take(laptop, sourceId, sidecar.SessionContinueActContinue, "Was either late?")
+	againId := take(laptop, continuedId, sidecar.SessionContinueActClone, "What should I do?")
+
+	sessions := world.world.device(true).open().SessionReader()
+	otherRun := func(ctx context.Context, runId sidecar.Id) (*sidecar.SessionRunView, error) {
+		return sessions.Open(ctx, world.world.vaultId, runId)
+	}
+	for _, run := range []struct {
+		host  *testSessionHarnessHost
+		runId sidecar.Id
+		// the runs its call's path crosses, its own included
+		runCount int
+	}{{desktop, sourceId, 1}, {desktop, forkedId, 2}, {laptop, continuedId, 2}, {laptop, againId, 3}} {
+		view, err := sessions.Open(t.Context(), world.world.vaultId, run.runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, ok := view.Call(1)
+		if !ok || len(view.Calls) != 1 {
+			t.Fatalf("the run across %d runs recorded %d calls, want 1", run.runCount, len(view.Calls))
+		}
+		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: call, OtherRun: otherRun})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rebuilt.Check != sidecar.SessionCheckVerified || !rebuilt.Exact {
+			t.Fatalf("the call across %d runs rebuilds %s (%s), exact %t", run.runCount, rebuilt.Check, rebuilt.Fault, rebuilt.Exact)
+		}
+		crossed := map[sidecar.Id]bool{}
+		for _, node := range rebuilt.Path {
+			crossed[node.RunId] = true
+		}
+		if len(crossed) != run.runCount {
+			t.Fatalf("the call's path crosses %d runs, want %d", len(crossed), run.runCount)
+		}
+		file, err := run.host.runs.Get(run.runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(file.Gaps) != 0 {
+			t.Fatalf("the run across %d runs holds gaps %q", run.runCount, file.Gaps)
+		}
 	}
 }
 

@@ -141,7 +141,7 @@ func TestMailRemoteCacheEvictsLeastRecentlyUsedWithinItsCap(t *testing.T) {
 	put := func(name string) {
 		t.Helper()
 		clock.Advance(time.Second)
-		kept, err := cache.Put("list", []byte(name), "", testMailRemoteReply(`{}`, 300))
+		kept, err := cache.Put("list", []byte(name), mailRemoteKept{}, testMailRemoteReply(`{}`, 300))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +173,7 @@ func TestMailRemoteCacheEvictsLeastRecentlyUsedWithinItsCap(t *testing.T) {
 	if count, byteCount := cache.Usage(); count != 3 || settings.CacheByteCount < byteCount {
 		t.Fatalf("the cache holds %d entries, %d bytes", count, byteCount)
 	}
-	if _, err := cache.Put("read", []byte("big"), "202611/x", testMailRemoteReply(`{}`, 2000)); err == nil {
+	if _, err := cache.Put("read", []byte("big"), mailRemoteKept{message: "202611/x"}, testMailRemoteReply(`{}`, 2000)); err == nil {
 		t.Fatal("a reply past the cap was kept")
 	}
 	if _, found := cache.Get("read", []byte("big")); found {

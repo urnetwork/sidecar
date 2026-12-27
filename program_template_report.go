@@ -41,6 +41,9 @@ type ProgramTemplateReportView struct {
 	Report    ProgramTemplateEvalReport   `json:"report"`
 	Removal   *ProgramTemplatePullStatus  `json:"removal,omitempty"`
 	Drafts    []*ProgramTemplateDraftView `json:"drafts,omitempty"`
+	// The report's words, and every rule with a report, by which another one is asked for.
+	Words string                   `json:"words"`
+	Rules []ProgramTemplateEvalRef `json:"rules,omitempty"`
 	// Drafts given up before they were measured, because a command in them fails or they broke a rule of a skill's file.
 	DroppedDrafts int `json:"dropped_drafts,omitempty"`
 	// Of a library's first skill alone (§54.6).
@@ -67,6 +70,7 @@ type templateEvalSnapshot struct {
 	drafts  []templateDraftResult
 	dropped int
 	teach   *templateTeachResult
+	reports []ProgramTemplateEvalRef
 }
 
 // Grades belong to this exact draft and its held-out partition.
@@ -88,7 +92,7 @@ func (self *templateEvalSnapshot) view(version *ProgramVersion) (*ProgramTemplat
 	if plan == nil || report == nil || plan.preview != report.Preview || len(plan.tasks) == 0 || len(plan.tasks) != len(report.Tasks) ||
 		len(plan.tasks) != plan.preview.Tasks || len(plan.arms) != len(report.Arms) || !self.armsFit() || plan.arms[0] != "" || !plan.checkSkill() ||
 		plan.preview.FolderSha256 != templateFolderSha256(plan.files) || self.dropped < 0 || len(self.drafts)+self.dropped > 2 ||
-		self.removal != nil && report.Verdict != templateVerdictHurts {
+		self.removal != nil && report.Verdict != templateVerdictHurts && report.Verdict != templateVerdictCosts {
 		return nil, ErrProgramEvalEvidence
 	}
 	for i, task := range plan.tasks {
@@ -139,7 +143,7 @@ func (self *templateEvalSnapshot) view(version *ProgramVersion) (*ProgramTemplat
 	if result.Low != report.Low || result.High != report.High || result.Gain != report.Gain || result.Verdict != report.Verdict || result.WordingSpread != report.WordingSpread {
 		return nil, ErrProgramEvalEvidence
 	}
-	view := &ProgramTemplateReportView{ProgramId: self.program, EntryId: self.entry, Report: result, DroppedDrafts: self.dropped}
+	view := &ProgramTemplateReportView{ProgramId: self.program, EntryId: self.entry, Report: result, DroppedDrafts: self.dropped, Words: result.Words(), Rules: slices.Clone(self.reports)}
 	if self.teach != nil {
 		var err error
 		view.Teach, err = self.teach.view(plan, result.Verdict)

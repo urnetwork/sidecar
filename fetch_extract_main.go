@@ -17,7 +17,8 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-// Readability's class and id patterns: magic strings of the scorer, not tunables.
+// Readability's class and id patterns: magic strings of the scorer, not tunables. Compiled at the first page read, since
+// every process links this file and few read a page.
 var (
 	fetchUnlikelyPattern = &lazyRegexp{expression: `(?i)-ad-|ai2html|banner|breadcrumbs|combx|comment|community|cover-wrap|disqus|extra|footer|gdpr|header|legends|menu|related|remark|replies|rss|shoutbox|sidebar|skyscraper|social|sponsor|supplemental|ad-break|agegate|pagination|pager|popup|yom-remote|cookie|consent|newsletter|subscribe|modal|share`}
 	fetchMaybePattern    = &lazyRegexp{expression: `(?i)and|article|body|column|content|main|shadow`}

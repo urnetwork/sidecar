@@ -255,7 +255,9 @@ type testNetworkDisclosureReviewRef struct {
 	versionHeads map[uint64]*ConfigHead
 	beforeSend   func()
 	committed    *ConfigHeadPush
-	prepared     int
+	// each committed push, oldest first
+	pushes   [][]byte
+	prepared int
 }
 
 // The reference changes only when a guarded commit is admitted.
@@ -320,7 +322,7 @@ func (self *testNetworkDisclosureReviewRef) CommitConfigHead(ctx context.Context
 	if !push.extends(self.tip.Version, self.tip.Chain) {
 		return ErrConfigHeadConflict
 	}
-	self.committed = push
+	self.committed, self.pushes = push, append(self.pushes, push.SignedPush)
 	self.tip.Head, self.tip.Version, self.tip.Chain = push.Head, push.Version, push.Chain
 	self.versionHeads[push.Version] = push.Head
 	return nil
@@ -335,12 +337,12 @@ func (self *testNetworkDisclosureReviewRef) ReadConfigHead(_ context.Context, ve
 	return head, nil
 }
 
-// Returns the only pending push this fixture can publish.
+// Returns the pushes no base has carried yet: one, or more where a base before did not land.
 func (self *testNetworkDisclosureReviewRef) ConfigHeadPushes(_ context.Context, after, through uint64) ([][]byte, error) {
-	if self.committed == nil || after+1 != through || self.committed.Version != through {
-		self.t.Fatal("the writer did not ask for its exact committed push")
+	if self.committed == nil || through <= after || uint64(len(self.pushes)) < through-after || self.committed.Version != through {
+		self.t.Fatal("the writer did not ask for its exact committed pushes")
 	}
-	return [][]byte{self.committed.SignedPush}, nil
+	return self.pushes[uint64(len(self.pushes))-(through-after):], nil
 }
 
 // The exact displayed locale and owning signer survive the block-only save and verified BASE advance.

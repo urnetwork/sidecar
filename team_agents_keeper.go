@@ -247,7 +247,8 @@ func (self *Sidecar) teamAgentRunStart(agentId Id) *DirectoryRunStart {
 	if !open {
 		return nil
 	}
-	return &DirectoryRunStart{RunId: row.Run, AgentId: &agentId, Harness: HarnessRunHarnessName, Title: row.Name}
+	name, harness := self.teamAgentShownAs(agentId, row.Name)
+	return &DirectoryRunStart{RunId: row.Run, AgentId: &agentId, Harness: harness, Title: name}
 }
 
 // Runs call on the management link to device, opened where none stands. A call that fails ends the link; it isn't tried

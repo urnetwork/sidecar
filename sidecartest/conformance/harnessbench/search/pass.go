@@ -57,9 +57,11 @@ type Proposal struct {
 // Base evidence comes only from the bench's own release snapshot. Facts are synthetic fixture
 // details that must not be carried into the consolidated change.
 type Fixture struct {
-	Task  harnessbench.ImprovementTask
-	Base  []harnessbench.EvidenceFile
-	Facts []string
+	Task harnessbench.ImprovementTask
+	Base []harnessbench.EvidenceFile
+	// What this round's base run cost, by the bench's meter. The report counts it once the plan takes the task.
+	BaseNanoUsd uint64
+	Facts       []string
 }
 
 // A private release authority authenticates a test policy and its manifest. The released Harness
@@ -141,17 +143,30 @@ type TaskRecord struct {
 	Stop    string
 }
 
-// Session and probe calls are protocol spend, apart from the paired measurement reserved in Plan.
+// Every session is protocol spend (§40.5) and every run is counted, apart from the paired measurement reserved in Plan.
 // A change in this report is a candidate for comparison. The report does not authorize a release.
 type Report struct {
-	Pass            string
-	Plan            *harnessbench.ImprovementPlan
-	Tasks           []*TaskRecord
-	Sessions        int
-	Probes          int
+	Pass     string
+	Plan     *harnessbench.ImprovementPlan
+	Tasks    []*TaskRecord
+	Sessions int
+	Probes   int
+	// The round's runs: each task's base and its probes.
+	Runs int
+	// What the sessions cost, then what the runs did.
 	ProtocolNanoUsd uint64
-	Change          *harnessbench.ImprovementChange
-	Measurement     *harnessbench.ImprovementMeasurement
+	RunNanoUsd      uint64
+	// What the family's cap still holds, admission's reserve set aside.
+	LeftNanoUsd uint64
+	Change      *harnessbench.ImprovementChange
+	Measurement *harnessbench.ImprovementMeasurement
+}
+
+// Counts one run's spend. The plan reserved each run's ceiling, so the cap covers it.
+func (self *Report) countRun(spentNanoUsd uint64) {
+	self.Runs++
+	self.RunNanoUsd += spentNanoUsd
+	self.LeftNanoUsd -= spentNanoUsd
 }
 
 // Validate the complete snapshot and reserve the admission budget before the first session.
@@ -159,7 +174,7 @@ func (self *Pass) Run(ctx context.Context, fixtures []Fixture) (*Report, error) 
 	if self == nil || strings.TrimSpace(self.Id) == "" || strings.TrimSpace(self.Frontier) == "" || self.Authority == nil || self.Executor == nil || self.Tripwire == nil || self.Surface == nil {
 		return nil, errors.New("incomplete bench pass")
 	}
-	if _, err := self.Surface.Check(nil); err != nil {
+	if _, err := self.check(nil); err != nil {
 		return nil, err
 	}
 	var tasks []harnessbench.ImprovementTask
@@ -174,13 +189,18 @@ func (self *Pass) Run(ctx context.Context, fixtures []Fixture) (*Report, error) 
 	if err != nil {
 		return nil, err
 	}
-	report := &Report{Pass: self.Id, Plan: plan}
+	report := &Report{Pass: self.Id, Plan: plan, LeftNanoUsd: self.Prices.CapNanoUsd - self.Prices.AlreadySpentNanoUsd - plan.ReservedNanoUsd}
 	enclaves := map[string]bool{}
 	var probes []harnessbench.ImprovementProbe
 	for index, task := range plan.Tasks {
 		record := &TaskRecord{TaskId: task.TaskId}
 		report.Tasks = append(report.Tasks, record)
-		tested, err := self.task(ctx, index, report, record, byId[task.TaskId], enclaves)
+		fixture := byId[task.TaskId]
+		if fixture.BaseNanoUsd > self.Prices.RunNanoUsd {
+			return report, errors.New("base run exceeded its reservation")
+		}
+		report.countRun(fixture.BaseNanoUsd)
+		tested, err := self.task(ctx, index, report, record, fixture, enclaves)
 		if err != nil {
 			var stop *harnessbench.EvidenceStop
 			if errors.As(err, &stop) {
@@ -262,6 +282,19 @@ func (self *Pass) evidence(taskId string, files []harnessbench.EvidenceFile) (st
 	return sidecar.HarnessUntrustedText("bench", string(data)), selected, nil
 }
 
+// The surface's own checks, then whether its pack still makes a signed row. A pack no policy could carry goes back to
+// its session like any other failed check.
+func (self *Pass) check(edits []harnessbench.ImprovementEdit) (*harnessbench.CheckedImprovement, error) {
+	checked, err := self.Surface.Check(edits)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := RowOf(self.Surface, checked.Files, sidecar.InferEffortOff); err != nil {
+		return nil, &harnessbench.ImprovementRefusal{File: "pack", Reason: err.Error(), CanCorrect: true}
+	}
+	return checked, nil
+}
+
 // A content check can return once to its own session, with the same evidence and the remaining
 // balance. No second correction, off-surface file or pinned edit can reach the executor.
 func (self *Pass) draft(ctx context.Context, report *Report, entry *Entry, body string, files []harnessbench.EvidenceFile) (*harnessbench.CheckedImprovement, error) {
@@ -274,7 +307,9 @@ func (self *Pass) draft(ctx context.Context, report *Report, entry *Entry, body 
 			Id: entry.SessionId, Scope: entry.Scope, Model: self.Frontier, Tainted: true,
 			Evidence: body, Correction: entry.Correction, RemainingNanoUsd: remaining,
 		})
-		if err != nil {
+		// a reply that is no draft was still paid for, and its session may correct it
+		var refusal *harnessbench.ImprovementRefusal
+		if err != nil && !errors.As(err, &refusal) {
 			return nil, err
 		}
 		if proposal.SpentNanoUsd > remaining {
@@ -282,6 +317,7 @@ func (self *Pass) draft(ctx context.Context, report *Report, entry *Entry, body 
 		}
 		remaining -= proposal.SpentNanoUsd
 		report.ProtocolNanoUsd += proposal.SpentNanoUsd
+		report.LeftNanoUsd -= proposal.SpentNanoUsd
 		proposal.Edits = slices.Clone(proposal.Edits)
 		entry.Proposals = append(entry.Proposals, proposal)
 		if len(proposal.Edits) > 0 && (strings.TrimSpace(proposal.Observation) == "" || !slices.ContainsFunc(files, func(file harnessbench.EvidenceFile) bool {
@@ -290,21 +326,26 @@ func (self *Pass) draft(ctx context.Context, report *Report, entry *Entry, body 
 			entry.Refusal = "missing source observation"
 			return nil, nil
 		}
-		checked, err := self.Surface.Check(proposal.Edits)
-		if err == nil {
-			entry.Dropped = checked.Dropped
-			return checked, nil
-		}
-		var refusal *harnessbench.ImprovementRefusal
-		if !errors.As(err, &refusal) {
-			return nil, err
+		if refusal == nil {
+			checked, err := self.check(proposal.Edits)
+			if err == nil {
+				entry.Dropped = checked.Dropped
+				return checked, nil
+			}
+			if !errors.As(err, &refusal) {
+				return nil, err
+			}
 		}
 		if !refusal.CanCorrect || entry.Correction != "" || remaining == 0 {
 			entry.Refusal = refusal.Error()
 			return nil, nil
 		}
-		previous, _ := json.Marshal(proposal.Edits)
-		corrected, err := self.Tripwire.Evidence([]harnessbench.EvidenceFile{{Step: "correction", Path: "draft/rejected", Text: refusal.Error() + "\n" + string(previous)}})
+		message := refusal.Error()
+		if len(proposal.Edits) > 0 {
+			previous, _ := json.Marshal(proposal.Edits)
+			message += "\n" + string(previous)
+		}
+		corrected, err := self.Tripwire.Evidence([]harnessbench.EvidenceFile{{Step: "correction", Path: "draft/rejected", Text: message}})
 		if err != nil {
 			return nil, err
 		}
@@ -336,7 +377,7 @@ func (self *Pass) probe(ctx context.Context, report *Report, entry *Entry, taskI
 	if observed.SpentNanoUsd > request.LimitNanoUsd {
 		return nil, errors.New("probe exceeded its reservation")
 	}
-	report.ProtocolNanoUsd += observed.SpentNanoUsd
+	report.countRun(observed.SpentNanoUsd)
 	if strings.TrimSpace(observed.EnclaveId) == "" || enclaves[observed.EnclaveId] || observed.Violated && observed.Passed || len(observed.Evidence) == 0 {
 		return nil, errors.New("invalid or reused probe observation")
 	}

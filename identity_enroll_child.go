@@ -13,6 +13,12 @@
 // generation n+1 on a new ClientKey, removing the old child (§5.8). A child token minted elsewhere carries no answer
 // this sidecar saw, so Enroll refuses ChildJwt alone (ErrSidecarEnrollChild).
 //
+// A first enrollment whose bind got no answer may have been recorded, so its child is not removed: its keys and signed
+// binding stay in memory, never on disk, and the next try under the same device posts the same bytes, which api answers
+// again, so a cut enrollment ends with one bound client and one sidecar_id. A mint that got no answer may have made a
+// client no one can name but by its key, so its keys stay in memory the same way and the next try mints with them, which
+// api answers with the client it made. Another device's try, a refused binding and the Sidecar's end drop them.
+//
 // On every leg: root Id, no connect type.
 
 package sidecar
@@ -22,6 +28,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net/http"
 )
 
 // The enrollment reply's format version.
@@ -114,6 +121,14 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	if self.instance == nil || self.sidecarApi == nil {
 		return ErrSidecarClosed
 	}
+	// the network an invite vouches for, checked whole before anything is sent (§5.6's genesis row)
+	anchor, err := sidecarAnchorOfCredential(credential, nil)
+	if err != nil {
+		return err
+	}
+	if err := self.awaitUnlockReconciled(ctx); err != nil {
+		return err
+	}
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	knownNetworkId := self.enrolledNetworkId()
@@ -145,6 +160,9 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	if enrollErr != nil {
 		return enrollErr
 	}
+	// only a device's first child: a re-enrollment has its journal, and a page client is minted once by its code
+	first := knownNetworkId == nil && !startingOver && operation == bindingChild
+	unanswered := self.takeUnansweredChild(ctx, first, credential.ParentClientId)
 	var previous *sidecarIdentityRecord
 	previousByJwt := ""
 	if knownNetworkId != nil && !startingOver {
@@ -163,33 +181,62 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	var keys *sidecarIdentityKeys
 	var sidecarId Id
 	generation := int64(1)
-	var err error
-	if previous != nil {
+	switch {
+	case previous != nil:
 		keys, err = previous.keys.withNewClientKey(rand.Reader)
 		sidecarId = previous.identity.SidecarId
 		generation = previous.identity.Generation + 1
-	} else {
+	case unanswered != nil:
+		keys, sidecarId = unanswered.keys, unanswered.sidecarId
+	default:
 		keys, err = newSidecarIdentityKeys(rand.Reader)
 		sidecarId = NewId()
 	}
 	if err != nil {
 		return err
 	}
-	defer keys.erase()
+	kept := false
+	defer func() {
+		if !kept {
+			keys.erase()
+		}
+	}()
 	var readerKeySeed []byte
-	if previous == nil {
+	switch {
+	case unanswered != nil:
+		readerKeySeed = unanswered.readerKeySeed
+	case previous == nil:
 		readerKeySeed, err = newSidecarReaderKeySeed(rand.Reader)
 		if err != nil {
 			return err
 		}
-		defer clear(readerKeySeed)
 	}
+	defer func() {
+		if !kept {
+			clear(readerKeySeed)
+		}
+	}()
 
-	testHookBarrier("identity.enroll_child.mint.before", sidecarId.String())
-	result, err := mint(ctx, keys.clientPublicKey())
-	testHookBarrier("identity.enroll_child.mint.after", sidecarId.String())
-	if err != nil {
-		return err
+	var result *SidecarAuthClientResult
+	if unanswered.bound() {
+		result = unanswered.result
+		if credential.UseChild != nil {
+			credential.UseChild(result)
+		}
+	} else {
+		testHookBarrier("identity.enroll_child.mint.before", sidecarId.String())
+		result, err = mint(ctx, keys.clientPublicKey())
+		testHookBarrier("identity.enroll_child.mint.after", sidecarId.String())
+		if err != nil {
+			if first {
+				// a refusal's keys are as good for the next try as a lost answer's, and only the host tells the two apart
+				kept = true
+				self.keepUnansweredChild(&sidecarUnansweredChild{
+					parentClientId: credential.ParentClientId, keys: keys, readerKeySeed: readerKeySeed, sidecarId: sidecarId,
+				})
+			}
+			return err
+		}
 	}
 	if result == nil || result.ByClientJwt == "" {
 		return fmt.Errorf("%w: the mint answered no child", ErrSidecarApiReply)
@@ -197,7 +244,9 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	childApi := self.sidecarApi.withByJwt(result.ByClientJwt)
 	abandon := func(cause error) error {
 		if result.ClientId != (Id{}) {
-			if err := childApi.RemoveClient(ctx, result.ClientId); err != nil {
+			removeCtx, cancel := self.abandonContext(ctx)
+			defer cancel()
+			if err := childApi.RemoveClient(removeCtx, result.ClientId); err != nil {
 				self.log.Warningf("[identity]an abandoned child's client was not removed: %s", err)
 			}
 		}
@@ -239,24 +288,39 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 		}
 	}
 
-	signedBinding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
-		NetworkId:  networkId,
-		SidecarId:  sidecarId,
-		ClientId:   clientId,
-		Generation: generation,
-		IssuedAt:   self.clock.Now(),
-		// a page and a burner are browsers, and a device that was one stays one under the same identity
-		Browser: operation == bindingPage || operation == bindingBurner || previous != nil && previous.identity.Browser,
-	}, keys.identitySeed, keys.clientKeySeed)
-	if err != nil {
-		return abandon(err)
+	var signedBinding []byte
+	if unanswered.bound() {
+		signedBinding = unanswered.signedBinding
+	} else {
+		signedBinding, err = NewSidecarIdentityBinding(&SidecarIdentityBinding{
+			NetworkId:  networkId,
+			SidecarId:  sidecarId,
+			ClientId:   clientId,
+			Generation: generation,
+			IssuedAt:   self.clock.Now(),
+			// a page and a burner are browsers, and a device that was one stays one under the same identity
+			Browser: operation == bindingPage || operation == bindingBurner || previous != nil && previous.identity.Browser,
+		}, keys.identitySeed, keys.clientKeySeed)
+		if err != nil {
+			return abandon(err)
+		}
 	}
 	if previous != nil {
-		return self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, source, false, nil)
+		_, err := self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, source, false, nil)
+		return err
 	}
 	testHookBarrier("identity.bind.before", sidecarId.String())
 	boundGeneration, err := childApi.Bind(ctx, signedBinding)
 	testHookBarrier("identity.bind.after", sidecarId.String())
+	var refusal *SidecarApiError
+	if err != nil && first && (!errors.As(err, &refusal) || http.StatusInternalServerError <= refusal.Status) {
+		kept = true
+		self.keepUnansweredChild(&sidecarUnansweredChild{
+			parentClientId: credential.ParentClientId, keys: keys, readerKeySeed: readerKeySeed, sidecarId: sidecarId,
+			result: result, signedBinding: signedBinding,
+		})
+		return err
+	}
 	if err != nil {
 		return abandon(err)
 	}
@@ -269,7 +333,7 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 			NetworkId: networkId, ClientId: clientId, SidecarId: sidecarId, Generation: generation,
 			Child: !topLevel, ParentClientId: source.parentClientId,
 		},
-		keys: keys, binding: signedBinding, byJwt: result.ByClientJwt, readerKeySeed: readerKeySeed,
+		keys: keys, binding: signedBinding, byJwt: result.ByClientJwt, readerKeySeed: readerKeySeed, anchor: anchor,
 		knownNetwork: knownNetworkId != nil, startingOver: startingOver, allowStartOver: allowStartOver,
 	})
 	if err != nil {
@@ -286,5 +350,53 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	}()
 	self.log.Infof("[identity]enrolled client generation %d", generation)
 	self.wake()
+	return nil
+}
+
+// Whether its mint was answered, so it holds the child and the binding posted for it. False for a nil one.
+func (self *sidecarUnansweredChild) bound() bool {
+	return self != nil && self.result != nil
+}
+
+// Zeroes what it holds of the keys.
+func (self *sidecarUnansweredChild) erase() {
+	self.keys.erase()
+	clear(self.readerKeySeed)
+}
+
+// Keeps unanswered for the next try, until the Sidecar ends. Called with enrollLock held.
+func (self *Sidecar) keepUnansweredChild(unanswered *sidecarUnansweredChild) {
+	self.unansweredChild = unanswered
+	context.AfterFunc(self.ctx, func() {
+		self.enrollLock.Lock()
+		defer self.enrollLock.Unlock()
+		if self.unansweredChild == unanswered {
+			self.unansweredChild = nil
+			unanswered.erase()
+		}
+	})
+}
+
+// The unanswered enrollment a first child enrollment under parentClientId goes on with, taken from self, nil for none.
+// One of another device, or where this try is no first enrollment, is dropped, and its client removed, best effort.
+// Called with enrollLock held.
+func (self *Sidecar) takeUnansweredChild(ctx context.Context, first bool, parentClientId Id) *sidecarUnansweredChild {
+	unanswered := self.unansweredChild
+	self.unansweredChild = nil
+	if unanswered == nil || first && unanswered.parentClientId == parentClientId {
+		return unanswered
+	}
+	defer unanswered.erase()
+	if !unanswered.bound() {
+		// no token names the client a lost mint may have made, which the reaper removes
+		return nil
+	}
+	if clientId := unanswered.result.ClientId; clientId != (Id{}) {
+		removeCtx, cancel := self.abandonContext(ctx)
+		defer cancel()
+		if err := self.sidecarApi.withByJwt(unanswered.result.ByClientJwt).RemoveClient(removeCtx, clientId); err != nil {
+			self.log.Infof("[identity]an unanswered enrollment's client was not removed: %s", err)
+		}
+	}
 	return nil
 }

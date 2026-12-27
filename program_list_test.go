@@ -182,6 +182,95 @@ func TestProgramListStaleStatusNeverRuns(t *testing.T) {
 	}
 }
 
+// This device's Harness knows an agent by an id of its own, new each run, and its card by the one its name registered:
+// the page shows the two as one agent of one run, with the start the card holds and the plan the Harness does.
+func TestProgramPageMatchesThisDevicesCard(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Release", "release")
+	card := world.card("release", program.Id, world.self, "", AgentStateWaiting, time.Minute, time.Hour)
+	step := world.card("step-docs", program.Id, world.self, "", AgentStateWaiting, time.Minute, time.Hour)
+	step.Parent = "release"
+	entry, child, runId := NewId(), NewId(), NewId()
+	measured := func(agentId, run Id) *AgentWorkMember {
+		return &AgentWorkMember{AgentId: agentId, RunId: run, ScopeRunId: runId, DeviceId: world.self, Reachable: true, Busy: AgentStateIdle}
+	}
+	lead := measured(entry, runId)
+	lead.Progress = &AgentWorkProgress{Kind: "steps", Goal: "Cut release 2.4", Done: 3, Failed: 1, Total: 4}
+	world.local = []*ProgramLocalAgent{
+		{AgentId: entry, cardId: card.AgentId, Name: "release", Program: program.Id, RunId: runId, Measured: lead},
+		{AgentId: child, cardId: step.AgentId, Name: "step-docs", Program: program.Id, RunId: NewId(), Measured: measured(child, NewId())},
+	}
+	page, err := world.list(t).Show(t.Context(), program.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Runs) != 1 || page.Runs[0].RunId != runId || !page.Runs[0].Started.Equal(card.Started) || page.Runs[0].Running ||
+		!slices.Equal(page.Runs[0].Agents, []string{"release", "step-docs"}) {
+		t.Fatalf("one run of two agents shows as %+v", page.Runs)
+	}
+	if page.Runs[0].Progress == nil || page.Runs[0].Progress.Goal == nil || *page.Runs[0].Progress.Goal != lead.Progress.Goal {
+		t.Fatalf("the run lost its entry agent's plan: %+v", page.Runs[0].Progress)
+	}
+	view, err := world.list(t).List(t.Context(), &ProgramListArgs{Part: ProgramListPartRunning})
+	if err != nil || len(view.Running) != 0 {
+		t.Fatalf("a settled run still counts as running: %+v, %v", view, err)
+	}
+}
+
+// Each run this device starts of one agent shares the card its name registered: the page lists every one, latest first,
+// with its own children, and a refined run beside the plain run before it (HIMP-14).
+func TestProgramPageListsEachRunOfOneCard(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Release", "release")
+	card := world.card("release", program.Id, world.self, "", AgentStateWaiting, time.Minute, 24*time.Hour)
+	step := world.card("step-docs", program.Id, world.self, "", AgentStateWaiting, time.Minute, 24*time.Hour)
+	step.Parent = "release"
+	world.spend = map[Id]ProgramAgentSpend{card.AgentId: {TodayNanoUsd: 600}}
+	starts := []time.Duration{3 * time.Hour, 2 * time.Hour, time.Hour}
+	runs := []Id{NewId(), NewId(), NewId()}
+	for index, ago := range starts {
+		started := world.now.Add(-ago)
+		charge := &programRunCharge{program: program.Id, model: "local", started: started, completed: started.Add(time.Minute), nanoUsd: uint64(100 * (index + 1)), refined: index == 2}
+		child := *charge
+		child.refined = false
+		entry, helper := NewId(), NewId()
+		world.local = append(world.local,
+			&ProgramLocalAgent{AgentId: entry, cardId: card.AgentId, Name: "release", Program: program.Id, RunId: runs[index], started: started, charge: charge,
+				Measured: &AgentWorkMember{AgentId: entry, RunId: runs[index], ScopeRunId: runs[index], DeviceId: world.self, Reachable: true}},
+			&ProgramLocalAgent{AgentId: helper, cardId: step.AgentId, Name: "step-docs", Program: program.Id, RunId: NewId(), started: started, charge: &child,
+				Measured: &AgentWorkMember{AgentId: helper, RunId: NewId(), ScopeRunId: runs[index], DeviceId: world.self, Reachable: true}})
+	}
+	// the Harness keeps its agents in no order
+	for range 2 {
+		slices.Reverse(world.local)
+		page, err := world.list(t).Show(t.Context(), program.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Runs) != len(runs) || page.Program.AgentsTotal != 2 {
+			t.Fatalf("three runs of two agents show as %d runs of %d agents", len(page.Runs), page.Program.AgentsTotal)
+		}
+		for index, run := range page.Runs {
+			at := len(runs) - 1 - index
+			if run.RunId != runs[at] || !run.Started.Equal(world.now.Add(-starts[at])) || !slices.Equal(run.Agents, []string{"release", "step-docs"}) {
+				t.Errorf("run %d of the page: %+v", index, run)
+			}
+			// the agent's day is counted on its latest run alone
+			if (run.SpendTodayNanoUsd != nil) != (index == 0) {
+				t.Errorf("run %d shows its agent's day as %v", index, run.SpendTodayNanoUsd)
+			}
+		}
+		if page.Status == nil || page.Status.Run == nil || *page.Status.Run != runs[2] {
+			t.Errorf("the program's status shows another run than its latest: %+v", page.Status)
+		}
+		spend := page.Runs[0].RefinementSpend
+		if spend == nil || spend.RunNanoUsd != 600 || spend.PreviousPlainRunId == nil || *spend.PreviousPlainRunId != runs[1] ||
+			spend.PreviousPlainNanoUsd == nil || *spend.PreviousPlainNanoUsd != 400 {
+			t.Errorf("the refined run's spend: %+v", spend)
+		}
+	}
+}
+
 // Scheduled lists a paused run first, with what it waits on, then by next run; schedules unbuilt are named.
 func TestProgramListScheduledPausedFirst(t *testing.T) {
 	world := newTestProgramListWorld()
@@ -268,6 +357,30 @@ func TestProgramListSearch(t *testing.T) {
 	}
 	if _, err := world.list(t).List(t.Context(), &ProgramListArgs{Part: "other"}); !errors.Is(err, ErrProgramInvalid) {
 		t.Fatalf("an unknown part: %v", err)
+	}
+}
+
+// A removed import keeps its row, which says so. An installed one and any other program never do.
+func TestProgramListRemovedImport(t *testing.T) {
+	world := newTestProgramListWorld()
+	installed, _ := testProgramImportDefinition(t)
+	installed.Name = "Installed"
+	removed, _ := testProgramImportDefinition(t)
+	removed.Id = NewId()
+	removed.Name = "Removed"
+	removed.Import.Removed = true
+	for _, program := range []*Program{installed, removed} {
+		world.versions = append(world.versions, &ProgramVersion{Program: program, EntryId: NewId()})
+	}
+	world.program("Weekly", "entry")
+	view, err := world.list(t).List(t.Context(), &ProgramListArgs{})
+	if err != nil || len(view.All) != 3 {
+		t.Fatalf("list %+v, %v", view, err)
+	}
+	for _, row := range view.All {
+		if row.Removed != (row.Id == removed.Id) {
+			t.Errorf("%s: removed %t", row.Name, row.Removed)
+		}
 	}
 }
 
@@ -625,5 +738,44 @@ func TestProgramPickerVersionAndRole(t *testing.T) {
 	pick.Version = world.versions[0].EntryId
 	if err := apply(false, true); err != nil || len(world.puts) != 3 {
 		t.Fatal("unchanged choice wrote another version")
+	}
+}
+
+// A pick answers once the version it wrote is published, since a run started right after reads published versions
+// alone. A version that has not landed is told as such, and an unchanged pick has nothing to wait for.
+func TestProgramPickLandsBeforeItAnswers(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Reports", "writer")
+	list := world.list(t)
+	list.sources.ValidatePick = func(ctx context.Context, change *InferModelsChange) error { return nil }
+	var written *RecordEntryRef
+	put := list.sources.Put
+	list.sources.Put = func(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error) {
+		ref, err := put(ctx, args)
+		written = ref
+		return ref, err
+	}
+	landed := []*RecordEntryRef{}
+	var landErr error
+	list.sources.Land = func(ctx context.Context, refs []*RecordEntryRef) error {
+		landed = append(landed, refs...)
+		return landErr
+	}
+	pick := &ProgramPick{Task: "files", Id: "worker", Version: world.versions[0].EntryId}
+	if err := list.SetPick(t.Context(), program.Id, pick, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if written == nil || !slices.Equal(landed, []*RecordEntryRef{written}) {
+		t.Fatalf("the pick answered with %v landed, want %v", landed, written)
+	}
+	landErr = ErrRecordNotLanded
+	pick.Id = "other"
+	if err := list.SetPick(t.Context(), program.Id, pick, false, true); !errors.Is(err, ErrRecordNotLanded) {
+		t.Fatalf("a version that did not land: %v", err)
+	}
+	world.versions[0] = &ProgramVersion{Program: world.puts[0].Program, EntryId: written.EntryId}
+	pick.Id, pick.Version = "worker", written.EntryId
+	if err := list.SetPick(t.Context(), program.Id, pick, false, true); err != nil || len(landed) != 2 || len(world.puts) != 2 {
+		t.Fatalf("an unchanged pick wrote %d versions and waited for %d: %v", len(world.puts), len(landed), err)
 	}
 }

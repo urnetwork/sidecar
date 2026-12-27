@@ -9,7 +9,8 @@
 //	          it from the Sidecar as each piece stands, and a host such as the page Worker binds its own. Until an
 //	          EvsClient and an engine with a state are there, a call answers ErrMailUnbound, never a guess
 //	mailbox   the member's mailbox (§15.7): an untagged device's own member's, by MailRepos.Mailbox. A tagged device
-//	          has no mailbox of its own here
+//	          has no mailbox of its own here. An agents' enclave reads its sponsor's and does nothing else of mail's
+//	          (mailReaderOf; DESIGN-COMPUTE §11.4)
 //	enable    ensures mailcfg (a config writer creates it, §8.8), the member's mailbox and this device's RepoAdmin of
 //	          it, then POST /mail/enable, which turns on §12's mail records. Mail is on from there, or once GET
 //	          /mail/status says so: it keeps a daemon from idling out (§5.8) and starts the receiver where policy
@@ -102,7 +103,8 @@ type MailApi interface {
 
 // What a MailClient works on. A nil field leaves what it serves refused.
 type MailBinding struct {
-	// Present only when the device may read the owner's contacts. Addresses never leave this device.
+	// Present only when the device may read the owner's contacts. Addresses never leave this device. An app hands its own
+	// over with SetContactAddresses, which Block Wizard reads beside these.
 	ContactAddresses func(context.Context) ([]string, error)
 	// The network's EvsClient.
 	Evs *EvsClient
@@ -126,6 +128,9 @@ type MailBinding struct {
 	// it since the app started (Sidecar.mailStorageHosted): whose clock dated what is in trash
 	// (MailEraserArgs.HostedStorage). Nil knows nothing, and shreds no trash.
 	HostedStorage func() (hosted bool, known bool)
+	// Api's last answered limits (Sidecar.StorageLimits), which a burner made with Api out of reach is held to. Nil, or
+	// false, keeps none, and limits that were never read refuse nothing.
+	KeptLimits func() (*QuotaLimits, bool)
 	// Whether a mail indexer stands for the network (§7.9's IndexerSet for mail, §15.6); nil reads unknown.
 	MailIndexer func() (bool, error)
 	// §7.9's verified config, which the designations and team_mail are read from (mail_indexer.go); nil leaves the
@@ -133,6 +138,8 @@ type MailBinding struct {
 	Config func() (*ConfigState, error)
 	// Opens a designation's sealed services; nil opens none, so the designations are unknown (mail_indexer.go).
 	IndexerServices MailIndexerServices
+	// What this device tells of the network's indexer enclave (MailClientStatus.IndexerNotice); nil tells nothing.
+	IndexerNotice func(ctx context.Context) (*MailIndexerNotice, error)
 	// The network's Team scopes in the verified state (mail_scope.go); nil knows none, so every scope deposit alarms.
 	Scopes MailScopeSource
 	// Raises an event on the Sidecar, mail_receiver_alarm's; nil only logs it.
@@ -152,9 +159,13 @@ type MailBinding struct {
 	// Whether a run read untrusted content or lost hook coverage (Sidecar.RunTainted, I-9): its sends each take the
 	// gate, records approving none. Nil reads every run untainted, as a host that runs no agents binds.
 	RunTainted func(runId Id) bool
-	// P, for re-verifying an approved recipient's record at each use (mail_approved.go): nil approves no record. A running
-	// daemon binds none until its approval gate's state source is installed (MCP-M3-06), so none approves there yet.
+	// P, for re-verifying an approved recipient's record at each use (mail_approved.go): nil approves no record. A
+	// running Sidecar answers with what its installed approval gate reads, and with no gate approves none.
 	SpendState func() (SpendState, error)
+	// Whether the installed gate holds a use of exactly this send. The same draft sent again after its answer was lost
+	// takes the gate and answers that use's outcome, where an approved recipient's record alone would send it twice.
+	// Nil holds none.
+	SendReserved func(action *StoredCanonicalAction, runId *Id, agentId *Id) bool
 	// Retires a burner's DKIM selector at its burn (SmtpDkimKeys.Retire, MAIL-M9-03): nil retires nothing here, and
 	// the device that published the selector retires its own once it reads the burn.
 	BurnerSelectors MailBurnerSelectors
@@ -290,6 +301,9 @@ type MailClientReceiverStatus struct {
 	Starting bool
 	// Why the receiver does not run or serve, empty when it does. Names no host or key (I-13).
 	Problem string
+	// How many sending servers' sessions it took without the post-quantum key exchange, their software lacking it, since
+	// it started (MailReceiver.OlderTlsSessionCount). A count alone, with nothing of a sender.
+	OlderTlsSessionCount uint64
 }
 
 // Whether both say the same, the approval by its id.
@@ -347,6 +361,49 @@ type MailClientStatus struct {
 	// Where the trash isn't emptied as promised, on the device whose mail this is; nil where it is
 	// (mail_trash_status.go).
 	Trash *MailTrashStatus
+	// What this device tells its person of an indexer enclave that reads the network's incoming mail, nil without one
+	// (DESIGN-COMPUTE §11.10; Q-ENC-10). It is this device's own reading, never the receiver's word.
+	IndexerNotice *MailIndexerNotice
+}
+
+// The network's indexer enclave as each member's device tells of it, from its designation on, which is before it takes
+// any mail. ur mail status and the sdk give it as it is.
+type MailIndexerNotice struct {
+	EnclaveId Id `json:"enclave_id"`
+	// The device that set it up, its member, and the name the network's configuration gives them, empty for none.
+	SetUpBy       Id     `json:"set_up_by"`
+	SetUpByMember *Id    `json:"set_up_by_member,omitempty"`
+	SetUpByName   string `json:"set_up_by_name,omitempty"`
+	// When it was designated, and from when it may take the network's mail.
+	DesignatedMillis int64 `json:"designated_ms"`
+	ReadsFromMillis  int64 `json:"reads_from_ms"`
+	// Who runs the machine and that provider's disclosure line, both empty while they cannot be read.
+	Provider   string `json:"provider,omitempty"`
+	Disclosure string `json:"disclosure,omitempty"`
+	// What it reads.
+	MailAccess string `json:"mail_access"`
+}
+
+// The notice as one line of text: what the enclave reads, who set it up and where, from when, and who may read along.
+func (self *MailIndexerNotice) Text() string {
+	by := self.SetUpByName
+	if by == "" && self.SetUpByMember != nil {
+		by = "member " + self.SetUpByMember.String()
+	}
+	device := "device " + self.SetUpBy.String()
+	if by != "" {
+		device = by + " on " + device
+	}
+	at := "at a provider that cannot be read now"
+	if self.Provider != "" {
+		at = "at " + self.Provider
+	}
+	text := fmt.Sprintf("An indexer in an enclave %s was set up by %s and may take the network's mail from %s. %s", at, device,
+		time.UnixMilli(self.ReadsFromMillis).UTC().Format("2006-01-02 15:04 UTC"), self.MailAccess)
+	if self.Disclosure != "" {
+		text += " " + self.Disclosure
+	}
+	return text
 }
 
 // What NewMailClient builds on.
@@ -369,12 +426,14 @@ type MailClientArgs struct {
 
 // The mail on one device for one network. See the file header.
 type MailClient struct {
-	blocks    mailBlockCache
-	fillMark  mailFillMark
-	listRules mailListRuleParts
-	networkId Id
-	sidecarId Id
-	store     SidecarStore
+	blocks mailBlockCache
+	// holds one value while this device publishes its mailbox's block set (publishMailBlocksInTurn)
+	blockPublishTurn chan struct{}
+	fillMark         mailFillMark
+	listRules        mailListRuleParts
+	networkId        Id
+	sidecarId        Id
+	store            SidecarStore
 	// the files of messages that are being written (mail_draft_file.go)
 	draftFiles SidecarStore
 	secrets    SidecarSecrets
@@ -391,6 +450,8 @@ type MailClient struct {
 	unsubscribing *MonitorValue[MailUnsubscribing]
 	// how many domains this device is sending mail to outside the network now (OutsideSending)
 	outsideSends *MonitorValue[int]
+	// rises at each local credential made, which ends the sessions of the one before (mail_local_credential.go)
+	credentialInstalls *MonitorValue[uint64]
 	// held across one registration of the mailcfg reader's Lookups on its gate, so a reader the client no longer
 	// keeps never registers after the one that replaced it (registerConfigLookups); never taken with stateLock held
 	configLookupLock sync.Mutex
@@ -401,6 +462,8 @@ type MailClient struct {
 
 	stateLock sync.Mutex
 	binding   *MailBinding
+	// the addresses in the person's contacts, as an app handed them over last (mail_block_client.go)
+	contactAddresses []string
 	// A review belongs to one device and binding. A new request consumes
 	// the previous offer before any report is read.
 	guidedSequence uint64
@@ -444,8 +507,10 @@ type MailClient struct {
 	// the network's status, read since mail was last turned on here, says that mail is off for the whole network, over
 	// this device's own enable, which stays: turned on again, the device receives as before (mail_disable.go)
 	networkOff bool
+	// whether that status was read at all since this client opened
+	enabledNetworkRead bool
 	// how often mail was turned on here, which a status read that began before it is told by
-	enableCount int
+	enableSequence uint64
 	// a person turned mail off on this device, over both (mail_disable.go)
 	disabledLocally bool
 	receiverStatus  MailClientReceiverStatus
@@ -550,22 +615,24 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		log = NewNoopLogger()
 	}
 	client := &MailClient{
-		networkId:     args.NetworkId,
-		sidecarId:     args.SidecarId,
-		store:         args.Store,
-		secrets:       args.Secrets,
-		settings:      settings,
-		clock:         clockOrReal(args.Clock),
-		log:           log,
-		imapHints:     NewMonitorValue(uint64(0)),
-		unsubscribing: NewMonitorValue(MailUnsubscribing{}),
-		outsideSends:  NewMonitorValue(0),
-		views:         map[Id]*MailView{},
-		keptReads:     newMailKeptReads(settings.AgentRead, args.Clock),
-		sentTurn:      make(chan struct{}, 1),
-		imapStores:    map[Id]*MailImapStore{},
-		vaults:        map[Id]*MailVault{},
-		changed:       make(chan struct{}),
+		networkId:          args.NetworkId,
+		sidecarId:          args.SidecarId,
+		store:              args.Store,
+		secrets:            args.Secrets,
+		settings:           settings,
+		clock:              clockOrReal(args.Clock),
+		log:                log,
+		imapHints:          NewMonitorValue(uint64(0)),
+		credentialInstalls: NewMonitorValue(uint64(0)),
+		blockPublishTurn:   make(chan struct{}, 1),
+		unsubscribing:      NewMonitorValue(MailUnsubscribing{}),
+		outsideSends:       NewMonitorValue(0),
+		views:              map[Id]*MailView{},
+		keptReads:          newMailKeptReads(settings.AgentRead, args.Clock),
+		sentTurn:           make(chan struct{}, 1),
+		imapStores:         map[Id]*MailImapStore{},
+		vaults:             map[Id]*MailVault{},
+		changed:            make(chan struct{}),
 
 		receiverAsks:   newMailReceiverAsks(args.Store),
 		receivingHints: NewMonitorValue(uint64(0)),
@@ -595,6 +662,10 @@ func (self *Sidecar) MailWith(settings *MailSettings) (*MailClient, error) {
 		return nil, ErrSidecarStoreLocked
 	}
 	identity := self.Identity()
+	if identity == nil && !self.instance.networkRestored(networkId) {
+		// a host starts mail as an enrollment returns, before the run loop has moved to the identity it wrote
+		identity = self.boundIdentity()
+	}
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
@@ -602,13 +673,17 @@ func (self *Sidecar) MailWith(settings *MailSettings) (*MailClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	clock := self.settings.ClockOrReal()
+	if settings != nil && settings.clock != nil {
+		clock = settings.clock
+	}
 	client, err := NewMailClient(&MailClientArgs{
 		NetworkId: *networkId,
 		SidecarId: identity.SidecarId,
 		Store:     store,
 		Secrets:   self.instance.secrets(*networkId, mailComponentName),
 		Settings:  settings,
-		Clock:     self.settings.ClockOrReal(),
+		Clock:     clock,
 		Log:       self.log,
 	})
 	if err != nil {
@@ -648,7 +723,17 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		self.guidedReview = nil
 		if self.binding != nil && self.binding.Evs == copied.Evs && self.binding.Engine == copied.Engine {
 			// the same repos and state: keep what is built, take the rest
+			filled := self.binding
 			self.binding = &copied
+			if !self.standsWithLock(filled) {
+				// a fill binds its readers alone (bindForegroundFill), and a mailcfg reader built over them knows no label
+				// and no gate for as long as it is kept
+				closeConfig = self.config
+				self.config = nil
+				self.configRepoId = Id{}
+				// the fill told nobody that it bound, since that would start a pass
+				self.notifyWithLock()
+			}
 			return true
 		}
 		self.binding = &copied
@@ -689,6 +774,24 @@ func (self *MailClient) endSentLoadsWithLock() {
 	self.sentLoads = nil
 }
 
+// Whether what a caller built over binding may be kept: the client is still bound to its repos and its state, and holds no
+// label or gate that binding lacked. A bind may come between a caller's read of the binding and its install, and what it
+// built over the old one would else be kept until the next change of repos.
+func (self *MailClient) standsWithLock(binding *MailBinding) bool {
+	bound := self.binding
+	return bound != nil && bound.Evs == binding.Evs && bound.Engine == binding.Engine &&
+		(binding.Network != nil || bound.Network == nil) && (binding.Gate != nil || bound.Gate == nil)
+}
+
+// Has the component look now at what this device's own act changed in the group repos, landed whole or in part. evs
+// hints no device of its own push, and the group a device just made is its to ingest, so with no look before
+// CheckInterval nobody would read the group's first letters until then.
+func (self *MailClient) lookAgain() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.notifyWithLock()
+}
+
 // Wakes whoever waits on a change.
 func (self *MailClient) notifyWithLock() {
 	close(self.changed)
@@ -707,6 +810,85 @@ func (self *MailClient) bound() (*MailBinding, mailClientParts, error) {
 		parts = &mailEvsClientParts{evs: self.binding.Evs, settings: self.settings}
 	}
 	return self.binding, parts, nil
+}
+
+// Waits up to EnableBindTimeout for the component's first binding with a verified state: a person turns mail on as soon
+// as she is signed in, before her network's configuration stands on the device. ErrMailUnbound past it, and at once for
+// a client no component binds.
+func (self *MailClient) awaitBound(ctx context.Context) error {
+	var timeout <-chan time.Time
+	for {
+		changed := func() chan struct{} {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.changed
+		}()
+		configMoved := self.configMoved()
+		_, _, _, err := self.state()
+		if !errors.Is(err, ErrMailUnbound) || self.sidecar == nil || self.settings.EnableBindTimeout <= 0 {
+			return err
+		}
+		if timeout == nil {
+			timeout = self.clock.After(self.settings.EnableBindTimeout)
+		}
+		select {
+		case <-changed:
+		case <-configMoved:
+		case <-timeout:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// Waits up to EnableBindTimeout for the detail of the rows engine holds, which names the addresses a device may send as:
+// a device that has just started, or taken a new configuration, stands on the rows first and reads their detail from the
+// config repo after, and until then every From looks refused. ErrMailUnbound past it, and nil at once where no detail is
+// on its way.
+func (self *MailClient) awaitPolicyDetail(ctx context.Context, engine *AclEngine) error {
+	if self.sidecar == nil || self.settings.EnableBindTimeout <= 0 {
+		return nil
+	}
+	follower := self.sidecar.ConfigFollower()
+	if follower == nil || follower.AclEngine() != engine {
+		return nil
+	}
+	aclFollower := follower.AclFollower()
+	if aclFollower == nil {
+		return nil
+	}
+	var timeout <-chan time.Time
+	for {
+		pending, changed := aclFollower.localPending()
+		if !pending {
+			return nil
+		}
+		if timeout == nil {
+			timeout = self.clock.After(self.settings.EnableBindTimeout)
+		}
+		select {
+		case <-changed:
+		case <-timeout:
+			return ErrMailUnbound
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// Closed when the network's config follower moves to another state, which is what an unbound client waits for: a person
+// turns mail on as soon as she is signed in, not a check interval later. Nil while no follower runs.
+func (self *MailClient) configMoved() <-chan struct{} {
+	if self.sidecar == nil {
+		return nil
+	}
+	follower := self.sidecar.ConfigFollower()
+	if follower == nil {
+		return nil
+	}
+	_, moved := follower.state.Get()
+	return moved
 }
 
 // The newest verified state, or ErrMailUnbound.
@@ -732,6 +914,18 @@ func mailMemberOf(state *AclState, sidecarId Id) (Id, bool) {
 	return sidecar.memberId, true
 }
 
+// The member whose mail this device reads: mailMemberOf's, and on a standing agents' enclave its sponsor, one of whose
+// devices it is (DESIGN-COMPUTE §11.4). The rest of mail, its ingest, sends and addresses, is an untagged device's.
+func mailReaderOf(state *AclState, sidecarId Id, now time.Time) (Id, bool) {
+	if memberId, ok := mailMemberOf(state, sidecarId); ok {
+		return memberId, true
+	}
+	if !state.AgentsEnclaveStanding(sidecarId, now.UnixMilli()) {
+		return Id{}, false
+	}
+	return state.sidecarState(sidecarId).memberId, true
+}
+
 // The network's MailRepos over the binding, built once a binding.
 func (self *MailClient) mailRepos() (*MailRepos, *AclState, error) {
 	binding, parts, state, err := self.state()
@@ -742,7 +936,7 @@ func (self *MailClient) mailRepos() (*MailRepos, *AclState, error) {
 	defer self.stateLock.Unlock()
 	if self.repos == nil {
 		engine := binding.Engine
-		self.repos = parts.repos(&MailReposArgs{
+		repos := parts.repos(&MailReposArgs{
 			State:         engine.State,
 			FileStatement: binding.FileStatement,
 			MailIndexerTag: func(state *AclState) (Id, bool) {
@@ -761,17 +955,33 @@ func (self *MailClient) mailRepos() (*MailRepos, *AclState, error) {
 			Store:     self.store,
 			Log:       self.log,
 		})
+		if !self.standsWithLock(binding) {
+			return repos, state, nil
+		}
+		self.repos = repos
 	}
 	return self.repos, state, nil
 }
 
 // This device's member's mailbox, or ErrMailNoMailbox.
 func (self *MailClient) mailboxId() (Id, error) {
+	return self.mailboxOf(mailMemberOf)
+}
+
+// The mailbox this device reads (mailReaderOf), or ErrMailNoMailbox.
+func (self *MailClient) readMailboxId() (Id, error) {
+	return self.mailboxOf(func(state *AclState, sidecarId Id) (Id, bool) {
+		return mailReaderOf(state, sidecarId, self.clock.Now())
+	})
+}
+
+// The mailbox of the member memberOf names for this device.
+func (self *MailClient) mailboxOf(memberOf func(state *AclState, sidecarId Id) (Id, bool)) (Id, error) {
 	repos, state, err := self.mailRepos()
 	if err != nil {
 		return Id{}, err
 	}
-	memberId, ok := mailMemberOf(state, self.sidecarId)
+	memberId, ok := memberOf(state, self.sidecarId)
 	if !ok {
 		return Id{}, ErrMailNoMailbox
 	}
@@ -783,7 +993,8 @@ func (self *MailClient) mailboxId() (Id, error) {
 }
 
 // The network's MailConfig, built over its mailcfg repo once that stands, or ErrMailNoConfig; ErrMailUnbound once the
-// client is closed. Two first uses may each build one: the client keeps the one installed first and closes the other.
+// client is closed. Two first uses may each build one: the client keeps the one installed first and closes the other. One
+// built over a binding that a bind replaced meanwhile is closed too, and built again over what is bound now.
 // Only the kept one registers its alias Lookups on the gate, and before any caller has it, since §16.6's gate refuses a
 // kind with no registered Lookup before its Reserve (record_effect.go): a build that registered at construction would
 // take the kept one's Lookups off the gate as it closed, and the gate would refuse every alias and burner creation.
@@ -845,6 +1056,9 @@ func (self *MailClient) mailConfig() (*MailConfig, error) {
 		if self.closed {
 			return nil, true
 		}
+		if !self.standsWithLock(binding) {
+			return nil, false
+		}
 		if self.config != nil && self.configRepoId == repoId {
 			return self.config, false
 		}
@@ -857,6 +1071,11 @@ func (self *MailClient) mailConfig() (*MailConfig, error) {
 	if closed {
 		config.Close()
 		return nil, fmt.Errorf("%w: the client is closed", ErrMailUnbound)
+	}
+	if winner == nil {
+		// a bind came while it was built
+		config.Close()
+		return self.mailConfig()
 	}
 	// the kept one's Lookups before another closes, so the gate never lacks them while a reader stands
 	self.registerConfigLookups(winner)
@@ -884,7 +1103,8 @@ func (self *MailClient) registerConfigLookups(config *MailConfig) {
 	}
 }
 
-// The network's MailConfig synced at least once.
+// The network's MailConfig synced at least once; ErrMailConfigUnseated while its key is on its way to this device, which
+// an act a person asks for waits out first (awaitSeat).
 func (self *MailClient) syncedConfig(ctx context.Context) (*MailConfig, error) {
 	config, err := self.mailConfig()
 	if err != nil {
@@ -892,6 +1112,9 @@ func (self *MailClient) syncedConfig(ctx context.Context) (*MailConfig, error) {
 	}
 	if _, err := config.Addresses(); errors.Is(err, ErrMailConfigNotSynced) {
 		if err := config.Sync(ctx); err != nil {
+			if gkmKeyOnItsWay(err) {
+				return nil, fmt.Errorf("mail is still being set up on this device, try again in a moment: %w: %w", ErrMailConfigUnseated, err)
+			}
 			return nil, err
 		}
 	}
@@ -960,7 +1183,7 @@ func (self *MailClient) setEnabledLocally(enabledTime time.Time) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.enabledLoaded = true
-	self.enableCount += 1
+	self.enableSequence += 1
 	self.enabledLocally, self.disabledLocally, self.networkOff = true, false, false
 	// also where it was on already: a press asks again what lapsed or was refused
 	self.notifyWithLock()
@@ -987,20 +1210,12 @@ func (self *MailClient) writeEnabled(record *mailEnabledRecord) error {
 // Reads the network's status and takes its word on mail. A read that began before mail was turned on here says nothing
 // of what holds since.
 func (self *MailClient) networkStatus(ctx context.Context, api MailApi) (*MailNetworkStatus, error) {
-	enableCount := func() int {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.enableCount
-	}()
+	sequence := self.currentEnableSequence()
 	network, err := api.MailStatus(ctx)
 	if err != nil {
 		return nil, err
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.enableCount == enableCount {
-		self.setNetworkEnabledWithLock(network.Enabled)
-	}
+	self.takeNetworkStatus(sequence, network)
 	return network, nil
 }
 
@@ -1014,26 +1229,59 @@ func (self *MailClient) readsNetworkOff() bool {
 
 // Takes the network's status as read, waking the component when it turns mail on or off.
 func (self *MailClient) setNetworkEnabledWithLock(enabled bool) {
+	self.enabledNetworkRead = true
 	if self.enabledNetwork != enabled || self.networkOff == enabled {
 		self.enabledNetwork, self.networkOff = enabled, !enabled
 		self.notifyWithLock()
 	}
 }
 
+// This device's enables so far, read before a status is asked for (takeNetworkStatus).
+func (self *MailClient) currentEnableSequence() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.enableSequence
+}
+
+// Takes a status asked for at sequence, unless mail was turned on here since. One that reads off stops this device's
+// receiver and sender too, and leaves its own enable for when mail is on again (mail_disable.go).
+func (self *MailClient) takeNetworkStatus(sequence uint64, status *MailNetworkStatus) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.enableSequence == sequence {
+		self.setNetworkEnabledWithLock(status.Enabled)
+	}
+}
+
 // Turns mail on for the network (see the file header's enable row): mailcfg, the member's mailbox and this device's
-// RepoAdmin of it, then POST /mail/enable. A step that cannot land refuses with its own error, and each resumes on the
-// next call: a creation is taken up again under its id, never filed twice (MailRepos). Over another device's mailcfg
-// this device has no key of, mail that is off stays off (ErrMailConfigUnseated); where that device broke off before it had
-// one, the error is ErrMailBegunElsewhere too, and EnableOver is the way on. On Community a store with no
-// mail repos makes none while mail reads enabled (ErrMailOnReceiver). Mail that an Owner or Admin turned off for the whole
-// network is ErrMailTurnedOff (owner decision 1257), with nothing made where the status says so.
+// RepoAdmin of it, then, on a config writer, the base that names the network's tag:mail indexers where they wait for
+// one (Sidecar.foldForMailIndexers), then POST /mail/enable. A step that cannot land refuses with its own error, and
+// each resumes on the next call: a creation is taken up again under its id, never filed twice (MailRepos). Over another
+// device's mailcfg this device has no key of, mail that is off stays off (ErrMailConfigUnseated); where that device broke
+// off before it had one, the error is ErrMailBegunElsewhere too, and EnableOver is the way on. On Community a store with
+// no mail repos makes none while mail reads enabled (ErrMailOnReceiver). Mail that an Owner or Admin turned off for the
+// whole network is ErrMailTurnedOff (owner decision 1257), with nothing made where the status says so.
 func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
 	return self.enable(ctx, false, nil)
+}
+
+// Enable, its statements filed by fileStatement, which `ur mail enable` brings after its person's yes
+// (Sidecar.ConfirmedStatements): a daemon's evs client files none by itself. Nil files by the binding's own.
+func (self *MailClient) EnableFiledBy(ctx context.Context, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
+	return self.enableFiledBy(ctx, false, nil, fileStatement)
 }
 
 // Enable, chosen where the person chose this device as the receiver (ChooseReceiverHere), which makes the mail repos
 // here on Community whatever GET /mail/status reads. over is the repo a person said to replace (EnableOver), nil for none.
 func (self *MailClient) enable(ctx context.Context, chosen bool, over *Id) (*MailEnabled, error) {
+	return self.enableFiledBy(ctx, chosen, over, nil)
+}
+
+// See enable. fileStatement files its statements (EnableFiledBy), nil for the binding's own.
+func (self *MailClient) enableFiledBy(ctx context.Context, chosen bool, over *Id, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
+	if err := self.awaitBound(ctx); err != nil {
+		return nil, err
+	}
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
@@ -1053,6 +1301,7 @@ func (self *MailClient) enable(ctx context.Context, chosen bool, over *Id) (*Mai
 	if err != nil {
 		return nil, err
 	}
+	repos = repos.FiledBy(fileStatement)
 	if _, ok := repos.MailConfigRepo(); (!ok || over != nil) && !chosen {
 		if err := self.communityMayCreate(ctx, binding); err != nil {
 			return nil, err
@@ -1099,6 +1348,11 @@ func (self *MailClient) enable(ctx context.Context, chosen bool, over *Id) (*Mai
 	}
 	if _, err := repos.EnsureRepoAdmin(ctx, mailbox.RepoId()); err != nil {
 		return nil, err
+	}
+	if self.sidecar != nil {
+		if err := self.sidecar.foldForMailIndexers(ctx); err != nil {
+			return nil, err
+		}
 	}
 	enabled, err := binding.Api.MailEnable(ctx)
 	if err != nil {
@@ -1240,6 +1494,9 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 	if args == nil {
 		return nil, fmt.Errorf("%w: no alias", ErrMailClientInvalid)
 	}
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -1266,6 +1523,9 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 
 // Deletes an alias (`ur id rm`, mail_alias_delete), an outward action as its creation is.
 func (self *MailClient) DeleteAlias(ctx context.Context, localPart string, action MailConfigActionArgs) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return err
@@ -1277,6 +1537,9 @@ func (self *MailClient) DeleteAlias(ctx context.Context, localPart string, actio
 
 // Deletes the address of the selected group through the alias approval gate.
 func (self *MailClient) DeleteGroupAddress(ctx context.Context, localPart string, expectedGroupRepoId Id, action MailConfigActionArgs) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return err
@@ -1310,6 +1573,9 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 	if args == nil || args.SponsorMemberId == (Id{}) {
 		return nil, fmt.Errorf("%w: no agent or sponsor", ErrMailClientInvalid)
 	}
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return nil, err
+	}
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return nil, err
@@ -1339,8 +1605,20 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 // repos; a group address's removal goes through the receiver as an alias's does.
 var ErrMailRemoteGroupAddress = errors.New("mail: a paired device does not create a group through the receiver")
 
+// The admin inbox's creation on a device paired with the Community receiver, for ErrMailRemoteGroupAddress's reasons: it is
+// made on the receiver itself, or on any device once a store indexer holds the mail repos.
+var ErrMailRemoteAdminInbox = errors.New("mail: a paired device does not make the admin inbox through the receiver")
+
 // Creates the signed group inbox and its address on a confirmed command.
 func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupArgs) (*EvsRepo, error) {
+	return self.createGroup(ctx, args, nil)
+}
+
+// CreateGroup, its statements filed by fileStatement, nil for the binding's own (MailClientFiledBy).
+func (self *MailClient) createGroup(ctx context.Context, args *MailCreateGroupArgs, fileStatement EvsFileStatementFunction) (*EvsRepo, error) {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -1355,22 +1633,27 @@ func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupAr
 	if err != nil {
 		return nil, err
 	}
-	repo, err := repos.CreateGroup(ctx, config, args)
+	defer self.lookAgain()
+	repo, err := repos.FiledBy(fileStatement).CreateGroup(ctx, config, args)
 	return repo, self.rulesRefusal(err)
 }
 
 // A member joined to a group (`ur id group-add`, the only way in, §16.11): the mailcfg record and the RepoGrant.
 func (self *MailClient) AddGroupMember(ctx context.Context, group string, memberId Id) error {
-	return self.addGroupMember(ctx, group, nil, memberId)
+	return self.addGroupMember(ctx, group, nil, memberId, nil)
 }
 
 // Adds a member and their reader grant for the selected group.
 func (self *MailClient) AddGroupMemberForRepo(ctx context.Context, group string, expectedGroupRepoId Id, memberId Id) error {
-	return self.addGroupMember(ctx, group, &expectedGroupRepoId, memberId)
+	return self.addGroupMember(ctx, group, &expectedGroupRepoId, memberId, nil)
 }
 
-// Runs add with the member's mail configuration and optional selected repo.
-func (self *MailClient) addGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id) error {
+// Runs add with the member's mail configuration and optional selected repo, its grant filed by fileStatement, nil for
+// the binding's own.
+func (self *MailClient) addGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id, fileStatement EvsFileStatementFunction) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return err
@@ -1385,7 +1668,8 @@ func (self *MailClient) addGroupMember(ctx context.Context, group string, expect
 	if err != nil {
 		return err
 	}
-	return repos.addGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
+	defer self.lookAgain()
+	return repos.FiledBy(fileStatement).addGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 
 // The zone's row as the component last read it. Before any was read it is the row the network's label table holds, which
@@ -1467,12 +1751,13 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 		if err != nil {
 			return nil, err
 		}
-		// the receiver's word on the network's mail, its own receiver and sender among it; the rules are this person's
+		// the receiver's word on the network's mail, its own receiver and sender among it; the rules and the notice are
+		// this device's own
 		status, err := remote.status(ctx)
 		if err != nil {
 			return nil, err
 		}
-		status.Rules = self.rulesStatus()
+		status.Rules, status.IndexerNotice = self.rulesStatus(), self.indexerNotice(ctx)
 		return status, nil
 	}
 	status := &MailClientStatus{Rules: self.rulesStatus()}
@@ -1509,7 +1794,26 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 		status.Unfinished = unfinished
 	}
 	status.Trash = self.trashStatus()
+	status.IndexerNotice = self.indexerNotice(ctx)
 	return status, nil
+}
+
+// See MailClientStatus.IndexerNotice. One that cannot be made now is logged: the status says the rest.
+func (self *MailClient) indexerNotice(ctx context.Context) *MailIndexerNotice {
+	binding := func() *MailBinding {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.binding
+	}()
+	if binding == nil || binding.IndexerNotice == nil {
+		return nil
+	}
+	notice, err := binding.IndexerNotice(ctx)
+	if err != nil {
+		self.log.Infof("[mail]what this device tells of the network's indexer enclave cannot be read: %v", err)
+		return nil
+	}
+	return notice
 }
 
 // The check of the message Send would make of args (§14.5's Check, §18.5's CheckSend; QD-1122): per recipient domain
@@ -1521,6 +1825,9 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 // answers no domain, since none of it goes through §14. ErrMailSendUnavailable on the page Worker's leg, which sends
 // no mail.
 func (self *MailClient) CheckSend(ctx context.Context, args *MailSendArgs) (*SmtpSendCheck, error) {
+	if err := self.awaitSeat(ctx, mailSeatBound); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -1535,16 +1842,25 @@ func (self *MailClient) CheckSend(ctx context.Context, args *MailSendArgs) (*Smt
 // member's or/ holds them, found by the send_id its record names, so every device of the member answers alike, after
 // the send's o/ entry is gone too. A send still in o/ that no prover host has written outcomes for answers queued at
 // each of its domains (mail_send_result.go). ErrMailSendUnknown where the member's mailbox holds neither, as for mail
-// to the network's own addresses alone, which queues nothing; ErrMailSendUnavailable on the page Worker's leg.
+// to the network's own addresses alone, which queues nothing; ErrMailSendUnavailable on the page Worker's leg. A domain
+// that waits because the network has used up a daily limit names it (smtp_day_limit.go).
 func (self *MailClient) SendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
-	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
-		if err != nil {
-			return nil, err
-		}
-		// the receiver's or/, where a paired device's sends file their outcomes (STORAGE-814.md T77)
-		return remote.sendResult(ctx, sendId)
+	remote, err := self.remoteFor(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return self.sendResult(ctx, sendId)
+	var result *SmtpSendResult
+	if remote != nil {
+		// the receiver's or/, where a paired device's sends file their outcomes (STORAGE-814.md T77)
+		result, err = remote.sendResult(ctx, sendId)
+	} else {
+		result, err = self.sendResult(ctx, sendId)
+	}
+	if err != nil {
+		return nil, err
+	}
+	self.nameDayLimit(ctx, result)
+	return result, nil
 }
 
 // Who sends the member's mail to addresses outside the network (D-SMTP-18).

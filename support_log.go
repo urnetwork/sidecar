@@ -43,6 +43,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -106,7 +107,14 @@ const supportLogKeyFileName = "key"
 // A version as a version field takes it: digits and dots, an optional leading v, and an optional build suffix of
 // lowercase hex after + or -, as yyyy.m.d+code and a harness's semver are written. Anything else is held as invalid,
 // so no word reaches the ring through a version.
-var supportLogVersionPattern = &lazyRegexp{expression: `^v?[0-9]{1,6}(\.[0-9]{1,6}){0,3}([+-][0-9a-f]{1,16})?$`}
+var supportLogVersionPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^v?[0-9]{1,6}(\.[0-9]{1,6}){0,3}([+-][0-9a-f]{1,16})?$`)
+})
+
+// A harness's name as a report's client fields take it: the service's own form (FB section 10.3).
+var supportHarnessPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+})
 
 // One field of an event. Only the registry's constructors build one (support_log_registry.go), and Event takes nothing
 // else: the zero value names no field and is refused.
@@ -217,6 +225,14 @@ func (self *supportLogRegistryTable) code(code SupportLogCode) (string, string, 
 		return "", "", 0, false
 	}
 	return self.components[row.component], row.name, row.severity, true
+}
+
+// Whether an automatic report may name the code of sidecar's own accord (support_auto.go): a failure, and not one of
+// support's or the support log's own, so a report that fails causes no report.
+func (self *supportLogRegistryTable) automatic(code SupportLogCode) bool {
+	row, ok := self.codes[code]
+	return ok && row.severity == SupportLogSeverityFailed &&
+		row.component != SupportLogComponentSupport && row.component != SupportLogComponentSupportLog
 }
 
 // The registry's codes in number order, which String names: what ur support report, the sdk's analyzer and a test read.
@@ -343,7 +359,7 @@ type SupportLog struct {
 	fileLock sync.Mutex
 	// guarded by fileLock: the ring's segments, oldest first, and the newest one's open file
 	segments    []*supportLogSegment
-	current     *os.File
+	current     supportLogFile
 	unreadables map[string]bool
 	// guarded by fileLock: whether the ring writes to disk, from Start until Close closes its file, so false for a
 	// deferred one until Start; and whether its key was drawn and is not on disk yet
@@ -361,6 +377,8 @@ type SupportLog struct {
 	refusedCount     int64
 	writeFailedCount int64
 	closed           bool
+	// the failures an automatic report may name that Event took, in this process (support_auto.go)
+	failureCount uint64
 	// The exact keychain permitted by the verified page channel, guarded by stateLock.
 	memberPageAttachKeychain *keychain
 }
@@ -374,6 +392,12 @@ type supportLogSegment struct {
 	// begun by this process: a segment an earlier one left may end in a torn record, after which nothing appended
 	// could be read, so this process appends only to its own
 	appendable bool
+}
+
+// The newest segment's open file: an *os.File outside a test of a disk that fails.
+type supportLogFile interface {
+	io.WriteCloser
+	Truncate(byteCount int64) error
 }
 
 // The ring's path for name.
@@ -616,6 +640,9 @@ func (self *SupportLog) Event(code SupportLogCode, fields ...SupportLogField) {
 	if record == nil {
 		return
 	}
+	if self.registry.automatic(code) {
+		self.failureCount += 1
+	}
 	if self.settings.PendingMaxByteCount < len(self.pending)+len(record) {
 		self.droppedCount += 1
 		return
@@ -726,8 +753,8 @@ func (self *SupportLog) run() {
 	}
 }
 
-// Writes the held events to the ring, with the counts of what was dropped, refused or not written since the last
-// flush, and prunes.
+// Writes the held events to the ring, with the counts of what was dropped or refused and of the writes that failed since
+// the last one that did not, and prunes. A native ring holds what it could not write for the next flush.
 func (self *SupportLog) flush() {
 	self.flushEvents(false)
 }
@@ -764,6 +791,7 @@ func (self *SupportLog) flushWithFileLock() {
 	if self.memberPage {
 		pending = keepFreshMemberPageEvents(pending, now-int64(self.settings.RingMaxAge/time.Second))
 	}
+	events := pending
 	// the counts ride with the flush they belong to, past the held events' bound
 	for _, code := range slices.Sorted(maps.Keys(vaultCounts)) {
 		record, _ := self.encodeEvent(now, code, []SupportLogField{vaultCounts[code]})
@@ -788,12 +816,31 @@ func (self *SupportLog) flushWithFileLock() {
 		return
 	}
 	if err := self.appendWithFileLock(now, pending); err != nil {
-		// the events are lost; the next flush records that it happened, never what they said
-		self.log.Warningf("[support_log] write failed: %v", supportLogErrorClass(err))
+		if writeFailedCount == 0 {
+			// once for a disk that stays full, which each flush meets again
+			self.log.Warningf("[support_log] write failed: %v", supportLogErrorClass(err))
+		}
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.writeFailedCount += 1
+			if self.memberPage {
+				// a sealed append that failed may have landed, and its page keeps no counts
+				return
+			}
+			// The ring holds nothing of a write that was cut off, so the next flush writes it whole, with how often it
+			// failed. Past the bound by one flush's events at most, for Event holds no more until these are written.
+			self.pending = append(events, self.pending...)
+			if self.vaultCounts == nil {
+				self.vaultCounts = map[SupportLogCode]SupportLogField{}
+			}
+			for code, field := range vaultCounts {
+				field.value += self.vaultCounts[code].value
+				self.vaultCounts[code] = field
+			}
+			self.droppedCount += droppedCount
+			self.refusedCount += refusedCount
+			self.writeFailedCount += writeFailedCount
 		}()
 	}
 	self.pruneWithFileLock(now)
@@ -862,13 +909,24 @@ func (self *SupportLog) appendWithFileLock(now int64, records []byte) error {
 	if self.current == nil {
 		file, err := os.OpenFile(self.path(newest.name), os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
+			newest.appendable = false
 			return err
 		}
 		self.current = file
 	}
 	count, err := self.current.Write(records)
+	if err != nil {
+		// a disk with no room takes part of a write, and nothing appended after a torn record could be read
+		if truncateErr := self.current.Truncate(newest.byteCount); truncateErr != nil {
+			newest.byteCount += int64(count)
+			newest.appendable = false
+		}
+		self.current.Close()
+		self.current = nil
+		return err
+	}
 	newest.byteCount += int64(count)
-	return err
+	return nil
 }
 
 // The ring's bytes on disk.
@@ -1140,6 +1198,49 @@ func (self *SupportLog) Occurrences(code SupportLogCode) (int, int64) {
 	return count, first
 }
 
+// One code's failures in the ring, their count and the first and last one's time in unix seconds.
+type supportLogFailure struct {
+	code  SupportLogCode
+	count int
+	first int64
+	last  int64
+}
+
+// How many failures an automatic report may name Event took in this process: a caller that read the ring at one count
+// reads it again only once the count moved. 0 for a nil log.
+func (self *SupportLog) automaticFailureCount() uint64 {
+	if self == nil {
+		return 0
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.failureCount
+}
+
+// The failures the ring holds since from, in unix seconds, that an automatic report may name, each code once, in the
+// registry's order. A nil log holds none.
+func (self *SupportLog) automaticFailures(from int64) []*supportLogFailure {
+	if self == nil {
+		return nil
+	}
+	codeFailures := map[SupportLogCode]*supportLogFailure{}
+	for _, record := range self.read(from, self.clock.Now().Unix()) {
+		if !self.registry.automatic(record.code) {
+			continue
+		}
+		failure := codeFailures[record.code]
+		if failure == nil {
+			failure = &supportLogFailure{code: record.code, first: record.t, last: record.t}
+			codeFailures[record.code] = failure
+		}
+		failure.count += 1
+		failure.first, failure.last = min(failure.first, record.t), max(failure.last, record.t)
+	}
+	failures := slices.Collect(maps.Values(codeFailures))
+	slices.SortFunc(failures, func(a *supportLogFailure, b *supportLogFailure) int { return cmp.Compare(a.code, b.code) })
+	return failures
+}
+
 // Flushes what Event holds, stops the writer and closes the ring. Later events are dropped, and a bundle read once it
 // has returned reads what is on disk and writes nothing. Safe to call twice.
 func (self *SupportLog) Close() {
@@ -1176,5 +1277,5 @@ func SupportLogDirectory(stateDirectory string) string {
 
 // Whether text is a version a version field keeps, by settings' bound.
 func supportLogVersionValid(text string, settings *SupportSettings) bool {
-	return len(text) <= settings.VersionMaxByteCount && supportLogVersionPattern.MatchString(text)
+	return len(text) <= settings.VersionMaxByteCount && supportLogVersionPattern().MatchString(text)
 }

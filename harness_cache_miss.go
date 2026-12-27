@@ -10,7 +10,8 @@
 //	model_change    the run moved to another model (changeSelection, from applyPendingModel)
 //	setting_change  a policy refresh moved the run to another mode on the same model, or the run changed only its
 //	                model's effort (changeSelection; harness_cache_affinity.go)
-//	redaction       none yet: the Harness rewrites no history the model sees (§37's redaction is not built here)
+//	redaction       the live check gave a message already sent other text, a value confirmed since becoming its marker
+//	                (noteRedactedHistory, harness_cache_redaction.go)
 //
 // A call's label rides on its usage: the assistant message's sidecarUsage member journals it in the run's record on
 // the device, and the usage event shows it, the latest a run's usage shows. Nothing of it leaves the device. A reopened
@@ -31,6 +32,8 @@ import (
 type harnessCacheMissState struct {
 	labeler *InferCacheMissLabeler
 	breaks  []InferCacheBreak
+	// the last main call's messages, which find a redaction of what was already sent
+	sent []harnessSentMessage
 }
 
 // Notes a planned break for the next call's label, once a type.

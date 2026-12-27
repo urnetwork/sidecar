@@ -329,13 +329,16 @@ func recordDisclosurePieces(auth RecordAuthView, logId Id, ids []Id, local []*Re
 }
 
 // Header-only choices carry no private bytes. A session item that would
-// need a projection cannot be sent as an original.
+// need a projection cannot be sent as an original, nor can a body with a
+// value the person redacted (QD-2050).
 func recordDisclosureBodyAllowed(auth RecordAuthView, entry *RecordReadEntry, record *SidecarRecord) bool {
 	if !recordFileBodyAllowed(auth, entry, record) {
 		return false
 	}
-	return entry.Kind() != RecordKindSessionEntry || entry.Body == nil ||
-		entry.State.TextGone() || recordSessionOriginalAllowed(entry.Body)
+	if entry.Body == nil || entry.State.TextGone() {
+		return true
+	}
+	return (entry.Kind() != RecordKindSessionEntry || recordSessionOriginalAllowed(entry.Body)) && record.redactionAllows(entry.Kind(), entry.Body)
 }
 
 // Reads the log and chooses the entries the request's profile takes, in the log's read order.
@@ -350,7 +353,7 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 	record := self.record
 	auth := record.writer.auth()
 	if !auth.Reads(args.LogId, record.writer.sidecarId) {
-		return "", nil, fmt.Errorf("%w: %s", ErrRecordNotReader, args.LogId)
+		return "", nil, recordNotReader(auth, args.LogId)
 	}
 	if !recordLogVerifiable(auth, args.LogId) {
 		return "", nil, fmt.Errorf("%w: a packet needs a checkpoint, and %s takes no verifiable log", ErrRecordLogUnsupported, args.LogId)
@@ -363,7 +366,7 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 	unsafeBody := false
 	var pieces map[Id]*RecordReadEntry
 	take := func(entry *RecordReadEntry, opened bool) {
-		if opened && entry.Kind() == RecordKindSessionBlob && entry.Body != nil && entry.State != RecordEntryErased {
+		if opened && entry.Kind() == RecordKindSessionBlob && entry.Body != nil && !entry.State.KeyGone() {
 			if pieces == nil {
 				pieces = recordDisclosurePieces(auth, args.LogId, args.EntryIds, entries)
 			}
@@ -376,7 +379,7 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 			unsafeBody = true
 			return
 		}
-		choices = append(choices, &recordDisclosureChoice{entry: entry, opened: opened && entry.Body != nil && entry.State != RecordEntryErased})
+		choices = append(choices, &recordDisclosureChoice{entry: entry, opened: opened && entry.Body != nil && !entry.State.KeyGone()})
 	}
 	approvalEntries := func(approvalIds map[Id]bool, request bool, uses bool) {
 		for _, entry := range entries {
@@ -740,8 +743,8 @@ func (self *RecordDisclosure) Open(ctx context.Context, args *RecordOpenArgs) (*
 	}
 	record := self.record
 	auth := record.writer.auth()
-	vault, err := recordVaultRoute(auth, record.writer.sidecarId)
-	if err != nil || vault.deposit || !auth.Reads(vault.logId, record.writer.sidecarId) {
+	vault, ok := recordDisclosureVault(auth, record.writer.sidecarId)
+	if !ok {
 		return nil, fmt.Errorf("%w: only a consented device of the author's vault opens its entries", ErrRecordNotReader)
 	}
 	if err := record.reader.Sync(ctx, vault.logId); err != nil {
@@ -759,7 +762,7 @@ func (self *RecordDisclosure) Open(ctx context.Context, args *RecordOpenArgs) (*
 		if !ok {
 			return nil, fmt.Errorf("%w: entry %s", ErrRecordDisclosureNotFound, entryId)
 		}
-		if entry.Kind() == RecordKindSessionBlob && entry.Body != nil && entry.State != RecordEntryErased {
+		if entry.Kind() == RecordKindSessionBlob && entry.Body != nil && !entry.State.KeyGone() {
 			if pieces == nil {
 				local, _ := record.reader.EntriesOfKinds(vault.logId, 0, RecordKindSessionEntry, RecordKindSessionBlob)
 				pieces = recordDisclosurePieces(auth, vault.logId, args.EntryIds, local)
@@ -771,7 +774,7 @@ func (self *RecordDisclosure) Open(ctx context.Context, args *RecordOpenArgs) (*
 		}
 		opening := &protocol.Opening{Header: bytes.Clone(entry.SignedBytes)}
 		item := &RecordDisclosureItem{EntryId: entry.EntryId, Kind: entry.Kind(), TimeMillis: entry.Header.Header.GetTimeMillis(), Erased: entry.State.TextGone()}
-		if entry.Body != nil && entry.State != RecordEntryErased {
+		if entry.Body != nil && !entry.State.TextGone() {
 			opening.Salt = bytes.Clone(entry.Salt)
 			opening.Body = bytes.Clone(entry.CommittedBody())
 			opening.Version = recordOpeningVersion(entry.Version)

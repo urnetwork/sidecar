@@ -23,7 +23,6 @@ package cli
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"net/netip"
 	"slices"
 
@@ -261,7 +260,7 @@ func printUrStatusSharedBlocks(ctx context.Context, cli *urCli) {
 // Each withheld block as a warning line.
 func printUrSharedBlocksReply(cli *urCli, reply *urStatusSharedBlocksReply) {
 	for _, share := range reply.Shared {
-		fmt.Fprintf(cli.stdout, "warning:    network %s holds the block %s, as network %s does, which joined this device "+
+		cli.printf("warning:    network %s holds the block %s, as network %s does, which joined this device "+
 			"first and alone routes it here: network %s's hosts in it are not reached from this device until an admin "+
 			"of either cycles one (ur bridge block cycle)\n", share.NetworkId, share.Block, share.OwnerNetworkId,
 			share.NetworkId)

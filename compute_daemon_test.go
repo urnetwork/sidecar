@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -428,7 +429,7 @@ func TestDaemonComputeSpendUsesTheBoundWindow(t *testing.T) {
 		{name: "consent refused", mode: DaemonModeControl, by: ComputeSpendByNone, days: 0},
 	} {
 		func() {
-			defer testComputeCase(t, scenario.name)()
+			defer nameTestCase(t, scenario.name)()
 			core, _ := newTestRecentComputeSidecar(t)
 			identity := core.Identity()
 			token := testRecentComputeToken(identity)
@@ -556,4 +557,66 @@ func TestDaemonComputeTierReviewBeforeCheckout(t *testing.T) {
 	if reply.Error != nil || json.Unmarshal(reply.Result, changed) != nil || !changed.Changed || world.checkouts.Load() != 1 {
 		t.Fatalf("matched review %s %v", reply.Result, reply.Error)
 	}
+}
+
+// compute.mismatches answers the call's own network with the charges its device disagrees with, in the shape the apps
+// read, and asks api nothing: an empty list where there are none, and a watch that does not answer is an error.
+func TestDaemonComputeMismatches(t *testing.T) {
+	world := newTestComputeDaemonWorld(t)
+	var kept []*InferChargeMismatch
+	var refusal error
+	var asked *Sidecar
+	for _, method := range DaemonComputeMethods(&DaemonComputeBackends{Mismatches: func(sidecar *Sidecar) (*InferChargeMismatchesView, error) {
+		asked = sidecar
+		if refusal != nil {
+			return nil, refusal
+		}
+		return &InferChargeMismatchesView{Mismatches: inferChargeMismatchViews(kept)}, nil
+	}}) {
+		if method.Name != DaemonMethodComputeMismatches {
+			continue
+		}
+		if method.Confirm || !method.Network {
+			t.Fatalf("a read of one network's charges is confirm %t, network %t", method.Confirm, method.Network)
+		}
+		network := world.networkId.String()
+		read := func(params string) (string, error) {
+			answer, err := method.Handler(t.Context(), &DaemonCall{Params: json.RawMessage(params), Sidecar: &Sidecar{}})
+			if err != nil {
+				return "", err
+			}
+			text, err := json.Marshal(answer)
+			return string(text), err
+		}
+		if text, err := read(`{"network":"` + network + `"}`); err != nil || text != `{"mismatches":[]}` {
+			t.Fatalf("with no mismatch the reply is %s, %v", text, err)
+		}
+		requestId := NewId()
+		kept = []*InferChargeMismatch{{RequestId: requestId, Name: "testmodel-off", Provider: "engy", Disputed: true, At: time.Unix(1700000000, 0).UTC(),
+			Charged: InferUsage{InputTokens: 4200, CachedTokens: 7, OutputTokens: 315}, Device: InferUsage{InputTokens: 4000, OutputTokens: 300}}}
+		want := `{"mismatches":[{"request_id":"` + requestId.String() + `","name":"testmodel-off","provider":"engy",` +
+			`"charged":{"input_tokens":4200,"cached_tokens":7,"output_tokens":315},"device":{"input_tokens":4000,"cached_tokens":0,"output_tokens":300},` +
+			`"at":"2023-11-14T22:13:20Z","disputed":true}]}`
+		if text, err := read(`{}`); err != nil || text != want {
+			t.Fatalf("the reply is %s, %v, wanted %s", text, err, want)
+		}
+		if asked == nil {
+			t.Fatal("no network's Sidecar was asked")
+		}
+		if _, err := read(`{"other":1}`); !errors.Is(err, errDaemonComputeParams) {
+			t.Fatalf("unknown params: %v", err)
+		}
+		if _, err := method.Handler(t.Context(), &DaemonCall{Params: json.RawMessage(`{}`)}); !errors.Is(err, errDaemonComputeParams) {
+			t.Fatalf("an unbound call: %v", err)
+		}
+		refusal = ErrComputeComponentUnavailable
+		if _, err := read(`{}`); !errors.Is(err, ErrComputeComponentUnavailable) {
+			t.Fatalf("a Sidecar with no watch: %v", err)
+		}
+		if count := world.transport.requestCount(); count != 0 {
+			t.Fatalf("the read sent %d requests to api", count)
+		}
+		return
+	}
+	t.Fatal("the daemon serves no compute.mismatches")
 }

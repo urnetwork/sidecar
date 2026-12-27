@@ -42,8 +42,13 @@ func testStreamBounds(t *testing.T, stream *streamState) {
 		if stream.maxOffset < stream.receivedOffset || (stream.finalKnown && stream.finalOffset < stream.receivedOffset) {
 			t.Fatalf("role %d received %d past max %d or final %d", stream.role, stream.receivedOffset, stream.maxOffset, stream.finalOffset)
 		}
-		if stream.committed != int64(room-stream.consumedOffset) || stream.committed < stream.buffer.len() {
-			t.Fatalf("role %d committed %d, room %d, buffered %d", stream.role, stream.committed, room-stream.consumedOffset, stream.buffer.len())
+		// the room, and until the final size is known at least the window the stream started on
+		held := int64(room - stream.consumedOffset)
+		if !stream.finalKnown {
+			held = max(held, stream.floor)
+		}
+		if stream.committed != held || stream.committed < stream.buffer.len() {
+			t.Fatalf("role %d committed %d, want %d, buffered %d", stream.role, stream.committed, held, stream.buffer.len())
 		}
 		if stream.credit.committed() != stream.committed {
 			t.Fatalf("role %d credit %d, stream %d", stream.role, stream.credit.committed(), stream.committed)

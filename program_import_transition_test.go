@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -24,15 +25,26 @@ type importTransitionFixture struct {
 	cancel       func(string)
 	charges      *ProgramImportCharges
 	afterRestore func()
+	// a provider call is being observed, which takes the session lock itself beside the wake's wait
+	observing atomic.Bool
 }
 
 // No transition may call the clock with the session lock held.
 func (self *importTransitionFixture) Now() time.Time {
+	if self.observing.Load() {
+		return time.Unix(1, 0)
+	}
 	if !self.session.stateLock.TryLock() {
 		self.t.Fatal("locked clock call")
 	}
 	self.session.stateLock.Unlock()
 	return time.Unix(1, 0)
+}
+
+// A wake sets its deadline (K-123) as it starts the VM. None of these wakes reaches it.
+func (self *importTransitionFixture) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
+	self.Now()
+	return func() bool { return true }
 }
 
 // Observe a stable intermediate phase from every provider call. A second message
@@ -43,6 +55,8 @@ func (self *importTransitionFixture) observe(ctx context.Context, event, phase s
 	}
 	self.session.stateLock.Unlock()
 	self.events = append(self.events, event)
+	self.observing.Store(true)
+	defer self.observing.Store(false)
 	if self.cancel != nil {
 		self.cancel(event)
 	}
@@ -53,7 +67,7 @@ func (self *importTransitionFixture) observe(ctx context.Context, event, phase s
 
 // A synthetic approved installation and its enrolled billing identity.
 func (self *importTransitionFixture) stopped() *ProgramImportSession {
-	s := &ProgramImportSession{id: NewId(), snapshot: ProgramSha256{1}, approved: 1_000_000_000, clock: self, runtime: self, limits: DefaultEnclaveTierLimits(), phase: "stopped"}
+	s := &ProgramImportSession{id: NewId(), snapshot: ProgramSha256{1}, approved: 1_000_000_000, clock: self, runtime: self, limits: DefaultEnclaveTierLimits(), wakeTimeout: time.Minute, phase: "stopped"}
 	self.session = s
 	self.charges = &ProgramImportCharges{
 		MemberId: NewId(), ProgramId: NewId(), BillingAgentId: NewId(), EnclaveId: s.id, Snapshot: s.snapshot,

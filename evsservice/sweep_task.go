@@ -7,12 +7,15 @@
 //	scan   one page of a cluster's repo/ objects: each repo of the hold's network, or each at format 2 for the
 //	       turn-on, gets its run, and the next page its own scan
 //	repo   one repo's pass on its cluster: HoldEndPass or TurnOnPass
+//	rest   what a repo's pass left for readers in flight, or to another hold: from the first version left to the same end,
+//	       once the readers' allowance is over, or that hold
 //
 // Every run is once-keyed by what it covers, so a start asked twice, or a scan rerun after a crash, queues each repo's
 // pass once while it is pending. A pass that cannot finish (ErrSweepRetry, a store that did not answer) returns its
 // error and reruns on server/task's backoff, and a rerun deletes nothing twice: what an earlier run deleted is absent,
-// and every DELETE names the LastModified its HEAD read. A hold that still covers the repo, or another hold, keeps what
-// it keeps, since each DELETE rereads hold/.
+// and every DELETE names the LastModified its HEAD read. A held store's pass that finds the clock unsure is queued again
+// instead, no failure of its own (local_jobs.go). A hold that still covers the repo, or another hold, keeps what it
+// keeps, since each DELETE rereads hold/.
 //
 // The side that ends each condition queues its start (owner decision 206; QD-635): server's AbuseHoldPass
 // (ABUSE-M5-14) a hold's end, for each hold it ends and before it deletes the hold/ object, carrying the hold's
@@ -24,8 +27,10 @@
 // ErrSweepRetry, so server/task's backoff reruns it, reading nothing but the gate, until the host's sidecar.yml reads
 // on (§19.11's 60 s reread once the config push reaches it); only then does it queue one scan per metadata cluster. A
 // turn-on therefore never finishes under observe having deleted nothing, and one scheduled and then abandoned, purge
-// set back to observe, waits the same way until purge reads on again. A repo's pass keeps its own rule, keeping every
-// candidate under observe and returning nil (sweep.go), and a hold's end start reads no gate.
+// set back to observe, waits the same way until purge reads on again. So does each repo's run of it, which another
+// taskworker may take, one the config push has not reached: its pass would keep every candidate (sweep.go) and be done.
+// A held store drops such a run instead, since its purge is off by its person's word, which queues a start when it is on
+// again (local_jobs.go). A hold's end reads no gate: what it keeps under observe is the turn-on's.
 //
 // Safe for concurrent use.
 
@@ -58,7 +63,11 @@ const (
 	evsSweepRunStart = "start"
 	evsSweepRunScan  = "scan"
 	evsSweepRunRepo  = "repo"
+	evsSweepRunRest  = "rest"
 )
+
+// The retry owed by a repo's run of the turn-on on a host whose purge is not on.
+var errSweepPurgeOff = fmt.Errorf("%w: the purge is not on", ErrSweepRetry)
 
 // Args that name no run of evs.sweep.
 var ErrEvsSweepArgs = errors.New("evs.sweep args invalid")
@@ -67,13 +76,14 @@ var ErrEvsSweepArgs = errors.New("evs.sweep args invalid")
 type evsSweepArgs struct {
 	run  string
 	kind string
-	// scan and repo: the metadata cluster
+	// scan, repo and rest: the metadata cluster
 	clusterId string
 	// hold_end: the hold's network
 	networkId sidecar.Id
-	// start of a repo-scoped hold: its repos; repo: the one repo
+	// start of a repo-scoped hold: its repos; repo and rest: the one repo
 	repoIds []sidecar.Id
-	// hold_end: the hold's placement and end, in ms
+	// The window, in ms. hold_end: the hold's placement and end. turn_on: both 0, for all until now. rest: the start of the
+	// first minute that replaced a version left, whatever the pass, and the first pass's end.
 	placeMs int64
 	endMs   int64
 	// scan: the last repo/ key a page ended at
@@ -142,9 +152,12 @@ func parseEvsSweepArgs(args []byte) (*evsSweepArgs, error) {
 		if parsed.clusterId == "" || (holdEnd && parsed.networkId == (sidecar.Id{})) {
 			return nil, fmt.Errorf("%w: a scan with no cluster or no network", ErrEvsSweepArgs)
 		}
-	case evsSweepRunRepo:
+	case evsSweepRunRepo, evsSweepRunRest:
 		if parsed.clusterId == "" || len(parsed.repoIds) != 1 {
 			return nil, fmt.Errorf("%w: a repo's pass with no cluster or not one repo", ErrEvsSweepArgs)
+		}
+		if parsed.run == evsSweepRunRest && parsed.endMs <= 0 {
+			return nil, fmt.Errorf("%w: the rest of a pass with no end", ErrEvsSweepArgs)
 		}
 	default:
 		return nil, fmt.Errorf("%w: a run %q", ErrEvsSweepArgs, parsed.run)
@@ -171,7 +184,7 @@ func (self *evsSweepArgs) request() *sidecar.TaskRequest {
 		if self.networkId != (sidecar.Id{}) {
 			key += "." + sidecar.EvsKeyId(self.networkId)
 		}
-	case evsSweepRunRepo:
+	case evsSweepRunRepo, evsSweepRunRest:
 		key += "." + self.clusterId + "." + sidecar.EvsKeyId(self.repoIds[0]) + "." + window
 	}
 	return &sidecar.TaskRequest{Name: EvsSweepTaskName, OnceKey: key, Args: self.encode()}
@@ -267,16 +280,48 @@ func RunSweepTask(ctx context.Context, host *sidecar.ServiceHost, deps *SweepDep
 	if !slices.Contains(host.Blobs.MetadataClusterIds(), parsed.clusterId) {
 		return result, fmt.Errorf("%w: evs.sweep for a cluster this process does not hold", sidecar.ErrBlobClusterUnknown)
 	}
+	passLabel := versionlessSweepPassTurnOn
 	if parsed.kind == evsSweepKindHoldEnd {
-		endTime := time.UnixMilli(parsed.endMs)
-		if sweep.clock.Now().Before(endTime) {
+		passLabel = versionlessSweepPassHoldEnd
+		if sweep.clock.Now().Before(time.UnixMilli(parsed.endMs)) {
 			return result, fmt.Errorf("%w: the hold has not ended", ErrSweepRetry)
 		}
-		result.Swept, err = sweep.HoldEndPass(ctx, parsed.clusterId, repoId, time.UnixMilli(parsed.placeMs), endTime)
 	} else {
-		result.Swept, err = sweep.TurnOnPass(ctx, parsed.clusterId, repoId, time.Time{})
+		if sweep.format2.PurgeMode() != sidecar.Format2On {
+			return result, errSweepPurgeOff
+		}
+		if parsed.endMs == 0 {
+			parsed.endMs = sweep.clock.Now().UnixMilli()
+		}
 	}
-	return result, err
+	from, endTime := time.UnixMilli(parsed.placeMs), time.UnixMilli(parsed.endMs)
+	switch {
+	case parsed.run == evsSweepRunRest:
+		result.Swept, err = sweep.pass(ctx, parsed.clusterId, repoId, from, endTime, passLabel)
+	case parsed.kind == evsSweepKindHoldEnd:
+		result.Swept, err = sweep.HoldEndPass(ctx, parsed.clusterId, repoId, from, endTime)
+	default:
+		result.Swept, err = sweep.turnOnPass(ctx, parsed.clusterId, repoId, time.Time{}, endTime)
+	}
+	if err != nil {
+		return result, err
+	}
+	// What was left, to the same end, so the passes end however often a path is replaced: what is replaced from now on
+	// is its own commit's purge's. Under a hold they end with the holds. A queue that is lost loses nothing: a held store's
+	// next open starts the turn-on again, and evacuation sweeps each record as its minute leaves the batches.
+	restFrom, runAt, left := result.Swept.next()
+	if !left {
+		return result, nil
+	}
+	rest := &evsSweepArgs{run: evsSweepRunRest, kind: parsed.kind, clusterId: parsed.clusterId, repoIds: parsed.repoIds,
+		placeMs: restFrom.UnixMilli(), endMs: parsed.endMs}
+	request := rest.request()
+	request.RunAt = runAt
+	if err := host.Tasks.Schedule(ctx, request); err != nil {
+		return result, err
+	}
+	result.QueuedCount += 1
+	return result, nil
 }
 
 // One page of the cluster's repo/ objects: each repo the pass covers gets its run, and a next page its scan.

@@ -136,6 +136,15 @@ const (
 	supportKindFixCheck uint32 = 8
 )
 
+// A review's rating and a fix check's answer (DESIGN-MCP §51.24): SupportFields.rating's bounds and
+// SupportFields.worked's numbers, each 0 on any other message.
+const (
+	SupportRatingMin              = 1
+	SupportRatingMax              = 5
+	supportWorkedNumberYes uint32 = 1
+	supportWorkedNumberNo  uint32 = 2
+)
+
 // FileFields.type: what §28.7 lets a message carry.
 const (
 	supportFileTypeText uint32 = 1
@@ -193,10 +202,11 @@ func approvalComputeAutoRuleAllowed(kind SidecarActionKind, rule uint32) bool {
 		rule == approvalComputeAutoRuleAttachment || rule == approvalComputeAutoRuleFloor)
 }
 
-// Field 80 (§16.3, §28.8): product urnetwork, an entry in FB's form or none, a kind FB names, the text whole within its
-// bound and valid UTF-8, the bundle's manifest whole where it is named, at most SupportFileMaxCount files, each named,
-// typed and hashed, and a 16-byte client_ref; and field 70's rules as the message says them: attachment exactly when
-// it names a file, its basis always where a rule holds.
+// Field 80 (§16.3, §28.8): product urnetwork, an entry in FB's form or none, a kind FB names, a review's rating and a
+// fix check's answer on those kinds alone and never left out, since the person decides on what the card shows
+// (DESIGN-MCP §51.24), the text whole within its bound and valid UTF-8, the bundle's manifest whole where it is named,
+// at most SupportFileMaxCount files, each named, typed and hashed, and a 16-byte client_ref; and field 70's rules as
+// the message says them: attachment exactly when it names a file, its basis always where a rule holds.
 func approvalComputeSupportCheck(action *protocol.CanonicalAction, support *protocol.SupportFields, settings *CanonicalActionSettings) error {
 	if support.GetProduct() != SupportProductUrnetwork {
 		return fmt.Errorf("%w: field 80's product", ErrCanonicalActionInvalid)
@@ -206,6 +216,14 @@ func approvalComputeSupportCheck(action *protocol.CanonicalAction, support *prot
 	}
 	if supportKindFixCheck < support.GetKind() {
 		return fmt.Errorf("%w: field 80's kind %d", ErrCanonicalActionInvalid, support.GetKind())
+	}
+	rated := support.GetKind() == supportKindReview
+	if rating := support.GetRating(); rated && (rating < SupportRatingMin || SupportRatingMax < rating) || !rated && rating != 0 {
+		return fmt.Errorf("%w: field 80's rating %d on kind %d", ErrCanonicalActionInvalid, rating, support.GetKind())
+	}
+	answers := support.GetKind() == supportKindFixCheck
+	if worked := support.GetWorked(); answers && worked != supportWorkedNumberYes && worked != supportWorkedNumberNo || !answers && worked != 0 {
+		return fmt.Errorf("%w: field 80's worked %d on kind %d", ErrCanonicalActionInvalid, worked, support.GetKind())
 	}
 	text := support.GetText()
 	if text == "" || settings.SupportTextMaxByteCount < len(text) || !utf8.ValidString(text) {

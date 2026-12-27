@@ -5,7 +5,11 @@
 
 package sidecar
 
-import "time"
+import (
+	"context"
+	"net"
+	"time"
+)
 
 // A receiver's settings.
 type MailReceiveSettings struct {
@@ -66,6 +70,13 @@ type MailDirectSettings struct {
 	EhloNameMaxByteCount int
 	// The TLS handshake's bound, from STARTTLS's 220.
 	HandshakeTimeout time.Duration
+	// How long after a failed handshake a plaintext command from the sender's /48 or /24 gets 451 and not 530: 1 h, as
+	// the router's {mxc_} record stands (§15.4). ClosedHandshakeMaxCount is the most such prefixes held at once.
+	ClosedHandshakeTimeout  time.Duration
+	ClosedHandshakeMaxCount int
+	// Binds an address the network's Admin gave this indexer, at TCP 25. Nil, the default and every host's: this
+	// machine's own interfaces. A test, whose machine holds no public address, names the internet it stands in for.
+	Listen func(ctx context.Context, network string, address string) (net.Listener, error)
 }
 
 // The one default.
@@ -79,6 +90,8 @@ func DefaultMailDirectSettings() *MailDirectSettings {
 		LineMaxByteCount:            510,
 		EhloNameMaxByteCount:        255,
 		HandshakeTimeout:            60 * time.Second,
+		ClosedHandshakeTimeout:      time.Hour,
+		ClosedHandshakeMaxCount:     4096,
 	}
 }
 
@@ -86,5 +99,5 @@ func DefaultMailDirectSettings() *MailDirectSettings {
 func (self *MailDirectSettings) valid() bool {
 	return self != nil && 0 < self.SenderSessionCount && 0 < self.SenderAggregateSessionCount && 0 < self.SessionCount &&
 		0 < self.DialogTimeout && 0 < self.DialogMaxByteCount && 0 < self.LineMaxByteCount && 0 < self.EhloNameMaxByteCount &&
-		0 < self.HandshakeTimeout
+		0 < self.HandshakeTimeout && 0 < self.ClosedHandshakeTimeout && 0 < self.ClosedHandshakeMaxCount
 }

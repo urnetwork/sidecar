@@ -554,3 +554,41 @@ func TestAgentRequestKeepsItsTermsAtABase(t *testing.T) {
 		t.Errorf("applied again: %v, not %v", again.rule, rule)
 	}
 }
+
+// A device that files grants settles its forwards and its person's requests to manage another member's agents, all of
+// them or one, until it closes, and an action that is no such request proves nothing of one.
+func TestAclGrantFilerSettlesTheRequestedKinds(t *testing.T) {
+	world := newAclGrantFileWorld(t)
+	sidecar := newTestSidecar(t)
+	filer := NewAclGrantFiler(sidecar, world.engine)
+	remove := filer.registerRequested()
+	for _, kind := range []SidecarActionKind{SidecarActionForward, SidecarActionAccessRequest} {
+		if sidecar.records.effectLookups[kind] == nil {
+			t.Fatalf("kind %d is refused before its use", kind)
+		}
+	}
+	lookup := sidecar.records.effectLookups[SidecarActionAccessRequest].lookup
+	if outcome, err := lookup(t.Context(), []byte("no action"), nil); err != nil || outcome.State != ApprovalOutcomeUncertain {
+		t.Fatalf("a foreign action's outcome is %+v, %v", outcome, err)
+	}
+	// a use whose grant the log holds is done, whichever of the requests it was
+	spendCtx := withApprovalSpend(t.Context(), &ApprovalSpend{ApprovalId: world.grant.approvalId, Action: world.grant.actionBytes})
+	effectKey := bytes.Repeat([]byte{0x11}, 32)
+	for _, level := range testAgentLevels {
+		stored, err := NewCanonicalAction(testAgentRequestAction(NewId(), NewId(), NewId(), level))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome, err := lookup(spendCtx, stored.Bytes, effectKey); err != nil || outcome.State != ApprovalOutcomeDone ||
+			!bytes.Equal(outcome.EffectRef, world.activate.GetGrantId()) {
+			t.Fatalf("a request at level %d whose grant stands: %+v, %v", level, outcome, err)
+		}
+		if outcome, err := lookup(t.Context(), stored.Bytes, effectKey); err != nil || outcome.State != ApprovalOutcomeUncertain {
+			t.Fatalf("a request at level %d with no approval: %+v, %v", level, outcome, err)
+		}
+	}
+	remove()
+	if count := len(sidecar.records.effectLookups); count != 0 {
+		t.Fatalf("a closed network still settles %d kinds", count)
+	}
+}

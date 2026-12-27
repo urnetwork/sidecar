@@ -174,6 +174,8 @@ func approvalUnlockSingle(action *StoredCanonicalAction, requester Id) error {
 			return fmt.Errorf("%w: a git repository that agents may use from then on", ErrApprovalUnlockLasting)
 		}
 		return nil
+	case kind == SidecarActionAssistantUse:
+		return fmt.Errorf("%w: an outside assistant that reads from then on", ErrApprovalUnlockLasting)
 	case kind == SidecarActionListen:
 		if _, ok := approvalMailListen(canonical, requester); !ok {
 			return fmt.Errorf("%w: a listen that is not for this device's mail", ErrApprovalUnlockLasting)

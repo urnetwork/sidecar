@@ -7,6 +7,12 @@
 package sidecar
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -107,5 +113,172 @@ func TestStorageMigrateConfigReposNameTheirAdmins(t *testing.T) {
 	}
 	if repo := byId[agentsOnly]; repo.Admin || repo.AdminDeviceId != nil {
 		t.Fatalf("a repo no device administers: %+v", repo)
+	}
+}
+
+// A destination short of room stops the move at its review: a repo left out makes the rest fit, and one that would not
+// fit goes along once there is room.
+func TestStorageMigrateLeavesOutWhatDoesNotFit(t *testing.T) {
+	test := newStorageClashTest(t)
+	notes := test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+	films := test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
+	engine := test.engine()
+	room := int64(50)
+	engine.args.Room = func(ctx context.Context, ref StorageStoreRef) (int64, error) { return room, nil }
+	test.propose(engine)
+	migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if err != nil || !migration.awaitsReview() || migration.ByteCount != 110 || migration.RoomByteCount != 50 {
+		t.Fatalf("a move of 110 bytes into 50 started as %+v, %v", migration, err)
+	}
+	pick := func(repoId Id, choice SidecarMigrationResolution, byteCount int64) {
+		t.Helper()
+		picked, err := engine.Resolve(t.Context(), test.migrationId, repoId, choice, SidecarActConfirmed)
+		if err != nil || !picked.awaitsReview() || picked.ByteCount != byteCount {
+			t.Fatalf("%s of a repo before the start: %+v, %v", choice, picked, err)
+		}
+	}
+	if _, err := engine.ApproveReview(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationState) {
+		t.Errorf("a move that does not fit was approved: %v", err)
+	}
+	if _, err := engine.Resolve(t.Context(), test.migrationId, films.RepoId, SidecarMigrationMerge, SidecarActConfirmed); !errors.Is(err, ErrStorageClashChoice) {
+		t.Errorf("a repo that clashes with nothing was merged: %v", err)
+	}
+	pick(films.RepoId, SidecarMigrationSkip, 10)
+	pick(films.RepoId, SidecarMigrationSkip, 10)
+	pick(films.RepoId, SidecarMigrationRetry, 110)
+	room = 200
+	if listed, err := engine.List(); err != nil || listed[0].RoomByteCount != 200 {
+		t.Errorf("the room made meanwhile is not read: %+v, %v", listed, err)
+	}
+	pick(notes.RepoId, SidecarMigrationSkip, 100)
+	if _, err := engine.ApproveReview(t.Context(), test.migrationId, SidecarActConfirmed); errors.Is(err, ErrStorageMigrationState) {
+		t.Errorf("a move that fits is not approved: %v", err)
+	}
+	if calls := test.source.callsOf(notes.RepoId); len(calls) != 0 {
+		t.Errorf("a repo left out was moved: %v", calls)
+	}
+	if calls := test.destination.callsOf(films.RepoId); len(calls) == 0 {
+		t.Error("the repo that goes along was not placed")
+	}
+}
+
+// A move an error ended waits for the person, whose next Move or Resume runs it from its record; where another repo of
+// that run asks a question, the answer comes first and runs it.
+func TestStorageMigrateGoesOnAfterAnError(t *testing.T) {
+	test := newStorageClashTest(t)
+	photos := test.sourceRepo("photos", protocol.RepoKind_REPO_KIND_GENERAL, "photos", 10)
+	films := test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
+	broken := errors.New("the disk takes no more")
+	groups := map[Id]error{photos.RepoId: broken}
+	reached := map[Id]int{}
+	test.groups = func(repoId Id) error {
+		reached[repoId] += 1
+		return groups[repoId]
+	}
+	engine := test.engine()
+	test.propose(engine)
+	migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if !errors.Is(err, broken) || migration.State != SidecarMigrationFailed || !strings.Contains(migration.Error, broken.Error()) {
+		t.Fatalf("an error left the move as %+v, %v", migration, err)
+	}
+	groups[photos.RepoId] = &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT}
+	groups[films.RepoId] = broken
+	if _, err = engine.Resume(t.Context(), test.migrationId, SidecarActMcp); !errors.Is(err, ErrStorageRefused) || reached[photos.RepoId] != 1 {
+		t.Fatalf("a tool's resume: %v after %v tries", err, reached)
+	}
+	migration, err = engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if !errors.Is(err, broken) || migration.State != SidecarMigrationFailed || len(migration.Clashes) != 1 || reached[photos.RepoId] != 2 || reached[films.RepoId] != 1 {
+		t.Fatalf("the resumed move is %+v after %v tries: %v", migration, reached, err)
+	}
+	migration, err = engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if !errors.Is(err, ErrStorageClashOpen) || migration.State != SidecarMigrationClashed || reached[photos.RepoId] != 2 || reached[films.RepoId] != 1 {
+		t.Fatalf("a failed move with a question open is %+v after %v tries: %v", migration, reached, err)
+	}
+}
+
+// Nothing takes an answer for a repo no question stands on, one already moved among them.
+func TestStorageMigrateTakesNoAnswerWithoutAQuestion(t *testing.T) {
+	test := newStorageClashTest(t)
+	photos := test.sourceRepo("photos", protocol.RepoKind_REPO_KIND_GENERAL, "photos", 10)
+	films := test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
+	engine := test.engine()
+	test.propose(engine)
+	migration, err := engine.Get(test.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migration.State, migration.Repos[0].Step = SidecarMigrationClashed, SidecarMigrationStepFreed
+	migration.Clashes = []*SidecarMigrationClash{{RepoId: films.RepoId, Reason: SidecarMigrationClashNoRoom}}
+	if err := engine.save(migration); err != nil {
+		t.Fatal(err)
+	}
+	for _, resolution := range []SidecarMigrationResolution{SidecarMigrationRetry, SidecarMigrationSkip, SidecarMigrationTake} {
+		if _, err := engine.Resolve(t.Context(), test.migrationId, photos.RepoId, resolution, SidecarActConfirmed); !errors.Is(err, ErrStorageClashChoice) {
+			t.Errorf("%s of a repo that moved: %v", resolution, err)
+		}
+	}
+	if held, err := engine.Get(test.migrationId); err != nil || held.Repos[0].Step != SidecarMigrationStepFreed {
+		t.Fatalf("the moved repo is %+v, %v", held, err)
+	}
+}
+
+// A network of thousands of repos has its move recorded and read again; a record past the setting's bound is refused as
+// it is proposed.
+func TestStorageMigrateRecordsAMoveOfManyRepos(t *testing.T) {
+	test := newStorageClashTest(t)
+	for i := range 6000 {
+		test.sourceRepo(fmt.Sprintf("repo %d", i), protocol.RepoKind_REPO_KIND_GENERAL, fmt.Sprintf("a repo of the network's with a long name %d", i), 1)
+	}
+	engine := test.engine()
+	test.propose(engine)
+	if held, err := test.engine().Get(test.migrationId); err != nil || len(held.Repos) != 6000 {
+		t.Fatalf("the record of 6,000 repos: %v", err)
+	}
+	small := *engine.settings
+	small.RecordMaxByteCount = 1024
+	engine.settings = &small
+	migration, err := engine.Get(test.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.save(migration); !errors.Is(err, errInvalidSettings) {
+		t.Fatalf("a record past its bound: %v", err)
+	}
+}
+
+// A destination that refuses one repo for want of room keeps the move going: that repo waits as a clash of its own,
+// which a retry copies again and a skip leaves where it is.
+func TestStorageMigrateWaitsWhereTheDestinationRunsOutOfRoom(t *testing.T) {
+	for _, code := range []protocol.EvsRefusalCode{protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT} {
+		test := newStorageClashTest(t)
+		films := test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
+		full := true
+		test.groups = func(repoId Id) error {
+			if full {
+				return &EvsError{Status: http.StatusForbidden, Code: code}
+			}
+			return nil
+		}
+		engine := test.engine()
+		test.propose(engine)
+		migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+		if err != nil || migration.State != SidecarMigrationClashed || len(migration.Clashes) != 1 ||
+			migration.Clashes[0].Reason != SidecarMigrationClashNoRoom || migration.Clashes[0].RepoId != films.RepoId {
+			t.Fatalf("%s left the move as %+v, %v", code, migration, err)
+		}
+		// the wizard names what does not fit
+		if clash := migration.Clashes[0]; clash.Name != "films" || clash.Kind != protocol.RepoKind_REPO_KIND_GENERAL {
+			t.Errorf("%s names the repo that does not fit %q, %s", code, clash.Name, clash.Kind)
+		}
+		// still full, and then with room again
+		migration, err = engine.Resolve(t.Context(), test.migrationId, films.RepoId, SidecarMigrationRetry, SidecarActConfirmed)
+		if err != nil || migration.State != SidecarMigrationClashed || len(migration.Clashes) != 1 {
+			t.Fatalf("%s again left the move as %+v, %v", code, migration, err)
+		}
+		full = false
+		migration, _ = engine.Resolve(t.Context(), test.migrationId, films.RepoId, SidecarMigrationRetry, SidecarActConfirmed)
+		if migration != nil && slices.ContainsFunc(migration.Clashes, func(clash *SidecarMigrationClash) bool { return clash.Reason == SidecarMigrationClashNoRoom }) {
+			t.Errorf("with room again the move still waits for it: %+v", migration)
+		}
 	}
 }

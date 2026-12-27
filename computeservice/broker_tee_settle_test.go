@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
+	"github.com/urnetwork/sidecar/model"
 )
 
 // Read the admitted operation by its pre-dispatch lookup. The response stream is never an input.
@@ -152,6 +154,34 @@ func TestComputeTeeRelayReleasesDefinitivePreSendFailure(t *testing.T) {
 			!w.operations.finished || !w.operations.decision.release || held != 0 || exposure.unreflectedUnits != 0 ||
 			w.accountStore.releasedRequestIds[w.operations.op.opKey] != w.operations.dispatched {
 			t.Fatalf("failure %d left an incorrect exposure or sent the request", i)
+		}
+	}
+}
+
+// The one caller whose grant was spent reads which of the balance and the budgets refused its hold. Its retry of the
+// spent grant reads nothing, and neither reaches the provider or its account.
+func TestComputeTeeRelayNamesWhatRanOut(t *testing.T) {
+	for _, refusal := range []*controller.ComputeRefusal{
+		{Reason: controller.ComputeRefusalBalance},
+		{Reason: controller.ComputeRefusalBudget, Line: &model.ComputeBudgetLine{Budget: model.ComputeBudgetAgent, Period: model.ComputeBudgetPeriodDay}},
+	} {
+		w := newTestTeeRelay(t)
+		w.prepare(t)
+		w.operations.refusal = computeLedgerRefusal(refusal)
+		result, err := w.run(t)
+		exposure, held := w.accountStore.exposure()
+		if result != nil || !errors.Is(err, errComputeTeeRefused) || w.refusal == nil || *w.refusal != *computeLedgerRefusal(refusal) ||
+			w.refusal.Code != ComputeRefusalInsufficientQuota || w.refusal.Reason != string(refusal.Reason) {
+			t.Fatalf("the hold refused for the %s answered %+v, %v", refusal.Reason, w.refusal, err)
+		}
+		if refusal.Line != nil && (w.refusal.Budget != "agent" || w.refusal.Period != "day") {
+			t.Fatalf("the refusal names the %s budget for the %s", w.refusal.Budget, w.refusal.Period)
+		}
+		if result, err := w.run(t); result != nil || !errors.Is(err, errComputeTeePending) || w.refusal != nil {
+			t.Fatalf("a spent grant's retry answered %+v, %v", w.refusal, err)
+		}
+		if len(w.calls) != 0 || held != 0 || exposure.unreflectedUnits != 0 {
+			t.Fatal("a refused hold reached the provider or its account")
 		}
 	}
 }

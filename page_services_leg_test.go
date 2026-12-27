@@ -48,10 +48,11 @@ var pageWorkerFixtures = map[string][]string{
 		"oauth_microsoft.go", "parallel.go", "parallel_test.go",
 		"policy.go", "policy_testhooks.go", "policy_untagged.go",
 		"provider.go", "provider_cache.go", "provider_direct.go",
-		"scripted_model.go", "stores.go", "stores_apple.go",
-		"stores_play.go", "stores_stripe.go", "stores_stripe_paygo.go",
-		"stores_stripe_subscriptions.go", "web.go", "web_resolver.go",
-		"web_test.go",
+		"provider_forms.go", "scripted_model.go", "stores.go",
+		"stores_apple.go", "stores_catalog.go", "stores_play.go",
+		"stores_stripe.go", "stores_stripe_paygo.go", "stores_stripe_subscriptions.go",
+		"stores_stripe_yearly.go", "stores_traffic.go", "web.go",
+		"web_resolver.go", "web_test.go",
 	},
 }
 
@@ -118,7 +119,10 @@ func checkPageWorkerServices(t *testing.T, tags string) {
 		if output, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("building %s on %s: %v\n%s", pkg, tags, err, output)
 		}
-		output, err := runInWorkerHarness(t, path, "-test.v", "-test.run=^Test("+strings.Join(cases, "|")+")$")
+		// Node 24's optimizer runs out of memory and aborts the process on the page build's largest function, the
+		// package's init of about 1 MB, whatever the cases did. They read what the program does and not how fast, so
+		// the baseline compiler alone runs them.
+		output, err := runInHarness(t, workerHarness, path, []string{"--liftoff-only"}, nil, "-test.v", "-test.run=^Test("+strings.Join(cases, "|")+")$")
 		if err != nil {
 			t.Fatalf("Worker %s on %s: %v\n%s", pkg, tags, err, output)
 		}

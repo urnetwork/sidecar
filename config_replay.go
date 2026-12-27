@@ -20,7 +20,8 @@
 // to judge the signer, before the head's facts are held, and once to build S(b), after.
 //
 // A new device holds no verdict for the entries b's rows fold: it keeps their bytes for the head check and the next
-// base's fold, and its replay ring is b's rows' plus the tail's.
+// base's fold, and its replay ring is b's rows' plus the tail's. A rows-only reader keeps the signing keys those entries
+// carry too, which b's rows name by hash and nothing else gives a gate (keepEntrySigningKey).
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret.
 
@@ -34,6 +35,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -339,8 +341,7 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 
 	// the kept entries before b, which the tail's re-application and the next base's fold read; those b's rows fold
 	// carry no verdict this reader holds
-	self.kept = nil
-	self.keptFrom = first.GetN()
+	self.setKept(nil, first.GetN())
 	var precedingTimeMs int64
 	for i := 0; i < baseIndex; i += 1 {
 		entry, body := first, firstBytes
@@ -364,6 +365,9 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 			kept.verdictHeld = true
 		case bridge.AuthEntryKindStatement:
 			kept.verdict.SignedType, kept.verdict.StatementId = configEntryStatementId(entry)
+			if self.rowsOnly {
+				state.keepEntrySigningKey(entry)
+			}
 		}
 		self.keep(kept)
 	}
@@ -392,7 +396,10 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	if !signerJudge.IsConfigWriter(signerId) {
 		return fmt.Errorf("%w: base %d's signer is no config writer at %d, b's rows with its tail re-applied", ErrConfigFork, baseN, baseN-1)
 	}
-	signerKey := signerJudge.IdentityKey(signerId)
+	signerKey, err := signerJudge.findIdentityKey(signerId)
+	if err != nil {
+		return fmt.Errorf("base %d: %w: %w", baseN, ErrConfigSignerKeyWaits, err)
+	}
 	if _, err := bridge.VerifyBaseKeylessDigest(baseEntry, signerKey, rowsSha256[:], rowsByteCount, previousHeader); err != nil {
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
@@ -507,6 +514,44 @@ func (self *ConfigLog) stateBeforeBase(start *configKeptEntry, header *bridge.Pr
 // read, S(b) keeping them from its retention point, and the position the first of them is at.
 func configStartChains(first *bridge.AuthEntry, chains [][sha256.Size]byte) (uint64, [][sha256.Size]byte) {
 	return first.GetN() - 1, append([][sha256.Size]byte{[sha256.Size]byte(first.GetPrevChain())}, chains...)
+}
+
+// Keeps the signing key that a statement kept from before the base names: an admission's or a Delegation's, or one
+// proposed. The base's rows hold only its hash, and this reader applies no entry those rows fold, so a gate, which
+// opens no config head and asks api for no key, has it from here alone: without it a sidecar the rows admit has no
+// key, and each check under it fails. A key is only ever found by a hash the rows hold (signingKey), so one of a
+// statement refused at its position is never read.
+func (self *ConfigState) keepEntrySigningKey(entry *bridge.AuthEntry) {
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(entry.GetBody(), signed); err != nil {
+		return
+	}
+	signedType, body := bridge.SignedType(signed.GetType()), signed.GetBody()
+	if signedType == bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL {
+		proposal := &protocol.AuthorityProposal{}
+		if err := proto.Unmarshal(body, proposal); err != nil {
+			return
+		}
+		signedType, body = bridge.SignedType(proposal.GetStatementType()), proposal.GetStatement()
+	}
+	var publicKey []byte
+	switch signedType {
+	case bridge.SignedType_SIGNED_SIDECAR_ADMIT:
+		admit := &protocol.SidecarAdmit{}
+		if err := proto.Unmarshal(body, admit); err != nil {
+			return
+		}
+		publicKey = admit.GetIdentityPublicKey()
+	case bridge.SignedType_SIGNED_DELEGATION:
+		delegation := &protocol.Delegation{}
+		if err := proto.Unmarshal(body, delegation); err != nil {
+			return
+		}
+		publicKey = delegation.GetPubkey()
+	}
+	if len(publicKey) != 0 {
+		self.keepSigningKey(publicKey)
+	}
 }
 
 // A kept statement's type and id as its Signed gives them, zero when it does not parse as a config statement.

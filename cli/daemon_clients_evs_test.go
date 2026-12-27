@@ -147,6 +147,8 @@ func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar, mo
 		Version:        sidecar.Version,
 		Labels:         &testUrGitLabels{networkId: networkId},
 		LabelRoot:      "sidecartest.example",
+		// evs.mount.add opens git's http listener, which may take no port past this computer
+		Listen: []string{"127.0.0.1"},
 	})
 	if err != nil {
 		self.t.Fatal(err)

@@ -206,6 +206,7 @@ func TestMailStrictSealsStrictChainOnlyForACustomHostSplice(t *testing.T) {
 	device.sync(t)
 	world := newMailSessionTestWorld(t, func(args *MailSessionArgs) {
 		args.Resolve = nil
+		device.config.clock = args.Clock
 		args.mailConfig = device.config
 		args.Status = func(context.Context) (*MailNetworkStatus, error) {
 			return &MailNetworkStatus{Enabled: true, VerifiedDomains: []string{"customer.example"}}, nil

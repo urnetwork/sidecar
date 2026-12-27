@@ -21,9 +21,13 @@
 //	          the eraser journals the erasure's id and messages on the device before the CUT and drops the entry at
 //	          the first ERASE; its next erasure step runs a journaled erasure again under the same id (§11.12's
 //	          reconcile row: only its own device's journal retries it). With no journal store that crash leaves a CUT
-//	          no device finishes
+//	          no device finishes. Where another erasure took the messages meanwhile, no ERASE of this one will end it,
+//	          so the entry goes once the index's erasure set lists nothing of it (IndexEraser.Unlist). That may take
+//	          several passes, each with ERASEs of index files under the erasure's id: their notes name no message, so
+//	          they are not its first ERASE, and the entry stays
 //	parts     after the first ERASE the index's files go first: IndexEraser.Resume commits the CUT where it is missing,
-//	          then rewrites each index file holding a listed document in CLOSURE and ERASE pairs, whose wait and finish
+//	          and again where a set too full for a late body's CUT lists the message below that body's version, then
+//	          rewrites each index file holding a listed document in CLOSURE and ERASE pairs, whose wait and finish
 //	          are its own arithmetic (§11.13). Then mail's parts re-key each i/ segment (mail_erase_closure.go), the
 //	          last one's ERASE completing the erasure where the index's rewrite left nothing unproven. An erasure with
 //	          no i/ segment and no orphaned CLOSURE left ends with the index's rewrite: its last ERASE completes it,
@@ -71,8 +75,12 @@ type mailIndexEraser interface {
 	// The erasure's CUT; called again with nothing new it pushes nothing. ErrIndexErasureSetFull where the set cannot
 	// hold it yet.
 	Cut(ctx context.Context, args *IndexCutArgs) (*IndexCutResult, error)
+	// IndexEraser.CutParts, which a file erasure of many chunks takes.
+	CutParts(ctx context.Context, args *IndexCutPartsArgs) (*IndexCutPartsResult, error)
 	// The CUT where it is missing, then the erasure's index files' rewrite, from evs's state.
 	Resume(ctx context.Context, args *IndexResumeArgs) (*IndexResumeResult, error)
+	// IndexEraser.Unlist, for an erasure whose content went before any ERASE of its own.
+	Unlist(ctx context.Context, erasureId Id, note []byte) (bool, error)
 }
 
 // The search index's side of one mail repo's erasures.
@@ -111,7 +119,25 @@ func mailErasureDocumented(messages []mailErasedMessage) bool {
 // repo, and which erasures are complete read from the repo's erasure ref, each by its newest ERASE. It reads the
 // repo's current key for K_ref.
 func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs, settings *MailEraseSettings) (*mailEraseIndex, error) {
-	store := newIndexEvsStore(repo, nil, false)
+	return eraseIndexOf(ctx, repo, nil, &eraseIndexArgs{
+		authority: args.Authority, progress: args.Progress, format: settings.IndexFormat, settings: settings.Index,
+	})
+}
+
+// What an eraser of a file-mode ref's documents asks of the ref's index: mail's, and a file erasure's
+// (evs_file_erase.go).
+type eraseIndexArgs struct {
+	// Whose settings and set versions count; nil counts none.
+	authority MailEraseAuthority
+	progress  func(erasure *SidecarErasure)
+	// Nil takes DefaultIndexFormatSettings and DefaultIndexEraseSettings.
+	format   *IndexFormatSettings
+	settings *IndexEraseSettings
+}
+
+// The index's eraser over the file-mode ref refName, nil for main: see mailNewEraseIndex.
+func eraseIndexOf(ctx context.Context, repo *EvsRepo, refName []byte, args *eraseIndexArgs) (*mailEraseIndex, error) {
+	store := newIndexEvsStore(repo, refName, false)
 	refId, err := store.refId(ctx)
 	if err != nil {
 		return nil, err
@@ -128,18 +154,18 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 	if err != nil {
 		return nil, err
 	}
-	format := settings.IndexFormat
+	format := args.format
 	if format == nil {
 		format = DefaultIndexFormatSettings()
 	}
 	repoId := repo.repoId
-	authority := args.Authority
+	authority := args.authority
 	return mailEraseIndexOver(&indexEraserArgs{
 		store: store, eraseStore: store, repoId: repoId, refId: refId, repoKind: row.GetKind(), groupInbox: AclRepoIsInbox(row),
 		isAdmin: func(file *indexFileVersion) bool {
 			return authority != nil && authority.Erases(repoId, file.signerSidecarId)
 		},
-		format: format, settings: settings.Index, eraser: repo.client.args.Identity().SidecarId,
+		format: format, settings: args.settings, eraser: repo.client.args.Identity().SidecarId,
 		complete: func(ctx context.Context, erasureIds []Id) (map[Id]bool, error) {
 			erasures, err := repo.ReadErasures(ctx, 0)
 			if err != nil {
@@ -153,7 +179,7 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 			}
 			return complete, nil
 		},
-		events: args.Progress, clock: repo.client.clock, log: repo.client.log,
+		events: args.progress, clock: repo.client.clock, log: repo.client.log,
 	}, refKey)
 }
 
@@ -321,7 +347,7 @@ func (self *MailEraser) indexParts(ctx context.Context, index *mailEraseIndex, e
 	testHookBarrier("mail.erase.index.before", "")
 	// with nothing left after it, a rewrite that finds no file to rewrite ends the erasure by a completion ERASE
 	resumed, err := index.eraser.Resume(ctx, &IndexResumeArgs{
-		ErasureId: erasure.ErasureId, Role: role, Documents: documents, Complete: last, Completion: last,
+		ErasureId: erasure.ErasureId, Role: role, Documents: documents, Relist: true, Complete: last, Completion: last,
 	})
 	testHookBarrier("mail.erase.index.after", "")
 	switch {
@@ -447,69 +473,118 @@ func (self *mailEraseJournal) done(erasureId Id) error {
 	return self.store.Remove(mailEraseJournalPrefix + erasureId.String())
 }
 
-// The erasures the journal holds, by file name. A file that does not read back as one is dropped: it names nothing a
-// resume could erase.
-func (self *mailEraseJournal) pending() ([]*mailEraseJournaled, error) {
+// The erasures the journal holds, by file name, and why any other file of it did not read. A file read whole that names no
+// erasure is dropped: a resume could erase nothing by it. One the store cannot read now, locked or failed, stays, since
+// it alone says whose CUT stands with no ERASE, and it holds back no other: a later pass reads it.
+func (self *mailEraseJournal) pending() (pending []*mailEraseJournaled, unread error, returnErr error) {
 	if self == nil || self.store == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	entries, err := self.store.List(mailEraseJournalPrefix)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	pending := []*mailEraseJournaled{}
 	for _, entry := range entries {
-		journaled, ok := self.read(entry.Name)
+		journaled, ok, err := self.read(entry.Name)
+		if errors.Is(err, ErrSidecarStoreAbsent) {
+			continue
+		}
+		if err != nil {
+			unread = errors.Join(unread, err)
+			continue
+		}
 		if !ok {
 			if err := self.store.Remove(entry.Name); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			continue
 		}
 		pending = append(pending, journaled)
 	}
-	return pending, nil
+	return pending, unread, nil
 }
 
-// One journaled erasure read back, false for a file of another shape.
-func (self *mailEraseJournal) read(name string) (*mailEraseJournaled, bool) {
+// One journaled erasure read back, false for a file of another shape, an error for one that did not read.
+func (self *mailEraseJournal) read(name string) (*mailEraseJournaled, bool, error) {
 	erasureId, err := ParseId(strings.TrimPrefix(name, mailEraseJournalPrefix))
 	if err != nil || erasureId == (Id{}) {
-		return nil, false
+		return nil, false, nil
 	}
 	reader, err := self.store.Open(name)
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	defer reader.Close()
 	data, err := io.ReadAll(io.LimitReader(reader, self.maxByteCount+1))
-	if err != nil || self.maxByteCount < int64(len(data)) {
-		return nil, false
+	if err != nil {
+		return nil, false, err
+	}
+	if self.maxByteCount < int64(len(data)) {
+		return nil, false, nil
 	}
 	file := &mailEraseJournalFile{}
 	if json.Unmarshal(data, file) != nil {
-		return nil, false
+		return nil, false, nil
 	}
 	month, ok := ParseMailYearMonth(file.Month)
 	if !ok || len(file.MessageIds) == 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	journaled := &mailEraseJournaled{ErasureId: erasureId, Month: month}
 	for _, text := range file.MessageIds {
 		messageId, err := ParseId(text)
 		if err != nil {
-			return nil, false
+			return nil, false, nil
 		}
 		journaled.MessageIds = append(journaled.MessageIds, messageId)
 	}
-	return journaled, true
+	return journaled, true, nil
+}
+
+// Ends a journaled erasure whose messages are gone with no ERASE of its own: what its CUT listed leaves the index's
+// erasure set, then the journal's entry goes. Until that is so the entry stays, for a later pass, and holds back no other
+// erasure.
+func (self *MailEraser) unlistJournaled(ctx context.Context, index *mailEraseIndex, erasureId Id) error {
+	unlisted, err := index.eraser.Unlist(ctx, erasureId, nil)
+	if err != nil {
+		self.log.Warningf("[mail]erase %s: an erasure whose messages are gone stays journaled: %v", self.repoId, err)
+		return ctx.Err()
+	}
+	if !unlisted {
+		return nil
+	}
+	return self.journal.done(erasureId)
+}
+
+// Whether the journal still holds an erasure, after a pass that ran each it read: one that did not read, or whose CUT the
+// erasure set still lists.
+func (self *mailEraseJournal) waits() (bool, error) {
+	if self == nil || self.store == nil {
+		return false, nil
+	}
+	entries, err := self.store.List(mailEraseJournalPrefix)
+	return 0 < len(entries), err
+}
+
+// Whether erasure is an ERASE of erasureId that names a message of mail's, as the first one of each mail erasure does and
+// Resume takes an erasure up by. The index's rewrites of its own files under the same id name none.
+func mailErasureBegan(erasure *EvsErasure, erasureId Id) bool {
+	if erasure.ErasureId != erasureId {
+		return false
+	}
+	messages, _, _ := parseMailErasureNote(erasure.Note)
+	return 0 < len(messages)
 }
 
 // Runs each journaled erasure again under its id: one whose first ERASE committed is dropped from the journal, and
-// one whose messages are gone began nothing. The first that fails, or that holds up the next (MailErasure.holdsUp), ends
-// the pass; one whose month does not read is passed over, its error returned once the others are done.
+// one whose messages are gone leaves the index's erasure set. The first that fails, or that holds up the next
+// (MailErasure.holdsUp), ends the pass; one whose month does not read stays journaled and is passed over, its error
+// returned once the others are done.
 func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseIndex) ([]*MailErasure, error) {
-	pending, err := self.journal.pending()
+	pending, unreadFiles, err := self.journal.pending()
+	if unreadFiles != nil {
+		self.log.Warningf("[mail]erase %s: a journaled erasure did not read and waits for a later pass: %v", self.repoId, unreadFiles)
+	}
 	if err != nil || len(pending) == 0 {
 		return nil, err
 	}
@@ -520,23 +595,30 @@ func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseInd
 	resumed := []*MailErasure{}
 	var unread error
 	for _, journaled := range pending {
-		began := slices.ContainsFunc(committed, func(erasure *EvsErasure) bool { return erasure.ErasureId == journaled.ErasureId })
+		began := slices.ContainsFunc(committed, func(erasure *EvsErasure) bool { return mailErasureBegan(erasure, journaled.ErasureId) })
 		fresh := []Id{}
 		for _, messageId := range journaled.MessageIds {
 			if _, erased := self.erased.erased(messageId); !erased && !slices.Contains(fresh, messageId) {
 				fresh = append(fresh, messageId)
 			}
 		}
-		if began || len(fresh) == 0 {
-			// its first ERASE is in evs's state, which Resume reads, or another erasure took its messages
+		if began {
+			// its first ERASE is in evs's state, which Resume reads
 			if err := self.journal.done(journaled.ErasureId); err != nil {
+				return resumed, err
+			}
+			continue
+		}
+		if len(fresh) == 0 {
+			// another erasure took its messages
+			if err := self.unlistJournaled(ctx, index, journaled.ErasureId); err != nil {
 				return resumed, err
 			}
 			continue
 		}
 		erasure, err := self.begin(ctx, journaled.ErasureId, journaled.Month, fresh, index)
 		if errors.Is(err, ErrMailMessageAbsent) {
-			if err := self.journal.done(journaled.ErasureId); err != nil {
+			if err := self.unlistJournaled(ctx, index, journaled.ErasureId); err != nil {
 				return resumed, err
 			}
 			continue

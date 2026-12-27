@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -72,6 +74,11 @@ type ProgramTemplateEvalPreview struct {
 	LibrarySha256 ProgramSha256 `json:"library_sha256,omitzero"`
 }
 
+// What the preview is of, with its text in one arm.
+func (self *ProgramTemplateEvalPreview) rule(text string) ProgramEvalRule {
+	return ProgramEvalRule{Path: self.Path, Skill: self.Skill, Text: text}
+}
+
 // Each worded arm exposes the exact wording it measured, its per-task
 // success and pass across every repetition, plus the cost of failed attempts.
 type ProgramTemplateEvalArm struct {
@@ -108,6 +115,11 @@ type templateEvalPlan struct {
 	rates  PickerRates
 	worker PickerPrice
 	mentor PickerPrice
+	// The most mined tasks it takes, 0 for the settings' default.
+	taskMaxCount int
+	// Set by evaluate: each arm's runs in the tasks' order, and every guest they used.
+	runs [][]templateEvalRun
+	seen map[Id]bool
 }
 
 // The trusted private reader performs grading after the worker has stopped.
@@ -169,7 +181,7 @@ func (self *templateEvalPlan) prepare(cell templateEvalCell, examples []template
 		}
 		seen[trimmed] = true
 	}
-	tasks, err := templateEvalTasks(examples)
+	tasks, err := templateEvalTasksAtMost(examples, cmp.Or(self.taskMaxCount, templateMinedTaskCount))
 	if err != nil {
 		return err
 	}
@@ -184,12 +196,17 @@ func (self *templateEvalPlan) prepare(cell templateEvalCell, examples []template
 
 // The tasks that count: up to 40 merged changes that prove their check, and any the person added.
 func templateEvalTasks(examples []templateEvalExample) ([]ProgramEvalTask, error) {
+	return templateEvalTasksAtMost(examples, templateMinedTaskCount)
+}
+
+// templateEvalTasks with at most maxCount merged changes.
+func templateEvalTasksAtMost(examples []templateEvalExample, maxCount int) ([]ProgramEvalTask, error) {
 	seen := map[string]bool{}
 	var tasks []ProgramEvalTask
 	mined := 0
 	for _, example := range examples {
 		if !example.manual {
-			if !example.merged || !example.failedBefore || !example.passedAfter || mined >= templateMinedTaskCount {
+			if !example.merged || !example.failedBefore || !example.passedAfter || mined >= maxCount {
 				continue
 			}
 			mined++
@@ -287,6 +304,99 @@ func (self ProgramTemplateEvalPreview) due(previous ProgramTemplateEvalPreview, 
 		then.IsZero() || !now.Before(then.AddDate(0, 1, 0))
 }
 
+// A worker that keeps several runs apart at once. Every agent of a batch has stopped before the first is graded, so no
+// hidden test is anywhere near one that still works.
+type templateEvalBatchWorker interface {
+	templateEvalWorker
+	Batch() int
+}
+
+// One finished run of one arm on one task.
+type templateEvalRun struct {
+	snapshot ProgramEvalSnapshot
+	counts   PickerCounts
+	// "" for a rule file and for a run without the skill.
+	opening SkillOpening
+}
+
+// Takes the step of every run of a batch at the same time, and answers the error of the first to fail, which stops the
+// others. What they answer afterwards is dropped: one stopped as it claimed its session says that the store gave no
+// answer, which would pass for what broke.
+func templateEvalBatch(ctx context.Context, first, last int, step func(ctx context.Context, at int) error) error {
+	stepping, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var failed error
+	var failing sync.Once
+	var steps sync.WaitGroup
+	for at := first; at < last; at++ {
+		steps.Go(func() {
+			if err := step(stepping, at); err != nil {
+				failing.Do(func() {
+					failed = err
+					stop(err)
+				})
+			}
+		})
+	}
+	steps.Wait()
+	return failed
+}
+
+// Runs every arm on every task as often as plan's preview says, each from a guest of its own, and answers them by arm,
+// then by task and repetition. seen holds the guests already used. The guests of a batch are made at the same time and
+// its agents work at the same time, none before every guest of the batch is proved.
+func templateEvalRuns(ctx context.Context, worker templateEvalWorker, plan *templateEvalPlan, arms []string, tasks []ProgramEvalTask, seen map[Id]bool) ([][]templateEvalRun, error) {
+	repeats := plan.preview.Runs
+	batch := 1
+	if wide, ok := worker.(templateEvalBatchWorker); ok {
+		batch = max(wide.Batch(), 1)
+	}
+	count := len(tasks) * repeats
+	runs := make([][]templateEvalRun, len(arms))
+	for i := range runs {
+		runs[i] = make([]templateEvalRun, count)
+	}
+	for first := 0; first < len(arms)*count; first += batch {
+		last := min(first+batch, len(arms)*count)
+		if err := templateEvalBatch(ctx, first, last, func(ctx context.Context, at int) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			var err error
+			runs[at/count][at%count].snapshot, err = worker.Admit(ctx, tasks[at%count/repeats])
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		for at := first; at < last; at++ {
+			snapshot := runs[at/count][at%count].snapshot
+			if snapshot.Admit(tasks[at%count/repeats]) != nil || seen[snapshot.Guest] {
+				return nil, ErrProgramEvalEvidence
+			}
+			seen[snapshot.Guest] = true
+		}
+		if err := templateEvalBatch(ctx, first, last, func(ctx context.Context, at int) error {
+			run := &runs[at/count][at%count]
+			var err error
+			run.opening, err = plan.work(ctx, worker, run.snapshot, plan.placement(arms[at/count]), tasks[at%count/repeats])
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		for at := first; at < last; at++ {
+			run := &runs[at/count][at%count]
+			var err error
+			if run.counts, err = worker.Grade(ctx, run.snapshot); err != nil {
+				return nil, err
+			}
+			if !run.counts.Valid() {
+				return nil, ErrProgramEvalEvidence
+			}
+		}
+	}
+	return runs, nil
+}
+
 // A budget excess has one ordinary kind 21 path. The host also enforces the
 // actual per-call ceilings, which an estimate or a model cannot increase.
 func (self *templateEvalPlan) admitPrice(ctx context.Context, budget uint64, raise func(context.Context, uint64) error) error {
@@ -311,9 +421,14 @@ func (self *templateEvalPlan) evaluate(ctx context.Context, worker templateEvalW
 	for _, task := range self.tasks {
 		report.Tasks = append(report.Tasks, task.Name)
 	}
-	guests := map[Id]bool{}
-	for _, text := range self.arms {
-		arm, err := self.runArm(ctx, worker, text, self.tasks, report.Arms, guests)
+	self.seen = map[Id]bool{}
+	runs, err := templateEvalRuns(ctx, worker, self, self.arms, self.tasks, self.seen)
+	if err != nil {
+		return nil, err
+	}
+	self.runs = runs
+	for i, text := range self.arms {
+		arm, err := self.scoreArm(text, self.tasks, runs[i], report.Arms)
 		if err != nil {
 			return nil, err
 		}
@@ -329,36 +444,37 @@ func (self *templateEvalPlan) evaluate(ctx context.Context, worker templateEvalW
 // One arm over some tasks, each run in a guest of its own. before holds the arms already run on the same tasks, the one
 // without first.
 func (self *templateEvalPlan) runArm(ctx context.Context, worker templateEvalWorker, text string, tasks []ProgramEvalTask, before []ProgramTemplateEvalArm, guests map[Id]bool) (*ProgramTemplateEvalArm, error) {
+	runs, err := templateEvalRuns(ctx, worker, self, []string{text}, tasks, guests)
+	if err != nil {
+		return nil, err
+	}
+	return self.scoreArm(text, tasks, runs[0], before)
+}
+
+// One arm's report from its runs on tasks, in the tasks' order. before is runArm's.
+func (self *templateEvalPlan) scoreArm(text string, tasks []ProgramEvalTask, runs []templateEvalRun, before []ProgramTemplateEvalArm) (*ProgramTemplateEvalArm, error) {
 	arm := &ProgramTemplateEvalArm{Text: text}
 	if self.preview.Skill != "" && text != "" {
 		arm.Openings = &ProgramSkillOpenings{}
 	}
-	placement := self.placement(text)
-	var runs []PickerCounts
-	for _, task := range tasks {
+	var counts []PickerCounts
+	for t := range tasks {
 		passes, opened, known, openedPasses := 0, 0, 0, 0
-		for range self.preview.Runs {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			counts, opening, err := self.runTask(ctx, worker, placement, task, guests)
-			if err != nil {
-				return nil, err
-			}
-			if counts.Passed {
+		for _, run := range runs[t*self.preview.Runs : (t+1)*self.preview.Runs] {
+			if run.counts.Passed {
 				passes++
 			}
-			switch opening {
+			switch run.opening {
 			case SkillOpened:
 				known++
 				opened++
-				if counts.Passed {
+				if run.counts.Passed {
 					openedPasses++
 				}
 			case SkillNotOpened:
 				known++
 			}
-			runs = append(runs, counts)
+			counts = append(counts, run.counts)
 		}
 		arm.TaskMeans = append(arm.TaskMeans, float64(passes)/float64(self.preview.Runs))
 		if passes == self.preview.Runs {
@@ -374,7 +490,7 @@ func (self *templateEvalPlan) runArm(ctx context.Context, worker templateEvalWor
 			return nil, ErrProgramEvalEvidence
 		}
 	}
-	metrics, err := self.rates.Score(self.worker, self.mentor, runs)
+	metrics, err := self.rates.Score(self.worker, self.mentor, counts)
 	if err != nil {
 		return nil, err
 	}
@@ -382,52 +498,34 @@ func (self *templateEvalPlan) runArm(ctx context.Context, worker templateEvalWor
 	return arm, nil
 }
 
-// One run. The opening is "" for a rule file and for a run without the skill.
-func (self *templateEvalPlan) runTask(ctx context.Context, worker templateEvalWorker, placement *templateEvalPlacement, task ProgramEvalTask, guests map[Id]bool) (PickerCounts, SkillOpening, error) {
-	snapshot, err := worker.Admit(ctx, task)
-	if err != nil {
-		return PickerCounts{}, "", err
-	}
-	if snapshot.Admit(task) != nil || guests[snapshot.Guest] {
-		return PickerCounts{}, "", ErrProgramEvalEvidence
-	}
-	guests[snapshot.Guest] = true
+// One admitted run's work, from its arm's placement to its agent's record. The opening is "" for a rule file and for a
+// run without the skill.
+func (self *templateEvalPlan) work(ctx context.Context, worker templateEvalWorker, snapshot ProgramEvalSnapshot, placement *templateEvalPlacement, task ProgramEvalTask) (SkillOpening, error) {
 	reach, err := worker.Place(ctx, snapshot, placement)
 	if err != nil {
-		return PickerCounts{}, "", err
+		return "", err
 	}
 	// what the arm without must not find: any wording of the skill
-	if err := reach.check(placement, self.arms[1:]); err != nil {
-		return PickerCounts{}, "", err
+	if err := reach.check(placement, self.arms[min(1, len(self.arms)):]); err != nil {
+		return "", err
 	}
 	if err := worker.Work(ctx, snapshot, task.Name); err != nil {
-		return PickerCounts{}, "", err
+		return "", err
 	}
-	var opening SkillOpening
-	if len(placement.Files) != 0 {
-		transcript, err := worker.Transcript(ctx, snapshot)
-		if err != nil {
-			return PickerCounts{}, "", err
-		}
-		opening = SkillOpeningNotKnown
-		if transcript != nil {
-			if transcript.Form != self.form {
-				return PickerCounts{}, "", ErrProgramEvalEvidence
-			}
-			// the placed text decides, whatever the record's reader brought
-			read := *transcript
-			read.SkillTexts = map[string]string{placement.Skill: placement.Files[skillFileName]}
-			opening = read.Opening(placement.Skill)
-		}
+	if len(placement.Files) == 0 {
+		return "", nil
 	}
-	counts, err := worker.Grade(ctx, snapshot)
-	if err != nil {
-		return PickerCounts{}, "", err
+	transcript, err := worker.Transcript(ctx, snapshot)
+	if err != nil || transcript == nil {
+		return SkillOpeningNotKnown, err
 	}
-	if !counts.Valid() {
-		return PickerCounts{}, "", ErrProgramEvalEvidence
+	if transcript.Form != self.form {
+		return "", ErrProgramEvalEvidence
 	}
-	return counts, opening, nil
+	// the placed text decides, whatever the record's reader brought
+	read := *transcript
+	read.SkillTexts = map[string]string{placement.Skill: placement.Files[skillFileName]}
+	return read.Opening(placement.Skill), nil
 }
 
 // Pair task means, then sum centered differences within each module before
@@ -461,8 +559,9 @@ func (self *ProgramTemplateEvalReport) cluster(tasks []ProgramEvalTask) {
 	if len(tasks) <= 8 || self.Preview.Minimum > 1 {
 		return
 	}
+	// a gain that was detected, however small or near its wordings' spread, is something for the money
 	self.Verdict = templateEvalVerdict(self.Low, self.High, self.Gain, self.Preview.Margin, self.WordingSpread, rule.Openings.rare(self.Preview.RarelyOpenedBelow),
-		rule.Metrics.Success > 0 && baseline.Metrics.Success > 0 && rule.Metrics.NanoUsdPerPass > baseline.Metrics.NanoUsdPerPass)
+		self.Low <= 0 && rule.Metrics.Success > 0 && baseline.Metrics.Success > 0 && rule.Metrics.NanoUsdPerPass > baseline.Metrics.NanoUsdPerPass)
 }
 
 // The verdicts, in the words a report carries.

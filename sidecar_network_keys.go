@@ -38,19 +38,23 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		Secrets:                self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
 		Store:                  self.instance.Store(networkId),
 		Mls:                    mls,
+		DelegationPrivateKey:   self.delegationPrivateKey,
 		RecoveryKeyAt:          self.gkmRecoveryKeyAt,
 		OwnRecoveryKey:         self.sealOwnRecoveryBinding,
 		AwaitingRecoveryAnchor: self.RecoveryAwaitingAnchor,
 		Alarm:                  self.raiseGkmAlarm,
 		SealAllowed:            self.groupSealAllowed(),
+		AwaitStartRead:         self.awaitStartRead,
+		AwaitPin:               self.evsConfigWait,
 		ReportFork:             self.reportHeadFork,
 		AuthFork:               self.configFork,
 		EnrolledLog:            self.enrolledLog,
 		SourceAuth:             self.GkmSourceAuth(),
 		IdentityPublicKey:      identity.IdentityPublicKey,
 		Settings:               self.settings.Gkm,
-		Clock:                  self.clock,
+		Clock:                  self.statementClock(),
 		Log:                    self.log,
+		clockRead:              self.statementClockRead,
 		beforeWork:             self.awaitWorkItem,
 	}, nil
 }
@@ -86,6 +90,26 @@ func (self *Sidecar) configFork() error {
 // Reads an already-held generation directly from the encrypted keychain. Config callbacks can run inside a
 // group flow, so opening a sealed statement must not re-enter a group manager or perform an unauthenticated fetch.
 func (self *Sidecar) GkmHeldKey(repoId Id, generation uint64) *EvsRepoKey {
+	held := self.gkmHeldGeneration(repoId, generation)
+	if held == nil || held.poisoned {
+		return nil
+	}
+	return held.key
+}
+
+// GkmHeldKey, and a poisoned generation's key too where this device opened it, for what is only ever read under it
+// (§10.9: a device seals nothing to a poisoned generation and still reads what another sealed there before it heard).
+// The config follower judges sealed bridge bodies with it: one it could not open would hold the ledger's fold for good.
+func (self *Sidecar) GkmReadKey(repoId Id, generation uint64) *EvsRepoKey {
+	held := self.gkmHeldGeneration(repoId, generation)
+	if held == nil {
+		return nil
+	}
+	return held.key
+}
+
+// A generation of the repo as the keychain keeps it, nil for one it does not hold.
+func (self *Sidecar) gkmHeldGeneration(repoId Id, generation uint64) *gkmHeldGeneration {
 	networkId := self.enrolledNetworkId()
 	if networkId == nil || self.instance == nil {
 		return nil
@@ -96,10 +120,10 @@ func (self *Sidecar) GkmHeldKey(repoId Id, generation uint64) *EvsRepoKey {
 	}
 	defer clear(encoded)
 	held, err := decodeGkmHeldGeneration(encoded)
-	if err != nil || held.poisoned {
+	if err != nil {
 		return nil
 	}
-	return held.key
+	return held
 }
 
 // Whether the network's keychain under gkm's namespace holds RK_g of some generation of the repo, read with no state
@@ -136,7 +160,7 @@ func (self *Sidecar) MlsEngineArgs(admissionSha256 []byte, check MlsCredentialCh
 		Sign:              self.Sign,
 		Store:             self.instance.Store(networkId),
 		CheckCredential:   check,
-		Clock:             self.clock,
+		Clock:             self.statementClock(),
 	}, nil
 }
 

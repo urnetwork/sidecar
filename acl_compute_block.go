@@ -21,8 +21,10 @@
 //	connect                  {enabled, services, generic, custom, egress}: §25's connections, egress as calendar's
 //	git                      {enabled, egress}: git hosts outside URnetwork (DESIGN-THIRD-PASS.md §57), egress as
 //	                         calendar's
-//	support                  {egress, agents, logs}: FB section 5's feedback.egress, on, persons, auto_only or off, and
-//	                         whether agents write to support and attach the support log (§28.6)
+//	support                  {egress, agents, logs, indexer}: FB section 5's feedback.egress, on, persons, auto_only or
+//	                         off, whether agents write to support and attach the support log, and the network's own
+//	                         grant of automatic reports for its indexer enclave, {granted, expires} in unix seconds,
+//	                         none when absent (§28.6)
 //	approvals                {auto}: one boolean for all automatic approvals, allowed by default (QD-1676)
 //	disclosures              {id: statement}: the network's acknowledgments by disclosure id, each an Owner's or Admin's
 //	                         signed disclosure-ack statement in base64, kept opaque for CTRUST-M12-02 to verify (§2.8)
@@ -30,6 +32,9 @@
 //	                         Q-CTXH-16), which §16.4's example omits
 //	programs                 {share}: anyone, team or off, who may see a member's shared program (§29.12; QD-1521,
 //	                         PROG-M13-14), compiled into AclComputeRows.programs_share for every reader alike
+//	harness                  {own_devices}: one boolean, whether a member's own devices may open the agents on one
+//	                         another, allowed by default (§7.10, QD-2006), compiled into
+//	                         AclComputeRows.own_device_attach_off
 //
 // Each key narrows where §16.4 says so, and none lets an admin read a member's connection. A network with no document
 // keeps the block alone in the config head's compute.hujson (ConfigHeadComputePath), a document holding the compute key
@@ -81,6 +86,8 @@ type AclComputeBlockSettings struct {
 	// The most services `connect.services` names: 256, each at most 64 bytes.
 	ServiceMaxCount     int
 	ServiceMaxByteCount int
+	// The latest time support.indexer's grant may name, in unix seconds: the last of the year 9999.
+	SupportGrantMaxSeconds uint64
 	// The most disclosures the block holds: 64; an id at most 64 bytes; a statement at most 16 KiB of base64.
 	DisclosureMaxCount              int
 	DisclosureIdMaxByteCount        int
@@ -109,6 +116,7 @@ func DefaultAclComputeBlockSettings() *AclComputeBlockSettings {
 		SearchDayMaxLimit:               1_000_000,
 		ServiceMaxCount:                 256,
 		ServiceMaxByteCount:             64,
+		SupportGrantMaxSeconds:          253_402_300_799,
 		DisclosureMaxCount:              64,
 		DisclosureIdMaxByteCount:        64,
 		DisclosureStatementMaxByteCount: 16 * 1024,
@@ -239,6 +247,7 @@ type AclComputeBlock struct {
 	Disclosures []AclComputeDisclosure
 	History     *AclComputeHistory
 	Programs    *AclComputePrograms
+	Harness     *AclComputeHarness
 }
 
 // One budget (§16.4).
@@ -289,6 +298,16 @@ type AclComputeSupport struct {
 	// Each nil where left out: true.
 	Agents *bool
 	Logs   *bool
+	// Nil where left out: the network's indexer enclave reports nothing.
+	Indexer *AclComputeSupportIndexer
+}
+
+// The network's grant that lets its indexer enclave send its own enumerated failure reports (§28.6), as an Owner or
+// Admin gave it: no one member's vault may hold it, since the enclave is no one member's.
+type AclComputeSupportIndexer struct {
+	// Unix seconds, the beginning before the end. A device ends it sooner where its AutoGrantMaxPeriod is shorter.
+	GrantedSeconds int64
+	ExpiresSeconds int64
 }
 
 // The network's one switch for the safety classifier (§27.10, QD-1676).
@@ -324,6 +343,12 @@ type AclComputeHistory struct {
 type AclComputePrograms struct {
 	// anyone, team or off as written, never 0: a programs key names its share.
 	Share protocol.ProgramsShareMode
+}
+
+// harness (§7.10).
+type AclComputeHarness struct {
+	// Whether a member's own devices may attach to one another's Harness, as written: a harness key names it.
+	OwnDevices bool
 }
 
 // Every selector the block names, budgets' subjects and egress exits, in the order written: what a writer's tables must
@@ -443,7 +468,7 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 			}
 		case "support":
 			return func() (err error) {
-				block.Support, err = self.readComputeSupport()
+				block.Support, err = self.readComputeSupport(settings)
 				return err
 			}
 		case "approvals":
@@ -464,6 +489,11 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 		case "programs":
 			return func() (err error) {
 				block.Programs, err = self.readComputePrograms()
+				return err
+			}
+		case "harness":
+			return func() (err error) {
+				block.Harness, err = self.readComputeHarness()
 				return err
 			}
 		}
@@ -863,8 +893,8 @@ func (self *aclPolicyReader) readComputeConnect(settings *AclComputeBlockSetting
 	return connect, nil
 }
 
-// support: {egress, agents, logs}.
-func (self *aclPolicyReader) readComputeSupport() (*AclComputeSupport, error) {
+// support: {egress, agents, logs, indexer}.
+func (self *aclPolicyReader) readComputeSupport(settings *AclComputeBlockSettings) (*AclComputeSupport, error) {
 	support := &AclComputeSupport{}
 	err := self.readFields(func(key string) func() error {
 		switch key {
@@ -888,6 +918,11 @@ func (self *aclPolicyReader) readComputeSupport() (*AclComputeSupport, error) {
 				support.Logs, err = self.readBool()
 				return err
 			}
+		case "indexer":
+			return func() (err error) {
+				support.Indexer, err = self.readComputeSupportIndexer(settings)
+				return err
+			}
 		}
 		return nil
 	})
@@ -895,6 +930,41 @@ func (self *aclPolicyReader) readComputeSupport() (*AclComputeSupport, error) {
 		return nil, err
 	}
 	return support, nil
+}
+
+// support.indexer: {granted, expires}, both named, so a grant without an end is none.
+func (self *aclPolicyReader) readComputeSupportIndexer(settings *AclComputeBlockSettings) (*AclComputeSupportIndexer, error) {
+	grant := &AclComputeSupportIndexer{}
+	readSeconds := func(seconds *int64) func() error {
+		return func() error {
+			number, err := self.readNumber()
+			if err != nil {
+				return err
+			}
+			value, err := aclComputeDecimal(number, 0, settings.SupportGrantMaxSeconds)
+			if err != nil || value == 0 {
+				return self.refuse(aclPolicyRefusal("not a time in unix seconds"))
+			}
+			*seconds = int64(value)
+			return nil
+		}
+	}
+	err := self.readFields(func(key string) func() error {
+		switch key {
+		case "granted":
+			return readSeconds(&grant.GrantedSeconds)
+		case "expires":
+			return readSeconds(&grant.ExpiresSeconds)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if grant.GrantedSeconds == 0 || grant.ExpiresSeconds <= grant.GrantedSeconds {
+		return nil, self.refuse(aclPolicyRefusal("a grant with no beginning before its end"))
+	}
+	return grant, nil
 }
 
 // An explicit approvals object must supply a boolean, including when it selects the default.
@@ -1031,6 +1101,27 @@ func (self *aclPolicyReader) readComputePrograms() (*AclComputePrograms, error) 
 		return nil, self.refuse(aclPolicyRefusal("programs with no share"))
 	}
 	return programs, nil
+}
+
+// harness: {own_devices: bool}, the switch named, since a harness key that names none would read as no choice.
+func (self *aclPolicyReader) readComputeHarness() (*AclComputeHarness, error) {
+	var allowed *bool
+	err := self.readFields(func(key string) func() error {
+		if key != "own_devices" {
+			return nil
+		}
+		return func() (err error) {
+			allowed, err = self.readBool()
+			return err
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if allowed == nil {
+		return nil, self.refuse(aclPolicyRefusal("harness with no own_devices"))
+	}
+	return &AclComputeHarness{OwnDevices: *allowed}, nil
 }
 
 // The block a network with no document keeps alone (ConfigHeadComputePath): HuJSON holding {"compute": {...}} and no

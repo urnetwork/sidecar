@@ -1,17 +1,15 @@
 //go:build sidecar_testhooks && !ios_extension && !sidecar_http
 
 // Enclaves among the services that can spend a network's credit (enclave_sales.go), over the test policy and the
-// synthetic price reads of enclave_authority_test.go.
+// synthetic price reads of enclave_authority_policy_test.go.
 package computeservice
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
-	"github.com/urnetwork/sidecar/model"
 )
 
 // A shape the policy places, at a price the seller's read gives, opens sales alone for a network one of whose devices may
@@ -22,26 +20,7 @@ func TestComputeSalesEnclaves(t *testing.T) {
 	engine := fixture.engine.engine
 	rooms := engine.deps.enclaves.rooms
 	rooms.chainStop = &testEnclaveChainStop{}
-	offers := []*model.ComputePriceListShapeOffer{}
-	for _, read := range fixture.records.reads {
-		cost, err := computeNanoGammaToNanoUsd(read.HourNanoGamma, read.GammaNanoUsd)
-		if err != nil {
-			t.Fatal(err)
-		}
-		offers = append(offers, &model.ComputePriceListShapeOffer{Provider: string(ComputeProviderIdCathedral), ShapeId: read.ItemId, HourNanoUsd: cost})
-	}
-	prices, err := NewComputePriceListSource(&ComputePriceListSourceArgs{
-		testStore:  &fakeComputeCatalogStore{},
-		testShapes: func(context.Context, time.Time) ([]*model.ComputePriceListShapeOffer, error) { return offers, nil },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	permitted := true
-	rooms.installation.provider.args.Credentials = func() ([]byte, error) {
-		return []byte("api_key: " + testCathedralApiKey + "\napi_base_url: https://rooms.example\nimage_repository: registry.example/room\n"), nil
-	}
-	rooms.installation.testPrices = prices
 	rooms.installation.testPermission = func(caller *ComputeCaller, check EnclaveBrokerCheck) bool {
 		return permitted && caller.NetworkId == fixture.engine.networkId && check.Route == ComputeRouteEnclaveCreate
 	}
@@ -79,7 +58,7 @@ func TestComputeSalesEnclaves(t *testing.T) {
 	sales.require("payments stopped")
 	plans("payments stopped", false)
 	rooms.chainStop = &testEnclaveChainStop{}
-	offers = offers[:0]
+	fixture.records.reads = nil
 	sales.require("no price of the seller's")
 	held := fixture.held
 	fixture.held = testEnclavePolicy(t, sales.clock.Now(), "")

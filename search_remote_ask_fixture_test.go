@@ -44,13 +44,15 @@ type testSearchRemoteTransport struct {
 	foregroundNow chan struct{}
 	asks          func(indexerId Id) bool
 	seen          map[Id]time.Time
+	// what a call to an indexer answers in place of its server, as its Hello decides it
+	fails map[Id]error
 }
 
 func newTestSearchRemoteTransport(requester testConfigDevice) *testSearchRemoteTransport {
 	return &testSearchRemoteTransport{
 		requester: requester, servers: map[Id]*testSearchRemoteServer{}, dead: map[Id]bool{}, gates: map[Id]chan struct{}{},
 		dropFirst: map[Id]int{}, called: make(chan struct{}), namedNow: make(chan struct{}), foregroundNow: make(chan struct{}),
-		seen: map[Id]time.Time{},
+		seen: map[Id]time.Time{}, fails: map[Id]error{},
 	}
 }
 
@@ -62,7 +64,7 @@ func (self *testSearchRemoteTransport) Call(ctx context.Context, indexerId Id, b
 	if err := proto.Unmarshal(body, request); err != nil {
 		return nil, err
 	}
-	server, dead, gate, drop := func() (*testSearchRemoteServer, bool, chan struct{}, bool) {
+	server, dead, gate, drop, err := func() (*testSearchRemoteServer, bool, chan struct{}, bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.calls = append(self.calls, testSearchRemoteCall{indexerId: indexerId, request: request})
@@ -72,8 +74,11 @@ func (self *testSearchRemoteTransport) Call(ctx context.Context, indexerId Id, b
 		if drop {
 			self.dropFirst[indexerId] -= 1
 		}
-		return self.servers[indexerId], self.dead[indexerId], self.gates[indexerId], drop
+		return self.servers[indexerId], self.dead[indexerId], self.gates[indexerId], drop, self.fails[indexerId]
 	}()
+	if err != nil {
+		return nil, err
+	}
 	if dead || server == nil || drop {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -90,8 +95,14 @@ func (self *testSearchRemoteTransport) Call(ctx context.Context, indexerId Id, b
 	})
 }
 
-func (self *testSearchRemoteTransport) Peer(indexerId Id) (bool, bool) {
-	return false, false
+// Makes every call to indexerId end with err, as its Hello would have it; nil lets its server answer again.
+func (self *testSearchRemoteTransport) failWith(indexerId Id, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.fails, indexerId)
+	if err != nil {
+		self.fails[indexerId] = err
+	}
 }
 
 func (self *testSearchRemoteTransport) SeenSince(indexerId Id, at time.Time) bool {

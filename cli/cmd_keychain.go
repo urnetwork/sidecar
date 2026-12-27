@@ -34,7 +34,7 @@ func init() {
 	})
 	registerUrCommand(&urCommand{
 		name: "keychain",
-		usage: "  ur keychain pass\n  ur keychain rotate\n  ur keychain recovery-rotate [--compromise]\n  ur keychain recovery-bind\n  ur keychain open-vault [--network=<name>]\n" +
+		usage: "  ur keychain pass\n  ur keychain rotate\n  ur keychain recovery-rotate [--compromise] [--network=<network>]\n  ur keychain recovery-bind [--network=<network>]\n  ur keychain open-vault [--network=<name>]\n" +
 			"  ur keychain recover [--network=<name>]\n  ur keychain start-over [--undo] [--network=<name>]",
 		summary: "change the keychain's pass, rotate its keys, replace the recovery code, bind an existing one, open your private storage here with it, or get back into a network whose keys were lost",
 		run:     runUrKeychain,
@@ -141,14 +141,15 @@ func runUrKeychain(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrKeychainRecoveryRotate(ctx, cli, options)
 	}
 	if rotate, _ := options.Bool("rotate"); rotate {
-		pass, err := readPassFromTty(cli, "pass: ")
+		pass, err := readPassOrNoneFromTty(cli, "Press Enter alone if no pass is set.\npass: ")
 		if err != nil {
 			return err
 		}
 		defer clear(pass)
 		return cli.callDaemon(ctx, urMethodKeychainRotate, &urPassParams{Pass: pass}, true, nil)
 	}
-	oldPass, err := readPassFromTty(cli, "current pass: ")
+	// a keychain its key store opened has no pass until this sets the first, and then there is none to type
+	oldPass, err := readPassOrNoneFromTty(cli, "Press Enter alone if no pass is set yet.\ncurrent pass: ")
 	if err != nil {
 		return err
 	}

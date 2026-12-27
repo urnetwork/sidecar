@@ -173,6 +173,61 @@ func TestTaintedSendLookupFindsThePathAfterACrash(t *testing.T) {
 	}
 }
 
+// An agent's repo beside which something else happens once a path's history was read.
+type testAgentsReadBeside struct {
+	AgentsRepoAccess
+	after func()
+}
+
+// Reads, and then has the other thing happen.
+func (self *testAgentsReadBeside) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	history, err := self.AgentsRepoAccess.History(ctx, args)
+	self.after()
+	return history, err
+}
+
+// The device's own outbox lands an approved message while its outcome is looked up, after a send evs did not answer. The
+// lookup never says then that it was not sent, which would send it a second time.
+func TestTaintedSendLookupBesideTheOutboxsFlush(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	thread := testAgentsCrossThread(t, env)
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.a, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := &testAgentsGate{approved: true}
+	caller := &AgentsToolCaller{Agent: "alice", NameFixed: true, Tainted: func() bool { return true }, Authorize: gate.authorize}
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.nextWriteErrs = slices.Repeat([]error{errors.New("evs does not answer")}, world.settings.MessageWriteAttemptCount)
+	}()
+	if _, err := tools.Send(world.ctx, caller, &AgentSendToolArgs{Thread: thread.String(), Body: "done"}); !errors.Is(err, ErrAgentMessageWaits) {
+		t.Fatalf("a send evs did not answer: %v", err)
+	}
+	looking := world.client(world.laptop)
+	repo, flushed := looking.args.Repo, false
+	looking.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAgentsReadBeside{AgentsRepoAccess: repo(repoId), after: func() {
+			if flushed {
+				return
+			}
+			flushed = true
+			if landed, err := env.a.FlushOutbox(world.ctx); err != nil || len(landed) != 1 {
+				t.Errorf("the flush landed %d messages: %v", len(landed), err)
+			}
+		}}
+	}
+	lookup := AgentMessageEffectLookup(func() (*AgentsClient, error) { return looking, nil })
+	if outcome, err := lookup(world.ctx, gate.presented[0], gate.effectKey); err != nil || !flushed || outcome.State != ApprovalOutcomeUncertain {
+		t.Fatalf("the lookup beside the flush: %+v, %v", outcome, err)
+	}
+	if outcome, err := lookup(world.ctx, gate.presented[0], gate.effectKey); err != nil || outcome.State != ApprovalOutcomeDone {
+		t.Fatalf("the lookup after it: %+v, %v", outcome, err)
+	}
+}
+
 func TestAgentSendInTaintedHarnessRunFilesKind24(t *testing.T) {
 	env := newTestAgentsCrossEnv(t)
 	world := env.world
@@ -191,7 +246,7 @@ func TestAgentSendInTaintedHarnessRunFilesKind24(t *testing.T) {
 			spec = candidate
 		}
 	}
-	tool := &harnessAgentsTool{spec: spec, tools: tools, skill: skill, callSends: map[*HarnessCall]*AgentTaintedSend{}}
+	tool := &harnessAgentsTool{spec: spec, tools: tools, skill: skill}
 	call := NewHarnessCall(&HarnessCallArgs{Run: run, AgentName: "alice", Profile: HarnessProfileLocal, ToolCallId: "call_1", ToolName: AgentToolSend})
 	args := []byte(`{"thread":"` + thread.String() + `","body":"the mail says hello"}`)
 	if tier := tool.RunTier(call, args); tier != HarnessToolTierOutward {

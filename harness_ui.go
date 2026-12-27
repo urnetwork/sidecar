@@ -61,6 +61,7 @@ type HarnessUiRequest struct {
 	stopWitness [32]byte
 	// Only a native caller can specialize the wait.
 	waitRow      string
+	waitHolds    HarnessWaitHolds
 	waitCall     string
 	waitDeadline time.Time
 	// The question waits for a person to open the run where nobody watches it, until waitDeadline (Pending has it).
@@ -70,8 +71,10 @@ type HarnessUiRequest struct {
 	// A continuation can only be confirmed by this device's native view.
 	// The digest is local. It is never serialized or supplied by a model.
 	continuationReview string
-	Id                 string
-	Method             HarnessUiKind
+	// What that review is over, to tell a person asked again what changed.
+	continuationFacts []harnessYesFact
+	Id                string
+	Method            HarnessUiKind
 	// A dialog's title, a confirm's message, a select's options, an input's placeholder.
 	Title       string
 	Message     string
@@ -287,9 +290,11 @@ type harnessUiPending struct {
 	runId   Id
 	agentId Id
 	request *HarnessUiRequest
-	done    chan struct{}
-	once    sync.Once
-	answer  *HarnessUiResponse
+	// the agent's last seq before the request went out, so a watch that starts after it brings the request
+	beforeSeq uint64
+	done      chan struct{}
+	once      sync.Once
+	answer    *HarnessUiResponse
 }
 
 // Publish the first answer exactly once before waking the waiter.
@@ -444,6 +449,9 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	}
 
 	pending := &harnessUiPending{runId: runId, agentId: agentId, request: &asked, done: make(chan struct{})}
+	if self.harness != nil && self.harness.stamper != nil {
+		pending.beforeSeq = self.harness.stamper.seqOf(agentId)
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -492,6 +500,9 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 		wait.Row = request.waitRow
 	}
 	wait.pausesRun = request.pausesRun
+	if request.waitHolds != "" {
+		wait.Holds = request.waitHolds
+	}
 	if request.waitCall != "" {
 		wait.CallId = request.waitCall
 		wait.Holds = HarnessWaitHoldsCall

@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -192,6 +195,49 @@ func TestHarnessParallelKeys(t *testing.T) {
 	}
 }
 
+// A call still holds its keys as the run shows its end, so no call behind it can be shown to end first.
+func TestHarnessParallelKeysPastEnd(t *testing.T) {
+	const path = `{"path":"a.txt"}`
+	ids := []string{"read", "first", "second"}
+	tools := map[string]*HarnessToolSpec{}
+	for name, tier := range map[string]string{"read": HarnessToolTierRead, "write": HarnessToolTierWrite} {
+		tools[name] = harnessLoopTool(name, "", tier, func(context.Context, []byte) (*HarnessToolResult, error) {
+			return &HarnessToolResult{Text: "done", Trust: HarnessToolTrusted}, nil
+		})
+	}
+	// called one event at a time
+	queue, held := (*harnessKeyQueue)(nil), []string{}
+	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		var callId string
+		if event.Type != HarnessEventToolExecutionEnd || !event.Decode("toolCallId", &callId) {
+			return
+		}
+		queue.stateLock.Lock()
+		defer queue.stateLock.Unlock()
+		if slices.ContainsFunc(queue.active, func(claim *harnessKeyClaim) bool { return claim.callId == callId }) {
+			held = append(held, callId)
+		}
+	}})
+	agent := world.agent(t, nil)
+	queue = &agent.(*harnessAgent).workspaceRef.keyQueue
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{ids[0], "read", path}, [3]string{ids[1], "write", path}, [3]string{ids[2], "write", path}),
+		harnessTextCall("done"))
+	harnessPromptIdle(t, agent, "read a file and write it twice")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(held, ids) {
+		t.Fatalf("only %q held their keys as their ends came", held)
+	}
+	queue.stateLock.Lock()
+	defer queue.stateLock.Unlock()
+	if len(queue.active) != 0 {
+		t.Fatalf("%d calls hold keys after the turn", len(queue.active))
+	}
+}
+
 // Two overlapping questions produce distinct receipts, and an answer after settlement resumes exactly once.
 func TestHarnessParallelQuestionAfterTurn(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
@@ -348,6 +394,14 @@ func TestHarnessParkedRepositoryUseWithdrawn(t *testing.T) {
 	}
 }
 
+// A raise's effect at the broker.
+type harnessTestRaiseEffect func() ([]byte, error)
+
+// Runs the function it is.
+func (self harnessTestRaiseEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	return self()
+}
+
 // Like the gate, keep a separate approval for each distinct canonical payload.
 type harnessTestPayloadGate struct {
 	stateLock sync.Mutex
@@ -403,6 +457,86 @@ func TestHarnessParallelParkedChangedFile(t *testing.T) {
 		t.Fatalf("approved action %+v, effects %+v", got, network.effects)
 	}
 	log.until(t, HarnessEventAgentSettled)
+}
+
+// An approved raise of the agent's budget runs once on its first approval, though its detail is sealed afresh each time
+// the raise is made.
+func TestHarnessParallelParkedBudgetRaise(t *testing.T) {
+	registered := computeBudgetRaiseEffectSource
+	t.Cleanup(func() { computeBudgetRaiseEffectSource = registered })
+	const amountNanoUsd = 5_000_000_000
+	var stateLock sync.Mutex
+	raised := [][]byte{}
+	computeBudgetRaiseEffectSource = func(client *ComputeClient, action *StoredCanonicalAction) SidecarEffect {
+		return harnessTestRaiseEffect(func() ([]byte, error) {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			raised = append(raised, action.Bytes)
+			return proto.Marshal(&protocol.ComputeBudgetRaiseAnswer{ApprovalId: NewId().Bytes(), Period: approvalComputeBudgetPeriodDay,
+				Amount: amountNanoUsd, ExpireMs: 1_795_651_200_000})
+		})
+	}
+	approvals := newHarnessTestApprovals()
+	gate := &harnessTestPayloadGate{gate: &harnessTestGate{approvals: approvals}, ids: map[[sha256.Size]byte]Id{}}
+	tool := &computeHarnessTool{tools: NewComputeTools(newTestComputeToolHost(t, ComputeAccountStateActive)), name: HarnessToolComputeBudgetRaise}
+	spec := harnessTestSpec(tool, true, HarnessProfileLocal)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{Gate: gate, Approvals: approvals})
+	gate.gate.runs = world.runs
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"raise", spec.Name, `{"period":"day","amount_usd":5,"reason":"two more runs"}`}),
+		harnessTextCall("waiting"), harnessTextCall("complete"))
+	harnessPromptIdle(t, agent, "build it")
+	parked := log.until(t, HarnessEventCallParked)
+	asked := parked[len(parked)-1].ParkedCall()
+	log.until(t, HarnessEventAgentSettled)
+	approvals.decide(asked.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	resumed := log.until(t, HarnessEventCallResumed)
+	if got := resumed[len(resumed)-1].ParkedCall(); got == nil || got.Outcome != HarnessParkedRan || got.ApprovalId != asked.ApprovalId {
+		t.Fatalf("the approved raise came out as %+v", got)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	stateLock.Lock()
+	defer stateLock.Unlock()
+	if len(raised) != 1 || len(gate.ids) != 1 || gate.ids[sha256.Sum256(raised[0])] != asked.ApprovalId {
+		t.Fatalf("%d raises over %d approvals", len(raised), len(gate.ids))
+	}
+}
+
+// Another amount is another raise, which the approval of the first does not cover.
+func TestComputeBudgetRaiseAgainKeepsItsAction(t *testing.T) {
+	registered := computeBudgetRaiseEffectSource
+	t.Cleanup(func() { computeBudgetRaiseEffectSource = registered })
+	computeBudgetRaiseEffectSource = func(*ComputeClient, *StoredCanonicalAction) SidecarEffect { return &testComputeEffect{} }
+	tool := &computeHarnessTool{tools: NewComputeTools(newTestComputeToolHost(t, ComputeAccountStateActive)), name: HarnessToolComputeBudgetRaise}
+	call := &HarnessCall{agentId: NewId(), profile: HarnessProfileLocal}
+	outward := func(call *HarnessCall, arguments string) *StoredCanonicalAction {
+		t.Helper()
+		request, err := tool.Outward(t.Context(), call, []byte(arguments))
+		if err != nil {
+			t.Fatalf("raise by %s: %v", arguments, err)
+		}
+		return request.Action
+	}
+	const asked = `{"period":"day","amount_usd":5,"reason":"two more runs"}`
+	first := outward(call, asked)
+	if fresh := outward(call, asked); bytes.Equal(fresh.Bytes, first.Bytes) {
+		t.Fatal("a second raise sealed the same bytes, so this test shows nothing")
+	}
+	call.parkedAction = first
+	if again := outward(call, asked); !bytes.Equal(again.Bytes, first.Bytes) {
+		t.Fatal("the raise made again is not the one the person saw")
+	}
+	other := &HarnessCall{agentId: NewId(), profile: HarnessProfileLocal, parkedAction: first}
+	for name, action := range map[string]*StoredCanonicalAction{
+		"amount": outward(call, `{"period":"day","amount_usd":6,"reason":"two more runs"}`),
+		"period": outward(call, `{"period":"month","amount_usd":5,"reason":"two more runs"}`),
+		"agent":  outward(other, asked),
+	} {
+		if bytes.Equal(action.Bytes, first.Bytes) {
+			t.Errorf("a raise of another %s passed as the first", name)
+		}
+	}
 }
 
 // A dialog decision from an earlier check cannot confirm a different target.
@@ -467,6 +601,88 @@ func TestHarnessParallelParkedDialogChanged(t *testing.T) {
 	if applied != "second target" {
 		t.Fatalf("applied %q", applied)
 	}
+}
+
+// An acknowledgment store the test's person acknowledges in.
+type testHarnessDisclosureAcks struct {
+	acknowledged chan struct{}
+}
+
+// Waits for the person's acknowledgment, or for ctx.
+func (self *testHarnessDisclosureAcks) Await(ctx context.Context, id string, version uint32) error {
+	select {
+	case <-self.acknowledged:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// A call that needs a disclosure parks on it, runs once it is acknowledged, and at its expiry fails with the code.
+func TestHarnessParallelParkedDisclosure(t *testing.T) {
+	for _, acknowledged := range []bool{true, false} {
+		acks := &testHarnessDisclosureAcks{acknowledged: make(chan struct{})}
+		tool := harnessLoopTool("harness_run", "", HarnessToolTierWrite, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			select {
+			case <-acks.acknowledged:
+				return &HarnessToolResult{Text: "sent", Trust: HarnessToolTrusted}, nil
+			default:
+			}
+			call, _ := HarnessCallFromContext(ctx)
+			return nil, call.askDisclosure(ctx, &DisclosureRequiredError{Id: "harness:claude", Version: 1, Scope: ComputeDisclosureScopePerson})
+		})
+		settings := DefaultHarnessSettings()
+		world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"harness_run": tool}, &HarnessArgs{Settings: settings, Acks: acks})
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+		world.router.script(harnessToolsCall([3]string{"task", "harness_run", `{}`}), harnessTextCall("Waiting on you."), harnessTextCall("Done."))
+		harnessPromptIdle(t, agent, "Send the task.")
+		events := log.until(t, HarnessEventAgentSettled)
+		if !slices.ContainsFunc(events, func(event *HarnessEvent) bool { return event.Type == HarnessEventUiRequest }) {
+			log.until(t, HarnessEventUiRequest)
+		}
+		parked := world.harness.ParkedCalls(agent.Run().Id())
+		if len(parked) != 1 || parked[0].Row != "K-1" || parked[0].ApprovalId != (Id{}) {
+			t.Fatalf("the run left %d calls parked", len(parked))
+		}
+		outcome, want := HarnessParkedRan, "it was approved and ran"
+		if acknowledged {
+			close(acks.acknowledged)
+		} else {
+			outcome, want = HarnessParkedExpired, "disclosure_required: nobody acknowledged it"
+			world.clock.Advance(settings.ParkedCallTimeout)
+		}
+		events = log.until(t, HarnessEventCallResumed)
+		if resumed := events[len(events)-1].ParkedCall(); resumed == nil || resumed.Id != parked[0].Id || resumed.Outcome != outcome {
+			t.Fatalf("the parked call came out as %+v", resumed)
+		}
+		if text := testHarnessDelivered(log.until(t, HarnessEventAgentSettled)); !strings.Contains(text, want) {
+			t.Fatalf("the agent was told %q", text)
+		}
+		// a day later the run's limit is past, so the message alone arrives
+		callCount := 2
+		if acknowledged {
+			callCount++
+		}
+		if made := len(world.router.made()); made != callCount {
+			t.Fatalf("acknowledged=%t: the model was asked %d times", acknowledged, made)
+		}
+	}
+}
+
+// The text of the last message delivered to the agent in events, or none.
+func testHarnessDelivered(events []*HarnessEvent) string {
+	text := ""
+	for _, event := range events {
+		if event.Type != HarnessEventMessageEnd {
+			continue
+		}
+		if message := event.Message(); message != nil && message.Role() == HarnessPiRoleUser {
+			text = message.Text()
+		}
+	}
+	return text
 }
 
 // A row is required even if the operation is already ready. The meter counts
@@ -593,6 +809,22 @@ func TestHarnessParallelNestedKeys(t *testing.T) {
 		{toolA: "read", argsA: `{"path":"a"}`, toolB: harnessToolBash, argsB: `{"command":"cat x | tee a"}`, conflict: true},
 		{toolA: "read", argsA: `{"path":"x"}`, toolB: harnessToolBash, argsB: `{"command":"cat x | wc -c"}`},
 		{toolA: "read", argsA: `{"path":"x"}`, toolB: harnessToolBash, argsB: `{"command":"find . -delete"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd shards/01 && make test"}`, toolB: harnessToolBash, argsB: `{"command":"cd shards/02 && make test"}`},
+		{toolA: harnessToolBash, argsA: `{"command":"cd shards/01 && make test"}`, toolB: harnessToolBash, argsB: `{"command":"cd shards/01 && make vet"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd shards/01 && make test"}`, toolB: "write", argsB: `{"path":"shards/01/case.go"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd shards/01 && make test"}`, toolB: harnessToolBash, argsB: `{"command":"make build"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd shards/01 && cat out > ../02/in"}`, toolB: "read", argsB: `{"path":"shards/02/in"}`, conflict: true},
+		// git reads and writes the whole repository from any directory of it
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git checkout main"}`, toolB: "write", argsB: `{"path":"api/x.go"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git add . && git commit -m a"}`, toolB: harnessToolBash, argsB: `{"command":"cd api && git add . && git commit -m b"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && bash -c 'git stash'"}`, toolB: "write", argsB: `{"path":"api/x.go"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && make test; git stash"}`, toolB: harnessToolBash, argsB: `{"command":"cd api && make test"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git status"}`, toolB: "write", argsB: `{"path":"api/x.go"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git diff | head"}`, toolB: harnessToolBash, argsB: `{"command":"cd api && make test"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git status"}`, toolB: harnessToolBash, argsB: `{"command":"cd api && git log"}`},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git status"}`, toolB: "read", argsB: `{"path":"api/x.go"}`},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git diff > out.patch"}`, toolB: "read", argsB: `{"path":"web/out.patch"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git diff > out.patch"}`, toolB: "read", argsB: `{"path":"out.patch"}`},
 		{toolA: "calendar_list", argsA: `{"calendar":"a"}`, toolB: "calendar_add", argsB: `{"calendar":"b"}`},
 		{toolA: "calendar_list", argsA: `{}`, toolB: "calendar_add", argsB: `{"calendar":"b"}`, conflict: true},
 		{toolA: "service_call", argsA: `{"connection":"a","method":"GET"}`, toolB: "service_call", argsB: `{"connection":"a","method":"POST"}`, conflict: true},
@@ -607,6 +839,109 @@ func TestHarnessParallelNestedKeys(t *testing.T) {
 		if ab != sample.conflict || ba != sample.conflict {
 			t.Errorf("keys %v and %v conflict %v / %v", a, b, ab, ba)
 		}
+	}
+}
+
+// A question that waited past its timeout is decided in a later message, and the prompt that hears of it lists the
+// decision at its end, mid-turn or as the follow-up that resumes the run.
+func TestHarnessParallelQuestionTimeoutListsItsDecision(t *testing.T) {
+	for _, working := range []bool{true, false} {
+		settings := DefaultHarnessSettings()
+		settings.QuestionTimeout = settings.Deadline.Default / 2
+		world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+		held := harnessTextCall("Still working.")
+		if working {
+			held.release = make(chan struct{})
+		}
+		world.router.script(harnessToolsCall([3]string{"late", HarnessToolAskPerson, testHarnessAskArguments}), held, harnessTextCall("Went with text."))
+		harnessPromptIdle(t, agent, "Prepare the report.")
+		if working {
+			for range 2 {
+				select {
+				case <-world.router.called:
+				case <-t.Context().Done():
+					t.Fatal(t.Context().Err())
+				}
+			}
+		} else {
+			log.until(t, HarnessEventAgentSettled)
+		}
+		world.clock.Advance(settings.QuestionTimeout)
+		log.until(t, HarnessEventQuestionAnswered)
+		if working {
+			log.until(t, HarnessEventQueueUpdate)
+			close(held.release)
+		}
+		var decisions []HarnessQuestionDecision
+		for _, event := range log.until(t, HarnessEventAgentSettled) {
+			if event.Type == HarnessEventAgentEnd {
+				event.Decode(harnessQuestionDecisionsMember, &decisions)
+			}
+		}
+		calls := world.router.made()
+		messages := calls[len(calls)-1].Messages
+		if len(calls) != 3 || !strings.Contains(messages[len(messages)-1].Text(), "Decided for you: How should the report be delivered?: Text") {
+			t.Fatalf("working=%t: the model heard %q in call %d", working, messages[len(messages)-1].Text(), len(calls))
+		}
+		if len(decisions) != 1 || decisions[0].Source != HarnessQuestionTimeout ||
+			decisions[0].Text() != "Decided for you: How should the report be delivered?: Text" {
+			t.Fatalf("working=%t: the prompt listed %+v", working, decisions)
+		}
+	}
+}
+
+// How often events open and close the wait on the person's answer.
+func testHarnessQuestionWaits(events []*HarnessEvent) (openCount int, closeCount int) {
+	for _, event := range events {
+		if wait := event.Wait(); wait != nil && wait.Row == "K-95" {
+			if wait.Phase == HarnessWaitPhaseStart {
+				openCount++
+			} else {
+				closeCount++
+			}
+		}
+	}
+	return openCount, closeCount
+}
+
+// The run's limit passes while its question waits: the one wait stays open, and a late answer
+// takes the run on (§33.5, §36.6).
+func TestHarnessParallelQuestionOutlivesRunLimit(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	world.router.script(harnessToolsCall([3]string{"late", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Waiting on you."),
+		harnessTextCall("Sent as text."))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventAgentSettled)
+	pending := world.harness.PendingQuestions(agent.Id(), agent.Run().Id())
+	if len(pending) != 1 {
+		t.Fatalf("the run left %d questions", len(pending))
+	}
+	world.clock.Advance(3 * settings.Deadline.Default)
+	if err := world.harness.AnswerQuestion(agent.Id(), agent.Run().Id(), &HarnessQuestionResponse{Id: pending[0].Id,
+		Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{0}}}}); err != nil {
+		t.Fatalf("answer after the run's limit: %v", err)
+	}
+	late := log.until(t, HarnessEventAgentSettled)
+	events = append(events, late...)
+	if openCount, closeCount := testHarnessQuestionWaits(events); openCount != 1 || closeCount != 1 {
+		t.Fatalf("the question's wait opened %d times and closed %d times", openCount, closeCount)
+	}
+	if text := testHarnessDelivered(late); !strings.Contains(text, "The person answered: How should the report be delivered?: Text") {
+		t.Fatalf("the agent was told %q", text)
+	}
+	calls := world.router.made()
+	if len(calls) != 3 {
+		t.Fatalf("the model was asked %d times", len(calls))
+	}
+	if heard := calls[2].Messages[len(calls[2].Messages)-1].Text(); !strings.Contains(heard, "The person answered: How should the report be delivered?: Text") {
+		t.Fatalf("the model heard %q", heard)
 	}
 }
 
@@ -813,6 +1148,34 @@ func TestHarnessDeadlineWithdrawsOnlyReplacement(t *testing.T) {
 	call.toolCallId = "unrelated"
 	if call.mayReserve(after.ApprovalId) || !call.mayReserve(NewId()) {
 		t.Fatal("approval retirement was not specific to the retired request")
+	}
+}
+
+// A wall clock set back while the timer counts makes the timer end before the clock reads the deadline. The call still
+// ends at the deadline.
+func TestHarnessDeadlineOutlastsAClockSetBack(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	expired := make(chan struct{})
+	timer := agent.watchLater(func() { close(expired) })
+	defer timer.close()
+	due := agent.deadlineSnapshot(world.clock.Now()).Due
+	world.clock.Advance(due.Add(-time.Millisecond).Sub(world.clock.Now()))
+	agent.deadline.lock.Lock()
+	timer.stop()
+	agent.deadline.lock.Unlock()
+	timer.expire()
+	select {
+	case <-expired:
+		t.Fatal("the call ended before the clock read the deadline")
+	default:
+	}
+	world.clock.Advance(time.Millisecond)
+	select {
+	case <-expired:
+	case <-t.Context().Done():
+		t.Fatal("the call went on past the deadline")
 	}
 }
 

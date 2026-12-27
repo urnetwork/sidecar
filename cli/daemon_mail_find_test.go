@@ -22,7 +22,7 @@ func TestUrMailFind(t *testing.T) {
 		reply.LeftOut == nil || !reply.LeftOut.Text || reply.LeftOut.BeforeMillis != 7 {
 		t.Errorf("it answered %+v", reply)
 	}
-	if args := client.found[0]; len(client.found) != 1 || len(args.RepoIds) != 1 || args.RepoIds[0] != repoId || args.SinceMillis != 5 || !args.Older {
-		t.Errorf("it was asked %+v", client.found)
+	if args := client.finds[0]; len(client.finds) != 1 || len(args.RepoIds) != 1 || args.RepoIds[0] != repoId || args.SinceMillis != 5 || !args.Older {
+		t.Errorf("it was asked %+v", client.finds)
 	}
 }

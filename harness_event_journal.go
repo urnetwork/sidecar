@@ -9,6 +9,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"sort"
@@ -135,6 +136,30 @@ func harnessEventJournalTake(reads []harnessEventJournalRead, eventCount int, by
 	taken = slices.Clone(reads[:count])
 	clear(reads[:count])
 	return taken, reads[count:]
+}
+
+// Replaces each retained entry with what rewrite makes of its event, or drops one it makes nothing of. The sequences stay,
+// so a reader's cursor still stands. The bytes a reader already took are its own.
+func (self *harnessEventJournal) rewrite(rewrite func(encoded json.RawMessage) json.RawMessage) {
+	kept := make([]harnessEventJournalEntry, 0, len(self.events))
+	self.byteCount = 0
+	for _, entry := range self.events {
+		encoded := entry.json
+		if entry.run != nil {
+			// a delta always encodes: its members did when it came
+			encoded, _ = entry.run.event().Json()
+		}
+		rewritten := rewrite(encoded)
+		if rewritten == nil {
+			continue
+		}
+		if entry.run == nil || !bytes.Equal(rewritten, encoded) {
+			entry.json, entry.run = rewritten, nil
+		}
+		kept = append(kept, entry)
+		self.byteCount += entry.byteCount()
+	}
+	self.events = kept
 }
 
 // Reads after the requested sequence, limited to one page with its first event always included. The caller reads

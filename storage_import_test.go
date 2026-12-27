@@ -11,6 +11,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,7 +94,7 @@ func TestStorageImportChecksWholeAndRestores(t *testing.T) {
 	if err != nil || !proto.Equal(tip, offer.Reader.Manifest().GetTip()) {
 		t.Fatalf("the restored log is at %v: %v", tip, err)
 	}
-	// a store with content of its own takes a merge, which refuses before any write
+	// a store with content of its own takes no restore, which refuses before any write
 	other := newStorageExportTestBackend(t, store.clock, nil)
 	storageExportTestPut(t, other, "seg/own/1", []byte("its own"))
 	if _, err := offer.RestoreInto(ctx, other); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) {
@@ -108,20 +110,16 @@ func TestStorageImportChecksWholeAndRestores(t *testing.T) {
 			t.Fatalf("the refused restore into the store with %s wrote: %d objects", name, len(got))
 		}
 	}
-	if err := offer.MergeInto(ctx, sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland}); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) {
-		t.Fatalf("a merge: %v", err)
-	}
 	// an import never changes the export it reads
 	if after := storageExportTestTree(t, root); !mapsEqual(before, after) {
 		t.Fatal("the import changed the export")
 	}
 }
 
-// What a restore refuses before any write, though the export checks: one whose head lists path-epoch sources, since its
-// index entries' states ride in metadata no export carries, and a reader not checked whole.
-func TestStorageImportRestoreRefusals(t *testing.T) {
-	ctx := context.Background()
-	store := newStorageExportTestStore(t)
+// Gives the store's ref a head in path epoch 2 that lists epoch 1 as a source, and answers its entry's key at path in
+// epoch.
+func storageImportTestSources(t *testing.T, store *storageExportTestStore) func(epoch uint64, path string) string {
+	t.Helper()
 	head, err := proto.Marshal(&protocol.EvsHead{
 		Version: 4, Chain: bytes.Repeat([]byte{4}, 32),
 		PathEpoch: &protocol.EvsPathEpoch{Current: 2, Sources: []*protocol.EvsEpochSource{{Epoch: 1, MapSha256: bytes.Repeat([]byte{1}, 32)}}},
@@ -130,6 +128,132 @@ func TestStorageImportRestoreRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	storageExportTestPut(t, store.backend, store.headKey(), head)
+	return func(epoch uint64, path string) string {
+		return fmt.Sprintf("idx/%s/%s/%020d%s.e", sidecar.EvsKeyId(store.repoId), sidecar.EvsKeyId(store.refId), epoch, path)
+	}
+}
+
+// An export taken while a head lists path-epoch sources, as after a removed device's last read, restores whole: each
+// index entry comes back with its state, by which a removed path does not read again from its source epoch.
+func TestStorageImportRestoresEntryStates(t *testing.T) {
+	ctx := context.Background()
+	store := newStorageExportTestStore(t)
+	entryKey := storageImportTestSources(t, store)
+	cluster, err := store.backend.BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]string{
+		entryKey(1, "/aa"): "", entryKey(2, ""): "carried:1", entryKey(2, "/aa"): "removed", entryKey(2, "/bb"): "fresh",
+	}
+	for key, state := range states {
+		var options *sidecar.BlobPutOptions
+		if state != "" {
+			options = &sidecar.BlobPutOptions{Metadata: map[string]string{sidecar.EvsEntryStateMetadataKey: state}}
+		}
+		if _, err := cluster.PutIfNoneMatch(ctx, key, []byte("entry "+key), options); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := t.TempDir()
+	if _, err := store.export(t, root, 0); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := storageImportTestCheck(t, root, &sidecar.StorageExportCheck{NetworkId: store.networkId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := newStorageExportTestBackend(t, store.clock, nil)
+	exported := storageExportTestLive(t, store.backend)
+	if written, err := offer.RestoreInto(ctx, destination); err != nil || written != int64(len(exported)) {
+		t.Fatalf("the restore wrote %d of %d objects: %v", written, len(exported), err)
+	}
+	if got := storageExportTestLive(t, destination); !mapsEqual(got, exported) {
+		t.Fatal("the restored store is not the export's")
+	}
+	restored, err := destination.BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, state := range states {
+		info, err := restored.Head(ctx, key)
+		if err != nil || info.Metadata[sidecar.EvsEntryStateMetadataKey] != state {
+			t.Fatalf("%s came back with %+v, not the state %q: %v", key, info, state, err)
+		}
+	}
+	if written, err := offer.RestoreInto(ctx, destination); err != nil || written != 0 {
+		t.Fatalf("the rerun wrote %d objects: %v", written, err)
+	}
+	// the same bytes with another state are not the export's entry
+	other := newStorageExportTestBackend(t, store.clock, nil)
+	storageExportTestPut(t, other, entryKey(2, "/aa"), []byte("entry "+entryKey(2, "/aa")))
+	if written, err := offer.RestoreInto(ctx, other); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) || written != 0 {
+		t.Fatalf("a restore over an entry with no state wrote %d objects: %v", written, err)
+	}
+}
+
+// An export's folder that runs opened before each file it opens.
+type storageImportTestFolder struct {
+	sidecar.StorageFolder
+	opened func()
+}
+
+func (self *storageImportTestFolder) OpenFile(name string) (io.ReadCloser, int64, error) {
+	self.opened()
+	return self.StorageFolder.OpenFile(name)
+}
+
+// An entry with the export's bytes and another state that comes to the destination once the restore writes ends it, as one
+// that stood there before does.
+func TestStorageImportStopsAtAnotherEntryStateMadeMeanwhile(t *testing.T) {
+	ctx := t.Context()
+	store := newStorageExportTestStore(t)
+	entryKey := storageImportTestSources(t, store)
+	cluster, err := store.backend.BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := entryKey(2, "/aa")
+	content := []byte("entry " + key)
+	options := &sidecar.BlobPutOptions{Metadata: map[string]string{sidecar.EvsEntryStateMetadataKey: "removed"}}
+	if _, err := cluster.PutIfNoneMatch(ctx, key, content, options); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if _, err := store.export(t, root, 0); err != nil {
+		t.Fatal(err)
+	}
+	directory, err := sidecar.NewStorageDirFolder(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := &storageImportTestFolder{StorageFolder: directory, opened: func() {}}
+	offer, err := sidecar.ImportStorageCheck(ctx, folder, &sidecar.StorageExportCheck{NetworkId: store.networkId},
+		&sidecar.StorageExportSettings{PageCount: 3, CopyByteCount: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(offer.Reader.Close)
+	destination := newStorageExportTestBackend(t, store.clock, nil)
+	madeCount := 0
+	folder.opened = func() {
+		if madeCount == 0 {
+			storageExportTestPut(t, destination, key, content)
+		}
+		madeCount += 1
+	}
+	if _, err := offer.RestoreInto(ctx, destination); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) || madeCount == 0 {
+		t.Fatalf("a restore beside an entry with no state, %d files opened: %v", madeCount, err)
+	}
+}
+
+// What a restore refuses before any write, though the export checks: one with an index entry that lacks the state its
+// head's path-epoch sources call for, and a reader not checked whole.
+func TestStorageImportRestoreRefusals(t *testing.T) {
+	ctx := context.Background()
+	store := newStorageExportTestStore(t)
+	entryKey := storageImportTestSources(t, store)
+	storageExportTestPut(t, store.backend, entryKey(2, "/aa"), []byte("an entry with no state"))
 	root := t.TempDir()
 	result, err := store.export(t, root, 0)
 	if err != nil {
@@ -141,7 +265,7 @@ func TestStorageImportRestoreRefusals(t *testing.T) {
 	}
 	destination := newStorageExportTestBackend(t, store.clock, nil)
 	if written, err := offer.RestoreInto(ctx, destination); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) || written != 0 {
-		t.Fatalf("a restore of a head listing sources wrote %d objects: %v", written, err)
+		t.Fatalf("a restore of an entry without its state wrote %d objects: %v", written, err)
 	}
 	folder, err := sidecar.NewStorageDirFolder(root)
 	if err != nil {
@@ -204,6 +328,11 @@ func TestStorageImportRefusesBeforeAnyWrite(t *testing.T) {
 		"a changed size": {damage: rewrite(segment, func(content []byte) []byte { return content[:len(content)-1] })},
 		"a missing object": {damage: func(t *testing.T) {
 			if err := os.Remove(path(segment)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"an added object": {damage: func(t *testing.T) {
+			if err := os.WriteFile(path(segment+"-added"), []byte("an object no list names"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -291,8 +420,13 @@ func TestStorageImportRefusesBeforeAnyWrite(t *testing.T) {
 			t.Fatalf("%s: the refused import changed the export", name)
 		}
 	}
-	// and with no damage it checks
+	// and with no damage it checks, beside what an operating system leaves on a disk
 	restore()
+	for _, name := range []string{".DS_Store", "._manifest"} {
+		if err := os.WriteFile(path(name), []byte("not the export's"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := storageImportTestCheck(t, root, check); err != nil {
 		t.Fatal(err)
 	}

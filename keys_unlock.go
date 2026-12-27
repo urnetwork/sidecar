@@ -406,6 +406,72 @@ func unlockStoreItemName(instanceId Id, storeGeneration uint64) string {
 	return fmt.Sprintf("%s%s/%d", unlockStoreItemPrefix, instanceId, storeGeneration)
 }
 
+// The key store's items that may hold W for the instance whose state is in backend, none where no instance is there:
+// the generation unlock.wrap names, and the ones beside it a cut-off rotation leaves. ur uninstall-daemon --purge
+// deletes them, since a key store is not in the folder it then removes (§5.8, §5.9).
+func SidecarUnlockItemNames(backend SidecarStoreBackend, settings *SidecarKeychainSettings) ([]string, error) {
+	encoded, err := readBackendFile(backend, stateJsonPath, settings.StateJsonMaxByteCount)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	document, err := decodeStateDocument(encoded)
+	if err != nil {
+		return nil, err
+	}
+	generation := uint64(unlockFirstStoreGeneration)
+	encoded, err = readBackendFile(backend, unlockWrapPath, unlockWrapMaxByteCount)
+	if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, err
+	}
+	if err == nil {
+		wrap, err := decodeUnlockWrap(encoded)
+		if err != nil {
+			return nil, err
+		}
+		if wrap.store != nil {
+			generation = wrap.store.generation
+		}
+	}
+	names := []string{}
+	for at := max(unlockFirstStoreGeneration, generation-1); at <= generation+1; at += 1 {
+		names = append(names, unlockStoreItemName(document.InstanceId, at))
+	}
+	return names, nil
+}
+
+// Whether a key store wraps the U of the instance whose state is in backend. A host that can no longer reach that key
+// store hands the instance one that answers Failed, never none and never another, whose Absent would read as the loss of
+// U (D-CORE-15).
+func SidecarKeyStoreWrapsUnlockKey(backend SidecarStoreBackend) (bool, error) {
+	encoded, err := readBackendFile(backend, unlockWrapPath, unlockWrapMaxByteCount)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	wrap, err := decodeUnlockWrap(encoded)
+	if err != nil {
+		return false, err
+	}
+	return wrap.store != nil, nil
+}
+
+// Whether a pass opens this instance's U on this device, one that a key store opens too among them, so that a change needs
+// it.
+func (self *SidecarInstance) PassSet() (bool, error) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	wrap, err := self.readUnlockWrap()
+	if err != nil {
+		return false, err
+	}
+	return wrap != nil && wrap.pass != nil, nil
+}
+
 // Reads unlock.wrap. nil with no error means it is not there.
 func (self *SidecarInstance) readUnlockWrap() (*unlockWrap, error) {
 	encoded, err := readBackendFile(self.backend, unlockWrapPath, unlockWrapMaxByteCount)
@@ -489,6 +555,7 @@ func (self *SidecarInstance) unlockWithLock(passphrase []byte) error {
 	if self.keyStore != nil {
 		value, status = self.keyStore.GetSecret(unlockStoreItemName(self.currentDocument().InstanceId, storeGeneration))
 		defer clear(value)
+		self.noteStoreAnswer(status)
 	}
 	switch status {
 	case SidecarKeyStorePresent:
@@ -725,7 +792,9 @@ func (self *SidecarInstance) createUnlockKeyWithLock(passphrase []byte) error {
 	}
 	if self.keyStore != nil {
 		itemName := unlockStoreItemName(self.currentDocument().InstanceId, wrap.store.generation)
-		switch self.keyStore.PutSecret(itemName, storeKey) {
+		status := self.keyStore.PutSecret(itemName, storeKey)
+		self.noteStoreAnswer(status)
+		switch status {
 		case SidecarKeyStoreOk:
 		case SidecarKeyStoreLocked:
 			return self.settle(SidecarInstanceLocked, ErrSidecarStoreLocked)
@@ -751,6 +820,8 @@ func (self *SidecarInstance) openWithLock(wrap *unlockWrap, unlockKey []byte) er
 	}()
 	self.touchAsked()
 	self.personLocked.Store(false)
+	self.autoLocked.Store(false)
+	self.storeRefusal.Set(SidecarKeyStoreOk)
 	self.state.Set(SidecarInstanceOpen)
 	self.forgetLostUnlocksWithLock()
 	return nil
@@ -835,17 +906,6 @@ func (self *SidecarInstance) ChangePass(oldPassphrase []byte, newPassphrase []by
 	}()
 	testHookBarrier("keys.change_pass.after", "")
 	return err
-}
-
-// Whether a pass opens the keychain on this device, so that a change needs it.
-func (self *SidecarInstance) PassSet() (bool, error) {
-	self.operationLock.Lock()
-	defer self.operationLock.Unlock()
-	wrap, err := self.readUnlockWrap()
-	if err != nil {
-		return false, err
-	}
-	return wrap != nil && wrap.pass != nil, nil
 }
 
 // See ChangePass. The U wrapped is the one the file names, so a pass set after a rotation's write failed

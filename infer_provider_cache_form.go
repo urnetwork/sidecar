@@ -21,6 +21,21 @@ import (
 // The wire name of an explicit Responses marker.
 const inferCacheBreakpointMember = "prompt_cache_breakpoint"
 
+// Responses' shortest lifetime, and a breakpoint that asks for it.
+const (
+	inferCacheBreakpointTtl    = "30m"
+	inferCacheBreakpointMarker = `{"ttl":"` + inferCacheBreakpointTtl + `"}`
+)
+
+// Whether a harness's own breakpoint asks for more than the shortest lifetime.
+// One that does not read counts as one that does.
+func inferCacheBreakpointLonger(marker string) bool {
+	breakpoint := struct {
+		Ttl string `json:"ttl"`
+	}{}
+	return json.Unmarshal([]byte(marker), &breakpoint) != nil || breakpoint.Ttl != "" && breakpoint.Ttl != inferCacheBreakpointTtl
+}
+
 // Limits and dates pinned by the provider's API.
 type InferCacheFormSettings struct {
 	// At most four writes, including an automatic top-level marker. Zero disables writes.
@@ -82,10 +97,17 @@ type inferCacheEffort struct {
 type inferCacheBlock struct {
 	fields map[string]any
 	marker string
+	// a block of the system text, which every agent of a run opens with
+	leading bool
 }
 
 // Applies exactly the caller's marks at the gateway. For the Harness, marks the
 // last head block, last summary and tail, plus a previous tail beyond lookback.
+// A program's head runs past its system text, which is all of it that the
+// agents its runs launch share (D-CACHE-5, D-CACHE-12). A marked cache keeps
+// entries only at markers, so the system text's end takes a mark that is left,
+// or a launched agent would read nothing of the run that launched it.
+// A keep-alive ping marks only the head it renews (§50.9).
 // The receipt and the recorded request never acquire any of these fields.
 func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*inferCacheBlock, head int, summary int, prior int, remaining int) error {
 	request := args.Call.Request
@@ -97,12 +119,25 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 		}
 	}
 	tail := len(blocks) - 1
+	// the system text's last block
+	shared := -1
 	selected := make(map[int]bool)
+	// On an account URnetwork pays for, a harness's own breakpoint keeps its place and not a lifetime whose price the
+	// usage would not show (§50.10).
+	shortest := gateway && self.Api == InferApiResponses && !self.PersonalAccount && !inferQuoteCache(args.Call.Entry, false, true).settlesLonger(self.Api)
 	if !gateway {
 		if tail-prior < self.Settings.LookbackBlockCount {
 			prior = -1
 		}
-		for _, index := range []int{head, summary, tail, prior} {
+		for shared+1 < len(blocks) && blocks[shared+1].leading {
+			shared += 1
+		}
+		places := []int{head, summary, tail, prior, shared}
+		if request.cachePing != nil {
+			// A mark on a renewal's own last word would be the entry its next one reads, and the head's would lapse.
+			places = []int{head}
+		}
+		for _, index := range places {
 			if index >= 0 && index <= tail && len(selected) < remaining {
 				selected[index] = true
 			}
@@ -124,9 +159,10 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 		value := json.RawMessage(`{"type":"ephemeral"}`)
 		if self.Api == InferApiResponses {
 			member = inferCacheBreakpointMember
-			value = json.RawMessage(`{"ttl":"30m"}`)
+			value = json.RawMessage(inferCacheBreakpointMarker)
 		}
-		if !gateway && index == head {
+		// a lifetime may not rise from one marker to a later one, so the system text's is the head's
+		if !gateway && (index == head || index == shared) {
 			switch {
 			case self.Api == InferApiMessages && args.Call.cacheRetention == time.Hour:
 				value = json.RawMessage(`{"type":"ephemeral","ttl":"1h"}`)
@@ -134,7 +170,7 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 				value = json.RawMessage(`{"ttl":"12h"}`)
 			}
 		}
-		if gateway && self.Api == request.gatewayForm {
+		if gateway && self.Api == request.gatewayForm && (!shortest || !inferCacheBreakpointLonger(block.marker)) {
 			value = json.RawMessage(block.marker)
 		}
 		block.fields[member] = value
@@ -204,7 +240,7 @@ func (self *InferCacheForm) BuildRequest(args *InferProviderRequestArgs) (*Infer
 		}
 		body["prompt_cache_key"] = key
 		if marked {
-			body["prompt_cache_options"] = map[string]string{"mode": "explicit", "ttl": "30m"}
+			body["prompt_cache_options"] = map[string]string{"mode": "explicit", "ttl": inferCacheBreakpointTtl}
 		} else {
 			body["prompt_cache_retention"] = "in_memory"
 			if args.Call.cacheRetention == 24*time.Hour && request.Binding == nil && request.gatewayForm == "" {
@@ -391,7 +427,7 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 			last := input[len(input)-1]
 			last["content"] = append(last["content"].([]map[string]any), fields)
 		}
-		blocks = append(blocks, &inferCacheBlock{fields: fields, marker: marker})
+		blocks = append(blocks, &inferCacheBlock{fields: fields, marker: marker, leading: leading})
 		if leading {
 			head = len(blocks) - 1
 		}
@@ -423,7 +459,16 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 	// summary or tool call closes this span for the rest of the conversation.
 	opening := request.cacheProgramId != (Id{})
 	changes := request.cacheEfforts
+	// The words of the Harness's own loads. A result that refers to tools holds nothing else, the shape Anthropic gives a
+	// tool search of one's own, and a turn's results come before any text, so the words follow the last of them.
+	words := []map[string]any{}
 	for index := start; index <= len(request.Messages); index += 1 {
+		if index == len(request.Messages) || request.Messages[index].Role != InferRoleTool {
+			for _, value := range words {
+				add("user", value, "", false)
+			}
+			words = nil
+		}
 		for len(changes) > 0 && changes[0].afterMessages <= index {
 			update, ok := self.Efforts[changes[0].next]
 			if !ok {
@@ -449,7 +494,11 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 		}
 		if message.Role == InferRoleTool {
 			content := []map[string]any{}
+			// Claude Code may mark the text inside a result, not the result. Messages takes that marker where it is. A
+			// Responses output is one item, so the last of its inner markers is the item's, unless it has its own.
+			marker := message.cacheMarker
 			references := message.cacheToolReferences
+			apart := !responses && request.gatewayForm == "" && len(references) > 0
 			for index := 0; index <= len(message.Parts); index += 1 {
 				for !responses && len(references) > 0 && references[0].afterParts == index {
 					content = append(content, map[string]any{"type": "tool_reference", "tool_name": references[0].name})
@@ -463,10 +512,21 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 				if err != nil {
 					return nil, 0, 0, 0, err
 				}
+				if apart {
+					words = append(words, value)
+					continue
+				}
 				content = append(content, value)
+				if part.cacheMarker != "" && part.cacheMarker != "null" {
+					if !responses {
+						blocks = append(blocks, &inferCacheBlock{fields: value, marker: part.cacheMarker})
+					} else if message.cacheMarker == "" || message.cacheMarker == "null" {
+						marker = part.cacheMarker
+					}
+				}
 			}
 			if responses {
-				add("", map[string]any{"type": "function_call_output", "call_id": message.ToolCallId, "output": content}, message.cacheMarker, false)
+				add("", map[string]any{"type": "function_call_output", "call_id": message.ToolCallId, "output": content}, marker, false)
 			} else {
 				add("user", map[string]any{"type": "tool_result", "tool_use_id": message.ToolCallId, "content": content}, message.cacheMarker, false)
 			}

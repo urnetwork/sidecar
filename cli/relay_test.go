@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -249,6 +251,38 @@ func TestRelayFailsInFlightRetryably(t *testing.T) {
 	relay.send(t, `{"jsonrpc":"2.0","id":8,"method":"ping"}`)
 	second.answer(t, second.next(t), `{}`)
 	relay.stdout.awaitContains(t, `"id":8,"result"`)
+}
+
+// A daemon that takes each connection and ends it at once, as one that is closing does, is dialed again right away and
+// from then on once an interval, not in a loop.
+func TestRelayRedialsAnEndingDaemonOnceAnInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const dials = 6
+		cli, _, _ := newTestUrCli("")
+		interval := cli.settings.RelayReconnectInterval
+		stdin, harness := io.Pipe()
+		defer harness.Close()
+		cli.stdin = stdin
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		dialed := []time.Duration{}
+		err := runUrRelay(ctx, cli, "", func(context.Context) (*urRelayConnection, error) {
+			dialed = append(dialed, time.Since(start))
+			if len(dialed) == dials {
+				cancel()
+				return nil, context.Canceled
+			}
+			// what a connection reads whose daemon has ended it
+			return newUrRelayConnection(io.NopCloser(nil), &bytes.Buffer{}), nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("the relay ended with %v", err)
+		}
+		if want := []time.Duration{0, 0, interval, 2 * interval, 3 * interval, 4 * interval}; interval <= 0 || !slices.Equal(dialed, want) {
+			t.Fatalf("the relay dialed at %v, not at %v", dialed, want)
+		}
+	})
 }
 
 // For pre-2026-07-28 peers a new connection gets the session again before any new line: the initialize, at the

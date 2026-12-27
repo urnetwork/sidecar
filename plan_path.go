@@ -12,20 +12,37 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"sync/atomic"
+	"sync"
+	"time"
 )
 
 // One device's catalog and Responses transport. A nil service refuses work.
 type planPath struct {
-	settings    *PlanSettings
-	infer       *InferSettings
-	clock       Clock
-	chatGptList atomic.Bool
-	grokList    atomic.Bool
-	checker     *inferSourceChecker
-	store       func() (*PlanStore, error)
-	tokens      func() (PlanTokenSource, error)
-	http        PlanHttpSource
+	settings *PlanSettings
+	infer    *InferSettings
+	clock    Clock
+	checker  *inferSourceChecker
+	store    func() (*PlanStore, error)
+	tokens   func() (PlanTokenSource, error)
+	http     PlanHttpSource
+	// Whether this device's calls leave as a page's do; nil reads the build alone.
+	page func() bool
+	// Ends with the Sidecar, and with it a list's refresh that outlives its reader; nil never ends.
+	life context.Context
+
+	stateLock sync.Mutex
+	// the logins whose list is being read, and when each login's last refresh failed, until one succeeds. Both are by the
+	// login's repo: a plan signed in to again waits for nothing the login before it left.
+	listing      map[Id]bool
+	listFailedAt map[Id]time.Time
+}
+
+// The bound on one request to a company, as its context's cause.
+var errPlanCallBound = errors.New("plans: the request reached its bound")
+
+// Whether the person's choice leaves this device as it leaves a page.
+func (self *planPath) onPage() bool {
+	return modelEgressInPage || (self.page != nil && self.page())
 }
 
 // Register the path alongside the other routes. The shared checks are bound
@@ -35,8 +52,14 @@ func init() {
 		if local == nil {
 			return nil, errComputeComponentNil
 		}
-		return &planPath{settings: DefaultPlanSettings(), infer: settings, clock: local.clock, store: local.PlanStore, tokens: local.PlanTokenSource, http: local.planHttpClient}, nil
+		return &planPath{settings: local.planSettings(), infer: settings, clock: local.clock, store: local.PlanStore, tokens: local.PlanTokenSource, http: local.planHttpClient, page: local.modelEgressPage, life: local.ctx}, nil
 	})
+}
+
+// The person's allow list and the network's rules on a plan's model named call.Name, by the checks a call is held to
+// (checkPersonal). Needs both sources wired.
+func (self *inferSourceChecker) planGate(ctx context.Context, call *InferCall) (*ComputeModelGate, *inferPersonalReads, *InferError) {
+	return self.personalGate(ctx, call)
 }
 
 // Check the current signed line, personal allow, network and marks in order.
@@ -64,7 +87,7 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 	if err != nil || version != selection.version {
 		return inferRefused(call, InferRefusedRulePolicy, "the plan is off in the current policy")
 	}
-	gate, choice, err := self.checkPersonal(ctx, call)
+	gate, choice, err := self.checkPersonalOnLeg(ctx, call, path.onPage())
 	if err != nil {
 		return err
 	}
@@ -89,7 +112,7 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 	rows := path.planLoginEntries(selection, definition, entry)
 	if !slices.ContainsFunc(rows, func(row *InferCatalogEntry) bool {
 		return row.planModelId() == call.Entry.planModelId() && row.Model == call.Entry.Model &&
-			(selection.review == "" || row.plan.review == selection.review) && row.ContextWindow == call.Entry.ContextWindow &&
+			(selection.review == "" || row.plan.review == selection.review) && row.plan.strength == selection.strength && row.plan.settings == selection.settings && row.ContextWindow == call.Entry.ContextWindow &&
 			row.MaxOutput == call.Entry.MaxOutput && slices.Contains(row.Efforts, call.Effort)
 	}) {
 		return inferSelectionRefused(call)
@@ -106,6 +129,29 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 // Only messages from this device cross the error boundary.
 func planNotAllowed() *InferError {
 	return newInferError(InferErrorPlanNotAllowed, "check that you are signed in and your plan includes this model")
+}
+
+// Another device wrote a newer access token between this device's read and its call. Nothing was sent.
+var errPlanAccessMoved = errors.New("plans: a newer access token was written")
+
+// What the person reads where planId's login gives no token. Only an ended login asks for a new sign-in: where the
+// company does not let the account's plan in, signing in again changes nothing (§30.3).
+func planTokenRefused(planId string, err error) *InferError {
+	var refusal *PlanRefusal
+	if errors.As(err, &refusal) {
+		switch refusal.Code {
+		case PlanCodeSignInRequired:
+			return newInferError(InferErrorPlanNotAllowed, "your %s login ended: sign in again", planId)
+		case PlanCodeNotAllowed:
+			return planTierRefused(planId)
+		}
+	}
+	return planNotAllowed()
+}
+
+// The company answered that the account's plan is not let in.
+func planTierRefused(planId string) *InferError {
+	return newInferError(InferErrorPlanNotAllowed, "the company does not let your %s plan in, and signing in again does not change that", planId)
 }
 
 // Reads a personal Responses stream on the same route as the plan's login.
@@ -126,14 +172,30 @@ func (self *planPath) Infer(ctx context.Context, call *InferCall, emit InferEmit
 	})
 }
 
-// The login's usable credentials may change while the HTTP client waits for
-// a route. Check again after each wait, including after the one allowed 401.
+// One request within its bound: a model call's ResponseMaxDuration, a list's CallTimeout. A call the bound ends says so,
+// as a direct one does, instead of reading as canceled.
 func (self *planPath) request(ctx context.Context, selection *planSelection, id string, call *InferCall, body []byte, consume func(io.Reader) error) error {
-	if !self.settings.SignInOn || self.settings.CallTimeout <= 0 || self.checker == nil || self.http == nil || self.tokens == nil {
+	bound := self.settings.CallTimeout
+	if call != nil {
+		bound = self.settings.ResponseMaxDuration
+	}
+	if !self.settings.SignInOn || self.settings.CallTimeout <= 0 || bound <= 0 || self.checker == nil || self.http == nil || self.tokens == nil {
 		return planNotAllowed()
 	}
-	ctx, cancel := context.WithTimeout(inferCheckWithoutAsking(ctx), self.settings.CallTimeout)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(inferCheckWithoutAsking(ctx))
+	defer cancel(nil)
+	stopTimer := self.clock.AfterFunc(bound, func() { cancel(errPlanCallBound) })
+	defer stopTimer()
+	err := self.ask(ctx, selection, id, call, body, consume)
+	if err != nil && errors.Is(context.Cause(ctx), errPlanCallBound) {
+		return newInferError(InferErrorEngineFailed, "the call reached its bound of %s", bound)
+	}
+	return err
+}
+
+// The login's usable credentials may change while the HTTP client waits for
+// a route. Check again after each wait, including after the one allowed 401.
+func (self *planPath) ask(ctx context.Context, selection *planSelection, id string, call *InferCall, body []byte, consume func(io.Reader) error) error {
 	store, err := self.store()
 	if err != nil {
 		return planNotAllowed()
@@ -142,7 +204,8 @@ func (self *planPath) request(ctx context.Context, selection *planSelection, id 
 	if err != nil {
 		return planNotAllowed()
 	}
-	for retry := false; ; retry = true {
+	retry := false
+	for reads := 0; ; {
 		if call != nil {
 			if err := self.checker.checkPlan(ctx, call); err != nil {
 				return err
@@ -150,17 +213,39 @@ func (self *planPath) request(ctx context.Context, selection *planSelection, id 
 		}
 		access, err := source.PlanToken(ctx, id)
 		if err != nil || access == nil {
-			return planNotAllowed()
+			return planTokenRefused(id, err)
 		}
 		unauthorized, err := self.send(ctx, store, selection, id, call, body, access, consume)
 		access.Clear()
+		if errors.Is(err, errPlanAccessMoved) {
+			if reads += 1; max(0, store.settings.RenewalReadMaxCount) < reads {
+				return planNotAllowed()
+			}
+			continue
+		}
 		if !unauthorized {
 			return err
 		}
-		if source.PlanUnauthorized(ctx, access) != nil || retry {
-			return planNotAllowed()
+		if err := source.PlanUnauthorized(ctx, access); err != nil || retry {
+			return planTokenRefused(id, err)
 		}
+		retry = true
 	}
+}
+
+// Remembers that an answer's connection broke, which its parser reads as an answer of the wrong form.
+type planAnswerReader struct {
+	reader io.Reader
+	broke  bool
+}
+
+// See io.Reader.
+func (self *planAnswerReader) Read(p []byte) (int, error) {
+	n, err := self.reader.Read(p)
+	if err != nil && err != io.EOF {
+		self.broke = true
+	}
+	return n, err
 }
 
 // One attempt, fixed origin and method from the newest signed definition.
@@ -186,8 +271,11 @@ func (self *planPath) send(ctx context.Context, store *PlanStore, selection *pla
 		return false, planNotAllowed()
 	}
 	current, err := store.Get(ctx, id)
-	if err != nil || current.RepoId != selection.repoId || current.Connection.State != ConnectionStateActive || current.Connection.Plan.AccessGeneration != access.Generation {
+	if err != nil || current.RepoId != selection.repoId || current.Connection.State != ConnectionStateActive {
 		return false, planNotAllowed()
+	}
+	if current.Connection.Plan.AccessGeneration != access.Generation {
+		return false, errPlanAccessMoved
 	}
 	endpoint, limit := definition.Api.Responses, self.settings.ResponseMaxByteCount
 	if call == nil {
@@ -229,12 +317,19 @@ func (self *planPath) send(ctx context.Context, store *PlanStore, selection *pla
 	case http.StatusTooManyRequests:
 		return false, self.limited(ctx, store, definition, access, response.Body)
 	case http.StatusForbidden:
-		return false, planNotAllowed()
+		return false, planTierRefused(id)
 	case http.StatusOK:
-		reader := &io.LimitedReader{R: response.Body, N: int64(limit) + 1}
+		answer := &planAnswerReader{reader: response.Body}
+		reader := &io.LimitedReader{R: answer, N: int64(limit) + 1}
 		err := consume(reader)
 		if err == nil && reader.N > 0 {
 			return false, nil
+		}
+		if answer.broke {
+			if ctx.Err() != nil {
+				return false, newInferError(InferErrorCanceled, "the plan request ended")
+			}
+			return false, newInferError(InferErrorEngineFailed, "the plan's answer stopped before its end: %s", modelEgressLeftBy(access.Egress))
 		}
 		var refused *InferError
 		if errors.As(err, &refused) {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,6 +20,33 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
+
+// Restarts the instance and moves the net's clock to the end of the stop's flush once the stop stands in it: what the
+// record still owes may wait for a key the clock alone brings, and a stopped clock would hold the stop there for good.
+func testUrRestartPastFlush(t *testing.T, ctx context.Context, net *sidecartest.Net, instance *sidecartest.TestInstance) {
+	t.Helper()
+	flushEnd := net.Clock().Now().Add(sidecar.DefaultRecordIndexSettings().FlushTimeout)
+	restarted := make(chan error, 1)
+	go func() {
+		restarted <- instance.Restart()
+	}()
+	for {
+		pending, added := net.Clock().WatchTimers()
+		if slices.ContainsFunc(pending, flushEnd.Equal) {
+			net.Clock().AdvanceTo(flushEnd)
+		}
+		select {
+		case err := <-restarted:
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		case <-added:
+		case <-ctx.Done():
+			t.Fatal("the instance did not restart")
+		}
+	}
+}
 
 func TestMemberReplicaVerifiesApprovedPublishGrantAfterRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
@@ -146,9 +174,7 @@ func TestMemberReplicaVerifiesApprovedPublishGrantAfterRestart(t *testing.T) {
 		t.Fatalf("file the grant signed by the other enrolled device: %v", err)
 	}
 
-	if err := instance.Restart(); err != nil {
-		t.Fatal(err)
-	}
+	testUrRestartPastFlush(t, ctx, net, instance)
 	reopened := instance.Sidecar(networkId)
 	if reopened == nil || reopened.Identity() == nil || reopened.Identity().SidecarId != publisherId {
 		t.Fatal("the restarted app lost the enrolled identity")

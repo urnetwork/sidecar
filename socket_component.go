@@ -12,8 +12,9 @@
 // builds a tls/ or smtp/ listen's grant and its effect on that engine, and waits for a grant the listen's approval
 // activates in its host's config client, the one whose follower installs that engine's states, before the listen
 // registers (socket_listen.go), registers the listen kind's Lookup on its host while it lives, and resolves labels
-// through the authenticated network APIs. Each prerequisite is required by its consumer. Connect legs only. Safe for
-// concurrent use.
+// through the authenticated network APIs. Each prerequisite is required by its consumer. ur.io's page Worker's
+// keeps to the names of its build's settings, its mail's and a Community network's store's (socket_names_held.go;
+// D-SOCK-18). Connect legs only. Safe for concurrent use.
 
 package sidecar
 
@@ -23,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -65,10 +67,14 @@ type SocketPolicy interface {
 	MayListen(subject AclSubject, socket AclSocketName, now time.Time) AclDecision
 	// publish on a dns host, which a tls/ edge dial needs at the listener beside listen (§9.10, §13.9).
 	MayPublish(subject AclSubject, host string, now time.Time) AclDecision
+	// dial on an application name's token path for subject, as the sockets service checks a Find (§9.10): what a device
+	// of a network whose log is in its own store asks of its own dial (socket_own_policy.go).
+	MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision
 }
 
-// SocketPolicy over an AclEngine. It holds no follower, so WaitPosition answers at once from the installed state: a
-// listener behind a ticket's position answers retry (§9.6's step 6) until the engine's host installs a newer state.
+// SocketPolicy over an AclEngine. It holds no follower: WaitPosition waits for the state that the engine's host installs
+// from its own, which a listener behind a ticket's position gives ListenPositionWait before it answers retry (§9.6's
+// step 6). A device is behind for a moment after each change of its network's config.
 type socketEnginePolicy struct {
 	engine *AclEngine
 }
@@ -83,9 +89,9 @@ func (self *socketEnginePolicy) Position() uint64 {
 	return self.engine.Pin().GetVersion()
 }
 
-// See SocketPolicy. At once, from the installed state.
+// See SocketPolicy.
 func (self *socketEnginePolicy) WaitPosition(ctx context.Context, position uint64) bool {
-	return position <= self.Position()
+	return self.engine.WaitPosition(ctx, position)
 }
 
 // See SocketPolicy.
@@ -103,6 +109,48 @@ func (self *socketEnginePolicy) MayPublish(subject AclSubject, host string, now 
 	return socketInstalledGrants{state: self.engine.State()}.MayPublish(subject, host, now)
 }
 
+// See SocketPolicy.
+func (self *socketEnginePolicy) MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision {
+	return self.engine.State().MayDialSocket(subject, nameToken, now)
+}
+
+// SocketPolicy over a new base's rows alone, for the streams already open while the base's local detail is read
+// (installSocketConfig). The rows hold every grant the detail can narrow, as the service judges a Find by them, so a
+// stream they refuse is refused, and one they allow may still be. It admits no new stream.
+type socketRowsPolicy struct {
+	state *AclState
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) Position() uint64 {
+	return self.state.Pin().GetVersion()
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) WaitPosition(ctx context.Context, position uint64) bool {
+	return position <= self.Position()
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) AllowInbound(inbound *AclInbound, now time.Time) AclDecision {
+	return self.state.MayDialSocket(inbound.Source, inbound.NameToken, now)
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) MayListen(subject AclSubject, socket AclSocketName, now time.Time) AclDecision {
+	return socketInstalledGrants{state: self.state}.MayListen(subject, socket, now)
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) MayPublish(subject AclSubject, host string, now time.Time) AclDecision {
+	return socketInstalledGrants{state: self.state}.MayPublish(subject, host, now)
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision {
+	return self.state.MayDialSocket(subject, nameToken, now)
+}
+
 // A TLS admission checks both grants on the same installed state, including its signed scope bindings.
 type socketPublicGrants interface {
 	MayListen(AclSubject, AclSocketName, time.Time) AclDecision
@@ -111,8 +159,11 @@ type socketPublicGrants interface {
 
 // Captures the device's installed state once for the listen and publish checks of a single admission.
 func socketGrantsAt(policy SocketPolicy) socketPublicGrants {
-	if device, ok := policy.(*socketEnginePolicy); ok {
-		return socketInstalledGrants{state: device.engine.State()}
+	switch policy := policy.(type) {
+	case *socketEnginePolicy:
+		return socketInstalledGrants{state: policy.engine.State()}
+	case *socketRowsPolicy:
+		return socketInstalledGrants{state: policy.state}
 	}
 	return policy
 }
@@ -179,16 +230,25 @@ type socketGeneration struct {
 // The sockets component.
 type SocketComponent struct {
 	// The production host, which supplies authenticated network labels and verified config.
-	host          *Sidecar
-	configLock    sync.Mutex
-	configDone    chan struct{}
-	configInstall *aclEngineInstall
-	registrar     *socketRegistrar
-	networkId     Id
-	settings      *SidecarSocketSettings
-	format        *SocketFormatSettings
-	clock         Clock
-	log           Logger
+	host *Sidecar
+	// whether this device judges its own application names (judgesOwnPolicy), which a test sets; nil asks the host
+	ownPolicy func() bool
+	// this device judges none of its own names, as a modified client: sidecar_testhooks' IgnoreOwnPolicyForTest alone
+	// sets it
+	ownPolicyIgnored atomic.Bool
+	configLock       sync.Mutex
+	configDone       chan struct{}
+	configInstall    *aclEngineInstall
+	// the rows open streams are judged by while the newest base's local detail is read, nil otherwise, and what stops
+	// the wait for it (installSocketConfig); both under configLock
+	configRows       *AclState
+	stopConfigDetail func() bool
+	registrar        *socketRegistrar
+	networkId        Id
+	settings         *SidecarSocketSettings
+	format           *SocketFormatSettings
+	clock            Clock
+	log              Logger
 	// removes the listen kind's Lookup the host's gate reconciles a reserved use by; nil without a host
 	removeListenLookup func()
 	// each tls/ or smtp/ listen's action as its request was filed, kept until its expiry or until the grant its
@@ -200,7 +260,9 @@ type SocketComponent struct {
 	generation    *socketGeneration
 	generationSeq uint64
 	policy        SocketPolicy
-	labels        *SocketNetworkLabels
+	// what the streams already open are judged by (openStreamPolicy)
+	openPolicy SocketPolicy
+	labels     *SocketNetworkLabels
 	// the live listeners, each taking its target on every generation's dispatcher
 	listeners map[*SocketListener]bool
 	// the grant filer a tls/ or smtp/ listen's action is built and activated by where the component has no host, which
@@ -397,9 +459,23 @@ func (self *SocketComponent) Listens() []SocketListenName {
 // Installs this device's own evaluation of its config, which admission's step 6 and a dialer's listen check read.
 // nil takes it away, and both refuse again.
 func (self *SocketComponent) SetPolicy(policy SocketPolicy) {
+	self.setPolicies(policy, policy)
+}
+
+// Installs the policy new streams are admitted by, and in the same step the one that streams already open are judged by.
+func (self *SocketComponent) setPolicies(policy SocketPolicy, openPolicy SocketPolicy) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.policy = policy
+	self.openPolicy = openPolicy
+}
+
+// What the streams already open are judged by now: the policy new ones are admitted by, or the newest base's rows while
+// its detail is read and nothing new opens (installSocketConfig). Nil for neither.
+func (self *SocketComponent) openStreamPolicy() SocketPolicy {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.openPolicy
 }
 
 // Installs the network's labels: its own 10-character label, which every stream target names, and the resolver a
@@ -429,6 +505,14 @@ func (self *SocketComponent) Close() {
 	if self.configDone != nil {
 		<-self.configDone
 	}
+	func() {
+		self.configLock.Lock()
+		defer self.configLock.Unlock()
+		if self.stopConfigDetail != nil {
+			self.stopConfigDetail()
+			self.stopConfigDetail = nil
+		}
+	}()
 	if self.removeListenLookup != nil {
 		self.removeListenLookup()
 	}
@@ -445,6 +529,14 @@ func (self *SocketComponent) currentKeyRing() *SocketKeyRing {
 	self.registrar.stateLock.Lock()
 	defer self.registrar.stateLock.Unlock()
 	return self.registrar.state.ring
+}
+
+// The newest K_sock ring the registrar was ever given: currentKeyRing's, or the one before while it holds none, as while
+// the newest config's detail is read. It names what is open already and nothing new.
+func (self *SocketComponent) standingKeyRing() *SocketKeyRing {
+	self.registrar.stateLock.Lock()
+	defer self.registrar.stateLock.Unlock()
+	return self.registrar.state.standingRing
 }
 
 // The registrar a listener registers through.

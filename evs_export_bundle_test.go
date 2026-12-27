@@ -10,10 +10,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -76,6 +78,17 @@ func TestEvsExportBundleIsClonedByGit(t *testing.T) {
 	}
 }
 
+// A bundle that an import overtook begins again, and holds what one that met no import does.
+func TestEvsExportBundleBeginsAgainAfterAnImport(t *testing.T) {
+	evsTestExportOverAnImport(t, func(repo *EvsRepo) ([]*EvsExportedRef, map[string]string, error) {
+		result, err := repo.ExportBundle(t.Context(), &EvsExportBundleArgs{RefNames: [][]byte{EvsMainRefName}}, io.Discard)
+		if err != nil {
+			return nil, nil, err
+		}
+		return result.Refs, map[string]string{"objects": strconv.Itoa(result.ObjectCount)}, nil
+	})
+}
+
 func TestEvsExportBundleHasAnErasedBlobAsItsStub(t *testing.T) {
 	world := newEvsTestWorld(t)
 	const secret = "the line that was erased for good\n"
@@ -104,6 +117,21 @@ func TestEvsExportBundleHasAnErasedBlobAsItsStub(t *testing.T) {
 	}
 	if all := evsTestGit(t, clone, "log", "-p", "--all"); strings.Contains(all, strings.TrimSpace(secret)) {
 		t.Error("the erased line is in the history")
+	}
+}
+
+// What stands, as a copy of the person's data takes it: a branch made again between two rotations of the repo's key by its
+// name, and one the store holds no name of counted as not read.
+func TestEvsStandingRefsNameABranchMadeAgainBetweenTwoKeys(t *testing.T) {
+	refs := newEvsTestExportRefs(t)
+	refs.madeAgainBetweenTwoKeys()
+	refs.nameless()
+	standing, err := refs.world.reader(t, evsTestId("standing")).client.Repo(refs.world.repoId).standingRefs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := standing.names(); len(names) != 2 || !bytes.Equal(names[0], EvsMainRefName) || string(names[1]) != "again" || standing.UnreadCount != 1 {
+		t.Errorf("%q stand, and %d unread", names, standing.UnreadCount)
 	}
 }
 

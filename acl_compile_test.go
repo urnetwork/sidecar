@@ -268,6 +268,9 @@ func (self *aclCompileWorld) view() *aclTestView {
 		if len(row.Sponsor) != 0 {
 			view.sponsors[sidecarId] = Id(row.Sponsor)
 		}
+		if row.ParkedAt != 0 {
+			view.parked[sidecarId] = true
+		}
 		view.sidecars[sidecarId] = facts
 	}
 	return view
@@ -828,6 +831,73 @@ func TestCompileAclWritesAnAtomForEveryDeclaredTagAndGroup(t *testing.T) {
 	}
 }
 
+// The rows are the log's at the base's fold, below which a save may leave a member who joined since: the document's
+// users, groups and tag owners name that member all the same, as resolve does, so the member's devices hold what the
+// document gives them once the state holds the member, and not before. An autogroup's people are the fold's.
+func TestCompileAclNamesAMemberPastTheFold(t *testing.T) {
+	world := newAclCompileWorld("a member past the fold")
+	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
+	ownerLaptop := world.device("owner laptop", owner)
+	atFold, sidecarsAtFold := world.members, world.sidecars
+	dana, amir := world.member("dana@acme.example", bridge.MemberRole_MEMBER_ROLE_MEMBER), world.member("amir@acme.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	danaLaptop, amirLaptop := world.device("dana laptop", dana), world.device("amir laptop", amir)
+	world.tag("build")
+	world.tag("web")
+	world.group("ops")
+	world.setPolicy(t, `{
+  "groups": { "group:ops": ["dana@acme.example"] },
+  "tagOwners": { "tag:build": ["group:ops", "user:amir@acme.example"], "tag:web": ["autogroup:member"] },
+  "grants": [
+    { "src": ["group:ops"], "dst": ["user:amir@acme.example"], "allow": ["dial"] },
+    { "src": ["user:amir@acme.example"], "dst": ["user:owner@acme.example"], "allow": ["dial"] },
+  ],
+}`)
+	members, sidecars := world.members, world.sidecars
+	world.members, world.sidecars = atFold, sidecarsAtFold
+	rows, before := world.compile(t), world.view()
+	world.members, world.sidecars = members, sidecars
+	atoms := map[Id]*protocol.AclAtom{}
+	for _, row := range rows.Atoms {
+		atoms[Id(row.Atom)] = row
+	}
+	for name, want := range map[string]*protocol.AclAtom{
+		"group:ops": {Atom: world.group("ops").Bytes(), MemberIds: [][]byte{dana.Bytes()}},
+		"amir":      {Atom: AclDerivedAtom(AclDerivedAtomMember, amir.Bytes()).Bytes(), MemberIds: [][]byte{amir.Bytes()}},
+		"tag:build": {Atom: world.tag("build").Bytes(), TagOwnerMemberIds: aclSortBytesList([][]byte{dana.Bytes(), amir.Bytes()})},
+		"tag:web":   {Atom: world.tag("web").Bytes(), TagOwnerMemberIds: [][]byte{owner.Bytes()}},
+	} {
+		if !proto.Equal(atoms[Id(want.Atom)], want) {
+			t.Errorf("%s compiles to %v, want %v", name, atoms[Id(want.Atom)], want)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		view  *aclTestView
+		holds bool
+	}{
+		{name: "before they joined", view: before},
+		{name: "once they joined", view: world.view(), holds: true},
+	} {
+		state, err := NewAclState(rows, c.view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, got := range map[string]bool{
+			"dana's laptop reaches amir's":      state.Reach(AclSidecarSubject(danaLaptop), AclSidecarSubject(amirLaptop), aclTestNow).Allowed,
+			"amir's laptop reaches the owner's": state.Reach(AclSidecarSubject(amirLaptop), AclSidecarSubject(ownerLaptop), aclTestNow).Allowed,
+			"dana's laptop applies tag:build":   state.CanApplyTag(danaLaptop, world.tag("build")),
+			"amir's laptop applies tag:build":   state.CanApplyTag(amirLaptop, world.tag("build")),
+		} {
+			if got != c.holds {
+				t.Errorf("%s, %s: %t", c.name, name, got)
+			}
+		}
+		if state.Reach(AclSidecarSubject(amirLaptop), AclSidecarSubject(danaLaptop), aclTestNow).Allowed {
+			t.Errorf("%s: amir's laptop reaches dana's by no rule", c.name)
+		}
+	}
+}
+
 // No name a member chose reaches the rows a server stores (R-ACL-12, owner decision 72): a canary in every name field
 // of a document, its tables and its labels is absent from the encoded rows. tls/ names and dns hosts are in clear by
 // design (§8.4), so none carries one.
@@ -1196,6 +1266,62 @@ func TestCompileAclMailIndexerKindRules(t *testing.T) {
 		if access := state.EvsAccess(AclSidecarSubject(indexer), repoId, AclTokenAudienceEvs, aclTestNow); access.Rights != AclEvsDeposit {
 			t.Errorf("owner-bound repo %b", access.Rights)
 		}
+	}
+}
+
+// The tag:mail kind default reaches a repo from its creation on, as every kind default does (owner decision 355): on
+// rows whose two rules name what stood at the base's fold, a mail indexer deposits into the mailbox and vault a member's
+// device creates afterward and reads a mailcfg created afterward, and gains nothing on a scope's own mailcfg or a
+// secret; and an agent of another tag gains nothing at all. A Team's indexers refused every letter to a new member with
+// 451 until the next base folded past its mailbox.
+func TestAclMailIndexersReachReposCreatedSinceTheBase(t *testing.T) {
+	world := newAclCompileWorld("mail since the base")
+	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
+	dana := world.member("dana@acme.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.device("laptop", owner)
+	world.device("dana laptop", dana)
+	first := world.repo("mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, owner)
+	indexer := world.agent("indexer", owner, aclMailIndexerTag)
+	other := world.agent("other", world.member("amir@acme.example", bridge.MemberRole_MEMBER_ROLE_MEMBER), "db")
+	base := world.compile(t)
+
+	mailcfg := world.repo("mailcfg", protocol.RepoKind_REPO_KIND_MAILCFG, Id{})
+	mailbox := world.repo("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, dana)
+	vault := world.repo("dana vault", protocol.RepoKind_REPO_KIND_VAULT, dana)
+	secret := world.repo("dana secret", protocol.RepoKind_REPO_KIND_SECRET, dana)
+	scope := world.repo("dana scope", protocol.RepoKind_REPO_KIND_MAILCFG, dana)
+	// the log's fold adds the repos to the rows and leaves the base's rules as they are
+	rows := proto.Clone(base).(*protocol.AclRows)
+	rows.Repos = append([]*protocol.AclRepo{}, world.statements.GetRepos()...)
+	slices.SortFunc(rows.Repos, func(a *protocol.AclRepo, b *protocol.AclRepo) int { return bytes.Compare(a.RepoId, b.RepoId) })
+	state, err := NewAclState(rows, world.view())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		repoId Id
+		rights AclEvsRights
+	}{
+		{name: "the mailbox the base's rule names", repoId: first, rights: AclEvsDeposit},
+		{name: "the network's mailcfg", repoId: mailcfg, rights: AclEvsRead},
+		{name: "a new member's mailbox", repoId: mailbox, rights: AclEvsDeposit},
+		{name: "a new member's vault", repoId: vault, rights: AclEvsDeposit},
+		{name: "a new member's secret", repoId: secret},
+		{name: "a scope's own mailcfg", repoId: scope},
+	} {
+		if rights := aclTestRights(state, indexer, c.repoId, AclTokenAudienceEvs); rights != c.rights {
+			t.Errorf("the mail indexer in %s: %b, want %b", c.name, rights, c.rights)
+		}
+		if rights := aclTestRights(state, other, c.repoId, AclTokenAudienceEvs); rights != 0 {
+			t.Errorf("an agent of another tag in %s: %b", c.name, rights)
+		}
+	}
+	if readers := state.RepoReaders(mailcfg, aclTestNow); !slices.Contains(readers, indexer) || slices.Contains(readers, other) {
+		t.Errorf("the mailcfg's readers %v", readers)
+	}
+	if repos := state.ReposGrantedToAtoms([]Id{world.tag(aclMailIndexerTag)}, aclTestNow); !slices.Equal(repos, []Id{mailcfg}) {
+		t.Errorf("tag:mail reads %v, want the network's mailcfg alone", repos)
 	}
 }
 

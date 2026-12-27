@@ -173,6 +173,15 @@ func newFs111CutSchedule(net *Net) (*Schedule, *fs111EvsExpectation) {
 				return fmt.Errorf("the CUT and the physical entries were read at different index heads: %d and %d",
 					verifiedCut.RefVersion, index.Version)
 			}
+			// the same head once the CUT's signer administers the repo no more: the set goes on counting
+			signerGone, err := sidecar.ReadSearchTestEvsCut(ctx, repo, erased, originalVersion, func(sidecar.Id) bool { return false })
+			if err != nil {
+				return fmt.Errorf("the CUT set, its signer gone: %w", err)
+			}
+			if signerGone.Commit != verifiedCut.Commit || signerGone.Masks != verifiedCut.Masks {
+				return fmt.Errorf("the CUT set, its signer gone, is at %d and masks %t, before that at %d and %t",
+					signerGone.Commit, signerGone.Masks, verifiedCut.Commit, verifiedCut.Masks)
+			}
 			epoch, err = sidecar.SearchTestEvsIndexEpoch(ctx, repo, nil)
 			if err != nil {
 				return err

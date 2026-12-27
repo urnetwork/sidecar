@@ -48,6 +48,7 @@ func urcliLogin(ctx context.Context, cli *urCli, invite *urLoginInvite) (authKey
 	if err != nil {
 		return "", nil, err
 	}
+	env.network = cli.loginNetwork
 	return urcliLoginKey(ctx, env, invite, func(command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
 		return urcliAdminToken(ctx, env, command)
 	})

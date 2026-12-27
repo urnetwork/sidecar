@@ -21,9 +21,16 @@
 //
 // A resolver that fails, at the first asking or the once more, marks the watch degraded, "zone watch degraded" in
 // SidecarStatus, as the CT watch does, and that pass judges what the others agree on, a lone answer with no split to
-// see; all failing judge nothing. A sidecar with no published name, mail host or watched name watches nothing.
+// see; all failing judge nothing. A GET /dns/zone that does not answer marks it degraded too, and that pass holds the
+// resolvers to what this device asked for alone, which needs no zone, so a server that refuses the zone neither ends the
+// watch unseen nor hides a change at such a record. A sidecar with no published name, mail host or watched name watches
+// nothing.
 // Lookups go only through DoH (§2.8 ext-3), never a URnetwork proxy: the resolver is DnsWatchResolver, whose
 // connect-leg implementation is dns_watch_doh.go, and a host that stays up runs the watch (dns_watch_component.go).
+//
+// The file keeps when the last pass that was not degraded ran, so a host that restarts more often than Interval, as a
+// desktop app opened for an hour a day, still passes once Interval has gone by: its first wait counts from that pass
+// (firstWait).
 //
 // Values compare in one canonical form a type (canonicalDnsWatchValue), which the resolver's parser and the zone's
 // presentation text both reach. Safe for concurrent use.
@@ -57,7 +64,7 @@ const (
 	DnsWatchTypeCaa   uint16 = 257
 )
 
-// Tunables of the watch. Every number must be positive, Jitter aside, which may be zero for none.
+// Tunables of the watch. Every number must be positive, Jitter and StartMinWait aside, which may be zero for none.
 type DnsWatchSettings struct {
 	// About how often a pass runs: D-TRUST-9's 6 hours, like the CT watch.
 	Interval time.Duration
@@ -66,6 +73,9 @@ type DnsWatchSettings struct {
 	// The least the watch waits before a pass, whatever Interval and Jitter give: 1 s, so no pair of them makes the
 	// passes spin.
 	PassMinWait time.Duration
+	// The least the watch waits for its first pass after it starts, a pass long overdue included: 5 minutes, so the host's
+	// network is up by then and restarts in a row do not each ask. Zero for none.
+	StartMinWait time.Duration
 	// One lookup's deadline.
 	LookupTimeout time.Duration
 	// The most names one pass watches, a bound on its work.
@@ -82,6 +92,7 @@ func DefaultDnsWatchSettings() *DnsWatchSettings {
 		Interval:       6 * time.Hour,
 		Jitter:         30 * time.Minute,
 		PassMinWait:    time.Second,
+		StartMinWait:   5 * time.Minute,
 		LookupTimeout:  10 * time.Second,
 		NameMaxCount:   256,
 		UrnetworkZones: dnsWatchPlatformZones(),
@@ -90,7 +101,8 @@ func DefaultDnsWatchSettings() *DnsWatchSettings {
 
 // Whether every number is in range.
 func (self *DnsWatchSettings) valid() bool {
-	return 0 < self.Interval && 0 <= self.Jitter && 0 < self.PassMinWait && 0 < self.LookupTimeout && 0 < self.NameMaxCount
+	return 0 < self.Interval && 0 <= self.Jitter && 0 < self.PassMinWait && 0 <= self.StartMinWait &&
+		0 < self.LookupTimeout && 0 < self.NameMaxCount
 }
 
 // The zones directly holding the host list's service hosts, canonical, each once: the platform's zone. None when the
@@ -165,6 +177,9 @@ type dnsWatchFile struct {
 	Names []string `json:"names,omitempty"`
 	// The mail hosts this receiver serves (WatchMailHost).
 	MailHosts []*dnsWatchMailHost `json:"mail_hosts,omitempty"`
+	// When the last pass that was not degraded ran, in Unix milliseconds, or before any when the watch first started
+	// here.
+	PassTimeMillis int64 `json:"pass_time_ms,omitempty"`
 }
 
 // A mail host this receiver serves, as POST /dns/key-record names it (mx, or mx.<scope>), under the zone's apex.
@@ -196,7 +211,7 @@ type dnsWatchStrictRequest struct {
 
 // What the watch says of itself, for SidecarStatus.
 type DnsWatchStatus struct {
-	// A resolver failed at the last pass: "zone watch degraded".
+	// A resolver failed at the last pass, or GET /dns/zone did not answer it: "zone watch degraded".
 	Degraded bool
 	// When the last pass ended. Zero before any.
 	PassTime time.Time
@@ -283,7 +298,7 @@ func NewDnsWatch(ctx context.Context, args *DnsWatchArgs) (*DnsWatch, error) {
 		done:           make(chan struct{}),
 		file:           file,
 	}
-	go self.run(runCtx)
+	go self.run(runCtx, self.firstWait())
 	return self, nil
 }
 
@@ -312,7 +327,11 @@ func readDnsWatchFile(store SidecarStore) (*dnsWatchFile, error) {
 func (self *DnsWatch) updateFile(change func(file *dnsWatchFile)) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	copied := &dnsWatchFile{Format: dnsWatchFileFormat, Names: slices.Clone(self.file.Names)}
+	copied := &dnsWatchFile{
+		Format:         dnsWatchFileFormat,
+		Names:          slices.Clone(self.file.Names),
+		PassTimeMillis: self.file.PassTimeMillis,
+	}
 	for _, expected := range self.file.Expected {
 		entry := *expected
 		entry.Values = slices.Clone(expected.Values)
@@ -343,7 +362,9 @@ func (self *DnsWatch) updateFile(change func(file *dnsWatchFile)) error {
 }
 
 // Records that this device asked for name's qType RRset to hold values, each one record's presentation RDATA, or for
-// none: what DnsClient's writes call once the zone took them, so the watch alarms on no change this device made.
+// none, so that any other answer there alarms: what the mail components call for a selector of this device's alone
+// (dns_watch_mail.go). A record that any device of the network may change next, as a dns_set's, is held to GET
+// /dns/zone instead, since this device hears of no other's write.
 func (self *DnsWatch) Expect(name string, qType uint16, values []string) error {
 	name = CanonicalDnsRecordName(name)
 	canonical := []string{}
@@ -445,7 +466,7 @@ func (self *DnsWatch) Status() DnsWatchStatus {
 	return self.status
 }
 
-// Whether a resolver failed at the last pass: SidecarStatus's "zone watch degraded".
+// Whether the last pass was degraded (DnsWatchStatus): SidecarStatus's "zone watch degraded".
 func (self *DnsWatch) Degraded() bool {
 	return self.Status().Degraded
 }
@@ -456,16 +477,12 @@ func (self *DnsWatch) Close() {
 	<-self.done
 }
 
-// Runs a pass about every Interval, jittered, until ctx ends. No pass starts once ctx has ended, a wait whose timer
-// fired with the end included, so the end leaves no pass to fail its lookups and mark the watch degraded; an ended
-// ctx asks the clock for nothing.
-func (self *DnsWatch) run(ctx context.Context) {
+// Runs a pass after wait and then about every Interval, jittered, until ctx ends. No pass starts once ctx has ended, a
+// wait whose timer fired with the end included, so the end leaves no pass to fail its lookups and mark the watch
+// degraded; an ended ctx asks the clock for nothing.
+func (self *DnsWatch) run(ctx context.Context, wait time.Duration) {
 	defer close(self.done)
 	for ctx.Err() == nil {
-		wait := self.settings.Interval
-		if 0 < self.settings.Jitter {
-			wait += time.Duration(rand.Int64N(int64(2*self.settings.Jitter))) - self.settings.Jitter
-		}
 		select {
 		case <-ctx.Done():
 		case <-self.clock.After(max(wait, self.settings.PassMinWait)):
@@ -475,7 +492,47 @@ func (self *DnsWatch) run(ctx context.Context) {
 			return
 		}
 		self.Pass(ctx)
+		wait = self.nextWait()
 	}
+}
+
+// How long from one pass to the next: Interval, moved by up to Jitter either way.
+func (self *DnsWatch) nextWait() time.Duration {
+	wait := self.settings.Interval
+	if 0 < self.settings.Jitter {
+		wait += time.Duration(rand.Int64N(int64(2*self.settings.Jitter))) - self.settings.Jitter
+	}
+	return wait
+}
+
+// How long until the first pass (watchFirstWait), counting from the last one the file holds. A file that holds none,
+// or one from after now, a clock set back, begins the count now.
+func (self *DnsWatch) firstWait() time.Duration {
+	now := self.clock.Now()
+	last := func() int64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.file.PassTimeMillis
+	}()
+	if last <= 0 || now.UnixMilli() < last {
+		self.notePassTime(now)
+		return self.nextWait()
+	}
+	return watchFirstWait(self.nextWait(), now.Sub(time.UnixMilli(last)), self.settings.StartMinWait)
+}
+
+// The wait of a watch that starts where its last pass was age ago and its passes come every interval: what is left of
+// interval, startMinWait at the least, and never longer than interval.
+func watchFirstWait(interval time.Duration, age time.Duration, startMinWait time.Duration) time.Duration {
+	return min(interval, max(interval-age, startMinWait))
+}
+
+// Keeps at as the time of the last pass. A store that does not take it leaves the older time, so a restart passes
+// sooner.
+func (self *DnsWatch) notePassTime(at time.Time) {
+	self.updateFile(func(file *dnsWatchFile) {
+		file.PassTimeMillis = at.UnixMilli()
+	})
 }
 
 // One name and type a pass asks about, and what it expects there.
@@ -489,10 +546,24 @@ type dnsWatchItem struct {
 	// A or AAAA at a host this sidecar publishes and the zone holds no row at, which the edge answers through *
 	// (§12.7), or at a mail host, which the router interfaces or a direct MX's addresses answer
 	edge bool
+	// an address of a mail host, whose two families are judged together (silentFamily)
+	mailAddress bool
+}
+
+// Whether answer says that a mail host has no address in this family, which is no fault while it has one in the other:
+// its zone holds a row for the families its direct MX's or its router's addresses are of alone (§12.7, §12.8;
+// DNS-M7-03), and most home connections are of IPv4 alone.
+func (self *dnsWatchItem) silentFamily(answer *DnsWatchAnswer) bool {
+	return self.mailAddress && self.expected == nil && (self.zone == nil || len(self.zone.Values) == 0) &&
+		answer.Cname == "" && !answer.NameError && len(answer.Values) == 0
 }
 
 // §12.7's preference of the MX at a mail domain: @ and * MX 10 mx.<net>.<root>.
 const dnsWatchMailMxPreference = 10
+
+// The TXT every network's zone holds at its wildcard (§12.7), so the answer for a selector the zone does not hold: no key
+// of another device's, and nothing a person approves the replacing of. A burner's first selector always meets it.
+const mailZoneWildcardTxt = "v=spf1 -all"
 
 // Runs one pass now and answers whether it alarmed. A pass with nothing to watch asks nothing.
 //
@@ -501,8 +572,10 @@ const dnsWatchMailMxPreference = 10
 // gathers stands in the first asking's place: a split again alarms; answers that agree are judged; none judge nothing,
 // since the split the first asking saw could not be told from a change in between.
 //
-// A ctx that has ended, before the pass or while it waited for the one running, runs none, alarms nothing and leaves
-// the status as it stood.
+// A zone that does not read degrades the pass, which then judges what this device asked for alone (items).
+//
+// A ctx that has ended, before the pass, while it waited for the one running or while the zone was read, runs none,
+// alarms nothing and leaves the status as it stood.
 func (self *DnsWatch) Pass(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
@@ -513,8 +586,7 @@ func (self *DnsWatch) Pass(ctx context.Context) bool {
 		return false
 	}
 	items, err := self.items(ctx)
-	if err != nil {
-		// no zone, so no expectation the pass could hold the resolvers to: the next pass tries again
+	if ctx.Err() != nil {
 		return false
 	}
 	resolverCount := self.resolver.ResolverCount()
@@ -527,8 +599,11 @@ func (self *DnsWatch) Pass(ctx context.Context) bool {
 		}
 		return true
 	}
-	degraded := false
+	degraded := err != nil
 	alarmed := false
+	// the mail hosts with no address in a family, and those the other family's lookup says something of, or nothing
+	silentHosts := []string{}
+	heardHosts := map[string]bool{}
 	for _, item := range items {
 		answers := self.lookup(ctx, item)
 		degraded = degraded || len(answers) < resolverCount
@@ -538,14 +613,28 @@ func (self *DnsWatch) Pass(ctx context.Context) bool {
 			if !agree(answers) {
 				self.alarm(SidecarDnsAlarmSplit)
 				alarmed = true
+				heardHosts[item.name] = true
 				continue
 			}
 		}
 		if len(answers) == 0 {
+			heardHosts[item.name] = heardHosts[item.name] || item.mailAddress
 			continue
 		}
+		if item.silentFamily(answers[0]) {
+			silentHosts = append(silentHosts, item.name)
+			continue
+		}
+		heardHosts[item.name] = heardHosts[item.name] || item.mailAddress
 		if alarm, ok := judgeDnsWatchAnswer(item, answers[0]); !ok {
 			self.alarm(alarm)
+			alarmed = true
+		}
+	}
+	// a mail host with no address at all takes no mail
+	for _, host := range slices.Compact(silentHosts) {
+		if !heardHosts[host] {
+			self.alarm(SidecarDnsAlarmZoneMismatch)
 			alarmed = true
 		}
 	}
@@ -554,6 +643,10 @@ func (self *DnsWatch) Pass(ctx context.Context) bool {
 		defer self.stateLock.Unlock()
 		self.status = DnsWatchStatus{Degraded: degraded, PassTime: self.clock.Now(), NameCount: len(items)}
 	}()
+	// a pass that did not hear every resolver is run again soon after a restart, one the host's end cut short included
+	if !degraded && ctx.Err() == nil {
+		self.notePassTime(self.clock.Now())
+	}
 	return alarmed
 }
 
@@ -585,7 +678,8 @@ func (self *DnsWatch) alarm(alarm SidecarDnsAlarm) {
 
 // The names and types a pass asks about: each mail host's MX, addresses, CAA and TLSA (dns_watch_mail.go), A, AAAA
 // and CAA at each published host and at @, and each type the device expects at a name. Nothing when no host is
-// published, served for mail or watched.
+// published, served for mail or watched. A zone that does not read answers its error with the types the device expects
+// alone, the only ones whose judging needs no zone.
 func (self *DnsWatch) items(ctx context.Context) ([]*dnsWatchItem, error) {
 	file := func() *dnsWatchFile {
 		self.stateLock.Lock()
@@ -601,7 +695,11 @@ func (self *DnsWatch) items(ctx context.Context) ([]*dnsWatchItem, error) {
 	}
 	zone, err := self.zone(ctx)
 	if err != nil {
-		return nil, err
+		items := []*dnsWatchItem{}
+		for _, expected := range file.Expected[:min(len(file.Expected), self.settings.NameMaxCount)] {
+			items = append(items, &dnsWatchItem{name: expected.Name, qType: expected.Type, expected: expected})
+		}
+		return items, err
 	}
 	if zone.Root != "" {
 		self.noteRoot(zone.Root)
@@ -634,7 +732,7 @@ func (self *DnsWatch) items(ctx context.Context) ([]*dnsWatchItem, error) {
 			return
 		}
 		keys[key] = true
-		item := &dnsWatchItem{name: name, qType: qType, expected: implied}
+		item := &dnsWatchItem{name: name, qType: qType, expected: implied, mailAddress: router}
 		item.edge = router || (slices.Contains(hosts, name) && !ownersWithRows[name] && (qType == DnsWatchTypeA || qType == DnsWatchTypeAaaa))
 		for _, expected := range file.Expected {
 			if expected.Name == name && expected.Type == qType {
@@ -728,6 +826,11 @@ func judgeDnsWatchAnswer(item *dnsWatchItem, answer *DnsWatchAnswer) (SidecarDns
 		return "", true
 	}
 	if item.expected != nil {
+		// a TXT this device removed: the zone's wildcard answers for the name unless a sibling still stands there
+		removed := item.qType == DnsWatchTypeTxt && len(item.expected.Values) == 0
+		if answer.Cname == "" && removed && slices.Equal(answer.Values, []string{mailZoneWildcardTxt}) {
+			return "", true
+		}
 		if answer.Cname != "" || !slices.Equal(answer.Values, item.expected.Values) {
 			return SidecarDnsAlarmUnrequested, false
 		}

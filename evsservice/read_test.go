@@ -23,6 +23,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -36,6 +38,8 @@ type readTestReply struct {
 	paths      []*protocol.EvsReadPathReply
 	objects    []*protocol.EvsReadObject
 	ended      bool
+	// beside the head
+	takesWritesMs uint64
 }
 
 // POST .../read, its frames decoded; a status other than 200 fails the test.
@@ -63,7 +67,7 @@ func decodeReadFrames(t *testing.T, body []byte) *readTestReply {
 			t.Fatalf("frames: %v", err)
 		}
 		if frame.GetHead() != nil {
-			reply.head = frame.GetHead()
+			reply.head, reply.takesWritesMs = frame.GetHead(), frame.GetTakesWritesMs()
 		}
 		if frame.GetStatement() != nil {
 			reply.statements = append(reply.statements, frame.GetStatement())
@@ -242,6 +246,74 @@ func TestReadProvesAbsenceAgainstAPartedChangeList(t *testing.T) {
 	reply := fixture.readPath(token, 2, false, checkTestPath("zzz"))
 	if len(reply.statements) != 1 || len(reply.paths[0].GetAbsences()) != 1 || len(reply.paths[0].GetStatement()) == 0 {
 		t.Fatalf("pinned at 2: %d statements, %d absences, statement %d", len(reply.statements), len(reply.paths[0].GetAbsences()), len(reply.paths[0].GetStatement()))
+	}
+}
+
+// A read names 64 paths at most, and a reader of a folder's files asks for as many of one push: evs hashes the push's
+// change list once for them all and not once for each. So the proofs of 64 changes and of 64 absences take a few times
+// what one of each takes, and not 64 times as much. Every proof reaches the statement's changes_root.
+func TestReadProvesManyPathsOfOnePushFromOneTree(t *testing.T) {
+	const pathCount = 64
+	for _, changeCount := range []int{500, 1100} {
+		fixture := newPushFixture(t, nil)
+		token := fixture.token(fixture.check.signerId)
+		plan := fixture.partsPlan(protocol.EvsRefMode_EVS_REF_FILE, changeCount)
+		built := fixture.built(plan)
+		if parted := 0 < len(built.Parts); parted != (1024 < changeCount) {
+			t.Fatalf("a push of %d changes in %d parts", changeCount, len(built.Parts))
+		} else if parted {
+			fixture.requireCommitted(fixture.seal(token, built, fixture.postParts(token, built)), 1)
+		} else {
+			fixture.requireCommitted(fixture.push(plan), 1)
+		}
+		fixture.awaitStepEights()
+		head := fixture.head().Head
+		signed := built.Statement.Push
+
+		// the proofs of a request for count paths the push changed and as many it did not
+		type proven struct {
+			path    sidecar.EvsTokenPath
+			proof   []*protocol.EvsMerkleProof
+			absent  sidecar.EvsTokenPath
+			absence *protocol.EvsAbsenceProof
+		}
+		prove := func(count int) []*proven {
+			pushes := newReadPushes(fixture.engine, fixture.ctx, fixture.cluster, fixture.check.repoId, fixture.check.refId, head)
+			push, err := pushes.at(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changes, err := pushes.changesOf(push, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all := []*proven{}
+			for index, change := range changes[:count] {
+				one := &proven{path: change.TokenPath, absent: checkTestPath(fmt.Sprintf("absent-%05d", index))}
+				if one.proof, err = pushes.inclusionProof(push, 0, index); err != nil {
+					t.Fatal(err)
+				}
+				if one.absence, err = pushes.absenceProof(push, one.absent); err != nil {
+					t.Fatal(err)
+				}
+				all = append(all, one)
+			}
+			return all
+		}
+		for _, one := range prove(pathCount) {
+			_, path, err := sidecar.EvsVerifyChangeInclusion(signed.GetChangesRoot(), signed.GetPartCount(), uint64(signed.GetChangeCount()), one.proof)
+			if err != nil || !path.Equal(one.path) {
+				t.Fatalf("%d changes: a proof of another path: %v", changeCount, err)
+			}
+			if err := sidecar.EvsVerifyChangeAbsence(signed.GetChangesRoot(), signed.GetPartCount(), uint64(signed.GetChangeCount()), one.absent, one.absence); err != nil {
+				t.Fatalf("%d changes: an absence proof: %v", changeCount, err)
+			}
+		}
+		one := testing.AllocsPerRun(4, func() { prove(1) })
+		many := testing.AllocsPerRun(4, func() { prove(pathCount) })
+		if 8*one < many {
+			t.Errorf("%d changes: the proofs of %d paths take %.0f allocations, those of one %.0f", changeCount, pathCount, many, one)
+		}
 	}
 }
 
@@ -676,6 +748,19 @@ func TestRefsListsCommittedHeads(t *testing.T) {
 	}
 	if ref.GetSupportsExactHead() {
 		t.Fatal("a refs listing advertised a fresh single-ref capability")
+	}
+	// only a host that takes re-seeds says that its listing may lack what other devices hold
+	if got := recorder.Header().Values(sidecar.EvsRefsReseedHeader); len(got) != 0 {
+		t.Fatalf("a listing outside a recovery says %q", got)
+	}
+	if err := fixture.host.Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  reseed: true\n", connect.Id(fixture.check.networkId))); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"", "?moved_after=1"} {
+		recorder := fixture.call(token, http.MethodGet, "/refs"+query, nil)
+		if got := recorder.Header().Get(sidecar.EvsRefsReseedHeader); recorder.Code != http.StatusOK || got != sidecar.EvsRefsReseedOn {
+			t.Fatalf("a listing %q while re-seeds are taken: %d, %q", query, recorder.Code, got)
+		}
 	}
 }
 

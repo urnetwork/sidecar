@@ -6,10 +6,12 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strings"
 
@@ -31,7 +33,7 @@ func (self *SmtpDkimKeys) customAnswer(ctx context.Context, answers *SmtpDkimDom
 	if answers.Doh == nil {
 		return "", nil, ErrSmtpDkimSelectorUnanswered
 	}
-	for _, selector := range []string{record.Selector + ".ur", record.Selector} {
+	for _, selector := range []string{record.Selector + smtpDkimDelegatedSuffix, record.Selector} {
 		name := SmtpDkimKeyName(selector, record.Domain)
 		answer, ok := smtpDohLookup(ctx, answers.Doh, self.clock, self.settings.DkimAnswerLookupTimeout, dnsmessage.TypeTXT, name)
 		if !ok {
@@ -50,7 +52,7 @@ func (self *SmtpDkimKeys) customAnswer(ctx context.Context, answers *SmtpDkimDom
 		}
 		return selector, records, nil
 	}
-	return record.Selector + ".ur", nil, nil
+	return record.Selector + smtpDkimDelegatedSuffix, nil, nil
 }
 
 // Report only a hosted selector under the network itself to the public
@@ -59,6 +61,9 @@ func (self *SmtpDkimKeys) customAnswer(ctx context.Context, answers *SmtpDkimDom
 func (self *SmtpDkimKeys) postWithPublishLock(ctx context.Context, args *SmtpDkimKeysArgs) error {
 	if _, err := self.publisher.SmtpDkimKeys(ctx, args); err != nil {
 		return err
+	}
+	for _, row := range args.Publish {
+		self.unservedPostTimes[row.Selector] = self.clock.Now()
 	}
 	answers := self.domainAnswers()
 	if answers == nil || answers.watch == nil || answers.zone == "" {
@@ -75,6 +80,30 @@ func (self *SmtpDkimKeys) postWithPublishLock(ctx context.Context, args *SmtpDki
 		}
 	}
 	return nil
+}
+
+// The selectors this device retired and still holds, newest first, for the post that puts lost back. A server restored
+// from an older dump publishes them again, and only their device knows that they ended. A server that has them retired
+// takes the repeat as done.
+func (self *SmtpDkimKeys) retiredWithPublishLock(lost string) ([]*SmtpDkimKeyRetire, error) {
+	records, err := self.loadWithPublishLock()
+	if err != nil {
+		return nil, err
+	}
+	var retired []*smtpDkimRecord
+	for _, record := range records {
+		if record.Selector != lost && record.State == smtpDkimStateRetired {
+			retired = append(retired, record)
+		}
+	}
+	slices.SortFunc(retired, func(a, b *smtpDkimRecord) int {
+		return cmp.Or(cmp.Compare(b.RetireTimeMs, a.RetireTimeMs), strings.Compare(a.Selector, b.Selector))
+	})
+	var retire []*SmtpDkimKeyRetire
+	for _, record := range retired {
+		retire = append(retire, &SmtpDkimKeyRetire{Selector: record.Selector, Domain: record.Domain})
+	}
+	return retire, nil
 }
 
 // Reads one selector under publishLock. A different key must be explicitly
@@ -94,6 +123,9 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 	}
 	if !custom || a.zone != "" {
 		values, err = a.authority(ctx, SmtpDkimKeyName(selector, domain), uint16(dnsmessage.TypeTXT))
+		if len(values) == 1 && values[0] == mailZoneWildcardTxt {
+			values = nil
+		}
 	}
 	// Check a custom domain's delegated selector only after its hosted
 	// target is right. An external CNAME is the domain admin's to change.
@@ -103,9 +135,14 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 		selector, values, err = self.customAnswer(ctx, a, record)
 	}
 	if err != nil {
+		if !external && errors.Is(err, ErrMailRecordsApproval) {
+			// one name server loaded the row before the other
+			return "", nil, ErrSmtpDkimSelectorUnserved
+		}
 		return "", nil, ErrSmtpDkimSelectorUnanswered
 	}
 	if len(values) == 1 && SmtpDkimKeyRecordHolds(values[0], record.PublicKey) {
+		delete(self.unservedPostTimes, record.Selector)
 		return selector, nil, nil
 	}
 	slices.Sort(values)
@@ -130,21 +167,39 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 		if !repair.authorized() {
 			return "", row, ErrMailRecordsApproval
 		}
+		if postTime, posted := self.unservedPostTimes[record.Selector]; posted && repair.signing && self.clock.Now().Sub(postTime) < self.settings.DkimServeHoldTimeout {
+			row.State, row.Reason = "propagating", "waiting_for_dns"
+			return "", row, ErrSmtpDkimSelectorUnserved
+		}
+		retire, err := self.retiredWithPublishLock(record.Selector)
+		if err != nil {
+			return "", row, err
+		}
+		// what the publish's own call has no room for goes first: once the selector is served no post names them again,
+		// and one that fails here has the next post begin anew
+		beside := min(len(retire), max(0, self.settings.DkimRepostRetireMaxCount))
+		for batch := range slices.Chunk(retire[beside:], max(1, self.settings.DkimRetireMaxCount)) {
+			if err := self.postWithPublishLock(ctx, &SmtpDkimKeysArgs{Retire: batch}); err != nil {
+				return "", row, err
+			}
+		}
 		err = self.postWithPublishLock(ctx, &SmtpDkimKeysArgs{Publish: []*SmtpDkimKeyPublish{{
 			Selector: record.Selector, Domain: record.Domain, PublicKey: slices.Clone(record.PublicKey),
-		}}})
+		}}, Retire: retire[:beside]})
 		if err != nil {
 			return "", row, err
 		}
 		row.State, row.Reason = "propagating", "waiting_for_dns"
+		return "", row, ErrSmtpDkimSelectorUnserved
 	}
 	return "", row, ErrSmtpDkimSelectorUnanswered
 }
 
 // Every signing path, including a rotation failure falling back to the old
-// key, rechecks service. The preamble and keychain retain the raw selector.
+// key, rechecks service. The keychain and the published row keep the raw selector; the preamble and both signatures
+// carry the name the domain answers (Z5).
 func (self *SmtpDkimKeys) checkedPinWithPublishLock(ctx context.Context, record *smtpDkimRecord) (*SmtpDkimSelector, error) {
-	selector, _, err := self.checkWithPublishLock(ctx, record, &mailRecordRepair{})
+	selector, _, err := self.checkWithPublishLock(ctx, record, &mailRecordRepair{signing: true})
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +225,7 @@ func (self *SmtpDkimKeys) checkRecords(ctx context.Context, repair *mailRecordRe
 			return nil, err
 		}
 		_, row, err := self.checkWithPublishLock(ctx, record, repair)
-		if err != nil && err != ErrSmtpDkimSelectorUnanswered {
+		if err != nil && !errors.Is(err, ErrSmtpDkimSelectorUnanswered) {
 			return nil, err
 		}
 		if row != nil {

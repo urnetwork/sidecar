@@ -26,6 +26,9 @@ type memberIndexSource struct {
 
 // A changed head is re-listed through EVS's verifying reader. A matching pin needs neither a listing nor content.
 func (self *memberIndexSource) Replay(ctx context.Context, pin SearchSyncPin) (*searchSyncReplay, error) {
+	if err := self.member.syncMail(ctx, self.store.repo.repoId); err != nil {
+		return nil, err
+	}
 	if !self.readable() {
 		return nil, ErrAclShareReadRefused
 	}
@@ -34,7 +37,7 @@ func (self *memberIndexSource) Replay(ctx context.Context, pin SearchSyncPin) (*
 			return nil, err
 		}
 	}
-	if self.store.companion {
+	if self.store.companion && memberSearchCompanion(self.kind) {
 		// Discover stream ids from their signed heads without opening a record body. Pins survive a restart.
 		streams := self.member.record.writer.boundStreams()
 		if streams == nil {
@@ -55,6 +58,10 @@ func (self *memberIndexSource) Replay(ctx context.Context, pin SearchSyncPin) (*
 	kind := verified.Head.GetRefKind()
 	fileRef := kind == protocol.EvsRefKind_EVS_REF_SHARED || !self.store.companion && kind == protocol.EvsRefKind_EVS_REF_OWNED
 	if verified.Version != 0 && (verified.Head.GetRefMode() != protocol.EvsRefMode_EVS_REF_FILE || !fileRef) {
+		if !self.store.companion && kind == protocol.EvsRefKind_EVS_REF_SHARED && verified.Head.GetRefMode() == protocol.EvsRefMode_EVS_REF_GIT {
+			// its index is ur/index, which the next look at the scope follows in its place
+			self.member.learnGit(self.store.repo.repoId, id)
+		}
 		return nil, ErrSearchSyncUnfollowed
 	}
 	head := indexHeadOfEvs(verified)
@@ -82,10 +89,11 @@ func (self *memberIndexSource) readable() bool {
 	if row == nil || len(row.GetPrefixRules()) != 0 || row.Kind != self.kind || indexRepoExcluded(row.Kind) {
 		return false
 	}
-	if (AclRepoIsInbox(row) || row.Kind == protocol.RepoKind_REPO_KIND_MAILBOX) && self.member.heldMail(id) == nil {
+	now := self.member.host.running.clock.Now()
+	if searchRepoHoldsMail(state, id) && !self.member.syncsMail(state, acl, id, now) {
 		return false
 	}
-	rights := acl.EvsAccess(AclSidecarSubject(self.member.record.writer.sidecarId), id, AclTokenAudienceEvs, self.member.host.running.clock.Now()).Rights
+	rights := acl.EvsAccess(AclSidecarSubject(self.member.record.writer.sidecarId), id, AclTokenAudienceEvs, now).Rights
 	return rights.Has(AclEvsRead) && (aclRepoKindOwnerBound(row.Kind) && !rights.Has(AclEvsWrite)) == self.nonWriter
 }
 

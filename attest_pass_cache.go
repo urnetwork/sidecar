@@ -104,7 +104,7 @@ func (self *AttestPassCache) keep(pass *AttestPass, fresh bool) {
 		return
 	}
 	now := self.clock.Now()
-	if !now.Before(pass.Expires) {
+	if !clockBeforeEnd(now, pass.Expires) {
 		return
 	}
 	key := attestPassKey{provider: pass.Result.GetProvider(), instance: pass.Result.GetInstanceId()}
@@ -135,7 +135,7 @@ func (self *AttestPassCache) Get(provider string, instanceId string, keySha256 [
 	if pass == nil {
 		return nil
 	}
-	if pass.KeySha256 != keySha256 || !now.Before(pass.Expires) || pass.Result.GetPolicyVersion() != policyVersion {
+	if pass.KeySha256 != keySha256 || !clockBeforeEnd(now, pass.Expires) || pass.Result.GetPolicyVersion() != policyVersion {
 		delete(self.passes, place)
 		return nil
 	}
@@ -164,7 +164,7 @@ func (self *AttestPassCache) Len() int {
 // none.
 func (self *AttestPassCache) pruneWithLock(now time.Time) {
 	for place, pass := range self.passes {
-		if !now.Before(pass.Expires) {
+		if !clockBeforeEnd(now, pass.Expires) {
 			delete(self.passes, place)
 		}
 	}

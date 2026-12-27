@@ -4,17 +4,27 @@
 // the seam the bot tab on ur.io's pages binds, in the key origin's page Worker, a full member device, which runs the
 // apps' Harness. The page's screens are DESIGN-UI.md's, so none is built here: this is what they call and hear.
 //
-//	harness_agent      {agent?, name?, model?}: the open agent of that id, else the open one of that name, else a new
-//	                   agent of the local profile on model, the catalog's recommended model where none is named. A
-//	                   model given for an open agent is a SetModel. Answers the agent's view
-//	harness_remote {remote}: one closed person operation on a view owned by this Worker (QD-2095).
+//	harness_agent      {agent?, name?, model?, task?}: the open agent of that id, else the open one of that name, else a
+//	                   new agent of the local profile on model. With a type of work and no model it runs the person's
+//	                   pick for that type, its mentor or fallback included, and with neither the catalog's recommended
+//	                   model. A model given for an open agent is a SetModel. Answers the agent's view
+//	harness_models     {task, all?}: the picker for that type of work, from the release and the policy this Worker
+//	                   verified (§40.16), as the apps' Models().Picker answers it
+//	harness_pick       {task, combination}: the person's pick for that type, kept in their vault as the apps keep it.
+//	                   An empty combination forgets it. A row whose second model asks for its disclosure to be read is
+//	                   refused until the person acknowledged it, on this page (page_disclosures.go) or on one of their
+//	                   devices: a pick itself acknowledges nothing (D-HARN-10)
+//	harness_remote {remote}: one closed person operation on a view owned by this Worker (QD-2095). A refused preview or
+//	                   registration of this browser's SSH key says why in its message, as the apps and ur do (QD-2100)
 //	harness_remote_list {}: this member's remote Harnesses from the verified local roster. Opens no link.
-//	harness_agents     {}: the open agents' views. One this page has neither started nor prompted since its Worker
+//	harness_agents     {}: the open agents' views, each with the dialogs its run waits on, so a page that opens or
+//	                   reloads after one was raised shows it too. An agent this page has neither started nor prompted since its Worker
 //	                   opened was reopened from the record after its page closed or was discarded (harness_reopen.go):
 //	                   it answers stop reason page_closed until the person's next word, which takes it up again
 //	harness_prompt     {agent, text, mode}: mode prompt (the default), steer, follow_up or abort
-//	harness_respond_ui {agent, response}: a select, confirm or input's answer, or a disclosure's decline; a
-//	                   disclosure's acknowledgment is CTRUST's act, never this (D-HARN-10)
+//	harness_respond_ui {agent, response}: the answer to a select, confirm or input of that agent's, or a disclosure's
+//	                   decline; a disclosure's acknowledgment is CTRUST's act (page_disclosures.go's disclosure_ack),
+//	                   never this (D-HARN-10)
 //	harness_close      {agent}: ends the agent's run for good
 //	harness_continue   {run, act?, at?, model?, name?}: one of the person's runs read from the vault, another device's
 //	                   or this page's, continued (the default), forked or cloned here as a new agent's run that hangs
@@ -46,6 +56,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // The page host's operations.
@@ -58,6 +69,8 @@ const (
 	HarnessPageOpRespondUi  = "harness_respond_ui"
 	HarnessPageOpClose      = "harness_close"
 	HarnessPageOpContinue   = "harness_continue"
+	HarnessPageOpModels     = "harness_models"
+	HarnessPageOpPick       = "harness_pick"
 )
 
 // The stop reason harness_agents answers for a run reopened after its page closed or was discarded (§7.5): stopped
@@ -106,11 +119,19 @@ type HarnessPageHostArgs struct {
 	// The page Worker's continuer over its record's session reader and this Harness (Sidecar.SessionContinue), read
 	// at each harness_continue; nil answers harness_continue unavailable.
 	Continue func() (*SessionContinue, error)
+	// Files what this browser's record still holds before harness_continue reads the run, so that a chat whose tab was
+	// lost goes on with the last words that tab kept (DESIGN-COMPUTE §24.7). Nil files nothing; an error is logged, and
+	// the run is read as it is filed.
+	File func(ctx context.Context) error
 	// The current member and its roster are resolved in the Worker.
 	Remote     HarnessPageRemote
 	RemoteList func(context.Context) (*RemoteHarnessList, error)
 	// An invalidation carries no names. The page must read again.
 	WatchRemote func(func()) func()
+	// The Worker's own Sidecar's picker and its person's picks (Sidecar.InferTaskPicker, SetInferTaskPick); nil
+	// answers their operations unavailable.
+	Picker  func(ctx context.Context, task string, showAll bool) (*InferPicker, error)
+	SetPick func(ctx context.Context, task string, combination string) error
 }
 
 // ur.io's page host. See the file header.
@@ -119,8 +140,11 @@ type HarnessPageHost struct {
 	port       HarnessPagePort
 	settings   *HarnessSettings
 	continues  func() (*SessionContinue, error)
+	file       func(ctx context.Context) error
 	remote     HarnessPageRemote
 	remoteList func(context.Context) (*RemoteHarnessList, error)
+	picker     func(ctx context.Context, task string, showAll bool) (*InferPicker, error)
+	setPick    func(ctx context.Context, task string, combination string) error
 
 	stateLock sync.Mutex
 	closed    bool
@@ -144,8 +168,11 @@ func NewHarnessPageHost(args *HarnessPageHostArgs) (*HarnessPageHost, error) {
 		port:       args.Port,
 		settings:   args.Harness.Settings(),
 		continues:  args.Continue,
+		file:       args.File,
 		remoteList: args.RemoteList,
 		remote:     args.Remote,
+		picker:     args.Picker,
+		setPick:    args.SetPick,
 		taken:      map[Id]bool{},
 		detaches:   map[Id]func(){},
 	}
@@ -289,6 +316,20 @@ type harnessPageRequest struct {
 	Run string `json:"run,omitempty"`
 	At  string `json:"at,omitempty"`
 	Act string `json:"act,omitempty"`
+	// harness_models' and harness_pick's, the type a new agent's too. A pick names its combination even to forget one.
+	Task        string  `json:"task,omitempty"`
+	All         bool    `json:"all,omitempty"`
+	Combination *string `json:"combination,omitempty"`
+}
+
+// Whether the request carries nothing of the picker's beside a type of work.
+func (self *harnessPageRequest) plain() bool {
+	return !self.All && self.Combination == nil
+}
+
+// Whether the request names an agent, or anything for one.
+func (self *harnessPageRequest) forAgent() bool {
+	return self.Agent != "" || self.Name != "" || self.Model != "" || self.Text != "" || self.Mode != "" || self.Response != nil
 }
 
 // A dialog's answer as the page sends it: never an acknowledgment, which the page cannot set.
@@ -301,22 +342,47 @@ type harnessPageUiResponse struct {
 
 // A reply to the page.
 type harnessPageReply struct {
-	Id      string `json:"id"`
-	Ok      bool   `json:"ok"`
-	Code    string `json:"code,omitempty"`
+	Id   string `json:"id"`
+	Ok   bool   `json:"ok"`
+	Code string `json:"code,omitempty"`
+	// Why a refused registration of this browser's SSH key was refused, in the apps' words.
+	Message string `json:"message,omitempty"`
 	Harness any    `json:"harness,omitempty"`
+}
+
+// A refusal whose words the page may have beside its code. Any other error's text stays in the Worker, since the page is
+// of another origin than the keys.
+type harnessPageRefusal struct {
+	message string
+	err     error
+}
+
+// The refusal's own text, for the Worker's log alone.
+func (self *harnessPageRefusal) Error() string {
+	return self.err.Error()
+}
+
+// What was refused, which decides the code.
+func (self *harnessPageRefusal) Unwrap() error {
+	return self.err
 }
 
 // An agent as the page sees it.
 type HarnessPageAgentView struct {
-	Agent   string `json:"agent"`
-	Name    string `json:"name"`
-	Run     string `json:"run"`
-	Model   string `json:"model"`
-	Created bool   `json:"created,omitempty"`
-	Running bool   `json:"running"`
+	Agent string `json:"agent"`
+	Name  string `json:"name"`
+	Run   string `json:"run"`
+	Model string `json:"model"`
+	// The strength its run started with, which the run's details name (§42.16).
+	Strength HarnessStrength `json:"harness,omitempty"`
+	Created  bool            `json:"created,omitempty"`
+	Running  bool            `json:"running"`
 	// page_closed for a run reopened after its page closed, until the person's next word; empty otherwise.
 	StopReason string `json:"stop_reason,omitempty"`
+	// What that run waits on, in words, beside its stop reason.
+	Waits string `json:"waits,omitempty"`
+	// The dialogs the run waits on (§7.6), as their ui_request events carried them.
+	Dialogs []*HarnessUiRequest `json:"dialogs,omitempty"`
 }
 
 // harness_prompt's answer.
@@ -329,7 +395,7 @@ type HarnessPagePromptView struct {
 func HarnessPageOperation(op string) bool {
 	switch op {
 	case HarnessPageOpAgent, HarnessPageOpAgents, HarnessPageOpRemoteList, HarnessPageOpRemote, HarnessPageOpPrompt, HarnessPageOpRespondUi, HarnessPageOpClose,
-		HarnessPageOpContinue:
+		HarnessPageOpContinue, HarnessPageOpModels, HarnessPageOpPick:
 		return true
 	}
 	return false
@@ -378,7 +444,12 @@ func (self *HarnessPageHost) handle(ctx context.Context, requestJson []byte) *ha
 	}
 	view, err := self.operate(ctx, request)
 	if err != nil {
-		return &harnessPageReply{Id: request.Id, Code: harnessPageCode(err)}
+		reply := &harnessPageReply{Id: request.Id, Code: harnessPageCode(err)}
+		var refusal *harnessPageRefusal
+		if errors.As(err, &refusal) {
+			reply.Message = refusal.message
+		}
+		return reply
 	}
 	return &harnessPageReply{Id: request.Id, Ok: true, Harness: view}
 }
@@ -394,13 +465,17 @@ func harnessPageCode(err error) string {
 	case errors.Is(err, ErrHarnessAgentUnknown), errors.Is(err, ErrSessionRunUnknown):
 		return harnessPageCodeNotFound
 	case errors.Is(err, ErrHarnessSpecInvalid), errors.Is(err, ErrHarnessUiAnswerInvalid), errors.Is(err, ErrHarnessUiAnswerRefused),
-		errors.Is(err, ErrSessionContinueInvalid):
+		errors.Is(err, ErrSessionContinueInvalid), errors.Is(err, ErrModelsKeyInvalid):
 		return harnessPageCodeInvalid
 	case errors.Is(err, ErrHarnessPageClosed), errors.Is(err, ErrHarnessSkillUnavailable), errors.Is(err, ErrHarnessJournalUnavailable),
-		errors.Is(err, ErrComputeComponentUnavailable), errors.Is(err, ErrSessionContinueLive), errors.Is(err, ErrSessionContinueUnheld):
+		errors.Is(err, ErrComputeComponentUnavailable), errors.Is(err, ErrSessionContinueLive), errors.Is(err, ErrSessionContinueUnheld),
+		errors.Is(err, ErrInferPickRequired), errors.Is(err, ErrEvsFirstKeyWaits):
 		return harnessPageCodeUnavailable
 	case errors.Is(err, ErrSessionContinueRefused):
 		return harnessPageCodeUnverified
+	case StoreUnanswered(err):
+		// nothing was refused, and the person's next try may be answered
+		return harnessPageCodeUnavailable
 	}
 	return harnessPageCodeFailed
 }
@@ -408,6 +483,22 @@ func harnessPageCode(err error) string {
 // One checked request's operation.
 func (self *HarnessPageHost) operate(ctx context.Context, request *harnessPageRequest) (any, error) {
 	if request.Operation != HarnessPageOpContinue && (request.Run != "" || request.At != "" || request.Act != "") {
+		return nil, ErrHarnessSpecInvalid
+	}
+	switch request.Operation {
+	case HarnessPageOpModels, HarnessPageOpPick:
+		return self.pick(ctx, request)
+	case HarnessPageOpAgent:
+		if request.Agent != "" && request.Task != "" {
+			// an open agent keeps its type of work
+			return nil, ErrHarnessSpecInvalid
+		}
+	default:
+		if request.Task != "" {
+			return nil, ErrHarnessSpecInvalid
+		}
+	}
+	if !request.plain() {
 		return nil, ErrHarnessSpecInvalid
 	}
 	switch request.Operation {
@@ -453,11 +544,13 @@ func (self *HarnessPageHost) operate(ctx context.Context, request *harnessPageRe
 		if request.Name != "" || request.Model != "" || request.Text != "" || request.Mode != "" || request.Response == nil {
 			return nil, ErrHarnessSpecInvalid
 		}
-		if _, err := self.agent(request.Agent); err != nil {
+		agent, err := self.agent(request.Agent)
+		if err != nil {
 			return nil, err
 		}
 		response := request.Response
-		return nil, self.harness.UiBroker().Respond(&HarnessUiResponse{Id: response.Id, Value: response.Value,
+		// for the agent named alone, whose card the person answered on this device
+		return nil, self.harness.UiBroker().RespondOnDevice(agent.Id().String(), &HarnessUiResponse{Id: response.Id, Value: response.Value,
 			Confirmed: response.Confirmed, Cancelled: response.Cancelled})
 	case HarnessPageOpClose:
 		if request.Name != "" || request.Model != "" || request.Text != "" || request.Mode != "" || request.Response != nil {
@@ -479,6 +572,26 @@ func (self *HarnessPageHost) operate(ctx context.Context, request *harnessPageRe
 	return nil, ErrHarnessSpecInvalid
 }
 
+// harness_models and harness_pick: the picker for one type of work, or the person's pick for it.
+func (self *HarnessPageHost) pick(ctx context.Context, request *harnessPageRequest) (any, error) {
+	if request.Task == "" || request.forAgent() {
+		return nil, ErrHarnessSpecInvalid
+	}
+	if self.picker == nil || self.setPick == nil {
+		return nil, ErrComputeComponentUnavailable
+	}
+	if request.Operation == HarnessPageOpModels {
+		if request.Combination != nil {
+			return nil, ErrHarnessSpecInvalid
+		}
+		return self.picker(ctx, request.Task, request.All)
+	}
+	if request.All || request.Combination == nil {
+		return nil, ErrHarnessSpecInvalid
+	}
+	return nil, self.setPick(ctx, request.Task, *request.Combination)
+}
+
 // harness_continue: one of the person's runs continued, forked or cloned here, as a new agent of the local profile
 // that the page then holds as its own.
 func (self *HarnessPageHost) continueRun(ctx context.Context, request *harnessPageRequest) (*HarnessPageAgentView, error) {
@@ -492,6 +605,11 @@ func (self *HarnessPageHost) continueRun(ctx context.Context, request *harnessPa
 	continues, err := self.continues()
 	if err != nil {
 		return nil, err
+	}
+	if self.file != nil {
+		if err := self.file(ctx); err != nil && self.harness.log.V(1).Enabled() {
+			self.harness.log.Infof("[harness]the page's record is not filed whole before a continue: %v", err)
+		}
 	}
 	continued, err := continues.Continue(ctx, &SessionContinueSpec{RunId: runId, At: request.At, Act: SessionContinueAct(request.Act),
 		Model: request.Model, Name: request.Name})
@@ -548,7 +666,7 @@ func (self *HarnessPageHost) openAgent(ctx context.Context, request *harnessPage
 		return self.view(agent, false), nil
 	}
 	model := request.Model
-	if model == "" {
+	if model == "" && request.Task == "" {
 		catalog, err := self.harness.router.Catalog(ctx)
 		if err != nil {
 			return nil, err
@@ -557,7 +675,7 @@ func (self *HarnessPageHost) openAgent(ctx context.Context, request *harnessPage
 			return nil, fmt.Errorf("%w: no model named, and none recommended", ErrHarnessSpecInvalid)
 		}
 	}
-	agent, err := self.harness.NewAgent(ctx, &HarnessAgentSpec{Name: request.Name, Model: model, Profile: HarnessProfileLocal})
+	agent, err := self.harness.NewAgent(ctx, &HarnessAgentSpec{Name: request.Name, Model: model, Task: request.Task, Profile: HarnessProfileLocal})
 	if err != nil {
 		return nil, err
 	}
@@ -668,18 +786,21 @@ func (self *HarnessPageHost) detach(runId Id) {
 func (self *HarnessPageHost) view(agent HarnessAgent, created bool) *HarnessPageAgentView {
 	running := agent.Running()
 	view := &HarnessPageAgentView{
-		Agent:   agent.Id().String(),
-		Name:    agent.Name(),
-		Run:     agent.Run().Id().String(),
-		Model:   HarnessAgentModel(agent),
-		Created: created,
-		Running: running,
+		Agent:    agent.Id().String(),
+		Name:     agent.Name(),
+		Run:      agent.Run().Id().String(),
+		Model:    HarnessAgentModel(agent),
+		Strength: HarnessAgentStrength(agent),
+		Created:  created,
+		Running:  running,
+		Dialogs:  self.harness.UiBroker().Pending(agent.Run().Id()),
 	}
 	self.stateLock.Lock()
 	taken := self.taken[agent.Id()]
 	self.stateLock.Unlock()
 	if !taken && !running {
 		view.StopReason = HarnessStopPageClosed
+		view.Waits = heldWaitOn(&HarnessWait{Row: "K-16", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsRun, On: "your next word"}, time.Time{})
 	}
 	return view
 }

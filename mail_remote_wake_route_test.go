@@ -210,6 +210,12 @@ func TestMailRemoteWakeRemoteAsksTheReceiverOnce(t *testing.T) {
 	if read, err := pair.receiver.client.WakeRemote(ctx); err != nil || read.Remote || read.Moved {
 		t.Fatalf("the receiver's own: %+v %v", read, err)
 	}
+	// a push whose time is up before the app asks
+	late, end := context.WithCancel(ctx)
+	end()
+	if read, err := device.WakeRemote(late); read != nil || !errors.Is(err, context.Canceled) || changesCount() != 3 {
+		t.Fatalf("once the push's time was up: %+v %v, %d changes calls", read, err, changesCount())
+	}
 	// R away: offline, naming R
 	pair.link.set(false, true)
 	_, err = device.WakeRemote(ctx)

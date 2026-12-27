@@ -1,490 +1,352 @@
-//go:build sidecar_testhooks && !ios_extension && !sidecar_http
-
-// The broker's own authority (enclave_authority.go) and the placement it gives Cathedral's adapter, over a signed test
-// policy and synthetic records. No database, credential or provider call.
+// The deployment's own launch authority: which device, approval and terms it takes, and what it refuses. Every
+// identity, key and approval is synthetic.
 package computeservice
 
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
-	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-var testEnclaveImageDigest = strings.Repeat("0", 64)
+// A member's two devices in a verified projection, only the first of which approves, and a launch the first prepared.
+type testEnclaveAuthorityWorld struct {
+	t         *testing.T
+	authority *ComputeEnclaveAuthority
+	snapshot  *sidecar.AclGateSnapshot
+	ref       EnclaveIncarnation
+	member    sidecar.Id
+	device    sidecar.Id
+	reader    sidecar.Id
+	role      protocol.EnclaveRole
+}
 
-// A verified policy whose optional enclaves line pins Cathedral's host, chip and images; without one for no line.
-func testEnclavePolicy(t *testing.T, now time.Time, line string) *sidecar.ComputePolicy {
+func newTestEnclaveAuthorityWorld(t *testing.T) *testEnclaveAuthorityWorld {
 	t.Helper()
-	release := newTestChutesUsdcPolicyKeys(t)
-	verifier := sidecar.NewComputePolicyVerifierForTest(sidecar.DefaultAttestSettings(), release.Public(), false)
-	document, signature := testSignedChutesUsdcPolicy(t, now, verifier, release, true)
-	if line != "" {
-		document = append([]byte(`{"optional":{"enclaves":`+line+`},`), bytes.TrimPrefix(document, []byte("{"))...)
-		signature = testSignComputePolicy(t, now, verifier, release, document)
-	}
-	policy, err := verifier.Verify(document, signature, now)
+	return newTestEnclaveAuthorityWorldOf(t, sidecar.NewId())
+}
+
+func newTestEnclaveAuthorityWorldOf(t *testing.T, networkId sidecar.Id) *testEnclaveAuthorityWorld {
+	t.Helper()
+	view := sidecartest.NewFakeAclView()
+	self := &testEnclaveAuthorityWorld{t: t, member: view.AddMember(bridge.MemberRole_MEMBER_ROLE_OWNER),
+		role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS}
+	self.device, self.reader = view.AddDevice(self.member), view.AddDevice(self.member)
+	invited := view.Sidecar(self.device).Row
+	invited.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
+	invited.AdmissionSigners = [][]byte{testComputeId("admitting-device").Bytes()}
+	self.ref = EnclaveIncarnation{NetworkId: networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+	gate := newTestComputeGate()
+	gate.install(t, self.ref.NetworkId, &protocol.AclRows{}, view)
+	self.snapshot = gate.snapshots[self.ref.NetworkId]
+	authority, err := NewComputeEnclaveAuthority(func(context.Context, sidecar.Id) (string, error) { return "pro", nil }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return policy
-}
-
-func testEnclavePins(now time.Time) string {
-	return fmt.Sprintf(`{"cathedral":{"host":"host-1","amd_chip_id":"%s","images":[{"version":"%s","sha256":"%s","expires_ms":%d},{"version":"0.9.0","sha256":"%s","expires_ms":%d}]}}`,
-		strings.Repeat("ab", 32), testCathedralImageVersion, testEnclaveImageDigest, now.Add(time.Hour).UnixMilli(),
-		strings.Repeat("ef", 32), now.Add(-time.Hour).UnixMilli())
-}
-
-type testEnclaveAuthorityRecords struct {
-	reads         []*ComputeProviderPriceRead
-	version       int64
-	cpuMaxCount   int
-	terms         *EnclaveTerms
-	restart       bool
-	readErr       error
-	termsAskCount int
-}
-
-func (self *testEnclaveAuthorityRecords) PriceReads(_ context.Context, shapeId string, since time.Time, _ time.Time) ([]*ComputeProviderPriceRead, error) {
-	return slices.DeleteFunc(slices.Clone(self.reads), func(read *ComputeProviderPriceRead) bool {
-		return read.ItemId != shapeId || read.ReadTime.Before(since)
-	}), self.readErr
-}
-
-func (self *testEnclaveAuthorityRecords) CatalogVersion(context.Context) (int64, error) {
-	return self.version, nil
-}
-
-func (self *testEnclaveAuthorityRecords) AccountCpuMaxCount(context.Context, sidecar.Id) (int, error) {
-	return self.cpuMaxCount, nil
-}
-
-func (self *testEnclaveAuthorityRecords) Terms(context.Context, EnclaveIncarnation) (*EnclaveTerms, error) {
-	self.termsAskCount += 1
-	return self.terms, nil
-}
-
-func (self *testEnclaveAuthorityRecords) BalanceRestart(context.Context, EnclaveIncarnation) (bool, error) {
-	return self.restart, nil
-}
-
-// Only whether a device may approve.
-type testEnclaveAuthorityState struct {
-	sidecar.SpendState
-	capable bool
-}
-
-func (self *testEnclaveAuthorityState) ApprovalCapable(sidecar.Id, sidecar.Id) bool {
-	return self.capable
-}
-
-type testEnclaveAuthorityFixture struct {
-	*enclavePolicyAuthority
-	engine  *computeFixture
-	records *testEnclaveAuthorityRecords
-	state   *testEnclaveAuthorityState
-	caller  *ComputeCaller
-	held    *sidecar.ComputePolicy
-}
-
-// The authority of an engine that enables Cathedral and holds its gate, over synthetic records.
-func newTestEnclaveAuthority(t *testing.T) *testEnclaveAuthorityFixture {
-	t.Helper()
-	settings := DefaultComputeEngineSettings()
-	settings.Providers = testComputeProviderSettings("main", ComputeDeploymentProduction, ComputeProviderIdCathedral)
-	self := &testEnclaveAuthorityFixture{state: &testEnclaveAuthorityState{capable: true}}
-	self.engine = newComputeFixture(t, &computeFixtureOptions{settings: settings, editDeps: func(deps *ComputeEngineDeps) {
-		deps.Env = &testEnclaveWindowEnv{}
-		deps.EnclaveInstallation = &ComputeEnclaveInstallation{Policy: func() *sidecar.ComputePolicy { return self.held }}
-	}})
-	now := self.engine.clock.Now()
-	self.held = testEnclavePolicy(t, now, testEnclavePins(now))
-	broker := self.engine.engine.deps.enclaves
-	if broker == nil {
-		t.Fatal("the policy alone installed no broker")
-	}
-	authority, ok := broker.authority.(*enclavePolicyAuthority)
-	if !ok {
-		t.Fatalf("the broker's authority is %T", broker.authority)
-	}
-	self.enclavePolicyAuthority = authority
-	registry := self.engine.engine.providers
-	registry.statuses = &testEnclaveGatedStatuses{}
-	catalog, err := registry.adapters[ComputeProviderIdCathedral].Catalog(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	self.records = &testEnclaveAuthorityRecords{version: 7, reads: computeProviderPriceReads(catalog, now.Add(-time.Minute))}
-	authority.records = self.records
-	authority.spend = func(*ComputeCaller) (sidecar.SpendState, error) { return self.state, nil }
-	self.caller = &ComputeCaller{NetworkId: sidecar.NewId(), SidecarId: sidecar.NewId(), MemberId: sidecar.NewId(), Consented: true}
+	self.authority = authority
 	return self
 }
 
-// Cathedral's gate recorded.
-func (self *testEnclaveAuthorityFixture) launch(t *testing.T, start uint32, incarnation uint64, enclaveId sidecar.Id) *protocol.EnclaveCreateRequest {
-	t.Helper()
-	root, err := hex.DecodeString(testEnclaveImageDigest)
+func (self *testEnclaveAuthorityWorld) caller(device sidecar.Id) *ComputeCaller {
+	return &ComputeCaller{NetworkId: self.ref.NetworkId, SidecarId: device, MemberId: self.member, Consented: true, Snapshot: self.snapshot}
+}
+
+// The launch of incarnation, by the device, under an approval change edits first.
+func (self *testEnclaveAuthorityWorld) approved(incarnation uint64, change func(*protocol.EnclaveFields)) EnclaveBrokerCheck {
+	self.t.Helper()
+	ref, role := self.ref, self.role
+	ref.Incarnation = incarnation
+	spec := testEnclaveLaunchSpec(self.t, ref, self.device, role, sidecar.DefaultEnclaveFormatSettings())
+	fields := &protocol.EnclaveFields{EnclaveId: ref.EnclaveId.Bytes(), Incarnation: incarnation,
+		Provider: sidecar.EnclaveProviderCathedral, Shape: "cpu-2", PricePerHour: 24_000_000}
+	if change != nil {
+		change(fields)
+	}
+	action, err := sidecartest.EnclaveLaunchApproval(ref.NetworkId, fields, role)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: &protocol.EnclaveCreateRequest{
+		Role: role, Shape: "cpu-2", Bootstrap: spec.Bootstrap, BootstrapSha256: spec.BootstrapSha256,
+		Action: action.Bytes, Decisions: [][]byte{[]byte("a decision the route verifies")},
+	}}
+}
+
+// The start after the current incarnation that mode's own effect key names, with no approval.
+func (self *testEnclaveAuthorityWorld) start(mode uint32) EnclaveBrokerCheck {
+	self.t.Helper()
+	check := self.approved(2, nil)
+	check.Route = ComputeRouteEnclaveStart
+	check.Launch.Action, check.Launch.Decisions, check.Launch.StartAuthority = nil, nil, mode
+	key, err := sidecar.EnclaveStartEffectKey(mode, check.Launch.Bootstrap)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	check.EffectKey = key
+	check.Current = &EnclaveRecord{Ref: self.ref, SponsorSidecarId: self.device, ShapeId: "cpu-2", Role: check.Launch.Role,
+		Provider: ComputeProviderIdCathedral, Egress: sidecar.EnclaveEgressExits, State: enclaveStopped, VmGone: true}
+	return check
+}
+
+func (self *testEnclaveAuthorityWorld) refuses(label string, caller *ComputeCaller, check EnclaveBrokerCheck) {
+	self.t.Helper()
+	if err := self.authority.AuthorizeEnclave(self.t.Context(), caller, check); !errors.Is(err, ErrEnclaveUnauthorized) {
+		self.t.Fatalf("%s: %v", label, err)
+	}
+}
+
+// An approved launch passes from the device that approves for its member, and from no other: a device that approves
+// nothing, a tagged one, a Community network's and one no verified configuration names are refused.
+func TestEnclaveAuthorityTakesAnApprovingDevicesLaunch(t *testing.T) {
+	world := newTestEnclaveAuthorityWorld(t)
+	check := world.approved(1, nil)
+	if err := world.authority.AuthorizeEnclave(t.Context(), world.caller(world.device), check); err != nil {
+		t.Fatalf("the approving device's launch: %v", err)
+	}
+	world.refuses("a device that approves nothing", world.caller(world.reader), check)
+	world.refuses("no caller", nil, check)
+	tagged := world.caller(world.device)
+	tagged.TagIds = []sidecar.Id{testComputeId("tag-ci")}
+	if !tagged.Tagged() {
+		t.Fatal("the synthetic agent is not tagged")
+	}
+	world.refuses("a tagged sidecar", tagged, check)
+	community := world.caller(world.device)
+	community.Community = true
+	world.refuses("a Community network's", community, check)
+	unverified := world.caller(world.device)
+	unverified.Snapshot = nil
+	world.refuses("no verified configuration", unverified, check)
+}
+
+// An approval opens exactly its own enclave, incarnation, provider and shape, and nothing without a decision on it.
+func TestEnclaveAuthorityHoldsAnApprovalToItsLaunch(t *testing.T) {
+	world := newTestEnclaveAuthorityWorld(t)
+	caller := world.caller(world.device)
+	world.refuses("another enclave", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.EnclaveId = sidecar.NewEnclaveId().Bytes() }))
+	world.refuses("another incarnation", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Incarnation = 2 }))
+	world.refuses("another shape", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Shape = "cpu-4" }))
+	world.refuses("another provider", caller, world.approved(1, func(fields *protocol.EnclaveFields) {
+		fields.Provider, fields.Label = "engy", string(sidecar.ComputeLabelNone)
+	}))
+	world.refuses("an attested machine", caller, world.approved(1, func(fields *protocol.EnclaveFields) { fields.Label = "AP" }))
+	undecided := world.approved(1, nil)
+	undecided.Launch.Decisions = nil
+	world.refuses("no decision", caller, undecided)
+	unread := world.approved(1, nil)
+	unread.Launch.Action = []byte("not an action")
+	world.refuses("no action", caller, unread)
+	other := world.approved(1, nil)
+	other.Launch.Bootstrap = []byte("not a bootstrap")
+	world.refuses("no bootstrap", caller, other)
+}
+
+// A person's own start needs its key over exactly its B and the terms its enclave ran on. An agents' enclave's keeper is
+// refused: no verified record names one here.
+func TestEnclaveAuthorityTakesAPersonsStartAndNoKeepers(t *testing.T) {
+	world := newTestEnclaveAuthorityWorld(t)
+	caller := world.caller(world.device)
+	check := world.start(sidecar.EnclaveStartPerson)
+	if err := world.authority.AuthorizeEnclave(t.Context(), caller, check); err != nil {
+		t.Fatalf("a person's start: %v", err)
+	}
+	egress, err := enclaveLaunchEgress(check)
+	if err != nil || egress != sidecar.EnclaveEgressExits {
+		t.Fatalf("a start changed its enclave's egress: %s, %v", egress, err)
+	}
+	world.refuses("a device that approves nothing", world.caller(world.reader), check)
+	rekeyed := check
+	rekeyed.EffectKey[0] ^= 1
+	world.refuses("another effect", caller, rekeyed)
+	reshaped := world.start(sidecar.EnclaveStartPerson)
+	reshaped.Current.ShapeId = "cpu-4"
+	world.refuses("another shape than its enclave's", caller, reshaped)
+	first := world.start(sidecar.EnclaveStartPerson)
+	first.Route, first.Current = ComputeRouteEnclaveCreate, nil
+	world.refuses("a first incarnation with no approval", caller, first)
+	world.refuses("a keeper's start", caller, world.start(sidecar.EnclaveStartKeeper))
+	unknown := world.start(sidecar.EnclaveStartPerson)
+	unknown.Launch.StartAuthority = 99
+	world.refuses("an unknown start", caller, unknown)
+}
+
+// The other routes act on the caller's own network's room alone, and only the sponsor's device refuses the evidence of
+// the room it is verifying.
+func TestEnclaveAuthorityKeepsRoomsToTheirNetwork(t *testing.T) {
+	world := newTestEnclaveAuthorityWorld(t)
+	caller := world.caller(world.device)
+	row := &EnclaveRecord{Ref: world.ref, SponsorSidecarId: world.device, State: enclaveAttesting}
+	if err := world.authority.AuthorizeEnclave(t.Context(), caller, EnclaveBrokerCheck{Route: ComputeRouteEnclaveStop, Current: row}); err != nil {
+		t.Fatalf("a stop of the network's own room: %v", err)
+	}
+	elsewhere := *row
+	elsewhere.Ref.NetworkId = sidecar.NewId()
+	world.refuses("another network's room", caller, EnclaveBrokerCheck{Route: ComputeRouteEnclaveStop, Current: &elsewhere})
+	// what ends a room outlasts the network's plan and its configuration here
+	community := *caller
+	community.Community, community.Snapshot = true, nil
+	if err := world.authority.AuthorizeEnclave(t.Context(), &community, EnclaveBrokerCheck{Route: ComputeRouteEnclaveStop, Current: row}); err != nil {
+		t.Fatalf("a stop of the own room by a network that keeps its own storage now: %v", err)
+	}
+	world.refuses("no room", caller, EnclaveBrokerCheck{Route: ComputeRouteEnclaveStop})
+	if !world.authority.RefusedEnclaveEvidence(t.Context(), caller, row) {
+		t.Fatal("the sponsor's stop while it verified the room did not refuse its evidence")
+	}
+	if world.authority.RefusedEnclaveEvidence(t.Context(), world.caller(world.reader), row) {
+		t.Fatal("another device's stop refused the sponsor's evidence")
+	}
+	running := *row
+	running.State = enclaveRunning
+	if world.authority.RefusedEnclaveEvidence(t.Context(), caller, &running) {
+		t.Fatal("an ordinary stop refused evidence")
+	}
+}
+
+// Outside an installed broker the authority offers nothing, and no authority is built without a tier to read.
+func TestEnclaveAuthorityOffersNothingUninstalled(t *testing.T) {
+	world := newTestEnclaveAuthorityWorld(t)
+	if offer, err := world.authority.EnclaveOffer(t.Context(), world.caller(world.device), world.approved(1, nil)); err == nil || offer != nil {
+		t.Fatalf("an offer with no seller: %+v", offer)
+	}
+	if _, err := NewComputeEnclaveAuthority(nil, nil); !errors.Is(err, ErrEnclaveInvalid) {
+		t.Fatalf("an authority with no tier source: %v", err)
+	}
+}
+
+// The configuration names a whole Cathedral deployment or none: absent, blank and empty files install nothing, and a
+// partial, malformed or unknown one is refused.
+func TestEnclaveConfigIsWholeOrNothing(t *testing.T) {
+	whole := "cathedral:\n  api_base_url: https://rooms.example\n  dedicated_host: " + testCathedralHost + "\n  chip_id: \"" + testCathedralChipId +
+		"\"\n  room_images:\n    \"" + testCathedralImageVersion + "\": " + testCathedralImage + "\n"
+	for _, blank := range []string{"", "# nothing sold here\n", "cathedral:\n", "cathedral:\n  api_base_url: \"\"\n  dedicated_host: \"\"\n  chip_id: \"\"\n  room_images: {}\n"} {
+		if settings, err := ParseComputeEnclaveConfig([]byte(blank), nil); err != nil || settings != nil {
+			t.Fatalf("%q sold enclaves: %+v, %v", blank, settings, err)
+		}
+	}
+	settings, err := ParseComputeEnclaveConfig([]byte(whole), nil)
+	if err != nil || settings == nil || settings.ApiBaseUrl != "https://rooms.example" || settings.DedicatedHotel != testCathedralHost ||
+		settings.ChipId != testCathedralChipId || settings.RoomImages[testCathedralImageVersion] != testCathedralImage || len(settings.Templates) == 0 {
+		t.Fatalf("a whole file: %+v, %v", settings, err)
+	}
+	for label, text := range map[string]string{
+		"no host":           strings.Replace(whole, "  dedicated_host: "+testCathedralHost+"\n", "", 1),
+		"plain http":        strings.Replace(whole, "https://", "http://", 1),
+		"an address's user": strings.Replace(whole, "https://rooms.example", "https://user@rooms.example", 1),
+		"an image's tag":    strings.Replace(whole, testCathedralImage, "registry.example/ur-enclave:latest", 1),
+		"an unknown field":  whole + "  api_key: synthetic\n",
+		"a second document": whole + "---\ncathedral:\n",
+		"another form":      "- cathedral\n",
+		"past its size":     whole + "#" + strings.Repeat("x", DefaultComputeEnclaveConfigSettings().MaxByteCount),
+	} {
+		if settings, err := ParseComputeEnclaveConfig([]byte(text), nil); !errors.Is(err, ErrComputeEnclaveConfig) || settings != nil {
+			t.Fatalf("%s: %+v, %v", label, settings, err)
+		}
+	}
+}
+
+// A launch passes the deployment only while the policy in force pins its host, chip and room build and carries the
+// disclosure of command access, and never for a Community network.
+func TestEnclaveDeploymentFollowsThePolicysPins(t *testing.T) {
+	settings := DefaultCathedralEnclaveProviderSettings()
+	settings.ApiBaseUrl, settings.DedicatedHotel, settings.ChipId = "https://rooms.example", testCathedralHost, testCathedralChipId
+	settings.RoomImages[testCathedralImageVersion] = testCathedralImage
+	spec := testCathedralSpec(t, sidecar.NewEnclaveId(), 1, "cpu-2")
+	check := EnclaveBrokerCheck{Launch: &protocol.EnclaveCreateRequest{Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, Shape: "cpu-2",
+		Bootstrap: spec.Bootstrap, BootstrapSha256: spec.BootstrapSha256}}
+	caller := &ComputeCaller{NetworkId: sidecar.NewId()}
+	disclosed := func(change func(*sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine) *sidecar.ComputePolicy {
+		policy := testCathedralPolicy(t, change)
+		policy.Disclosures = []*sidecar.ComputePolicyDisclosure{{Id: McpEnclaveCathedralDisclosureId, Version: 2}}
+		return policy
+	}
+	policy := disclosed(nil)
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	deployment, err := NewCathedralDeploymentCheck(func() *sidecar.ComputePolicy { return policy }, clock)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := deployment(t.Context(), caller, check, settings); err != nil {
+		t.Fatalf("a launch the policy pins: %v", err)
+	}
+	refuses := func(label string, caller *ComputeCaller) {
+		t.Helper()
+		if deployment(t.Context(), caller, check, settings) == nil {
+			t.Fatal(label)
+		}
+	}
+	refuses("a Community network's launch", &ComputeCaller{NetworkId: caller.NetworkId, Community: true})
+	policy = nil
+	refuses("a launch with no policy", caller)
+	policy = testCathedralPolicy(t, nil)
+	refuses("a launch whose policy carries no disclosure", caller)
+	policy = disclosed(func(line *sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine {
+		line.Cathedral.DedicatedHost = "hotel-synthetic-2"
+		return line
+	})
+	refuses("a launch on another host than the policy's", caller)
+	policy = disclosed(func(line *sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine {
+		line.Cathedral.RoomImages[0].Version = "2026.12.1-test"
+		return line
+	})
+	refuses("a launch of a build the policy does not pin", caller)
+	// a pin that says its payload root holds B to it, until the image's end
+	pinned := func(payloadRoot string, end time.Time) *sidecar.ComputePolicy {
+		return disclosed(func(line *sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine {
+			image := line.Cathedral.RoomImages[0]
+			image.PayloadRootSha256, image.ExpiresMs = payloadRoot, end.UnixMilli()
+			return line
+		})
+	}
+	const root = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+	policy = pinned(root, clock.Now().Add(time.Hour))
+	refuses("a launch whose bundle names another payload root", caller)
 	bootstrap, err := sidecar.NewEnclaveBootstrap(&sidecar.EnclaveBootstrapArgs{
-		EnclaveId: enclaveId, Incarnation: incarnation, NetworkId: self.caller.NetworkId, SidecarId: self.caller.SidecarId,
-		Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, ImageVersion: testCathedralImageVersion, PayloadRootSha256: root,
-		BrokerUrl: "https://compute.example",
+		EnclaveId: spec.EnclaveId, Incarnation: 1, NetworkId: caller.NetworkId, Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS,
+		ImageVersion: testCathedralImageVersion, PayloadRootSha256: bytes.Repeat([]byte{0x5a}, 32), BrokerUrl: "https://compute.example",
+		SidecarId: sidecar.NewId(),
 	}, sidecar.DefaultEnclaveFormatSettings())
 	if err != nil {
 		t.Fatal(err)
 	}
-	launch := &protocol.EnclaveCreateRequest{Shape: "cpu-2", Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, Bootstrap: bootstrap, StartAuthority: start}
-	if start == sidecar.EnclaveStartApproved {
-		stored, err := sidecartest.EnclaveLaunchApproval(self.caller.NetworkId, &protocol.EnclaveFields{EnclaveId: enclaveId.Bytes(),
-			Incarnation: incarnation, Provider: sidecar.EnclaveProviderCathedral, Shape: "cpu-2", PricePerHour: 1}, launch.Role)
-		if err != nil {
-			t.Fatal(err)
-		}
-		launch.Action = stored.Bytes
+	check.Launch.Bootstrap = bootstrap
+	if err := deployment(t.Context(), caller, check, settings); err != nil {
+		t.Fatalf("a launch of the pinned payload root: %v", err)
 	}
-	return launch
-}
-
-// The offer is the provider's own newest read at the retail price, with what the charges will be made by; without a
-// policy, a price, a version or a gate there is none.
-func TestEnclaveAuthorityOffer(t *testing.T) {
-	fixture := newTestEnclaveAuthority(t)
-	check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: fixture.launch(t, sidecar.EnclaveStartApproved, 1, sidecar.NewEnclaveId())}
-	offer, err := fixture.EnclaveOffer(t.Context(), fixture.caller, check)
-	if err != nil {
-		t.Fatal(err)
-	}
-	read := fixture.records.reads[slices.IndexFunc(fixture.records.reads, func(read *ComputeProviderPriceRead) bool { return read.ItemId == "cpu-2" })]
-	cost, err := computeNanoGammaToNanoUsd(read.HourNanoGamma, read.GammaNanoUsd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	retail, err := model.ComputeRetailPrice(fixture.settings.ledger(), model.ComputePriceClassHour, cost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if offer.PricePerHourNanoUsd != retail || offer.PricePerHourNanoUsd <= cost || offer.Tier != "pro" || offer.Kept || offer.Shape.ShapeId != "cpu-2" ||
-		offer.Shape.Label != sidecar.ComputeLabelNone {
-		t.Fatalf("offer %+v, shape %+v, want the price %d", offer, offer.Shape, retail)
-	}
-	want := EnclaveTerms{MemberId: fixture.caller.MemberId, CatalogVersion: 7, PriceRead: read.ReadTime.UnixMilli(), CostPerHourNanoUsd: cost, ChipId: strings.Repeat("ab", 32)}
-	if offer.Terms == nil || *offer.Terms != want {
-		t.Fatalf("terms %+v, want %+v", offer.Terms, want)
-	}
-
-	refused := func(name string) {
-		t.Helper()
-		if offer, err := fixture.EnclaveOffer(t.Context(), fixture.caller, check); err == nil {
-			t.Fatalf("%s: offered %+v", name, offer)
-		}
-	}
-	reads := fixture.records.reads
-	fixture.records.reads = nil
-	refused("no price")
-	fixture.records.reads = reads
-	fixture.records.version = 0
-	refused("no catalog version")
-	fixture.records.version = 7
-	fixture.records.readErr = errors.New("unread")
-	refused("an unreadable price")
-	fixture.records.readErr = nil
-	held := fixture.held
-	fixture.held = nil
-	refused("no policy")
-	fixture.held = testEnclavePolicy(t, fixture.engine.clock.Now(), "")
-	refused("a policy without pins")
-	fixture.held = held
-	fixture.engine.clock.Advance(2 * time.Hour)
-	refused("an expired image")
-}
-
-// A stale read is no price: a provider that stopped answering is not sold at yesterday's.
-func TestEnclaveAuthorityStaleRead(t *testing.T) {
-	fixture := newTestEnclaveAuthority(t)
-	stale := fixture.engine.clock.Now().Add(-DefaultComputePriceListSourceSettings().ShapeReadMaxAge - time.Minute)
-	for _, read := range fixture.records.reads {
-		read.ReadTime = stale
-	}
-	check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: fixture.launch(t, sidecar.EnclaveStartApproved, 1, sidecar.NewEnclaveId())}
-	if offer, err := fixture.EnclaveOffer(t.Context(), fixture.caller, check); err == nil {
-		t.Fatalf("a stale read was sold: %+v", offer)
+	policy = pinned(root, clock.Now())
+	refuses("a launch of an image that has ended", caller)
+	policy = disclosed(nil)
+	policy.NotAfterMs = clock.Now().Add(-time.Millisecond).UnixMilli()
+	refuses("a launch under a policy past its not_after", caller)
+	if _, err := NewCathedralDeploymentCheck(nil, nil); !errors.Is(err, ErrEnclaveInvalid) {
+		t.Fatalf("a check with no policy to read: %v", err)
 	}
 }
 
-// A person's own start and a keeper's come only from a device that may approve, for an enclave that exists; a Community
-// launch and an indexer's are refused; and a lapsed policy never keeps a person from ending a room.
-func TestEnclaveAuthorityWhoMayStart(t *testing.T) {
-	fixture := newTestEnclaveAuthority(t)
-	enclaveId := sidecar.NewEnclaveId()
-	current := &EnclaveRecord{Ref: EnclaveIncarnation{NetworkId: fixture.caller.NetworkId, EnclaveId: enclaveId, Incarnation: 1}}
-	for _, start := range []uint32{sidecar.EnclaveStartPerson, sidecar.EnclaveStartKeeper} {
-		check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveStart, Launch: fixture.launch(t, start, 2, enclaveId), Current: current}
-		fixture.state.capable = true
-		if err := fixture.AuthorizeEnclave(t.Context(), fixture.caller, check); err != nil {
-			t.Fatalf("start %d refused: %v", start, err)
-		}
-		fixture.state.capable = false
-		if fixture.AuthorizeEnclave(t.Context(), fixture.caller, check) == nil {
-			t.Fatalf("start %d from a device that may not approve", start)
-		}
-		fixture.state.capable = true
-		check.Current = nil
-		if fixture.AuthorizeEnclave(t.Context(), fixture.caller, check) == nil {
-			t.Fatalf("start %d of no enclave", start)
-		}
-	}
-	create := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: fixture.launch(t, sidecar.EnclaveStartApproved, 1, enclaveId)}
-	if err := fixture.AuthorizeEnclave(t.Context(), fixture.caller, create); err != nil {
-		t.Fatal(err)
-	}
-	community := *fixture.caller
-	community.Community = true
-	if fixture.AuthorizeEnclave(t.Context(), &community, create) == nil {
-		t.Fatal("a Community launch whose approval no server can check")
-	}
-	create.Launch.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
-	if fixture.AuthorizeEnclave(t.Context(), fixture.caller, create) == nil {
-		t.Fatal("an indexer on a machine the broker chose")
-	}
-	create.Launch.Role = protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
-	create.Launch.StartAuthority = 3
-	if fixture.AuthorizeEnclave(t.Context(), fixture.caller, create) == nil {
-		t.Fatal("an unknown start")
-	}
-
-	fixture.held = nil
-	for _, caller := range []*ComputeCaller{fixture.caller, &community} {
-		if err := fixture.AuthorizeEnclave(t.Context(), caller, EnclaveBrokerCheck{Route: ComputeRouteEnclaveStop, Current: current}); err != nil {
-			t.Fatalf("a stop needed the policy: %v", err)
-		}
-	}
-	other := *fixture.caller
-	other.NetworkId = sidecar.NewId()
-	if fixture.AuthorizeEnclave(t.Context(), &other, EnclaveBrokerCheck{Route: ComputeRouteEnclaveStop, Current: current}) == nil {
-		t.Fatal("another network's room")
-	}
-}
-
-// A keeper's start keeps the egress the person chose, and runs only on the chip the enclave ran on before.
-func TestEnclaveAuthorityKeeperChip(t *testing.T) {
-	fixture := newTestEnclaveAuthority(t)
-	enclaveId := sidecar.NewEnclaveId()
-	current := &EnclaveRecord{Ref: EnclaveIncarnation{NetworkId: fixture.caller.NetworkId, EnclaveId: enclaveId, Incarnation: 1},
-		Egress: sidecar.EnclaveEgressExits, State: enclaveStopped}
-	check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveStart, Launch: fixture.launch(t, sidecar.EnclaveStartKeeper, 2, enclaveId), Current: current}
-	fixture.records.restart = true
-	for _, test := range []struct {
-		terms   *EnclaveTerms
-		allowed bool
-	}{{nil, false}, {&EnclaveTerms{ChipId: "another"}, false}, {&EnclaveTerms{ChipId: strings.Repeat("ab", 32)}, true}} {
-		fixture.records.terms = test.terms
-		offer, err := fixture.EnclaveOffer(t.Context(), fixture.caller, check)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if offer.KeeperMachineAllowed != test.allowed || !offer.Kept || offer.Egress != sidecar.EnclaveEgressExits || !offer.SuspensionRecovered {
-			t.Fatalf("terms %+v gave %+v", test.terms, offer)
-		}
-	}
-	check.Launch.StartAuthority = sidecar.EnclaveStartPerson
-	offer, err := fixture.EnclaveOffer(t.Context(), fixture.caller, check)
-	if err != nil || offer.Kept || offer.KeeperMachineAllowed || offer.SuspensionRecovered {
-		t.Fatalf("a person's start gave %+v, %v", offer, err)
-	}
-}
-
-// The adapter makes rooms where the policy says and from the repository its credentials name, and the deployment is held
-// to the image the device named.
-func TestEnclaveAuthorityPlacement(t *testing.T) {
-	fixture := newTestEnclaveAuthority(t)
-	credentials := "api_key: " + testCathedralApiKey + "\napi_base_url: https://rooms.example\nimage_repository: registry.example/room\n"
-	provider, api := newTestCathedral(t, func(settings *CathedralEnclaveProviderSettings) {
-		settings.ApiBaseUrl, settings.DedicatedHotel, settings.ChipId, settings.RoomImages = "", "", "", nil
-		settings.Placement = fixture.placement
-	})
-	section := credentials
-	provider.args.Credentials = func() ([]byte, error) { return []byte(section), nil }
-
-	deployment, err := provider.deployment()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if deployment.ApiBaseUrl != "https://rooms.example" || deployment.DedicatedHotel != "host-1" || deployment.ChipId != strings.Repeat("ab", 32) ||
-		len(deployment.RoomImages) != 1 || deployment.RoomImages[testCathedralImageVersion] != "registry.example/room@sha256:"+testEnclaveImageDigest {
-		t.Fatalf("deployment %+v", deployment)
-	}
-	check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: fixture.launch(t, sidecar.EnclaveStartApproved, 1, sidecar.NewEnclaveId())}
-	if err := fixture.authorizeDeployment(t.Context(), fixture.caller, check, deployment); err != nil {
-		t.Fatal(err)
-	}
-	for name, change := range map[string]func(*CathedralEnclaveProviderSettings){
-		"host": func(settings *CathedralEnclaveProviderSettings) { settings.DedicatedHotel = "host-2" },
-		"chip": func(settings *CathedralEnclaveProviderSettings) { settings.ChipId = "other" },
-		"image": func(settings *CathedralEnclaveProviderSettings) {
-			settings.RoomImages[testCathedralImageVersion] = "registry.example/room@sha256:" + strings.Repeat("1", 64)
-		},
+// A broker takes no launch whose charge terms are not whole.
+func TestEnclaveLaunchChargeTermsAreWhole(t *testing.T) {
+	member := sidecar.NewId()
+	for label, terms := range map[string]EnclaveChargeTerms{
+		"no member":         {CatalogVersion: 3, PriceRead: 7, CostPerHourNanoUsd: 1},
+		"no read":           {MemberId: member, CatalogVersion: 3, CostPerHourNanoUsd: 1},
+		"no cost":           {MemberId: member, CatalogVersion: 3, PriceRead: 7},
+		"a version below 0": {MemberId: member, CatalogVersion: -1, PriceRead: 7, CostPerHourNanoUsd: 1},
 	} {
-		changed := enclaveDeploymentCopy(deployment)
-		change(changed)
-		if fixture.authorizeDeployment(t.Context(), fixture.caller, check, changed) == nil {
-			t.Fatalf("a deployment with another %s", name)
+		rooms, store, _, _, _, request := newTestEnclaveLifecycle(t)
+		request.Charge = &terms
+		if _, err := rooms.Create(t.Context(), request); !errors.Is(err, ErrEnclaveInvalid) || store.record != nil {
+			t.Fatalf("%s: %v", label, err)
 		}
 	}
-	bootstrap, err := sidecar.ParseEnclaveBootstrap(check.Launch.Bootstrap, sidecar.DefaultEnclaveFormatSettings())
-	if err != nil {
-		t.Fatal(err)
-	}
-	bootstrap.PayloadRootSha256[0] ^= 1
-	changed, err := sidecar.NewEnclaveBootstrap(&sidecar.EnclaveBootstrapArgs{EnclaveId: sidecar.Id(bootstrap.EnclaveId), Incarnation: 1,
-		NetworkId: fixture.caller.NetworkId, SidecarId: fixture.caller.SidecarId, Role: bootstrap.Role, ImageVersion: bootstrap.ImageVersion,
-		PayloadRootSha256: bootstrap.PayloadRootSha256, BrokerUrl: bootstrap.BrokerUrl}, sidecar.DefaultEnclaveFormatSettings())
-	if err != nil {
-		t.Fatal(err)
-	}
-	check.Launch.Bootstrap = changed
-	if fixture.authorizeDeployment(t.Context(), fixture.caller, check, deployment) == nil {
-		t.Fatal("an image the policy does not pin")
-	}
-
-	// no policy, no repository, an API that is not https, an unknown field: nothing is made, and nothing is asked
-	spec := testCathedralSpec(t, sidecar.NewEnclaveId(), 1, "cpu-2")
-	refused := func(name string) {
-		t.Helper()
-		if _, err := provider.CreateVm(t.Context(), spec); err == nil {
-			t.Fatalf("%s: a room was made", name)
-		}
-	}
-	for name, changed := range map[string]string{
-		"no repository":      "api_key: k\napi_base_url: https://rooms.example\n",
-		"a plain http API":   "api_key: k\napi_base_url: http://rooms.example\nimage_repository: registry.example/room\n",
-		"a tagged image":     "api_key: k\napi_base_url: https://rooms.example\nimage_repository: registry.example/room@sha256\n",
-		"an unknown field":   credentials + "host: host-2\n",
-		"no key in the file": "api_base_url: https://rooms.example\nimage_repository: registry.example/room\n",
-	} {
-		section = changed
-		refused(name)
-	}
-	section = credentials
-	fixture.held = nil
-	refused("no policy")
-	if len(api.seen()) != 0 {
-		t.Fatalf("%d requests were sent for rooms that could not be made", len(api.seen()))
-	}
-}
-
-// The attribution and the meter's rates are the row's own, and a row without terms charges nothing.
-func TestEnclaveTermsValid(t *testing.T) {
-	whole := EnclaveTerms{MemberId: sidecar.NewId(), CatalogVersion: 1, PriceRead: 1, CostPerHourNanoUsd: 1, ChipId: "chip"}
-	if !whole.valid() {
-		t.Fatal("whole terms refused")
-	}
-	for name, change := range map[string]func(*EnclaveTerms){
-		"member":  func(terms *EnclaveTerms) { terms.MemberId = sidecar.Id{} },
-		"version": func(terms *EnclaveTerms) { terms.CatalogVersion = 0 },
-		"read":    func(terms *EnclaveTerms) { terms.PriceRead = 0 },
-		"cost":    func(terms *EnclaveTerms) { terms.CostPerHourNanoUsd = 0 },
-		"chip":    func(terms *EnclaveTerms) { terms.ChipId = "" },
-	} {
-		terms := whole
-		change(&terms)
-		if terms.valid() {
-			t.Fatalf("terms without a %s", name)
-		}
-	}
-}
-
-// The network's indexer enclave is an Owner's or Admin's to start, from their own untagged device: with an approval, or as
-// its keeper. A Member's, a tagged device's and a Community one is refused, and so is a start without an approval that
-// isn't a keeper's, whose room would get no key.
-func TestEnclaveAuthorityIndexer(t *testing.T) {
-	fixture := newTestEnclaveAuthority(t)
-	enclaveId := sidecar.NewEnclaveId()
-	launch := func(start uint32, incarnation uint64) EnclaveBrokerCheck {
-		check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: fixture.launch(t, start, incarnation, enclaveId)}
-		check.Launch.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
-		if incarnation > 1 {
-			check.Route = ComputeRouteEnclaveStart
-			check.Current = &EnclaveRecord{Ref: EnclaveIncarnation{NetworkId: fixture.caller.NetworkId, EnclaveId: enclaveId, Incarnation: incarnation - 1},
-				Role: check.Launch.Role}
-		}
-		return check
-	}
-	as := func(change func(*ComputeCaller)) *ComputeCaller {
-		caller := *fixture.caller
-		change(&caller)
-		return &caller
-	}
-	owner := as(func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_OWNER })
-	admin := as(func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_ADMIN })
-	for name, caller := range map[string]*ComputeCaller{"an Owner": owner, "an Admin": admin} {
-		for _, check := range []EnclaveBrokerCheck{launch(sidecar.EnclaveStartApproved, 1), launch(sidecar.EnclaveStartApproved, 2), launch(sidecar.EnclaveStartKeeper, 2)} {
-			if err := fixture.AuthorizeEnclave(t.Context(), caller, check); err != nil {
-				t.Errorf("%s, start %d: %v", name, check.Launch.StartAuthority, err)
-			}
-		}
-		if fixture.AuthorizeEnclave(t.Context(), caller, launch(sidecar.EnclaveStartPerson, 2)) == nil {
-			t.Errorf("%s started an indexer enclave without an approval", name)
-		}
-		fixture.state.capable = false
-		if fixture.AuthorizeEnclave(t.Context(), caller, launch(sidecar.EnclaveStartKeeper, 2)) == nil {
-			t.Errorf("%s: a keeper that may not approve", name)
-		}
-		fixture.state.capable = true
-	}
-	for name, caller := range map[string]*ComputeCaller{
-		"no role":              fixture.caller,
-		"a Member":             as(func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_MEMBER }),
-		"a Network admin":      as(func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN }),
-		"an IT admin":          as(func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_IT_ADMIN }),
-		"a tagged device":      as(func(caller *ComputeCaller) { *caller = *owner; caller.TagIds = []sidecar.Id{sidecar.NewId()} }),
-		"an enclave's sidecar": as(func(caller *ComputeCaller) { *caller = *owner; caller.EnclaveIncarnation = true }),
-		"an unconsented one":   as(func(caller *ComputeCaller) { *caller = *owner; caller.Consented = false }),
-		"Community":            as(func(caller *ComputeCaller) { *caller = *owner; caller.Community = true }),
-	} {
-		for _, check := range []EnclaveBrokerCheck{launch(sidecar.EnclaveStartApproved, 1), launch(sidecar.EnclaveStartKeeper, 2)} {
-			if fixture.AuthorizeEnclave(t.Context(), caller, check) == nil {
-				t.Errorf("%s started an indexer enclave, start %d", name, check.Launch.StartAuthority)
-			}
-		}
-	}
-
-	// the same host, chip, image and price as any room of the shape
-	check := launch(sidecar.EnclaveStartApproved, 1)
-	stored, err := sidecartest.EnclaveLaunchApproval(fixture.caller.NetworkId, &protocol.EnclaveFields{EnclaveId: enclaveId.Bytes(),
-		Incarnation: 1, Provider: sidecar.EnclaveProviderCathedral, Shape: "cpu-2", PricePerHour: 1}, check.Launch.Role)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check.Launch.Action = stored.Bytes
-	agents := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: fixture.launch(t, sidecar.EnclaveStartApproved, 1, sidecar.NewEnclaveId())}
-	offer, err := fixture.EnclaveOffer(t.Context(), owner, check)
-	if err != nil {
-		t.Fatal(err)
-	}
-	same, err := fixture.EnclaveOffer(t.Context(), owner, agents)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if offer.PricePerHourNanoUsd != same.PricePerHourNanoUsd || *offer.Shape != *same.Shape || *offer.Terms != *same.Terms {
-		t.Errorf("an indexer's room is offered as %+v, an agents' as %+v", offer, same)
-	}
-	fixture.held = testEnclavePolicy(t, fixture.engine.clock.Now(), "")
-	if offer, err := fixture.EnclaveOffer(t.Context(), owner, check); err == nil {
-		t.Errorf("offered %+v under a policy that pins no host", offer)
+	rooms, _, _, _, _, request := newTestEnclaveLifecycle(t)
+	request.Charge = &EnclaveChargeTerms{MemberId: member, PriceRead: 7, CostPerHourNanoUsd: 1}
+	if _, err := rooms.Create(t.Context(), request); err != nil {
+		t.Fatalf("whole terms before any catalog was published: %v", err)
 	}
 }

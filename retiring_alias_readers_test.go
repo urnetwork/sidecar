@@ -15,7 +15,9 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 	"maps"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -336,4 +338,77 @@ func TestNetworkLabelZoneRowTakesTheZonesAndTheTablesRetiringAliases(t *testing.
 		!maps.EqualFunc(row.RetiringAliasTombstoneTimes, wantTimes, time.Time.Equal) {
 		t.Fatalf("the row with no table: %+v, %v", row, err)
 	}
+}
+
+// A device opened again with no network lists its member's addresses, spelled under the label its table kept from the
+// last start, so the app lists them before a pass has reached the zone. The first pass that reads the zone takes its
+// row, and one that then fails keeps it.
+func TestMailListsItsAddressesAfterAStartWithNoNetwork(t *testing.T) {
+	clock := newTestLabelClock()
+	first := newTestRetiringAliasMail(t, clock, &DnsZone{Root: testMailConfigRoot, Label: "acme", Alias: "widgets", Version: 1})
+	first.client.bindFromSidecar(t.Context(), nil)
+
+	zone := &DnsZone{NetworkId: testNetworkId, Root: testMailConfigRoot, Label: "acme", Alias: "gizmos", Version: 2}
+	block := newTestDnsBlock(zone)
+	offline := true
+	settings := DefaultDnsClientSettings()
+	settings.ResyncInterval = time.Nanosecond
+	dns, err := NewDnsClient(&DnsClientArgs{
+		DnsUrl: "https://dns.test.example",
+		Transport: evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if offline {
+				return nil, io.EOF
+			}
+			return block.RoundTrip(request)
+		}),
+		ServiceToken: func(ctx context.Context, resource string, scopes []string) (string, error) {
+			return testDnsClientToken, nil
+		},
+		NetworkId: testNetworkId,
+		Settings:  settings,
+		Clock:     clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(dns.Close)
+	networkId := testNetworkId
+	reopened := &Sidecar{instance: first.running.instance, networkId: &networkId, settings: validSidecarSettings(), clock: clock}
+	reopened.dns.client = dns
+	client, err := NewMailClient(&MailClientArgs{NetworkId: testNetworkId, SidecarId: testMailConfigPhoneId, Store: newTestMemoryStore(), Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	client.sidecar = reopened
+
+	repo, authority := newMailConfigTestWorld(t)
+	device := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, func(args *MailConfigArgs) { args.Network = client.networkRow })
+	client.bindFromSidecar(t.Context(), nil)
+	if row := client.networkRow(); row.Label != "acme" || row.Alias != "widgets" || canonicalNetworkLabelRoot(row.Root) != testMailConfigRoot {
+		t.Fatalf("the row with no network: %+v", row)
+	}
+	device.createId(t, "ada")
+	device.sync(t)
+	requireAda := func(when string) {
+		t.Helper()
+		addresses, err := device.config.Addresses()
+		if err != nil || !slices.ContainsFunc(addresses, func(address *MailAddressLookup) bool { return address.Address == "ada@acme."+testMailConfigRoot }) {
+			t.Fatalf("the addresses %s: %+v, %v", when, addresses, err)
+		}
+	}
+	requireAda("with no network")
+
+	offline = false
+	client.bindFromSidecar(t.Context(), nil)
+	if row := client.networkRow(); row.Label != "acme" || row.Alias != "gizmos" {
+		t.Fatalf("the row once the zone answers: %+v", row)
+	}
+	offline = true
+	clock.set(clock.Now().Add(time.Second))
+	client.bindFromSidecar(t.Context(), nil)
+	if row := client.networkRow(); row.Label != "acme" || row.Alias != "gizmos" {
+		t.Fatalf("the row once the zone fails again: %+v", row)
+	}
+	requireAda("once the zone fails again")
 }

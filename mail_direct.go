@@ -5,8 +5,11 @@
 // mx.<net>.<root> at, so a sender reaches the device with no URnetwork edge on the path.
 //
 //	dialog   the greeting and STARTTLS, as the router's are (D-MAIL-2): before TLS only EHLO, HELO, STARTTLS and QUIT,
-//	         within the dialog's bytes and line bound; MAIL, RCPT, DATA and BDAT get 530 5.7.0, since this device holds
-//	         no fleet memory of closed handshakes; anything else 502 5.5.1; a byte behind STARTTLS resets the
+//	         within the dialog's bytes and line bound; MAIL, RCPT, DATA and BDAT get 451 4.7.0 within
+//	         ClosedHandshakeTimeout of a handshake from the sender's /48 or /24 that failed here, and else 530 5.7.0: a
+//	         sender whose handshake met a restart or a lost packet often tries its next connection without TLS, and a
+//	         530 there ends the mail it would otherwise send again. The record is this listener's own, in memory
+//	         alone, where the router's is the fleet's. Anything else gets 502 5.5.1; a byte behind STARTTLS resets the
 //	         connection (the CVE-2011-0411 class)
 //	caps     its own: sessions per sender /64 or /32, per /48 or /24, and in all (max_streams' 16), past which 421 4.7.0
 //	         before the greeting
@@ -46,6 +49,7 @@ const (
 	mailDirectReplyStartTls    = "220 2.0.0 Ready to start TLS\r\n"
 	mailDirectReplyQuit        = "221 2.0.0 Bye\r\n"
 	mailDirectReplyTlsRequired = "530 5.7.0 Must issue a STARTTLS command first\r\n"
+	mailDirectReplyTlsLater    = "451 4.7.0 TLS required, try again later\r\n"
 	mailDirectReplyUnknown     = "502 5.5.1 Command not implemented\r\n"
 	mailDirectReplySyntax      = "501 5.5.4 Syntax error\r\n"
 	mailDirectReplyBusy        = "421 4.7.0 Too many connections, try again later\r\n"
@@ -77,6 +81,8 @@ type MailDirectListener struct {
 	stateLock    sync.Mutex
 	sessionCount int
 	senderCounts map[netip.Prefix]int
+	// until when a sender's /48 or /24 has 451 for a plaintext command, since a handshake of it failed here
+	closedHandshakeEndTimes map[netip.Prefix]time.Time
 }
 
 // A listener over args, which takes nothing until Serve.
@@ -97,7 +103,7 @@ func NewMailDirectListener(args *MailDirectListenerArgs) (*MailDirectListener, e
 	}
 	return &MailDirectListener{
 		args: args, settings: settings, clock: clockOrReal(args.Clock), log: log,
-		senderCounts: map[netip.Prefix]int{},
+		senderCounts: map[netip.Prefix]int{}, closedHandshakeEndTimes: map[netip.Prefix]time.Time{},
 	}, nil
 }
 
@@ -219,6 +225,45 @@ func (self *MailDirectListener) admit(sender netip.Addr) (func(), bool) {
 	}, true
 }
 
+// Keeps that a handshake from sender failed now. Past ClosedHandshakeMaxCount the one that ends first makes room.
+func (self *MailDirectListener) noteClosedHandshake(sender netip.Addr) {
+	_, wide := mailDirectSenderPrefixes(sender)
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if _, ok := self.closedHandshakeEndTimes[wide]; !ok && self.settings.ClosedHandshakeMaxCount <= len(self.closedHandshakeEndTimes) {
+		var first netip.Prefix
+		for prefix, endTime := range self.closedHandshakeEndTimes {
+			if !endTime.After(now) {
+				delete(self.closedHandshakeEndTimes, prefix)
+			} else if !first.IsValid() || endTime.Before(self.closedHandshakeEndTimes[first]) {
+				first = prefix
+			}
+		}
+		if self.settings.ClosedHandshakeMaxCount <= len(self.closedHandshakeEndTimes) {
+			delete(self.closedHandshakeEndTimes, first)
+		}
+	}
+	self.closedHandshakeEndTimes[wide] = now.Add(self.settings.ClosedHandshakeTimeout)
+}
+
+// What a command that needs TLS gets from sender without it (the file header's dialog row).
+func (self *MailDirectListener) tlsRequiredReply(sender netip.Addr) string {
+	_, wide := mailDirectSenderPrefixes(sender)
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	endTime, ok := self.closedHandshakeEndTimes[wide]
+	if !ok {
+		return mailDirectReplyTlsRequired
+	}
+	if !endTime.After(now) {
+		delete(self.closedHandshakeEndTimes, wide)
+		return mailDirectReplyTlsRequired
+	}
+	return mailDirectReplyTlsLater
+}
+
 // One connection: the caps, the dialog, the handshake, then the session (see the file header).
 func (self *MailDirectListener) serveConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
@@ -243,7 +288,7 @@ func (self *MailDirectListener) serveConn(ctx context.Context, conn net.Conn) {
 		cancel()
 		conn.Close()
 	})
-	ehloName, started := self.dialog(dialogCtx, conn)
+	ehloName, started := self.dialog(dialogCtx, conn, sender.Addr())
 	stopDialog()
 	cancel()
 	if !started {
@@ -259,6 +304,8 @@ func (self *MailDirectListener) serveConn(ctx context.Context, conn net.Conn) {
 		return tlsConn.HandshakeContext(handshakeCtx)
 	}()
 	if handshakeErr != nil {
+		// before the close, so the sender's next connection finds it
+		self.noteClosedHandshake(sender.Addr())
 		tlsConn.Close()
 		return
 	}
@@ -283,7 +330,7 @@ func (self *MailDirectListener) tlsServer(conn net.Conn, presented *mailReceiver
 
 // The pre-TLS dialog: the greeting, then commands until STARTTLS's 220 with nothing behind it (started true, the
 // EHLO or HELO name given), QUIT, a reset, the bound, or the connection's end.
-func (self *MailDirectListener) dialog(ctx context.Context, conn net.Conn) (ehloName string, started bool) {
+func (self *MailDirectListener) dialog(ctx context.Context, conn net.Conn, sender netip.Addr) (ehloName string, started bool) {
 	host := self.args.HostName
 	if _, err := io.WriteString(conn, "220 "+host+" ESMTP\r\n"); err != nil {
 		return "", false
@@ -332,7 +379,7 @@ func (self *MailDirectListener) dialog(ctx context.Context, conn net.Conn) (ehlo
 			io.WriteString(conn, mailDirectReplyQuit)
 			return "", false
 		case "MAIL", "RCPT", "DATA", "BDAT":
-			reply = mailDirectReplyTlsRequired
+			reply = self.tlsRequiredReply(sender)
 		}
 		if _, err := io.WriteString(conn, reply); err != nil {
 			return "", false

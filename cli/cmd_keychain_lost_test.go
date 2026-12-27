@@ -161,11 +161,11 @@ func TestUrKeychainLostKeysNameThePassFirst(t *testing.T) {
 			t.Errorf("network %d answers a no with %q", index, stdout)
 		}
 	}
-	findings := urDoctorIdentity(&urStatusReply{Networks: networks})
+	cli, stdout, _ := newTestUrCli("")
+	findings := (&urDoctor{cli: cli}).identities(&urStatusReply{Networks: networks})
 	if len(findings) != 2 || !strings.Contains(findings[0].message, "ur keychain start-over") || !strings.Contains(findings[1].message, "ur unlock") {
 		t.Errorf("doctor finds %+v", findings)
 	}
-	cli, stdout, _ := newTestUrCli("")
 	printUrStatus(cli, &urStatusReply{Networks: networks})
 	first, second, _ := strings.Cut(stdout.String(), "network:    "+networks[1].NetworkId.String())
 	if !strings.Contains(first, "ur keychain start-over") || strings.Contains(first, "ur unlock") || !strings.Contains(second, "ur unlock opens it with the pass you had then") {
@@ -401,7 +401,7 @@ func TestUrKeptDeviceIsNamedInStatusAndDoctor(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "status"}); !strings.Contains(stdout.String(), "ur keychain start-over --undo takes it back") {
 		t.Errorf("status: exit %d, %q, %q", code, stdout, stderr)
 	}
-	findings := urDoctorIdentity(&urStatusReply{Networks: []urNetworkStatus{kept}})
+	findings := (&urDoctor{cli: cli}).identities(&urStatusReply{Networks: []urNetworkStatus{kept}})
 	if len(findings) != 1 || !strings.Contains(findings[0].message, "ur login --network="+kept.NetworkId.String()) || !strings.Contains(findings[0].message, "ur keychain start-over --undo") {
 		t.Errorf("doctor: %+v", findings)
 	}

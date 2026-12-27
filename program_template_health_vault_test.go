@@ -42,6 +42,18 @@ func testTemplateHealthVersion(t *testing.T) (*ProgramVersion, *templateHealthRe
 	return &ProgramVersion{Program: program, EntryId: NewId(), Source: RecordSourceApprover}, next
 }
 
+// The guardrails template as its install leaves it, for the tests that put it in a vault.
+func InstalledTemplateForTest(t *testing.T) *Program {
+	t.Helper()
+	version, _ := testTemplateHealthVersion(t)
+	return version.Program
+}
+
+// Whether program is still the guardrails template that its person installed.
+func MatchesInstalledTemplateForTest(program *Program) bool {
+	return program.matchesTemplateRelease(releaseTemplate("guardrails"))
+}
+
 // Unknown-field handling alone no longer protects these bytes on the new
 // reader. Reject empty, repeated and oversized bytes before decoding.
 func TestProgramTemplateVaultPresence(t *testing.T) {

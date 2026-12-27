@@ -909,3 +909,104 @@ func TestFeedLoopServesOnceTheSignerReadsItsKey(t *testing.T) {
 		t.Errorf("signed by key tag %d", tag)
 	}
 }
+
+// An edge restarted with the core down while its host's signer is down too: its local snapshot cannot be
+// checked, so nothing serves, and the snapshot serves once the signer answers again, with the core still
+// down and so no row to bring it (I-12).
+func TestFeedLoopServesItsLocalSnapshotOnceTheSignerIsBack(t *testing.T) {
+	feed := newTestFeed(t)
+	loop := feed.start(t, feed.deps(feed.feed, feed.edge), feed.edge)
+	last := feed.write(t, []dnsservice.DnsRecordSet{feedTestTxt("a", "kept")}, nil)
+	awaitServed(t, feed.edge, last)
+	// Close writes what serves
+	loop.Close()
+
+	restarted := newTestEdge(t, feed.edge.settings)
+	signer := newFeedTestSigner()
+	signer.setKey(feedTestLocal(t, restarted, restarted.keys.zsk))
+	signer.setDown(true)
+	down := newScriptedFeed()
+	down.failAll()
+	deps := feed.signerDeps(restarted, signer)
+	deps.Feed = down
+	loop = feed.start(t, deps, restarted)
+	advanceUntil(t, restarted.clock, loop, "a failed self-check", func() bool {
+		return restarted.host.Metrics.Value("urnetwork_dnsedge_self_checks_total", "fail") != 0
+	})
+	if restarted.edge.Ready() {
+		t.Fatal("ready with a snapshot the signer could not check")
+	}
+	signer.setDown(false)
+	advanceUntil(t, restarted.clock, loop, "the local snapshot served", restarted.edge.Ready)
+	if serial, _ := restarted.edge.ServedSerial(edgeTestRoot); serial != last {
+		t.Errorf("served %d, want %d", serial, last)
+	}
+	if texts := edgeTxt(t, restarted, "a"); !slices.Equal(texts, []string{"kept"}) {
+		t.Errorf("a %v", texts)
+	}
+}
+
+// A key window the feed names while the host's signer is down: the window that serves stays, and the new
+// one serves once the signer answers again, though no row and no new window follows it.
+func TestFeedLoopTakesAKeyWindowThatMetTheSignerDown(t *testing.T) {
+	feed := newTestFeed(t)
+	signer := newFeedTestSigner()
+	signer.setKey(feedTestLocal(t, feed.edge, feed.edge.keys.zsk))
+	loop := feed.start(t, feed.signerDeps(feed.edge, signer), feed.edge)
+	awaitServed(t, feed.edge, 1)
+	conn := feed.edge.serveUdp(t)
+	dnskeyExpiration := func() uint32 {
+		conn.send(t, edgeTestQuery(edgeTestRoot, dns.TypeDNSKEY, true), "198.51.100.1")
+		reply, _ := conn.receive(t)
+		for _, record := range reply.Answer {
+			if rrsig, ok := record.(*dns.RRSIG); ok {
+				return rrsig.Expiration
+			}
+		}
+		t.Fatalf("no window signature %v", reply)
+		return 0
+	}
+	keys := feed.edge.keys
+	start := sidecartest.DefaultClockStart()
+	next := edgeTestWindow(t, edgeTestRoot, start.Add(-time.Hour), start.Add(20*24*time.Hour), keys.ksk, keys.kskRecord, keys.zskRecord)
+	signer.setDown(true)
+	feed.feed.SetKeyWindow(next)
+	advanceUntil(t, feed.edge.clock, loop, "a failed self-check", func() bool {
+		return feed.edge.host.Metrics.Value("urnetwork_dnsedge_self_checks_total", "fail") != 0
+	})
+	if expiration := dnskeyExpiration(); expiration != uint32(keys.window.NotAfter.Unix()) {
+		t.Errorf("a window the signer could not check serves: %d", expiration)
+	}
+	signer.setDown(false)
+	advanceUntil(t, feed.edge.clock, loop, "the new window served", func() bool {
+		return dnskeyExpiration() == uint32(next.NotAfter.Unix())
+	})
+}
+
+// A new key the signer went down on, right after it reported it, is checked again once the signer answers, though no
+// row or window comes and the signer reports nothing more: the last key a check was tried with is not the one that
+// serves.
+func TestFeedLoopTakesANewKeyThatMetTheSignerDown(t *testing.T) {
+	feed := newTestFeed(t)
+	keys := feed.edge.keys
+	next := edgeTestKey(t, edgeTestOtherHex)
+	nextRecord := edgeTestDnskey(t, edgeTestRoot, dns.ZONE, next)
+	start := sidecartest.DefaultClockStart()
+	feed.feed.SetKeyWindow(edgeTestWindow(t, edgeTestRoot, start.Add(-time.Hour), start.Add(13*24*time.Hour), keys.ksk, keys.kskRecord, keys.zskRecord, nextRecord))
+	signer := newFeedTestSigner()
+	signer.setKey(feedTestLocal(t, feed.edge, keys.zsk))
+	loop := feed.start(t, feed.signerDeps(feed.edge, signer), feed.edge)
+	awaitServed(t, feed.edge, 1)
+	if tag := feedTestKeyTag(t, feed.edge); tag != keys.zskRecord.KeyTag() {
+		t.Fatalf("signed by key tag %d", tag)
+	}
+	signer.setDown(true)
+	signer.setKey(feedTestLocal(t, feed.edge, next))
+	advanceUntil(t, feed.edge.clock, loop, "a failed self-check of the new key", func() bool {
+		return feed.edge.host.Metrics.Value("urnetwork_dnsedge_self_checks_total", "fail") != 0
+	})
+	signer.setDown(false)
+	advanceUntil(t, feed.edge.clock, loop, "answers signed by the new key", func() bool {
+		return feedTestKeyTag(t, feed.edge) == nextRecord.KeyTag()
+	})
+}

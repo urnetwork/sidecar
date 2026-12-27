@@ -220,6 +220,7 @@ func TestMcpWebSearchDisclosureRequired(t *testing.T) {
 	env.disclosures.acknowledged = 0
 	response := env.search(map[string]any{"queries": []string{"synthetic keyword query"}})
 	if response.Error == nil || response.Error.Code != McpCodeRefused || !strings.HasPrefix(response.Error.Message, "disclosure_required:") ||
+		!strings.Contains(response.Error.Message, "search:parallel is not acknowledged (Parallel reads this search and may train on it") ||
 		!strings.Contains(response.Error.Message, "ur disclosures ack search:parallel") || strings.Contains(response.Error.Message, "--network") {
 		t.Fatalf("the refusal %+v", response.Error)
 	}
@@ -293,6 +294,32 @@ func TestMcpWebSearchQueryRefusals(t *testing.T) {
 	response = env.search(map[string]any{"queries": []string{"reviews of docs.example.org"}})
 	if response.Error == nil || !strings.HasPrefix(response.Error.Message, "unlisted_url_in_query:") {
 		t.Fatalf("a tainted run's host %+v", response.Error)
+	}
+}
+
+// A search_off the broker gave before the query left says that nothing was sent, one it gave at the authorization only
+// that nothing was paid, and each names the clause's fix where the clause is what is missing.
+func TestMcpWebSearchOffAtAdmission(t *testing.T) {
+	off := &sidecar.WebSearchError{Code: sidecar.WebSearchCodeSearchOff}
+	if refusal := mcpWebSearchError(off).Error(); !strings.HasPrefix(refusal, "search_off:") || !strings.Contains(refusal, "Nothing was sent") {
+		t.Errorf("a search this device refused reads %s", refusal)
+	}
+	for _, reason := range []string{sidecar.WebSearchOffReasonClause, "policy"} {
+		broker := &sidecar.ComputeServiceError{Code: "search_off", Reason: reason}
+		for _, c := range []struct {
+			err  error
+			says string
+			not  string
+		}{
+			{err: errors.Join(off, broker, sidecar.ErrWebSearchNotSent), says: "Nothing was sent", not: "Nothing was paid"},
+			{err: errors.Join(off, broker), says: "Nothing was paid", not: "Nothing was sent"},
+		} {
+			refusal := mcpWebSearchError(c.err).Error()
+			if !strings.HasPrefix(refusal, "search_off:") || !strings.Contains(refusal, c.says) || strings.Contains(refusal, c.not) ||
+				strings.Contains(refusal, "ur compute terms accept") != (reason == sidecar.WebSearchOffReasonClause) {
+				t.Errorf("a search the broker refused for %q reads %s, want %q", reason, refusal, c.says)
+			}
+		}
 	}
 }
 

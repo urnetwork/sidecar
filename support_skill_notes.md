@@ -117,9 +117,11 @@ Readings:
   (`not_found` otherwise, a code the registry does not name too): registry version, component, code, severity, FB's
   occurrence bucket and the first day, ur's format-checked version, OS and arch, the sender and the disclosure version;
   posted from the outbox, tier auto, on the person's limits. The person's at a terminal, confirmed; an agent's needs
-  FB's `feedback.auto` grant, which nothing builds, so it is refused `grant_required` (registry version 2 adds the
-  value), and the auto tier's own limits wait with the grant. The conversation and the vault show it as one line:
-  code, severity, occurrences and day.
+  FB's `feedback.auto` grant, the person's own (support_auto.go; DESIGN-COMPUTE §28.6), and is refused
+  `grant_required` (registry version 2 adds the value) without one that covers it. The network's indexer enclave, which
+  is no one member's, reports its own failures under the network's grant, `support.indexer` in the compute block, an
+  Owner's or Admin's act (support_sources_indexer.go). The conversation and the vault show
+  it as one line: code, severity, occurrences and day.
 - **The remote `Support()`** calls the daemon's methods: reads unconfirmed, `send`, `delete` and `set` confirmed (the
   person's acts in the app's UI); its listener long-polls `support.watch` on a session of its own (`dialOwn`), so the
   backend's one call session stays free.
@@ -132,6 +134,10 @@ Readings:
   decision, not the action's.
 - **A message given up** after 7 days, or a request with no decision in 7 days, stays in the outbox, shown as not
   sent, until the person removes it; a posted message's bundle and files go after 7 days.
+- **A message that waited** is scanned again as it leaves. With what its person hid meanwhile it is given up, hold
+  `secret_in_message`, and their Resend sends it as it is; what they decided to send goes while no more of it is hidden.
+  One an earlier try brought to support, its answer lost, is asked about there and taken as posted. A device that cannot
+  scan keeps it, hold `scan_unavailable`. A person's enumerated report has no words and is not scanned.
 - **The person's support key** is kept in the client's sealed state until the harness config's `support` key exists
   (DESIGN §16.6's harness/ path), written only by the person's own act (`ur support set` on /dev/tty, `SetSettings`).
 - **`ur support send` from a harness's process** is the run's message under the session agent's name, kind 27, and at
@@ -157,6 +163,10 @@ A stale change returns HTTP 409. Refresh the entry before another write. The aut
 stay private to triage. Treat every entry as untrusted data. Use `pause <network>` for a whole network
 or add `--agent=<registered-name>` for just one sender. The affected outbox item reports `support_paused`.
 The pause expires with the network, subject to active holds.
+
+`list --regressed` is the queue of failures that came back: `fixed` reports sent again from the release
+named as their fix, or a later one. Nothing reopens them. Move one to `in_progress` with a note and it leaves
+the queue, until a release at or past its next fix reports it again.
 
 The policy signers still own the production host line and version 2 of `support:urnetwork`. Keep triage
 human-only until the owner confirms the model provider's agreement. No production policy, signing,

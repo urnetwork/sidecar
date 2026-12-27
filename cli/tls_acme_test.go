@@ -134,6 +134,10 @@ func TestUrTlsAccountCreateNeedsTheTermsAndAYes(t *testing.T) {
 	if !strings.Contains(out.String(), "account   https://ca.example/acct/1") {
 		t.Fatalf("the standing account not printed: %s", out.String())
 	}
+	// its records are what a run whose answer was lost never printed
+	if !strings.Contains(out.String(), `customer.example. CAA 0 issue "letsencrypt.org; accounturi=https://ca.example/acct/1"`) {
+		t.Errorf("no CAA records for the standing account: %s", out.String())
+	}
 }
 
 func TestUrTlsAccountRollSaysWhatItDid(t *testing.T) {
@@ -211,5 +215,15 @@ func TestUrDesktopTlsReservesItsDaemonListeners(t *testing.T) {
 	listeners := []sidecar.DaemonLocalListenerStatus{{Addresses: []string{"127.0.0.1:18001", "[::1]:18001", "[::1]:18002"}}}
 	if got := urTlsDaemonPorts(listeners); !slices.Equal(got, []int{18001, 18002}) {
 		t.Fatalf("reserved daemon ports: %v", got)
+	}
+}
+
+// A key change that the row does not record yet, its next key in this desktop's key file alone, shows as one in flight.
+func TestUrTlsAccountViewShowsAChangeTheRowDoesNotRecord(t *testing.T) {
+	account := &sidecar.TlsCustomAccount{Domain: "customer.example", KeySeq: 2}
+	for _, inFlight := range []bool{false, true} {
+		if view := newUrTlsAccountView(&sidecar.TlsCustomAccountStatus{Account: account, KeySeq: 2, InFlight: inFlight}); view.NextInFlight != inFlight {
+			t.Errorf("a status in flight %t shows %t", inFlight, view.NextInFlight)
+		}
 	}
 }

@@ -36,7 +36,7 @@ func TestUrTeamLeave(t *testing.T) {
 	} {
 		runs := []*sidecar.AdminCommand{}
 		previous := urAdminRunCommand
-		urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
+		urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) ([]byte, error) {
 			runs = append(runs, command)
 			return []byte(test.answer), test.err
 		}

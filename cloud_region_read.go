@@ -27,8 +27,8 @@ type CloudRegionOffer struct {
 }
 
 // Only a release's regional EC2 service for an offered enclave may
-// receive a connection. The GCP adapter has neither a regional endpoint
-// nor its exact live catalog SKU binding yet. A global API is ineligible.
+// receive a connection. The GCP adapter has no regional endpoint yet, so
+// its catalog price alone makes no row. A global API is ineligible.
 func cloudRegionHost(settings *CloudSettings, plan CloudPlan) string {
 	if settings == nil || plan.Cloud != CloudAws || !cloudAwsKindIsEnclave(plan.Kind) ||
 		plan.Region != "us-east-2" && plan.Region != "eu-west-1" {
@@ -108,9 +108,13 @@ func (self *CloudWizard) Regions(ctx context.Context, question CloudPlanArgs) ([
 	if scope == nil {
 		return nil, ErrCloudEnclaveEvidence
 	}
+	connect := self.cloudRegionConnect
+	if self.settings.regionConnect != nil {
+		connect = self.settings.regionConnect
+	}
 	return self.regionOffers(ctx, question, scope.label, func() bool {
 		return scope.matches(self.regionScope(question))
-	}, self.cloudRegionConnect)
+	}, connect)
 }
 
 // A public CL3 list-price comparison has no connected account. Its rows

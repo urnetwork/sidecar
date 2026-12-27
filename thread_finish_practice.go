@@ -40,12 +40,16 @@ func threadPracticePath(repository string) string {
 }
 
 // Read the exact current version under the same path guard as other private thread data. There
-// is no standing switch in this file. Unexpected content is not a previously approved practice.
+// is no standing switch in this file. Unexpected content is not a previously approved practice. The read is made again
+// where the vault's other writers overtook it, as often as the member's config is (evsReadAgain).
 func (self *threadFinishPolicies) readPractice(ctx context.Context, place threadArchivePlace, vault MemberHarnessConfigVault, repository string) (string, uint64, error) {
 	name := threadPracticePath(repository)
 	ctx = context.WithValue(ctx, threadArchiveAccess{}, threadArchiveAccess{repo: place.Vault, path: name})
-	buf := &harnessConfigBuffer{maxByteCount: DefaultProgramActionSettings().TextMaxByteCount * 4}
-	file, err := vault.ReadHead(ctx, &EvsReadArgs{Path: name, Fresh: true}, buf)
+	var buf *harnessConfigBuffer
+	file, err := evsReadAgain(ctx, DefaultModelsKeySettings().ConfigReadAttemptCount, func() (*EvsFileInfo, error) {
+		buf = &harnessConfigBuffer{maxByteCount: DefaultProgramActionSettings().TextMaxByteCount * 4}
+		return vault.ReadHead(ctx, &EvsReadArgs{Path: name, Fresh: true}, buf)
+	})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return "", 0, nil
 	}
@@ -80,7 +84,7 @@ func (self *threadFinishPolicies) writePractice(ctx context.Context, row ThreadF
 	if err != nil {
 		return err
 	}
-	result, err := vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{Path: name, IfBaseVersion: &version, Content: bytes.NewReader(raw)}}})
+	result, err := vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{Path: name, IfBaseVersion: &version, Content: bytes.NewReader(raw)}}, insists: true})
 	if err != nil {
 		return err
 	}

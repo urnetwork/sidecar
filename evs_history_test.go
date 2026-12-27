@@ -79,6 +79,29 @@ func TestEvsHistoryWalksARemovedPathsVersions(t *testing.T) {
 	}
 }
 
+// A caller that wants the newest versions alone names how many, and the walk reads that many and no more.
+func TestEvsHistoryEndsAtTheVersionsAsked(t *testing.T) {
+	world := newEvsTestThreeLives(t)
+	reader := world.reader(t, evsTestId("reader"))
+	repo := reader.client.Repo(world.repoId)
+	if _, err := repo.History(t.Context(), &EvsReadArgs{Path: "a.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	for count, want := range map[int]string{1: "[7/created]", 3: "[7/created 6/removed 5]", 9: "[7/created 6/removed 5 4/created 3/removed 2 1/created]"} {
+		before := world.reads
+		history, err := repo.History(t.Context(), &EvsReadArgs{Path: "a.txt", VersionCount: count})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := evsTestHistoryVersions(history); got != want || history.Whole != (count == 9) {
+			t.Errorf("%d versions asked: %s, whole %t, want %s", count, got, history.Whole, want)
+		}
+		if reads := world.reads - before; reads != len(history.Versions) {
+			t.Errorf("%d versions asked took %d reads for %d versions", count, reads, len(history.Versions))
+		}
+	}
+}
+
 // A server repeating a removed path's removal for every read by number gives History the removal once, then stops
 // with an alarm, never a second copy and never HistoryVersionCount reads.
 func TestEvsHistoryStopsAWalkThatDoesNotDescend(t *testing.T) {

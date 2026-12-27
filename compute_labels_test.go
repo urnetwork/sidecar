@@ -243,6 +243,28 @@ func TestComputeSpendAnswerKeepsOnlyIdsAndNumbers(t *testing.T) {
 	}
 }
 
+// A model's cached share is of the window's input, whatever its total since the first charge, and none where the window
+// holds no input (§50.13).
+func TestComputeSpendModelShareIsTheWindows(t *testing.T) {
+	figures := func(input int64, cached int64) *ComputeSpendFigures {
+		return &ComputeSpendFigures{Units: ComputeUnits{InputTokens: input, CachedTokens: cached}}
+	}
+	spend := &ComputeSpend{By: ComputeSpendByModel, Days: []string{"2026-11-18", "2026-11-19"}, Lines: []*ComputeSpendLine{{
+		Kind: ComputeChargeKindInference, Total: figures(1200, 400), Days: []*ComputeSpendFigures{figures(100, 90), figures(100, 60)},
+		Rows: []*ComputeSpendRow{
+			{CatalogId: testComputeString("chutes-qwen3.8-27b-tee"), Total: figures(1000, 200), Days: []*ComputeSpendFigures{figures(100, 90), figures(100, 60)}},
+			{CatalogId: testComputeString("chutes-deepseek-v4-tee"), Total: figures(200, 200), Days: []*ComputeSpendFigures{figures(0, 0), figures(0, 0)}},
+		},
+	}}}
+	rows := newTestComputeLabelWorld().labeler().SpendView(spend).Lines[0].Rows
+	if share := rows[0].CacheUseBasisPoints; share == nil || *share != 7500 {
+		t.Errorf("the used model's share is %v, want the window's 7500", share)
+	}
+	if share := rows[1].CacheUseBasisPoints; share != nil {
+		t.Errorf("a model the window holds nothing of shows a share of %d", *share)
+	}
+}
+
 // The window in UTC days with the person's local bounds beside (Q-BAL-8).
 func TestComputeSpendWindowInUtcWithLocalBounds(t *testing.T) {
 	view := &ComputeSpendView{

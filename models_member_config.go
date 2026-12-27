@@ -3,14 +3,15 @@
 // The member's harness config store (CACL-M11-01; DESIGN §16.7, plan-MCP-harness-config-schema #1 and #2, QD-529,
 // QD-104; DESIGN-COMPUTE §16.4, §16.6, IC-23): the one door to harness/config.json on the main file-mode ref of the
 // member's vault in this network, where the compute keys live beside DESIGN's own: `models` (CACL), `compute.disclosures`
-// (CTRUST), `approvals` (SAFE) and `compute.indexer_grant` (ENC). DESIGN's `claims` and `record.redact.pii` may later
-// read it through SidecarClaimsConfig and DirectoryRunsConfig, which this file leaves unwired.
+// (CTRUST), `approvals` (SAFE) and `compute.indexer_grant` (ENC). DESIGN's `claims`
+// is directory_runs_config.go's.
 //
 //	format      UTF-8 JSON, one object, "version": 1, at most ModelsKeySettings.ConfigMaxByteCount (64 KiB)
 //	missing     no vault, no file, or the newest version taken a removal: defaults
 //	unreadable  not UTF-8, not one object, a key twice in one object, no "version": 1 or past the cap: defaults and a
 //	            config_unreadable gap; a write refuses such a file, since it never writes over bytes it cannot keep
-//	no vault    a tagged sidecar, a cloud one among them, reads no vault: defaults, never a stale copy
+//	no vault    a tagged sidecar, a cloud one among them, reads no vault: defaults, never a stale copy. A member who
+//	            holds none yet gets theirs at the first change they confirm, which files it (RecordVault.Ensure)
 //	writers     a version is taken only where its push's writer is consented for the member at the newest verified
 //	            state, untagged and no enclave (capability bit 3); any other writer's version is passed over and alarmed
 //	            (record_alarm path_rule, once a writer's newest version), and the newest version the read takes is read
@@ -32,9 +33,14 @@
 //	            another landed before reads the file again and applies the change again, up to ConfigWriteAttemptCount
 //	            times
 //
-// The store reads the vault at each call and keeps nothing between calls but which versions it alarmed on. A key is a
-// path of names, models or compute then disclosures, so `compute.disclosures` is the member disclosures of the member
-// compute. Nothing here creates, derives or unwraps a key. Safe for concurrent use.
+// The store reads the vault at each call, but for a person's look, which the device answers from what it last read while
+// the vault has not moved (evs_look.go). Each call asks which version is newest, and fetches its content only where it is
+// not the one last read (contentOf). Between calls it keeps which versions it alarmed on, how far it walked, and each
+// file as the vault last gave it, for ReadKept alone: what a prompt goes on with while the store is away or slow, its
+// notes among them (R-HARN-13, D-PAR-10). A model on this device goes on with the sealed copy (models_member_held.go).
+// Every other read, a remote model's check among them, and every write, is the vault's answer or an error (owner
+// decision 1142). A key is a path of names, models or compute then disclosures, so `compute.disclosures` is the member
+// disclosures of the member compute. Nothing here creates, derives or unwraps a key. Safe for concurrent use.
 
 package sidecar
 
@@ -51,6 +57,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -92,6 +99,13 @@ var (
 	ErrHarnessConfigRefused = errors.New("the harness config is written only by the person's own act on an approval-capable device, never through MCP, a hook or a harness")
 	// No verified config state, or no evs client: nothing was read or written.
 	ErrHarnessConfigUnavailable = errors.New("the harness config cannot be read now")
+	// An Admin admitted this device in the member's name and the member has yet to confirm it, so their vault is shut to
+	// it (DESIGN §8.5). Nothing was asked of the store, nothing read or written.
+	errHarnessConfigUnconsented = fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, ErrDeviceUnconsented)
+	// The store has not answered a read a run goes on without. Nothing was read yet.
+	errHarnessConfigLate = fmt.Errorf("%w: the store has not answered yet", ErrHarnessConfigUnavailable)
+	// The follower or the instance a read began under ended before it did.
+	errHarnessConfigStopped = fmt.Errorf("%w: the network's config stopped standing during the read", ErrHarnessConfigUnavailable)
 	// The member holds no vault to write the file in, or this sidecar is one that reads none. Nothing was written.
 	ErrHarnessConfigNoVault = errors.New("the member holds no vault to keep the harness config in")
 	// The file as it stands does not read, so a change would write over bytes it cannot keep. Nothing was written.
@@ -124,8 +138,19 @@ type MemberHarnessConfigAuthority interface {
 	// Whether the store takes a version a sidecar wrote as the member's config: the sidecar consented for the member,
 	// untagged, with no capability bit 3 (DESIGN-COMPUTE §16.6, IC-23).
 	ConfigWriter(sidecarId Id, memberId Id) bool
+	// Whether the sidecar was the member's ConfigWriter at the authorization log's position its push names and has been
+	// removed or lost since, never compromised. For a record of what exists (cloud/<stack id>.json); the member's
+	// settings end with their writer (QD-1392).
+	FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool
+	// Whether the authorization log shows the sidecar out of it: removed, or left on an island of its own by the store
+	// indexer, until the store admits it again. ConfigClient.Removed answers no for one so left, which keeps its place
+	// in the network. False for one that is only away, suspended or parked, and for one the log doesn't name, which this
+	// copy of it may have yet to.
+	Removed(sidecarId Id) bool
 	// Whether the sidecar may write the member's config on the person's act: approval-capable (DESIGN §16.6).
 	ApprovalCapable(sidecarId Id) bool
+	// Whether nothing but the member's consent to the sidecar keeps their vault shut to it.
+	Unconsented(sidecarId Id, memberId Id) bool
 	// Whether the sidecar is a person's browser, whose word alone turns no automatic approvals on (safety_modes_proof.go).
 	Browser(sidecarId Id) bool
 	// The presence key that the sidecar registered for the member under keyId, not revoked and live at the time, or nil.
@@ -221,6 +246,16 @@ func (self *memberHarnessConfigStateAuthority) OwnDevice(sidecarId Id, memberId 
 	return untagged && rowMemberId == memberId && !configRowEnclave(row)
 }
 
+// AclState.ConsentedForBeforeRemoval, which refuses an enclave's row too.
+func (self *memberHarnessConfigStateAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
+	return self.acl.ConsentedForBeforeRemoval(sidecarId, memberId, authPosition)
+}
+
+// Its row revoked, as a member's own removal leaves each device of theirs.
+func (self *memberHarnessConfigStateAuthority) Removed(sidecarId Id) bool {
+	return self.state.SidecarRow(sidecarId).GetRevokedAt() != 0
+}
+
 // AclState.ApprovalCapable, refusing an enclave's row as well.
 func (self *memberHarnessConfigStateAuthority) ApprovalCapable(sidecarId Id) bool {
 	row := self.state.SidecarRow(sidecarId)
@@ -247,6 +282,15 @@ func (self *memberHarnessConfigStateAuthority) NetworkId() Id {
 	return self.state.NetworkId()
 }
 
+// AclState.harnessUnconsented, of a vault that opens to the sidecar by nothing else either.
+func (self *memberHarnessConfigStateAuthority) Unconsented(sidecarId Id, memberId Id) bool {
+	if !self.acl.harnessUnconsented(AclSidecarSubject(sidecarId), self.state.TimeMs()) {
+		return false
+	}
+	vaultId, held := self.auth.Vault(memberId)
+	return !held || !self.auth.Reads(vaultId, sidecarId)
+}
+
 // What a store runs on.
 type MemberHarnessConfigArgs struct {
 	// This sidecar's id, which reads and writes as its member's device; an error, before it has one, reads and writes
@@ -259,8 +303,15 @@ type MemberHarnessConfigArgs struct {
 	Covered func(ctx context.Context) (MemberHarnessConfigAuthority, error)
 	// The vault's calls by its repo id: EvsClient.Repo's. Nil, or nil for a vault, reads and writes nothing.
 	Vault func(repoId Id) MemberHarnessConfigVault
+	// Files the member's vault where they hold none, for the first change they confirm (RecordVault.Ensure). Nil
+	// refuses that change with ErrHarnessConfigNoVault.
+	FileVault func(ctx context.Context) error
 	// record_alarm's one sink (RecordAlarm): a version passed over. Nil drops it.
 	Alarm func(alarm *RecordAlarm)
+	// What ends a read ReadKept no longer waits for, which goes on without its caller. Nil ends each with its caller.
+	Lifetime context.Context
+	// What ReadKept's wait for the vault is measured on. Nil is real time.
+	Clock Clock
 	// Nil is DefaultModelsKeySettings.
 	Settings *ModelsKeySettings
 	// The copy that this device keeps (models_member_held.go), nil for none.
@@ -388,6 +439,7 @@ func (self *MemberHarnessConfigRead) Key(path ...string) (json.RawMessage, bool)
 type MemberHarnessConfig struct {
 	args     *MemberHarnessConfigArgs
 	settings *ModelsKeySettings
+	clock    Clock
 	// whether a write may turn automatic approvals on, whatever key it is for: in a browser only with the person's proof
 	// (safety_modes_proof.go)
 	turnsApprovalsOn bool
@@ -400,6 +452,52 @@ type MemberHarnessConfig struct {
 	stateLock sync.Mutex
 	// the pushes whose versions were alarmed on, each once
 	alarmedPushIds map[Id]bool
+	// each file as the vault last gave it, for ReadKept
+	keptFiles map[memberHarnessConfigFile]*memberHarnessConfigKept
+	// the vault's last answer to ReadKept took past its wait, whatever the file
+	slow bool
+}
+
+// A member's file in a vault.
+type memberHarnessConfigFile struct {
+	memberId Id
+	vaultId  Id
+	path     string
+}
+
+// What ReadKept knows of one file.
+type memberHarnessConfigKept struct {
+	// nil before a first answer
+	read *MemberHarnessConfigRead
+	// the reads that outlasted their wait and still go on
+	lateCount int
+	// this sidecar's writes of the file: a read begun before one is not kept over it
+	writeCount int
+	// the version last read whole, nil before one was
+	content *memberHarnessConfigContent
+}
+
+// One version's content. A version never changes, so a read that finds the same one newest again takes its content from
+// here: which version is newest, and whether the store takes it, evs and the config answer anew at each read.
+type memberHarnessConfigContent struct {
+	version EvsHistoryVersion
+	// The store it was read from, zero for this device's own. Another store's is read again, so that the device's cache
+	// holds the file as the store now answering gave it.
+	store  evsCacheStoreRef
+	data   []byte
+	object *harnessJsonObject
+}
+
+// One read of a file under way for ReadKept.
+type memberHarnessConfigReading struct {
+	began time.Time
+	// closed once read and err are set
+	done chan struct{}
+	read *MemberHarnessConfigRead
+	err  error
+	// under the store's stateLock: the read has ended, and its caller stopped waiting for it first
+	ended bool
+	late  bool
 }
 
 // A store on args.
@@ -412,8 +510,8 @@ func NewMemberHarnessConfig(args *MemberHarnessConfigArgs) (*MemberHarnessConfig
 		settings = DefaultModelsKeySettings()
 	}
 	return &MemberHarnessConfig{
-		args: args, settings: settings, turnsApprovalsOn: safetyApprovalTurnsAutoOn, walks: newVaultFileWalks(),
-		alarmedPushIds: map[Id]bool{},
+		args: args, settings: settings, clock: clockOrReal(args.Clock), turnsApprovalsOn: safetyApprovalTurnsAutoOn, walks: newVaultFileWalks(),
+		alarmedPushIds: map[Id]bool{}, keptFiles: map[memberHarnessConfigFile]*memberHarnessConfigKept{},
 	}, nil
 }
 
@@ -457,6 +555,10 @@ func (self *MemberHarnessConfig) place() (*memberHarnessConfigPlace, *MemberHarn
 	vaultId, held := authority.Vault(memberId)
 	if !held {
 		return nil, &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing}, nil
+	}
+	if authority.Unconsented(sidecarId, memberId) {
+		// the store would refuse each read after half a minute of tries, and name no cause
+		return nil, nil, errHarnessConfigUnconsented
 	}
 	var vault MemberHarnessConfigVault
 	if self.args.Vault != nil {
@@ -507,6 +609,20 @@ func (self *MemberHarnessConfig) noVault() error {
 	return recordVaultWaiting(state.auth, sidecarId, ErrHarnessConfigNoVault)
 }
 
+// Whether the network's verified config is a newer one than the place was taken at. False with no config to judge by.
+func (self *MemberHarnessConfig) movedOn(place *memberHarnessConfigPlace) bool {
+	before, ok := place.authority.(*memberHarnessConfigStateAuthority)
+	if !ok {
+		return false
+	}
+	authority, err := self.args.Authority()
+	if err != nil {
+		return false
+	}
+	now, ok := authority.(*memberHarnessConfigStateAuthority)
+	return ok && now.state != before.state
+}
+
 // The file as this sidecar reads it now: see the file header. An error reads nothing: no state, no evs client, or a
 // read of the vault that failed.
 func (self *MemberHarnessConfig) Read(ctx context.Context) (*MemberHarnessConfigRead, error) {
@@ -517,10 +633,224 @@ func (self *MemberHarnessConfig) Read(ctx context.Context) (*MemberHarnessConfig
 	return self.readAt(ctx, place)
 }
 
+// The file for a run to go on with: as Read reads it, and as the vault last gave it to this store where the store that
+// holds the vault cannot be reached, or has not answered within ConfigReadWaitTimeout. A read past its wait goes on, and
+// from then until the store answers in time again each call answers at once, the file read again beside it, so a slow
+// store costs a run one wait and never one a call. The file kept answers only while its writer is still one the store
+// takes from. With none kept, this is Read, and with the store away the file as this device's cache holds it, so a run
+// goes on over a restart too (R-HARN-13, D-MCP-36).
+func (self *MemberHarnessConfig) ReadKept(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	place, defaults, err := self.place()
+	if err != nil || defaults != nil {
+		return defaults, err
+	}
+	return self.readKeptFileAt(ctx, place, MemberHarnessConfigPath, false)
+}
+
+// ReadKept of one file in the place's vault. An optional file is one the run goes on without: with none kept it waits as
+// a kept one does, then answers errHarnessConfigLate, and the read goes on for the calls after this one.
+func (self *MemberHarnessConfig) readKeptFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string, optional bool) (*MemberHarnessConfigRead, error) {
+	file := memberHarnessConfigFile{memberId: place.memberId, vaultId: place.vaultId, path: path}
+	kept, late, writeCount := self.keptFile(place, file)
+	goOn := func() (*MemberHarnessConfigRead, error) {
+		if kept == nil {
+			return nil, errHarnessConfigLate
+		}
+		return kept, nil
+	}
+	if late && (kept != nil || optional) {
+		return goOn()
+	}
+	if kept == nil && !optional {
+		read, err := self.readFileOrCached(ctx, place, path)
+		if err == nil {
+			self.keepFile(file, read, writeCount)
+		}
+		return read, err
+	}
+
+	readCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	withCaller := context.AfterFunc(ctx, cancel)
+	stopLifetime := func() bool { return true }
+	if self.args.Lifetime != nil {
+		stopLifetime = context.AfterFunc(self.args.Lifetime, cancel)
+	}
+	call := &memberHarnessConfigReading{began: self.clock.Now(), done: make(chan struct{}), err: ErrHarnessConfigUnavailable}
+	go connect.HandleError(func() {
+		defer cancel()
+		defer stopLifetime()
+		defer self.endReading(file, call)
+		if kept == nil {
+			call.read, call.err = self.readFileOrCached(readCtx, place, path)
+		} else {
+			call.read, call.err = self.readFileAt(readCtx, place, path)
+		}
+		if call.err == nil {
+			self.keepFile(file, call.read, writeCount)
+		}
+	})
+	if self.args.Lifetime == nil || !self.isSlow() {
+		select {
+		case <-call.done:
+			if kept != nil && call.err != nil && harnessStoreAway(call.err) {
+				return kept, nil
+			}
+			return call.read, call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-self.clock.After(self.settings.ConfigReadWaitTimeout):
+		}
+	}
+	if self.args.Lifetime == nil {
+		cancel()
+		return goOn()
+	}
+	// the read goes on for the calls after this one
+	withCaller()
+	self.leaveReading(file, call)
+	return goOn()
+}
+
+// Whether the vault last answered past a read's wait.
+func (self *MemberHarnessConfig) isSlow() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.slow
+}
+
+// The file last given for the place, nil for none or one whose writer the store no longer takes from; whether a read of
+// it that outlasted its wait still goes on; and this sidecar's writes of it so far.
+func (self *MemberHarnessConfig) keptFile(place *memberHarnessConfigPlace, file memberHarnessConfigFile) (*MemberHarnessConfigRead, bool, int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.keptFiles[file]
+	if kept == nil {
+		return nil, false, 0
+	}
+	if kept.read == nil || kept.read.Version != 0 && !place.authority.ConfigWriter(kept.read.WriterSidecarId, place.memberId) {
+		return nil, 0 < kept.lateCount, kept.writeCount
+	}
+	return kept.read, 0 < kept.lateCount, kept.writeCount
+}
+
+// Keeps read as the file last given, unless this sidecar wrote the file after the read began at writeCount.
+func (self *MemberHarnessConfig) keepFile(file memberHarnessConfigFile, read *MemberHarnessConfigRead, writeCount int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.keptOf(file)
+	if kept.writeCount == writeCount {
+		kept.read = read
+	}
+}
+
+// Keeps what this sidecar wrote as the file last given.
+func (self *MemberHarnessConfig) keepWritten(file memberHarnessConfigFile, written *MemberHarnessConfigRead) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.keptOf(file)
+	kept.writeCount += 1
+	kept.read = written
+}
+
+// Counts a read its caller no longer waits for, unless it has ended.
+func (self *MemberHarnessConfig) leaveReading(file memberHarnessConfigFile, call *memberHarnessConfigReading) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !call.ended {
+		call.late, self.slow = true, true
+		self.keptOf(file).lateCount += 1
+	}
+}
+
+// Ends a read, for its caller and in the count. How long it took tells whether the calls after it wait.
+func (self *MemberHarnessConfig) endReading(file memberHarnessConfigFile, call *memberHarnessConfigReading) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	call.ended, self.slow = true, self.settings.ConfigReadWaitTimeout <= self.clock.Now().Sub(call.began)
+	if call.late {
+		self.keptOf(file).lateCount -= 1
+	}
+	close(call.done)
+}
+
+// The content held of version, nil where another is held or this one stands otherwise by now, as once it is dropped.
+func (self *MemberHarnessConfig) contentOf(file memberHarnessConfigFile, store evsCacheStoreRef, version *EvsHistoryVersion) *memberHarnessConfigContent {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.keptFiles[file]
+	if kept == nil || kept.content == nil || kept.content.store != store {
+		return nil
+	}
+	held := &kept.content.version
+	if held.Version != version.Version || held.CommitVersion != version.CommitVersion || held.PushId != version.PushId ||
+		held.SignerSidecarId != version.SignerSidecarId || held.State != version.State || !bytes.Equal(held.EntrySha256, version.EntrySha256) {
+		return nil
+	}
+	return kept.content
+}
+
+// Holds the content of the version last read whole.
+func (self *MemberHarnessConfig) holdContent(file memberHarnessConfigFile, content *memberHarnessConfigContent) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.keptOf(file).content = content
+}
+
+// The file's entry, added where there is none. The caller holds stateLock.
+func (self *MemberHarnessConfig) keptOf(file memberHarnessConfigFile) *memberHarnessConfigKept {
+	kept := self.keptFiles[file]
+	if kept == nil {
+		kept = &memberHarnessConfigKept{}
+		self.keptFiles[file] = kept
+	}
+	return kept
+}
+
 // The file in the place's vault: the newest version a writer the store takes from wrote, each one above it passed over
 // and alarmed.
 func (self *MemberHarnessConfig) readAt(ctx context.Context, place *memberHarnessConfigPlace) (*MemberHarnessConfigRead, error) {
 	return self.readFileAt(ctx, place, MemberHarnessConfigPath)
+}
+
+// A vault whose lists this device's cache keeps, among them that a path was never written (evs_list_offline.go).
+type memberHarnessConfigLister interface {
+	List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error)
+}
+
+// readFileAt, and with the store away what this device's cache holds of the file: the version it last read, whose writer
+// must still be one the store takes from, or that the file was not there. A cache that holds neither leaves the store's
+// absence the answer, as it does a removal and a version passed over, which take the versions below to judge.
+func (self *MemberHarnessConfig) readFileOrCached(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
+	read, err := self.readFileAt(ctx, place, path)
+	if err == nil || !harnessStoreAway(err) {
+		return read, err
+	}
+	buffer := &harnessConfigBuffer{maxByteCount: self.settings.ConfigMaxByteCount}
+	info, cachedErr := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, NoWait: true}, buffer)
+	if cachedErr == nil {
+		if info.Offline == nil || !place.authority.ConfigWriter(info.SignerSidecarId, place.memberId) {
+			return nil, err
+		}
+		cached := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceFile, VaultId: place.vaultId, Version: info.Version,
+			WriterSidecarId: info.SignerSidecarId, TimeMillis: info.Time.UnixMilli(), base: info.Version, writer: place.writer, owned: place.owned}
+		object, parseErr := parseHarnessConfig(buffer.data, self.settings)
+		if parseErr != nil {
+			return readUnreadable(cached, fmt.Sprintf("version %d: %v", info.Version, parseErr)), nil
+		}
+		cached.setFile(buffer.data, object)
+		cached.loadUnconfirmed()
+		if path == MemberHarnessConfigPath && safetyApprovalWrittenVersion(cached) != 0 && place.authority.Browser(info.SignerSidecarId) {
+			// the versions below it, which would show who is behind it, can't be asked for
+			cached.holdApprovals()
+		}
+		return cached, nil
+	}
+	if lister, ok := place.vault.(memberHarnessConfigLister); ok {
+		if _, listErr := lister.List(ctx, &EvsReadArgs{Path: path, NoWait: true}); errors.Is(listErr, ErrEvsPathAbsent) {
+			return &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId, writer: place.writer, owned: place.owned}, nil
+		}
+	}
+	return nil, err
 }
 
 // The same authenticated version selection and size limit serve the
@@ -543,7 +873,8 @@ func (self *MemberHarnessConfig) keepHeld(place *memberHarnessConfigPlace, path 
 	}
 }
 
-// The file as it stood below a version, for what a person asks to see again: 0 reads it as it is now.
+// The file as it stood below a version, for what a person asks to see again: 0 reads it as it is now. The newest version
+// alone answers nearly every read. The older ones, a round each, are asked for only where the store passes that one over.
 func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *memberHarnessConfigPlace, path string, below uint64) (*MemberHarnessConfigRead, error) {
 	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId, writer: place.writer, owned: place.owned}
 	key := vaultFileKey{vaultId: place.vaultId, path: path, below: below}
@@ -551,7 +882,7 @@ func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *membe
 	if place.isDraft {
 		walks = newVaultFileWalks()
 	}
-	walk, err := walks.read(ctx, place.vault, key, self.judge(place, path), &EvsReadArgs{}, self.settings.ConfigReadVersionMaxCount)
+	walk, err := walks.read(ctx, evsLooked(ctx, place.vault), key, self.judge(place, path), &EvsReadArgs{KeepAbsence: true}, self.settings.ConfigReadVersionMaxCount)
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
@@ -573,7 +904,7 @@ func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *membe
 	} else {
 		read.Version, read.WriterSidecarId, read.TimeMillis = version.Version, version.SignerSidecarId, version.Time.UnixMilli()
 		if !version.Removed {
-			if read, err = self.readVersionAt(ctx, place, path, read); err != nil {
+			if read, err = self.readTaken(ctx, place, path, version, read); err != nil {
 				return nil, err
 			}
 		}
@@ -599,6 +930,26 @@ func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *membe
 		}
 	}
 	return read, nil
+}
+
+// readVersionAt of the version that counts, whose content this store holds from its last read of it.
+func (self *MemberHarnessConfig) readTaken(ctx context.Context, place *memberHarnessConfigPlace, path string, version *EvsHistoryVersion, read *MemberHarnessConfigRead) (*MemberHarnessConfigRead, error) {
+	store := evsCacheStoreRef{}
+	if repo, ok := place.vault.(*EvsRepo); ok {
+		store, _ = repo.client.cacheReadStore()
+	}
+	file := memberHarnessConfigFile{memberId: place.memberId, vaultId: place.vaultId, path: path}
+	if content := self.contentOf(file, store, version); content != nil {
+		read.setFile(bytes.Clone(content.data), content.object)
+		read.loadUnconfirmed()
+		return read, nil
+	}
+	read, err := self.readVersionAt(ctx, place, path, read)
+	if err == nil && read.Source == MemberHarnessConfigSourceFile {
+		own := read.file()
+		self.holdContent(file, &memberHarnessConfigContent{version: *version, store: store, data: bytes.Clone(own.data), object: own.object})
+	}
+	return read, err
 }
 
 // Whose versions of path count, and what the ones of the member's own other devices still say.
@@ -653,7 +1004,7 @@ func (self *MemberHarnessConfig) judge(place *memberHarnessConfigPlace, path str
 // Fills read with the bytes of the version it names.
 func (self *MemberHarnessConfig) readVersionAt(ctx context.Context, place *memberHarnessConfigPlace, path string, read *MemberHarnessConfigRead) (*MemberHarnessConfigRead, error) {
 	buffer := &harnessConfigBuffer{maxByteCount: self.settings.ConfigMaxByteCount}
-	if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: read.Version}, buffer); err != nil {
+	if _, err := evsLooked(ctx, place.vault).ReadHead(ctx, &EvsReadArgs{Path: path, Version: read.Version}, buffer); err != nil {
 		if errors.Is(err, errHarnessConfigOversize) {
 			return readUnreadable(read, fmt.Sprintf("version %d is past %d bytes", read.Version, self.settings.ConfigMaxByteCount)), nil
 		}
@@ -739,10 +1090,21 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 	if err != nil {
 		return nil, err
 	}
+	if memberId, held := authority.Member(sidecarId); held && authority.Unconsented(sidecarId, memberId) {
+		// such a device is not approval-capable either, and hears what it waits for as a read of it does
+		return nil, errHarnessConfigUnconsented
+	}
 	if err := checkHarnessConfigWriter(authority, sidecarId); err != nil {
 		return nil, err
 	}
 	place, defaults, err := self.place()
+	if err == nil && defaults != nil && defaults.Source == MemberHarnessConfigSourceMissing && self.args.FileVault != nil {
+		// a new member's first change: their vault is filed for it
+		if err := self.args.FileVault(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigNoVault, err)
+		}
+		place, defaults, err = self.place()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -775,7 +1137,9 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 				return nil, err
 			}
 		}
-		read, err := self.readFileAt(ctx, place, path)
+		read, err := evsReadAgain(ctx, self.settings.ConfigReadAttemptCount, func() (*MemberHarnessConfigRead, error) {
+			return self.readFileAt(ctx, place, path)
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -856,7 +1220,8 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 				Content:       bytes.NewReader(data),
 				IfBaseVersion: &base,
 			}},
-			guard: guard,
+			guard:   guard,
+			insists: true,
 		})
 		var conflict *EvsPathConflictError
 		if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {
@@ -870,6 +1235,7 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 			written.Version, written.base = result.PathVersions[0], result.PathVersions[0]
 			self.keepHeld(place, path, written)
 		}
+		self.keepWritten(memberHarnessConfigFile{memberId: place.memberId, vaultId: place.vaultId, path: path}, written)
 		return written, nil
 	}
 	return nil, fmt.Errorf("%w: %d tries", ErrHarnessConfigConflict, max(self.settings.ConfigWriteAttemptCount, 1))

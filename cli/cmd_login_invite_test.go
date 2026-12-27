@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -131,7 +132,8 @@ func startTestUrMembersDaemon(t *testing.T, target urDaemonTarget, members *test
 }
 
 // The person signs in once for the accept alone: it names the invite and the bearer's hash, with the bearer in its header.
-// The key it answers enrolls the device, which then asks to be let in with the whole link. Nothing shows the link.
+// The key it answers enrolls the device, which then asks to be let in with the whole link. Nothing shows the link, the
+// address that the browser opens among it.
 func TestLoginWithAnInviteJoinsTheTeamAndAsksToBeLetIn(t *testing.T) {
 	link, memberId, networkId := newTestUrInviteLink(t), sidecar.NewId(), sidecar.NewId()
 	bearer, _, _ := strings.Cut(link, "#")
@@ -147,6 +149,23 @@ func TestLoginWithAnInviteJoinsTheTeamAndAsksToBeLetIn(t *testing.T) {
 	fake.commandHeader = http.Header{"X-Ur-Invite-Bearer": {invite.Bearer()}}
 	fake.answer = map[string]any{"network_id": networkId, "member_id": memberId, "invited_role": "member", "auth_key": fake.authKey}
 	terminal := installTestUrcliEnv(t, fake, true)
+	// what the browser gets, which a page, its history and whoever serves it can read
+	opened := []string{}
+	previous := newUrcliEnv
+	newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
+		env, err := previous(cli)
+		if err != nil {
+			return nil, err
+		}
+		open := env.openBrowser
+		env.openBrowser = func(authorizationUrl string) error {
+			address, err := url.QueryUnescape(authorizationUrl)
+			opened = append(opened, authorizationUrl, address)
+			return errors.Join(err, open(authorizationUrl))
+		}
+		return env, nil
+	}
+	t.Cleanup(func() { newUrcliEnv = previous })
 
 	target, members := &testUrInvitedTarget{networkId: networkId}, &testUrMembers{replies: map[string]any{}}
 	daemon := startTestUrMembersDaemon(t, target, members)
@@ -168,8 +187,11 @@ func TestLoginWithAnInviteJoinsTheTeamAndAsksToBeLetIn(t *testing.T) {
 	if !strings.Contains(stdout.String(), "The person who invited you lets this device in") {
 		t.Errorf("ur login says %q", stdout)
 	}
-	shown := stdout.String() + stderr.String() + terminal.String()
-	for _, secret := range []string{link, bearer, strings.TrimPrefix(link, bearer), fake.authKey} {
+	if len(opened) != 2 {
+		t.Fatalf("%d addresses opened", len(opened)/2)
+	}
+	shown := stdout.String() + stderr.String() + terminal.String() + strings.Join(opened, "\n")
+	for _, secret := range []string{link, bearer, strings.TrimPrefix(link, bearer+"#"), fake.authKey} {
 		if secret == "" || strings.Contains(shown, secret) {
 			t.Error("ur login shows a secret of the invite")
 		}

@@ -184,6 +184,60 @@ func TestComputePolicyHttpSourceRefuses(t *testing.T) {
 	}
 }
 
+// A platform whose host sends the compute client's requests itself, as ur.io's page Worker's does, and what it sent.
+type testAttestComputePlatform struct {
+	*testSidecarPlatform
+
+	stateLock sync.Mutex
+	asked     []string
+}
+
+// See SidecarComputePlatform.
+func (self *testAttestComputePlatform) ComputeTransport() http.RoundTripper {
+	return self
+}
+
+// Keeps the url asked, and holds no file.
+func (self *testAttestComputePlatform) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.asked = append(self.asked, request.URL.String())
+	return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: http.NoBody, Request: request}, nil
+}
+
+// A Sidecar fetches the policy the way its compute client reaches the broker: where the platform carries those requests,
+// by the platform's transport alone. A page has no other way out, and a transport of the source's own would pass its
+// network's TLS group gate by.
+func TestSidecarFetchesThePolicyByItsPlatformsTransport(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := &testAttestComputePlatform{testSidecarPlatform: newTestSidecarPlatform()}
+	settings := testSidecarSettings(platform)
+	settings.Attest = DefaultAttestSettings()
+	settings.Attest.FetchBaseUrls = []string{"https://key-origin.example" + testAttestPolicyBasePath}
+	// no schedule, so the one fetch of the refused work is all that asks
+	settings.Attest.FetchInterval = 0
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	gate, err := sidecar.ComputePolicyGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.RemoteWork(t.Context(), ComputeRemoteSearch); !errors.Is(err, ErrComputeRemoteLapsed) {
+		t.Fatalf("remote work with no policy: %v", err)
+	}
+	platform.stateLock.Lock()
+	defer platform.stateLock.Unlock()
+	policies := 0
+	for _, asked := range platform.asked {
+		if strings.HasPrefix(asked, "https://key-origin.example"+testAttestPolicyBasePath+"/") {
+			policies += 1
+		}
+	}
+	// the tickets of the days a window covers, and the version after the one held
+	if want := int(settings.Attest.TicketMaxWindow/computePolicyDay) + 1; policies != want {
+		t.Errorf("the platform carried %d of the policy's requests, not %d: %v", policies, want, platform.asked)
+	}
+}
+
 // A source in memory, as another device of the network passing on its newest current ticket would be.
 type testAttestMemorySource struct {
 	tickets  map[string][]byte
@@ -239,4 +293,34 @@ func TestTicketFromAnySourceVerifies(t *testing.T) {
 		t.Fatalf("the device's ticket: %v", held)
 	}
 	world.wantRemoteWork(t, today.Add(time.Hour))
+}
+
+// A Sidecar's settings take a fetch interval of zero, which runs no schedule: a policy that is wanted is then fetched by
+// the gate's refreshes alone. A negative interval is refused, as every setting's is.
+func TestComputePolicyFetchIntervalOfZeroRunsNoSchedule(t *testing.T) {
+	settings := validSidecarSettings()
+	settings.Attest.FetchInterval = 0
+	if err := settings.validate(); err != nil {
+		t.Fatalf("settings with no fetch schedule: %v", err)
+	}
+	world := newTestAttestGateWorld(t, false)
+	server := newTestAttestPolicyServer(t)
+	fetcher := world.fetcher(t, server.source(t, testAttestPolicyBasePath))
+	fetcher.settings = settings.Attest
+	world.gate.Want()
+	// a schedule would fetch at once and go on until the context ends
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	fetcher.run(ctx, world.clock)
+	server.stateLock.Lock()
+	requested := len(server.requests)
+	server.stateLock.Unlock()
+	if ctx.Err() != nil || requested != 0 {
+		t.Errorf("a schedule ran with an interval of zero: %d requests, %v", requested, ctx.Err())
+	}
+
+	settings.Attest.FetchInterval = -time.Second
+	if err := settings.validate(); !errors.Is(err, errInvalidSettings) {
+		t.Errorf("a negative fetch interval: %v", err)
+	}
 }

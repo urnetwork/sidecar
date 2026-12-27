@@ -19,10 +19,15 @@
 //	ComputeEnclaveReserveEndInTx        its end, what it hasn't paid for returned
 //	ComputeEnclaveReserveRenewSetInTx   whether it renews at its period's end
 //	ComputeEnclaveReservePendingInTx    what the enclave's unbooked intervals in its period will still draw
+//	ComputeEnclaveReserveEndPendingInTx the same for a month about to end
 //	ComputeEnclaveReservesOfNetworkInTx the network's months, open and those still owed a draw, for a chargeback's cut
 //	ComputeEnclaveReservesDue           one renewal page, including unfunded months after credit arrives
+//	ComputeEnclaveReserveLatestInTx     the enclave's newest month, open or ended, locked: what a tier's month follows
 //	ComputeEnclaveReserveFactsInTx      the enclave's newest incarnation as ENC's compute_enclave holds it: its role,
 //	                                    sponsor, shape, price and state, what a month is priced and checked by
+//	ComputeIndexerEnclavesInTx          the same of each of a network's indexer enclaves, newest first
+//	ComputeEnclaveMonthOffWait          the wait for a change of the enclave under way, before the person's choice is set
+//	ComputeEnclaveMonthOffSetInTx       whether its person turned the enclave's month off, which a month's end never says
 //
 // And both (ComputeReservedInTx): what a network's open reserves have yet to pay for, which the projection and the
 // balance the states read leave out of settled (§9.7's "available = settled - unsettled charges - open holds - what open
@@ -449,10 +454,22 @@ func ComputeEnclaveReserveRenewSetInTx(env operator.Env, ctx context.Context, tx
 // What month reserve's enclave's unbooked intervals within its period, open or settled, will still draw: the settled
 // ones' amounts and the open ones' holds.
 func ComputeEnclaveReservePendingInTx(env operator.Env, ctx context.Context, tx operator.DbTx, reserve *ComputeReserve) (settled int64, open int64, err error) {
+	return computeEnclaveReservePendingInTx(ctx, tx, reserve, nil)
+}
+
+// The same for a month about to end at endTime, so that its end and what it returns are one update: an interval that
+// started at endTime or later never draws it.
+func ComputeEnclaveReserveEndPendingInTx(env operator.Env, ctx context.Context, tx operator.DbTx, reserve *ComputeReserve, endTime time.Time) (settled int64, open int64, err error) {
+	return computeEnclaveReservePendingInTx(ctx, tx, reserve, &endTime)
+}
+
+// The pending sums of reserve, an open one read as ended at endTime where that is given.
+func computeEnclaveReservePendingInTx(ctx context.Context, tx operator.DbTx, reserve *ComputeReserve, endTime *time.Time) (settled int64, open int64, err error) {
 	rows, err := tx.Query(ctx, `SELECT `+computeEnclaveReservePendingSql+`
-		FROM compute_reserve r WHERE r.reserve_id = $1`,
+		FROM (SELECT network_id, enclave_id, period_start, period_end, coalesce(end_time, $6::timestamptz) AS end_time
+			FROM compute_reserve WHERE reserve_id = $1) r`,
 		reserve.ReserveId, int16(ComputeOpStateSettled), int16(ComputeOpStateOpen),
-		int16(ComputeChargeKindEnclaveRun), int16(ComputeChargeKindEnclaveDisk))
+		int16(ComputeChargeKindEnclaveRun), int16(ComputeChargeKindEnclaveDisk), computeReserveTimeArg(endTime))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -512,6 +529,15 @@ func ComputeEnclaveReservesOfNetwork(env operator.Env, ctx context.Context, netw
 		return err
 	})
 	return reserves, err
+}
+
+// networkId's open months that renew and end after from, no later than to, in tx, soonest first.
+func ComputeEnclaveReservesEndingInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, from time.Time, to time.Time) ([]*ComputeReserve, error) {
+	return computeReserveQuery(ctx, tx, `
+		SELECT `+computeReserveColumns+` FROM compute_reserve
+		WHERE network_id = $1 AND kind = $2 AND end_time IS NULL AND renew AND $3 < period_end AND period_end <= $4
+		ORDER BY period_end, reserve_id
+	`, networkId, int16(ComputeReserveKindEnclaveMonth), from.UTC(), to.UTC())
 }
 
 // Only the latest month can wait for more credit. A newer month, even if it too has ended,
@@ -587,6 +613,8 @@ type ComputeEnclaveReserveFacts struct {
 	// ENC's state word, its protocol's number (requested 1 to failed 11), and whether the enclave was removed.
 	State   int16
 	Removed bool
+	// Its person turned its month off, at a start or since: no renewal reserves one until they turn it on.
+	MonthOff bool
 }
 
 // ENC's role number of the network's indexer enclave (protocol's ENCLAVE_ROLE_INDEXER).
@@ -600,7 +628,7 @@ func (self *ComputeEnclaveReserveFacts) Indexer() bool {
 // networkId's enclaveId's newest incarnation in tx; nil where ENC holds none.
 func ComputeEnclaveReserveFactsInTx(env operator.Env, ctx context.Context, tx operator.DbQuerier, networkId operator.Id, enclaveId operator.Id) (*ComputeEnclaveReserveFacts, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT incarnation, role, sponsor_sidecar_id, shape, price_per_hour_nano_usd, state, removed_time IS NOT NULL
+		SELECT incarnation, role, sponsor_sidecar_id, shape, price_per_hour_nano_usd, state, removed_time IS NOT NULL, month_off
 		FROM compute_enclave
 		WHERE network_id = $1 AND enclave_id = $2
 		ORDER BY incarnation DESC
@@ -615,8 +643,135 @@ func ComputeEnclaveReserveFactsInTx(env operator.Env, ctx context.Context, tx op
 	}
 	facts := &ComputeEnclaveReserveFacts{EnclaveId: enclaveId}
 	if err := rows.Scan(&facts.Incarnation, &facts.Role, &facts.SponsorSidecarId, &facts.Shape, &facts.PricePerHourNanoUsd,
-		&facts.State, &facts.Removed); err != nil {
+		&facts.State, &facts.Removed, &facts.MonthOff); err != nil {
 		return nil, err
 	}
 	return facts, rows.Err()
+}
+
+// Whether the enclave's person turned its month reserve off (§48.13's "Defaults"), which a stop never does. A restart
+// that nobody signed keeps the last incarnation's.
+func computeEnclaveMonthMigrations() []*operator.Migration {
+	return []*operator.Migration{{
+		Id:  "compute_enclave_month_off",
+		Sql: `ALTER TABLE compute_enclave ADD COLUMN month_off boolean NOT NULL DEFAULT false`,
+	}}
+}
+
+// Waits, no longer than wait, for a change that holds enclaveId's newest incarnation, where recording off would change
+// it, and holds nothing after. ENC keeps the row locked through a call to the provider, a room's create or delete, so
+// the caller runs this before it takes the network fence, which must not be held that long.
+func ComputeEnclaveMonthOffWait(env operator.Env, ctx context.Context, wait time.Duration, networkId operator.Id, enclaveId operator.Id, off bool) error {
+	db, err := env.Db()
+	if err != nil {
+		return err
+	}
+	return db.Tx(ctx, func(tx operator.DbTx) error {
+		_, err := tx.Exec(ctx, `
+			SELECT 1 FROM compute_enclave
+			WHERE network_id = $1 AND enclave_id = $2 AND month_off <> $3 AND incarnation = (
+				SELECT max(incarnation) FROM compute_enclave WHERE network_id = $1 AND enclave_id = $2
+			)
+			FOR SHARE
+		`, networkId, enclaveId, off)
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbLockTimeout(wait))
+}
+
+// Records in tx whether enclaveId's person turned its month off, on its newest incarnation, which the next takes it
+// from. The caller holds the network fence, as the start that adds an incarnation does.
+func ComputeEnclaveMonthOffSetInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, enclaveId operator.Id, off bool) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE compute_enclave SET month_off = $3
+		WHERE network_id = $1 AND enclave_id = $2 AND month_off <> $3 AND incarnation = (
+			SELECT max(incarnation) FROM compute_enclave WHERE network_id = $1 AND enclave_id = $2
+		)
+	`, networkId, enclaveId, off)
+	return err
+}
+
+// The enclave's month that starts last in tx, open or ended, locked FOR UPDATE; nil where it never had one. The caller
+// already holds the network fence.
+func ComputeEnclaveReserveLatestInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, enclaveId operator.Id) (*ComputeReserve, error) {
+	reserves, err := computeReserveQuery(ctx, tx, `
+		SELECT `+computeReserveColumns+` FROM compute_reserve
+		WHERE network_id = $1 AND enclave_id = $2 AND kind = $3
+		ORDER BY period_start DESC
+		LIMIT 1
+		FOR UPDATE
+	`, networkId, enclaveId, int16(ComputeReserveKindEnclaveMonth))
+	if err != nil || len(reserves) == 0 {
+		return nil, err
+	}
+	return reserves[0], nil
+}
+
+// The enclave's month whose period starts at start in tx, open or ended, locked FOR UPDATE; nil where it had none. An
+// enclave keeps one month a period (UNIQUE (enclave_id, period_start)). The caller already holds the network fence.
+func ComputeEnclaveReserveStartingInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, enclaveId operator.Id, start time.Time) (*ComputeReserve, error) {
+	reserves, err := computeReserveQuery(ctx, tx, `
+		SELECT `+computeReserveColumns+` FROM compute_reserve
+		WHERE network_id = $1 AND enclave_id = $2 AND kind = $3 AND period_start = $4
+		FOR UPDATE
+	`, networkId, enclaveId, int16(ComputeReserveKindEnclaveMonth), start.UTC())
+	if err != nil || len(reserves) == 0 {
+		return nil, err
+	}
+	return reserves[0], nil
+}
+
+// Opens reserve, an ended enclave month, again in tx as it now stands: its amount, period's end, source and renewal, no
+// end and nothing returned; what its charges drew stays. A row Check refuses, one still ended, or one whose amount is
+// under what it paid, is refused before any statement.
+func ComputeEnclaveReserveReopenInTx(ctx context.Context, tx operator.DbTx, reserve *ComputeReserve) error {
+	if reserve.Kind != ComputeReserveKindEnclaveMonth || reserve.EndTime != nil || reserve.ReturnedNanoUsd != nil ||
+		reserve.AmountNanoUsd < reserve.DrawnNanoUsd {
+		return fmt.Errorf("%w: month %s cannot open again", ErrComputeReserveArgs, reserve.ReserveId)
+	}
+	if err := reserve.Check(); err != nil {
+		return fmt.Errorf("%w: %w", ErrComputeReserveArgs, err)
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE compute_reserve SET
+			period_end = $2, amount_nano_usd = $3, returned_nano_usd = NULL, end_time = NULL, source = $4, renew = $5
+		WHERE reserve_id = $1 AND kind = $6 AND end_time IS NOT NULL AND drawn_nano_usd = $7
+	`, reserve.ReserveId, reserve.PeriodEnd.UTC(), reserve.AmountNanoUsd, int16(reserve.Source), reserve.Renew,
+		int16(ComputeReserveKindEnclaveMonth), reserve.DrawnNanoUsd)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected != 1 {
+		return fmt.Errorf("%w: month %s is not ended as read", ErrComputeReserveArgs, reserve.ReserveId)
+	}
+	return nil
+}
+
+// The newest incarnation of each of networkId's indexer enclaves in tx, the newest enclave first: removed and stopped
+// ones too, which the caller tells by their facts.
+func ComputeIndexerEnclavesInTx(ctx context.Context, tx operator.DbQuerier, networkId operator.Id) ([]*ComputeEnclaveReserveFacts, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT enclave_id, incarnation, role, sponsor_sidecar_id, shape, price_per_hour_nano_usd, state, removed, month_off
+		FROM (
+			SELECT DISTINCT ON (enclave_id) enclave_id, incarnation, role, sponsor_sidecar_id, shape,
+				price_per_hour_nano_usd, state, removed_time IS NOT NULL AS removed, month_off, create_time
+			FROM compute_enclave
+			WHERE network_id = $1 AND role = $2
+			ORDER BY enclave_id, incarnation DESC
+		) newest
+		ORDER BY create_time DESC, enclave_id
+	`, networkId, ComputeEnclaveRoleIndexer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	enclaves := []*ComputeEnclaveReserveFacts{}
+	for rows.Next() {
+		facts := &ComputeEnclaveReserveFacts{}
+		if err := rows.Scan(&facts.EnclaveId, &facts.Incarnation, &facts.Role, &facts.SponsorSidecarId, &facts.Shape,
+			&facts.PricePerHourNanoUsd, &facts.State, &facts.Removed, &facts.MonthOff); err != nil {
+			return nil, err
+		}
+		enclaves = append(enclaves, facts)
+	}
+	return enclaves, rows.Err()
 }

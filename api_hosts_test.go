@@ -52,6 +52,8 @@ func TestEmbeddedHostListHoldsEveryService(t *testing.T) {
 		}
 		want := SidecarHostRequired
 		switch service {
+		case SidecarHostServiceEvs, SidecarHostServiceGkm:
+			want = SidecarHostWithHostedStore
 		case SidecarHostServicePlatform:
 			want = SidecarHostStreams
 		case SidecarHostServiceSockets:
@@ -67,8 +69,9 @@ func TestEmbeddedHostListHoldsEveryService(t *testing.T) {
 	for _, entry := range list.Hosts {
 		requirements[entry.Requirement] += 1
 	}
-	// §18.9: four required hosts, the platform's rungs, and the CT watch's two
-	if requirements[SidecarHostRequired] != 4 || requirements[SidecarHostStreams] != 1 || requirements[SidecarHostWithTls] != 2 {
+	// §18.9: two hosts every network needs and two where its store is hosted, the platform's rungs, and the CT watch's two
+	if requirements[SidecarHostRequired] != 2 || requirements[SidecarHostWithHostedStore] != 2 || requirements[SidecarHostStreams] != 1 ||
+		requirements[SidecarHostWithTls] != 2 {
 		t.Errorf("requirements %v", requirements)
 	}
 
@@ -81,6 +84,45 @@ func TestEmbeddedHostListHoldsEveryService(t *testing.T) {
 	}
 	if !strings.HasPrefix(settings.PlatformUrl, "wss://") || !strings.HasPrefix(settings.ApiUrl, "https://") {
 		t.Errorf("schemes %s, %s", settings.PlatformUrl, settings.ApiUrl)
+	}
+}
+
+// The table is an allow-list a person gives a firewall or a cloud agent, so it says of each host when it is needed: the
+// hosted store's two are needed by Pro and Team and by Community in a downgrade's grace alone, a Community store is
+// reached over the platform and sockets, and the host ur update's downloads come from is on it. The four that are needed
+// to run a hosted network keep the word the key origin's policy is built from.
+func TestEmbeddedHostListSaysWhatEachPlanNeeds(t *testing.T) {
+	list, err := SidecarHostListV1()
+	if err != nil {
+		t.Fatal(err)
+	}
+	needs := map[SidecarHostService]string{}
+	downloads := false
+	for _, entry := range list.Hosts {
+		needs[entry.Service] = entry.Need
+		if strings.Contains(entry.Need, "ur update's downloads") {
+			downloads = true
+			if entry.Service != "" || entry.Requirement != SidecarHostOptional {
+				t.Errorf("the downloads' host is %+v", entry)
+			}
+		}
+	}
+	if !downloads {
+		t.Error("no host for ur update's downloads: behind an allow-list made from this table ur never updates")
+	}
+	for service, words := range map[SidecarHostService][]string{
+		SidecarHostServiceApi:      {"required: "},
+		SidecarHostServiceAuth:     {"required: "},
+		SidecarHostServiceEvs:      {"required: ", "Pro and Team", "Community in a downgrade's grace"},
+		SidecarHostServiceGkm:      {"required: ", "Pro and Team", "Community in a downgrade's grace"},
+		SidecarHostServicePlatform: {"a Community store"},
+		SidecarHostServiceSockets:  {"a Community store"},
+	} {
+		for _, word := range words {
+			if !strings.Contains(needs[service], word) {
+				t.Errorf("the %s host's need is %q, without %q", service, needs[service], word)
+			}
+		}
 	}
 }
 

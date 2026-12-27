@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -1155,6 +1156,19 @@ func TestMailToolRefusalsAreConstant(t *testing.T) {
 		if response.Error == nil || response.Error.Code != c.code || !strings.Contains(response.Error.Message, c.contains) ||
 			strings.Contains(response.Error.Message, "s3cr3t-subject") || strings.Contains(response.Error.Message, "elsewhere.example") {
 			t.Errorf("%s %v: %+v", c.tool, c.args, response.Error)
+		}
+	}
+}
+
+// An address whose record does not open here is a temporary failure to an agent too, as the member's other devices are
+// told it (mail_remote_wire.go): it may ask again, and is not told that the tool broke.
+func TestMcpMailUnopenedAddressIsUnavailable(t *testing.T) {
+	unopened := fmt.Errorf("%w: a file", sidecar.ErrMailConfigUnopened)
+	for name, answer := range map[string]func(err error) error{
+		"a read": mcpMailReadError, "a send": mcpMailSendError, "an alias": mcpMailAliasError,
+	} {
+		if err := answer(unopened); err != errMcpMailUnavailable {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

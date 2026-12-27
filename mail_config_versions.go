@@ -27,6 +27,8 @@ import (
 type mailConfigVersion struct {
 	Version         uint64
 	SignerSidecarId Id
+	// The log entry the version's push pins, at which its signer is judged.
+	AuthPosition uint64
 	// The removal that ended the path at this version.
 	Removed bool
 	// A creation, which starts a life of the path: its first version, or one made again after a removal.
@@ -226,6 +228,7 @@ func (self *mailConfigEvsStore) Versions(ctx context.Context, path string, maxCo
 		span.notes.add(&mailConfigVersion{
 			Version:         version.Version,
 			SignerSidecarId: version.SignerSidecarId,
+			AuthPosition:    version.AuthPosition,
 			Removed:         version.Removed,
 			Created:         version.Created,
 			Versioning:      version.Versioning,

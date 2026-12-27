@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 )
@@ -66,12 +67,34 @@ func (self *HarnessRemoteSession) allowed(ctx context.Context) bool {
 // Before Hello only the proposed mode is known. Once it succeeds,
 // every authorization check uses the actual negotiated mode.
 func (self *HarnessRemoteSession) allowedInMode(ctx context.Context, mode HarnessRpcMode) bool {
+	return self.refusal(ctx, mode) == nil
+}
+
+// Why the session may not be used now, for this device's own log, or nil
+// where it may.
+func (self *HarnessRemoteSession) refusal(ctx context.Context, mode HarnessRpcMode) error {
 	header := self.codec.Header()
-	return ctx.Err() == nil && self.codec.endedErr() == nil && self.peer != (Id{}) &&
-		header.SidecarId == self.peer && header.Mode == HarnessAttachModeCarried &&
-		harnessOriginCheck(header.Origin) == nil &&
-		self.validOrigin(header.Origin, mode) &&
-		self.authorize(ctx, self.codec.link, self.peer) == nil && ctx.Err() == nil && self.codec.endedErr() == nil
+	if err := errors.Join(ctx.Err(), self.codec.endedErr()); err != nil {
+		return err
+	}
+	if self.peer == (Id{}) || header.SidecarId != self.peer || header.Mode != HarnessAttachModeCarried ||
+		harnessOriginCheck(header.Origin) != nil || !self.validOrigin(header.Origin, mode) {
+		return ErrHarnessRpcRefused
+	}
+	if err := self.authorize(ctx, self.codec.link, self.peer); err != nil {
+		return err
+	}
+	return errors.Join(ctx.Err(), self.codec.endedErr())
+}
+
+// Whether the session ended.
+func (self *HarnessRemoteSession) down() bool {
+	select {
+	case <-self.closed:
+		return true
+	default:
+		return self.codec.endedErr() != nil
+	}
 }
 
 // Own a previously verified link for the lifetime of the host context.
@@ -164,6 +187,15 @@ func (self *HarnessRemoteSession) Close() error {
 	return nil
 }
 
+// End the session for a reason this device's own log then shows. The first
+// one stands.
+func (self *HarnessRemoteSession) fail(why error) {
+	if why != nil {
+		self.codec.end(fmt.Errorf("%w: %w", ErrHarnessRpcClosed, why))
+	}
+	self.Close()
+}
+
 // Perform one request. Once sent, cancellation ends this link so a late
 // answer cannot be consumed by the next request. Never retry a write.
 func (self *HarnessRemoteSession) Call(ctx context.Context, cmd *HarnessRpcCommand) (*HarnessRpcResponse, error) {
@@ -188,6 +220,9 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 			self.runHosts && (cmd.Type != HarnessRpcHosts || explicit != nil || watch != nil || len(cmd.fields) != 0)) {
 		return nil, ErrHarnessRpcRefused
 	}
+	if self.runLaunch && cmd.Type == HarnessRpcLaunchAgent && sshLaunchWasTaken(self.codec.link) {
+		return nil, ErrHarnessRpcRefused
+	}
 	if join := sshJoinedRun(self.codec.link); join != (Id{}) {
 		check := *cmd
 		check.Origin = self.codec.Header().Origin
@@ -205,7 +240,7 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 		if self.codec.Mode() != HarnessRpcModeManage || !sshAgentManagement(self.codec.link) {
 			return nil, ErrHarnessRpcRefused
 		}
-		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok && !(cmd.Type == HarnessRpcUiResponse && harnessSponsorPerson(self.codec.link)) && cmd.Type != HarnessRpcPrompt && cmd.Type != HarnessRpcSteer && cmd.Type != HarnessRpcFollowUp {
+		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok && !((cmd.Type == HarnessRpcUiResponse || cmd.Type == HarnessRpcAnswerQuestion) && harnessSponsorPerson(self.codec.link)) && cmd.Type != HarnessRpcPrompt && cmd.Type != HarnessRpcSteer && cmd.Type != HarnessRpcFollowUp {
 			return nil, ErrHarnessRpcRefused
 		}
 	} else if sshRequestedManagement(self.codec.link) && cmd.Type != HarnessRpcListAgents {
@@ -215,7 +250,7 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-self.closed:
-		return nil, ErrHarnessRpcClosed
+		return nil, &harnessRemoteUnsent{err: ErrHarnessRpcClosed}
 	case self.busy <- struct{}{}:
 		defer func() { <-self.busy }()
 	}
@@ -225,20 +260,61 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	if watch != nil && self.stream != nil || watch == nil && (cmd.Type == HarnessRpcSubscribe || cmd.Type == HarnessRpcManageSubscribe && !self.runLaunch) {
 		return nil, ErrHarnessRpcRefused
 	}
-	if !self.allowed(ctx) {
-		self.Close()
+	if err := self.refusal(ctx, self.codec.Mode()); err != nil {
+		ended := self.down()
+		self.fail(err)
+		if ended || self.runLaunch {
+			// a launch is made again under its parent's taint only while it was not sent (launchRemote)
+			return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
+		}
 		return nil, ErrHarnessRpcRefused
 	}
 	stop := context.AfterFunc(ctx, func() { self.Close() })
 	defer stop()
 	if cmd.Field("agent") != nil && (cmd.Type == HarnessRpcPrompt || cmd.Type == HarnessRpcSteer || cmd.Type == HarnessRpcFollowUp) {
-		if self.publishManagement(ctx, cmd, explicit) != nil {
+		if err := self.publishManagement(ctx, cmd, explicit); err != nil {
+			// The screen hears only that it was refused, and this device's own log why.
+			if link, ok := self.codec.link.(*sshDeviceLink); ok && link.grant.local.core != nil && link.grant.local.core.log != nil {
+				link.grant.local.core.log.Warningf("[harness]a person's text for an agent on another device was not sent: %v", err)
+			}
+			var unsent *harnessRemoteUnsent
+			if errors.As(err, &unsent) {
+				return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
+			}
 			return nil, ErrHarnessRpcRefused
 		}
 		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok || !self.allowed(ctx) {
 			return nil, ErrHarnessRpcRefused
 		}
 	}
+	response, err := self.exchange(ctx, cmd)
+	if err != nil {
+		return nil, err
+	}
+	if self.runLaunch && cmd.Type == HarnessRpcLaunchAgent && response.Success {
+		sshLaunchTaken(self.codec.link)
+	}
+	refused := self.refusal(ctx, self.codec.Mode())
+	if !stop() || refused != nil {
+		self.fail(refused)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, ErrHarnessRpcRefused
+	}
+	if watch != nil && response.Success {
+		if err := watch.begin(response); err != nil {
+			self.fail(err)
+			return nil, ErrHarnessRpcRefused
+		}
+		self.stream = watch
+		go self.receiveEvents(watch)
+	}
+	return response, nil
+}
+
+// Sends one command and reads its answer, inside the link's request slot. Any other answer ends the link.
+func (self *HarnessRemoteSession) exchange(ctx context.Context, cmd *HarnessRpcCommand) (*HarnessRpcResponse, error) {
 	if err := self.codec.WriteCommand(nil, cmd); err != nil {
 		if !errors.Is(err, ErrHarnessRpcRefused) {
 			self.Close()
@@ -258,17 +334,6 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 			return nil, err
 		}
 		return nil, ErrHarnessRpcMalformed
-	}
-	if !stop() || !self.allowed(ctx) {
-		self.Close()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, ErrHarnessRpcRefused
-	}
-	if watch != nil && response.Success {
-		self.stream = watch
-		go self.receiveEvents(watch)
 	}
 	return response, nil
 }

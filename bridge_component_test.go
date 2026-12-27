@@ -100,6 +100,10 @@ type testBridgeSink struct {
 	reachVersion uint64
 	// what SetState answers in place of taking a state, as a posture refuses one it cannot verify; nil takes it
 	refusal error
+	// what Revoke answers, as a device role refuses a denial past those it holds between states; nil takes it
+	revokeRefusal error
+	// has ApplyDeltas leave the sink pending, as a posture is that verified a denial past those it holds
+	deltasPend bool
 	// Holds a matching SetState before it takes effect, even as subsequent writes start failing.
 	installBlock atomic.Pointer[testBridgePairedInstallBlock]
 }
@@ -211,6 +215,9 @@ func (self *testBridgeSink) ApplyDeltas(log *BridgeStateLog) error {
 	if self.decision.Pin.GetVersion() < last {
 		self.decision.Pin = &bridge.AuthPin{Version: last, Chain: make([]byte, 32)}
 	}
+	if self.deltasPend {
+		self.decision.State = BridgeSinkPending
+	}
 	self.stateLock.Unlock()
 	self.events.add("deltas " + strings.Join(positions, ","))
 	return nil
@@ -238,7 +245,9 @@ func (self *testBridgeSink) Revoke(statementType bridge.SignedType, id []byte, n
 		return fmt.Errorf("%w: position 0", ErrBridgeComponentClosed)
 	}
 	self.events.add(fmt.Sprintf("revoke %s %x at %d", statementType, id, n))
-	return nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.revokeRefusal
 }
 
 func (self *testBridgeSink) EgressHook() connect.EgressHook {
@@ -267,6 +276,10 @@ type testBridgeComponentWorld struct {
 	// the config's generation keys a component built after it is set opens sealed bodies with, nil for none held
 	repoKeyAt func(generation uint64) *EvsRepoKey
 	pairing   BridgePairingSource
+	// the zones a component built after it is set names devices under, nil for none
+	nameZones func() []string
+	// the rules' ports and prefixes a component built after it is set reads, nil for no source of them
+	aclLocal *MonitorValue[*AclLocalPolicy]
 }
 
 func newTestBridgeComponentWorld(t *testing.T) *testBridgeComponentWorld {
@@ -301,7 +314,7 @@ func (self *testBridgeComponentWorld) component() *BridgeComponent {
 // component, reading heads from heads and logging to log.
 func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log Logger) *BridgeComponent {
 	self.t.Helper()
-	component, err := NewBridgeComponent(context.Background(), &BridgeComponentArgs{
+	args := &BridgeComponentArgs{
 		NetworkId: self.net.networkId,
 		Identity: func() *SidecarIdentity {
 			return &SidecarIdentity{NetworkId: self.net.networkId, SidecarId: self.host.sidecarId, IdentityPublicKey: self.host.publicKey()}
@@ -313,6 +326,7 @@ func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log 
 		ServedRoutes: self.servedRoutes,
 		ModelExitIds: self.modelExitIds,
 		Pairing:      self.pairing,
+		NameZones:    self.nameZones,
 		Emit: func(event SidecarEvent) {
 			if event.Kind == SidecarEventBridgeAlarm {
 				self.stateLock.Lock()
@@ -337,7 +351,15 @@ func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log 
 				return func() { self.events.add("provider closed") }, nil
 			},
 		},
-	})
+	}
+	if self.aclLocal != nil {
+		args.AclLocal = self.aclLocal.Value
+		args.AclLocalChanged = func() <-chan struct{} {
+			_, changed := self.aclLocal.Get()
+			return changed
+		}
+	}
+	component, err := NewBridgeComponent(context.Background(), args)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -1063,10 +1085,12 @@ func TestAStateTheDeviceRoleDoesNotHoldHandsTheEngineNoRoutes(t *testing.T) {
 	}
 }
 
-// The bridge is on once a device role is set, ur tun's or ur bridge's: the component is then an active one, which keeps
-// an auto-spawned daemon from idling out (§5.8; BRIDGE-M4-18's Daemon.ShouldIdleExit), and off before one.
-func TestTheBridgeIsActiveWhileItHasADeviceRole(t *testing.T) {
+// The bridge is on while this device serves over it, which keeps an auto-spawned daemon from idling out and a keychain
+// open (§5.8, §5.9): not for a device role alone, which a daemon gives every network it follows, nor for a subnet another
+// device serves.
+func TestTheBridgeIsActiveWhileItServes(t *testing.T) {
 	world := newTestBridgeComponentWorld(t)
+	world.repoKeyAt = testConfigSealKeyAt(testConfigSealKey(1))
 	component := world.component()
 	var active SidecarActiveComponent = component
 	if active.Active() {
@@ -1075,8 +1099,20 @@ func TestTheBridgeIsActiveWhileItHasADeviceRole(t *testing.T) {
 	if err := component.SetDeviceRole(world.sink); err != nil {
 		t.Fatal(err)
 	}
+	serve := func(device testConfigDevice, label string, third byte) {
+		t.Helper()
+		body := testBridgeSubnet(testBridgePrefix(192, 168, third, 0, 24), label)
+		n := world.post(device, bridge.SignedType_SIGNED_BRIDGE_ROUTE, world.net.bridgeRoute(device, testBridgeRuleId(label), body))
+		world.events.waitFor(t, "a state at the route", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d ", n)) })
+		world.awaitRunTurn(component)
+	}
+	serve(world.peer, "home", 7)
+	if active.Active() {
+		t.Error("active for a subnet the peer serves")
+	}
+	serve(world.host, "lab", 8)
 	if !active.Active() {
-		t.Fatal("not active with a device role")
+		t.Error("not active while this device serves a subnet")
 	}
 }
 
@@ -1129,6 +1165,44 @@ func TestADenialPastAHoldLeavesTheEntriesBelowIt(t *testing.T) {
 	}
 	revoke = fmt.Sprintf("revoke %s %x at %d", bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.peer.sidecarId.Bytes(), n)
 	world.events.waitFor(t, "the denial below the removal", func(event string) bool { return event == revoke })
+}
+
+// A device that leaves takes its names and addresses out of the state: its revocation, a denial and nothing else, wants a
+// compile of its own, with no later entry to bring one.
+func TestARevokedDevicesStateIsCompiledAgain(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	component := world.component()
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	world.events.waitFor(t, "the first state", func(event string) bool { return strings.HasPrefix(event, "state ") })
+	n := world.post(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	world.events.waitFor(t, "a state at the revocation", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d of ", n)) })
+}
+
+// A denial alone wants no compile, since the device role holds it beside its state. One the device role refuses, or that
+// leaves it waiting for a state, is compiled at once: no later entry may come to bring that state.
+func TestADenialTheDeviceRoleDoesNotHoldIsCompiled(t *testing.T) {
+	for name, prepare := range map[string]func(sink *testBridgeSink){
+		"refused": func(sink *testBridgeSink) { sink.revokeRefusal = errors.New("past the denials held between states") },
+		"pending": func(sink *testBridgeSink) { sink.deltasPend = true },
+	} {
+		world := newTestBridgeComponentWorld(t)
+		component := world.component()
+		if err := component.SetDeviceRole(world.sink); err != nil {
+			t.Fatal(err)
+		}
+		world.events.waitFor(t, "the first state", func(event string) bool { return strings.HasPrefix(event, "state ") })
+		func() {
+			world.sink.stateLock.Lock()
+			defer world.sink.stateLock.Unlock()
+			prepare(world.sink)
+		}()
+		n := world.post(world.net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+			Header: world.net.header(), Subject: world.peer.sidecarId.Bytes(), SuspendId: aclTestSuspendId("denial not held " + name),
+		})
+		world.events.waitFor(t, "a state at the denial "+name, func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d of ", n)) })
+	}
 }
 
 // 12.2.5's gate: the generation's NAT is built with the device role's hook in its settings, and the provider only
@@ -1251,5 +1325,38 @@ func TestSidecarRaisesBridgeAlarms(t *testing.T) {
 	case event := <-received:
 		t.Fatalf("a refused alarm was raised: %+v", event)
 	default:
+	}
+}
+
+// The bridges route a rule as soon as its key arrives, with no entry after it: a network that changes nothing for days
+// would leave the subnet unreached all that time.
+func TestTheBridgesRouteARuleOnceItsKeyArrives(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	keys := &testConfigHeldKeys{keys: []*EvsRepoKey{testConfigSealKey(1)}, taken: make(chan struct{})}
+	world.client.Close()
+	world.client = world.clientWith(nil, func(args *ConfigClientArgs) {
+		args.Joiner, args.HeldRepoKey = keys, keys.held
+	})
+	world.caughtUp(world.client)
+	world.repoKeyAt = func(generation uint64) *EvsRepoKey { return keys.held(Id{}, generation) }
+	world.servedRoutes = func(servedRoutes *AclServedRoutes) {
+		world.events.add(fmt.Sprint("routes ", servedRoutes.Prefixes(world.peer.sidecarId)))
+	}
+	component := world.component()
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	route := world.net.bridgeRouteAt(world.peer, testBridgeRuleId("home"), testBridgeSubnet(testBridgePrefix(192, 168, 7, 0, 24), "home site"), 2)
+	n := world.post(world.peer, bridge.SignedType_SIGNED_BRIDGE_ROUTE, route)
+	world.events.waitFor(t, "a state at the route", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d of ", n)) })
+	world.awaitRunTurn(component)
+	routed := func(event string) bool { return event == "routes [192.168.7.0/24]" }
+	if world.events.index(routed) != -1 {
+		t.Fatalf("the subnet is routed before its key came: %v", world.events.list())
+	}
+	keys.take(testConfigSealKey(2))
+	world.events.waitFor(t, "the route once its key came", routed)
+	if pin := world.sink.Decision().StatePin.GetVersion(); pin != n {
+		t.Errorf("the device role stands at %d, not at the route's %d", pin, n)
 	}
 }

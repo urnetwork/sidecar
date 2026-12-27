@@ -16,8 +16,9 @@
 //
 // A refresh request is level-triggered, a counter in a MonitorValue, so one made while a refresh is in flight is
 // honored when it returns rather than dropped with an edge nobody was waiting on. Every wait is on the sidecar's
-// Clock. With a host TokenSource the owner starts no manager (CORE-M8-01). This file is in both legs and names no
-// connect type: connect's AuthorizationClosed reaches authorizationClosed through the owner's adapter.
+// Clock. With a host TokenSource that took the signer, the schedule does not run, and each request goes to the host
+// (CORE-M8-01). This file is in both legs and names no connect type: connect's AuthorizationClosed reaches
+// authorizationClosed through the owner's adapter.
 //
 // A manager is safe for concurrent use. Its callbacks run on its own goroutine and must not block for long or call
 // back into it.
@@ -29,7 +30,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"sync"
 	"time"
 )
@@ -64,8 +64,10 @@ type sidecarTokenManagerArgs struct {
 	// The retry wait after a failed refresh, a uniform draw below RefreshRetryTimeout. Nil draws one; a test fixes it.
 	RetryTimeout func() time.Duration
 	// The host's token source refreshes, holding this generation's signer (api_token_source.go, CORE-M8-01): the
-	// schedule does not run, and the manager carries only the generation's end.
+	// schedule does not run, and the manager carries only the generation's end and the requests for a refresh.
 	HostRefreshes bool
+	// Asks the host for a refresh now, where HostRefreshes. Nil for a source that takes no such request.
+	RequestHostRefresh func()
 }
 
 // What one refresh came to.
@@ -180,12 +182,34 @@ func (self *sidecarTokenManager) scheduledRefreshTimeout(byJwt string) (time.Dur
 	return timeout, now.Add(timeout)
 }
 
+// Passes each request for a refresh to the host, which refreshes in the core's place, until the manager closes. A
+// refusal connect reports would otherwise wait for the host's own schedule, which is days away.
+func (self *sidecarTokenManager) passRequestsToHost() {
+	for {
+		requestCount, notify := self.requests.Get()
+		if self.ctx.Err() != nil {
+			return
+		}
+		if requestCount != self.handledRequests {
+			self.handledRequests = requestCount
+			if self.args.RequestHostRefresh != nil {
+				self.args.RequestHostRefresh()
+			}
+		}
+		select {
+		case <-self.ctx.Done():
+			return
+		case <-notify:
+		}
+	}
+}
+
 // The schedule's loop: waits for the token's point or a request, refreshes, and on a failure retries after the
 // jitter, until the generation ends or the manager closes.
 func (self *sidecarTokenManager) run() {
 	defer close(self.done)
 	if self.args.HostRefreshes {
-		<-self.ctx.Done()
+		self.passRequestsToHost()
 		return
 	}
 	for {
@@ -232,9 +256,15 @@ func (self *sidecarTokenManager) run() {
 		}
 		self.handledRequests = requestCount
 
+		restored := false
 		for {
 			self.lastRefreshAttemptTime = self.args.Clock.Now()
 			outcome := self.refresh(byJwt)
+			if outcome == sidecarRefreshRestored && restored {
+				// api asks again for what the restore just posted: at once would ask it without end, so it waits as a failure
+				self.args.Log.Infof("[token]restore_required again after a restore, retrying later")
+				outcome = sidecarRefreshFailed
+			}
 			switch outcome {
 			case sidecarRefreshInstalled:
 			case sidecarRefreshEnded:
@@ -243,6 +273,7 @@ func (self *sidecarTokenManager) run() {
 				if self.ctx.Err() != nil {
 					return
 				}
+				restored = true
 				continue
 			case sidecarRefreshFailed:
 				if self.ctx.Err() != nil {
@@ -301,7 +332,7 @@ func (self *sidecarTokenManager) refresh(byJwt string) sidecarRefreshOutcome {
 			switch {
 			case apiErr.Code == SidecarApiCodeRestoreRequired:
 				return self.restore()
-			case apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusOK:
+			case sidecarRefreshEndsClient(apiErr):
 				self.end(self.refusedReason(apiErr))
 				return sidecarRefreshEnded
 			}
@@ -473,20 +504,30 @@ func (self *Sidecar) expiredReason(generation int64) SidecarStateReason {
 }
 
 // A refused generation's move: Online drops to Offline as its connection does, then Unenrolled with the reason, each
-// naming the generation, so an older generation's refusal is dropped (D-SDK-14).
-func (self *Sidecar) tokenRefused(generation int64, reason SidecarStateReason) {
+// naming the generation and its sidecar, so an older generation's refusal is dropped (D-SDK-14), and one that comes after
+// a logout. The client is still up, so one that connects between the two moves drops to Offline again.
+func (self *Sidecar) tokenRefusedOf(sidecarId *Id, generation int64, reason SidecarStateReason) {
 	online := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.lifecycle.state == SidecarStateOnline
-	}()
-	if online {
-		self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generation})
+		return self.lifecycle.state == SidecarStateOnline && self.lifecycle.generation == generation &&
+			(sidecarId == nil || self.identity != nil && self.identity.SidecarId == *sidecarId)
 	}
+	// before the move, so whoever hears of it reads the reason; an older generation's refusal keeps the newer's
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.endedReason = sidecarEndedReason{generation: generation, reason: reason}
+		if self.endedReason.generation <= generation {
+			self.endedReason = sidecarEndedReason{generation: generation, reason: reason}
+		}
 	}()
-	self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled, reason: reason, generation: generation})
+	for {
+		if online() {
+			self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generation, sidecarId: sidecarId})
+		}
+		moved := self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled, reason: reason, generation: generation, sidecarId: sidecarId})
+		if moved || !online() {
+			return
+		}
+	}
 }

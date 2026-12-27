@@ -60,6 +60,8 @@ type recordReadChain struct {
 	// when the current gap was first seen, Unix milliseconds, 0 for none
 	gapMillis  int64
 	gapAlarmed bool
+	// the highest seq every gap below which a loss left (record_reader_loss.go), 0 where none was asked
+	lostThrough uint64
 }
 
 // An empty chain, its head at 0.

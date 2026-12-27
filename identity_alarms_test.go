@@ -172,6 +172,39 @@ func TestAdmissionAlarmForAnAdmissionNoDeviceSigned(t *testing.T) {
 	}
 }
 
+// A person's own launch of an agents' enclave asks them nothing more on any device: their consented device signed its
+// admission, which consents the enclave as one of theirs though it carries tags (DESIGN-COMPUTE §11.4, CO-43). One that
+// a device of theirs without consent signed still waits for them.
+func TestOwnEnclaveAdmissionRaisesNoAlarm(t *testing.T) {
+	world := newAlarmTestWorld(t)
+	launch := func(signer Id) Id {
+		enclave := NewId()
+		body, err := proto.Marshal(&protocol.SidecarAdmit{SidecarId: enclave.Bytes(), MemberId: world.memberId.Bytes(),
+			TagIds: [][]byte{NewId().Bytes(), NewId().Bytes()}, Capabilities: configCapabilityEnclave})
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.apply(func(entry *SidecarAuthorityEntry) {
+			entry.Effects = []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_SIDECAR_ADMIT, Body: body, Signers: []ConfigSigner{alarmTestSigner(signer)}}}
+		})
+		return enclave
+	}
+	unconsented := launch(world.otherId)
+	if pending := world.events.of(SidecarEventApprovalPending); len(pending) != 1 || *pending[0].SidecarId != unconsented {
+		t.Fatalf("an enclave an unconsented device admitted: %+v", pending)
+	}
+	world.authority.stateLock.Lock()
+	world.authority.consents[[2]Id{world.otherId, world.memberId}] = true
+	world.authority.stateLock.Unlock()
+	launch(world.otherId)
+	if pending := world.events.of(SidecarEventApprovalPending); len(pending) != 1 {
+		t.Errorf("the person's own enclave waits for them: %+v", pending)
+	}
+	if alarms := world.events.of(SidecarEventAdmissionAlarm); len(alarms) != 0 {
+		t.Errorf("admission alarms %+v", alarms)
+	}
+}
+
 // Every recovery-key admission under the member raises admission_alarm, a recovery key being no device of the
 // member's (§22.7's admission suite).
 func TestRecoveryKeyAdmissionAlarms(t *testing.T) {

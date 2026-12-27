@@ -178,6 +178,10 @@ func TestStorageExportManifestRefusals(t *testing.T) {
 		"nofamily 1 " + sha, "format/x 1 " + sha, "a//b 1 " + sha, "a/b 1 " + sha + " ", "a/b 1  " + sha, "a/b\t1\t" + sha,
 		EvsMigrationPathMapKeyPrefix + "arrival/part 1 " + sha,
 		EvsMovedRefreshKeyPrefix + "arrival/witness 1 " + sha,
+		// a state: only an index entry's, each in its one spelling, and after the hash
+		"a/b 1 " + sha + " fresh", "idx/a 1 " + sha + " Fresh", "idx/a 1 " + sha + " carried", "idx/a 1 " + sha + " carried:",
+		"idx/a 1 " + sha + " carried:0", "idx/a 1 " + sha + " carried:07", "idx/a 1 " + sha + "  removed", "idx/a 1 " + sha + " fresh fresh",
+		"idx/a 1 fresh", "idx/a fresh " + sha,
 	} {
 		if _, err := ParseStorageExportListLine(line); !errors.Is(err, ErrStorageExportInvalid) {
 			t.Fatalf("line %q: %v", line, err)
@@ -194,6 +198,23 @@ func TestStorageExportManifestRefusals(t *testing.T) {
 		}
 	}
 	digest, _ := hex.DecodeString(sha)
+	for _, state := range []string{"fresh", "removed", "carried:7"} {
+		object := &StorageObject{Key: "idx/a b", ByteCount: 7, Sha256: digest, EntryState: state}
+		line, err := StorageExportListLine(object)
+		if err != nil || line != "idx/a b 7 "+sha+" "+state+"\n" {
+			t.Fatalf("an entry with the state %s is written %q: %v", state, line, err)
+		}
+		if read, err := ParseStorageExportListLine(strings.TrimSuffix(line, "\n")); err != nil || read.Key != object.Key || read.ByteCount != 7 || read.EntryState != state {
+			t.Fatalf("line %q: %+v, %v", line, read, err)
+		}
+	}
+	for _, object := range []*StorageObject{
+		{Key: "idx/a", ByteCount: 1, Sha256: digest, EntryState: "gone"}, {Key: "seg/a", ByteCount: 1, Sha256: digest, EntryState: "fresh"},
+	} {
+		if _, err := StorageExportListLine(object); !errors.Is(err, ErrStorageExportInvalid) {
+			t.Fatalf("%s with the state %s: %v", object.Key, object.EntryState, err)
+		}
+	}
 	if _, err := StorageExportListLine(&StorageObject{Key: "a/b\nc", ByteCount: 1, Sha256: digest}); !errors.Is(err, ErrStorageKey) {
 		t.Fatalf("a key with a line feed: %v", err)
 	}

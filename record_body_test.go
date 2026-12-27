@@ -33,6 +33,11 @@ func testRecordStrings(count int, length int) []string {
 	return values
 }
 
+// count full commit names of length hex digits each.
+func testRecordCommits(count int, length int) []string {
+	return slices.Repeat([]string{strings.Repeat("b", length)}, count)
+}
+
 // count byte strings of length bytes each.
 func testRecordByteStrings(count int, length int) [][]byte {
 	values := [][]byte{}
@@ -79,6 +84,8 @@ func TestRecordBodyCapsAtAndPastEachLimit(t *testing.T) {
 		{name: "hook payload", kind: RecordKindHookEvent, at: &protocol.HookEventBody{Payload: make([]byte, 1024*1024)}, past: &protocol.HookEventBody{Payload: make([]byte, 1024*1024+1)}},
 		{name: "blob", kind: RecordKindBlob, at: &protocol.BlobBody{Content: make([]byte, 8*1024*1024)}, past: &protocol.BlobBody{Content: make([]byte, 8*1024*1024+1)}},
 		{name: "copy", kind: RecordKindCopy, at: &protocol.CopyBody{Entries: make([]*protocol.Opening, 64)}, past: &protocol.CopyBody{Entries: make([]*protocol.Opening, 65)}},
+		{name: "attestation note", kind: RecordKindAttestation, at: &protocol.AttestationBody{Statement: 3, Commits: testRecordCommits(1, 40), Note: strings.Repeat("n", 512)}, past: &protocol.AttestationBody{Statement: 3, Commits: testRecordCommits(1, 40), Note: strings.Repeat("n", 513)}},
+		{name: "attested commits", kind: RecordKindAttestation, at: &protocol.AttestationBody{Statement: 1, Commits: testRecordCommits(64, 64)}, past: &protocol.AttestationBody{Statement: 1, Commits: testRecordCommits(65, 64)}},
 		{name: "membership evidence", kind: RecordKindMembership, at: &protocol.MembershipBody{Event: 2, Evidence: 1, Assertion: []byte{1}}, past: &protocol.MembershipBody{Event: 2, Evidence: 1}},
 		{name: "coverage gap", kind: RecordKindCoverage, at: &protocol.Coverage{Gaps: []string{"no_vault:2"}}, past: &protocol.Coverage{Gaps: []string{"no_vault /home/a"}}},
 	}

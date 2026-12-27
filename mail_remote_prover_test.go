@@ -155,7 +155,7 @@ func newMailRemoteProverTestPair(t *testing.T, receiverProves bool, proves bool)
 		IdentityPublicKey: []byte("the paired device's identity key"),
 		Class:             StoragePeerPaired,
 	}
-	pair.handler = receiver.client.remoteHandler(pair.judge)
+	pair.handler = receiver.client.remoteHandler(pair.judge, nil)
 	binding, _, err := pair.paired.client.bound()
 	if err != nil {
 		t.Fatal(err)
@@ -255,6 +255,119 @@ func TestMailRemoteProverPhonesProveTheirOwnMailAlone(t *testing.T) {
 	}
 }
 
+// A device paired with the receiver, opened a moment ago, whose component has not bound its mail yet: a send and the
+// check of its draft wait for the binding and then go to the receiver, once. Each had taken the missing binding for mail
+// that is served here, and once it was bound went on here. Past the bound a person reads that mail is being set up.
+func TestMailRemoteProverSendJustAfterOpeningGoesToTheReceiver(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		act    func(ctx context.Context, client *MailClient) error
+		queued int
+	}{
+		{name: "send", queued: 1, act: func(ctx context.Context, client *MailClient) error {
+			_, err := client.Send(ctx, testMailRemoteProverSend())
+			return err
+		}},
+		{name: "check", act: func(ctx context.Context, client *MailClient) error {
+			_, err := client.CheckSend(ctx, testMailRemoteProverSend())
+			return err
+		}},
+	} {
+		pair := newMailRemoteProverTestPair(t, true, true)
+		client, clock := pair.paired.client, newTestConfigClock()
+		settings := *client.settings
+		settings.SeatTimeout = 17 * time.Second
+		client.settings, client.clock = &settings, clock
+		client.stateLock.Lock()
+		binding := client.binding
+		client.binding, client.sidecar = nil, &Sidecar{}
+		client.stateLock.Unlock()
+
+		done := make(chan error, 1)
+		start := func() {
+			go func() { done <- test.act(t.Context(), client) }()
+			if armed := aclTestArmed(t, clock); armed != settings.SeatTimeout {
+				t.Fatalf("%s: it waits %s, not %s", test.name, armed, settings.SeatTimeout)
+			}
+		}
+		end := func() error {
+			select {
+			case err := <-done:
+				return err
+			case <-time.After(testScaled(30 * time.Second)):
+				t.Fatalf("%s: it did not end", test.name)
+			}
+			return nil
+		}
+		start()
+		clock.Advance(settings.SeatTimeout)
+		if err := end(); !errors.Is(err, ErrMailUnbound) || !strings.HasPrefix(err.Error(), "mail is still being set up on this device") {
+			t.Fatalf("%s: past its bound it answered %v", test.name, err)
+		}
+		start()
+		client.Bind(binding)
+		if err := end(); err != nil {
+			t.Fatalf("%s: once bound it answered %v", test.name, err)
+		}
+		pair.link.stateLock.Lock()
+		calls := len(pair.link.calls)
+		pair.link.stateLock.Unlock()
+		if queued := len(testMailSendOutbox(t, pair.receiver)); calls == 0 || queued != test.queued {
+			t.Fatalf("%s: the receiver heard %d calls and queued %d sends, not %d", test.name, calls, queued, test.queued)
+		}
+	}
+}
+
+// Asks an action's mayAsk first, as the approval gate does, and leaves the person to answer whatever it lets through.
+type mailRemoteStandingTestGate struct {
+	askedCount int
+}
+
+func (self *mailRemoteStandingTestGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	if action.mayAsk != nil {
+		if err := action.mayAsk(ctx); err != nil {
+			return err
+		}
+	}
+	self.askedCount += 1
+	return &ApprovalPendingError{ApprovalId: evsTestId("pending approval")}
+}
+
+// See MailConfigGate. No use of its own is ever recorded.
+func (self *mailRemoteStandingTestGate) RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func() {
+	return func() {}
+}
+
+// While its network may not send internet mail, a send from a paired device asks nobody and reaches no outbox, as one
+// at the receiver itself (mail_send_gate.go). On a verified account the same draft asks the person.
+func TestMailRemoteProverAsksNobodyWhileTheNetworkMayNotSend(t *testing.T) {
+	pair := newMailRemoteProverTestPair(t, true, true)
+	device, gate := pair.paired.client, &mailRemoteStandingTestGate{}
+	draft := &MailSendArgs{From: testMailSendFrom, To: []string{testMailRemoteProverInternet}, Subject: "Plans", Text: "Lunch at noon."}
+	stand := func(verified bool) {
+		bound, _, err := device.bound()
+		if err != nil {
+			t.Fatal(err)
+		}
+		standing := *bound
+		standing.Gate, standing.Standing = gate, testMailOutboxStanding(AbuseStandingStandard, verified)
+		device.Bind(&standing)
+	}
+	stand(false)
+	result, err := device.Send(t.Context(), draft)
+	if err != nil || result.SendId != (Id{}) || len(result.Recipients) != 1 || result.Recipients[0].Outcome != MailSendInternetRefused || gate.askedCount != 0 {
+		t.Fatalf("a send the network may not make: %+v, %v, after %d questions", result, err, gate.askedCount)
+	}
+	stand(true)
+	var pending *ApprovalPendingError
+	if _, err := device.Send(t.Context(), draft); !errors.As(err, &pending) || gate.askedCount != 1 {
+		t.Fatalf("the same draft on a verified account: %v, after %d questions", err, gate.askedCount)
+	}
+	if queued := len(testMailSendOutbox(t, pair.receiver)); queued != 0 {
+		t.Fatalf("the receiver queued %d sends nobody approved", queued)
+	}
+}
+
 // FS-148's send case with a desktop receiver, as the root package holds it: E's internet send passes E's gate alone,
 // R's gate asked nothing, and R queues it in its own outbox under the key E's gate reserved, signed by R, keeping the
 // sent copy and delivering the member part; a retry runs nothing again and leaves one entry; E reads the send's
@@ -323,6 +436,18 @@ func TestMailRemoteProverReceiverOutboxQueuesTheSend(t *testing.T) {
 	}
 	if _, err := device.SendResult(ctx, NewId()); !errors.Is(err, ErrMailSendUnknown) {
 		t.Fatalf("E's send_result of no send: %v", err)
+	}
+	// E lists the receiver's sends as they stand: R's sent copy and R's or/, a page and the open ones alike
+	for _, open := range []bool{false, true} {
+		sends, err := device.ListSends(ctx, &MailSendListArgs{Open: open})
+		if err != nil || len(sends.Sends) != 1 || sends.Untold {
+			t.Fatalf("E's sends, open %t, %+v: %v", open, sends, err)
+		}
+		send := sends.Sends[0]
+		if send.SendId == nil || *send.SendId != result.SendId || send.State != MailSendStateOnItsWay || len(send.Domains) != 2 ||
+			send.Message == nil || send.Message.Subject != "Plans" {
+			t.Errorf("E's send, open %t, %+v", open, send)
+		}
 	}
 	check, err := device.CheckSend(ctx, testMailRemoteProverSend())
 	if err != nil || check == nil {
@@ -535,7 +660,7 @@ func TestMailRemoteProverFilingBelongsToThePeerAndDraft(t *testing.T) {
 		}
 		return ErrMailRemoteRefused
 	}
-	handler := pair.receiver.client.remoteHandler(judge)
+	handler := pair.receiver.client.remoteHandler(judge, nil)
 	post := func(peer *StoragePeer, call string, value any, out any) error {
 		t.Helper()
 		data, err := mailRemoteJson(value)
@@ -557,7 +682,7 @@ func TestMailRemoteProverFilingBelongsToThePeerAndDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := reopenMailSendClient(t, pair.receiver, pair.parts, binding)
-	handler = reopened.remoteHandler(judge)
+	handler = reopened.remoteHandler(judge, nil)
 	again := &mailRemoteSendResult{}
 	if err := post(pair.peer, MailRemoteCallFileSent, draft, again); err != nil || again.Filed || first.SendId != again.SendId {
 		t.Fatalf("replayed filing %+v: %v", again, err)

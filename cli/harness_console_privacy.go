@@ -17,9 +17,6 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// These copies live outside the alternate screen and the device's list.
-const urRedactionOutsideConsole = "Earlier main-screen output, terminal logs, multiplexer history, screenshots, and pasted copies may still contain the text."
-
 // Ends every result of a redaction, which never rewrites git history
 // (DESIGN-COMPUTE.md §37.10).
 const urRedactionCommits = "Commits aren't changed. If this text is in one, change the password or key."
@@ -36,6 +33,8 @@ type urHarnessConsolePrivacy struct {
 	submit      func(context.Context, *sidecar.HumanInputRequest, [][]byte, []string) error
 	decline     func(sidecar.Id)
 	otherDevice string
+	// What the person reads once submit took the answer, "Submitted." where it is empty.
+	submitted string
 }
 
 // Each page of a disclosure has its own acknowledgment. A frame held
@@ -52,6 +51,9 @@ type urHarnessPrivateEdit struct {
 	request *sidecar.HumanInputRequest
 	preview *sidecar.RedactionPreview
 	cancel  bool
+	// What a redaction left where no program of the person's reaches, read until they close it, and the hint after.
+	result string
+	done   string
 }
 
 // Wipe the complete capacity including bytes deleted while editing.
@@ -110,11 +112,8 @@ func urHumanRequestText(request *sidecar.HumanInputRequest, field sidecar.HumanI
 	if request.Tainted {
 		warning = "This run read outside content. Check where this goes.\n"
 	}
-	agent := request.AgentId.String()
-	if request.AgentName != "" {
-		agent = fmt.Sprintf("%q (%s)", request.AgentName, agent)
-	}
-	text := fmt.Sprintf("%sYour agent %s asks for %q (%s)\nTask %q\nCall %q\nDestination %q %s", warning, agent, field.Label, field.Kind, request.Task, request.Call, dest.Origin, dest.Warning)
+	text := fmt.Sprintf("%s%s asks for %q (%s)\n%s\nCall %q\nDestination %q %s", warning, urHarnessHumanAsker(request), field.Label, field.Kind,
+		urHarnessHumanTask(request), request.Call, dest.Origin, dest.Warning)
 	if dest.ConnectionId != (sidecar.Id{}) {
 		text += fmt.Sprintf("\nConnection %s", dest.ConnectionId)
 	}
@@ -152,7 +151,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 	}
 	if edit.preview != nil {
 		preview := edit.preview
-		title = fmt.Sprintf("Found in %d local record(s) across %d run(s). %d earlier export(s) may contain it.", preview.PlaceCount, preview.RunCount, len(preview.Exports))
+		title = preview.Found()
 		if !preview.PlacesCounted {
 			title += " Some earlier history could not be checked."
 		}
@@ -160,12 +159,18 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 			title += fmt.Sprintf("\n%s %s at %s", place.EntryId, place.Kind, time.UnixMilli(place.AtMs).UTC().Format(time.RFC3339))
 		}
 		for _, export := range preview.Exports {
-			title += fmt.Sprintf("\nExport %s at %s may still contain this text.", export.DisclosureId, time.UnixMilli(export.AtMs).UTC().Format(time.RFC3339))
+			title += "\n" + urRedactionExport(export)
 		}
 		for _, caveat := range preview.Caveats {
 			title += "\n" + urRedactionCaveat(caveat)
 		}
-		title += "\nRedact future matches on this device? Earlier history will remain.\n" + urRedactionCommits
+		if preview.NeverLeft {
+			title += "\n" + urRedactionNeverLeft
+		}
+		title += "\nRedact all, and wherever it is met from now on?\n" + urRedactionCommits
+	}
+	if edit.result != "" {
+		title = edit.result
 	}
 	next := sidecar.HarnessSanitize(title)
 	if next != self.frame.privateText {
@@ -177,6 +182,9 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 	self.frame.hint = "Enter Submit · ↓ Cancel · Esc return"
 	if edit.cancel {
 		self.frame.hint = "Enter Cancel · ↑ Submit · Esc return"
+	}
+	if edit.result != "" {
+		self.frame.hint = "Enter Close"
 	}
 }
 
@@ -198,7 +206,7 @@ func (self *urHarnessConsoleInputView) privateKey(event *urHarnessConsoleInputEv
 	edit := self.lifetime.private
 	switch event.key {
 	case urHarnessKeyEscape, urHarnessKeyDetach:
-		self.endPrivate("")
+		self.endPrivate(edit.done)
 		if event.key == urHarnessKeyDetach {
 			self.lifetime.closed = true
 			return self.draftRequest(urHarnessIntentDetach)
@@ -220,7 +228,13 @@ func (self *urHarnessConsoleInputView) privateKey(event *urHarnessConsoleInputEv
 		if field.Saved || field.Kind == "code" {
 			break
 		}
-		choices := []string{"", sidecar.HumanInputUseRun, sidecar.HumanInputSave}
+		choices := []string{""}
+		if edit.request.CanUseForRun(field) {
+			choices = append(choices, sidecar.HumanInputUseRun)
+		}
+		if edit.request.CanSave(field) {
+			choices = append(choices, sidecar.HumanInputSave)
+		}
 		index := slices.Index(choices, edit.uses[edit.index])
 		if event.key == urHarnessKeyLeft {
 			index--
@@ -271,6 +285,15 @@ func (self *urHarnessConsoleInputView) privateKey(event *urHarnessConsoleInputEv
 func (self *urHarnessConsoleInputView) submitPrivate() {
 	edit := self.lifetime.private
 	owner := self.privacy
+	if edit.result != "" {
+		if int(self.frame.review.next.Load()) != len(self.frame.privateText) {
+			// an Enter typed while the redaction ran, or on a page before the last, closes nothing the person has not read
+			self.frame.hint = "Page Down to read each place it went · Esc Close"
+			return
+		}
+		self.endPrivate(edit.done)
+		return
+	}
 	if edit.cancel {
 		if edit.request != nil && owner != nil && owner.decline != nil {
 			owner.decline(edit.request.RequestId)
@@ -302,10 +325,14 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 			return
 		}
 		if err := owner.submit(owner.ctx, request, edit.values, slices.Clone(edit.uses)); err != nil {
-			self.endPrivate("Nothing was sent. " + urHumanAnswerError(err))
+			self.endPrivate(urHarnessHumanUnverified)
 			return
 		}
-		self.endPrivate("Submitted. This computer asks you to confirm it.")
+		submitted := owner.submitted
+		if submitted == "" {
+			submitted = urHarnessHumanSubmitted
+		}
+		self.endPrivate(submitted)
 		return
 	}
 	if owner.cli == nil {
@@ -340,8 +367,47 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 	self.history = nil
 	self.search = urHarnessConsoleSearchResults{}
 	self.query = ""
-	// the hint is one row, so what the person may have to do comes first
-	self.endPrivate("Redacted on this device. " + urRedactionCommits + " " + urRedactionOutsideConsole)
+	const redacted = "Redacted on this device."
+	rest := sidecar.RedactionUnreached
+	if decided.Stores != nil {
+		rest += " Connected harnesses' own files may hold it too: " + urRedactionStoresCommand(decided.EntryIds) + " in a terminal names each and asks."
+	}
+	left := urRedactionLeft(decided)
+	if len(left) == 0 {
+		if decided.NeverLeft {
+			rest = urRedactionNeverLeft + " " + rest
+		}
+		// the hint is one row, so what the person may have to do comes first
+		self.endPrivate(redacted + " " + urRedactionCommits + " " + rest)
+		return
+	}
+	// a line for each place it went is more than the hint holds, so the takeover stays until the person has read them
+	edit.close()
+	edit.cancel, edit.done = false, redacted
+	edit.result = strings.Join(slices.Concat([]string{redacted}, left, []string{urRedactionCommits, rest}), "\n")
+	self.paintPrivate()
+}
+
+// Each place a redacted value stands that no redaction changes, a line each: who was sent it, the exports that hold it
+// and the files named by it.
+func urRedactionLeft(decided *sidecar.RedactionDecided) []string {
+	lines := []string{}
+	add := func(line string) {
+		// several of its places may have gone to one destination
+		if !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	for _, caveat := range decided.Caveats {
+		add(urRedactionCaveat(caveat))
+	}
+	for _, export := range decided.Exports {
+		add(urRedactionExport(export))
+	}
+	for _, repo := range decided.FileRepositories {
+		add(fmt.Sprintf("Also in a file's name in %s. The name has not changed.", repo))
+	}
+	return lines
 }
 
 // Replace the retained bytes too, so resizing or paging up cannot reveal

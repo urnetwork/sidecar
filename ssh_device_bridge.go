@@ -46,6 +46,21 @@ func (self *Sidecar) DeviceSshBinding(ctx context.Context, network Id) *connect.
 	return connect.NewEgressTcpEndpoint(bridge.accept)
 }
 
+// Logs why this device refused a session at its own port, once for each device and cause, for its person to read.
+func (self *Sidecar) DeviceSshRefusals() func(sidecarId connect.Id, reason string) {
+	causes := &sshDeviceProbes{}
+	return func(sidecarId connect.Id, reason string) {
+		if self.log == nil || !causes.newCause(Id(sidecarId), reason) {
+			return
+		}
+		if sidecarId == (connect.Id{}) {
+			self.log.Infof("[ssh]a session from an unknown device is refused here: %s", reason)
+			return
+		}
+		self.log.Infof("[ssh]a session from device %s is refused here: %s", Id(sidecarId), reason)
+	}
+}
+
 // Re-read the principal only from the accepted connection. Cancellation,
 // an expired delegation or a connection from another binding refuses it.
 // Connect and the serving context use the same real deadline.
@@ -92,9 +107,21 @@ func (self *sshDeviceBridge) accept(ctx context.Context, who connect.BridgePrinc
 		return nil, err
 	}
 	endpoint, err := self.current()
+	if err != nil && !self.enclave {
+		// the network's own configuration may have moved as the session came; no lock is held while that is followed
+		err = self.owner.checkSshFollowed(ctx, func() error {
+			var err error
+			endpoint, err = self.current()
+			return err
+		})
+	}
 	if err != nil {
 		upstream.Close()
 		server.Close()
+		// The other device sees a closed port, and this one's log why.
+		if self.owner.log != nil {
+			self.owner.log.Infof("[ssh]a session from device %s is not opened: %v", Id(who.Subject), err)
+		}
 		return nil, err
 	}
 	self.stateLock.Lock()
@@ -113,7 +140,10 @@ func (self *sshDeviceBridge) accept(ctx context.Context, who connect.BridgePrinc
 		defer stop()
 		defer cancel()
 		defer server.Close()
-		_ = endpoint.Serve(serve, bound)
+		// The other device learns only that it was refused, and this one's log why.
+		if err := endpoint.Serve(serve, bound); err != nil && serve.Err() == nil && self.owner.log != nil {
+			self.owner.log.Infof("[ssh]a session from another device ended: %v", err)
+		}
 	}()
 	return upstream, nil
 }

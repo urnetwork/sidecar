@@ -299,6 +299,41 @@ func TestMailSidecarSenderAsksTheResolverItsSettingsName(t *testing.T) {
 	}
 }
 
+// The desktop sender takes the o/ entries of its member's consented devices over an index with no keys, as a verified
+// log's is, and no other member's.
+func TestMailSidecarSenderTakesItsMembersDevicesOverAVerifiedLog(t *testing.T) {
+	sender := newTestMailSenderRun(t, &mailComponentIdleProver{entered: make(chan struct{}, 1)}, (&testMailSenderResolvers{}).factory)
+	for _, sidecarId := range []Id{sender.world.phone, sender.world.stranger} {
+		publicKey := newTestMailOutboxSigner(sidecarId).publicKey()
+		admission := sender.world.repos.fixture.admission(sidecarId)
+		admission.IdentityKey, admission.Row.IdentityKeySha256 = publicKey, testSigningKeyHash(publicKey)
+	}
+	_, _, state, err := sender.client.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testMailIndexWithoutKeys(state)
+	sender.client.enabledLocally = true
+	sender.client.passSmtp(sender.run, sender.binding)
+	smtp := sender.run.smtp
+	if smtp == nil {
+		t.Fatalf("no sender: %v", sender.world.log.snapshot())
+	}
+	for name, row := range map[string]struct {
+		sidecarId Id
+		takes     bool
+	}{
+		"the device itself":        {sidecarId: sender.client.sidecarId, takes: true},
+		"the member's phone":       {sidecarId: sender.world.phone, takes: true},
+		"another member's device":  {sidecarId: sender.world.stranger},
+		"a device no log ever had": {sidecarId: NewId()},
+	} {
+		if takes := smtp.sender.args.MemberDevice(row.sidecarId); takes != row.takes {
+			t.Errorf("%s: the sender takes its entries %t", name, takes)
+		}
+	}
+}
+
 // A part built after the resolver that fails releases the resolver before the composition answers its error.
 func TestMailSidecarSenderReleasesItsResolverWhenALaterPartFails(t *testing.T) {
 	resolvers := &testMailSenderResolvers{}

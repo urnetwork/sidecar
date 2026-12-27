@@ -52,3 +52,15 @@ func TestGatewayAnswersAHeldCallAsAWait(t *testing.T) {
 		}
 	}
 }
+
+// A TEE call refused for the place of an instance that did pass says so, and
+// never that the instance failed attestation.
+func TestGatewayTeeRefusalNamesItsCause(t *testing.T) {
+	cause := (inferTeePlacement{}).refusal(nil)
+	refusal := newInferError(InferErrorTeeUnverified, "%s", cause)
+	refusal.Model = "chutes-kimi-k3-tee-high"
+	message := gatewayErrorOfInfer(t.Context(), refusal, nil, time.Time{}).Message
+	if cause == "" || !strings.HasPrefix(message, refusal.Model+": "+cause+"; ") || strings.Contains(message, "attestation") {
+		t.Fatalf("a refused place reads %q", message)
+	}
+}

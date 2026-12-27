@@ -212,9 +212,14 @@ func (self *programImportGuest) SetupFeatured(ctx context.Context, request *Prog
 func (self *programImportGuest) Install(ctx context.Context, request *ProgramImportInstall) error {
 	fields := self.effect.attempt.detail.Import
 	if self.phase != "setup" || request == nil || request.Workspace != "/work" || request.Model != fields.Model || request.Egress != fields.Egress ||
-		!slices.Equal(request.Command, []string{"ur", "install", fields.Harness, "--gateway"}) || !slices.Equal(request.RuntimeHosts, fields.RuntimeHosts) ||
+		!slices.Equal(request.Command, importInstallCommand(fields.Harness)) || !slices.Equal(request.RuntimeHosts, fields.RuntimeHosts) ||
 		!maps.Equal(request.Environment, programImportEnvironment(fields)) {
 		return ErrProgramImportChanged
+	}
+	for _, item := range request.Off {
+		if item.Enabled || slices.Contains(fields.On, item.Path) {
+			return ErrProgramImportChanged
+		}
 	}
 	enabled := make([]string, 0, len(request.Items)+1)
 	if self.script != "" {

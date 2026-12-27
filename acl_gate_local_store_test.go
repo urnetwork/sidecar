@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/connect"
 
@@ -61,7 +62,10 @@ func (self *aclGateLocalTestSource) Entries(ctx context.Context, networkId Id, a
 func TestAclGateLocalStoreStatusAndAdoption(t *testing.T) {
 	net := newTestConfigNet(t)
 	source := &aclGateLocalTestSource{aclGateTestSource: newAclGateTestSource(), local: map[Id]bool{net.networkId: true}}
-	cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), nil)
+	// the test's clock never moves: the wait after a local answer is TestAclGateWaitsAfterALocalStoreAnswer's
+	settings := DefaultAclGateSettings()
+	settings.FailureBackoff = 0
+	cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), settings)
 	cache.Changed(net.networkId)
 	if load := aclGateTestNextLoad(t, loads); load.err != nil || load.pin != nil {
 		t.Fatalf("a local network's load: %+v", load)
@@ -106,6 +110,57 @@ func TestAclGateLocalStoreStatusAndAdoption(t *testing.T) {
 	cache.Resync()
 	if load := aclGateTestNextLoad(t, loads); load.err != nil || load.pin.GetVersion() != net.log.Pin().GetVersion() {
 		t.Fatalf("reloaded at its floor: %+v", load)
+	}
+}
+
+// A load that finds a local store holds the network's next load back by FailureBackoff, as a failed one does: the gates
+// that ask at each check of such a network, a contract's and a peer view's, cost one read a wait and not a read a check.
+// The load after the wait reads the log an adoption brought meanwhile, and waits for nothing after it.
+func TestAclGateWaitsAfterALocalStoreAnswer(t *testing.T) {
+	net := newTestConfigNet(t)
+	source := &aclGateLocalTestSource{aclGateTestSource: newAclGateTestSource(), local: map[Id]bool{net.networkId: true}}
+	clock := newAclGateTestClock()
+	settings := DefaultAclGateSettings()
+	settings.PollInterval = 0
+	cache, loads := newAclGateTestCache(t, source, clock, settings)
+	cache.Changed(net.networkId)
+	if load := aclGateTestNextLoad(t, loads); load.err != nil || load.pin != nil {
+		t.Fatalf("a local network's load: %+v", load)
+	}
+	select {
+	case armed := <-clock.armed:
+		if armed != settings.FailureBackoff {
+			t.Fatalf("the wait armed %v", armed)
+		}
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("a load that found a local store waits for nothing")
+	}
+	source.publish(net)
+	source.setLocal(net.networkId, false)
+	for range 20 {
+		cache.Changed(net.networkId)
+	}
+	if stats := cache.Stats(); stats.LoadCount != 1 {
+		t.Fatalf("%d loads before the wait ended", stats.LoadCount)
+	}
+	if _, status := cache.State(net.networkId); status != AclGateLocalStore {
+		t.Fatalf("before the wait ended: %d", status)
+	}
+	clock.fire <- clock.Now().Add(settings.FailureBackoff)
+	if load := aclGateTestNextLoad(t, loads); load.err != nil || load.pin.GetVersion() != net.log.Pin().GetVersion() {
+		t.Fatalf("the load after the wait: %+v", load)
+	}
+	if _, status := cache.State(net.networkId); status != AclGateLoaded {
+		t.Fatalf("after the adoption: %d", status)
+	}
+
+	// loaded, a trigger loads at once
+	cache.Changed(net.networkId)
+	if load := aclGateTestNextLoad(t, loads); load.err != nil {
+		t.Fatalf("a loaded network's next load: %v", load.err)
+	}
+	if armed := len(clock.armed); armed != 0 {
+		t.Fatalf("%d waits after loads that read the log", armed)
 	}
 }
 

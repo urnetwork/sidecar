@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // Map the separate memory file into a fresh single-file test backend.
@@ -251,5 +253,143 @@ func TestHarnessMemoryOfAVaultThatDoesNotOpen(t *testing.T) {
 	world.authority.consented[world.phone] = false
 	if memory, err := world.memory(t); !errors.Is(err, ErrHarnessConfigRefused) {
 		t.Errorf("without consent: %+v, %v", memory, err)
+	}
+}
+
+// A prompt's checked work leaves one entry, whatever other replies the run's end check brings. The paired mentor's words
+// below its PASS are how the work was done, and the record's own facts are where no mentor gave any.
+func TestHarnessMemoryCheckedWork(t *testing.T) {
+	run, passed := NewId(), harnessOutcome{status: "passed", detail: "confirmed report.md"}
+	guard := &harnessAmplifier{checks: passed, files: map[string]bool{"report.md": true}}
+	memory := &harnessMemoryPrompt{task: harnessPersonMessage{id: "0a1b2c3d", text: "Write the weekly report"}}
+	template, ok := memory.checkedWork(run, guard, 1024)
+	if !ok || template.Kind != harnessMemorySuccess || template.Run != run || template.Source != memory.task.id || template.Text != memory.task.text ||
+		template.Why != passed.detail || template.How != "Verified 1 workspace files.\nreport.md" {
+		t.Fatalf("the template entry is %+v", template)
+	}
+	const approach = "Read numbers.csv first.\nThen fill report.md from it."
+	memory.approach = harnessMentorApproach("[Mentor large]\nPASS\n" + approach + "\n[/Mentor]")
+	if written, ok := memory.checkedWork(run, guard, 1024); !ok || written.How != approach || written.Why != passed.detail {
+		t.Fatalf("the mentor's entry is %+v", written)
+	}
+	for _, advice := range []string{"[Mentor large]\nPASS\n[/Mentor]", "[Mentor large]\nThe total is wrong.\n[/Mentor]"} {
+		if said := harnessMentorApproach(advice); said != "" {
+			t.Fatalf("%q says the work was done by %q", advice, said)
+		}
+	}
+	const grade = `[{"category":"delivery"}]`
+	if said, how := harnessGradeApproach(grade + "\nHOW\n" + approach + "\n"); said != grade || how != approach {
+		t.Fatalf("a mentor's grade reads %q, done by %q", said, how)
+	}
+	if said, how := harnessGradeApproach(grade); said != grade || how != "" {
+		t.Fatalf("a bare grade reads %q, done by %q", said, how)
+	}
+	memory.kept = true
+	if again, ok := memory.checkedWork(run, guard, 1024); ok {
+		t.Fatalf("a second reply to one prompt left %+v", again)
+	}
+	guard.checks.status = "none"
+	if unchecked, ok := (&harnessMemoryPrompt{task: memory.task}).checkedWork(run, guard, 1024); ok {
+		t.Fatalf("unchecked work left %+v", unchecked)
+	}
+}
+
+// PAR-11. A reply that is there waits for no store: what its run learned is kept behind the run once the store has had
+// MemoryKeepTimeout, as the run itself writes it.
+func TestHarnessMemoryOfAnAnsweredRunWaitsForNoStore(t *testing.T) {
+	member, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+	server.know(harnessMemoryPath)
+	settings := DefaultHarnessSettings()
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Settings: settings})
+	world.harness.network = &harnessSidecarNetwork{sidecar: member.core}
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.memory.vault = member.vault.repoId
+	agent.memory.notes = []HarnessMemoryEntry{{Id: NewId(), Run: agent.run.Id(), Source: "human", Kind: harnessMemoryPreference,
+		Text: "Write short sentences.", Why: "as requested", How: "in every reply"}}
+	agent.amplifier.checks.status = "passed"
+	storage, err := member.core.memoryStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	answered := make(chan struct{})
+	release := sync.OnceFunc(func() { close(answered) })
+	defer release()
+	server.onPush = func(*EvsStatement) {
+		world.clock.Advance(settings.MemoryKeepTimeout)
+		<-answered
+	}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		agent.finishMemory(t.Context())
+	}()
+	select {
+	case <-finished:
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the run waits for the store past MemoryKeepTimeout")
+	}
+	if len(agent.memory.saved) != 0 {
+		t.Fatal("the run took a write the store has not answered for a kept one")
+	}
+	release()
+	agent.summaries.Wait()
+	raw, err := storage.store.readFileAt(t.Context(), storage.place, harnessMemoryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory, err := storage.read(raw)
+	if err != nil || len(memory.Entries) != 1 || memory.Entries[0].Run != agent.run.Id() {
+		t.Fatalf("the store that answered later holds %+v, %v", memory, err)
+	}
+}
+
+// A run that has its answer waits MemoryKeepTimeout for a slow store to keep what it learned, and the write goes on
+// behind it (D-PAR-10); a stop ends a write the run waits for, and closing the agent ends one it left.
+func TestHarnessMemoryWriteOutlastsItsRun(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Settings: settings})
+	agent := world.agent(t, nil).(*harnessAgent)
+	refused := errors.New("the vault refused")
+	for _, want := range []error{nil, refused} {
+		if err := agent.keepMemory(t.Context(), func(context.Context) error { return want }); err != want {
+			t.Fatalf("a write in time answers %v, want %v", err, want)
+		}
+	}
+	ended := make(chan error, 1)
+	stopped, stop := context.WithCancel(t.Context())
+	if err := agent.keepMemory(stopped, func(ctx context.Context) error {
+		stop()
+		<-ctx.Done()
+		ended <- ctx.Err()
+		return nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a stopped run's write answers %v", err)
+	}
+	<-ended
+
+	answers := make(chan struct{})
+	slow := func(ctx context.Context) error {
+		world.clock.Advance(settings.MemoryKeepTimeout)
+		select {
+		case <-answers:
+		case <-ctx.Done():
+		}
+		ended <- ctx.Err()
+		return ctx.Err()
+	}
+	if err := agent.keepMemory(t.Context(), slow); !errors.Is(err, errHarnessMemoryLate) {
+		t.Fatalf("a slow store's write answers %v", err)
+	}
+	close(answers)
+	if err := <-ended; err != nil {
+		t.Fatalf("the write left behind the run ended with %v", err)
+	}
+	answers = nil
+	if err := agent.keepMemory(t.Context(), slow); !errors.Is(err, errHarnessMemoryLate) {
+		t.Fatalf("a slow store's write answers %v", err)
+	}
+	agent.Close()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the closed agent's write ended with %v", err)
 	}
 }

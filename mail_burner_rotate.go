@@ -69,6 +69,9 @@ func (self *MailClient) RotateBurner(ctx context.Context, args *MailBurnerRotate
 	if args == nil {
 		return nil, fmt.Errorf("%w: no address", ErrMailBurnerInvalid)
 	}
+	if err := self.awaitSeat(ctx, mailSeatMailbox); err != nil {
+		return nil, err
+	}
 	label, err := self.burnerLabelOf(args.Address)
 	if err != nil {
 		return nil, err
@@ -148,7 +151,7 @@ func (self *MailClient) RotateBurner(ctx context.Context, args *MailBurnerRotate
 		return nil, ErrMailBurnerRotated
 	}
 	// a rotation makes a burner, so it meets a new burner's limits
-	if err := self.checkBurnerLimits(ctx, binding.Api, burners, settings, false); err != nil {
+	if err := self.checkBurnerLimits(ctx, binding, burners, settings, false); err != nil {
 		return nil, err
 	}
 	keep := settings.RotationKeep

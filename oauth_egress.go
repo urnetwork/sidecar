@@ -11,10 +11,11 @@
 //	one exit  under auto the caller keeps one exit (ServiceExit): chosen at its first use as the egress chooses, in the
 //	          device's own country where one is offered, recorded by its provider's client id, country and time, and
 //	          asked for by that id by every device of the member (connect's ProviderSpec.ClientId), so its refreshes
-//	          and calls come from one address. An exit that does not answer within ExitAnswerTimeout, or has left the
-//	          network, is replaced by the next by the same rule, written with its reason by the caller's conditional
-//	          record write (KeepExit) before any request goes through it, and a write another device won hands back
-//	          that device's exit, which the session follows. A first exit is written the same way before its first
+//	          and calls come from one address. An exit nothing answered through for ExitAnswerTimeout, over the calls
+//	          that waited on it (oauth_egress_silence.go), or one that has left the network, is replaced by the next
+//	          by the same rule, written with its reason by the caller's conditional record write (KeepExit) before any
+//	          request goes through it, and a write another device won hands back that device's exit, which the
+//	          session follows. A first exit is written the same way before its first
 //	          request, where a record exists; at a connection's code exchange none does yet, and the caller writes the
 //	          session's exit with the record it makes (§25.5). The changes of the last 30 days are counted
 //	          (ServiceExit.OffersDirect): past two the Connected services screen offers direct
@@ -81,7 +82,7 @@ import (
 type ServiceExitReason string
 
 const (
-	// It did not answer within ExitAnswerTimeout.
+	// Nothing answered through it for ExitAnswerTimeout (oauth_egress_silence.go).
 	ServiceExitReasonUnanswered ServiceExitReason = "unanswered"
 	// It has left the network: the egress could not find it by its client id.
 	ServiceExitReasonGone ServiceExitReason = "gone"
@@ -94,6 +95,12 @@ var (
 	ErrServiceEgressUnavailable = errors.New("service egress: no egress on this device")
 	// The exit asked for by its client id has left the network: the session replaces it.
 	ErrServiceEgressExitGone = errors.New("service egress: the exit has left the network")
+	// Nothing answered through the exit: the window of a pinned one did not open, or in a lookup's time nothing from beyond
+	// the exit came. The session asks again, and replaces an exit that stays silent.
+	ErrServiceEgressExitSilent = errors.New("service egress: the exit is silent")
+	// A lookup the exit answered and that brought no address: the name has none, or its own servers gave none in time. The
+	// session keeps the exit.
+	ErrServiceEgressUnresolved = errors.New("service egress: the name did not resolve")
 	// An address §22.4's checks or the floor refused. A call answers address_refused.
 	ErrServiceEgressAddressRefused = errors.New("service egress: address refused")
 )
@@ -337,7 +344,9 @@ type ServiceEgressDialer interface {
 type ServiceEgressDialSession interface {
 	// Under auto, the exit: its provider client id and country, empty where the egress reported none.
 	Exit() (clientId Id, country string)
-	// host's addresses, each passing §22.4's checks; a name under the network's private suffix refused.
+	// host's addresses, each passing §22.4's checks; a name under the network's private suffix refused. Where it brings
+	// none, ErrServiceEgressExitSilent or ErrServiceEgressUnresolved says whether the exit answered; an error with neither
+	// counts as an exit's silence only where the wait for it was cut.
 	Resolve(ctx context.Context, host string) ([]netip.Addr, error)
 	// A connection to host:port pinned to addrs, which Resolve checked, through the window.
 	DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error)
@@ -382,6 +391,7 @@ type ServiceEgress struct {
 	clock    Clock
 	log      Logger
 	rootCAs  *x509.CertPool
+	silences *serviceExitSilences
 }
 
 // An egress over args.
@@ -394,7 +404,7 @@ func NewServiceEgress(args *ServiceEgressArgs) (*ServiceEgress, error) {
 		settings = DefaultServiceEgressSettings()
 	}
 	if settings.ExitAnswerTimeout <= 0 || settings.PrivateKeyPinTimeout <= 0 || settings.ExitReplaceMaxCount < 0 ||
-		settings.ExitChangeKeptMaxCount < 0 {
+		settings.ExitChangeKeptMaxCount < 0 || settings.ExitAnswerAgainTimeout <= 0 || settings.ExitAskAgainInterval <= 0 {
 		return nil, errors.New("service egress: settings without an answer bound, or with a negative count")
 	}
 	clock := args.Clock
@@ -417,6 +427,7 @@ func NewServiceEgress(args *ServiceEgressArgs) (*ServiceEgress, error) {
 		clock:    clock,
 		log:      log,
 		rootCAs:  args.RootCAs,
+		silences: newServiceExitSilences(settings),
 	}, nil
 }
 
@@ -749,6 +760,7 @@ func (self *ServiceEgressSession) dialHost(address string) (*ServiceEgressHost, 
 
 // http.Transport's dial for http: a listed private name that is a sidecar of the network, alone.
 func (self *ServiceEgressSession) dialPlain(ctx context.Context, network string, address string) (net.Conn, error) {
+	ctx = withoutClientTrace(ctx)
 	host, err := self.dialHost(address)
 	if err != nil {
 		return nil, err
@@ -762,6 +774,8 @@ func (self *ServiceEgressSession) dialPlain(ctx context.Context, network string,
 // http.Transport's dial for https: TLS over the egress to a public host, its chain judged by the roots; or over the
 // overlay to a private name, its key pinned.
 func (self *ServiceEgressSession) dialTls(ctx context.Context, network string, address string) (net.Conn, error) {
+	// choosing an exit writes it to the connection's record first, a request of its own (http_request_trace.go)
+	ctx = withoutClientTrace(ctx)
 	host, err := self.dialHost(address)
 	if err != nil {
 		return nil, err
@@ -860,27 +874,29 @@ func (self *serviceEgressFailure) Error() string {
 	return "service egress: the exit " + string(self.reason)
 }
 
-// host's checked addresses through dial: under auto within ExitAnswerTimeout of the egress's clock, past which, or on
-// ErrServiceEgressExitGone, the answer is a *serviceEgressFailure for the session to replace the exit.
+// host's checked addresses through dial, asked for while the exit has time to answer (askServiceExit): under auto the
+// answer is a *serviceEgressFailure for an exit the session must replace, and one that answered is no longer silent.
 func (self *ServiceEgressSession) resolve(ctx context.Context, dial ServiceEgressDialSession, host string) ([]netip.Addr, error) {
-	answerCtx, unanswered, end := self.answerContext(ctx)
-	addrs, err := dial.Resolve(answerCtx, host)
-	end()
+	var kept *Id
+	if self.mode == AclComputeEgressAuto {
+		clientId, _ := dial.Exit()
+		kept = &clientId
+	}
+	addrs, err := askServiceExit(ctx, self, kept, func(ctx context.Context) ([]netip.Addr, error) {
+		return dial.Resolve(ctx, host)
+	})
+	if kept != nil && serviceExitAnswered(err) {
+		self.egress.silences.end(*kept)
+	}
+	if failure := (*serviceEgressFailure)(nil); errors.As(err, &failure) {
+		return nil, failure
+	}
 	if err != nil {
-		if self.mode == AclComputeEgressAuto {
-			if errors.Is(err, ErrServiceEgressExitGone) {
-				clientId, _ := dial.Exit()
-				return nil, &serviceEgressFailure{clientId: clientId, reason: ServiceExitReasonGone}
-			}
-			if unanswered() && ctx.Err() == nil {
-				clientId, _ := dial.Exit()
-				return nil, &serviceEgressFailure{clientId: clientId, reason: ServiceExitReasonUnanswered}
-			}
-		}
+		cut := func() bool { return errors.Is(err, ErrHarnessWaitDeadline) }
 		if errors.Is(err, ErrServiceEgressAddressRefused) {
 			return nil, serviceRefusal(ServiceCodeAddressRefused, err, "the egress refused the service's address")
 		}
-		if unanswered() && ctx.Err() == nil {
+		if cut() && ctx.Err() == nil {
 			return nil, serviceRefusal(ServiceCodeTimeout, err, "the egress did not answer")
 		}
 		return nil, serviceRefusal(ServiceCodeUnreachable, err, "the service's name did not resolve through the egress")
@@ -896,19 +912,10 @@ func (self *ServiceEgressSession) resolve(ctx context.Context, dial ServiceEgres
 	return slices.Clone(addrs), nil
 }
 
-// A context the exit must answer within ExitAnswerTimeout on the egress's clock: unanswered reports whether that bound
-// ended it, and end releases its timer.
-func (self *ServiceEgressSession) answerContext(ctx context.Context) (answerCtx context.Context, unanswered func() bool, end func()) {
-	answerCtx, cancel := context.WithCancel(ctx)
-	var fired atomic.Bool
-	stop := self.egress.clock.AfterFunc(self.egress.settings.ExitAnswerTimeout, func() {
-		fired.Store(true)
-		cancel()
-	})
-	return answerCtx, fired.Load, func() {
-		stop()
-		cancel()
-	}
+// The wait for the exit's answer, at most timeout on the egress's clock.
+func (self *ServiceEgressSession) answerWait(timeout time.Duration) *HarnessWait {
+	return &HarnessWait{Row: "K-77", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "the connection's exit",
+		Deadline: self.egress.clock.Now().Add(timeout)}
 }
 
 // Notes that dial's exit failed, so the next opening replaces it; a dial another call already replaced is left be.
@@ -979,9 +986,9 @@ func (self *ServiceEgressSession) opened(ctx context.Context) (ServiceEgressDial
 	return dial, nil
 }
 
-// A window of the dialer within ExitAnswerTimeout. A refusal maps to its code, a limit of the device's to rate_limited;
-// a *serviceEgressFailure says an auto exit failed (gone, or unanswered by the bound), which one that had less than the
-// bound, its call having waited for a free window first, did not.
+// A window of the dialer, while the exit has time to answer (askServiceExit). A refusal maps to its code, a limit of the
+// device's to rate_limited; a *serviceEgressFailure says an auto exit failed (gone, or silent for its time), which one that
+// had less than its time, its call having waited for a free window first, did not.
 func (self *ServiceEgressSession) open(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	call, carried := deviceCallOf(ctx, &DeviceCallArgs{Timeout: self.egress.settings.ExitAnswerTimeout, Clock: self.egress.clock})
 	if !carried {
@@ -989,9 +996,9 @@ func (self *ServiceEgressSession) open(ctx context.Context, args *ServiceEgressD
 	}
 	args.Keep = self.keep
 	waited := call.windowWait()
-	answerCtx, unanswered, end := self.answerContext(ctx)
-	dial, err := self.egress.dialer.Session(answerCtx, args)
-	end()
+	dial, err := askServiceExit(ctx, self, args.ClientId, func(ctx context.Context) (ServiceEgressDialSession, error) {
+		return self.egress.dialer.Session(ctx, args)
+	})
 	if err == nil {
 		return dial, nil
 	}
@@ -1001,21 +1008,17 @@ func (self *ServiceEgressSession) open(ctx context.Context, args *ServiceEgressD
 		}
 		return nil, serviceRefusal(ServiceCodeRateLimited, err, "%s", limitErr)
 	}
-	if call.windowWait() != waited && unanswered() && ctx.Err() == nil {
-		return nil, serviceRefusal(ServiceCodeTimeout, err, "no window opened in the time left after waiting for one")
+	if failure := (*serviceEgressFailure)(nil); errors.As(err, &failure) {
+		return nil, failure
 	}
-	if self.mode == AclComputeEgressAuto && args.ClientId != nil {
-		if errors.Is(err, ErrServiceEgressExitGone) {
-			return nil, &serviceEgressFailure{clientId: *args.ClientId, reason: ServiceExitReasonGone}
-		}
-		if unanswered() && ctx.Err() == nil {
-			return nil, &serviceEgressFailure{clientId: *args.ClientId, reason: ServiceExitReasonUnanswered}
-		}
-	}
+	cut := func() bool { return errors.Is(err, ErrHarnessWaitDeadline) }
 	if errors.Is(err, ErrServiceEgressUnavailable) {
 		return nil, serviceRefusal(ServiceCodeUnreachable, err, "no egress on this device for %s", args.Egress)
 	}
-	if unanswered() && ctx.Err() == nil {
+	if cut() && ctx.Err() == nil {
+		if call.windowWait() != waited {
+			return nil, serviceRefusal(ServiceCodeTimeout, err, "no window opened in the time left after waiting for one")
+		}
 		return nil, serviceRefusal(ServiceCodeTimeout, err, "the egress did not answer")
 	}
 	return nil, serviceRefusal(ServiceCodeUnreachable, err, "the egress opened no window")
@@ -1067,6 +1070,7 @@ func (self *ServiceEgressSession) openAuto(ctx context.Context, exit *ServiceExi
 		next := exit.next(clientId, country, self.egress.clock.Now(), reason, self.egress.settings)
 		if self.keepExit == nil {
 			if exit != nil {
+				self.egress.silences.end(exit.ClientId)
 				self.egress.log.Infof("[oauth]egress exit replaced in memory (%s)", reason)
 			}
 			return dial, next, nil
@@ -1077,6 +1081,10 @@ func (self *ServiceEgressSession) openAuto(ctx context.Context, exit *ServiceExi
 		if err != nil {
 			dial.Close()
 			return nil, nil, serviceRefusal(ServiceCodeUnreachable, err, "the record could not keep the exit before its use")
+		}
+		if exit != nil {
+			// the record keeps another now, this session's or another device's
+			self.egress.silences.end(exit.ClientId)
 		}
 		if kept.same(next) {
 			if exit != nil {

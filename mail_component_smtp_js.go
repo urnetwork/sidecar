@@ -22,6 +22,6 @@ func mailSenderMtaStsTransport(sidecar *Sidecar, api *SidecarApi) http.RoundTrip
 }
 
 // No page opens a datagram to an authority: with none, a new signing key awaits its resolver's answer.
-func mailSenderRecordLookup(root string, doh SmtpDohForwarder, clock Clock, timeout time.Duration) mailKeyLookup {
+func mailSenderRecordLookup(root string, resolver *MailSenderResolver, clock Clock, timeout time.Duration) mailKeyLookup {
 	return nil
 }

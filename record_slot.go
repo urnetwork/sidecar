@@ -470,7 +470,7 @@ func (self *recordWriter) newPlan(ctx context.Context, auth RecordAuthView, logI
 // log with no entry due, whose bodies would else wait for the next one. Nil while they are held, or none fits the
 // store's room.
 func (self *recordWriter) buildBodiesPlan(ctx context.Context, auth RecordAuthView, logId Id) (*recordPushPlan, error) {
-	if self.holdsBodies(logId, true) {
+	if self.bodiesStay(logId, true) {
 		return nil, nil
 	}
 	_, plan, err := self.newPlan(ctx, auth, logId)
@@ -582,7 +582,7 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 		return RecordCompareInPush(a.header, b.header)
 	})
 	// A restored writer can build a plan before the session component opens.
-	holdBodies := self.holdsBodies(logId, slices.ContainsFunc(candidates, func(row *candidate) bool {
+	holdBodies := self.bodiesStay(logId, slices.ContainsFunc(candidates, func(row *candidate) bool {
 		return row.own != nil && row.header.Kind().BodyApart()
 	}))
 	for index, candidate := range candidates {

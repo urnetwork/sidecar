@@ -172,6 +172,27 @@ func (self *mailSentHolderWorld) requireDelivered(result *MailSendResult, signed
 	}
 }
 
+// The person's Sent shows a message that waits for the holder, beside what the desktop had verified, and opens it.
+func TestMailSentShowsACopyThatWaits(t *testing.T) {
+	world := newMailSentHolderWorld(t)
+	sent := &MailListArgs{Folder: MailFolderSent}
+	// the desktop's mail is open while the holder is there, which also reads what was erased
+	for args, count := range map[*MailListArgs]int{{Folder: MailFolderInbox}: 1, sent: 0} {
+		if page, err := world.client.List(t.Context(), args); err != nil || len(page.Entries) != count {
+			t.Fatalf("folder %v with the holder there: %+v, %v", args.Folder, page, err)
+		}
+	}
+	result, _, _ := world.queue()
+	page, err := world.client.List(t.Context(), sent)
+	if err != nil || len(page.Entries) != 1 || !bytes.Equal(page.Entries[0].Entry.GetId(), result.SendId.Bytes()) {
+		t.Fatalf("Sent away from the holder: %+v, %v", page, err)
+	}
+	message, err := world.client.ReadMessage(t.Context(), MailMessageRef{Month: world.month, Id: result.SendId})
+	if err != nil || !strings.Contains(message.Text, "Eight works.") {
+		t.Fatalf("the waiting message opened: %+v, %v", message, err)
+	}
+}
+
 // A clean delivery takes one push and the next watch pass drops the sealed retry.
 func TestMailSentCopyAndEnvelopeReachHolderTogether(t *testing.T) {
 	world := newMailSentHolderWorld(t)
@@ -320,7 +341,7 @@ func TestMailSentCopyRefusesSplitPush(t *testing.T) {
 	}
 }
 
-// A raw submission can have a Bcc in its original bytes and its own Message-ID. A conflict on f/
+// A raw submission can have a Bcc in its original bytes, and gains its send's Message-ID. A conflict on f/
 // preserves that copy byte for byte and keeps the Bcc out of the signed message after restart.
 func TestMailSentCopyRawFlagConflict(t *testing.T) {
 	world := newMailSentHolderWorld(t)
@@ -331,9 +352,11 @@ func TestMailSentCopyRawFlagConflict(t *testing.T) {
 	result, err := world.client.SubmitMessage(t.Context(), &MailSubmitArgs{
 		Message: message, Recipients: []string{"friend@outside.example", "copy@outside.example"},
 	})
-	if err != nil || !result.SentCopy || result.SendId != (Id{}) {
+	if err != nil || !result.SentCopy || result.SendId == (Id{}) {
 		t.Fatalf("raw submission: %+v, %v", result, err)
 	}
+	_, domain, _ := strings.Cut(testMailSendFrom, "@")
+	message = bytes.Replace(message, []byte("plans@outside.example"), []byte(MailOutboxMessageId(result.SendId, domain)), 1)
 	waiting, err := world.writer.test.client.QueueWaiting(false)
 	if err != nil || len(waiting) != 1 {
 		t.Fatalf("waiting for one change: %v, %v", waiting, err)
@@ -373,7 +396,7 @@ func TestMailSentCopyRawFlagConflict(t *testing.T) {
 		bytes.Contains(testSmtpOutboxMessage(t, file), []byte("copy@outside.example")) {
 		t.Fatalf("wrong signed bytes after replay: %v", err)
 	}
-	if named, _, err := mailbox.ReadSendOutcomes(t.Context(), result.EffectKey); err != nil || named != (Id{}) {
-		t.Fatalf("raw outcome gained a composed send id: %v", err)
+	if named, _, err := mailbox.ReadSendOutcomes(t.Context(), result.EffectKey); err != nil || named != result.SendId {
+		t.Fatalf("the raw send's outcome names %s, not its send: %v", named, err)
 	}
 }

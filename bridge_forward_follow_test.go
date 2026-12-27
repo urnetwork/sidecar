@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -324,6 +325,8 @@ type testForwarderWorld struct {
 	stateLock sync.Mutex
 	// api's signed binding of each sidecar
 	bindings map[Id][]byte
+	// run at each read of a binding before api answers it; an error fails the read
+	onBinding func(sidecarId Id) error
 }
 
 // An X-Wing reader key from a label, the same on every run.
@@ -520,10 +523,16 @@ func (self *testForwarderWorld) forwarderIn(ctx context.Context) *Forwarder {
 		Binding: func(ctx context.Context, sidecarId Id) ([]byte, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if self.onBinding != nil {
+				if err := self.onBinding(sidecarId); err != nil {
+					return nil, err
+				}
+			}
 			if signed, found := self.bindings[sidecarId]; found {
 				return signed, nil
 			}
-			return nil, errors.New("no binding")
+			// api's answer that it holds none (ForwardingClient.Binding), which is no outage
+			return nil, fmt.Errorf("%w: no binding", ErrSidecarBindingInvalid)
 		},
 		ClientLapsed: self.lapsed.Load,
 		Store:        store,
@@ -558,8 +567,8 @@ func (self *testForwarderWorld) forwarder() *Forwarder {
 	return forwarder
 }
 
-// Waits until the Forwarder's loop is idle: every hint read, and no follow or compile due at the clock's time. A
-// barrier on the loop's own goroutine, never a sleep.
+// Waits until the Forwarder's loop is idle: every hint read and refused peer taken, and no follow, compile or read of a
+// binding due at the clock's time. A barrier on the loop's own goroutine, never a sleep.
 func (self *testForwarderWorld) settle(forwarder *Forwarder) {
 	self.t.Helper()
 	for {
@@ -569,6 +578,10 @@ func (self *testForwarderWorld) settle(forwarder *Forwarder) {
 			now := forwarder.clock.Now()
 			idle = hint.seq == forwarder.hintSeen && len(forwarder.nameZonesChanged) == 0 && !forwarder.followWanted && forwarder.followAt.After(now) &&
 				(!forwarder.compileWanted || forwarder.compileDueAt().After(now))
+			bindingsDue := forwarder.bindingsDueAt(now)
+			forwarder.stateLock.Lock()
+			defer forwarder.stateLock.Unlock()
+			idle = idle && len(forwarder.refusedPeers) == 0 && (bindingsDue.IsZero() || bindingsDue.After(now))
 		})
 		if err != nil {
 			self.t.Fatal(err)
@@ -669,33 +682,56 @@ func TestTheForwarderAnchorsFollowsAndCompilesAFirstState(t *testing.T) {
 	}
 }
 
-// §8.9's revocation path: a revocation reaches the sink as a delta at its own position and nothing compiles, and an
-// entry that opens reaches it as a delta and then only by a compile's state.
+// §8.9's revocation path: a revocation reaches the sink as a delta at its own position before anything compiles, a
+// device's is then compiled, so that no state goes on naming it (§12.9), and an entry that opens reaches the sink as a
+// delta and then only by a compile's state.
 func TestARevocationReachesTheSinkWithNoCompileAndAnOpeningOnlyByOne(t *testing.T) {
 	world := newTestForwarderWorld(t)
-	forwarder := world.forwarder()
+	world.settings.CompileDelay = time.Hour
+	// the names of each state the sink took
+	named := []string{}
 	net := world.net
+	// the repo key the devices' addresses are sealed under, without which a state names nobody
+	world.rotate(world.recipient())
+	world.forwardHeads.files = map[string][]byte{ConfigHeadNamesPath: testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: world.host.sidecarId.Bytes(), Name: "laptop"}, {SidecarId: world.peer.sidecarId.Bytes(), Name: "peer"},
+	}})}
+	world.sink.onState = func(state *bridge.BridgeState) error {
+		named = append(named, strings.Join(slices.Sorted(maps.Keys(state.GetNames())), " "))
+		return nil
+	}
+	forwarder := world.forwarder()
+	world.advance(forwarder, time.Hour)
+	if !slices.Equal(named, []string{"laptop peer"}) {
+		t.Fatalf("the states before the revocation name %q", named)
+	}
 	revoked := net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)).Pin.GetVersion()
 	world.hint(forwarder)
 	if events := world.events.list(); events[len(events)-1] != fmt.Sprint("deltas ", revoked) {
 		t.Fatalf("the revocation's calls: %v", events)
 	}
 	if status := forwarder.Status(); status.CompileCount != 1 || status.Decision.Pin.GetVersion() != revoked || status.CompiledPin.GetVersion() != revoked-1 {
-		t.Fatalf("a revocation compiled: %+v", status)
+		t.Fatalf("a revocation waited for a compile: %+v", status)
 	}
 	if _, inForce := forwarder.LinkTargets(); !inForce {
 		t.Error("a denial above the state took it out of force")
+	}
+	// with no later entry to bring one, the revocation's own compile takes the name out
+	world.advance(forwarder, time.Hour)
+	if status := forwarder.Status(); status.CompileCount != 2 || status.CompiledPin.GetVersion() != revoked || !slices.Equal(named, []string{"laptop peer", "laptop"}) {
+		t.Fatalf("after the revocation's compile the states name %q: %+v", named, status)
 	}
 
 	net.consentedMember("other")
 	opened := net.n
 	world.hint(forwarder)
+	world.advance(forwarder, time.Hour)
 	events := world.events.list()
 	state := fmt.Sprintf("state %d of %d entries", opened, opened)
 	if events[len(events)-1] != state || !strings.HasPrefix(events[len(events)-2], "deltas ") {
 		t.Fatalf("an opening's calls: %v", events)
 	}
-	if status := forwarder.Status(); status.CompileCount != 2 || status.CompiledPin.GetVersion() != opened {
+	if status := forwarder.Status(); status.CompileCount != 3 || status.CompiledPin.GetVersion() != opened {
 		t.Errorf("status %+v", status)
 	}
 }
@@ -971,6 +1007,73 @@ func TestTheForwarderCompilesAgainForTheZonesItIsHanded(t *testing.T) {
 	}
 }
 
+// A role's names answer under the zones it is given: a label or an alias that changes after the setup is compiled with
+// no entry of the log and no hint, one gone stops answering, the same zones cost no compile, and zones no name can
+// answer under are refused with the ones held standing. A restart over a state compiled under other zones compiles
+// again, and one under the same does not.
+func TestTheForwarderCompilesUnderTheZonesItIsGiven(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	// with a generation awaited, a compile wanted meanwhile runs no sooner than the retry's wait
+	world.rotate(world.recipient())
+	states := [][]string{}
+	world.sink.onState = func(state *bridge.BridgeState) error {
+		states = append(states, state.GetNameZones())
+		return nil
+	}
+	// the start compiles under net.ur.example, and once more with the generation it opens
+	forwarder := world.forwarder()
+	if len(states) == 0 || !slices.Equal(states[len(states)-1], []string{"net.ur.example"}) {
+		t.Fatalf("the first state answers under %v", states)
+	}
+	states = nil
+	give := func(zones ...string) {
+		t.Helper()
+		forwarder.SetNameZones(&BridgeNameZones{Zones: zones})
+		world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
+	}
+	labelZone, aliasZone := "a7q2m9x4k1.zone.example", "team-alpha.zone.example"
+	give(labelZone, aliasZone)
+	give(labelZone, aliasZone)
+	give(labelZone)
+	for _, refused := range [][]string{
+		{"zone"}, {"net.zone"}, {".zone.example"}, {"net..example"}, {"Net.zone.example"}, {"net.zone.example."}, {"-net.zone.example"},
+		{"net_1.zone.example"}, {strings.Repeat("a", 64) + ".zone.example"}, {strings.Repeat("a.", 126) + "example"},
+		{labelZone, labelZone}, {"a.zone.example", "b.zone.example", "c.zone.example", "d.zone.example", "e.zone.example"},
+	} {
+		if err := CheckForwarderNameZones(refused, world.settings); !errors.Is(err, ErrForwarderNameZones) || strings.Contains(err.Error(), "example") {
+			t.Errorf("%q was answered %v", refused, err)
+		}
+		forwarder.SetNameZones(&BridgeNameZones{Zones: refused})
+	}
+	world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
+	want := [][]string{{labelZone, aliasZone}, {labelZone}}
+	if !slices.EqualFunc(states, want, slices.Equal[[]string]) {
+		t.Fatalf("the states answer under %v, want %v", states, want)
+	}
+
+	forwarder.Close()
+	// a closed forwarder compiles for no zones
+	states = nil
+	forwarder.SetNameZones(&BridgeNameZones{Zones: []string{aliasZone}})
+	if len(states) != 0 {
+		t.Errorf("a closed forwarder compiled under %v", states)
+	}
+	// the world's forwarder starts under net.ur.example, which the kept record's state does not answer
+	states = nil
+	forwarder = world.forwarder()
+	world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
+	if want := [][]string{{"net.ur.example"}}; !slices.EqualFunc(states, want, slices.Equal[[]string]) {
+		t.Fatalf("after a restart under other zones the states answer under %v, want %v", states, want)
+	}
+	forwarder.Close()
+	states = nil
+	forwarder = world.forwarder()
+	world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
+	if len(states) != 0 {
+		t.Fatalf("a restart under the same zones compiled again: %v", states)
+	}
+}
+
 // A follow that cannot reach api is retried after FollowRetryInterval, doubling, and raises forward_client_lapsed only
 // when the forwarding client's credential lapsed; the alarm clears at the next follow that reaches api.
 func TestAFailedFollowRetriesAndALapsedClientAlarms(t *testing.T) {
@@ -996,6 +1099,187 @@ func TestAFailedFollowRetriesAndALapsedClientAlarms(t *testing.T) {
 	if status := forwarder.Status(); status.FollowCount != 4 || len(status.Alarms) != 0 {
 		t.Fatalf("the follow that reached api: %+v", status)
 	}
+}
+
+// A follow that read its page count while api had more, or a page that brought nothing and said more, reads on after
+// FollowRetryInterval, not at the hour, so a revocation in what it left reaches the sink; a witness of what is not read
+// yet is no withheld tip; and with nothing left the follows are an hour apart again.
+func TestAFollowThatLeftEntriesUnreadReadsOnSoon(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.settings.FollowPageMaxCount = 1
+	paged := &testForwarderPagedProjection{inner: world.api.inner}
+	world.api.inner = paged
+	forwarder := world.forwarder()
+	net := world.net
+	before := net.n
+	net.consentedMember("other")
+	revoked := net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)).Pin.GetVersion()
+	if revoked < before+3 {
+		t.Fatalf("the test needs three entries past %d, has them through %d", before, revoked)
+	}
+	paged.entryCount.Store(1)
+	world.hint(forwarder)
+	if tip := forwarder.Status().Tip.GetVersion(); tip != before+1 {
+		t.Fatalf("one page of one entry reached %d from %d", tip, before)
+	}
+	if err := forwarder.Witness(net.log.State().Pin(), false); err != nil {
+		t.Fatal(err)
+	}
+	world.settle(forwarder)
+	if events := world.events.list(); slices.ContainsFunc(events, func(event string) bool { return strings.HasPrefix(event, "head_alarm") }) {
+		t.Fatalf("a pin past the entries read so far was alarmed: %v", events)
+	}
+	for n := before + 3; n <= revoked; n += 1 {
+		world.advance(forwarder, world.settings.FollowRetryInterval)
+		if tip := forwarder.Status().Tip.GetVersion(); tip != n {
+			t.Fatalf("a retry interval after the entry at %d the tip is %d", n-1, tip)
+		}
+	}
+	if status := forwarder.Status(); status.Decision.Pin.GetVersion() != revoked {
+		t.Fatalf("the revocation at %d did not reach the sink: %+v", revoked, status.Decision)
+	}
+	followCount := forwarder.Status().FollowCount
+	world.advance(forwarder, world.settings.FollowRetryInterval)
+	if got := forwarder.Status().FollowCount; got != followCount {
+		t.Fatalf("with nothing left api was read again after a retry interval: %d follows, then %d", followCount, got)
+	}
+
+	// a page that brings nothing and says there is more, as one read while api dropped old entries
+	net.consentedMember("another")
+	paged.entryCount.Store(-1)
+	world.hint(forwarder)
+	if tip := forwarder.Status().Tip.GetVersion(); tip != revoked {
+		t.Fatalf("an empty page moved the tip to %d", tip)
+	}
+	paged.entryCount.Store(0)
+	world.advance(forwarder, world.settings.FollowRetryInterval)
+	if tip := forwarder.Status().Tip.GetVersion(); tip != net.n {
+		t.Fatalf("a retry interval after an empty page the tip is %d, want %d", tip, net.n)
+	}
+}
+
+// A pin past the entries a follow left unread is judged once they are read, since the app sends it once: withheld where
+// api's log ends below it, or where api goes on saying that there is more and brings none of it, and a fork where the
+// log holds another chain at it. Each is raised once, and not while entries still come.
+func TestAWitnessPastUnreadEntriesIsJudgedAsTheyAreRead(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// how the pages are cut (testForwarderPagedProjection)
+		entryCount int32
+		// how far past the network's newest entry the pin is
+		ahead uint64
+		alarm SidecarHeadAlarm
+	}{
+		{name: "the log ends below the pin", entryCount: 1, ahead: 40, alarm: SidecarHeadAlarmWithheld},
+		{name: "more is said and none is brought", entryCount: -1, alarm: SidecarHeadAlarmWithheld},
+		{name: "another chain at the pin", entryCount: 1, alarm: SidecarHeadAlarmFork},
+	} {
+		world := newTestForwarderWorld(t)
+		world.settings.FollowPageMaxCount = 1
+		paged := &testForwarderPagedProjection{inner: world.api.inner}
+		world.api.inner = paged
+		forwarder := world.forwarder()
+		net := world.net
+		before := net.n
+		net.consentedMember("other")
+		if net.n < before+2 {
+			t.Fatalf("the test needs two entries past %d, has them through %d", before, net.n)
+		}
+		world.publish()
+		paged.entryCount.Store(test.entryCount)
+		alarms := func() []string {
+			return slices.DeleteFunc(world.events.list(), func(event string) bool { return !strings.HasPrefix(event, "head_alarm") })
+		}
+		if err := forwarder.Witness(&bridge.AuthPin{Version: net.n + test.ahead, Chain: bytes.Repeat([]byte{4}, sha256.Size)}, false); err != nil {
+			t.Fatal(err)
+		}
+		world.settle(forwarder)
+		followCount := 1
+		if 0 < test.entryCount {
+			followCount = int(net.n - before - 1)
+		}
+		for follow := range followCount {
+			if raised := alarms(); len(raised) != 0 {
+				t.Fatalf("%s: after %d follows with entries unread: %v", test.name, follow+1, raised)
+			}
+			world.advance(forwarder, world.settings.FollowRetryInterval)
+		}
+		for range 2 {
+			if raised := alarms(); !slices.Equal(raised, []string{"head_alarm " + string(test.alarm)}) {
+				t.Fatalf("%s: %v at %d of %d entries", test.name, raised, forwarder.Status().Tip.GetVersion(), net.n)
+			}
+			world.advance(forwarder, world.settings.FollowRetryInterval)
+		}
+	}
+}
+
+// A witness whose follow did not reach api has not learned what api serves, so it raises nothing: the pin waits for the
+// follow that does reach api, which raises withheld once where api's log ends below it, and nothing where the log goes
+// through it.
+func TestAWitnessWhileApiIsAwayIsJudgedOnceApiAnswers(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// how far past the network's newest entry the pin is
+		ahead  uint64
+		alarms []string
+	}{
+		{name: "the log ends below the pin", ahead: 40, alarms: []string{"head_alarm " + string(SidecarHeadAlarmWithheld)}},
+		{name: "the log goes through the pin", alarms: []string{}},
+	} {
+		world := newTestForwarderWorld(t)
+		forwarder := world.forwarder()
+		net := world.net
+		before := net.n
+		net.consentedMember("other")
+		world.publish()
+		alarms := func() []string {
+			return slices.DeleteFunc(world.events.list(), func(event string) bool { return !strings.HasPrefix(event, "head_alarm") })
+		}
+		pin := net.log.State().Pin()
+		if 0 < test.ahead {
+			pin = &bridge.AuthPin{Version: net.n + test.ahead, Chain: bytes.Repeat([]byte{4}, sha256.Size)}
+		}
+		world.api.fail.Store(true)
+		if err := forwarder.Witness(pin, false); err != nil {
+			t.Fatal(err)
+		}
+		world.settle(forwarder)
+		if raised, tip := alarms(), forwarder.Status().Tip.GetVersion(); len(raised) != 0 || tip != before {
+			t.Fatalf("%s: while api is away: %v at %d, want none at %d", test.name, raised, tip, before)
+		}
+		// the retry that does not reach api either
+		world.advance(forwarder, world.settings.FollowRetryInterval)
+		if raised := alarms(); len(raised) != 0 {
+			t.Fatalf("%s: after a retry api did not answer: %v", test.name, raised)
+		}
+		world.api.fail.Store(false)
+		world.advance(forwarder, 2*world.settings.FollowRetryInterval)
+		if raised, tip := alarms(), forwarder.Status().Tip.GetVersion(); !slices.Equal(raised, test.alarms) || tip != net.n {
+			t.Fatalf("%s: once api answers: %v at %d, want %v at %d", test.name, raised, tip, test.alarms, net.n)
+		}
+		world.advance(forwarder, world.settings.FollowInterval)
+		if raised := alarms(); !slices.Equal(raised, test.alarms) {
+			t.Fatalf("%s: a follow later: %v, want %v", test.name, raised, test.alarms)
+		}
+	}
+}
+
+// A projection reader that cuts each page to entryCount entries and says there is more: 0 cuts none, and -1 answers no
+// entry of those there are.
+type testForwarderPagedProjection struct {
+	inner      ConfigProjectionReader
+	entryCount atomic.Int32
+}
+
+func (self *testForwarderPagedProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	projection, err := self.inner.ReadConfigProjection(ctx, after)
+	entryCount := int(self.entryCount.Load())
+	if err != nil || entryCount == 0 || len(projection.Entries) <= max(entryCount, 0) {
+		return projection, err
+	}
+	cut := *projection
+	cut.Entries, cut.More = projection.Entries[:max(entryCount, 0)], true
+	return &cut, nil
 }
 
 // A projection reader that fails while a test says.

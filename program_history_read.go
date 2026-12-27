@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// A program's history (QD-2057). A signed agent card selects candidate runs, never their authority.
+// A program's history (QD-2057). A run's local file selects it as a candidate, never its authority.
 // Require the same local native-run proof used by the program store, the verified session view and
 // the local run's marks. Review and proposal do no export and never open a private attachment.
 package sidecar
@@ -8,6 +8,7 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 )
 
@@ -51,14 +52,17 @@ func (self *programHistorySet) words() []programEditorText {
 	return words
 }
 
-// Find local agent runs in their verified writer order. A stale or incomplete log cannot prove absence.
-func (self *ProgramStore) historyRuns(ctx context.Context, vaultId Id, agents map[Id]string, limit int) ([]*programHistoryRun, error) {
+// Find the program's local runs in their verified writer order, at most limit of them. A run's own file names its
+// program and its agent (programRunAgentName); its session entries carry the Harness's id for the agent, which no agent
+// card holds. A stale or incomplete log cannot prove absence.
+func (self *ProgramStore) historyRuns(ctx context.Context, vaultId Id, runs *RunStore, program *Program, limit int) ([]*programHistoryRun, error) {
 	reader := self.record.Reader()
 	if err := reader.Sync(ctx, vaultId); err != nil {
 		return nil, err
 	}
 	writer := self.record.writer.sidecarId
-	runs := map[Id]*programHistoryRun{}
+	// every run this device wrote, its agent id zero where its entries name more than one
+	written := map[Id]*programHistoryRun{}
 	complete := false
 	if err := reader.viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		if log == nil || !log.complete || log.pins == nil {
@@ -69,26 +73,21 @@ func (self *ProgramStore) historyRuns(ctx context.Context, vaultId Id, agents ma
 				continue
 			}
 			h := entry.Header.Header
-			agentId := recordIdOf(h.GetAgentId())
-			name := agents[agentId]
-			if name == "" || recordIdOf(h.GetWriterSidecarId()) != writer {
+			if recordIdOf(h.GetWriterSidecarId()) != writer {
 				continue
 			}
-			id := recordIdOf(h.GetRunId())
+			id, agentId := recordIdOf(h.GetRunId()), recordIdOf(h.GetAgentId())
 			if id == (Id{}) || ctx.Err() != nil {
 				return
 			}
-			if prev := runs[id]; prev != nil {
+			if prev := written[id]; prev != nil {
 				if prev.agentId != agentId {
-					return
+					prev.agentId = Id{}
 				}
 				prev.first = min(prev.first, h.GetSeq())
 				continue
 			}
-			if len(runs) >= limit {
-				return
-			}
-			runs[id] = &programHistoryRun{agent: name, agentId: agentId, runId: id, first: h.GetSeq()}
+			written[id] = &programHistoryRun{agentId: agentId, runId: id, first: h.GetSeq()}
 		}
 		complete = true
 	}); err != nil {
@@ -97,14 +96,56 @@ func (self *ProgramStore) historyRuns(ctx context.Context, vaultId Id, agents ma
 	if !complete {
 		return nil, errProgramExportUnavailable
 	}
-	out := make([]*programHistoryRun, 0, len(runs))
-	for _, run := range runs {
+	out := []*programHistoryRun{}
+	for _, run := range written {
+		name, err := self.historyRunAgent(ctx, runs, run.runId, program)
+		if err != nil {
+			return nil, err
+		}
+		if name == "" {
+			continue
+		}
+		if run.agentId == (Id{}) || len(out) >= limit {
+			return nil, errProgramExportUnavailable
+		}
+		run.agent = name
 		out = append(out, run)
 	}
 	slices.SortFunc(out, func(a, b *programHistoryRun) int {
 		return cmp.Or(cmp.Compare(a.first, b.first), a.runId.Cmp(b.runId))
 	})
 	return out, nil
+}
+
+// The agent a run of the program names in its file, "" for a run of another program or of none. A run of the program
+// whose file is gone took its marks with it, so nothing can show it is not private and the export is refused.
+func (self *ProgramStore) historyRunAgent(ctx context.Context, runs *RunStore, runId Id, program *Program) (string, error) {
+	run, err := runs.Get(runId)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		binding, err := self.programRunBinding(ctx, runId)
+		if errors.Is(err, ErrProgramRunUnavailable) {
+			// no program's run: a gateway's or a hook's, whose root is not the Harness's
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if binding != nil && binding.programId == program.Id {
+			return "", errProgramExportUnavailable
+		}
+		return "", nil
+	}
+	if err != nil {
+		return "", errProgramExportUnavailable
+	}
+	if !run.NativeHarness || run.Program == nil || *run.Program != program.Id {
+		return "", nil
+	}
+	name := programRunAgentName(run, program)
+	if name == "" {
+		return "", errProgramExportUnavailable
+	}
+	return name, nil
 }
 
 // Check the source and all run associations before exposing any projected node. Do not substitute
@@ -129,11 +170,7 @@ func (self *Sidecar) programHistory(ctx context.Context, review *programExportRe
 	if err != nil {
 		return nil, err
 	}
-	cards, err := self.programListAgents(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return store.projectHistory(ctx, review, vault, runs, cards, redactor)
+	return store.projectHistory(ctx, review, vault, runs, redactor)
 }
 
 // Recover live-only safety marks too. A run can be marked in memory even when a local durable
@@ -148,22 +185,29 @@ func programHistoryRunFile(runs *RunStore, id Id) (*RunFile, error) {
 	return run, nil
 }
 
-// Separate the local enrollment from verification of the personal vault, cards and source runs.
-func (self *ProgramStore) projectHistory(ctx context.Context, review *programExportReview, vault programVaultScope, runs *RunStore, cards []*ProgramListAgent, project programHistoryProjector) (*programHistorySet, error) {
-	store := self
-	agents := map[Id]string{}
-	for _, card := range cards {
-		if card.Program != review.definition.Id || card.SidecarId != store.record.writer.sidecarId {
+// Every run is of an agent the definition names, but a private one's, which gives the archive neither its history nor an
+// agent (program_launched.go).
+func checkProgramHistoryAgents(runs *RunStore, definition *Program, candidates []*programHistoryRun) error {
+	for _, candidate := range candidates {
+		if slices.ContainsFunc(definition.Agents, func(agent ProgramAgent) bool { return agent.Spec.Name == candidate.agent }) {
 			continue
 		}
-		if card.AgentId == (Id{}) || card.Name == "" || agents[card.AgentId] != "" ||
-			!slices.ContainsFunc(review.definition.Agents, func(agent ProgramAgent) bool { return agent.Spec.Name == card.Name }) {
-			return nil, errProgramExportUnavailable
+		run, err := programHistoryRunFile(runs, candidate.runId)
+		if err != nil || len(run.Marks) == 0 {
+			return errProgramExportUnavailable
 		}
-		agents[card.AgentId] = card.Name
 	}
-	candidates, err := store.historyRuns(ctx, vault.vaultId, agents, review.settings.EntryMaxCount)
+	return nil
+}
+
+// Separate the local enrollment from verification of the personal vault and source runs.
+func (self *ProgramStore) projectHistory(ctx context.Context, review *programExportReview, vault programVaultScope, runs *RunStore, project programHistoryProjector) (*programHistorySet, error) {
+	store := self
+	candidates, err := store.historyRuns(ctx, vault.vaultId, runs, review.definition, review.settings.EntryMaxCount)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkProgramHistoryAgents(runs, review.definition, candidates); err != nil {
 		return nil, err
 	}
 	matching, err := review.matcher()

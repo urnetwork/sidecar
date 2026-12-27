@@ -208,7 +208,7 @@ func (self *MailGroupRefs) Sync(ctx context.Context) (*MailGroupRefSync, error) 
 // One i/ segment of the group: a reference for each of its rows past those settled.
 func (self *MailGroupRefs) syncSegment(ctx context.Context, position mailGroupRefPosition, result *MailGroupRefSync) error {
 	segment, _, err := self.group.Read(ctx, MailIndexPath(position.month, position.n), mailIndexSegmentReadMaxByteCount)
-	if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) {
+	if errors.Is(err, ErrEvsPathAbsent) || mailStoreUnopened(err) {
 		return nil
 	}
 	if err != nil {

@@ -79,7 +79,7 @@ func testMailSendDaemonRefused(t *testing.T, when string, response *daemonRpcRes
 	}
 }
 
-// Eight methods on a network: five reads, a submission the gate holds, and a person's two own acts, a cancel and mail
+// Nine methods on a network: six reads, a submission the gate holds, and a person's two own acts, a cancel and mail
 // off, the Confirm ones.
 func TestDaemonMailSendMethodsAreReadsAndASubmission(t *testing.T) {
 	names := []string{}
@@ -89,7 +89,7 @@ func TestDaemonMailSendMethodsAreReadsAndASubmission(t *testing.T) {
 			t.Errorf("%s: network %t, confirm %t", method.Name, method.Network, method.Confirm)
 		}
 	}
-	if !slices.Equal(names, []string{"mail.outside_sender", "mail.waiting_sends", "mail.other_receivers", "mail.disable", "mail.check_send", "mail.send_result", "mail.cancel_send", "mail.send"}) {
+	if !slices.Equal(names, []string{"mail.outside_sender", "mail.waiting_sends", "mail.other_receivers", "mail.disable", "mail.check_send", "mail.send_result", "mail.cancel_send", "mail.sends", "mail.send"}) {
 		t.Errorf("the methods %v", names)
 	}
 }
@@ -240,6 +240,7 @@ func TestDaemonMailSendResultAnswersAKnownSendAndRefusesAnUnknownId(t *testing.T
 				nil,
 				{Domain: "c.example", Outcome: SmtpOutcomeRefused, ReplyCode: 550},
 				{Domain: "d.example", Mode: SmtpModeData, Outcome: SmtpOutcomeTooLarge, ByteCount: 2048, CapByteCount: 1024, TlsLevel: SmtpTlsLevelDane},
+				{Domain: "e.example", Outcome: SmtpOutcomeDeferred, RetryAfter: 90 * time.Second, DayLimit: &SmtpDayLimit{Key: SmtpDayLimitConnections, Count: 5}},
 			}}, nil
 		},
 	})
@@ -251,7 +252,9 @@ func TestDaemonMailSendResultAnswersAKnownSendAndRefusesAnUnknownId(t *testing.T
 		`{"domain":"a.example","mode":1,"byte_count":0,"cap_byte_count":0,"outcome":1,"reply_code":0,"retry_after_ms":0,"update_time_ms":1700000000000,"tls_level":4},` +
 		`{"domain":"b.example","mode":2,"byte_count":0,"cap_byte_count":0,"outcome":3,"reply_code":0,"retry_after_ms":90000,"update_time_ms":1700000000000,"tls_level":0},` +
 		`{"domain":"c.example","mode":0,"byte_count":0,"cap_byte_count":0,"outcome":5,"reply_code":550,"retry_after_ms":0,"update_time_ms":0,"tls_level":0},` +
-		`{"domain":"d.example","mode":2,"byte_count":2048,"cap_byte_count":1024,"outcome":4,"reply_code":0,"retry_after_ms":0,"update_time_ms":0,"tls_level":1}]}`
+		`{"domain":"d.example","mode":2,"byte_count":2048,"cap_byte_count":1024,"outcome":4,"reply_code":0,"retry_after_ms":0,"update_time_ms":0,"tls_level":1},` +
+		`{"domain":"e.example","mode":0,"byte_count":0,"cap_byte_count":0,"outcome":3,"reply_code":0,"retry_after_ms":90000,"update_time_ms":0,"tls_level":0,` +
+		`"day_limit":{"key":"smtp_connections_per_day","count":5}}]}`
 	if string(response.Result) != want {
 		t.Errorf("the result answered %s", response.Result)
 	}
@@ -290,7 +293,67 @@ func TestDaemonMailMethodsAnswerUnboundOnASidecarWithNoMail(t *testing.T) {
 	testMailSendDaemonRefused(t, "check_send", world.call(t, DaemonMethodMailCheckSend, draft), ErrMailUnbound)
 	sendId := NewId()
 	testMailSendDaemonRefused(t, "send_result", world.call(t, DaemonMethodMailSendResult, &DaemonMailSendResultParams{SendId: &sendId}), ErrMailUnbound)
+	testMailSendDaemonRefused(t, "sends", world.call(t, DaemonMethodMailSends, &DaemonMailSendsParams{Open: true}), ErrMailUnbound)
 	testMailSendDaemonRefused(t, "send", world.call(t, DaemonMethodMailSend, draft), ErrMailUnbound)
+}
+
+// sends hands the list its place and answers a page in order, each send with where it stands, its copy as mail.list
+// shows one and its outcomes as send_result's JSON; a cursor no page named, or a field the method does not know, is
+// refused before the list runs, and a list that answers nothing is no empty page.
+func TestDaemonMailSendsAnswersAPageOfSends(t *testing.T) {
+	listed := []*MailSendListArgs{}
+	sendId, after := NewId(), &MailListCursor{Time: 1_700_000_000_000, Id: NewId()}
+	answerNothing := false
+	world := newMailSendDaemonTestWorld(t, &DaemonMailSendBackends{
+		List: func(ctx context.Context, sidecar *Sidecar, args *MailSendListArgs) (*MailSendPage, error) {
+			listed = append(listed, args)
+			if answerNothing {
+				return nil, nil
+			}
+			return &MailSendPage{NextCursor: "next", Untold: true, Unreadable: 2, Sends: []*MailSendEntry{
+				{
+					SendId: &sendId, State: MailSendStateAttention, TimeMillis: 7, Message: &MailInboxMessage{Id: "202611/x", Subject: "Plans", SendId: &sendId},
+					Domains: []*SmtpDomainOutcome{{Domain: "c.example", Outcome: SmtpOutcomeRefused, ReplyCode: 550}},
+				},
+				nil,
+				{TimeMillis: 5, Message: &MailInboxMessage{Id: "202611/y", Subject: "Inside"}},
+			}}, nil
+		},
+	})
+	params := &DaemonMailSendsParams{Network: world.networkId.String(), Cursor: MailListCursorText(after), Limit: 9}
+	response := world.call(t, DaemonMethodMailSends, params)
+	if response.Error != nil {
+		t.Fatal(response.Error.Message)
+	}
+	if len(listed) != 1 || listed[0].Open || listed[0].Limit != 9 || listed[0].After == nil || *listed[0].After != *after {
+		t.Fatalf("the list took %+v", listed)
+	}
+	reply := &DaemonMailSendsReply{}
+	if err := json.Unmarshal(response.Result, reply); err != nil {
+		t.Fatal(err)
+	}
+	if len(reply.Sends) != 2 || reply.NextCursor != "next" || !reply.Untold || reply.More || reply.Unreadable != 2 {
+		t.Fatalf("sends answered %s", response.Result)
+	}
+	first, second := reply.Sends[0], reply.Sends[1]
+	if first.SendId == nil || *first.SendId != sendId || first.State != "needs_attention" || first.Message.Subject != "Plans" ||
+		len(first.Domains) != 1 || first.Domains[0].Outcome != uint32(SmtpOutcomeRefused) || first.Domains[0].ReplyCode != 550 {
+		t.Errorf("the first send %+v", first)
+	}
+	if second.SendId != nil || second.State != "" || second.Message.Subject != "Inside" || !strings.Contains(string(response.Result), `"domains":[]`) {
+		t.Errorf("the send with no outcome %+v in %s", second, response.Result)
+	}
+
+	testMailSendDaemonRefused(t, "a cursor no page named", world.call(t, DaemonMethodMailSends, &DaemonMailSendsParams{Cursor: "first"}), ErrMailClientInvalid)
+	testMailSendDaemonRefused(t, "a field it does not know", world.call(t, DaemonMethodMailSends, `{"folder":"sent"}`), ErrMailSendInvalid)
+	if len(listed) != 1 {
+		t.Fatalf("a refused call reached the list: %d", len(listed))
+	}
+	answerNothing = true
+	testMailSendDaemonRefused(t, "an empty answer", world.call(t, DaemonMethodMailSends, &DaemonMailSendsParams{Open: true}), ErrMailSendUnavailable)
+	if len(listed) != 2 || !listed[1].Open {
+		t.Errorf("the open list took %+v", listed)
+	}
 }
 
 // End to end over the composition's backends, the Sidecar's mail on MAIL-M7-17's client world: check_send is the check

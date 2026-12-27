@@ -165,6 +165,19 @@ func (self *AclState) eachRequestedGrant(source, destination AclSubject, now tim
 	}
 }
 
+// When the active rule of that id ends, 0 for none.
+func (self *AclState) harnessGrantEnd(id []byte) int64 {
+	if self == nil || len(id) == 0 {
+		return 0
+	}
+	for i := range self.rules {
+		if row := self.rules[i].row; bytes.Equal(row.GetRuleId(), id) {
+			return row.GetExpires()
+		}
+	}
+	return 0
+}
+
 // Decisions are signed over this request by a human channel. The
 // regular spend verifier checks the signer, pin and actual presence.
 func harnessGrantDecision(body *protocol.ApprovalDecision) bool {

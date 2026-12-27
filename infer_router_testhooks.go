@@ -10,6 +10,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 )
 
@@ -55,4 +56,36 @@ func NewInferRouterForTest(args *InferRouterForTestArgs) (InferRouter, error) {
 	}
 	router.setLocalEngine(args.Engine)
 	return router, nil
+}
+
+// Opens one call, as a router's Infer does.
+type InferOpenForTest = func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error)
+
+// router with around in front of each call, so a test can time a call, or answer it itself. The Harness still binds each
+// call to the catalog selection its agent's context was built from, so a model keeps its signed strength and settings.
+func NewInferRouterAroundForTest(router InferRouter, around func(ctx context.Context, request *InferRequest, open InferOpenForTest) (<-chan *InferEvent, error)) (InferRouter, error) {
+	bound, ok := router.(harnessSelectionRouter)
+	if !ok || around == nil {
+		return nil, errors.New("inference router for a test: a router that binds its selection, and what goes around a call")
+	}
+	return &inferAroundRouter{InferRouter: router, bound: bound, around: around}, nil
+}
+
+// See NewInferRouterAroundForTest.
+type inferAroundRouter struct {
+	InferRouter
+	bound  harnessSelectionRouter
+	around func(ctx context.Context, request *InferRequest, open InferOpenForTest) (<-chan *InferEvent, error)
+}
+
+// See InferRouter. The call goes through around.
+func (self *inferAroundRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
+	return self.around(ctx, request, self.InferRouter.Infer)
+}
+
+// See harnessSelectionRouter. The call goes through around, bound to its selection.
+func (self *inferAroundRouter) inferObserved(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
+	return self.around(ctx, request, func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
+		return self.bound.inferObserved(ctx, request, expected, observed)
+	})
 }

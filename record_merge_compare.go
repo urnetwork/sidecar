@@ -354,8 +354,9 @@ func (self *recordVaultMerge) readCompared(ctx context.Context) (*recordMergeCom
 	return compared, nil
 }
 
-// Whether the destination lacks the source's entry at a leaf, its body where keyed says that there still is one. The leaf
-// and the id are the reader's: it empties an entry's header once it has them (applyReadEntry).
+// Whether the destination lacks the source's entry at a leaf, its body where keyed says that there still is one: none is
+// carried of an entry that was dropped, or of an erasure that names nothing (erasesNothing). The leaf and the id are the
+// reader's: it empties an entry's header once it has them (applyReadEntry).
 func (self *recordMergeCompared) missing(ctx context.Context, leaf [sha256.Size]byte, entryId Id, keyed bool) (bool, error) {
 	held, err := self.held.has(ctx, leaf)
 	if err == nil && !held && !keyed {
@@ -401,7 +402,7 @@ func (self *recordVaultMerge) compare(ctx context.Context) (result *RecordVaultM
 		if entry.Header == nil || entry.State == RecordEntryLost || entry.State.KeyGone() {
 			continue
 		}
-		missing, err := compared.missing(ctx, entry.Leaf, entry.EntryId, entry.State != RecordEntryDropped)
+		missing, err := compared.missing(ctx, entry.Leaf, entry.EntryId, entry.State != RecordEntryDropped && !self.erasesNothing(entry))
 		if err != nil {
 			return nil, err
 		}
@@ -418,7 +419,7 @@ func (self *recordVaultMerge) compare(ctx context.Context) (result *RecordVaultM
 		return nil, err
 	}
 	err = self.carryDeposits(ctx, membership, func(header *StoredRecordHeader, entry *RecordDepositedEntry) error {
-		missing, err := compared.missing(ctx, header.LeafHash(), recordIdOf(header.Header.GetEntryId()), true)
+		missing, err := compared.missing(ctx, header.LeafHash(), recordIdOf(header.Header.GetEntryId()), header.Kind() != RecordKindErasure)
 		if err != nil {
 			return err
 		}

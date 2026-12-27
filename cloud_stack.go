@@ -7,14 +7,18 @@
 //
 //	holds    the cloud, account, region and kind, the plan's shape, machine type and disk, the resources' names, the
 //	         last of create's steps done, the invites minted and when the last one lapses, the VM's sidecar and safety
-//	         number once its boot line was read, the admission approval opened for it, and each device's CA
-//	         certificate fingerprint; never a key, a token, an invite or a credential
+//	         number once its boot line was read, the admission approval opened for it, each device's CA certificate
+//	         fingerprint, and while an enclave restarts the incarnation it replaces; never a key, a token, an invite
+//	         or a credential
 //	format   UTF-8 JSON, one object, "version": 1, at most CloudSettings.StackRecordMaxByteCount; a field this build does
 //	         not know makes it unreadable, so no write drops what a newer release wrote
 //	readers  the newest version a consented, untagged device of the member wrote (MemberHarnessConfigAuthority's
 //	         ConfigWriter); a version another writer pushed is passed over and alarmed, as enclaves/<id>.json is read
 //	claims   where no version counts, what a device of the member wrote that counts no longer: shown as nobody's word,
 //	         starting nothing (cloud_claim.go)
+//	removal  the removal of a device's access to the cloud alone reads fresh what that device wrote last while it was one
+//	         (FormerConfigWriter): the record says which devices the cloud trusts, and where it names its writer among
+//	         them, that one's access ends too. A compromised device's version is refused there as anywhere
 //	writes   one base-versioned write of the whole file on the version its read saw, a compare-and-set: of two devices
 //	         writing at once one lands and the other is refused CLOUD_CONFLICT and reads again
 
@@ -76,6 +80,8 @@ type CloudStackRecord struct {
 	StackId Id     `json:"stack_id"`
 	Cloud   string `json:"cloud"`
 	Kind    string `json:"kind"`
+	// An agents' enclave's name in its member's settings (enclaves/<id>.json), empty for every other kind.
+	Name string `json:"name,omitempty"`
 	// The plan the stack was made to.
 	Shape       string `json:"shape"`
 	Region      string `json:"region"`
@@ -114,6 +120,37 @@ type CloudStackRecord struct {
 	// The exact kind 19 request, kept through approval and resumption.
 	// The action alone is no proof that its spend succeeded.
 	EnclaveAction []byte `json:"enclave_action,omitempty"`
+	// The enclave's incarnation that B, the nonce, the action, the step and the VM's sidecar are for; absent for the
+	// first, which create makes.
+	Incarnation uint64 `json:"incarnation,omitempty"`
+	// While a restart or an image update is under way, the incarnation it replaces (cloud_enclave_restart.go,
+	// cloud_enclave_update.go); absent otherwise.
+	Prior *CloudStackPrior `json:"prior,omitempty"`
+}
+
+// The incarnation a restart replaces, as the record held it when it ran: what a restart the person denied puts back.
+type CloudStackPrior struct {
+	Incarnation     uint64 `json:"incarnation,omitempty"`
+	SidecarId       Id     `json:"sidecar_id"`
+	SafetyNumber    string `json:"safety_number"`
+	Bootstrap       []byte `json:"bootstrap"`
+	Nonce           []byte `json:"nonce"`
+	EnclaveAction   []byte `json:"enclave_action"`
+	InviteCount     int    `json:"invite_count"`
+	InviteExpiresMs int64  `json:"invite_expires_ms,omitempty"`
+	// The sidecar of the last boot line on the VM's console before the restart started it: what the next incarnation's
+	// lines come after.
+	BootSidecarId Id `json:"boot_sidecar_id"`
+	// An image update's: the stack as the replaced incarnation's VM has it, beside the next one's. Absent for a
+	// restart, which keeps the VM.
+	Resources *CloudStackResources `json:"resources,omitempty"`
+	// An image update's: that VM was given up for the next, so the enclave can no longer go on with it.
+	Taken bool `json:"taken,omitempty"`
+}
+
+// The number of the enclave incarnation the record's fields are for.
+func (self *CloudStackRecord) incarnation() uint64 {
+	return max(self.Incarnation, 1)
 }
 
 // Whether kind is one of the enclave kinds, whose VM the device admits only once its evidence verified.
@@ -139,8 +176,12 @@ func (self *CloudStackRecord) check(stackId Id, settings *CloudSettings) error {
 		return fmt.Errorf("%w: another stack's resources", ErrCloudStackUnreadable)
 	case self.Planned != nil && (self.Resources != nil || self.Planned.StackId != stackId || self.Planned.Cloud != self.Cloud || self.Planned.Region != self.Region):
 		return fmt.Errorf("%w: planned elsewhere", ErrCloudStackUnreadable)
+	case self.Planned != nil && self.Cloud == CloudGcp && !cloudGcpIsProjectId(self.Planned.Account):
+		return fmt.Errorf("%w: no project a create is under way in", ErrCloudStackUnreadable)
 	case settings.StackDeviceMaxCount < len(self.Devices):
 		return fmt.Errorf("%w: past %d devices", ErrCloudStackUnreadable, settings.StackDeviceMaxCount)
+	case self.Name != "" && self.Kind != CloudKindAgentsEnclave:
+		return fmt.Errorf("%w: a name on another kind", ErrCloudStackUnreadable)
 	case self.InviteCount < 0 || self.DataDiskGiB < 0 || self.MakingUntilMs < 0:
 		return fmt.Errorf("%w: a negative count", ErrCloudStackUnreadable)
 	case len(self.EnclaveAction) > 0 && self.EnclaveId == nil:
@@ -149,6 +190,14 @@ func (self *CloudStackRecord) check(stackId Id, settings *CloudSettings) error {
 		return fmt.Errorf("%w: an enclave's B on another kind", ErrCloudStackUnreadable)
 	case (self.EnclaveId == nil) != (len(self.Bootstrap) == 0) || (len(self.Bootstrap) == 0) != (len(self.Nonce) == 0):
 		return fmt.Errorf("%w: an enclave's id, B and nonce come together", ErrCloudStackUnreadable)
+	case self.EnclaveId == nil && (self.Incarnation != 0 || self.Prior != nil):
+		return fmt.Errorf("%w: an incarnation without an enclave", ErrCloudStackUnreadable)
+	case self.Prior != nil && (self.Resources == nil || self.Prior.SidecarId == (Id{}) || self.Prior.BootSidecarId == (Id{}) ||
+		len(self.Prior.Bootstrap) == 0 || len(self.Prior.Nonce) == 0 || max(self.Prior.Incarnation, 1) >= self.incarnation()):
+		return fmt.Errorf("%w: a restart of no earlier incarnation", ErrCloudStackUnreadable)
+	case self.Prior != nil && ((self.Prior.Resources == nil && self.Prior.Taken) ||
+		(self.Prior.Resources != nil && self.Prior.Resources.StackId != stackId)):
+		return fmt.Errorf("%w: an image update from another stack's VM", ErrCloudStackUnreadable)
 	}
 	return nil
 }
@@ -195,12 +244,14 @@ type CloudStackRead struct {
 	Record *CloudStackRecord
 	// Without a record, what a device wrote that counts no longer; nil for nothing.
 	Claim *CloudStackClaim
-	// the path's newest version, which a write is made on, whether it is a removal, and the vault read
-	base      uint64
-	isRemoved bool
-	vaultId   Id
-	memberId  Id
-	sidecarId Id
+	// the path's newest version, which a write is made on, the push that made it, zero for none (EvsPathWrite.IfPushId),
+	// whether it is a removal, and the vault read
+	base       uint64
+	basePushId Id
+	isRemoved  bool
+	vaultId    Id
+	memberId   Id
+	sidecarId  Id
 }
 
 // A stack's record as a device of the member wrote it that counts no longer: it was removed, say. Nobody has judged it
@@ -288,8 +339,16 @@ func (self *cloudVaultStackStore) place() (*enclaveSettingsPlace, error) {
 	return &enclaveSettingsPlace{authority: authority, sidecarId: sidecarId, memberId: memberId, vaultId: vaultId, vault: vault}, nil
 }
 
-// The stack's record as this sidecar reads it now: the newest version a member's device wrote.
+// The stack's record as this sidecar reads it now: the newest version a member's device wrote. A read that the vault's
+// other writers overtook is made again (evsReadAgain): what the person does with the stack would end on it.
 func (self *cloudVaultStackStore) Read(ctx context.Context, stackId Id) (*CloudStackRead, error) {
+	return evsReadAgain(ctx, self.settings.StackReadAttemptCount, func() (*CloudStackRead, error) {
+		return self.readOnce(ctx, stackId)
+	})
+}
+
+// One attempt of Read.
+func (self *cloudVaultStackStore) readOnce(ctx context.Context, stackId Id) (*CloudStackRead, error) {
 	place, err := self.place()
 	if err != nil {
 		return nil, err
@@ -302,7 +361,7 @@ func (self *cloudVaultStackStore) Read(ctx context.Context, stackId Id) (*CloudS
 	if walk == nil {
 		return read, nil
 	}
-	read.base, read.isRemoved = walk.newest.Version, walk.newest.Removed
+	read.base, read.basePushId, read.isRemoved = walk.newest.Version, walk.newest.PushId, walk.newest.Removed
 	if version := walk.taken; version == nil || version.Removed {
 		read.Claim = cloudStackClaimOf(walk)
 	} else if read.Record, err = self.recordAt(ctx, place, stackId, version, false); err != nil {
@@ -408,8 +467,8 @@ func (self *cloudVaultStackStore) recordAt(ctx context.Context, place *enclaveSe
 	return record, nil
 }
 
-// For inventory confirmation only a fresh authenticated history and its newest version count: one that has to be passed
-// over there answers nothing.
+// For inventory confirmation only a fresh authenticated history and its newest version count, a device of the member's or
+// one's since removed (the file's comment): one that has to be passed over there answers nothing.
 func (self *cloudVaultStackStore) readFresh(ctx context.Context, stackId Id) (*CloudStackRead, error) {
 	place, err := self.place()
 	if err != nil {
@@ -434,20 +493,27 @@ func (self *cloudVaultStackStore) readFresh(ctx context.Context, stackId Id) (*C
 	if version == nil {
 		return nil, ErrCloudStackUnreadable
 	}
-	read.base = version.Version
+	read.base, read.basePushId = version.Version, version.PushId
 	if version.Ignored {
 		return nil, ErrCloudStackUnreadable
 	}
-	if !place.authority.ConfigWriter(version.SignerSidecarId, place.memberId) {
+	stands := place.authority.ConfigWriter(version.SignerSidecarId, place.memberId)
+	if !stands && !place.authority.FormerConfigWriter(version.SignerSidecarId, place.memberId, version.AuthPosition) {
 		self.alarm(place.vaultId, version)
 		return nil, ErrCloudStackUnreadable
 	}
 	if version.Removed {
 		return read, nil
 	}
-	if read.Record, err = self.recordAt(ctx, place, stackId, version, true); err != nil {
+	record, err := self.recordAt(ctx, place, stackId, version, true)
+	if err != nil {
 		return nil, err
 	}
+	if !stands && !slices.ContainsFunc(record.Devices, func(device CloudStackDevice) bool { return device.SidecarId == version.SignerSidecarId }) {
+		// a removed device that left itself out: its access could stay open with nobody told
+		return nil, ErrCloudStackUnreadable
+	}
+	read.Record = record
 	return read, nil
 }
 
@@ -484,7 +550,7 @@ func (self *cloudVaultStackStore) Write(ctx context.Context, read *CloudStackRea
 	if place.vaultId != read.vaultId {
 		return nil, cloudRefusal(CloudCodeConflict, "a read of another vault")
 	}
-	write := &EvsPathWrite{Path: CloudStackPath(read.StackId), IfBaseVersion: &read.base}
+	write := &EvsPathWrite{Path: CloudStackPath(read.StackId), IfBaseVersion: &read.base, IfPushId: evsNamedPush(read.basePushId)}
 	var data []byte
 	if record != nil {
 		if record.StackId != read.StackId {
@@ -499,7 +565,7 @@ func (self *cloudVaultStackStore) Write(ctx context.Context, read *CloudStackRea
 	}
 	key := hex.EncodeToString(read.StackId[:])
 	testHookBarrier("cloud.stack.write.before", key)
-	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, insists: true})
 	testHookBarrier("cloud.stack.write.after", key)
 	var conflict *EvsPathConflictError
 	if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {
@@ -516,7 +582,7 @@ func (self *cloudVaultStackStore) Write(ctx context.Context, read *CloudStackRea
 		}
 	}
 	if result != nil && 0 < len(result.PathVersions) {
-		written.base = result.PathVersions[0]
+		written.base, written.basePushId = result.PathVersions[0], result.PushId
 	}
 	return written, nil
 }
@@ -585,5 +651,13 @@ func cloneCloudStackRecord(record *CloudStackRecord) *CloudStackRecord {
 	copied.Bootstrap = bytes.Clone(record.Bootstrap)
 	copied.Nonce = bytes.Clone(record.Nonce)
 	copied.EnclaveAction = bytes.Clone(record.EnclaveAction)
+	if record.Prior != nil {
+		prior := *record.Prior
+		prior.Bootstrap = bytes.Clone(record.Prior.Bootstrap)
+		prior.Nonce = bytes.Clone(record.Prior.Nonce)
+		prior.EnclaveAction = bytes.Clone(record.Prior.EnclaveAction)
+		prior.Resources = cloneCloudStackResources(record.Prior.Resources)
+		copied.Prior = &prior
+	}
 	return &copied
 }

@@ -46,6 +46,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -114,7 +115,7 @@ func (self *mailConfigEvsStore) ReadVersion(ctx context.Context, path string, ve
 
 // A removal through evs, held to ifVersion.
 func (self *mailConfigEvsStore) Remove(ctx context.Context, path string, ifVersion uint64) error {
-	_, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: []*EvsPathWrite{{Path: path, Remove: true, IfVersion: &ifVersion}}})
+	_, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: []*EvsPathWrite{{Path: path, Remove: true, IfVersion: &ifVersion}}, insists: true})
 	if errors.Is(err, ErrEvsPathMoved) || evsCreationConflict(err) {
 		return &MailStoreConflictError{Paths: []string{path}}
 	}
@@ -348,8 +349,8 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 	alarm := func(version *mailConfigVersion, reason MailConfigAlarmReason) {
 		self.alarm(name.path, &MailConfigAlarm{Reason: reason, SidecarId: version.SignerSidecarId, Version: version.Version, Burner: name.burner})
 	}
-	mayChange := func(signerSidecarId Id, record *mailConfigRecord) bool {
-		return self.authority != nil && self.authority.MayChangeRecord(signerSidecarId, record.mailboxRepoId)
+	mayChange := func(version *mailConfigVersion, record *mailConfigRecord) bool {
+		return self.authority != nil && self.authority.ChangedRecord(version.SignerSidecarId, record.mailboxRepoId, version.AuthPosition)
 	}
 	mayEnd := func(signerSidecarId Id, record *mailConfigRecord) bool {
 		return self.mayEndAdmin(name, signerSidecarId, record.creatorSidecarId)
@@ -408,7 +409,7 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 			newest := slices.Collect(maps.Values(run.signerVersions))
 			slices.SortFunc(newest, func(a *mailConfigVersion, b *mailConfigVersion) int { return cmp.Compare(a.Version, b.Version) })
 			for _, written := range newest {
-				if record == nil || mayChange(written.SignerSidecarId, record) || mayEnd(written.SignerSidecarId, record) {
+				if record == nil || mayChange(written, record) || mayEnd(written.SignerSidecarId, record) {
 					return nil, fmt.Errorf("%w: a writer that may change the record", ErrMailConfigReplayBound)
 				}
 				alarm(written, MailConfigAlarmSigner)
@@ -434,7 +435,7 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 				// whatever stood at the path when it was removed, one no reader honors too
 				record = nil
 			case !honored:
-			case !mayChange(version.SignerSidecarId, record):
+			case !mayChange(version, record):
 				alarm(version, MailConfigAlarmSigner)
 			case record.burner != nil:
 				// an owner's removal of a label: burned for good, never reissued (§15.9)
@@ -462,12 +463,12 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 				// a change to a life no reader honors
 				continue
 			}
-			if !mayChange(version.SignerSidecarId, record) {
+			if !mayChange(version, record) {
 				alarm(version, MailConfigAlarmSigner)
 				continue
 			}
 		} else if version != newestLife && record != nil &&
-			(record.removedForever || !mayChange(version.SignerSidecarId, record) && !mayEnd(version.SignerSidecarId, record)) {
+			(record.removedForever || !mayChange(version, record) && !mayEnd(version.SignerSidecarId, record)) {
 			// whatever it holds, it replaces no record
 			alarm(version, MailConfigAlarmRecreated)
 			continue
@@ -498,7 +499,7 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 				// a life over a record the lives before it left standing, or one this reader holds from a life evs
 				// no longer shows: only a device that may change that record replaces it, with what a later version
 				// of it could hold, and a label kept forever or burned is never made again
-				replaces := !record.removedForever && mayChange(version.SignerSidecarId, record) &&
+				replaces := !record.removedForever && mayChange(version, record) &&
 					record.mailboxRepoId == next.mailboxRepoId && (record.address != nil) == (next.address != nil)
 				if replaces && record.burner != nil {
 					replaces = record.burner.GetState() != protocol.MailBurnerState_MAIL_BURNER_BURNED
@@ -545,7 +546,8 @@ func mailConfigEntryOf(name *mailConfigName, replay *mailConfigReplay) *mailConf
 }
 
 // Reads the repo and brings the table up to it: see the file header. One Sync runs at a time, and a second waits
-// for the first. A path that fails to read fails the Sync, leaving the table as it was.
+// for the first. A read that fails fails the Sync, leaving the table as it was; a path that is read and does not open
+// leaves its own entry as it was.
 func (self *MailConfig) Sync(ctx context.Context) error {
 	select {
 	case self.syncToken <- struct{}{}:
@@ -553,6 +555,13 @@ func (self *MailConfig) Sync(ctx context.Context) error {
 		return ctx.Err()
 	}
 	defer func() { <-self.syncToken }()
+	defer self.syncEnds.Update(func(count uint64) uint64 { return count + 1 })
+	begin := func() uint64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.syncBeginCount += 1
+		return self.syncBeginCount
+	}()
 
 	zone, _, err := self.zone()
 	if err != nil {
@@ -600,6 +609,7 @@ func (self *MailConfig) Sync(ctx context.Context) error {
 	self.burnerEntries = nextBurnerEntries
 	self.syncedZone = zone
 	self.syncedTime = now
+	self.syncedBegin = begin
 	self.synced = true
 	self.missErr = nil
 	return nil
@@ -636,14 +646,21 @@ func (self *MailConfig) syncFamily(ctx context.Context, family string, held map[
 				continue
 			case errors.Is(err, ErrMailStoreTooLarge):
 				headVersion = 0
+			case mailStoreUnopened(err):
+				next[name.key] = self.unopenedEntry(name, entry)
+				continue
 			case err != nil:
 				return nil, err
 			}
-			if entry != nil && entry.standing && headVersion != 0 && entry.headVersion == headVersion && !entry.unfinished {
+			if entry != nil && entry.standing && !entry.unopened && !entry.unfinished && headVersion != 0 && entry.headVersion == headVersion {
 				next[name.key] = entry
 				continue
 			}
 			replayed, err := self.replayEntry(ctx, name, entry)
+			if mailStoreUnopened(err) {
+				next[name.key] = self.unopenedEntry(name, entry)
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -668,6 +685,10 @@ func (self *MailConfig) syncFamily(ctx context.Context, family string, held map[
 			continue
 		}
 		replayed, err := self.replayEntry(ctx, name, entry)
+		if mailStoreUnopened(err) {
+			next[key] = self.unopenedEntry(name, entry)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -676,6 +697,32 @@ func (self *MailConfig) syncFamily(ctx context.Context, family string, held map[
 		}
 	}
 	return next, nil
+}
+
+// The entry of a path with a version that does not open: held as it was, nil for a path this table never read, whose
+// lookups then answer ErrMailConfigUnopened (pathUnopened).
+func (self *MailConfig) unopenedEntry(name *mailConfigName, held *mailConfigEntry) *mailConfigEntry {
+	self.alarm(name.path, &MailConfigAlarm{Reason: MailConfigAlarmInvalid, Burner: name.burner})
+	entry := &mailConfigEntry{path: name.path}
+	if held != nil {
+		*entry = *held
+	}
+	entry.unopened = true
+	return entry
+}
+
+// ErrMailConfigUnopened where the newest versions of name's path do not open, so that a record which is not known to
+// take mail is not known to be gone either. Nil for a nil name.
+func (self *MailConfig) pathUnopened(name *mailConfigName) error {
+	if name == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if entry := self.entriesWithLock(name)[name.key]; entry != nil && entry.unopened {
+		return ErrMailConfigUnopened
+	}
+	return nil
 }
 
 // One path replayed into its table entry, nil for none; a path past the replay bound is kept as unreadable, so it
@@ -792,6 +839,15 @@ func (self *MailConfig) unfinished(name *mailConfigName) error {
 	return nil
 }
 
+// Why name's record is not known, where it does not open (pathUnopened) or is not read to its first version yet
+// (unfinished): a lookup that finds nothing then says nothing of the recipient.
+func (self *MailConfig) pathUnread(name *mailConfigName) error {
+	if err := self.pathUnopened(name); err != nil {
+		return err
+	}
+	return self.unfinished(name)
+}
+
 // What a held record answers a lookup with at now: known while policy grants its creator the alias's listen and,
 // for a burner, while its label is live.
 func (self *MailConfig) lookupOf(name *mailConfigName, record *mailConfigRecord) *MailAddressLookup {
@@ -832,9 +888,9 @@ func (self *MailConfig) heldMailbox(recipient MailRecipient) Id {
 
 // Where a recipient's mail goes (§15.8): Known with the mailbox's repo, or unknown, which burned and paused labels,
 // records policy no longer grants, and recipients of another zone all are. A miss asks for one more Sync when the
-// last is older than MissRefreshInterval; an error is that Sync's, ErrMailConfigNotSynced before the first, or
-// ErrMailConfigReplayUnfinished for a record not read to its first version yet, and a receiver answers it as a
-// temporary failure.
+// last is older than MissRefreshInterval; an error is that Sync's, ErrMailConfigNotSynced before the first,
+// ErrMailConfigReplayUnfinished for a record not read to its first version yet, or ErrMailConfigUnopened for one that
+// does not open, and a receiver answers it as a temporary failure.
 func (self *MailConfig) Resolve(ctx context.Context, recipient MailRecipient) (*MailAddressLookup, error) {
 	name, ok := self.recipientName(recipient)
 	record, synced := (*mailConfigRecord)(nil), false
@@ -855,42 +911,113 @@ func (self *MailConfig) Resolve(ctx context.Context, recipient MailRecipient) (*
 		return lookup, nil
 	}
 	// one Sync for the misses of an interval: the rest take the table as it is, and that Sync's error while it failed
-	due, missErr := func() (bool, error) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		now := self.clock.Now()
-		last := self.syncedTime
-		if last.Before(self.missTime) {
-			last = self.missTime
-		}
-		if (self.synced || !self.missTime.IsZero()) && 0 < self.settings.MissRefreshInterval && now.Sub(last) < self.settings.MissRefreshInterval {
-			return false, self.missErr
-		}
-		self.missTime = now
-		return true, nil
-	}()
-	if !due {
+	wait, missErr := self.takeMissSync()
+	if 0 < wait {
 		if missErr == nil {
-			missErr = self.unfinished(name)
+			missErr = self.pathUnread(name)
 		}
 		return lookup, missErr
 	}
-	if err := self.Sync(ctx); err != nil {
-		if !synced {
-			err = fmt.Errorf("%w: %w", ErrMailConfigNotSynced, err)
-		}
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.missErr = err
-		}()
+	if err := self.syncMiss(ctx, synced); err != nil {
 		return lookup, err
 	}
 	if name, ok = self.recipientName(recipient); !ok {
 		return lookup, nil
 	}
 	record, _ = self.heldRecord(name)
-	return self.lookupOf(name, record), self.unfinished(name)
+	if lookup = self.lookupOf(name, record); lookup.Known {
+		return lookup, nil
+	}
+	return lookup, self.pathUnread(name)
+}
+
+// The interval's one Sync for a miss: 0 for the caller that takes it, which then calls syncMiss, else how long until
+// the next is due, with the last one's error while it failed.
+func (self *MailConfig) takeMissSync() (time.Duration, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.clock.Now()
+	last := self.syncedTime
+	if last.Before(self.missTime) {
+		last = self.missTime
+	}
+	if self.synced || !self.missTime.IsZero() {
+		if wait := self.settings.MissRefreshInterval - now.Sub(last); 0 < self.settings.MissRefreshInterval && 0 < wait {
+			return wait, self.missErr
+		}
+	}
+	self.missTime = now
+	return 0, nil
+}
+
+// The Sync takeMissSync gave the caller, its error kept for the interval's other misses.
+func (self *MailConfig) syncMiss(ctx context.Context, synced bool) error {
+	err := self.Sync(ctx)
+	if err == nil {
+		return nil
+	}
+	if !synced {
+		err = fmt.Errorf("%w: %w", ErrMailConfigNotSynced, err)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.missErr = err
+	return err
+}
+
+// How many Syncs have begun: what a caller notes at an event, so that resolveSince's miss is read after it.
+func (self *MailConfig) syncCount() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.syncBeginCount
+}
+
+// Resolve for an answer that lasts, as a receiver's 550 does: a recipient that is not known is unknown only by a Sync
+// begun after syncCount was noted, or by a record that says it is gone for good. A miss still starts at most one Sync
+// each MissRefreshInterval, whoever asks: the others wait for the next that is due, so a table read before a name was
+// made never refuses it. An error, that Sync's or ctx's, answers nothing about the recipient.
+func (self *MailConfig) resolveSince(ctx context.Context, recipient MailRecipient, syncCount uint64) (*MailAddressLookup, error) {
+	for {
+		_, syncEnd := self.syncEnds.Get()
+		// read before the record, which is then at least as fresh
+		syncedBegin, synced := func() (uint64, bool) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.syncedBegin, self.synced
+		}()
+		lookup := &MailAddressLookup{}
+		name, ok := self.recipientName(recipient)
+		if ok {
+			if record, _ := self.heldRecord(name); record != nil {
+				lookup = self.lookupOf(name, record)
+				if lookup.Known || record.burnedForGood(self.clock.Now()) {
+					return lookup, nil
+				}
+			}
+		} else if synced {
+			// the network's row, which no Sync reads, says it is no recipient of this mailcfg
+			return lookup, nil
+		}
+		if syncCount < syncedBegin {
+			return lookup, self.pathUnread(name)
+		}
+		wait, missErr := self.takeMissSync()
+		if 0 < wait {
+			if missErr != nil {
+				return lookup, missErr
+			}
+			select {
+			case <-ctx.Done():
+				return lookup, ctx.Err()
+			case <-syncEnd:
+			case <-self.clock.After(wait):
+			}
+			continue
+		}
+		if err := self.syncMiss(ctx, synced); err != nil {
+			return lookup, err
+		}
+	}
 }
 
 // Every address record a reader honors, by address, each Known only while policy grants its creator: what
@@ -933,7 +1060,7 @@ func (self *MailConfig) groupInboxes(repos []*protocol.AclRepo) (map[Id]bool, er
 		}
 	}
 	for _, entry := range self.addressEntries {
-		if entry.unreadable || entry.standing && entry.record == nil {
+		if entry.unreadable || entry.unopened || entry.standing && entry.record == nil {
 			return nil, ErrMailConfigNotSynced
 		}
 		if record := entry.record; record != nil && record.address.GetKind() == protocol.MailAddressKind_MAIL_ADDRESS_GROUP {

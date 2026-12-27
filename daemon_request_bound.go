@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension
 
 // A control request's bound (§5.8; QD-518): SidecarLocalSettings.RequestTimeout of the request's own work, on the
 // daemon's clock. Time the request waits on a person is outside it: from a person wait's start to its end
@@ -6,7 +6,12 @@
 // under way ends it runs on with what that work left of it, expiring at once where nothing is left. The daemon's
 // presence prompt is such a wait (daemon_presence.go), whether it runs on the handler's goroutine or on a held act's
 // run for the call that drives the act (daemon_approvals.go). infer.run waits for a model in the same way
-// (infer_daemon.go). Once the bound expired or its request ended, a wait changes nothing.
+// (infer_daemon.go). A wait with an end of its own stands outside it too, as a save's whose base is held (pauseRequest,
+// request_pause.go). Once the bound expired or its request ended, a wait changes nothing.
+//
+// Whoever asked bounds the call too, as ur and an app do, and would give up on a request that only waits. So a control
+// session is told when the bound of its request stands still and when it runs on (DaemonNotifyRequestWaits), and the
+// caller's own timeout, which counts the same work, stands still with it (WithRequestTimeout, request_timeout.go).
 //
 // Safe for concurrent use.
 
@@ -38,6 +43,13 @@ type daemonRequestBound struct {
 	stop func() bool
 	// the bound expired or its request ended: nothing runs it again
 	done bool
+	// hears whether the bound stands still, nil for nobody
+	tell func(waiting bool)
+
+	// one telling at a time, so the last one says how the bound stands
+	tellLock sync.Mutex
+	// what tell heard last
+	told bool
 }
 
 // The bound of a request on clock: timeout of its own work, past which expire is called, once, unless the request ends
@@ -46,6 +58,43 @@ func newDaemonRequestBound(clock Clock, timeout time.Duration, expire func()) *d
 	bound := &daemonRequestBound{clock: clock, timeout: timeout, expire: expire}
 	bound.run()
 	return bound
+}
+
+// When the bound expires unless a wait or the request's end comes first, false while it stands still or is over.
+func (self *daemonRequestBound) expireAt() (time.Time, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.done || 0 < self.waits {
+		return time.Time{}, false
+	}
+	return self.runAt.Add(self.timeout - self.counted), true
+}
+
+// Has tell hear each time the bound comes to stand still and each time it runs on, one call at a time. Called before the
+// request's work begins.
+func (self *daemonRequestBound) tellWaits(tell func(waiting bool)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.tell = tell
+}
+
+// Tells how the bound stands now, where that is not what was told last and the request goes on.
+func (self *daemonRequestBound) tellStanding() {
+	self.tellLock.Lock()
+	defer self.tellLock.Unlock()
+	tell, waiting := func() (func(waiting bool), bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.done {
+			return nil, false
+		}
+		return self.tell, 0 < self.waits
+	}()
+	if tell == nil || waiting == self.told {
+		return
+	}
+	self.told = waiting
+	tell(waiting)
 }
 
 // Runs the bound on with what the request's own work left of it, unless it ended or a wait is under way: its expiry is
@@ -122,6 +171,7 @@ func (self *daemonRequestBound) personWait() func() {
 	if stop != nil {
 		stop()
 	}
+	self.tellStanding()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -133,6 +183,7 @@ func (self *daemonRequestBound) personWait() func() {
 			}()
 			if last {
 				self.run()
+				self.tellStanding()
 			}
 		})
 	}
@@ -159,7 +210,8 @@ type daemonRequestBoundKey struct{}
 
 // ctx, carrying bound as its request's, nil for none.
 func withDaemonRequestBound(ctx context.Context, bound *daemonRequestBound) context.Context {
-	return context.WithValue(ctx, daemonRequestBoundKey{}, bound)
+	ctx = context.WithValue(ctx, daemonRequestBoundKey{}, bound)
+	return withRequestPause(ctx, func() func() { return daemonPersonWait(ctx) })
 }
 
 // The bound of the request ctx carries, nil for none.
@@ -177,22 +229,4 @@ func daemonPersonWait(ctx context.Context) func() {
 		return func() {}
 	}
 	return bound.personWait()
-}
-
-// Starts a wait on the person within the call: its bound stands still, and the context ends with the caller's session,
-// so nothing asks a person who left. Both until the returned function is called, once.
-func (self *DaemonCall) PersonWait(ctx context.Context) (context.Context, func()) {
-	waitCtx, cancel := context.WithCancel(ctx)
-	resume := daemonPersonWait(ctx)
-	go func() {
-		select {
-		case <-self.SessionDone:
-			cancel()
-		case <-waitCtx.Done():
-		}
-	}()
-	return waitCtx, func() {
-		cancel()
-		resume()
-	}
 }

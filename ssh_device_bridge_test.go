@@ -7,12 +7,14 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/connect"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Deny a raw pipe, an expired or foreign principal and another binding's
@@ -93,5 +95,91 @@ func TestSshDeviceBridgeAuthenticatesPeer(t *testing.T) {
 		if same != (err == nil) {
 			t.Fatalf("matching principal %t: %v", same, err)
 		}
+	}
+}
+
+// Another device's entry reaches this one as it opens its own key: on its way to another device or to an enclave's room,
+// as it dials for an app, as its person asks another member for the agents on theirs, and as a session comes in. The key
+// stands under that entry too, so each waits for it. None of them may tell the person that the key was refused.
+func TestSshOwnKeyFollowsConfig(t *testing.T) {
+	device, net, client, transport := newTestSshRegistration(t)
+	keys := testSshComponent(t, device)
+	laptop := net.admitRemoteHarnessDevice("laptop")
+	if err := transport.publish(); err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	client.position = NewMonitorValue(net.n)
+	client.stopped = NewMonitorValue[*ConfigForkError](nil)
+	own := device.Identity().SidecarId
+	for name, use := range map[string]func(ctx context.Context) error{
+		"an attach": func(ctx context.Context) error {
+			local, err := device.followedSshIdentity(ctx)
+			if err == nil && local.device != own {
+				t.Errorf("the key is %s's", local.device)
+			}
+			return err
+		},
+		"a room's host key": func(ctx context.Context) error {
+			_, err := (&enclaveBrokerSource{device: device}).hostKeyRoute(ctx)
+			return err
+		},
+		"an app's dial": func(ctx context.Context) error {
+			host := &appSshHost{ctx: ctx, core: device, links: struct{ PageOverlayLinks }{}, settings: DefaultPageOverlaySettings()}
+			_, err := host.open(ctx, net.networkId, own, nil)
+			return err
+		},
+		"a look at a request": func(ctx context.Context) error {
+			_, err := device.AskHarnessManagement(ctx, laptop.sidecarId, time.Time{})
+			return err
+		},
+		"a request": func(ctx context.Context) error {
+			return device.RequestHarnessManagement(ctx, laptop.sidecarId, time.Now().Add(time.Hour))
+		},
+		"a granted request": func(ctx context.Context) error {
+			_, _, err := device.requestedDeviceManagement(ctx, "device:"+laptop.sidecarId.String())
+			return err
+		},
+		"a session that comes in": func(ctx context.Context) error {
+			binding := &sshDeviceBridge{ctx: ctx, network: net.networkId, owner: device}
+			_, err := binding.accept(ctx, connect.BridgePrincipal{
+				Subject: connect.Id(laptop.sidecarId), Network: connect.Id(net.networkId), NotAfter: time.Now().Add(time.Minute),
+			})
+			return err
+		},
+	} {
+		used := make(chan error, 1)
+		func() {
+			// a check of the member's scope holds the enrollment for a moment, which this device's key waits for
+			device.enrollLock.Lock()
+			defer device.enrollLock.Unlock()
+			go func() { used <- use(t.Context()) }()
+			awaitTestParked(t, name+" while the enrollment is held", "select", "sidecar.recordLockContext", used)
+			client.noteHint(net.n + 1)
+		}()
+		awaitTestParked(t, name+" while an entry is on its way", "select", "sidecar.(*ConfigClient).waitApplied", used)
+		net.registerRemoteHarnessKey(laptop, name, bridge.KeyPurpose_KEY_PURPOSE_SSH)
+		if err := transport.publish(); err != nil {
+			t.Fatal(err)
+		}
+		client.position.Set(net.n)
+		if err := <-used; errors.Is(err, ErrSshDeviceKeyRefused) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A device proves an enclave's host key with the SSH key it registered. One that has made none is told that, and not that
+// its store lacks a file.
+func TestEnclaveHostKeyRefusesADeviceThatMadeNoSshKey(t *testing.T) {
+	device, net, client, _ := newTestSshRegistration(t)
+	client.position = NewMonitorValue(net.n)
+	client.stopped = NewMonitorValue[*ConfigForkError](nil)
+	testSshComponent(t, device)
+	route, err := (&enclaveBrokerSource{device: device}).hostKeyRoute(t.Context())
+	if route != nil || !errors.Is(err, ErrSshDeviceKeyRefused) || errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("a device with no SSH key: %+v, %v", route, err)
 	}
 }

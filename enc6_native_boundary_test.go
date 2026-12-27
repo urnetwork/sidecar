@@ -24,11 +24,22 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
+// Requires a namespace whose one interface that is up is its loopback. A kernel with tunnel support lists its fallback
+// tunnel devices in every new namespace, down, and those carry nothing.
 func requireEnc6BoundaryLoopback(t *testing.T) {
 	t.Helper()
 	ifs, err := net.Interfaces()
-	if err != nil || len(ifs) != 1 || ifs[0].Flags&(net.FlagLoopback|net.FlagUp) != net.FlagLoopback|net.FlagUp {
-		t.Fatalf("run the ENC-6 companion in a loopback-only network namespace: %v, %v", ifs, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := []net.Interface{}
+	for _, one := range ifs {
+		if one.Flags&net.FlagUp != 0 {
+			up = append(up, one)
+		}
+	}
+	if len(up) != 1 || up[0].Flags&net.FlagLoopback == 0 {
+		t.Fatalf("run the ENC-6 companion in a loopback-only network namespace: %v", up)
 	}
 }
 
@@ -102,7 +113,9 @@ func testEnc6CandidateAdmissionRefusesPersistentDisk(t *testing.T, cloud string)
 		t.Fatalf("start fake cloud replacement: %+v, %v", status, err)
 	}
 
-	// A network indexer enclave is tagged and not a member device. Bit 3 applies to an agents' enclave.
+	// A network indexer enclave is tagged and not a member device. Bit 3 applies to an agents' enclave. The policy's own
+	// tags of these names are not the derived atoms an enclave's admission names (QD-1531), so the disk's bit rides on
+	// neither.
 	replacement := network.Device(vm.VmId, sidecar.Id{})
 	expires := network.Clock().Now().Add(time.Hour).UnixMilli()
 	const persistentDisk = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK)

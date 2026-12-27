@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -61,6 +62,12 @@ func (self *Sidecar) OpenStorageWholeGkmDestination(source StorageStoreRef, dest
 	if adopted == nil || !state.OnChain(adopted) || !bytes.Equal(source.GenesisSha256, destination.GenesisSha256) {
 		return nil, fmt.Errorf("%w: the destination has not adopted the verified source log", ErrStorageMigrationIncomplete)
 	}
+	return self.storageWholeGkmClient(state, destination, repoId)
+}
+
+// The GKM endpoint of a whole move's store under an admin scope on repoId, which state, the verified log both stores
+// hold, gives this device.
+func (self *Sidecar) storageWholeGkmClient(state *ConfigState, store StorageStoreRef, repoId Id) (*GkmApi, error) {
 	identity := self.currentIdentity()
 	if identity == nil {
 		return nil, ErrStorageRefused
@@ -73,7 +80,7 @@ func (self *Sidecar) OpenStorageWholeGkmDestination(source StorageStoreRef, dest
 	if !access.Rights.Has(AclEvsAdmin) {
 		return nil, ErrStorageRefused
 	}
-	handle := self.StoreHandle(destination)
+	handle := self.StoreHandle(store)
 	if err := handle.Err(); err != nil {
 		return nil, err
 	}
@@ -102,10 +109,6 @@ func (self *Sidecar) storageWholeGkmSource(source StorageStoreRef) (storageHeldG
 		(source.Mode != StorageModeIsland && source.Mode != StorageModeNetwork) {
 		return nil, nil, fmt.Errorf("%w: raw GKM objects of a source this device does not hold", ErrStorageMigrationIncomplete)
 	}
-	anchor, err := self.Anchor()
-	if err != nil {
-		return nil, nil, err
-	}
 	storage := self.storageComponent()
 	if storage == nil {
 		return nil, nil, ErrStorageStoreUnreachable
@@ -114,32 +117,50 @@ func (self *Sidecar) storageWholeGkmSource(source StorageStoreRef) (storageHeldG
 	if !ok || service.NetworkId() != identity.NetworkId {
 		return nil, nil, ErrStorageStoreUnreachable
 	}
+	state, err := self.storageWholeSourceState(source)
+	if err != nil {
+		return nil, nil, err
+	}
+	return service, state, nil
+}
+
+// The confirmed, independently anchored log of a whole move's source, verified by this device's follower, which must
+// be an Owner's device in it.
+func (self *Sidecar) storageWholeSourceState(source StorageStoreRef) (*ConfigState, error) {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil, ErrStorageRefused
+	}
+	anchor, err := self.LogAnchor()
+	if err != nil {
+		return nil, err
+	}
 	follower := self.ConfigFollower()
 	if follower == nil {
-		return nil, nil, ErrStorageRefused
+		return nil, ErrStorageRefused
 	}
 	client := follower.Client()
 	if client == nil {
-		return nil, nil, ErrStorageRefused
+		return nil, ErrStorageRefused
 	}
 	if len(source.GenesisSha256) != sha256.Size || !bytes.Equal(client.args.GenesisChain[:], source.GenesisSha256) {
-		return nil, nil, ErrSidecarAnchorMismatch
+		return nil, ErrSidecarAnchorMismatch
 	}
 	state := client.State()
 	if state == nil {
-		return nil, nil, fmt.Errorf("%w: the source's current policy has not been verified", ErrStorageMigrationIncomplete)
+		return nil, fmt.Errorf("%w: the source's current policy has not been verified", ErrStorageMigrationIncomplete)
 	}
 	if err := anchor.Check(source.GenesisSha256, state.Pin()); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	signer := ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: identity.SidecarId}
 	_, owner := state.anyMemberDevice([]ConfigSigner{signer}, self.clock.Now().UnixMilli(), func(_, _ Id, role bridge.MemberRole) bool {
 		return role == bridge.MemberRole_MEMBER_ROLE_OWNER
 	})
 	if !owner {
-		return nil, nil, ErrStorageRefused
+		return nil, ErrStorageRefused
 	}
-	return service, state, nil
+	return state, nil
 }
 
 // Reads one small GKM metadata object and verifies it against the held snapshot.
@@ -160,6 +181,11 @@ func readStorageGkmMetadata(ctx context.Context, snapshot StorageExportObjects, 
 		return fmt.Errorf("%w: invalid GKM metadata %s", ErrStorageMigrateMismatch, object.Key)
 	}
 	return nil
+}
+
+// A source that lists members' recovery wraps by group alone, one prefix a member, rather than every member's at once.
+type storageGkmRecoveryPrefixes interface {
+	recoveryPrefixes(groupId Id) []string
 }
 
 // Visits a repo's GKM objects in upload order. With a nil visitor, verifies every listed object's bytes before
@@ -265,6 +291,14 @@ func VisitStorageGkmRepoObjects(ctx context.Context, snapshot StorageExportObjec
 			return err
 		}
 		const recoveryPrefix = "gkm/recovery/"
+		if source, ok := snapshot.(storageGkmRecoveryPrefixes); ok {
+			for _, prefix := range source.recoveryPrefixes(groupId) {
+				if err := walk(prefix, visit); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		return walk(recoveryPrefix, func(object *StorageObject) error {
 			parts := strings.SplitN(strings.TrimPrefix(object.Key, recoveryPrefix), "/", 3)
 			if len(parts) == 3 && parts[1] == group {
@@ -298,6 +332,16 @@ func NewStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi) Stor
 	}
 }
 
+// The destination held the repo before and still deletes the copy it gave away: the move waits as it stands, and goes
+// on once it is started again after that (§11.13.1's again row).
+var errStorageWholeStillFreeing = errors.New("storage: the store still deletes the copy of this repo it gave away earlier, start the move again in a minute")
+
+// Whether a whole move's place is refused only because api's gate does not hold the log it adopted just now: it knows
+// none of the network's state yet, and answers the exchange 503, or an older one that lacks the repo.
+func storageWholePlaceLagging(err error) bool {
+	return storageMergePlaceLagging(err) || errors.Is(err, errEvsNoServiceToken) && !sidecarServiceTokenRefusalOf(err).final
+}
+
 // Reserves a fresh destination for a whole move before any ordinary arrival route can
 // write to it. The driver persists this choice before the request and binds the frozen source before copying.
 func (self *EvsRepo) PlaceWholeMigration(ctx context.Context, migrationId Id) error {
@@ -306,7 +350,22 @@ func (self *EvsRepo) PlaceWholeMigration(ctx context.Context, migrationId Id) er
 	}
 	call := evsPlaceCall(self.repoId)
 	call.path += "?migration=whole-" + evsUrlId(migrationId)
-	return self.callLifecycle(ctx, call)
+	// the destination adopted the log just now, which its gate may not hold yet
+	call.tokenOnce = true
+	err := self.callFreshAdmin(ctx, call, storageWholePlaceLagging)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY) {
+		return fmt.Errorf("%w: %w", errStorageWholeStillFreeing, err)
+	}
+	return err
+}
+
+// Gives back the place that PlaceWholeMigration keeps under migrationId, for a repo that the move leaves in its source, a
+// store of mode keptIn: the destination answers for the repo as one that moved there, and frees what was copied.
+func (self *EvsRepo) GiveBackWholeMigration(ctx context.Context, migrationId Id, keptIn protocol.EvsStoreMode) error {
+	if migrationId == (Id{}) {
+		return ErrStorageMigrationState
+	}
+	return storageMigrateMove(ctx, self.client, migrationId, self.repoId, protocol.EvsRepoState_EVS_REPO_MOVED, keptIn)
 }
 
 // Ties the destination arrival to the exact group floor and form inventory read from

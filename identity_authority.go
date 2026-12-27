@@ -15,7 +15,9 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
+	"slices"
 	"sync"
 	"time"
 
@@ -55,6 +57,9 @@ type SidecarRecoveryWindow struct {
 	// Whether a recovery-key signature opened it (§5.6's signers row): every window's, since nothing else opens one
 	// (QD-1034).
 	RecoverySigned bool
+	// activated: the log reversed it since. This device refused the activation, holding a veto, and applies it only now,
+	// with the reversal (§7.9's precedence row).
+	Reversed bool
 }
 
 // The states SidecarRecoveryWindow.State takes.
@@ -96,8 +101,8 @@ type SidecarAuthorityEntry struct {
 	// A STATEMENT's Signed as carried, and its signers as §6.9 reads them. Nil for a BASE or a TICK.
 	Signed  *bridge.Signed
 	Signers []ConfigSigner
-	// Whether the statement applied. A verifier that refuses an entry api sequenced forks there (§6.4), and the
-	// entry carries no verdict.
+	// Whether the entry applied. A statement or tick every verifier refuses keeps its position and its place in the
+	// chain, and the log goes on past it (config_apply.go, FS-102).
 	Applied bool
 	// Set for an entry past a hold (config_held.go): the authority took the people and devices in Effects from what it
 	// answers and nothing else, its Pin stays where the hold is, and it judges the entry itself once this version is
@@ -115,10 +120,22 @@ type SidecarAuthorityEntry struct {
 	AdmissionCap   int
 	// The AdminSet's members after the entry, whose devices admissions_near_cap alarms.
 	AdminMemberIds []Id
+	// This reader was away past the holder's retention point, so its log starts again at Pin: the entries between never
+	// come here, and what they brought is read from the state. Kind is BASE, and Effects, Windows and VoidedBindings are
+	// empty.
+	Landed bool
 }
 
-// Called once per applied entry, in log order, on the follower's goroutine. It must not block or call back into the
-// authority's writer.
+// Whether the entry admits sidecarId by a recovery this device refused and applies only with its reversal: its person was
+// told of the refusal and the device is revoked, so nothing asks about it again (§7.9's precedence row).
+func (self *SidecarAuthorityEntry) admitsReversed(sidecarId Id) bool {
+	return slices.ContainsFunc(self.Windows, func(window SidecarRecoveryWindow) bool {
+		return window.Reversed && window.SidecarId != nil && *window.SidecarId == sidecarId
+	})
+}
+
+// Called once per applied entry, in log order, and once where the log starts again further on (Landed), on the
+// follower's goroutine. It must not block or call back into the authority's writer.
 type SidecarAuthorityEntryFunction func(entry *SidecarAuthorityEntry)
 
 // §7.9's state as a device act reads it (C-10). TEAM-M2-10 implements it over ConfigState; sidecartest.FakeAuthority
@@ -145,10 +162,20 @@ type SidecarAuthority interface {
 	// What a compromise revocation of targetId from sinceN parks and voids, and what stands: ConfigState's cascade
 	// closure and CascadePlan, as DeviceRevokePlan's items.
 	Cascade(targetId Id, sinceN uint64) ([]DeviceRevokeItem, error)
-	// The first entry timed at or after lostAt, and its time, from the retained entries; false when none is.
+	// The first entry timed at or after lostAt, and its time, from the retained entries; false when none is. Where they
+	// don't reach back to lostAt, a position no later than that entry's, with no time.
 	ProposedSince(lostAt time.Time) (n uint64, at time.Time, ok bool)
 	// Calls callback with each entry applied from now on; the answer removes it.
 	AddEntryCallback(callback SidecarAuthorityEntryFunction) func()
+}
+
+// An authority that can follow the log on demand. TEAM-M2-10's adapter implements it over its
+// ConfigClient's follow, and a Hello from a peer the state does not name asks it once. An authority
+// without it is not caught up.
+type SidecarAuthorityCatchUp interface {
+	// Applies what api serves now, answering once that is applied or ctx ends. The state that moved is
+	// read again through SidecarAuthority, never through this.
+	CatchUp(ctx context.Context) error
 }
 
 // One of §7.9's IndexerSet designations naming a device that stands: not retired.
@@ -226,6 +253,18 @@ type sidecarAuthorities struct {
 	authority SidecarAuthority
 	// raised at each install and removal, for a watcher that follows the newest
 	changes uint64
+	// closed at the next install or removal, nil until a watcher asks for it
+	changed chan struct{}
+}
+
+// Makes authority the installed one, nil for none, and wakes who watches.
+func (self *sidecarAuthorities) replaceWithLock(authority SidecarAuthority) {
+	self.authority = authority
+	self.changes += 1
+	if self.changed != nil {
+		close(self.changed)
+		self.changed = nil
+	}
 }
 
 // Installs authority as the network's verified state, which every admission gate asks, replacing any before; the
@@ -242,8 +281,7 @@ func (self *Sidecar) setAuthority(authority SidecarAuthority) func() {
 	func() {
 		self.authorities.stateLock.Lock()
 		defer self.authorities.stateLock.Unlock()
-		self.authorities.authority = authority
-		self.authorities.changes += 1
+		self.authorities.replaceWithLock(authority)
 	}()
 	var once sync.Once
 	return func() {
@@ -254,8 +292,7 @@ func (self *Sidecar) setAuthority(authority SidecarAuthority) func() {
 				if self.authorities.authority != authority {
 					return false
 				}
-				self.authorities.authority = nil
-				self.authorities.changes += 1
+				self.authorities.replaceWithLock(nil)
 				return true
 			}()
 			if removed {
@@ -263,6 +300,17 @@ func (self *Sidecar) setAuthority(authority SidecarAuthority) func() {
 			}
 		})
 	}
+}
+
+// The installed authority, nil for none, and what closes once another is installed or this one is removed. A device's
+// authority goes and comes with its config follower, which a Community device builds anew once it reaches its store.
+func (self *Sidecar) watchAuthority() (SidecarAuthority, <-chan struct{}) {
+	self.authorities.stateLock.Lock()
+	defer self.authorities.stateLock.Unlock()
+	if self.authorities.changed == nil {
+		self.authorities.changed = make(chan struct{})
+	}
+	return self.authorities.authority, self.authorities.changed
 }
 
 // The installed authority, nil for none.

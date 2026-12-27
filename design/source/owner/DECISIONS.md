@@ -2765,6 +2765,7 @@ The design-records track for §15 and §16 folded the answers below on 2026-11-1
     - Cost: one statement type, reserved in signed.proto before §7.9's records froze; api learns that a decision reached that sidecar; one log entry a decision, inside the daily statement limit.
     - Not taken: (2) a new entry kind in the approver's directory stream, team networks only, where every admitted sidecar, agents included, reads approver, requester and hashes; (3) grant-shaped decisions only, so cloud agents lose per-action approval and, once a run is tainted, send no mail and set no DNS at all.
     - Raised by the build (plan-RECORD; the build's ledger, QD-013).
+    - Followed 2026-12-24 by the build: the requester, which alone opens the delivery, files the answer as a copy in the member's own vault, where the member's other devices look, so an admin's refusal or cancel takes the card off all of them; the sealed answer pads to a multiple of 1,024 B (§16.8, §8.8).
 
 448. **Every run of a harness process takes the union of that process's runs' taint, and the residual is stated (option 1, the recommendation, accepted with the build's owner items in bulk on 2026-11-06).**
     - Question: run identity rests on hook events any same-uid process can forge (§16.6), so a tainted agent could open a fresh run by a forged SessionStart and then forge the PermissionRequest owner decision 142 exists to refuse, and no FS row tried it.
@@ -6038,6 +6039,23 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 - **`ur proxy`: "Not until its spec is in"**, as recommended. It has no command and no test in version 0 unless the owner's command sketch is added (owner decision 265). Not taken: adding the sketch now; dropping it.
 - **Not asked:** the Team price the tests follow, which UI-16 had settled (2026-11-26), and where the tests live, which "end to end tests are in go only" settles: `server/sidecare2e`.
 
+## The owner's answers of 2026-12-22 and 2026-12-23 during the end-to-end build
+
+These answer questions that building and running the tests of INTEGRATION.md's section 10 raised. The owner answered the first ones one at a time, each by the option in quotation marks, and then gave a standing word for the rest. They apply decisions already in this document, so they carry no number. INTEGRATION.md's section 10.9 lists all 77 questions of the build, what holds for each, where it stands, and which still ask for the owner's own word.
+
+- **An auth key kept in `admin_token_use.result`: "Accept as designed".** The result of an admin command may keep a key only once it is used or expired (§7).
+- **A Community run while its store's holder is away: "Let the run go on".** The run goes on and queues its writes, and stops only if another device has taken the session once the holder is back (QD-2094).
+- **Unsubscribe on a phone: "Yes, cover Unsubscribe".** QD-2025's private gate for one call also covers the one unsubscribe the person tapped and confirmed. The signature and destination checks stay, and there is no general gate (QD-1753).
+- **Attaching between a person's own devices under a written policy: "Keep it, unless turned off".** One setting of the policy turns it off. It gives no other member, shell, general SSH, forwarding or approval authority (QD-2006).
+- **A Pro network that stores at home: "Same rules as Community".** Its devices enforce, and the server checks only that both ends are the network's clients and holds no membership log. Hosted Pro and Team keep the server's checks (D-TEAM-38).
+- **Agents' own repos in an agents' enclave: "Enclave, for its own agents only".** An enclave its sponsor approved may create repos for the agents it runs, always bound to the sponsor, and gains no other admin right (DESIGN-COMPUTE.md §16.6).
+- **Hook events during `ur update`: "Accept the new hooks".** The old daemon takes hook events of the other release and nothing else of it (DESIGN-COMPUTE.md §45, D-UPD-9).
+- **The standing word: "Accept default and recommended choices from here on out, until i say otherwise"** (2026-12-22), and again **"Accept the default/recommended answer to all questions until i say otherwise."** (2026-12-23). What the build took under it is marked *Taken* in INTEGRATION.md's section 10.9. It covers no push, no download, no live account and no release copy, which stay the owner's own act.
+
+## The owner's answer of 2026-12-25 on a store's move
+
+- **Who may finish a store's move when the device that does it is lost?** Another Owner's device, after a waiting time and on that Owner's own confirmation. Before, no other device could finish it. §11.13.1's rule of a lost mover and D-EVS-83 say how. The 72 h, the hourly sign of life, the old store freeing nothing before the end and going back to the old store by the same confirmation are proposed there and are not the owner's words. Building it is separate work before the release. It applies owner decision 816 and carries no number.
+
 ## Compute and second-pass decisions
 
 935. **CO-52 · Where can an attached model run?**
@@ -9121,6 +9139,30 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
     - Answer: They stop as if the person had stopped them, and what is synced stays. The network’s own computer for mail and search goes on, and the apps say so.
 
+1458. **What happens to a change that a device accepted while the storage was away, and that the storage then doesn't take?**
+    - Answer: It is never lost without a word. What can pass, such as full or busy storage or a missing key, only makes it wait. A final refusal keeps the content on the device, in one list, until the person saves a copy, tries again or deletes it.
+    - Taken by the lead, 2026-12-26.
+
+1461. **Does approving the same thing again do it again, where it was undone since?**
+    - Answer: Yes. An outcome is returned only while what the approval did still stands.
+    - Taken by the lead, 2026-12-26.
+
+1464. **Do the waiting changes of one repo hold up those of another?**
+    - Answer: No. A change that waits holds up only what must come after it, and the order within a repo stays.
+    - Taken by the lead, 2026-12-26.
+
+1466. **How long does a refused change of a person's own file stay?**
+    - Answer: Until the person deletes it.
+    - Taken by the lead, 2026-12-26.
+
+1469. **What does deleting a file's old versions for good take from the device that does it?**
+    - Answer: Where the file is deleted already: also this device's own kept version and its older unsent writes of that path, once the deletion is carried out. Where the file stands, and on other devices, waiting writes stay (1359).
+    - Taken by the lead, 2026-12-26.
+
+1470. **Does mail into a Team member's own mailbox leave a line in the record?**
+    - Answer: No, in this release in no record: when and how much mail one person gets is about the person. A group's or the admin inbox's does, in the team record, and so does a personal network's, in the member's own vault.
+    - Statement: the owner's own answer, 2026-12-26.
+
 1472. **May the computer's own password also approve what lasts?**
     - Statement: told that somebody with one Windows or Linux computer alone, without a phone, Windows Hello or a security key, can't publish a web address, share a program by link, schedule one or raise a spending limit, since the app sends them to a second device, the owner chose “Yes, what I start (Recommended)” (2026-12-26).
     - It changes 1151, by which the unlock never gave a lasting permission but for receiving mail.
@@ -9131,6 +9173,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Still refused, whoever started it (the lead's reading): several uses by one yes, an invite, a share given to another network, a shell on another device, and an enclave's direct way to the internet. A repository is put on the list, also for the cloud computers' agents, in Settings and with no request.
     - Built, in no released app (2026-12-26).
 
+1473. **May a person set up another device as the store's indexer from this one?**
+    - Answer: Not while two stores can't be merged: it would end the pairing and move nothing. `ur indexer add --store` on the computer itself stays.
+    - Taken by the lead, 2026-12-26.
+
 1475. **May somebody's very first computer show their 12 recovery words without asking for the computer's password?**
     - Statement: told that some computers can't ask for one, a Windows account without a password or the Linux AppImage without our service, and that they refuse the words and point to another device, which that person doesn't have yet, the owner chose “Yes, only the first time (Recommended)” (2026-12-26).
     - It changes 1230, and 1151's reading for a computer without an unlock, for the first code.
@@ -9139,6 +9185,14 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Settings shows when the code was made. A refusal names the way out: a password for the account, or our package on Linux.
     - Built, in no released app (2026-12-26).
 
+1480. **Where does a person find the changes that aren't in the storage?**
+    - Answer: In one list, on the app's Storage page and in `ur storage conflicts`, for the files that met a newer version and for all that the storage refused.
+    - Taken by the lead, 2026-12-26.
+
+1487. **Can a Team's member make a private repository or a Go app while the Team's directory is switched off?**
+    - Answer: Yes, without a directory. That the team isn't shown it is a note in the person's own vault, written before the repository is filed. Once a directory stands, it becomes the private marker; while the notes can't be read, nothing without an entry is announced. Showing a repository to the team stays refused until the directory can hold that.
+    - Taken by the lead, 2026-12-26.
+
 1489. **Should letting in another device also ask for the computer's own unlock?**
     - Statement: told that on a computer a yes in the app or in `ur` is all it takes, that the new device can then approve everything the computer asks for, and that a bad program on the computer could give that yes itself, the owner chose “Yes, where it can ask (Recommended)” (2026-12-26).
     - Answer: Yes. The computer asks for its password, Touch ID or Windows Hello before it lets in a device. A no and a removal ask nothing. A computer that can't ask goes on with the yes alone, and one that has asked once always asks from then on.
@@ -9146,3 +9200,47 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - The lead's reading, 2026-12-27; the owner was not asked: a device's first approval key takes the unlock too where a program brings it, since a program with a key of its own could let in devices with it.
     - How safe “once” is: it is kept beside the device's own keys, so it is as safe as they are and no safer (DESIGN.md §5.6).
     - Built, in no released app (2026-12-26).
+
+1492. **How large may a browser program of ur.io be?**
+    - Answer: “raise the limit to 200mb, and call it mb or mib instead of million bytes”: 200 MB uncompressed for each, the page's and the storage engines'. Sizes are written in MB or MiB wherever a person reads them.
+    - Statement: the owner's own answer, 2026-12-26.
+
+1493. **Is there a switch by which Free networks' files could be stored with us?**
+    - Answer: “we never want to store files on our servers for free users. why do we have a switch to turn that on?” No switch: Community, and Pro without a compute plan, keep their storage on their own devices from the first start, and our servers refuse to store such a network's files whatever a configuration says.
+    - Statement: the owner's own answer, 2026-12-26.
+
+1496. **From when do the plans' limits hold?**
+    - Answer: “From release day”.
+    - Statement: the owner's own answer, 2026-12-26.
+
+1504. **What happens to a network's files with us after its plan ends?**
+    - Answer: “Delete after 90 days (Recommended)”: several warning mails with the steps of the takeout, then our copy is deleted 90 days after the plan's end, or 30 after a downgrade that the person chose. The deletion comes soon after the release, before the first network reaches day 30. The owner's own; changes 1236, 1365 and 1384.
+    - Statement: the owner's own answer, 2026-12-26.
+
+1509. **Does a host on a person's own domain count as a published address on the free plan?**
+    - Answer: “Don't count them as pages (Recommended)”: it counts only toward the plan's DNS entries. The abuse rule of a network's first 7 days stays, and says why and until when.
+    - Statement: the owner's own answer, 2026-12-26.
+
+1515. **Is there a limit of Sidecar sessions beside the one of devices?**
+    - Answer: “i really don't want to have a separate session limit … we only have to use resources for each device”: one limit, the devices connected at once. A device counts once with whatever runs on it, and a computer that has only `ur`, or a cloud computer, is a device. Changes owner decision 4 and owner decision 786.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1530. **Does the limit of 100 signed-in devices stay?**
+    - Answer: “remove the older limit and just keep the concurrent device limit”: it goes on every plan, and what counts is the devices connected at once. Embed networks keep the limit that is set for them.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1539. **What of a network with more than 100 lately used devices, which was neither counted nor refused?**
+    - Answer: It is counted and held to its plan's limit of connected devices like any other; only its device list stays off. A network with an Embed limit stays as it is.
+    - Taken by the lead, 2026-12-27.
+
+1543. **Does the mail indexer's cloud computer need a second yes before it may receive mail?**
+    - Answer: No. The Owner's or Admin's signed yes to it is the grant: the one that it names may receive the network's mail, read its mail settings and deposit into its mailboxes and vaults, nothing more, until the designation or the cloud computer ends. It has a feature bit of its own, so older logs are judged as before.
+    - Taken by the lead, 2026-12-27.
+
+1545. **Does `ur login` make a second device on a computer where an app of ours is signed in?**
+    - Answer: It offers to use the app, so that the two are one device; `--separate`, or a yes, makes one of its own. On a Mac, and with the Flatpak on Linux, the app and `ur` are two.
+    - Taken by the lead, 2026-12-27.
+
+1562. **May an agent send a mail again that the person took back, where its recipients are approved?**
+    - Answer: Only after a new yes: the approval of a recipient lets new mail to them pass, not what the person stopped. Exactly the same mail counts; another text, subject or recipient goes at once as before. The person's own press sends it again without being asked. Under owner decision 280.
+    - Taken by the lead, 2026-12-27.

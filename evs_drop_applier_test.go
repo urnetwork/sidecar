@@ -98,7 +98,7 @@ func newEvsTestDropDevice(t *testing.T, now bool, relist func(values [][]byte) [
 			t.Fatal(err)
 		}
 	}
-	pushed, err := writer.repo.dropPush(ctx, EvsMainRefName, batch, now)
+	pushed, err := writer.repo.dropPush(ctx, EvsMainRefName, batch, &EvsDropHistoryArgs{Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}

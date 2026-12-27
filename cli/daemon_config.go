@@ -27,6 +27,7 @@ import (
 	"sync"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
 )
 
 // The config repo's head reader over evs for a hosted network's Sidecar: the daemon's composition's
@@ -70,6 +71,13 @@ func startUrScimSigner(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.Si
 		return nil
 	}
 	return scimSigner
+}
+
+// Starts what takes a role from somebody who left the group that it follows, on a device that may (directory_roles_leave.go).
+func startUrDirectoryRoles(running *sidecar.Sidecar, log sidecar.Logger) {
+	if _, err := running.AddComponent(running.NewDirectoryRolesComponent(nil)); err != nil && !errors.Is(err, sidecar.ErrSidecarClosed) {
+		log.Warningf("[ur]a network takes no role from people who left its group: %s", err)
+	}
 }
 
 // The daemon builds each store's follower over that store's head reader, keys, and file client. followed hears the
@@ -158,6 +166,7 @@ func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger, followe
 		go installSockets()
 	}
 	startUrScimSigner(running, log)
+	startUrDirectoryRoles(running, log)
 	startUrConfigMounts(running, follower, log)
 	for _, call := range followed {
 		call(follower)
@@ -221,10 +230,14 @@ type urBridgeBuildArgs struct {
 	Log      sidecar.Logger
 	// The daemon's forwards for a network, which its listeners list (cmd_listeners_wire.go). Nil lists none.
 	Forwards func(networkId sidecar.Id) []*sidecar.DaemonBridgeForwardStatus
-	// The shared bridge backends for device attachment, never a separate listener.
+	// The shared bridge backends for device attachment and for connected services' private names, never a separate
+	// listener.
 	DaemonBridges func() *sidecar.DaemonBridges
 	// What tells the daemon's MCP sessions of each network's changes (daemon_mcp_watch.go). Nil tells them of none.
 	McpWatches *urMcpWatches
+	// The prompts the daemon's hooks reported, which each network's gate may take for the person's yes
+	// (urHarnessEvidence). Nil on a daemon that takes no hooks.
+	Harness *mcp.HarnessEvidenceStore
 }
 
 // A builder of a network's bridge over the daemon's config follower for it (urBridgeDaemonArgs.Build): the follower's
@@ -266,6 +279,7 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 			Rows:             follower.Rows(),
 			RepoKeyAt:        follower.RepoKeyAt,
 			AclLocal:         follower.AclLocal,
+			AclLocalChanged:  follower.AclLocalChanged,
 			ServedRoutes:     installRoutes,
 			AclReachRefusals: routeRefusals,
 			StateDirectory:   args.StateDirectory,
@@ -277,7 +291,7 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 		if err != nil {
 			return nil, err
 		}
-		network, err := newUrBridgeFilingNetwork(wire, running, follower, client)
+		network, err := newUrBridgeFilingNetwork(wire, running, follower, client, args.Harness)
 		if err != nil {
 			return nil, err
 		}
@@ -291,7 +305,8 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 			}
 			removeSsh = func() {}
 		}
-		removeOverlay, err := args.installServiceOverlay(running, network, wire.bridge.LocalZone)
+		// the network's private names for what the person connects at home (bridge_service_overlay.go)
+		removeOverlay, err := args.installServiceOverlay(running, network, wire)
 		if err != nil {
 			// connected services and calendar links then reach public hosts alone
 			if args.Log != nil {
@@ -347,4 +362,31 @@ func (self *urBridgeBuildArgs) daemonListeners() []string {
 		addresses = append(addresses, listener.Addresses...)
 	}
 	return addresses
+}
+
+// What the harness's own prompt may approve on the network (§16.6's harness_ok; MCP-M3-10): the calls store kept a
+// prompt for, judged on the states the network's gate asks. Nil where the daemon keeps no prompts, so its gate asks a
+// person about every request.
+func urHarnessEvidence(store *mcp.HarnessEvidenceStore, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (sidecar.ApprovalHarnessEvidence, error) {
+	if store == nil {
+		return nil, nil
+	}
+	record, err := running.Record()
+	if err != nil {
+		return nil, err
+	}
+	return mcp.NewHarnessEvidence(&mcp.HarnessEvidenceArgs{
+		Store: store, NetworkId: client.NetworkId(), Signer: running, Runs: running, Record: record.Writer(),
+		States: func() (sidecar.HarnessStates, error) {
+			states, err := follower.ApprovalStates(client)
+			if err != nil {
+				return nil, err
+			}
+			harness, ok := states.(sidecar.HarnessStates)
+			if !ok {
+				return nil, sidecar.ErrApprovalNoState
+			}
+			return harness, nil
+		},
+	}), nil
 }

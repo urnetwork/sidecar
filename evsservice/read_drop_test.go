@@ -222,7 +222,8 @@ func TestReadDropBodyOnceAndHeld(t *testing.T) {
 }
 
 // FS-94's lasting clause: once the DROP has left the window and its table entry has left, a list file finds the
-// listed version, which reads dropped; a void record outranks the row; an unreadable list file fails the read 503.
+// listed version, which reads dropped; a void record outranks the row; an unreadable list file fails the read 503 and
+// counts for §19.8's drop_index_corrupt.
 func TestReadDropFoundByListFileAfterItsEntryLeft(t *testing.T) {
 	fixture := newDropTestFixture(t, 3)
 	plan, history := fixture.dropPlan(true, fixture.listedBelow(4))
@@ -290,6 +291,10 @@ func TestReadDropFoundByListFileAfterItsEntryLeft(t *testing.T) {
 	})
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("an unreadable list file answered %d", recorder.Code)
+	}
+	// and it pages: every read of the repo's older versions stops here until the job's files are written again
+	if count := fixture.host.Metrics.Value(dropIndexCorruptMetricName); count < 1 {
+		t.Fatalf("%v corrupt list files counted", count)
 	}
 }
 

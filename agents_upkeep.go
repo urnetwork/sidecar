@@ -3,9 +3,9 @@
 // What a network's agents need done with nobody asking for it, as one compute component on every Sidecar, the daemon's
 // and an app's own alike (DESIGN-COMPUTE §20.7):
 //
-//	outbox    a message whose write failed waits in the device's sealed outbox (agents_outbox.go). It goes at the
+//	outbox    a message whose write failed waits in the device's sealed outbox (AgentsClient.runOutbox). It goes at the
 //	          component's start, whenever the device is connected again, and otherwise after a wait that doubles from
-//	          SkillSettings.WatchRetryWait up to OutboxRetryMaxWait while one is left. Each lands once: its id names
+//	          SkillSettings.OutboxRetryWait up to OutboxRetryMaxWait while one is left. Each lands once: its id names
 //	          its file, so a write whose answer was lost finds its own message there
 //	inbox     while a run is open here and the device is connected, a watch hands the run its messages for its next turn
 //	          (agents_deliver.go, agents_harness_inbox.go). It starts again with each connection
@@ -14,12 +14,12 @@
 //	          network whose only devices are the person's own has nobody to read from. A watch that did not start is
 //	          tried again after the outbox's waits
 //	cards     once a day, the cards of this device's agents whose key was ended (agents_end.go) are retired, and from
-//	          any device of the person's own those of agents not heard from for SkillSettings.RetireAfterIdle (§20.5).
-//	          A pass that failed is tried again after the outbox's waits. A member without agents has a pass once the
-//	          network's log moves on, which is how the first one shows
+//	          any device of the person's own those of agents not heard from for SkillSettings.RetireAfterIdle (§20.5,
+//	          AgentsClient.runRetire). A pass that failed is made again after RetireRetryWait and whenever the device is
+//	          connected again. A member without agents has a pass once the network's log moves on, which is how the
+//	          first one shows
 //
-// Nothing runs while the app is in the background, or before the device has an identity and a client. Where nothing
-// waits, and for a member without agents, the clock is asked for nothing.
+// Nothing runs while the app is in the background, or before the device has an identity and a client.
 
 package sidecar
 
@@ -41,13 +41,9 @@ type agentsUpkeep struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	workers sync.WaitGroup
-	// a message stays in the outbox after its first write failed
-	kept chan struct{}
 	// the network's log moved on, told to the deposits' round and to the cards'
 	entries     chan struct{}
 	cardEntries chan struct{}
-	// an agent ended here whose card still stands
-	ended chan struct{}
 }
 
 // Registers the upkeep, which every Sidecar on a compute leg then runs until it ends.
@@ -67,10 +63,9 @@ func newSidecarAgentsUpkeep(sidecar *Sidecar) (*agentsUpkeep, error) {
 	if settings == nil {
 		settings = DefaultSkillSettings()
 	}
-	upkeep := &agentsUpkeep{sidecar: sidecar, settings: settings, kept: make(chan struct{}, 1), entries: make(chan struct{}, 1),
-		cardEntries: make(chan struct{}, 1), ended: make(chan struct{}, 1)}
+	upkeep := &agentsUpkeep{sidecar: sidecar, settings: settings, entries: make(chan struct{}, 1), cardEntries: make(chan struct{}, 1)}
 	upkeep.ctx, upkeep.cancel = context.WithCancel(sidecar.ctx)
-	for _, run := range []func(){upkeep.runOutbox, upkeep.runInbox, upkeep.runDeposits, upkeep.runCards} {
+	for _, run := range []func(){upkeep.runClient, upkeep.runInbox, upkeep.runDeposits} {
 		upkeep.workers.Add(1)
 		go func() {
 			defer upkeep.workers.Done()
@@ -87,11 +82,6 @@ func newSidecarAgentsUpkeep(sidecar *Sidecar) (*agentsUpkeep, error) {
 func (self *agentsUpkeep) close() {
 	self.cancel()
 	self.workers.Wait()
-}
-
-// Tells this Sidecar's upkeep that a message waits in the outbox. Never blocks.
-func (self *Sidecar) agentsOutboxKept() {
-	self.tellAgentsUpkeep(func(upkeep *agentsUpkeep) chan struct{} { return upkeep.kept })
 }
 
 // Signals the channel that signal picks of this Sidecar's upkeep, where it runs. Never blocks.
@@ -119,18 +109,23 @@ func (self *agentsUpkeep) changes() *agentsUpkeepChanges {
 	return &agentsUpkeepChanges{generation: generation, replica: replica}
 }
 
-// Runs item once the app may work and its client is there, within a context that also ends when the app is paused.
-// False once the upkeep has ended.
+// See Sidecar.agentsWork. False once the upkeep has ended.
 func (self *agentsUpkeep) work(item func(ctx context.Context)) bool {
-	release, err := self.sidecar.awaitWorkItem(self.ctx)
+	return self.sidecar.agentsWork(self.ctx, item)
+}
+
+// Runs item once the app may work and its client is there, within a context that also ends when the app is paused.
+// False once ctx or the Sidecar has ended.
+func (self *Sidecar) agentsWork(ctx context.Context, item func(ctx context.Context)) bool {
+	release, err := self.awaitWorkItem(ctx)
 	if err != nil {
 		return false
 	}
 	defer release()
-	ctx, stop := self.sidecar.untilWorkPauses(self.ctx)
+	working, stop := self.untilWorkPauses(ctx)
 	defer stop()
-	item(ctx)
-	return self.ctx.Err() == nil
+	item(working)
+	return ctx.Err() == nil
 }
 
 // When a worker tries again what failed: after a wait that doubles from SkillSettings.WatchRetryWait up to
@@ -168,58 +163,42 @@ func (self *agentsUpkeepRetry) reset() {
 	self.wait = 0
 }
 
-// The outbox's rounds: see the file header.
-func (self *agentsUpkeep) runOutbox() {
-	retry := &agentsUpkeepRetry{upkeep: self}
-	defer retry.clear()
-	for {
-		changes, left := self.changes(), false
-		if !self.work(func(ctx context.Context) { left = self.flushOutbox(ctx) }) {
+// The outbox's rounds and the cards', and what has them try again before their time: see the file header.
+func (self *agentsUpkeep) runClient() {
+	changes := self.changes()
+	client, err := self.sidecar.AgentsClient()
+	for ; err != nil; client, err = self.sidecar.AgentsClient() {
+		if !self.pause(changes, self.settings.WatchRetryWait) {
 			return
 		}
-		if left {
-			retry.again()
+		changes = self.changes()
+	}
+	for _, run := range []func(ctx context.Context){client.runOutbox, client.runRetire} {
+		self.workers.Add(1)
+		go func() {
+			defer self.workers.Done()
+			run(self.ctx)
+		}()
+	}
+	for {
+		isConnected := false
+		select {
+		case <-self.ctx.Done():
+			return
+		case <-changes.generation:
+			isConnected = true
+		case <-changes.replica:
+			isConnected = true
+		case <-self.cardEntries:
+		}
+		// taken before the wakes, so no change after them is missed
+		changes = self.changes()
+		if isConnected {
+			client.wakeConnected()
 		} else {
-			retry.reset()
+			client.wakeRetireOwed()
 		}
-		for isWaiting := true; isWaiting; {
-			select {
-			case <-self.ctx.Done():
-				return
-			case <-changes.generation:
-				retry.reset()
-				isWaiting = false
-			case <-changes.replica:
-				retry.reset()
-				isWaiting = false
-			case <-retry.due:
-				isWaiting = false
-			case <-self.kept:
-				// its write was tried just now
-				retry.again()
-			}
-		}
-		retry.clear()
 	}
-}
-
-// Sends what the outbox holds. Whether a message is left that a later round may send.
-func (self *agentsUpkeep) flushOutbox(ctx context.Context) bool {
-	client, err := self.sidecar.AgentsClient()
-	if err != nil {
-		return false
-	}
-	waiting, err := client.outboxList()
-	if err != nil || len(waiting) == 0 {
-		// a locked device's outbox is read when it is connected again
-		return false
-	}
-	landed, err := client.FlushOutbox(ctx)
-	if err != nil && ctx.Err() == nil {
-		self.sidecar.log.Warningf("[agents]%d of %d waiting messages were not sent: %v", len(waiting)-len(landed), len(waiting), err)
-	}
-	waiting, err = client.outboxList()
-	return err == nil && 0 < len(waiting)
 }
 
 // The inbox's rounds: see the file header.
@@ -252,7 +231,7 @@ func (self *agentsUpkeep) runInbox() {
 				return
 			}
 			watch, watchErr = client.Watch(ctx, &AgentWatchArgs{AgentNames: inbox.names, MemberRepos: true, Delivery: inbox, Limiter: inbox.limiter,
-				Passed: func(error) { inbox.startTurns() }})
+				Limited: inbox.limited, Held: inbox.heldFor, Passed: func(error) { inbox.startTurns() }})
 		}) {
 			if watch != nil {
 				watch.Close()
@@ -343,72 +322,6 @@ func (self *agentsUpkeep) runDeposits() {
 			return
 		}
 	}
-}
-
-// The cards' rounds: see the file header.
-func (self *agentsUpkeep) runCards() {
-	retry := &agentsUpkeepRetry{upkeep: self}
-	defer retry.clear()
-	for self.ctx.Err() == nil {
-		changes := self.changes()
-		var err error
-		if !self.work(func(ctx context.Context) { err = self.retireCards(ctx) }) {
-			return
-		}
-		if err == nil {
-			// a day's rest, however often the device is connected meanwhile, unless an agent ends
-			retry.reset()
-			rested := make(chan struct{})
-			stop := self.sidecar.clock.AfterFunc(self.settings.RetirePassInterval, func() { close(rested) })
-			select {
-			case <-self.ctx.Done():
-			case <-self.ended:
-			case <-rested:
-			}
-			stop()
-			if self.ctx.Err() != nil {
-				return
-			}
-			continue
-		}
-		// the member's first agent comes with an entry of the log; what failed otherwise waits for its next try
-		var entries chan struct{}
-		if self.hasNoAgents(err) {
-			entries = self.cardEntries
-		} else {
-			retry.again()
-		}
-		select {
-		case <-self.ctx.Done():
-			return
-		case <-entries:
-			retry.reset()
-		case <-changes.generation:
-			retry.reset()
-		case <-changes.replica:
-			retry.reset()
-		case <-self.ended:
-			retry.reset()
-		case <-retry.due:
-		}
-		retry.clear()
-	}
-}
-
-// Retires the cards that are due.
-func (self *agentsUpkeep) retireCards(ctx context.Context) error {
-	client, err := self.sidecar.AgentsClient()
-	if err != nil {
-		return err
-	}
-	if _, err := client.RetireRevoked(ctx); err != nil {
-		return err
-	}
-	if _, err := client.RetireIdle(ctx); err != nil && !errors.Is(err, ErrAgentsNotWriter) {
-		return err
-	}
-	// a machine's own sidecar retires its own agents alone
-	return nil
 }
 
 // Whether err says, by the network's log as this device verified it, that the member has no agents: only the log or

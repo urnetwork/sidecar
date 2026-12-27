@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // The native SDK's local-only requester (QD-2025), built from the same verified sources as a host's gate.
-// No installation, no alternative approver or standing grant, and no route into other outward actions.
+// It serves one send, personal address or unsubscribe a call. No installation, no alternative approver or standing
+// grant, and no route into other outward actions.
 package sidecar
 
 import (
@@ -9,6 +10,24 @@ import (
 
 	"google.golang.org/protobuf/proto"
 )
+
+// P as a check of an approved recipient reads it in this process: the installed gate's, and in an app with none, what
+// the private gate below reads of the standing follower, so that a person's yes in the app is remembered there too
+// (decision 280). Any installed gate keeps the check, a denial among them.
+func (self *Sidecar) mailSpendState() (SpendState, error) {
+	if !self.mailGateAbsent() {
+		return self.approvalSpendState()
+	}
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return nil, ErrApprovalNoState
+	}
+	standing, config := follower.StandingPolicy()
+	if standing == nil || config == nil {
+		return nil, ErrApprovalNoState
+	}
+	return follower.ApprovalStates(config)
+}
 
 // Builds the private gate once per verified config client and identity. A changed generation cannot spend a
 // decision for its predecessor. Without the standing follower there is no local requester to serve the call.

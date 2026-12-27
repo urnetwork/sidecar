@@ -9,13 +9,13 @@
 //	repos    LIST repo/<shard> on the metadata cluster in key order, at most RunRepoCount a run; a run that stops
 //	         short gives the key it reached, and the job queues itself from there, so a shard resumes
 //	lists    per repo: seg/ and pack/ on the segment cluster, hp/, pidx/ and pmap/ on its metadata cluster
-//	count    the sizes LIST gave for seg/, pack/ and hp/, plus the record lengths the head windows of refs written
-//	         in the last 26 h give for versions whose batch may still stand (nightly_count.go), by the network its
-//	         repo/ names
-//	orphans  OrphanGc.RunRepo on those listings (gc_orphans.go)
 //	contain  a pack or parcel no pidx/ entry names, 25 h old and behind the horizon, deleted; an idle repo packed
 //	         once its oldest parcel content or unpacked log page would pass 7 d before the next pass, which also
 //	         deletes each parcel a pack already holds (nightly_containers.go)
+//	orphans  OrphanGc.RunRepo on those listings (gc_orphans.go)
+//	count    the sizes LIST gave for seg/, pack/ and hp/, plus the record lengths the head windows of refs written
+//	         in the last 26 h give for versions whose batch may still stand (nightly_count.go), by the network its
+//	         repo/ names, less what the night deleted above
 //
 // Every DELETE the pass issues for an object it listed names that object's LastModified
 // (sidecar.WithBlobUnmodified), counts a 412 as replaced and never as deleted, and leaves a held key or an unknown
@@ -30,7 +30,8 @@
 // replaces the shard's sums for the night there, but only when every run of the chain counted every repo it listed
 // with no read failing. The night's closing job, which the start queues last, writes each network's count once every
 // shard of every metadata cluster this process holds has reported, which for taskworker is every one
-// (nightly_sums.go). No run of the pass writes a count.
+// (nightly_sums.go). No run of the pass writes a count. A held store keeps no network's count, its cap counting its own
+// files each night (storage_cap.go; D-QUOTA-3), so its nights sum nothing and close nothing (NoStoredCounts).
 //
 // Safe for concurrent use: each Run holds its own state, and one run per cluster and shard is the job's once key.
 
@@ -163,6 +164,10 @@ type NightlyPassDeps struct {
 	Collector *MarkerCollectorSettings
 	// See OrphanGcDeps.
 	SegmentClusterBusy func(ctx context.Context, clusterId string) bool
+	// No network's stored count is kept here, as in a held store, whose cap counts its own files: the nightly start's
+	// shards write no sums and no closing job waits for them. One would raise an alarm for a count nobody lost each
+	// time a device slept, or its app stayed closed, past the 48 h that the night's sums live.
+	NoStoredCounts bool
 	// Alarms and what a run did. nil discards.
 	Log sidecar.Logger
 	// a test's: called at each barrier, an error stopping the run there as a kill would
@@ -364,7 +369,9 @@ func (self *NightlyPass) OrphanHorizon(ctx context.Context, cluster sidecar.Blob
 	}
 	unsure := clockCheck.UnsureChannel()
 	if !clockCheck.Sure() {
-		return time.Time{}, ErrNightlyClockUnsure
+		// how far it is off, or has moved at a step: a refused dry run's one word of why, in the log
+		offset, known := clockCheck.Offset()
+		return time.Time{}, fmt.Errorf("%w: offset %v, known %t", ErrNightlyClockUnsure, offset, known)
 	}
 	clusterId := cluster.ClusterId()
 	if err := self.step(BarrierGcHorizonBefore, clusterId); err != nil {
@@ -437,6 +444,8 @@ func (self *NightlyPass) Run(ctx context.Context, clusterId string, shard string
 		case err == nil:
 			result.Horizon, result.HasHorizon = horizon, true
 		case errors.Is(err, ErrNightlyClockUnsure):
+		case errors.Is(ctx.Err(), context.Canceled):
+			// the process stops: the read was cut off, not refused, and a later night's run reads it
 		default:
 			self.log.Errorf("[evs] alarm nightly_horizon: cluster %s: %v", clusterId, err)
 		}
@@ -495,7 +504,7 @@ type nightlyListing struct {
 	logPages     []*sidecar.BlobInfo
 	pidxEntries  []*sidecar.BlobInfo
 	pathMapParts []*sidecar.BlobInfo
-	// the containers the pass deleted, not counted
+	// the containers and orphans the pass deleted, not counted
 	deletedKeys map[string]bool
 }
 
@@ -518,7 +527,7 @@ func (self *NightlyPass) listStored(ctx context.Context, cluster, segmentCluster
 	return nil
 }
 
-// One repo: its listings, its containers, its count and its orphans.
+// One repo: its listings, its containers, its orphans and its count.
 func (self *NightlyPass) runRepo(ctx context.Context, cluster sidecar.BlobCluster, segmentCluster sidecar.BlobCluster, repoId sidecar.Id, result *NightlyResult) error {
 	repoHex := sidecar.EvsKeyId(repoId)
 	listing := &nightlyListing{repoId: repoId, deletedKeys: map[string]bool{}}
@@ -540,21 +549,27 @@ func (self *NightlyPass) runRepo(ctx context.Context, cluster sidecar.BlobCluste
 	if err := self.runContainers(ctx, cluster, segmentCluster, listing, result); err != nil {
 		return err
 	}
-	if err := self.countRepo(ctx, cluster, segmentCluster, listing, result); err != nil {
+	if err := self.runOrphans(ctx, cluster, listing, result); err != nil {
 		return err
 	}
+	// last, so the night that frees bytes stops counting them
+	return self.countRepo(ctx, cluster, segmentCluster, listing, result)
+}
 
+// One repo's orphans, on the listings the pass took after the horizon.
+func (self *NightlyPass) runOrphans(ctx context.Context, cluster sidecar.BlobCluster, listing *nightlyListing, result *NightlyResult) error {
 	if !result.HasHorizon {
 		result.OrphanSkippedRepoCount += 1
 		return nil
 	}
 	orphans, err := self.orphans.RunRepo(ctx, &OrphanGcRepo{
-		RepoId:          repoId,
+		RepoId:          listing.repoId,
 		MetadataCluster: cluster,
 		Horizon:         result.Horizon,
 		Segments:        listing.segments,
 		PidxEntries:     listing.pidxEntries,
 		PathMapParts:    listing.pathMapParts,
+		DeletedKeys:     listing.deletedKeys,
 	})
 	if orphans != nil {
 		result.Orphans.CandidateCount += orphans.CandidateCount
@@ -649,7 +664,8 @@ func EvsNightlyStartTaskRequest(runAt time.Time) *sidecar.TaskRequest {
 
 // One run of evs.nightly. With no args it is the nightly start: it queues itself an interval on, then each shard of
 // each metadata cluster now, carrying the night, the start's own time, and last the night's closing job, so a start
-// that fails partway leaves no closing job waiting on a shard it never queued. With a shard's args it is that
+// that fails partway leaves no closing job waiting on a shard it never queued. Where no stored count is kept
+// (NoStoredCounts) it queues no closing job, and its shards report nothing. With a shard's args it is that
 // shard's run, which queues itself again from the key it reached when it stopped at its bound, and replaces the
 // shard's sums for the night once its chain has listed the shard whole. The result is nil for the start.
 func RunNightlyPass(ctx context.Context, host *sidecar.ServiceHost, deps *NightlyPassDeps, args []byte) (*NightlyResult, error) {
@@ -676,7 +692,7 @@ func RunNightlyPass(ctx context.Context, host *sidecar.ServiceHost, deps *Nightl
 				return nil, fmt.Errorf("%w: a metadata cluster id %q that no args can carry", ErrNightlyPassSettings, clusterId)
 			}
 			for _, shard := range pass.settings.Shards() {
-				shardArgs := &EvsNightlyShardArgs{ClusterId: clusterId, Shard: shard, Night: night, Whole: true}
+				shardArgs := &EvsNightlyShardArgs{ClusterId: clusterId, Shard: shard, Night: night, Whole: !pass.deps.NoStoredCounts}
 				if err := host.Tasks.Schedule(ctx, EvsNightlyTaskRequest(shardArgs, now, pass.settings)); err != nil {
 					return nil, err
 				}
@@ -684,7 +700,7 @@ func RunNightlyPass(ctx context.Context, host *sidecar.ServiceHost, deps *Nightl
 			}
 		}
 		// a closing job with no shard to wait on would write zero for every network that holds a count
-		if 0 < len(shardFields) {
+		if 0 < len(shardFields) && !pass.deps.NoStoredCounts {
 			closeArgs := &EvsNightlyCloseArgs{Night: night, ShardFields: shardFields}
 			request := EvsNightlyCloseTaskRequest(closeArgs, now.Add(pass.settings.NightlyCloseRetryInterval), pass.settings)
 			if err := host.Tasks.Schedule(ctx, request); err != nil {
@@ -692,8 +708,9 @@ func RunNightlyPass(ctx context.Context, host *sidecar.ServiceHost, deps *Nightl
 			}
 		}
 		// the first cluster's control plane, counted apart for §19.9's cohorts row (cluster_limit.go): a count that
-		// fails leaves its gauge at the last value and the start done
-		if _, err := PublishControlPlane(ctx, host, nil); err != nil {
+		// fails leaves its gauge at the last value and the start done. One cut off as the process stops, a device's
+		// daemon that is restarted among them, is no failure of the store: nothing alarms
+		if _, err := PublishControlPlane(ctx, host, nil); err != nil && !errors.Is(ctx.Err(), context.Canceled) {
 			pass.log.Errorf("[evs] alarm control_plane_count: %v", err)
 		}
 		return nil, nil

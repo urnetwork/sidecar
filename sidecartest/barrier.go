@@ -11,8 +11,9 @@
 // §22.8's explorer. A goroutine the driver did not start for an actor takes no baton: it runs free,
 // and it holds at an armed site like any other. An actor blocked on something this file cannot see
 // loses the baton after settings.StallTimeout, and the trace says so. An actor still working then, or
-// waiting on a goroutine that is, is slow and not blocked: it keeps the baton, so the order stays the
-// schedule's, until a wait's settings.AwaitTimeout fails the schedule (barrier_stall.go).
+// waiting on a goroutine that is or for a store's answer, is slow and not blocked: it keeps the baton,
+// so the order stays the schedule's, until a wait's settings.AwaitTimeout fails the schedule
+// (barrier_stall.go).
 //
 // A script makes the driver follow a recorded trace instead: each baton choice and each yield the trace
 // shows, as long as the run keeps to it, which is how a failing seed becomes a fixed schedule (§22.8).
@@ -116,8 +117,9 @@ type BarrierDriverSettings struct {
 	// Past StallTimeout, how long between two readings of the holder's goroutines. Non-positive:
 	// StallTimeout again.
 	StallSampleInterval time.Duration
-	// How many readings in a row must find the holder blocked before it loses the baton, so one that
-	// catches a working actor between two steps takes nothing from it. Under one counts as one.
+	// How many readings in a row must find the holder blocked, all in the same wait, before it loses the
+	// baton, so ones that catch a working actor between two steps take nothing from it. Under one counts
+	// as one.
 	StallSampleCount int
 	// The first size of the buffer a reading's goroutine dump goes into, doubled until the dump fits.
 	StallDumpByteCount int
@@ -197,10 +199,11 @@ type BarrierDriver struct {
 	// counts the batons given, so a reading of the holder's goroutines knows the hold it read
 	batonGrantCount uint64
 	// the holder's readings past StallTimeout: when the last began, how many in a row found it
-	// blocked, and what the last one saw
-	stallSampleTime   time.Time
-	stallBlockedCount int
-	stallSeen         string
+	// blocked in one wait, that wait's frames, and what the last one saw
+	stallSampleTime    time.Time
+	stallBlockedCount  int
+	stallBlockedFrames string
+	stallSeen          string
 	// the actors a reading found working past StallTimeout, each once
 	slowActors []string
 	// no waiter takes the baton while set, so a step queues its actors together
@@ -375,6 +378,10 @@ func currentGoroutineId() uint64 {
 }
 
 func (self *BarrierDriver) currentRunWithLock() *actorRun {
+	if len(self.goroutineRuns) == 0 {
+		// no actor runs, so no id is read: each read walks the goroutine's stack
+		return nil
+	}
 	return self.goroutineRuns[currentGoroutineId()]
 }
 
@@ -587,6 +594,7 @@ func (self *BarrierDriver) giveBatonWithLock(run *actorRun) {
 	self.batonGrantCount += 1
 	self.stallSampleTime = time.Time{}
 	self.stallBlockedCount = 0
+	self.stallBlockedFrames = ""
 	self.stallSeen = ""
 	self.recordWithLock(BarrierRan, "", "", run.actor.name)
 	close(run.granted)
@@ -878,15 +886,16 @@ func (self *BarrierDriver) awaitTimeoutError(what string) error {
 
 // What a wait does about the baton each time it wakes. Past settings.StallTimeout it reads the
 // holder's goroutines, and takes the baton from a holder that settings.StallSampleCount readings in a
-// row found blocked, which runs on regardless once whatever blocks it lets go. Returns how long until
-// it should look again, zero when no holder can stall.
+// row found blocked in the same wait, which runs on regardless once whatever blocks it lets go. A holder
+// that went from one wait to another between two readings got on with its step, so the count starts over.
+// Returns how long until it should look again, zero when no holder can stall.
 func (self *BarrierDriver) checkStall() time.Duration {
 	holder, holderGoroutineId, grantCount, runGoroutineIds, checkIn := self.stallSampleDue()
 	if holder == nil {
 		return checkIn
 	}
 	// read with the state lock free: a goroutine waiting for that lock would read as blocked
-	blocked, seen := goroutinesBlocked(dumpGoroutines(self.settings.StallDumpByteCount), holderGoroutineId, runGoroutineIds)
+	blocked, seen, frames := goroutinesBlocked(dumpGoroutines(self.settings.StallDumpByteCount), holderGoroutineId, runGoroutineIds)
 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -903,6 +912,10 @@ func (self *BarrierDriver) checkStall() time.Duration {
 			self.slowActors = append(self.slowActors, holder.actor.name)
 		}
 		return self.nextStallCheckWithLock()
+	}
+	if self.stallBlockedFrames != frames {
+		self.stallBlockedFrames = frames
+		self.stallBlockedCount = 0
 	}
 	self.stallBlockedCount += 1
 	if self.stallBlockedCount < self.settings.StallSampleCount {

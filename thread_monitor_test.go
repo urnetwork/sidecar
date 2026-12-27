@@ -6,9 +6,11 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -303,6 +305,52 @@ func TestThreadMonitorConnectedSessionInSubdirectory(t *testing.T) {
 	}
 }
 
+// What a session's end finds is marked found, and what its agent filed itself is not. An added folder has no agent to
+// have filed anything, and its scan marks nothing.
+func TestThreadMonitorSessionEndMarksWhatItsAgentDidNotFile(t *testing.T) {
+	fixture := newThreadTestFixture(t)
+	root, err := filepath.EvalSymlinks(fixture.work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ends := range []bool{true, false} {
+		store, _ := newThreadTestStore(nil)
+		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+		monitor, err := world.harness.ThreadMonitor()
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := ThreadSource{Kind: ThreadSourceSession, Harness: "codex", Session: "one", Folder: root}
+		const filed = "pushed-unmerged"
+		if ends {
+			declared := &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Source: source, Title: "The totals", Why: "You merge it.", Where: ThreadWhere{Repository: root, Branch: filed}}
+			if _, err := store.File(t.Context(), &ThreadFileArgs{Thread: declared, Source: RecordSourceObserved, Agent: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := monitor.Session(t.Context(), ThreadSessionActivity{Source: source, Ended: true}); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			folder := ThreadSource{Kind: ThreadSourceFolder, Folder: root}
+			for range 2 {
+				if err := monitor.request(t.Context(), func(ctx context.Context) error { return monitor.scan(ctx, folder) }); err != nil {
+					t.Fatal(err)
+				}
+				world.clock.Advance(store.Settings().FolderStable)
+			}
+		}
+		versions, err := store.List(t.Context())
+		if err != nil || len(versions) < 2 {
+			t.Fatalf("%d threads: %v", len(versions), err)
+		}
+		for _, version := range versions {
+			if thread := version.Thread; thread.Found != (ends && thread.Where.Branch != filed) {
+				t.Fatalf("a session's end %t, and the thread is %+v", ends, thread)
+			}
+		}
+	}
+}
+
 // A replaced folder can never transfer a choice to another registration on the same device.
 func TestThreadMonitorRemoveRequiresOriginalRegistration(t *testing.T) {
 	store, _ := newThreadTestStore(nil)
@@ -346,5 +394,62 @@ func TestThreadMonitorRemoveRequiresOriginalRegistration(t *testing.T) {
 	}
 	if folders, err := m.Folders(t.Context()); err != nil || !slices.Equal(folders, []string{second}) {
 		t.Fatalf("removed another registration %v %v", folders, err)
+	}
+}
+
+// The device's own store, closed as it is before enrollment and while the keychain is locked.
+type threadTestLockedStore struct {
+	*threadTestLocalStore
+	locked atomic.Bool
+}
+
+// See threadFoldersLocal.
+func (self *threadTestLockedStore) threadFoldersStore() (SidecarStore, error) {
+	if self.locked.Load() {
+		return nil, ErrSidecarStoreLocked
+	}
+	return self.threadTestLocalStore.threadFoldersStore()
+}
+
+// A device that starts before its store opens reads the registered folders once it has, though no app asks for them.
+func TestThreadMonitorRestoresFoldersAfterUnlock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	threads, _ := newThreadTestStore(nil)
+	store := &threadTestLockedStore{threadTestLocalStore: &threadTestLocalStore{ThreadStore: threads, local: testWorkPlanReminderRegistryStore(t)}}
+	folder := filepath.Join(t.TempDir(), "work")
+	if err := (&ThreadMonitor{local: store, folders: map[string]map[string]threadFolderFinding{folder: {}}}).saveFolders(); err != nil {
+		t.Fatal(err)
+	}
+	store.locked.Store(true)
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+	monitor, err := world.harness.ThreadMonitor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// what the monitor watches, without the list's own read
+	watched := func() (folders []string, next time.Time) {
+		if err := monitor.request(ctx, func(context.Context) error {
+			folders, next = slices.Collect(maps.Keys(monitor.folders)), monitor.nextLoad
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return folders, next
+	}
+	retry := store.Settings().FolderRetry
+	if folders, next := watched(); len(folders) != 0 || !next.Equal(world.clock.Now().Add(retry)) {
+		t.Fatalf("a locked device watches %q and reads again at %v", folders, next)
+	}
+	store.locked.Store(false)
+	world.clock.Advance(retry)
+	for {
+		folders, next := watched()
+		if next.IsZero() {
+			if !slices.Equal(folders, []string{folder}) {
+				t.Fatalf("the unlocked device watches %q", folders)
+			}
+			return
+		}
 	}
 }

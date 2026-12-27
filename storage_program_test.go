@@ -429,8 +429,12 @@ var storageProgramKeptFields = []string{
 	"StoragePeer.joinAt",
 	// a browser's store is no source of a merge
 	"StoragePeer.mover",
+	// a listener of this program's marks it, for a store that this program opened itself (storageMovedService)
+	"StoragePeer.moved",
 	// the hosted log is read page by page, never by the private follower
-	"ConfigProjection.sourceSelection", "ConfigProjection.index", "ConfigProjection.finishedEntries",
+	"ConfigProjection.sourceSelection", "ConfigProjection.byHolder", "ConfigProjection.index", "ConfigProjection.finishedEntries",
+	// a test's
+	"SidecarStorageSettings.logClock",
 	// beside the result (storageProgramExported.Manifest)
 	"StorageExportResult.Manifest",
 }

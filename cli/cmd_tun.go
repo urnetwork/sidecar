@@ -16,8 +16,15 @@
 //	ur tun down                               ends it, removing its routes
 //	ur tun ip [<ip> | auto] [--network=<name>]
 //	                                          shows this host's overlay address and the block, or claims an address in
-//	                                          the block's lower /17, which BridgeFiler.ClaimAddress files; auto waits
-//	                                          for §22.9's browsers check (plan-BRIDGE-small-readings #18, QD-424)
+//	                                          the block's lower /17, which BridgeFiler.ClaimAddress files for a
+//	                                          person alone, never for a process under a harness; auto waits for
+//	                                          §22.9's browsers check (plan-BRIDGE-small-readings #18, QD-424)
+//	ur tun ip (<ip> | auto) --device=<device> [--network=<name>]
+//	                                          an admin's assignment of another device's address (§17.4's Assignment),
+//	                                          which BridgeFiler.AssignAddress files on a yes on /dev/tty; for a
+//	                                          Team's device that stays off after its first role changed, its move
+//	                                          (§17.4's Move). auto draws one, in the range of the device's first role
+//	                                          where it has one, and waits for no check (§17's risks, QD-424)
 //
 // down is a reading: §17.11 names no spelling for ending the tun, and the daemon holds it until something ends it.
 // Readable addresses and prefixes reach the person's terminal only; the daemon's logs name the network's id alone
@@ -43,16 +50,21 @@ const (
 	urMethodTunUp   = "tun.up"
 	urMethodTunDown = "tun.down"
 	urMethodTunIp   = "tun.ip"
+	// another device's address, an admin's; Confirm
+	urMethodTunIpAssign = "tun.ip.assign"
 )
 
 // What ur tun ip takes for an address the daemon picks.
 const urTunIpAuto = "auto"
 
-// ur tun ip <ip> where the network's bridge has no filer to claim through (BridgeFiler.ClaimAddress).
-var errUrTunIpUnfiled = errors.New("this daemon files nothing for the network's bridge, so it can't claim an address")
-
 // A claim nobody confirmed: an address is a person's to choose, never an agent's (§17.4).
 var errUrTunIpPerson = errors.New("claiming an address takes your own ur tun ip command")
+
+// ur tun ip <ip> from under a harness, whose host is addressed by its approved first map alone (rule 3).
+var errUrTunIpHarness = fmt.Errorf("%w: an agent's host gets its address with its first approved map", sidecar.ErrSidecarActMode)
+
+// ur tun ip --device from under a harness: an admin's act, which a person confirms.
+var errUrTunIpAssignHarness = fmt.Errorf("%w: another device's address is a person's to assign", sidecar.ErrSidecarActMode)
 
 // ur tun ip auto while §22.9's check has not passed.
 var errUrTunIpAuto = errors.New("ur tun ip auto waits for the check that no browser leaks an overlay address " +
@@ -64,7 +76,7 @@ func init() {
 		usage: strings.Join([]string{
 			"  ur tun [--network=<name>] [--default-egress=<on_off>] [--route-local=<on_off>]",
 			"  ur tun down",
-			"  ur tun ip [<ip>] [--network=<name>]",
+			"  ur tun ip [<ip>] [--device=<device>] [--network=<name>]",
 		}, "\n"),
 		summary: "carry the network's private addresses through an OS tun (Linux, macOS, Windows)",
 		run:     runUrTun,
@@ -108,6 +120,25 @@ type urTunIpReply struct {
 	Addresses     []string   `json:"addresses,omitempty"`
 	// The address claimed, for a claim.
 	Claimed string `json:"claimed,omitempty"`
+}
+
+// tun.ip.assign's params: another device of the network, by its private name, its address or its sidecar's id, and its
+// address, or "auto".
+type urTunIpAssignParams struct {
+	Network string `json:"network,omitempty"`
+	Device  string `json:"device"`
+	Address string `json:"address"`
+}
+
+// tun.ip.assign's reply: the address the log then holds for the device.
+type urTunIpAssignReply struct {
+	SidecarId sidecar.Id `json:"sidecar_id"`
+	Address   string     `json:"address"`
+}
+
+// What assigns another device's address, the network's filer.
+type urTunAssigner interface {
+	AssignAddress(ctx context.Context, origin *sidecar.BridgeFileOrigin, sidecarId sidecar.Id, address netip.Addr) (*sidecar.BridgeFiling, error)
 }
 
 // The tun's methods over a target that hosts its networks.
@@ -157,10 +188,38 @@ func urTunDaemonMethods(bridges *urBridgeDaemon) []*sidecar.DaemonMethod {
 				if params.Address != "" && !call.Confirmed {
 					return nil, errUrTunIpPerson
 				}
+				if params.Address != "" && urTunUnderHarness(ctx, call) {
+					return nil, errUrTunIpHarness
+				}
 				return urTunIp(ctx, bridges, call.NetworkId, call.Sidecar, params.Address)
 			},
 		},
+		{
+			Name:    urMethodTunIpAssign,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urTunIpAssignParams{}
+				if err := decodeUrParams(call, params); err != nil || params.Device == "" || params.Address == "" {
+					return nil, errors.New("tun.ip.assign takes a device, and an address or auto")
+				}
+				if urTunUnderHarness(ctx, call) {
+					return nil, errUrTunIpAssignHarness
+				}
+				return urTunIpAssign(ctx, bridges, call.NetworkId, call.Sidecar, params)
+			},
+		},
 	}
+}
+
+// Whether call comes from an MCP session, a hook or a process under a harness, true where nothing can tell. A variable
+// so a test's call, which has no process, may say.
+var urTunUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool {
+	if call.Hello == nil || call.Hello.Mode == sidecar.DaemonModeMcp || call.Hello.Mode == sidecar.DaemonModeHook {
+		return true
+	}
+	pid := urCallPid(call)
+	return call.Sidecar == nil || pid <= 0 || call.Sidecar.HarnessAncestor(ctx, pid)
 }
 
 // Shows the network's block and this host's overlay addresses, or claims address, "auto" refused while its check has
@@ -190,27 +249,75 @@ func urTunIp(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id,
 			return nil, errUrTunIpAuto
 		}
 		// an assignment the daemon picks is the filer's, which allocates from the log (AllocateBridgeAddress)
-		return nil, errUrTunIpUnfiled
+		return urTunClaim(ctx, network, running, netip.Addr{}, reply)
 	}
-	claimed, err := netip.ParseAddr(address)
-	if err != nil || !claimed.Is4() {
-		return nil, errors.New("ur tun ip takes an IPv4 address, or auto")
+	claimed, err := urTunChosen(status.Block, address)
+	if err != nil {
+		return nil, err
 	}
-	// a bridge that was built a moment ago may not have read the network's block yet: the filer reads it from the log,
-	// makes each of these checks itself, and refuses where the network has no block
-	if status.Block.IsValid() {
-		if err := urTunCheckClaim(status.Block, claimed); err != nil {
+	return urTunClaim(ctx, network, running, claimed, reply)
+}
+
+// address as a person chose it, one §17.4 allows in block. A bridge that was built a moment ago may not have read the
+// network's block yet: the filer reads it from the log, makes each of these checks itself, and refuses where the network
+// has no block.
+func urTunChosen(block netip.Prefix, address string) (netip.Addr, error) {
+	chosen, err := netip.ParseAddr(address)
+	if err != nil || !chosen.Is4() {
+		return netip.Addr{}, errors.New("ur tun ip takes an IPv4 address, or auto")
+	}
+	if !block.IsValid() {
+		return chosen, nil
+	}
+	return chosen, urTunCheckClaim(block, chosen)
+}
+
+// Files another device's address as an admin's assignment, on the confirmation the method's call carries: the address
+// params name, checked against the block first as a claim's is, or for auto the filer's draw, in the range of the
+// device's first role where it has one. The filer refuses a device that is no admin's, one that is not admitted, this
+// host's own, and one that holds an address where it belongs.
+func urTunIpAssign(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id, running *sidecar.Sidecar, params *urTunIpAssignParams) (*urTunIpAssignReply, error) {
+	network, err := bridges.bridgeNetwork(networkId, running)
+	if err != nil {
+		return nil, err
+	}
+	address := netip.Addr{}
+	if params.Address != urTunIpAuto {
+		if address, err = urTunChosen(network.bridge.Status().Block, params.Address); err != nil {
 			return nil, err
 		}
 	}
-	if network.config == nil {
-		return nil, errUrTunIpUnfiled
+	config, err := urBridgeConfigOf(ctx, network, running)
+	if err != nil {
+		return nil, err
 	}
-	claimer, ok := network.config.Filer.(urListenersClaimer)
+	assigner, ok := config.Filer.(urTunAssigner)
 	if !ok {
-		return nil, errUrTunIpUnfiled
+		return nil, errUrBridgeUnwired
 	}
-	filing, err := claimer.ClaimAddress(ctx, &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActConfirmed}, claimed)
+	sidecarId, err := config.resolveSidecar(ctx, params.Device)
+	if err != nil {
+		return nil, err
+	}
+	filing, err := assigner.AssignAddress(ctx, &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActConfirmed}, sidecarId, address)
+	if err != nil {
+		return nil, err
+	}
+	return &urTunIpAssignReply{SidecarId: sidecarId, Address: filing.Address.String()}, nil
+}
+
+// Files the claim with the network's filer, at address or, invalid, at the allocator's draw, and puts the address the
+// log then holds in reply.
+func urTunClaim(ctx context.Context, network *urBridgeNetwork, running *sidecar.Sidecar, address netip.Addr, reply *urTunIpReply) (*urTunIpReply, error) {
+	config, err := urBridgeConfigOf(ctx, network, running)
+	if err != nil {
+		return nil, err
+	}
+	claimer, ok := config.Filer.(urListenersClaimer)
+	if !ok {
+		return nil, errUrBridgeUnwired
+	}
+	filing, err := claimer.ClaimAddress(ctx, &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActConfirmed}, address)
 	if err != nil {
 		return nil, err
 	}
@@ -245,6 +352,10 @@ func runUrTun(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrTunDown(ctx, cli)
 	case options["ip"] == true:
 		address, _ := options.String("<ip>")
+		// one given with no value, as an unset shell variable leaves it, still means another device: never this host's claim
+		if device, err := options.String("--device"); err == nil {
+			return runUrTunIpAssign(ctx, cli, &urTunIpAssignParams{Network: network, Device: device, Address: address})
+		}
 		return runUrTunIp(ctx, cli, network, address)
 	}
 	defaultEgress, _ := options.String("--default-egress")
@@ -308,6 +419,37 @@ func runUrTunIp(ctx context.Context, cli *urCli, network string, address string)
 	default:
 		cli.printf("address    %s\n", strings.Join(reply.Addresses, ", "))
 	}
+	return nil
+}
+
+// Asks at the terminal, then has the daemon assign another device's address.
+func runUrTunIpAssign(ctx context.Context, cli *urCli, params *urTunIpAssignParams) error {
+	question := fmt.Sprintf("Give %s the address %s?", params.Device, params.Address)
+	switch {
+	case strings.TrimSpace(params.Device) == "":
+		return errors.New("ur tun ip --device names no device: give its private name, its address or its id")
+	case params.Address == "":
+		return errors.New("ur tun ip --device takes the device's new address, or auto")
+	case params.Address == urTunIpAuto:
+		question = fmt.Sprintf("Give %s an address, in the range of its first role where it has one?", params.Device)
+	default:
+		if address, err := netip.ParseAddr(params.Address); err != nil || !address.Is4() {
+			return errors.New("ur tun ip takes an IPv4 address, or auto")
+		}
+	}
+	confirmed, err := confirmOnTty(cli, question+" Where it moves from another, connections open to that one end.")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		return &urExitError{code: urExitFailed, err: errors.New("not confirmed: the device's address stays as it is")}
+	}
+	reply := &urTunIpAssignReply{}
+	if err := cli.callDaemon(ctx, urMethodTunIpAssign, params, true, reply); err != nil {
+		return err
+	}
+	cli.printf("device     %s\n", params.Device)
+	cli.printf("assigned   %s\n", reply.Address)
 	return nil
 }
 

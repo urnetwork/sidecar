@@ -7,12 +7,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,6 +80,8 @@ type ConfigLogRoutes struct {
 	networkId        Id
 	settings         ConfigLogRouteSettings
 	verifyPairedJoin func(context.Context, *StoragePeer) bool
+	// Hears a release this log took (PostConfigRelease); nil for none.
+	released func()
 
 	uploadLock sync.Mutex
 	uploads    map[Id]configLogRouteUpload
@@ -124,6 +128,13 @@ func (self *ConfigLogRoutes) admitted(state *ConfigState, caller ConfigLogCaller
 	if configSequencerPaired(row) || state.Suspended(caller.SidecarId) {
 		return false, configLogUnadmitted()
 	}
+	if configLeftMemberDevice(row) {
+		// a device the store left reads and asks to come back as one it does not know, under the key it had
+		if caller.InProcess || !state.IdentityKeyMatches(caller.SidecarId, caller.IdentityPublicKey) {
+			return false, configLogUnadmitted()
+		}
+		return false, nil
+	}
 	if _, standing := state.standingSidecar(caller.SidecarId, self.sequencer.settings.Clock.Now().UnixMilli()); !standing {
 		return false, configLogUnadmitted()
 	}
@@ -145,6 +156,48 @@ func (self *ConfigLogRoutes) ReadConfigProjection(ctx context.Context, caller Co
 		_, err := self.admitted(state, caller)
 		return err
 	})
+}
+
+// A signing key the log admitted, by its hash, for a caller that may read the log (§6.9's keys row; D-TEAM-44): rows
+// hold a key's hash, so a reader that starts at a base finds here the key of a device admitted before it. 404 for a hash
+// the log names no key by.
+func (self *ConfigLogRoutes) GetSigningKey(ctx context.Context, caller ConfigLogCaller, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	publicKey, err := self.sequencer.signingKey(ctx, self.networkId, keyHash, func(state *ConfigState) error {
+		_, err := self.admitted(state, caller)
+		return err
+	})
+	if errors.Is(err, ErrSigningKeyUnknown) {
+		return nil, &ConfigSequencerError{Status: http.StatusNotFound, Code: "not_found", Err: err}
+	}
+	return publicKey, err
+}
+
+// Stops the log at tip, its newest entry, for the caller, which has read it that far and continues it (§7.9's handoff
+// row). The caller is the device the log itself names the store indexer, an Owner's consented one, over its own
+// stream; the same call again answers the same tip. 409 config_tip_moved for a log past tip, which goes on.
+func (self *ConfigLogRoutes) PostConfigRelease(ctx context.Context, caller ConfigLogCaller, tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+	if !validConfigAdoptionPin(tip) {
+		return nil, configLogBadRequest(errors.New("a release names the tip it read to"))
+	}
+	if caller.InProcess || caller.joinAt != nil {
+		return nil, configLogUnadmitted()
+	}
+	stopped, err := self.sequencer.ReleaseMoved(ctx, self.networkId, caller.SidecarId, tip, func(state *ConfigState) error {
+		admitted, err := self.admitted(state, caller)
+		if err != nil {
+			return err
+		}
+		indexer, designated := state.StoreIndexer()
+		if !admitted || !designated || indexer.SidecarId != caller.SidecarId ||
+			!storageMigrateDriverStanding(state, caller.SidecarId, caller.IdentityPublicKey, self.sequencer.settings.Clock.Now()) {
+			return configLogUnadmitted()
+		}
+		return nil
+	})
+	if err == nil && self.released != nil {
+		self.released()
+	}
+	return stopped, err
 }
 
 // §7.9's statement row for a caller. An admitted caller posts any statement;
@@ -244,6 +297,7 @@ var (
 	_ ConfigProjectionReader = (*ConfigSequencerClient)(nil)
 	_ ConfigBasePublisher    = (*ConfigSequencerClient)(nil)
 	_ ConfigReseedPoster     = (*ConfigSequencerClient)(nil)
+	_ SigningKeyFetcher      = (*ConfigSequencerClient)(nil)
 )
 
 // A client that calls routes as caller, marked in process. The identity key
@@ -257,6 +311,11 @@ func NewConfigSequencerClient(routes *ConfigLogRoutes, caller ConfigLogCaller) *
 // Reads a page through the routes as this caller.
 func (self *ConfigSequencerClient) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	return self.routes.ReadConfigProjection(ctx, self.caller, after)
+}
+
+// SigningKeyFetcher through the routes as this caller.
+func (self *ConfigSequencerClient) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return self.routes.GetSigningKey(ctx, self.caller, keyHash)
 }
 
 // Posts a statement through the routes as this caller.
@@ -306,6 +365,9 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	}
 	checkpoint, state, err := self.reseedState(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkpoint.movedRefusal(); err != nil {
 		return nil, err
 	}
 	if !checkpoint.restoring() {
@@ -518,23 +580,29 @@ func configLogPinReply(pin *bridge.AuthPin) *sidecarConfigPinReply {
 	return &sidecarConfigPinReply{N: pin.GetVersion(), Chain: pin.GetChain()}
 }
 
-// Serves the five log routes to the stream's authenticated StoragePeer, which
+// Serves the log routes to the stream's authenticated StoragePeer, which
 // must be of this network and, unless in process, a classified client: GET
-// /network/config/projection, streamed from Blobs, and POST
-// /network/config/delta, /network/config/projection, /network/config/reseed
-// and /network/config/handoff, with api's bodies and codes.
+// /network/config/projection, streamed from Blobs, GET
+// /sidecar/signing-key/<hex hash>, and POST /network/config/delta,
+// /network/config/projection, /network/config/reseed,
+// /network/config/handoff and /network/config/release, with api's bodies
+// and codes.
 func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	peer, ok := StoragePeerOf(req.Context())
 	if !ok || peer.NetworkId != self.networkId ||
 		(!peer.InProcess && (peer.ClientId == (Id{}) ||
-			(peer.Class != StoragePeerAdmitted && peer.Class != StoragePeerUnadmitted && peer.Class != StoragePeerJoining))) {
+			(peer.Class != StoragePeerAdmitted && peer.Class != StoragePeerUnadmitted && peer.Class != StoragePeerJoining &&
+				peer.Class != StoragePeerLeft))) ||
+		peer.Class == StoragePeerLeft && (req.Method != http.MethodGet || req.URL.Path != "/network/config/projection") {
 		configLogWriteError(w, configLogUnadmitted())
 		return
 	}
 	caller := ConfigLogCaller{SidecarId: peer.SidecarId, IdentityPublicKey: peer.IdentityPublicKey, InProcess: peer.InProcess}
 	ctx := req.Context()
 	if peer.Class == StoragePeerJoining {
-		projection := req.Method == http.MethodGet && req.URL.Path == "/network/config/projection"
+		// the log and the keys its rows name by hash
+		projection := req.Method == http.MethodGet &&
+			(req.URL.Path == "/network/config/projection" || strings.HasPrefix(req.URL.Path, storageSigningKeyRoutePrefix))
 		delta := req.Method == http.MethodPost && req.URL.Path == "/network/config/delta"
 		if peer.InProcess || peer.Tagged || peer.joinAt == nil || (!projection && !delta) ||
 			self.verifyPairedJoin == nil || !self.verifyPairedJoin(ctx, peer) {
@@ -555,9 +623,19 @@ func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request)
 				return
 			}
 		}
-		plan, err := self.sequencer.planRead(ctx, self.networkId, after, true, func(state *ConfigState) error {
-			_, err := self.admitted(state, caller)
-			return err
+		plan, err := self.sequencer.planRead(ctx, self.networkId, after, true, func(state *ConfigState) (uint64, error) {
+			if _, err := self.admitted(state, caller); err != nil {
+				return 0, err
+			}
+			if peer.Class != StoragePeerLeft {
+				return 0, nil
+			}
+			// what the store did since it left this caller is its holder's own
+			until := state.SidecarRow(caller.SidecarId).GetRevokedAt()
+			if until == 0 {
+				return 0, configLogUnadmitted()
+			}
+			return until, nil
 		})
 		if err != nil {
 			configLogWriteError(w, err)
@@ -574,6 +652,15 @@ func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request)
 			panic(http.ErrAbortHandler)
 		}
 		return
+	case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, storageSigningKeyRoutePrefix):
+		keyHash, decodeErr := hex.DecodeString(strings.TrimPrefix(req.URL.Path, storageSigningKeyRoutePrefix))
+		if decodeErr != nil || len(keyHash) != bridge.SigningKeyHashSize {
+			configLogWriteError(w, configLogBadRequest(errors.New("a signing key is named by its hash in hex")))
+			return
+		}
+		var publicKey []byte
+		publicKey, err = self.GetSigningKey(ctx, caller, [bridge.SigningKeyHashSize]byte(keyHash))
+		result = &sidecarSigningKeyReply{SigningKey: publicKey}
 	case req.Method == http.MethodPost && req.URL.Path == "/network/config/delta":
 		var args sidecarConfigDeltaWire
 		if err = self.decode(w, req, &args); err == nil {
@@ -588,6 +675,13 @@ func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request)
 			pin, err = self.PostConfigProjection(ctx, caller, &ConfigBasePublish{
 				SignedHeader: args.SignedHeader, Rows: args.Rows, Genesis: args.Genesis, ConfigPushes: args.ConfigPushes,
 			})
+			result = configLogPinReply(pin)
+		}
+	case req.Method == http.MethodPost && req.URL.Path == "/network/config/release":
+		var args sidecarConfigPinReply
+		if err = self.decode(w, req, &args); err == nil {
+			var pin *bridge.AuthPin
+			pin, err = self.PostConfigRelease(ctx, caller, &bridge.AuthPin{Version: args.N, Chain: args.Chain})
 			result = configLogPinReply(pin)
 		}
 	case req.Method == http.MethodPost && req.URL.Path == "/network/config/reseed":

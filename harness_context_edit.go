@@ -390,6 +390,9 @@ func (self *harnessAgent) commitContextEdit(ctx context.Context, journal harness
 	if err == nil {
 		err = self.checkContextEditBranch(branch, byId)
 	}
+	if err == nil {
+		err = branch.packTargets(self.harness.settings.ContextEditTargetCount)
+	}
 	if err != nil {
 		self.harness.log.Warningf("[harness]a context edit was not taken: %v", err)
 		return nil
@@ -457,7 +460,8 @@ func (self *harnessAgent) checkContextEditBranch(branch *harnessContextEditBranc
 }
 
 // The context the next request carries once branch is taken: the nodes before its first copied entry, then its
-// messages and summaries, each copy keeping its original's place before the run's patches.
+// messages, the Harness's own notes among them and its summaries, each copy keeping its original's place before the
+// run's patches.
 func (self *harnessAgent) contextEditNodes(branch *harnessContextEditBranch) []*harnessContextNode {
 	replaced := map[string]bool{}
 	for _, node := range branch.entries {
@@ -467,7 +471,7 @@ func (self *harnessAgent) contextEditNodes(branch *harnessContextEditBranch) []*
 	}
 	for _, target := range func() []string {
 		start, _ := harnessContextEditStartOf(branch.entries[0].entry)
-		return start.Targets
+		return start.targets()
 	}() {
 		replaced[target] = true
 	}
@@ -492,11 +496,15 @@ func (self *harnessAgent) contextEditNodes(branch *harnessContextEditBranch) []*
 	for _, node := range branch.entries[1:] {
 		entry := node.entry
 		message := entry.Message()
-		if entry.Type() != HarnessPiEntryBranchSummary && (message == nil || message.Role() == HarnessPiRoleSystem) {
+		like := byOriginal[node.copyOf]
+		if message != nil && message.Role() == HarnessPiRoleSystem {
+			continue
+		}
+		if entry.Type() != HarnessPiEntryBranchSummary && message == nil && like == nil {
+			// a model change or a custom entry: no context node, where a reminder or a deadline's line is one
 			continue
 		}
 		next := &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)}
-		like := byOriginal[node.copyOf]
 		if like == nil {
 			like = first
 		}

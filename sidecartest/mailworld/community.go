@@ -72,7 +72,7 @@ type MailCommunityWorldSettings struct {
 	Community *sidecar.MailCommunitySettings
 	// Every receiver's settings; nil takes the defaults.
 	Receiver *sidecar.MailReceiverSettings
-	// The world's clock, a T3 Net's; nil starts one of the world's own.
+	// The world's clock, a T3 Net's, which its Redis is aged on; nil starts one of the world's own.
 	Clock *sidecartest.FakeClock
 	// The Redis the router and the world's services run on, server's on T3 (mailIslandStores); nil keeps the fake
 	// host's.

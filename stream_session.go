@@ -28,8 +28,8 @@
 // and counted, and never reaches the stream (stream_peer.go).
 //
 // A stream keeps its epoch itself, so it outlives HelloCacheTimeout and any ending of the gate's record while its
-// session's epoch holds: only a moved epoch asks for a Hello. Edge streams run no Hello and are not held
-// (stream_edge.go).
+// session's epoch holds: only a moved epoch asks for a Hello. One opened to end with its session ends when connect
+// reports that the peer lost it (rpc_peer_session.go). Edge streams run no Hello and are not held (stream_edge.go).
 
 package sidecar
 
@@ -312,6 +312,10 @@ func (self *Subprotocol) streamSessionProved(peerId connect.Id, clientPublicKey 
 		}
 		stream.releaseSession(session.epoch)
 	}
+	if self.streamSessionEpochMoved(peerId, session) {
+		// as a restarted peer's sessions do: whether it still holds the streams is asked (stream_restart.go)
+		self.probeStreams(peerId)
+	}
 }
 
 // The keepalive's wake for the streams' sessions (stream_keepalive.go), at now: resets each stream whose held frames
@@ -436,7 +440,7 @@ func (self *Subprotocol) reproveOwnSession(peerId connect.Id, epoch connect.Id) 
 		self.streamSessionProved(peerId, clientPublicKey, peer, subprotocolSession{slot: ownSessionSlot(), epoch: epoch, ok: true})
 		return
 	}
-	flight, owner := self.takeHelloFlight(peerId)
+	flight, owner := self.takeHelloFlight(peerId, 0)
 	if !owner {
 		// a Hello in flight proves the session when its answer verifies
 		return

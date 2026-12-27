@@ -6,7 +6,8 @@
 //
 //	planned_break     the request moved a byte of the last one at a break the Harness planned (§50.4 rule 1), named
 //	                  by its type: compaction, clearing, tool_load, redaction, model_change or setting_change
-//	unplanned_change  a byte moved where no break was planned: a bug the release test should have caught
+//	unplanned_change  a byte moved where no break was planned: a bug the release test should have caught, named by
+//	                  the part of the prefix it moved in: settings, system, tools or messages
 //	provider_miss     the provider served less than the request kept of the last one: eviction, routing or an
 //	                  expired lifetime
 //
@@ -18,8 +19,9 @@
 //	         counts in the prefix (D-CACHE-27), each member as sent, in a fixed order; then Chat Completions' system
 //	         message, its tools and its other messages; Responses' tools, instructions and input items; Messages'
 //	         tools, system blocks and each message's blocks under its role, a block's cache_control left out, since
-//	         a marker is no part of what it marks. A prefix keeps only a chained SHA-256 and the byte count through
-//	         each block (InferCachePrefix), so no request's text stays in memory
+//	         a marker is no part of what it marks, and a tool with defer_loading read after the first result that
+//	         refers to it, where Messages puts its definition, or nowhere. A prefix keeps only a chained SHA-256 and
+//	         the byte count through each block (InferCachePrefix), so no request's text stays in memory
 //	shared   the whole blocks a request shares with the one before, from the start
 //	tokens   the last request's input as the provider counted it, all of it where the request keeps every block of
 //	         the last one, as each turn does, and in proportion to the bytes for the part shared where it does not
@@ -89,11 +91,30 @@ var inferCacheBreakOrder = []InferCacheBreak{
 	InferCacheBreakClearing,
 }
 
+// A part of a request's prefix, as its API orders them: identifiers.
+type InferCachePart string
+
+const (
+	// The members a provider counts in the prefix (D-CACHE-27), the model among them.
+	InferCachePartSettings InferCachePart = "settings"
+	// The system message, Messages' system blocks or Responses' instructions.
+	InferCachePartSystem InferCachePart = "system"
+	InferCachePartTools  InferCachePart = "tools"
+	// Everything after the head.
+	InferCachePartMessages InferCachePart = "messages"
+)
+
+// Every part.
+var inferCacheParts = []InferCachePart{InferCachePartSettings, InferCachePartSystem, InferCachePartTools, InferCachePartMessages}
+
 // One call's cache miss as the device labeled it (D-CACHE-23).
 type InferCacheMiss struct {
 	Kind InferCacheMissKind `json:"kind"`
 	// A planned break's type; empty for the other kinds.
 	Break InferCacheBreak `json:"break,omitempty"`
+	// An unplanned change's part, the first the request moved, which a bench's alarm names (§50.5); empty for the other
+	// kinds, and on a label from before it was written.
+	Part InferCachePart `json:"part,omitempty"`
 	// The tokens of the last request's prefix this call's request kept, as the file header counts them.
 	SharedTokens uint64 `json:"shared_tokens"`
 	// The tokens the provider served from its cache.
@@ -102,13 +123,16 @@ type InferCacheMiss struct {
 	MissedTokens uint64 `json:"missed_tokens"`
 }
 
-// Whether the label reads as one the labeler writes: a kind it knows, and a break type on a planned break alone.
+// Whether the label reads as one the labeler writes: a kind it knows, a break type on a planned break alone, and a
+// part it knows on an unplanned change alone.
 func (self *InferCacheMiss) valid() bool {
 	switch self.Kind {
 	case InferCacheMissPlannedBreak:
-		return slices.Contains(inferCacheBreakOrder, self.Break)
-	case InferCacheMissUnplannedChange, InferCacheMissProvider:
-		return self.Break == ""
+		return slices.Contains(inferCacheBreakOrder, self.Break) && self.Part == ""
+	case InferCacheMissUnplannedChange:
+		return self.Break == "" && (self.Part == "" || slices.Contains(inferCacheParts, self.Part))
+	case InferCacheMissProvider:
+		return self.Break == "" && self.Part == ""
 	}
 	return false
 }
@@ -149,19 +173,34 @@ func DefaultInferCacheMissSettings() *InferCacheMissSettings {
 }
 
 // A request's prefix as a provider's cache reads it, by its blocks (see the file header): after each block, the chained
-// SHA-256 of every block through it, and the bytes through it.
+// SHA-256 of every block through it, and the bytes through it; and the part each block is of.
 type InferCachePrefix struct {
-	sums [][sha256.Size]byte
-	ends []uint64
+	sums  [][sha256.Size]byte
+	ends  []uint64
+	parts []InferCachePart
 }
 
-// The prefix of blocks, in order.
-func newInferCachePrefix(blocks [][]byte) *InferCachePrefix {
-	prefix := &InferCachePrefix{}
+// A prefix's blocks as they are read, and the part each is of.
+type inferCachePrefixBlocks struct {
+	blocks [][]byte
+	parts  []InferCachePart
+}
+
+// Adds blocks of part after the rest.
+func (self *inferCachePrefixBlocks) add(part InferCachePart, blocks ...[]byte) {
+	for _, block := range blocks {
+		self.blocks = append(self.blocks, block)
+		self.parts = append(self.parts, part)
+	}
+}
+
+// The prefix of read's blocks, in order.
+func newInferCachePrefix(read *inferCachePrefixBlocks) *InferCachePrefix {
+	prefix := &InferCachePrefix{parts: read.parts}
 	var sum [sha256.Size]byte
 	var length [8]byte
 	end := uint64(0)
-	for _, block := range blocks {
+	for _, block := range read.blocks {
 		hash := sha256.New()
 		hash.Write(sum[:])
 		binary.BigEndian.PutUint64(length[:], uint64(len(block)))
@@ -188,18 +227,35 @@ func (self *InferCachePrefix) BlockCount() int {
 	return len(self.sums)
 }
 
-// The bytes of the whole blocks this prefix shares with other from the start. Chained, two prefixes agree through a
-// block exactly when their sums there do, so the first that differs is found by halving.
+// How many whole blocks this prefix shares with other from the start. Chained, two prefixes agree through a block
+// exactly when their sums there do, so the first that differs is found by halving.
+func (self *InferCachePrefix) sharedBlockCount(other *InferCachePrefix) int {
+	count := min(len(self.sums), len(other.sums))
+	return sort.Search(count, func(i int) bool { return self.sums[i] != other.sums[i] })
+}
+
+// The bytes of the whole blocks this prefix shares with other from the start.
 func (self *InferCachePrefix) SharedByteCount(other *InferCachePrefix) uint64 {
 	if other == nil {
 		return 0
 	}
-	count := min(len(self.sums), len(other.sums))
-	shared := sort.Search(count, func(i int) bool { return self.sums[i] != other.sums[i] })
+	shared := self.sharedBlockCount(other)
 	if shared == 0 {
 		return 0
 	}
 	return self.ends[shared-1]
+}
+
+// The part of the first block this prefix does not share with other: its own there, or other's where this one ends.
+func (self *InferCachePrefix) movedPart(other *InferCachePrefix) InferCachePart {
+	shared := self.sharedBlockCount(other)
+	if shared < len(self.parts) {
+		return self.parts[shared]
+	}
+	if shared < len(other.parts) {
+		return other.parts[shared]
+	}
+	return ""
 }
 
 // A body the prefix reader cannot read as a request's JSON.
@@ -233,6 +289,19 @@ type inferCachePrefixBody struct {
 type inferCachePrefixMessage struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
+}
+
+// What a Messages tool says of its place in the prefix.
+type inferCachePrefixTool struct {
+	Name         string `json:"name"`
+	DeferLoading bool   `json:"defer_loading"`
+}
+
+// The tools a Messages tool result refers to, among its content's blocks.
+type inferCachePrefixResult struct {
+	Content []struct {
+		ToolName string `json:"tool_name"`
+	} `json:"content"`
 }
 
 // Whether raw holds a value: present, and not null.
@@ -272,62 +341,79 @@ func InferCachePrefixOfBody(body []byte) (*InferCachePrefix, error) {
 			settings = append(settings, '\n')
 		}
 	}
-	blocks := [][]byte{settings}
+	blocks := &inferCachePrefixBlocks{}
+	blocks.add(InferCachePartSettings, settings)
 	switch {
 	case inferCachePrefixPresent(parsed.Input):
-		blocks = inferCacheAppendBlocks(blocks, parsed.Tools)
+		blocks.add(InferCachePartTools, inferCacheRawBlocks(parsed.Tools)...)
 		if inferCachePrefixPresent(parsed.Instructions) {
-			blocks = append(blocks, parsed.Instructions)
+			blocks.add(InferCachePartSystem, parsed.Instructions)
 		}
 		items := []json.RawMessage{}
 		if json.Unmarshal(parsed.Input, &items) != nil {
 			// input as one string
 			items = []json.RawMessage{parsed.Input}
 		}
+		leading := true
 		for _, item := range items {
-			blocks = append(blocks, inferCacheWithoutMember(item, inferCacheBreakpointMember))
+			// the head travels as the leading developer messages (infer_provider_cache_form.go)
+			message := &inferCachePrefixMessage{}
+			leading = leading && json.Unmarshal(item, message) == nil && message.Role == inferCacheRoleDeveloper
+			part := InferCachePartMessages
+			if leading {
+				part = InferCachePartSystem
+			}
+			blocks.add(part, inferCacheWithoutMember(item, inferCacheBreakpointMember))
 		}
 	case inferCachePrefixPresent(parsed.System):
+		deferred := map[string][]byte{}
 		for _, tool := range parsed.Tools {
-			blocks = append(blocks, inferCacheWithoutMember(tool, inferCacheMarkerMember))
+			named := &inferCachePrefixTool{}
+			if json.Unmarshal(tool, named) == nil && named.DeferLoading {
+				deferred[named.Name] = tool
+				continue
+			}
+			blocks.add(InferCachePartTools, inferCacheWithoutMember(tool, inferCacheMarkerMember))
 		}
 		system := []json.RawMessage{}
 		if json.Unmarshal(parsed.System, &system) != nil {
 			system = []json.RawMessage{parsed.System}
 		}
 		for _, block := range system {
-			blocks = append(blocks, inferCacheWithoutMember(block, inferCacheMarkerMember))
+			blocks.add(InferCachePartSystem, inferCacheWithoutMember(block, inferCacheMarkerMember))
 		}
-		messageBlocks, err := inferCacheMessagesBlocks(parsed.Messages)
+		messageBlocks, err := inferCacheMessagesBlocks(parsed.Messages, deferred)
 		if err != nil {
 			return nil, err
 		}
-		blocks = append(blocks, messageBlocks...)
+		blocks.add(InferCachePartMessages, messageBlocks...)
 	default:
 		rest := parsed.Messages
 		if 0 < len(rest) {
 			first := &inferCachePrefixMessage{}
 			if json.Unmarshal(rest[0], first) == nil && (first.Role == string(InferRoleSystem) || first.Role == inferCacheRoleDeveloper) {
-				blocks = append(blocks, rest[0])
+				blocks.add(InferCachePartSystem, rest[0])
 				rest = rest[1:]
 			}
 		}
-		blocks = inferCacheAppendBlocks(blocks, parsed.Tools)
-		blocks = inferCacheAppendBlocks(blocks, rest)
+		blocks.add(InferCachePartTools, inferCacheRawBlocks(parsed.Tools)...)
+		blocks.add(InferCachePartMessages, inferCacheRawBlocks(rest)...)
 	}
 	return newInferCachePrefix(blocks), nil
 }
 
-// blocks with each of raws after them, as sent.
-func inferCacheAppendBlocks(blocks [][]byte, raws []json.RawMessage) [][]byte {
+// Each of raws as a block, as sent.
+func inferCacheRawBlocks(raws []json.RawMessage) [][]byte {
+	blocks := make([][]byte, 0, len(raws))
 	for _, raw := range raws {
 		blocks = append(blocks, raw)
 	}
 	return blocks
 }
 
-// Messages' messages as blocks: each content block under its message's role, the first carrying it, markers left out.
-func inferCacheMessagesBlocks(messages []json.RawMessage) ([][]byte, error) {
+// Messages' messages as blocks: each content block under its message's role, the first carrying it, markers left out, and
+// each of the deferred tools, by name, after the first result that refers to it.
+func inferCacheMessagesBlocks(messages []json.RawMessage, deferred map[string][]byte) ([][]byte, error) {
 	blocks := [][]byte{}
 	for _, raw := range messages {
 		message := &inferCachePrefixMessage{}
@@ -345,19 +431,33 @@ func inferCacheMessagesBlocks(messages []json.RawMessage) ([][]byte, error) {
 				head = append([]byte(message.Role), ':')
 			}
 			blocks = append(blocks, append(head, inferCacheWithoutMember(block, inferCacheMarkerMember)...))
+			result := &inferCachePrefixResult{}
+			if len(deferred) == 0 || json.Unmarshal(block, result) != nil {
+				// a result whose content is one string refers to nothing
+				continue
+			}
+			for _, part := range result.Content {
+				if tool, ok := deferred[part.ToolName]; ok {
+					blocks = append(blocks, tool)
+					delete(deferred, part.ToolName)
+				}
+			}
 		}
 	}
 	return blocks, nil
 }
 
 // object's bytes as sent without its top-level member name, the rest byte for byte; anything not an object, or that
-// does not read, as it is. Only a prefix's sum reads the result, so a comma left before the next member does no harm.
+// does not read, as it is. The bytes before the first member kept are dropped, so an object reads alike whether the
+// member stood first, elsewhere or nowhere: the build's own writer puts a marker first in its block, and the tail's
+// marker is on another block the next call.
 func inferCacheWithoutMember(object []byte, name string) []byte {
 	decoder := json.NewDecoder(bytes.NewReader(object))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return object
 	}
 	out := slices.Clone(object[:decoder.InputOffset()])
+	kept := false
 	for decoder.More() {
 		start := decoder.InputOffset()
 		key, err := decoder.Token()
@@ -368,9 +468,14 @@ func inferCacheWithoutMember(object []byte, name string) []byte {
 		if err := decoder.Decode(&value); err != nil {
 			return object
 		}
-		if key != name {
-			out = append(out, object[start:decoder.InputOffset()]...)
+		if key == name {
+			continue
 		}
+		member := object[start:decoder.InputOffset()]
+		if !kept {
+			member, kept = bytes.TrimLeft(member, ", \t\r\n"), true
+		}
+		out = append(out, member...)
 	}
 	return append(out, object[decoder.InputOffset():]...)
 }
@@ -437,10 +542,10 @@ func (self *InferCacheMissLabeler) Observe(prefix *InferCachePrefix, breaks []In
 		// the provider served nothing even of what the request kept: its miss comes first in the prefix
 		miss.Kind = InferCacheMissProvider
 	default:
-		miss.Kind = InferCacheMissUnplannedChange
+		miss.Kind, miss.Part = InferCacheMissUnplannedChange, prefix.movedPart(previous)
 		for _, kind := range inferCacheBreakOrder {
 			if slices.Contains(breaks, kind) {
-				miss.Kind, miss.Break = InferCacheMissPlannedBreak, kind
+				miss.Kind, miss.Break, miss.Part = InferCacheMissPlannedBreak, kind, ""
 				break
 			}
 		}

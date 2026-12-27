@@ -8,15 +8,18 @@
 //	         created only if absent and carrying the use's effect_key, whose DRBG draws the label
 //	         (mail_burner_labels.go), so a retry or a restart's Lookup finds its own burner and burns no second label
 //	         (MailConfig.CreateBurnerRecord). <name> is the site's name, its registrable domain's first label, else
-//	         "mail"; any local part reaches the label (§15.9). Then a vault entry for the site, at an id the label
-//	         names, so a retry finds the entry it made (MailVault.PutVaultEntry) and leaves it as it stands, since it
-//	         may hold a login by then; only the owner's consented devices write one, and a burner another device
-//	         creates has none
+//	         "mail"; any local part reaches the label (§15.9). The action names the site itself beside it, since two
+//	         sites may share a name and the gate answers an action done before by that use's outcome. Then a vault
+//	         entry for the site, at an id the label names, so a retry finds the entry it made
+//	         (MailVault.PutVaultEntry) and leaves it as it stands, since it may hold a login by then; only the owner's
+//	         consented devices write one, and a burner another device creates has none
 //	limits   with no server burner state, mail_burners_active and mail_burner_creates_per_day apply here, from GET
 //	         /sidecar/limits (§20.4), over the network's burner records: those not burned, and those created within
-//	         BurnerSettings.CreatesWindow. Both are limits of the plan, so one that is not there to read refuses
-//	         nothing: a person within their plan goes on while api is away (owner decision 1496). -1 is none, as both
-//	         read while the answer's enforced is false (§20.5; owner decision 520)
+//	         BurnerSettings.CreatesWindow. A device that holds the mail repos itself and is offline at a sign-up is
+//	         held to the answer its core kept last, so the label is drawn at once in its own store. Both are limits of
+//	         the plan, so where none was ever read they refuse nothing: a person within their plan goes on while api is
+//	         away (owner decision 1496). -1 is none, as both read while the answer's enforced is false (§20.5; owner
+//	         decision 520)
 //	copy     before this member's first burner, CreateBurner answers §15.9's foreground-only copy while coverage is
 //	         foreground-only or none (mail_coverage.go). It never refuses for coverage (owner decision 12)
 //	burn     local, with no approval (owner decision 32): the record's next version marks the label burned, so
@@ -131,6 +134,9 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 	if site == "" || settings.SiteMaxByteCount < len(site) || !utf8.ValidString(site) || strings.ContainsAny(site, "\x00\r\n") {
 		return nil, fmt.Errorf("%w: a site out of shape", ErrMailBurnerInvalid)
 	}
+	if err := self.awaitSeat(ctx, mailSeatMailbox); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -163,7 +169,7 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 	if err != nil {
 		return nil, err
 	}
-	if err := self.checkBurnerLimits(ctx, binding.Api, burners, settings, args.Spare); err != nil {
+	if err := self.checkBurnerLimits(ctx, binding, burners, settings, args.Spare); err != nil {
 		return nil, err
 	}
 	firstBurner := true
@@ -218,14 +224,21 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 
 // Holds a creation to the network's local burner limits (the file header's limits row). A category is never refused for the
 // addresses that wait for a site: they count to the next of their own kind, and as a category once a site has them.
-func (self *MailClient) checkBurnerLimits(ctx context.Context, api MailApi, burners []*MailBurnerInfo, settings *MailBurnerSettings, spare bool) error {
-	limits, err := api.Limits(ctx)
+func (self *MailClient) checkBurnerLimits(ctx context.Context, binding *MailBinding, burners []*MailBurnerInfo, settings *MailBurnerSettings, spare bool) error {
+	limits, err := binding.Api.Limits(ctx)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		// limits of the plan that could not be read stop nobody
-		return nil
+		kept, ok := (*QuotaLimits)(nil), false
+		if binding.KeptLimits != nil {
+			kept, ok = binding.KeptLimits()
+		}
+		if !ok || kept == nil {
+			// limits of the plan that were never read stop nobody
+			return nil
+		}
+		limits = kept
 	}
 	active := 0
 	createdRecently := 0
@@ -329,6 +342,9 @@ func (self *MailClient) burnerLabelOf(addressOrLabel string) (string, error) {
 // selectors on this device retire (mail_burner_reply.go); one that does not retire now is logged, naming no label,
 // and the component's next pass retires it.
 func (self *MailClient) Burn(ctx context.Context, addressOrLabel string) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	label, err := self.burnerLabelOf(addressOrLabel)
 	if err != nil {
 		return err
@@ -393,6 +409,9 @@ func (self *MailClient) burnVaultEntries(ctx context.Context, label string) erro
 // Pauses a burner, or resumes it with paused false (the file header's burn row): receivers answer a paused label as
 // a burned one, until it is resumed.
 func (self *MailClient) PauseBurner(ctx context.Context, addressOrLabel string, paused bool) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	label, err := self.burnerLabelOf(addressOrLabel)
 	if err != nil {
 		return err
@@ -457,6 +476,10 @@ type mailRemoteBurnerEffect struct {
 // burner limit among them, read as ErrMailBurnerLimit. The receiver away leaves the use uncertain, and a retry under
 // the same key draws the same labels, so it makes no second burner.
 func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	if len(effectKey) == 0 {
+		// a standing grant's use, which keeps no key of the gate's: the receiver takes no act without one
+		effectKey = mailSendStandingEffectKey()
+	}
 	reply, err := self.call.act(ctx, MailRemoteCallBurnerCreate, &mailRemoteBurnerCreateRequest{Site: self.site, Spare: self.spare, EffectKey: effectKey})
 	if err != nil {
 		switch {

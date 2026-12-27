@@ -340,7 +340,7 @@ func (self *DirEvsWorld) Setup(ctx context.Context, net *Net) error {
 			directory := self.directoryFixture.Repos[directoryId]
 			directory.Admins = append(directory.Admins, sidecartest.FakeDirectoryRepoAdmin{SidecarId: device.SidecarId, At: 1})
 		}
-		self.directoryFixture.Sidecars[device.SidecarId] = &sidecartest.FakeDirectorySidecar{MemberId: &memberId}
+		self.directoryFixture.Sidecars[device.SidecarId] = &sidecartest.FakeDirectorySidecar{MemberId: &memberId, ConfigWriter: settings.Admin}
 	}
 	for _, name := range slices.Sorted(func(yield func(string) bool) {
 		for name := range self.settings.RepoAdmins {

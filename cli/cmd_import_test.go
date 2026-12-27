@@ -39,11 +39,11 @@ func TestUrImportReviewAndGet(t *testing.T) {
 					return &sidecar.ProgramImportProgress{Phase: "ready"}, nil
 				}
 				values := request.Options
-				if call.Confirmed || request.Input != "fixtures/folding" || !values.Items["setup"] || values.Items["hooks"] || values.Env["COLOR"] != "blue" || values.BudgetMonth != 1_500_000_000 || values.IdleStop != 45 || values.Repo != "none" || !slices.Equal(values.RuntimeHosts, []string{"one.example.org", "two.example.org"}) {
+				if call.Confirmed || request.Input != "fixtures/folding" || !values.Items["setup"] || values.Items["hooks"] || values.Env["COLOR"] != "blue" || values.BudgetMonth != 1_500_000_000 || values.IdleStop != 45 || values.SetupMinutes != 50 || values.Repo != "none" || !slices.Equal(values.RuntimeHosts, []string{"one.example.org", "two.example.org"}) {
 					return nil, sidecar.ErrProgramImportTree
 				}
 				previews++
-				return &sidecar.ProgramPackReview{Offer: &sidecar.ProgramImportOffer{Provider: "hippius", Label: "AP", PricePerHour: 120_000_000}, Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Source: "https://example.org/folding.git", Harness: "claude", Commit: commit}}, Notices: []string{"note\u202e"}}, nil
+				return &sidecar.ProgramPackReview{Offer: &sidecar.ProgramImportOffer{Provider: "hippius", Label: "AP", PricePerHour: 120_000_000}, Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Source: "https://example.org/folding.git", Harness: "claude", Commit: commit, SetupMinutes: 50}}, Notices: []string{"note\u202e"}}, nil
 			}})
 			if err != nil {
 				t.Fatal(err)
@@ -53,9 +53,14 @@ func TestUrImportReviewAndGet(t *testing.T) {
 	cli, stdout, stderr := newTestUrCli(started.socketPath)
 	tty := &testTty{lines: []string{"n", "y"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
-	args := []string{"ur", "import", "fixtures/folding", "--on", "setup", "--off", "hooks", "--env", "COLOR=blue", "--budget", "1.50", "--idle", "45", "--no-repo", "--egress", "hosts:one.example.org,two.example.org"}
-	if code := cli.main(t.Context(), append(args, "--dry-run")); code != urExitOk || !strings.Contains(stdout.String(), commit) || strings.ContainsRune(stdout.String(), '\u202e') || tty.written.Len() != 0 || gets != 0 {
+	args := []string{"ur", "import", "fixtures/folding", "--on", "setup", "--off", "hooks", "--env", "COLOR=blue", "--budget", "1.50", "--idle", "45", "--setup-minutes", "50", "--no-repo", "--egress", "hosts:one.example.org,two.example.org"}
+	if code := cli.main(t.Context(), append(args, "--dry-run")); code != urExitOk || !strings.Contains(stdout.String(), commit) || !strings.Contains(stdout.String(), "\nSetup at most 50 minutes\n") || strings.ContainsRune(stdout.String(), '\u202e') || tty.written.Len() != 0 || gets != 0 {
 		t.Fatal(code, stdout.String(), stderr.String())
+	}
+	for _, minutes := range []string{"0", "-20", "an hour"} {
+		if code := cli.main(t.Context(), []string{"ur", "import", "fixtures/folding", "--dry-run", "--setup-minutes=" + minutes}); code == urExitOk || previews != 1 {
+			t.Fatal(minutes, code, previews)
+		}
 	}
 	for _, expected := range []int{0, 1} {
 		if code := cli.main(t.Context(), args); code != urExitOk || gets != expected || !strings.Contains(tty.written.String(), "Import folding into its own enclave? [y/N]") {
@@ -64,6 +69,22 @@ func TestUrImportReviewAndGet(t *testing.T) {
 	}
 	if previews != 3 || !strings.Contains(stdout.String(), "ready") {
 		t.Fatal(previews, stdout.String())
+	}
+}
+
+// The review shows an hour's and a million tokens' price as they are: rounded to cents, a room of $0.024 an hour reads as
+// a sixth cheaper and a small model's cached input as free (§43.13).
+func TestUrImportPrices(t *testing.T) {
+	text := urImportText(&sidecar.ProgramPackReview{
+		Offer: &sidecar.ProgramImportOffer{Provider: "cathedral", PricePerHour: 24_000_000, ModelPrice: sidecar.ProgramImportModelPrice{
+			Model: "small-model", InputNanoUsdPerMillion: 46_800_000, CachedInputNanoUsdPerMillion: 4_680_000, OutputNanoUsdPerMillion: 1_500_000_000,
+		}},
+		Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Model: "small-model", BudgetMonth: 1_000_000_000}},
+	})
+	for _, want := range []string{"$0.024 per running hour", "Per million tokens $0.0468 input, $0.00468 cached input, $1.50 output", "$1.00 a month, nothing while stopped"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the review doesn't say %q:\n%s", want, text)
+		}
 	}
 }
 

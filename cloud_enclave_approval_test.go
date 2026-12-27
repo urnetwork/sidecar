@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 
@@ -46,6 +47,20 @@ func (self testCloudPriceChange) Plan(ctx context.Context, ask *CloudPlanArgs) (
 	plan, err := self.testCloudAdapter.Plan(ctx, ask)
 	if err == nil {
 		plan.Price.VmNanoUsdPerHour += 1
+	}
+	return plan, err
+}
+
+// The adapter's plans while the price cannot be read.
+type testCloudNoPrice struct {
+	*testCloudAdapter
+}
+
+// The plan with no price.
+func (self testCloudNoPrice) Plan(ctx context.Context, ask *CloudPlanArgs) (*CloudPlan, error) {
+	plan, err := self.testCloudAdapter.Plan(ctx, ask)
+	if err == nil {
+		plan.Price = nil
 	}
 	return plan, err
 }
@@ -92,10 +107,19 @@ func TestCloudRegionGateAndResume(t *testing.T) {
 		t.Fatal("an old unsigned stack resumed")
 	}
 	wizard.args.Adapters[CloudGcp] = testCloudPriceChange{testCloudAdapter: world.adapter}
-	if _, err := wizard.Create(ctx, &CloudCreateParams{StackId: &stack.StackId}); err == nil || world.minter.count() != 0 {
-		t.Fatal("the approval survived a higher VM price")
+	// a request at the price as it is now takes the old one's place, and the old decision carries nothing to it
+	asked, err := wizard.Create(ctx, &CloudCreateParams{StackId: &stack.StackId})
+	if err != nil || asked.Pending != "approval" || asked.Record.ApprovalId == nil || *asked.Record.ApprovalId == id || world.minter.count() != 0 {
+		t.Fatalf("the approval survived a higher VM price: %+v, %v", asked, err)
 	}
-	wizard.args.Adapters[CloudGcp] = world.adapter
+	stack, id = asked.Record, *asked.Record.ApprovalId
+	request = approvals.pendingRequest(&ApprovalPendingError{ApprovalId: id})
+	if request.Action.Action.GetEnclave().GetPricePerHour() != 71_000_001 || !bytes.Equal(stack.EnclaveAction, request.Action.Bytes) {
+		t.Fatalf("the new request's price %d", request.Action.Action.GetEnclave().GetPricePerHour())
+	}
+	if _, err := approvals.inbox.Receive(ctx, approvals.approve(request)); err != nil {
+		t.Fatal(err)
+	}
 	resumed, err := wizard.Create(ctx, &CloudCreateParams{StackId: &stack.StackId})
 	if err != nil || resumed.Pending != "admission" || !bytes.Equal(resumed.Record.EnclaveAction, stack.EnclaveAction) ||
 		world.adapter.count("create") != 1 || world.minter.count() != 1 {
@@ -151,5 +175,73 @@ func TestCloudRegionEstimate(t *testing.T) {
 		if _, err := cloudEnclaveEstimate(price); err == nil {
 			t.Fatalf("accepted a malformed estimate: %+v", price)
 		}
+	}
+}
+
+// The card names the enclave as the person did, and the decision covers no other name.
+func TestCloudEnclaveApprovalNamesTheEnclave(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	t.Cleanup(world.admit.sidecar.InstallGate(world.approvals.gate))
+	params := testCloudEnclaveCreateParams(CloudKindAgentsEnclave).CloudCreateParams
+	params.Name = "builder"
+	started, err := world.currentWizard().Create(t.Context(), &params)
+	if err != nil || started.Pending != "approval" || started.Record.ApprovalId == nil {
+		t.Fatalf("preapproval: %+v, %v", started, err)
+	}
+	request := world.approvals.pendingRequest(&ApprovalPendingError{ApprovalId: *started.Record.ApprovalId})
+	detail, err := world.admit.sidecar.OpenActionDetail5(request.Action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("builder, stack %s (%s, %d GiB)", started.Record.StackId, started.Record.MachineType, started.Record.DataDiskGiB); detail.GetName() != want {
+		t.Fatalf("the card names %q, want %q", detail.GetName(), want)
+	}
+	if _, err := world.approvals.inbox.Receive(t.Context(), world.approvals.approve(request)); err != nil {
+		t.Fatal(err)
+	}
+	renamed := cloneCloudStackRecord(started.Record)
+	renamed.Name = "other"
+	if _, err := world.currentWizard().runCreate(t.Context(), &CloudStackRead{Record: renamed}); !errors.Is(err, ErrSidecarGateDenied) || world.minter.count() != 0 {
+		t.Fatalf("the approval moved to another name: %v", err)
+	}
+}
+
+// A request filed while the machine's price could not be read is not the one a decision stands on once it can: the person
+// is asked again with the price. What was approved at a price stands while Google's catalog cannot be read, and waits.
+func TestCloudEnclaveApprovalAsksAgainAtAPrice(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	t.Cleanup(world.admit.sidecar.InstallGate(world.approvals.gate))
+	wizard := world.currentWizard()
+	approve := func(result *CloudCreateResult, err error, price uint64) {
+		t.Helper()
+		if err != nil || result.Pending != "approval" || result.Record.ApprovalId == nil {
+			t.Fatalf("the request at %d: %+v, %v", price, result, err)
+		}
+		request := world.approvals.pendingRequest(&ApprovalPendingError{ApprovalId: *result.Record.ApprovalId})
+		if request.Action.Action.GetEnclave().GetPricePerHour() != price {
+			t.Fatalf("the request's price is %d, want %d", request.Action.Action.GetEnclave().GetPricePerHour(), price)
+		}
+		if _, err := world.approvals.inbox.Receive(t.Context(), world.approvals.approve(request)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wizard.args.Adapters[CloudGcp] = testCloudNoPrice{testCloudAdapter: world.adapter}
+	started, err := wizard.Create(t.Context(), &testCloudEnclaveCreateParams(CloudKindAgentsEnclave).CloudCreateParams)
+	approve(started, err, 0)
+	resume := &CloudCreateParams{StackId: &started.Record.StackId}
+	wizard.args.Adapters[CloudGcp] = world.adapter
+	asked, err := wizard.Create(t.Context(), resume)
+	approve(asked, err, 71_000_000)
+	if world.minter.count() != 0 || world.adapter.count("create") != 0 {
+		t.Fatal("an approval that showed no price made a machine at one")
+	}
+	wizard.args.Adapters[CloudGcp] = testCloudNoPrice{testCloudAdapter: world.adapter}
+	if held, err := wizard.Create(t.Context(), resume); CloudErrorCode(err) != CloudCodeSignIn || held == nil ||
+		!bytes.Equal(held.Record.EnclaveAction, asked.Record.EnclaveAction) || world.minter.count() != 0 {
+		t.Fatalf("with the price unread: %+v, %v", held, err)
+	}
+	wizard.args.Adapters[CloudGcp] = world.adapter
+	if made, err := wizard.Create(t.Context(), resume); err != nil || made.Pending != "admission" || !bytes.Equal(made.Record.EnclaveAction, asked.Record.EnclaveAction) {
+		t.Fatalf("with the price read again: %+v, %v", made, err)
 	}
 }

@@ -141,6 +141,22 @@ type testDirectEgress struct {
 	exits     []sidecar.Id
 	dials     int
 	refused   bool
+	// what a dial answers in place of a connection, nil to connect
+	dialErr error
+	// the connections made, in order
+	conns []net.Conn
+}
+
+// Breaks every connection made, as an exit that goes away does.
+func (self *testDirectEgress) cut() {
+	conns := func() []net.Conn {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Clone(self.conns)
+	}()
+	for _, conn := range conns {
+		conn.Close()
+	}
 }
 
 func (self *testDirectEgress) Session(ctx context.Context, args *sidecar.ServiceEgressDialArgs) (sidecar.ServiceEgressDialSession, error) {
@@ -180,10 +196,23 @@ func (self *testDirectEgressSession) Resolve(ctx context.Context, host string) (
 }
 
 func (self *testDirectEgressSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
+	dialErr := func() error {
+		self.egress.stateLock.Lock()
+		defer self.egress.stateLock.Unlock()
+		self.egress.dials += 1
+		return self.egress.dialErr
+	}()
+	if dialErr != nil {
+		return nil, dialErr
+	}
+	conn, err := self.egress.provider.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+	if err != nil {
+		return nil, err
+	}
 	self.egress.stateLock.Lock()
-	self.egress.dials += 1
-	self.egress.stateLock.Unlock()
-	return self.egress.provider.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+	defer self.egress.stateLock.Unlock()
+	self.egress.conns = append(self.egress.conns, conn)
+	return conn, nil
 }
 
 func (self *testDirectEgressSession) Close() error {
@@ -248,6 +277,8 @@ type testDirectHalf struct {
 	receiptKey ed25519.PublicKey
 	// a path other than the policy's, for the refusal
 	path string
+	// each answer's end names a token limit, as a provider's finish_reason length does
+	cut bool
 
 	stateLock sync.Mutex
 	args      []*sidecar.InferProviderRequestArgs
@@ -321,7 +352,7 @@ func (self *testDirectHalf) ReadStream(ctx context.Context, answer *sidecar.Infe
 		}
 		return nil, &sidecar.InferError{Code: code, Message: "the provider answered " + strconv.Itoa(answer.StatusCode)}
 	}
-	end := &sidecar.InferProviderStreamEnd{}
+	end := &sidecar.InferProviderStreamEnd{CutByLength: self.cut}
 	scanner := bufio.NewScanner(answer.Body)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
@@ -736,7 +767,7 @@ func TestDirectSendsHashedBytesOnce(t *testing.T) {
 		t.Fatalf("kept %+v", kept)
 	}
 	usage := events[len(events)-1]
-	if usage.Kind != sidecar.InferEventUsage || usage.Usage.InputTokens != 20 || usage.Usage.OutputTokens != 2 {
+	if usage.Kind != sidecar.InferEventUsage || usage.Usage.InputTokens != 20 || usage.Usage.OutputTokens != 2 || !usage.Usage.ChargeUnknown() {
 		t.Errorf("the last event %+v", usage)
 	}
 	if events[0].Kind != sidecar.InferEventStart {
@@ -745,6 +776,74 @@ func TestDirectSendsHashedBytesOnce(t *testing.T) {
 	body, err := kept[0].ModelCall(world.call("hello"))
 	if err != nil || body.GetRoute() != sidecar.RecordModelCallRouteDirect || body.GetCatalogVersion() != 7 {
 		t.Errorf("model_call %v %v", body, err)
+	}
+	// a recorder that has the usage event alone, as the Harness and the daemon have, names the version too, and the id
+	// the broker charges the call under
+	requestId, err := sidecar.IdFromBytes(asked[0].GetRequestId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err = sidecar.InferModelCall(&sidecar.InferModelCallArgs{Call: world.call("hello"), Usage: usage.Usage})
+	if err != nil || body.GetRoute() != sidecar.RecordModelCallRouteDirect || body.GetCatalogVersion() != 7 || body.GetRequestId() != requestId.String() {
+		t.Errorf("model_call of the usage event %v %v, want the request %s", body, err, requestId)
+	}
+}
+
+// An answer the provider ended at a token limit shows that in its usage, though the receipt's counts, which name no such
+// end, take the stream's place there; one the model ended shows none.
+func TestDirectUsageShowsALengthStop(t *testing.T) {
+	for _, cut := range []bool{true, false} {
+		world := newTestDirectPathWorld(t, nil)
+		world.half.cut = cut
+		world.provider.Script(testDirectTurn())
+		events, err := world.infer(world.call("hello"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		usage := events[len(events)-1]
+		if usage.Kind != sidecar.InferEventUsage || usage.Usage.OutputTokens != 2 || usage.Usage.CutByLength(0) != cut {
+			t.Fatalf("cut %v: the last event %+v", cut, usage)
+		}
+	}
+}
+
+// A provider's answer cut in its middle names the exit the call left by.
+func TestDirectBrokenAnswerNamesItsExit(t *testing.T) {
+	world := newTestDirectPathWorld(t, nil)
+	turn := testDirectTurn()
+	turn.CutAfterDeltas = 1
+	world.provider.Script(turn)
+	call := world.call("hello")
+	call.Egress = sidecar.ModelEgressAuto
+	_, err := world.infer(call)
+	var failure *sidecar.InferError
+	if !errors.As(err, &failure) || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "the call left by auto") {
+		t.Fatalf("a cut answer reads %v", err)
+	}
+}
+
+// An exit that goes away before the answer begins, or before the provider is reached, is named too: the provider may have
+// had no part in it. A caller that chose none is told of none.
+func TestDirectUnansweredCallNamesItsExit(t *testing.T) {
+	for _, c := range []struct {
+		egress sidecar.ModelEgress
+		dialed bool
+	}{{egress: sidecar.ModelEgressDevice, dialed: true}, {egress: sidecar.ModelEgressDevice}, {dialed: true}, {}} {
+		world := newTestDirectPathWorld(t, nil)
+		if c.dialed {
+			turn := testDirectTurn()
+			turn.OnAccept = func(string, []byte) { world.egress.cut() }
+			world.provider.Script(turn)
+		} else {
+			world.egress.dialErr = errors.New("no route")
+		}
+		call := world.call("hello")
+		call.Egress = c.egress
+		events, err := world.infer(call)
+		named := strings.Contains(fmt.Sprint(err), "the call left by "+string(c.egress))
+		if sidecar.InferErrorCodeOf(err) != sidecar.InferErrorCapacity || !strings.Contains(err.Error(), "did not answer") || named != (c.egress != "") || len(events) != 0 {
+			t.Fatalf("by %q, dialed %t: %d events, %v", c.egress, c.dialed, len(events), err)
+		}
 	}
 }
 

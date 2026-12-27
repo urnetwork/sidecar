@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"testing"
@@ -320,6 +322,82 @@ func TestACreationThatLandsLateIsTakenAsItStands(t *testing.T) {
 	}
 }
 
+// A creator cut short whose device was away for hours, past the 10 minutes of skew gkm takes of gen/1's time, with the
+// log moved on past what it retains or not: at each step the creation resumes under the group and key it drafted, which
+// for the config repo already seal the network's first head. What stands at gkm is taken as it stands, and what never
+// landed is signed again.
+func TestCreateGroupResumesAfterItsDeviceWasAwayForHours(t *testing.T) {
+	cases := []struct {
+		name  string
+		plant func(world *gkmFlowWorld)
+		// gkm died between its writes: the form stands and gen/1 does not
+		noGeneration bool
+	}{
+		{name: "before the POST", plant: func(world *gkmFlowWorld) { world.store.plantCount("CreateGroup", true, 3) }},
+		{name: "between the form and gen/1", plant: func(world *gkmFlowWorld) { world.store.plantCount("CreateGroup", false, 3) }, noGeneration: true},
+		{name: "after the POST, its answers lost", plant: func(world *gkmFlowWorld) { world.store.plantCount("CreateGroup", false, 3) }},
+		{name: "before generation 1's reader wraps", plant: func(world *gkmFlowWorld) { world.store.plant("UploadWraps", true) }},
+	}
+	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_CONFIG} {
+		for _, logMoved := range []bool{false, true} {
+			for _, c := range cases {
+				label := fmt.Sprintf("%s, the log moved %t, %s", kind, logMoved, c.name)
+				world, _ := newGkmCreateWorld(t, kind)
+				// the log has come past every device's admission, as one that holds their rows has
+				for world.nextPosition() <= uint64(len(world.devices)) {
+					world.stateFor()
+				}
+				a := world.flows[world.a]
+				a.mls = nil
+				a.restart()
+				var drafted *sidecar.EvsRepoKey
+				if kind == protocol.RepoKind_REPO_KIND_CONFIG {
+					var err error
+					if drafted, err = a.client.DraftGroup(world.ctx, world.createArgs()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				c.plant(world)
+				if activated, err := world.createThenActivate(a); activated || err == nil {
+					t.Fatalf("%s: the creation cut short activated the repo: %v", label, err)
+				}
+				if c.noGeneration {
+					clear(world.store.groupGenerations)
+				}
+				stood := maps.Clone(world.store.groupGenerations)
+				world.advance(14 * time.Hour)
+				if logMoved {
+					world.log.Retain(world.stateFor().Pin().GetVersion())
+				}
+				a.restart()
+				if activated, err := world.createThenActivate(a); err != nil || !activated {
+					t.Fatalf("%s: the resumed creation: %v", label, err)
+				}
+				if len(world.store.groupOwnerRepoIds) != 1 || len(world.store.repoForms[world.repoId]) != 1 || world.store.newestGeneration(world.groupId) != 1 {
+					t.Errorf("%s: a second group, form or generation after the resumed creation", label)
+				}
+				first := world.store.groupGenerations[world.groupId][0]
+				if generations := stood[world.groupId]; 0 < len(generations) && !proto.Equal(generations[0], first) {
+					t.Errorf("%s: gen/1 is not the one that stood", label)
+				}
+				key, _, found, err := a.client.TestHeldGeneration(world.repoId, 1)
+				if err != nil || !found || key == nil || !bytes.Equal(key.TestCommitmentOfKey(), world.storedGeneration(world.log.Tip(), 1).Rotate.GetCommitment()) {
+					t.Fatalf("%s: the creator's generation 1: %v", label, err)
+				}
+				if drafted != nil && (key.GroupId() != drafted.GroupId() || !bytes.Equal(key.TestCommitmentOfKey(), drafted.TestCommitmentOfKey())) {
+					t.Errorf("%s: the config group formed is not the one the first head is sealed under", label)
+				}
+				if kept, _, err := a.client.TestCreateDraft(world.repoId); err != nil || kept {
+					t.Errorf("%s: the draft outlived the group's deliveries: %v", label, err)
+				}
+				if verdict := world.memberAccepts(world.log.Tip(), 1, nil); verdict.Refused {
+					t.Errorf("%s: a member's check of gen/1: %+v", label, verdict)
+				}
+			}
+		}
+	}
+}
+
 // After a marker collision the creator draws another group id. Once a form stands,
 // another authorized creator leaves it in place. An unknown repo never reaches gkm.
 func TestCreateGroupDrawsAnotherIdWhenTheMarkerIsTaken(t *testing.T) {
@@ -350,6 +428,47 @@ func TestCreateGroupDrawsAnotherIdWhenTheMarkerIsTaken(t *testing.T) {
 	}
 	if other.store.callCount("CreateGroup") != 0 {
 		t.Errorf("a refused creation reached gkm")
+	}
+}
+
+// A repo any of its admins may finish: another device's creation that finds the group formed ends well once that device
+// holds the group's key, and not before, since what it activated then would be sealed to a key it cannot vouch for. It
+// sends gkm no second creation, and the former's own next call answers its key as ever.
+func TestCreateGroupFormedByAnyTakesAnothersGroupOnceItsKeyIsHeld(t *testing.T) {
+	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	a, b := world.flows[world.a], world.flows[world.b]
+	if activated, err := world.createThenActivate(a); err != nil || !activated {
+		t.Fatal(err)
+	}
+	args := world.createArgs()
+	args.FormedByAny = true
+	if key, err := b.client.CreateGroup(world.ctx, args); key != nil || !errors.Is(err, sidecar.ErrGkmGroupFormed) {
+		t.Fatalf("a group whose key this device does not hold: %v, %v", key, err)
+	}
+	world.store.publishKeyPackages(world.b, 1, true)
+	if err := a.client.RunPending(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := b.client.JoinWelcomes(world.ctx); err != nil || len(joined) != 1 {
+		t.Fatalf("b joins: %v, %v", joined, err)
+	}
+	for _, flow := range []*gkmFlowDevice{b, a} {
+		key, err := flow.client.CreateGroup(world.ctx, args)
+		if err != nil || key == nil || key.GroupId() != world.groupId {
+			t.Fatalf("%s's creation over the group that stands: %v, %v", flow.label, key, err)
+		}
+	}
+	if world.store.callCount("CreateGroup") != 1 || len(world.store.repoForms[world.repoId]) != 1 {
+		t.Errorf("%d creations sent, %d forms", world.store.callCount("CreateGroup"), len(world.store.repoForms[world.repoId]))
+	}
+
+	// with no group formed yet, the finishing device forms it as its creator would
+	fresh, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	args = fresh.createArgs()
+	args.FormedByAny = true
+	key, err := fresh.flows[fresh.b].client.CreateGroup(fresh.ctx, args)
+	if err != nil || key == nil || fresh.store.groupOwnerRepoIds[key.GroupId()] != fresh.repoId {
+		t.Fatalf("a group none formed: %v, %v", key, err)
 	}
 }
 
@@ -434,7 +553,7 @@ func TestCreateGroupWrapsToWrappedMembersAndCarriesADropKey(t *testing.T) {
 
 // The device filed the repo's RepoCreate a moment ago, and gkm has not read so far in the network's log, or has yet to load it: it answers 403
 // or 503 and takes nothing. The creation goes again by itself, with the same bytes and as long as an entry may take to reach gkm, and then ends
-// with that answer. Any other answer, as 429, ends it at once.
+// with that answer. An answer that says no more of it ends it at once. A 429 goes again too, as shed (gkm_shed_test.go).
 func TestACreationGoesAgainWhileGkmCantSayYet(t *testing.T) {
 	for _, c := range []struct {
 		status       int
@@ -447,7 +566,7 @@ func TestACreationGoesAgainWhileGkmCantSayYet(t *testing.T) {
 		{status: http.StatusForbidden, refusedCount: 2, callCount: 3, waits: 2 * time.Second},
 		{status: http.StatusServiceUnavailable, refusedCount: 100, callCount: 6, waits: 5 * time.Second, isRefused: true},
 		{status: http.StatusForbidden, refusedCount: 100, callCount: 6, waits: 5 * time.Second, isRefused: true},
-		{status: http.StatusTooManyRequests, refusedCount: 1, callCount: 1, isRefused: true},
+		{status: http.StatusBadRequest, refusedCount: 1, callCount: 1, isRefused: true},
 	} {
 		world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 		a := world.flows[world.a]

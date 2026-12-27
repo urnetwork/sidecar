@@ -19,6 +19,9 @@
 //	                      remainder beyond what the reserves hold lapses into lapsed_nano_usd, the reserves' credit
 //	                      kept in the lots their charges draw first, and settled falls by as much, never as a charge;
 //	                      then the projection through the drop script's version guard, and §9.9's states at once.
+//	                      What charges not yet booked and open holds still take was used before the date and is kept
+//	                      beside the reserves: lapsed, their booking would leave a debt the person's next purchase
+//	                      pays. What they leave of it lapses with the next daily run, which finds the network again.
 //
 // While nothing can spend a network's credit, neither happens to credit that this counts for: its end moves on once
 // something can (compute_credit_closed.go).
@@ -198,6 +201,20 @@ func computeCreditLapseChanges(lots []*model.ComputeLot, reserved int64) ([]*mod
 	return changes, lapsed
 }
 
+// What networkId's credit still pays for at its date, in tx: what its reserves hold, its settled operations not yet
+// booked and what its open holds stand on, an enclave's intervals counted once, within the month that pays them.
+func computeCreditOwedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *model.ComputeLedgerSettings, networkId operator.Id) (int64, error) {
+	balance, err := model.ComputeAccountBalanceInTx(env, ctx, tx, settings, networkId)
+	if err != nil {
+		return 0, err
+	}
+	held, err := model.ComputeHeldInTx(env, ctx, tx, settings, networkId, nil)
+	if err != nil {
+		return 0, err
+	}
+	return max(0, balance.ReservedNanoUsd) + max(0, balance.UnsettledNanoUsd) + max(0, held-balance.ReserveHeldNanoUsd), nil
+}
+
 // Lapses networkId's free balance in one transaction under its fence (see the file header), reading its date in force
 // again under the account's lock, so a credit added since the page was read lapses nothing.
 func computeCreditLapse(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, now time.Time) (*computeCreditLapseResult, error) {
@@ -232,7 +249,7 @@ func computeCreditLapse(env operator.Env, ctx context.Context, settings *model.C
 		if err != nil {
 			return err
 		}
-		reserved, err := model.ComputeCreditReservedInTx(env, ctx, tx, networkId)
+		owed, err := computeCreditOwedInTx(env, ctx, tx, settings, networkId)
 		if err != nil {
 			return err
 		}
@@ -240,7 +257,7 @@ func computeCreditLapse(env operator.Env, ctx context.Context, settings *model.C
 		if err != nil {
 			return err
 		}
-		changes, lapsed := computeCreditLapseChanges(lots, reserved)
+		changes, lapsed := computeCreditLapseChanges(lots, owed)
 		if lapsed == 0 {
 			result.drawn = drawn
 			return nil

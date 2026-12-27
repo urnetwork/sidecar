@@ -136,3 +136,54 @@ func TestProgramStandingRegisteredEnrolledReview(t *testing.T) {
 		t.Fatalf("review after loss of consent: %+v, %v", next, err)
 	}
 }
+
+// A person who turns the review of an installed template on or off keeps their install: the version that this puts was sealed
+// over the agents as they were, so the next run took the template for one that somebody had changed.
+func TestHarnessReviewerSwitchKeepsAnInstalledTemplate(t *testing.T) {
+	ctx := t.Context()
+	world := newTestRecordWorld(t)
+	// the host's test policy is current inside this window alone
+	world.clock.Advance(time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC).Sub(world.clock.Now()))
+	device := world.device(true)
+	host := sidecar.EnrolledStandingHostForTest(t, device.sidecarId, device.key.Seed(), world.clock)
+	record, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Bind(device.tap, func() sidecar.RecordAuthView { return world.auth.Tip() })
+	if err := record.PrepareDirectWrites(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.DrainSpool(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store, err := host.ProgramStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := sidecar.InstalledTemplateForTest(t)
+	world.clock.Advance(time.Second)
+	if err := store.PutLanded(ctx, &sidecar.ProgramPutArgs{Program: program, Source: sidecar.RecordSourceApprover, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Second)
+	params := &sidecar.HarnessReviewerParams{Model: "none", Program: program.Id.String(), Inspect: true}
+	preview, err := host.HarnessReviewerPreview(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params.Inspect, params.Quote = false, preview.Quote
+	if err := host.SetHarnessReviewer(ctx, params, true); err != nil {
+		t.Fatal(err)
+	}
+	version, err := store.Get(ctx, program.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reviewer := version.Program.Agents[0].Spec.Reviewer; reviewer == nil || reviewer.On {
+		t.Fatalf("the template's agent has the reviewer %+v", reviewer)
+	}
+	if !sidecar.MatchesInstalledTemplateForTest(version.Program) {
+		t.Fatal("the switch left a template that reads as changed by somebody else")
+	}
+}

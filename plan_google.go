@@ -40,7 +40,7 @@ var (
 
 // The managed plan has no direct sign-in, API, renewal or token fields.
 func googlePlanDefinition(definition *PlanDefinition) bool {
-	if definition == nil || definition.Id != PlanIdGoogle || definition.On == nil || definition.ModelFamilies != nil ||
+	if definition == nil || definition.Id != PlanIdGoogle || definition.On == nil || definition.ModelFamilies != nil || definition.ModelStrengths != nil ||
 		definition.Runtime != "agy" || definition.Text != GooglePlanSession ||
 		definition.Name != "" && definition.Name != "Google AI" || definition.Disclosure != "" {
 		return false
@@ -179,12 +179,18 @@ func (self *GooglePlanOffer) exit() ModelEgress {
 	return ModelEgressDevice
 }
 
+// How old the offer is at now, the sequencer's time (statementClock), which the machine dates it by too. Neither may have
+// read that time yet, so one from ahead is as old as it is far from now: a list and a task then judge it alike.
+func (self *GooglePlanOffer) age(now time.Time) time.Duration {
+	return now.Sub(time.UnixMilli(self.UpdatedAtMs)).Abs()
+}
+
 // Check a signed offer again before using it. A stale row stays visible
 // but cannot authorize moving a task to another machine.
 func (self *GooglePlanOffer) eligible(now time.Time, minimum string, settings *GooglePlanSettings) error {
 	if self == nil || self.Session != GooglePlanSession || self.Kind != "managed" || self.Harness != "agy" || self.MachineId == (Id{}) ||
-		self.Account == "" || self.ManagedHost == "" || self.UpdatedAtMs <= 0 || self.UpdatedAtMs > now.UnixMilli() ||
-		self.Enclave && self.Incarnation == (Id{}) || self.Unavailable != "" || now.Sub(time.UnixMilli(self.UpdatedAtMs)) >= settings.GreyAfter {
+		self.Account == "" || self.ManagedHost == "" || self.UpdatedAtMs <= 0 ||
+		self.Enclave && self.Incarnation == (Id{}) || self.Unavailable != "" || self.age(now) >= settings.GreyAfter {
 		return ErrGooglePlanMachine
 	}
 	if !googlePlanAtLeast(self.Version, minimum) {
@@ -385,9 +391,9 @@ func (self *Sidecar) appendGooglePlanModels(ctx context.Context, filter *InferMo
 		return
 	}
 	settings := DefaultGooglePlanSettings()
-	now := self.clock.Now()
+	now := self.statementTime()
 	for _, offer := range offers {
-		if offer == nil || now.Sub(time.UnixMilli(offer.UpdatedAtMs)) >= settings.DropAfter {
+		if offer == nil || offer.age(now) >= settings.DropAfter {
 			continue
 		}
 		for _, model := range offer.Models {

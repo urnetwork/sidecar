@@ -8,6 +8,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
 )
 
 // The exchange hash and run identify the concrete receiver, including
@@ -49,9 +52,13 @@ type harnessManagementAddress struct {
 	run Id
 }
 
-// Resolve the current target from the enrolled member's verified card
-// and status. Duplicate ids, retired cards and stale hosts are unusable.
-func (self *AgentsClient) managementAddress(ctx context.Context, target, agent Id) (*harnessManagementAddress, error) {
+// Resolve the target's current card at the name its host runs the agent under. A card's id is the name's own and stays
+// across runs, so it is never the running agent's. Duplicate names and retired cards are unusable.
+func (self *AgentsClient) managementAddress(ctx context.Context, target Id, agent string) (*AgentAddress, error) {
+	name, err := ParseAgentName(agent, self.settings)
+	if err != nil {
+		return nil, err
+	}
 	place, err := self.placeWithRepo()
 	if err != nil {
 		return nil, err
@@ -60,23 +67,43 @@ func (self *AgentsClient) managementAddress(ctx context.Context, target, agent I
 	if err != nil {
 		return nil, err
 	}
-	var result *harnessManagementAddress
+	var address *AgentAddress
 	for _, row := range rows.Agents {
 		card := row.Card.Card
-		if card == nil || card.AgentId != agent {
+		if card == nil || card.Name != name {
 			continue
 		}
-		if result != nil || card.IsRetired() || card.Person() || card.SidecarId != target || row.Card.WriterSidecarId != target || len(row.Card.PassedOver) != 0 ||
-			row.Status == nil || row.Status.Status == nil || row.Status.WriterSidecarId != target || len(row.Status.PassedOver) != 0 ||
-			row.Status.Status.RunId == (Id{}) || row.Status.State == AgentStateOffline {
+		if address != nil || card.IsRetired() || card.Person() || card.SidecarId != target || row.Card.WriterSidecarId != target || len(row.Card.PassedOver) != 0 {
 			return nil, ErrHarnessRpcRefused
 		}
-		result = &harnessManagementAddress{to: AgentAddress{MemberId: place.memberId, Name: card.Name, RepoId: card.AgentRepo}, run: row.Status.Status.RunId}
+		address = &AgentAddress{MemberId: place.memberId, Name: card.Name, RepoId: card.AgentRepo}
 	}
-	if result == nil {
+	if address == nil {
+		return nil, ErrAgentCardAbsent
+	}
+	return address, nil
+}
+
+// Ask the host on this same link which name and run the agent holds now. No status has to stand: an agent that was only
+// launched has written none, and a newer run's can still be waiting for its minute. Holds the link's request slot.
+func (self *HarnessRemoteSession) managedRow(ctx context.Context, agent Id) (*HarnessManageAgent, error) {
+	cmd := NewHarnessRpcCommand(self.codec.newId(), HarnessRpcGetState)
+	if err := cmd.SetField("agent", agent.String()); err != nil {
+		return nil, err
+	}
+	response, err := self.exchange(ctx, cmd)
+	if err != nil {
+		if self.down() {
+			// the text comes after this answer, so none of it was sent
+			return nil, &harnessRemoteUnsent{err: err}
+		}
+		return nil, err
+	}
+	var row HarnessManageAgent
+	if !response.Success || json.Unmarshal(response.Data, &row) != nil || row.Id != agent || row.Run == (Id{}) {
 		return nil, ErrHarnessRpcRefused
 	}
-	return result, nil
+	return &row, nil
 }
 
 // Called only after acquiring the link's single request slot. The send
@@ -85,24 +112,42 @@ func (self *HarnessRemoteSession) publishManagement(ctx context.Context, cmd *Ha
 	link, ok := self.codec.link.(*sshDeviceLink)
 	var text string
 	agent, err := ParseId(cmd.Agent())
-	if !ok || !sshAgentManagement(link) || len(link.exchange) == 0 || link.grant.local.core == nil || link.grant.source.Id != link.grant.local.device ||
+	if !ok || !sshAgentManagement(link) || len(link.exchange) == 0 || link.grant.source.Id != link.grant.local.device ||
 		err != nil || agent == (Id{}) || agent.String() != cmd.Agent() || len(cmd.fields) != 2 || !cmd.Decode("message", &text) || text == "" {
+		return ErrHarnessRpcRefused
+	}
+	if explicit == nil && link.grant.paired() {
+		// its agents' cards and inboxes are in its own island's store
+		if err := self.signPairedText(ctx, link, cmd, agent, text); err != nil {
+			return fmt.Errorf("the text for a paired device: %w", errors.Join(ErrHarnessRpcRefused, err))
+		}
+		return nil
+	}
+	if link.grant.local.core == nil {
 		return ErrHarnessRpcRefused
 	}
 	requested := sshRequestedManagement(link)
 	if requested != (explicit != nil) || requested && cmd.Type == HarnessRpcFollowUp {
 		return ErrHarnessRpcRefused
 	}
+	refused := func(step string, err error) error {
+		return fmt.Errorf("%s: %w", step, errors.Join(ErrHarnessRpcRefused, err))
+	}
 	client, err := link.grant.local.core.AgentsClient()
 	if err != nil {
-		return ErrHarnessRpcRefused
+		return refused("this device's agents", err)
 	}
 	address := explicit
 	if address == nil {
-		address, err = client.managementAddress(ctx, link.grant.target, agent)
+		row, err := self.managedRow(ctx, agent)
 		if err != nil {
-			return ErrHarnessRpcRefused
+			return refused("the agent's name and run there", err)
 		}
+		to, err := client.managementAddress(ctx, link.grant.target, row.Name)
+		if err != nil {
+			return refused("the agent's card", err)
+		}
+		address = &harnessManagementAddress{to: *to, run: row.Run}
 	} else {
 		place, err := client.placeWithRepo()
 		if err != nil || address.run == (Id{}) || address.to.MemberId == place.memberId || client.checkAddress(ctx, place, &address.to) != nil {
@@ -118,7 +163,10 @@ func (self *HarnessRemoteSession) publishManagement(ctx context.Context, cmd *Ha
 		return ErrHarnessRpcRefused
 	}
 	sent, err := client.Send(ctx, &AgentSendArgs{management: true, Person: true, ToAddress: &address.to, Subject: subject, Body: text})
-	if err != nil || sent == nil || sent.Message == nil || sent.Message.To == nil || *sent.Message.To != address.to || sent.Message.Body != text || sent.Message.Subject != subject ||
+	if err != nil {
+		return refused("the signed message", err)
+	}
+	if sent == nil || sent.Message == nil || sent.Message.To == nil || *sent.Message.To != address.to || sent.Message.Body != text || sent.Message.Subject != subject ||
 		sent.Path != sent.Message.Path() || sent.Duplicate || !self.allowed(ctx) {
 		return ErrHarnessRpcRefused
 	}

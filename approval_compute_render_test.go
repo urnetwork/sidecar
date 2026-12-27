@@ -10,6 +10,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"strings"
@@ -461,6 +462,18 @@ func TestRenderVersion5FieldValues(t *testing.T) {
 		if shown := approvalComputeUsd(nanoUsd); shown != want {
 			t.Errorf("%d nano-USD shown as %s", nanoUsd, shown)
 		}
+	}
+}
+
+// A gateway grant's raise lifts its agent's budgets too, so the card names both (QD-1436).
+func TestRenderGrantRaiseNamesItsAgent(t *testing.T) {
+	raise := proto.Clone(testComputeActions(t)[SidecarActionComputeBudgetRaise]).(*protocol.CanonicalAction)
+	raise.Budget.AgentId = testComputeId(0x6b)
+	text := testComputeRender(t, testComputeBuilt(t, raise, &protocol.CanonicalActionDetail5{GrantId: testComputeId(0x6a)}), testComputeDisclosures()).Text()
+	want := "Raise gateway grant " + hex.EncodeToString(testComputeId(0x6a)) + "'s budget, and that of its agent " +
+		hex.EncodeToString(testComputeId(0x6b)) + ", to $10.00 a day, from "
+	if !strings.Contains(text, want) {
+		t.Fatalf("the card does not say %q:\n%s", want, text)
 	}
 }
 

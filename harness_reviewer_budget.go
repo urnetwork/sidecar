@@ -6,7 +6,6 @@ package sidecar
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"slices"
 	"sync/atomic"
@@ -76,12 +75,9 @@ func (self *harnessAgent) reserveReviewAfter(selection *InferCatalogResolution, 
 		return nil, ErrHarnessReviewUnavailable
 	}
 	reserve.worst = worst
-	reserve.budgets = self.callBudgetChain()
-	subject := self.id
-	if self.run != nil && self.run.billingAgentId != nil {
-		subject = *self.run.billingAgentId
-	}
-	if limits := self.spec.Budget; limits != nil {
+	reserve.budgets = append(self.callBudgetChain(), self.periodBudgetChain()...)
+	subject := self.run.agentForBilling(self.id)
+	if limits := self.currentBudget(); limits != nil {
 		if limits.RunNanoUsd > 0 && limits.RunNanoUsd-min(self.runCharge(), limits.RunNanoUsd) < uint64(2-reserve.checks)*worst {
 			return nil, ErrBudgetExceeded
 		}
@@ -144,6 +140,24 @@ type harnessReviewCharge struct {
 	extra    *harnessRunBudgetHold
 	guests   *harnessRunBudgetHold
 	cost     uint64
+}
+
+// What the reviews under this hold came to so far: their checks and cost, over the first pass and each later item.
+func (self *harnessDeliveryReviewer) spent() (int, uint64) {
+	if self.budget == nil {
+		return 0, 0
+	}
+	return self.budget.checks, self.budget.cost
+}
+
+// Whether one of the two checks the person approved for the run is left for a later item (§49.12). A delivery that is
+// still to come needs one, which no item takes from it.
+func (self *harnessDeliveryReviewer) room() bool {
+	checks, _ := self.spent()
+	if !self.judged {
+		checks++
+	}
+	return self.budget != nil && !self.budget.closed.Load() && checks < 2
 }
 
 // A third delivery cannot consume a reservation the person never approved.
@@ -248,9 +262,5 @@ func (self *harnessReviewCharge) finish() {
 
 // Separate line beside the turn meter. A malformed answer costs a call.
 func (self *harnessReviewBudget) line() string {
-	unit := "checks"
-	if self.checks == 1 {
-		unit = "check"
-	}
-	return fmt.Sprintf("reviewer %d %s, %s", self.checks, unit, harnessMeterMoney(self.cost))
+	return harnessReviewMeterLine(self.checks, self.cost)
 }

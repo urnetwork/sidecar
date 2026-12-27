@@ -151,5 +151,5 @@ func (self *groupRevokeEffects) rotateKeys(position uint64) error {
 
 // Hands the revocation at position to the installed §6.4 state.
 func (self *groupRevokeEffects) TrackRevocation(position uint64) {
-	self.sidecar.trackHeadRevocation(position)
+	self.sidecar.trackRevocation(position)
 }

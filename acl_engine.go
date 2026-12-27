@@ -58,6 +58,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"iter"
@@ -238,6 +239,8 @@ type AclEngine struct {
 	// installs serialize here; checks never take it
 	stateLock sync.Mutex
 	installed atomic.Pointer[aclEngineInstall]
+	// how many installs there were, told of each
+	installWake *MonitorValue[uint64]
 	// the subnet routes in force the bridge compile last answered, nil before the first InstallRoutes
 	servedRoutes atomic.Pointer[aclEngineServedRoutes]
 }
@@ -251,7 +254,7 @@ func NewAclEngine(sidecarId Id, states AclEngineStates, alarm func(alarm AclEngi
 	if alarm == nil {
 		alarm = func(alarm AclEngineAlarm) {}
 	}
-	return &AclEngine{settings: settings, sidecarId: sidecarId, states: states, alarm: alarm}
+	return &AclEngine{settings: settings, sidecarId: sidecarId, states: states, alarm: alarm, installWake: NewMonitorValue[uint64](0)}
 }
 
 // Swaps in a state and its local policy, refusing a lower pin or a second A_n at the installed n, which keeps the
@@ -297,6 +300,7 @@ func (self *AclEngine) InstallWithGrants(state *AclState, local *AclLocalPolicy,
 		}
 		testHookBarrier("acl_engine.install.before", self.sidecarId.String())
 		self.installed.Store(next)
+		self.installWake.Update(func(installs uint64) uint64 { return installs + 1 })
 		testHookBarrier("acl_engine.install.after", self.sidecarId.String())
 		return nil
 	}()
@@ -426,6 +430,24 @@ func (self *AclEngine) effectiveServedRoutes() *AclServedRoutes {
 	return nil
 }
 
+// Waits until the installed state is at position or a later one, or ctx ends, and answers whether it is.
+func (self *AclEngine) WaitPosition(ctx context.Context, position uint64) bool {
+	for {
+		if position <= self.Pin().GetVersion() {
+			return true
+		}
+		_, installed := self.installWake.Get()
+		if position <= self.Pin().GetVersion() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-installed:
+		}
+	}
+}
+
 // The installed state's (n, A_n), nil before the first Install.
 func (self *AclEngine) Pin() *bridge.AuthPin {
 	if installed := self.installed.Load(); installed != nil {
@@ -445,6 +467,25 @@ func (self *AclEngine) State() *AclState {
 // The check time with the skew allowed, ms since the epoch.
 func (self *AclEngine) checkMs(now time.Time) int64 {
 	return now.UnixMilli() - max(0, self.settings.ClockSkew.Milliseconds())
+}
+
+// checkMs for a repo check of subject. An agents' enclave alone holds nothing before its admission's entry, which the
+// server's clock dated, so the skew counts for it at that end of its interval too: moved back past its own start, the
+// check would refuse it every repo for its first minute.
+func (self *AclEngine) checkRepoMs(state *AclState, subject AclSubject, now time.Time) int64 {
+	nowMs := self.checkMs(now)
+	if subject.Kind != AclSubjectSidecar {
+		return nowMs
+	}
+	sidecar := state.sidecarState(subject.Id)
+	if sidecar == nil || !configRowEnclave(sidecar.facts.Row) {
+		return nowMs
+	}
+	admittedMs := sidecar.facts.Row.GetAdmittedTimeMs()
+	if nowMs < admittedMs && admittedMs <= now.UnixMilli()+max(0, self.settings.ClockSkew.Milliseconds()) {
+		return admittedMs
+	}
+	return nowMs
 }
 
 // Whether a protocol and port pass a rule's local ports: every port for a rule that limits none, none for one whose
@@ -721,7 +762,7 @@ func (self *AclEngine) Check(subject AclSubject, action protocol.AclAction, reso
 		if resource.RepoId == (Id{}) {
 			return AclCheck{Reason: AclReasonNoRepo}
 		}
-		access := state.EvsAccess(subject, resource.RepoId, AclTokenAudienceEvs, time.UnixMilli(nowMs))
+		access := state.EvsAccess(subject, resource.RepoId, AclTokenAudienceEvs, time.UnixMilli(self.checkRepoMs(state, subject, now)))
 		want := map[protocol.AclAction]AclEvsRights{
 			protocol.AclAction_ACL_ACTION_READ: AclEvsRead, protocol.AclAction_ACL_ACTION_WRITE: AclEvsWrite,
 			protocol.AclAction_ACL_ACTION_ADMIN: AclEvsAdmin, protocol.AclAction_ACL_ACTION_DEPOSIT: AclEvsDeposit,

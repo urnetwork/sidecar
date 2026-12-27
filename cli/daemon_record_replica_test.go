@@ -103,7 +103,7 @@ func TestHostedMemberReadsSignedVaultRecord(t *testing.T) {
 	}
 }
 
-// The native daemon's stock erase reaches the authenticated companion CUT and the writer's completion ERASE.
+// The native daemon's stock erase reaches the authenticated companion CUT and the ERASE that says complete.
 func TestHostedMemberErasesSignedVaultRecordWithItsIndex(t *testing.T) {
 	world, _, evs, writer, vault, ref := hostedRecordNote(t, true)
 	for {
@@ -125,9 +125,12 @@ func TestHostedMemberErasesSignedVaultRecordWithItsIndex(t *testing.T) {
 	if err != nil || len(erasures) < 2 {
 		t.Fatalf("erasure statements: %+v, %v", erasures, err)
 	}
+	// the search writes its files in the background: where one held the note already, the ERASE of its rewrite says
+	// complete, and a completion ERASE does only where none did (owner decision 658, QD-1132)
 	last := erasures[len(erasures)-1]
-	if last.ErasureId != result.ErasureId || !last.Completion || !last.Complete {
-		t.Fatalf("completion: %+v", last)
+	rewritten := result.Index.Erasure != nil && result.Index.Erasure.State == sidecar.SidecarErasureDone
+	if last.ErasureId != result.ErasureId || !last.Complete || last.Completion == rewritten {
+		t.Fatalf("completion, a rewrite having ended the erasure %t: %+v", rewritten, last)
 	}
 	// A subsequent operation on the same initialized vault must wait if a rollout closes while its format-2 index stands.
 	evs.SetFormat2Source(func() bool { return false })

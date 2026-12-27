@@ -71,8 +71,8 @@ func TestProgramReadersHoldOnAForkInEveryOrder(t *testing.T) {
 				{name: "a program's version", admits: history.addJournal(log, writer, &programJournal{head: head})},
 				{name: "a program's version after a pending one", admits: (&programHistory{}).addJournal(log, writer, &programJournal{head: head, entries: []programJournalEntry{link}})},
 				{name: "a schedule's recovery", admits: len(programScheduleDisputed(log, writer, &programJournal{head: head, entries: []programJournalEntry{link}})) == 0},
-				{name: "the definitions", admits: programDefinitionChainsComplete(log), onlyPin: true},
-				{name: "the schedules", admits: programScheduleChainsComplete(log, writer, &programJournal{head: head}), onlyPin: true},
+				{name: "the definitions", admits: programDefinitionChainsComplete(log, log.pins), onlyPin: true},
+				{name: "the schedules", admits: programScheduleChainsComplete(log, log.pins, writer, &programJournal{head: head}), onlyPin: true},
 				{name: "a run's root", admits: run == nil, onlyPin: true},
 			} {
 				// what stands on every entry never stood on the pin alone

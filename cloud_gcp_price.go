@@ -3,7 +3,7 @@
 // One Cloud Billing Catalog v1 services.skus.list page. The caller owns fetching pages,
 // selecting applicable rates and presenting the estimate. This reader does none of those.
 // readCatalog fetches the pages (question storage-plan-cloud-prices, QD-1541: live on GCP, read as a stream), each
-// answer's body streamed through the reader and never held whole; selecting a plan's SKUs is not built yet.
+// answer's body streamed through the reader and never held whole; cloud_gcp_rate.go chooses a plan's SKUs.
 
 package sidecar
 

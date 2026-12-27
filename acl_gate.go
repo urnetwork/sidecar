@@ -98,6 +98,12 @@ type AclGateSnapshot struct {
 	Acl *AclState
 }
 
+// Whether the state is older than the one principal's token was scoped from, its proj_v: what it then refuses, the
+// newer one may hold, so a gate answers that it cannot tell yet, and asks for the load (§7.9's read row).
+func (self *AclGateSnapshot) Behind(principal *Principal) bool {
+	return self.Pin.GetVersion() < principal.ProjVersion
+}
+
 // What the cache has done since it started, for the host's metrics.
 type AclGateStats struct {
 	// Loads that ran, cold starts included.
@@ -361,7 +367,8 @@ func (self *AclGateCache) addGoroutine() bool {
 }
 
 // Loads the network while triggers keep coming, one load at a time, each holding one of the process's load slots, and
-// waits FailureBackoff after a load that failed.
+// waits FailureBackoff after a load that failed, and after one that found a local store: a gate that asks at each check of
+// such a network, for the log an adoption brings, costs one read a wait as well.
 func (self *AclGateCache) loader(network *aclGateNetwork) {
 	for {
 		due := func() bool {
@@ -397,7 +404,7 @@ func (self *AclGateCache) loader(network *aclGateNetwork) {
 			}
 			onLoad(network.networkId, pin, err)
 		}
-		if err != nil && 0 < self.settings.FailureBackoff {
+		if (err != nil || network.local.Load()) && 0 < self.settings.FailureBackoff {
 			// triggers meanwhile coalesce into the one load after the wait
 			select {
 			case <-self.clock.After(self.settings.FailureBackoff):
@@ -474,7 +481,7 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 		aclGateKeepSigningKeys(signingKeys, entries)
 		log, err = restoreConfigLogRowsOnly(logSettings, &ConfigRetained{SignedGenesis: genesis, Entries: entries}, rowsSource, floor, &networkId)
 		if err != nil {
-			if errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigBelowPin) || errors.Is(err, ErrConfigFork) {
+			if !aclGateReadEnded(err) && (errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigBelowPin) || errors.Is(err, ErrConfigFork)) {
 				return self.alarm(networkId, err)
 			}
 			return self.loadFailed(networkId, "cold start", err)
@@ -511,7 +518,7 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 			}
 		}
 		if err != nil {
-			if errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigFork) {
+			if !aclGateReadEnded(err) && (errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigFork)) {
 				loadErr = self.alarm(networkId, err)
 			} else {
 				loadErr = self.loadFailed(networkId, "run", err)
@@ -653,6 +660,12 @@ func (self *AclGateCache) loadFailed(networkId Id, step string, err error) error
 	self.loadFailureCount.Add(1)
 	self.log.Warningf("[acl_gate]%s load failed at its %s: %v", networkId, step, err)
 	return err
+}
+
+// Whether err is a read that the gate's close or LoadTimeout ended. The replay names any rows it could not read a fork,
+// and one that ended early says nothing of the log.
+func aclGateReadEnded(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // A run the chain check refused, a lower n or a fork, while the old state keeps serving: err, alarmed.

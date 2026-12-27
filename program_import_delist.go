@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -79,6 +80,54 @@ func featuredWithdrawal(withdrawals []ProgramFeaturedDelisting, name string, com
 		}
 	}
 	return nil
+}
+
+// The one line every surface shows for a pulled skill. The reason is the signed policy's own words.
+func (self *ProgramFeaturedDelisting) Line() string {
+	return self.Name + " was pulled from Featured skills on " + self.Date + ": " + strings.TrimSuffix(self.Reason, ".") + "."
+}
+
+// A link to a pulled skill's own repository, by its name now or an earlier one, at a covered commit has no featured
+// provenance and still says why it was pulled, before the person decides. The match is local. A device that has read no policy has no withdrawal to show.
+func linkWithdrawal(policy ProgramImportPolicy, address string, commit string) (*ProgramFeaturedDelisting, error) {
+	host, ok := policy.(ProgramFeaturedPolicy)
+	if !ok {
+		return nil, nil
+	}
+	gate := host.FeaturedPolicyGate()
+	if gate == nil || gate.store == nil || gate.store.Newest() == nil {
+		return nil, nil
+	}
+	withdrawals, err := gate.store.Newest().featuredDelistings(gate.store.settings)
+	if err != nil {
+		return nil, err
+	}
+	earlier, err := featuredEarlierRepos()
+	if err != nil {
+		return nil, err
+	}
+	for i, withdrawal := range withdrawals {
+		repos := append(slices.Clone(earlier[withdrawal.Name]), featuredIdentities[withdrawal.Name].repo)
+		linked := slices.ContainsFunc(repos, func(repo string) bool { return strings.EqualFold(address, "https://github.com/"+repo) })
+		if linked && slices.Contains(withdrawal.Commits, commit) {
+			return &withdrawals[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// The names each featured skill's repository had before, by the skill's name. The host still answers at them, so a link
+// to one reaches the same commits.
+func featuredEarlierRepos() (map[string][]string, error) {
+	entries, err := readFeaturedRelease(programFeaturedRelease)
+	if err != nil {
+		return nil, err
+	}
+	earlier := map[string][]string{}
+	for _, entry := range entries {
+		earlier[entry.Pin.Name] = entry.Pin.Earlier
+	}
+	return earlier, nil
 }
 
 // Warnings survive policy expiry and failed refreshes. Callers preserve the

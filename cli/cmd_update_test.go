@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 )
 
 const (
+	testUpdateFirst = "2026.12.8-1"
 	testUpdateOld   = "2026.12.9-1"
 	testUpdateNew   = "2026.12.10-2"
 	testUpdateNext  = "2026.12.11-3"
@@ -68,7 +70,8 @@ func TestUpdateScriptInstallUpdatesAfterOneYes(t *testing.T) {
 		"Update ur " + testUpdateOld + " to " + testUpdateNew,
 		"how it came    a script install",
 		"signed by both release keys, 2026-12-10",
-		"sudo install -m 0644 " + filepath.Join(world.cache, testUpdateArchiveName(testUpdateNew)),
+		"sudo cp -P " + filepath.Join(world.cache, testUpdateArchiveName(testUpdateNew)),
+		"sudo chmod 0644 " + filepath.Join(world.settings.ScriptLibDirectory, ".incoming", testUpdateArchiveName(testUpdateNew)),
 		"sudo mv -f " + filepath.Join(world.settings.ScriptBinDirectory, ".ur.new") + " " + filepath.Join(world.settings.ScriptBinDirectory, "ur"),
 		"daemons        each of your daemons keeps " + testUpdateOld + " until its next idle minute, then restarts on " + testUpdateNew,
 		"release notes  " + world.github.server.URL + "/releases/tag/v" + testUpdateNew,
@@ -83,7 +86,7 @@ func TestUpdateScriptInstallUpdatesAfterOneYes(t *testing.T) {
 		t.Fatalf("the link names %s", target)
 	}
 	output, err := exec.Command(filepath.Join(world.settings.ScriptBinDirectory, "ur"), "--version").Output()
-	if err != nil || strings.TrimSpace(string(output)) != "ur "+testUpdateNew {
+	if err != nil || strings.TrimSpace(string(output)) != "ur "+testUpdateBinaryVersion(testUpdateNew) {
 		t.Fatalf("ur --version through the link: %q %v", output, err)
 	}
 	if _, err := os.Stat(filepath.Join(world.settings.ScriptLibDirectory, testUpdateOld, "ur")); err != nil {
@@ -203,7 +206,7 @@ func TestUpdateSwappedDownloadFailsTheSecondCheck(t *testing.T) {
 	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 	cached := filepath.Join(world.cache, testUpdateArchiveName(testUpdateNew))
 	world.runner.before = func(words []string) {
-		if words[0] == "install" && words[1] == "-m" && words[3] == cached {
+		if words[0] == "cp" && words[2] == cached {
 			content, err := os.ReadFile(cached)
 			if err != nil {
 				t.Fatal(err)
@@ -228,6 +231,238 @@ func TestUpdateSwappedDownloadFailsTheSecondCheck(t *testing.T) {
 		t.Fatalf(".incoming keeps %v", entries)
 	}
 	world.runner.checkNamed(t, stdout)
+}
+
+// UPD-2's Also: the person's download is swapped, between its first check and root's copy, for a link to a file only root
+// can read. No copy of what the link names is made in root's folder, which everyone can read, and that file keeps its mode.
+func TestUpdateLinkedDownloadIsNeverRead(t *testing.T) {
+	const secret = "a synthetic file of root's\n"
+	for _, packaged := range []bool{false, true} {
+		world := newTestUpdateWorld(t, testUpdateOld)
+		name, folder := testUpdateArchiveName(testUpdateNew), filepath.Join(world.settings.ScriptLibDirectory, ".incoming")
+		if packaged {
+			world.installPackage(testUpdateOld)
+			world.runner.tools["dpkg"] = true
+			world.runner.dpkgOwner = "ur\tURnetwork <support@ur.io>"
+			name, folder = "ur_"+testUpdateNew+"_amd64.deb", world.settings.PackageCacheDirectory
+		} else {
+			world.installScript(testUpdateOld)
+		}
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		private := filepath.Join(t.TempDir(), "private")
+		if err := os.WriteFile(private, []byte(secret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cached, copied := filepath.Join(world.cache, name), filepath.Join(folder, name)
+		swapped, looked := 0, 0
+		world.runner.before = func(words []string) {
+			if words[len(words)-1] == copied && words[len(words)-2] == cached {
+				swapped += 1
+				if err := errors.Join(os.Remove(cached), os.Symlink(private, cached)); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if info, err := os.Lstat(copied); swapped != 0 && err == nil {
+				looked += 1
+				if content, err := os.ReadFile(copied); info.Mode().IsRegular() && err == nil && string(content) == secret {
+					t.Errorf("packaged %v: before %q root's folder holds the private file's content, mode %s", packaged, words, info.Mode())
+				}
+			}
+		}
+		code, stdout, stderr := world.update(&testTty{lines: []string{"y"}})
+		if code != urExitFailed || swapped != 1 || looked == 0 || !strings.Contains(stderr, "is not a plain file, so something changed it after the first check") {
+			t.Fatalf("packaged %v: swapped %d times, looked %d times: %d %q %q", packaged, swapped, looked, code, stdout, stderr)
+		}
+		if info, err := os.Stat(private); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("packaged %v: the private file: %v %v", packaged, info, err)
+		}
+		if entries, err := os.ReadDir(folder); err != nil || len(entries) != 0 || len(world.runner.managed) != 0 {
+			t.Errorf("packaged %v: root's folder keeps %v: %v, and the managers ran %v", packaged, entries, err, world.runner.managed)
+		}
+		world.runner.checkNamed(t, stdout)
+	}
+}
+
+// A terminal on which something else happens on the computer while its question stands open.
+type testUpdateSlowTty struct {
+	testTty
+	meanwhile func()
+}
+
+func (self *testUpdateSlowTty) readLine() (string, error) {
+	self.meanwhile()
+	return self.testTty.readLine()
+}
+
+// UPD-4's Also: another update, or a rollback, ends while the person is asked. The steps they said yes to stand on the
+// release in use before it: taken now they would put an older release back, remove the one in use, or link to one that
+// is gone. Nothing is done, ur says so, and the other's work stands.
+func TestUpdateStandsOnTheReleaseItAskedAbout(t *testing.T) {
+	const moved = "names another release than it did when ur asked, so nothing was done: run ur update again"
+	for _, test := range []struct {
+		name      string
+		args      []string
+		packaged  bool
+		meanwhile func(world *testUpdateWorld) error
+		want      string
+	}{
+		{"a newer release put in place", nil, false, func(world *testUpdateWorld) error {
+			world.installScript(testUpdateNext)
+			return nil
+		}, moved},
+		{"the same release put in place", nil, false, func(world *testUpdateWorld) error {
+			world.installScript(testUpdateNew)
+			return nil
+		}, moved},
+		{"another update begun", nil, false, func(world *testUpdateWorld) error {
+			return os.MkdirAll(filepath.Join(world.settings.ScriptLibDirectory, testUpdateNext), 0o755)
+		}, "another update of ur began in "},
+		{"a rollback, once a newer release is in use", []string{"--rollback"}, false, func(world *testUpdateWorld) error {
+			world.installScript(testUpdateNext)
+			return nil
+		}, moved},
+		{"a rollback to a release cleaned since", []string{"--rollback"}, false, func(world *testUpdateWorld) error {
+			return os.RemoveAll(filepath.Join(world.settings.ScriptLibDirectory, testUpdateFirst))
+		}, "ur " + testUpdateFirst + " is no longer kept in "},
+		{"a package its manager updated", nil, true, func(world *testUpdateWorld) error {
+			if err := os.Remove(world.settings.PackageBinPath); err != nil {
+				return err
+			}
+			world.installPackage(testUpdateNext)
+			return nil
+		}, moved},
+	} {
+		world := newTestUpdateWorld(t, testUpdateOld)
+		if test.packaged {
+			world.installPackage(testUpdateOld)
+			world.runner.tools["dpkg"] = true
+			world.runner.dpkgOwner = "ur\tURnetwork <support@ur.io>"
+		} else {
+			world.installScript(testUpdateFirst)
+			world.installScript(testUpdateOld)
+		}
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		var stands map[string]string
+		tty := &testUpdateSlowTty{testTty: testTty{lines: []string{"y"}}, meanwhile: func() {
+			if err := test.meanwhile(world); err != nil {
+				t.Fatal(err)
+			}
+			stands = world.snapshot()
+		}}
+		code, stdout, stderr := world.updateIn(context.Background(), tty, test.args...)
+		if code != urExitFailed || !strings.Contains(stderr, test.want) {
+			t.Errorf("%s: %d %q %q", test.name, code, stdout, stderr)
+		}
+		if steps := world.runner.sudoSteps(); stands == nil || len(steps) != 0 || !maps.Equal(stands, world.snapshot()) {
+			t.Errorf("%s: sudo ran %q", test.name, steps)
+		}
+	}
+}
+
+// UPD-4's Also: Ctrl-C while the new release tests itself. It was not shown to work, so the link goes back and its folder
+// goes, as after a test that failed; a Ctrl-C before the switch leaves no copy and no folder either.
+func TestUpdateCtrlCGoesBack(t *testing.T) {
+	for _, at := range []string{"the self-test", "the unpack"} {
+		world := newTestUpdateWorld(t, testUpdateOld)
+		world.installScript(testUpdateOld)
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		link := filepath.Join(world.settings.ScriptBinDirectory, "ur")
+		pressed := 0
+		world.host.run = func(runCtx context.Context, argv []string) ([]byte, error) {
+			if pressed == 0 && (at == "the self-test" && argv[0] == link || at == "the unpack" && slices.Contains(argv, "tar")) {
+				pressed += 1
+				cancel()
+			}
+			return world.runner.run(runCtx, argv)
+		}
+		code, stdout, stderr := world.updateIn(ctx, &testTty{lines: []string{"y"}})
+		if code == urExitOk || pressed != 1 || strings.Contains(stdout, "ur is "+testUpdateNew+" now") {
+			t.Fatalf("%s: pressed %d times: %d %q %q", at, pressed, code, stdout, stderr)
+		}
+		if target := world.linkTarget(); target != filepath.Join(world.settings.ScriptLibDirectory, testUpdateOld, "ur") {
+			t.Errorf("%s: the link names %s", at, target)
+		}
+		if _, err := os.Stat(filepath.Join(world.settings.ScriptLibDirectory, testUpdateNew)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: the new release's folder stays: %v", at, err)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(world.settings.ScriptLibDirectory, ".incoming")); len(entries) != 0 {
+			t.Errorf("%s: .incoming keeps %v", at, entries)
+		}
+	}
+}
+
+// UPD-4's Also: Ctrl-C at sudo's first question for the password. Nothing was made, so nothing is taken back, and sudo,
+// which would ask for the password again, does not run a second time, for what an update cut off before it left there
+// either: the next ur update removes that first.
+func TestUpdateCtrlCAtTheFirstPasswordAsksForNoOther(t *testing.T) {
+	for _, testCase := range []struct{ packaged, left bool }{{}, {left: true}, {packaged: true}, {packaged: true, left: true}} {
+		packaged := testCase.packaged
+		world := newTestUpdateWorld(t, testUpdateOld)
+		leftovers := []string{
+			filepath.Join(world.settings.ScriptLibDirectory, ".incoming", "ur-"+testUpdateNew+"-linux-amd64.tar.gz"),
+			filepath.Join(world.settings.ScriptLibDirectory, testUpdateNew, "ur"),
+		}
+		if packaged {
+			leftovers = []string{filepath.Join(world.settings.PackageCacheDirectory, "ur_"+testUpdateNew+"_amd64.deb")}
+			world.installPackage(testUpdateOld)
+			world.runner.tools["dpkg"] = true
+			world.runner.dpkgOwner = "ur\tURnetwork <support@ur.io>"
+		} else {
+			world.installScript(testUpdateOld)
+		}
+		for _, path := range leftovers {
+			if !testCase.left {
+				break
+			}
+			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte("cut off"), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		asked := 0
+		world.host.run = func(runCtx context.Context, argv []string) ([]byte, error) {
+			if argv[0] != "sudo" {
+				return world.runner.run(runCtx, argv)
+			}
+			asked += 1
+			cancel()
+			return nil, errors.New("signal: interrupt")
+		}
+		before := world.snapshot()
+		code, stdout, stderr := world.updateIn(ctx, &testTty{lines: []string{"y"}})
+		if code != urExitFailed || asked != 1 || strings.Contains(stderr, "cleaning up failed") {
+			t.Errorf("%+v: sudo asked %d times: %d %q %q", testCase, asked, code, stdout, stderr)
+		}
+		if !maps.Equal(before, world.snapshot()) {
+			t.Errorf("%+v: something changed", testCase)
+		}
+	}
+}
+
+// Ctrl-C ends the rename of a rollback once it is done: ur says which release is in use then.
+func TestUpdateRollbackCutOffAfterItsRenameSaysSo(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateFirst)
+	world.installScript(testUpdateOld)
+	world.host.run = func(runCtx context.Context, argv []string) ([]byte, error) {
+		output, err := world.runner.run(runCtx, argv)
+		if err == nil && argv[0] == "sudo" && slices.Contains(argv, "mv") {
+			return output, errors.New("signal: interrupt")
+		}
+		return output, err
+	}
+	code, _, stderr := world.update(&testTty{lines: []string{"y"}}, "--rollback")
+	if code != urExitFailed || !strings.Contains(stderr, "ur is "+testUpdateFirst+" all the same") || strings.Contains(stderr, "still") {
+		t.Fatalf("%d %q", code, stderr)
+	}
+	if target := world.linkTarget(); target != filepath.Join(world.settings.ScriptLibDirectory, testUpdateFirst, "ur") {
+		t.Fatalf("the link names %s", target)
+	}
 }
 
 // UPD-3: no statement older than one seen, and no release at or below the running one; the floor survives a new ur.
@@ -377,13 +612,13 @@ func TestUpdateCutOffLeavesUrWorking(t *testing.T) {
 	runs := func(version string) {
 		t.Helper()
 		output, err := exec.Command(link, "--version").Output()
-		if err != nil || strings.TrimSpace(string(output)) != "ur "+version {
+		if err != nil || strings.TrimSpace(string(output)) != "ur "+testUpdateBinaryVersion(version) {
 			t.Fatalf("ur through the link: %q %v, not %s", output, err, version)
 		}
 	}
 
-	// killed after the copy: every step from the third on fails, cleanup included
-	world.runner.failFrom = 2
+	// killed after the copy: every step from the fourth on fails, cleanup included
+	world.runner.failFrom = 3
 	if code, _, stderr := world.update(&testTty{lines: []string{"y"}}); code != urExitFailed {
 		t.Fatalf("the cut-off update: %d %q", code, stderr)
 	}
@@ -402,7 +637,7 @@ func TestUpdateCutOffLeavesUrWorking(t *testing.T) {
 	// killed after the unpack, on the next release
 	world.host.version = testUpdateNew
 	world.release(testUpdateNext, 1, testUpdateStart, false)
-	world.runner.failFrom = world.runner.sudoCount + 4
+	world.runner.failFrom = world.runner.sudoCount + 5
 	if code, _, stderr := world.update(&testTty{lines: []string{"y"}}); code != urExitFailed {
 		t.Fatalf("the cut-off update: %d %q", code, stderr)
 	}
@@ -529,7 +764,7 @@ func TestUpdateOtherInstallsAreNamed(t *testing.T) {
 		{"a snap", func(world *testUpdateWorld) { world.environment["SNAP"] = "/snap/ur/1" }, "snapd updates it: snap refresh", urUpdateExitNewer},
 		{"a cloud image", func(world *testUpdateWorld) {
 			os.MkdirAll(filepath.Dir(world.settings.ImageMarkerPath), 0o755)
-			os.WriteFile(world.settings.ImageMarkerPath, []byte("indexer 2026.12.9-1 debian\n"), 0o644)
+			os.WriteFile(world.settings.ImageMarkerPath, []byte("ur-indexer 2026.12.9-1 gcp\n"), 0o644)
 		}, "The apps' cloud wizard updates it", urUpdateExitNewer},
 		{"Homebrew", func(world *testUpdateWorld) {
 			brewed := filepath.Join(world.settings.HomebrewPrefixes[0], "bin", "ur")
@@ -636,7 +871,7 @@ func TestUpdateDownloadsStopAtTheirCaps(t *testing.T) {
 		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 		world.github.sendWithoutEnd(testUpdateFilePath(testUpdateNew, testCase.name))
 		code, _, stderr := world.update(nil, "--check")
-		if code != urExitFailed || !strings.Contains(stderr, testCase.want) {
+		if code != urExitFailed || !strings.Contains(stderr, testCase.want) || strings.Count(stderr, "refused: ") != 1 {
 			t.Errorf("%s without end: %d %q", testCase.name, code, stderr)
 		}
 	}
@@ -677,6 +912,25 @@ func TestUpdateDownloadsStopAtTheirCaps(t *testing.T) {
 		world.github.put(path, release.files[archive])
 		if code, stdout, stderr := world.update(&testTty{lines: []string{"y"}}); code != urExitOk {
 			t.Errorf("after an archive %s: %d %q %q", testCase.name, code, stdout, stderr)
+		}
+	}
+}
+
+// UPD-13: a download writes no byte past its listed size, though it reads one more to learn that there is one.
+func TestUpdateWritesNoBytePastTheListedSize(t *testing.T) {
+	const size = 70000
+	for _, test := range []struct {
+		what string
+		sent int
+		over bool
+	}{{"shorter", size - 1, false}, {"whole", size, false}, {"one byte more", size + 1, true}, {"far more", 40 * size, true}} {
+		body, kept := bytes.NewReader(make([]byte, test.sent)), &bytes.Buffer{}
+		over, err := urUpdateCopy(kept, body, size)
+		if err != nil || over != test.over || kept.Len() != min(test.sent, size) {
+			t.Errorf("%s: over %t, %d bytes written, %v", test.what, over, kept.Len(), err)
+		}
+		if read := test.sent - body.Len(); size+1 < read {
+			t.Errorf("%s: %d bytes read", test.what, read)
 		}
 	}
 }
@@ -736,7 +990,8 @@ func TestUpdateSelfTest(t *testing.T) {
 	}
 }
 
-// The process names that read as a harness, and update.caller's closed answer for a caller the daemon cannot name.
+// The process names that read as a harness, with a daemon's answer and without, update.caller's closed answer for a caller
+// the daemon cannot name, and no answer from a daemon whose run store is shut, which leaves it to the names (UPD-8).
 func TestUpdateCallerRule(t *testing.T) {
 	settings := defaultUrUpdateSettings()
 	ancestry := func(names ...string) []*sidecar.ProcessInfo {
@@ -760,6 +1015,22 @@ func TestUpdateCallerRule(t *testing.T) {
 			t.Errorf("%v: under a harness %v", testCase.names, under)
 		}
 	}
+	// a daemon that knows of no run says nothing for a harness ur is not set up in, or on another instance (UPD-10)
+	for _, testCase := range []struct {
+		names    []string
+		answered bool
+		under    bool
+	}{
+		{[]string{"ur", "bash", "claude", "zsh"}, true, true},
+		{[]string{"ur", "sh", "codex-aarch64-apple-darwin"}, true, true},
+		{[]string{"ur", "bash", "node", "sshd"}, true, false},
+		{[]string{"ur", "bash", "node", "sshd"}, false, true},
+		{[]string{"ur", "zsh", "Terminal", "launchd"}, true, false},
+	} {
+		if under := urUpdateHarnessNamed(ancestry(testCase.names...), urUpdateHarnessNames(settings, testCase.answered)); under != testCase.under {
+			t.Errorf("%v, with a daemon's answer %t: under a harness %t", testCase.names, testCase.answered, under)
+		}
+	}
 	methods := urUpdateCallerMethods(&urDaemonNetwork{})
 	if len(methods) != 1 || methods[0].Name != urDaemonMethodUpdateCaller {
 		t.Fatalf("the methods: %v", methods)
@@ -767,6 +1038,73 @@ func TestUpdateCallerRule(t *testing.T) {
 	result, err := methods[0].Handler(context.Background(), &sidecar.DaemonCall{})
 	if err != nil || !result.(*urUpdateCallerResult).HarnessAncestor {
 		t.Fatalf("a caller the daemon cannot name: %v %v", result, err)
+	}
+	named := &sidecar.DaemonCall{Sidecar: &sidecar.Sidecar{}, Hello: &sidecar.DaemonHello{PeerPid: int64(os.Getpid())}}
+	if result, err := methods[0].Handler(t.Context(), named); !errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+		t.Fatalf("a daemon whose run store is shut answers %v %v", result, err)
+	}
+}
+
+// A daemon that knows of no harness run above the caller does not end the question: the caller's own ancestors are read
+// too, by the names of the harness programs alone, and by every name where no daemon answers.
+func TestUpdateCallerIsReadBesideTheDaemonsAnswer(t *testing.T) {
+	settings := defaultUrUpdateSettings()
+	ancestors, err := sidecar.ProcessAncestors(sidecar.SystemProcessTable(), os.Getpid(), settings.CallerAncestorDepthCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ancestors) < 2 {
+		t.Skip("this process has no parent to name")
+	}
+	parent := strings.TrimSuffix(strings.ToLower(ancestors[1].Name), ".exe")
+	knows := &atomic.Bool{}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urDaemonMethodUpdateCaller, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
+			return &urUpdateCallerResult{HarnessAncestor: knows.Load()}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	none := filepath.Join(t.TempDir(), "none")
+	for _, testCase := range []struct {
+		name       string
+		socketPath string
+		knows      bool
+		harnesses  []string
+		runtimes   []string
+		under      bool
+	}{
+		{name: "a run the daemon knows", socketPath: daemon.socketPath, knows: true, under: true},
+		{name: "a harness the daemon knows no run of", socketPath: daemon.socketPath, harnesses: []string{parent}, under: true},
+		{name: "a runtime that harnesses share", socketPath: daemon.socketPath, harnesses: []string{parent}, runtimes: []string{parent}},
+		{name: "that runtime with no daemon", socketPath: none, harnesses: []string{parent}, runtimes: []string{parent}, under: true},
+		{name: "no harness", socketPath: daemon.socketPath},
+	} {
+		knows.Store(testCase.knows)
+		settings.HarnessProcessNames, settings.HarnessRuntimeNames = testCase.harnesses, testCase.runtimes
+		cli, _, _ := newTestUrCli(testCase.socketPath)
+		if under, err := urUpdateUnderHarness(t.Context(), cli, settings); err != nil || under != testCase.under {
+			t.Errorf("%s: under a harness %t: %v", testCase.name, under, err)
+		}
+	}
+}
+
+// A release's binary carries its version with a + before the code (build's sed over sidecar.go), and everything else of
+// the release spells it with a -: a check reads the one as the other, on this ur and on a daemon of another release.
+func TestUpdateReadsTheVersionAReleaseCarries(t *testing.T) {
+	version := sidecar.Version
+	t.Cleanup(func() { sidecar.Version = version })
+	sidecar.Version = "2026.7.6+985989570"
+	host := newUrUpdateHost()
+	if parsed, err := parseUrUpdateVersion(host.version); err != nil || parsed.text != "2026.7.6-985989570" {
+		t.Fatalf("a release's own version is read as %q: %v", host.version, err)
+	}
+	cli, _, _ := newTestUrCli("")
+	host.goos = "linux"
+	cli.updateHost = host
+	refusal := &sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: "2026.7.5+985989001"}
+	if line, ok := cli.updater().skewLine(refusal); !ok || line != "the daemon runs 2026.7.5-985989001; ur is 2026.7.6-985989570: it restarts when idle" {
+		t.Fatalf("a daemon of another release reads %q, %t", line, ok)
 	}
 }
 

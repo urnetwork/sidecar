@@ -14,6 +14,8 @@
 // ModelDescriptionMaxCharacterCount characters; never an attendee's address, a link's address or a user name. A
 // calendar whose read failed is listed with its code. query keeps the events whose title, location or description
 // contains it, case folded. The details for the UI are the same, kind calendar_list (an agenda).
+// A window's date is that day in each calendar's own zone, as a date an addition gives is, so a day's evening is listed
+// west of Greenwich too.
 //
 // The person's own listing (PersonList: `ur calendar` through the daemon's calendar.list, the sdk's List; MAILCAL-M13-10)
 // reads the same way under the same rules and caps, with two differences: the device's rate counts it and no agent's,
@@ -43,7 +45,7 @@ var calendarListSchema = []byte(`{"type":"object","required":["start","end"],"pr
 
 // calendar_list's arguments, which the person's own listing takes too.
 type CalendarListRequest struct {
-	// An RFC 3339 time or a date, read at midnight UTC.
+	// An RFC 3339 time, or a date, read at midnight in each calendar's zone.
 	Start string `json:"start"`
 	// The same, after Start and at most ListWindowMax past it.
 	End string `json:"end"`
@@ -228,6 +230,18 @@ func (self *CalendarTools) read(ctx context.Context, env *CalendarToolEnv, agent
 	if err != nil || !start.Before(end) || start.Add(self.settings.ListWindowMax).Before(end) {
 		return nil, ErrCalendarToolArgs
 	}
+	// a date is its midnight in the zone of the calendar read; the window's size is held above, by UTC's
+	windowOf := func(link *CalendarLink) *CalendarListArgs {
+		zone := calendarToolZone(link)
+		window := &CalendarListArgs{Start: start, End: end}
+		if at, date, err := calendarToolTime(args.Start, zone); err == nil && date {
+			window.Start = at
+		}
+		if at, date, err := calendarToolTime(args.End, zone); err == nil && date {
+			window.End = at
+		}
+		return window
+	}
 	// the links the call reads, the member's own records, and their services' disclosures, before anything is read
 	entries, chosen, links, err := self.entries(ctx)
 	if err != nil {
@@ -274,7 +288,7 @@ func (self *CalendarTools) read(ctx context.Context, env *CalendarToolEnv, agent
 			if err := calendarToolMarked(ctx, env, call); err != nil {
 				return nil, err
 			}
-			return call.client.List(ctx, &CalendarListArgs{Start: start, End: end})
+			return call.client.List(ctx, windowOf(entry.Link))
 		}()
 		if err != nil {
 			calendar.Error = calendarErrorOf(err).Code

@@ -21,12 +21,17 @@ type threadMemberAccess func(ctx context.Context, v *ThreadVersion) (*GitEvsArgs
 
 // One fresh runner per approved item. An inspection carries no persistent state or write access.
 type threadMemberFinish struct {
-	program  *programBranchProof
-	access   threadMemberAccess
-	settings *ThreadSettings
-	version  *ThreadVersion
-	prepared *threadMemberMerge
-	checked  bool
+	program *programBranchProof
+	// the branch is one an enclave's container holds (thread_finish_container.go)
+	container *threadContainerBranch
+	access    threadMemberAccess
+	settings  *ThreadSettings
+	version   *ThreadVersion
+	prepared  *threadMemberMerge
+	checked   bool
+	// the merge this one builds on, in a Finish all (follow), and the target as this one's own merge left it
+	prior     *threadFinishPredecessor
+	published *EvsGitReplayState
 }
 
 // The two ref histories and the exact checked tree. Nothing here is shared between repositories.
@@ -41,6 +46,8 @@ type threadMemberMerge struct {
 	updated        bool
 	conflict       bool
 	client         Id
+	// takes pushes no reader trusts, whose mark the merge then carries on
+	untrusted bool
 }
 
 // Replay one exact named ref to its current authenticated head. A stopped or deleted tip cannot
@@ -99,7 +106,7 @@ func (self *threadMemberMerge) replayRef(ctx context.Context, args *GitEvsArgs, 
 		}
 	}
 	held := ref.kept()
-	if gate.tainted || held.StoppedAt != 0 || !allowDeleted && held.Tip == nil || held.Passed != head.Version || held.Chain != head.Chain ||
+	if gate.tainted && !self.untrusted || held.StoppedAt != 0 || !allowDeleted && held.Tip == nil || held.Passed != head.Version || held.Chain != head.Chain ||
 		held.RefId != id || !bytes.Equal(held.Name, []byte(name)) {
 		return nil, nil, fmt.Errorf("%w: incomplete replay (untrusted %t, stopped %t, tip %t, version %t, chain %t, id %t, name %t)", ErrThreadReviewChanged, gate.tainted, held.StoppedAt != 0, held.Tip != nil, held.Passed == head.Version, held.Chain == head.Chain, held.RefId == id, bytes.Equal(held.Name, []byte(name)))
 	}
@@ -110,6 +117,9 @@ func (self *threadMemberMerge) replayRef(ctx context.Context, args *GitEvsArgs, 
 func (self *threadMemberFinish) read(ctx context.Context, v *ThreadVersion) (*threadMemberMerge, error) {
 	if v == nil || v.Thread == nil {
 		return nil, ErrThreadInvalid
+	}
+	if self.container != nil {
+		return self.container.read(ctx, v, self.settings)
 	}
 	t := v.Thread
 	if self.program != nil {
@@ -159,8 +169,11 @@ func (self *threadMemberFinish) read(ctx context.Context, v *ThreadVersion) (*th
 		return nil, err
 	}
 	merged, err := newGitMergeGraph(snapshot.git.objects).reaches(ctx, *snapshot.target.Tip, *snapshot.branch.Tip)
-	if err != nil || merged {
-		return nil, fmt.Errorf("branch already reachable: %w", errors.Join(err, ErrThreadReviewChanged))
+	if err != nil {
+		return nil, errors.Join(err, ErrThreadReviewChanged)
+	}
+	if merged {
+		return nil, &threadFinishHeldError{target: *snapshot.target.Tip}
 	}
 	snapshot.updated, snapshot.conflict, snapshot.tree, err = threadMergeResult(ctx, snapshot.git, *snapshot.branch.Tip, *snapshot.target.Tip)
 	if err != nil {
@@ -183,14 +196,21 @@ func (self *threadMemberFinish) Inspect(ctx context.Context, v *ThreadVersion, p
 		}
 	}
 	if practice == ThreadFinishPull {
+		if self.container != nil {
+			return nil, errThreadContainerPull
+		}
 		return nil, ErrThreadNeedsOwner
 	}
 	self.version = v
 	t := v.Thread
-	return &ThreadFinishStep{Thread: threadReviewId(t.Id), Version: threadReviewId(v.EntryId), Repository: t.Where.Repository,
+	step := &ThreadFinishStep{Thread: threadReviewId(t.Id), Version: threadReviewId(v.EntryId), Repository: t.Where.Repository,
 		Branch: t.Where.Branch, Tip: snap.branch.Tip.String(), Target: string(snap.target.Name), Base: snap.target.Tip.String(),
 		Remote: "origin", Destination: t.Where.Repository, Practice: practice, Update: snap.updated, Conflict: snap.conflict,
-		Run: threadReviewId(*t.Source.RunId), Where: "Harness on this device", Checks: []string{"Verify both signed tips and parse each changed file supported by the local Harness"}}, nil
+		Run: threadReviewId(*t.Source.RunId), Where: "Harness on this device", Checks: []string{"Verify both signed tips and parse each changed file supported by the local Harness"}}
+	if self.container != nil {
+		self.container.describe(step)
+	}
+	return step, nil
 }
 
 // A conflict is left to the person. The local profile has no shell, and will never invoke a
@@ -203,14 +223,61 @@ func (self *threadMemberFinish) Prepare(ctx context.Context, s ThreadFinishStep,
 	if err != nil {
 		return err
 	}
-	if s.Base != snap.target.Tip.String() || s.Tip != snap.branch.Tip.String() || s.Target != string(snap.target.Name) ||
-		s.Branch != string(snap.branch.Name) || s.Repository != self.version.Thread.Where.Repository || s.Destination != s.Repository ||
+	if !self.basedOn(s, snap.target) || s.Tip != snap.branch.Tip.String() || s.Target != string(snap.target.Name) ||
+		s.Branch != string(snap.branch.Name) || s.Repository != self.version.Thread.Where.Repository || s.Destination != self.destination(s) ||
 		s.Update != snap.updated || s.Conflict || snap.conflict {
+		return ErrThreadReviewChanged
+	}
+	if self.container != nil && (s.Content != "" || len(self.container.commit) != 0) &&
+		(s.Content != self.container.inventory || !slices.Equal(s.Commit, self.container.commit)) {
 		return ErrThreadReviewChanged
 	}
 	self.checked = false
 	self.prepared = snap
 	return nil
+}
+
+// Whether target stands where s was reviewed to merge: at the reviewed commit, or for a linked step at the merge of the
+// step before it, on the ref that merge was published to (QD-2162).
+func (self *threadMemberFinish) basedOn(s ThreadFinishStep, target *EvsGitReplayState) bool {
+	if s.After == "" || self.prior == nil {
+		return s.After == "" && self.prior == nil && s.Base == target.Tip.String()
+	}
+	return s.After == self.prior.step.Thread && s.Base == self.prior.step.Base && target.RefId == self.prior.publication && *target.Tip == self.prior.commit
+}
+
+// See threadFinishMerger.
+func (self *threadMemberFinish) follow(prior *threadFinishPredecessor) {
+	self.prior = prior
+}
+
+// A scheduled program's own Finish is one step under its standing approval, and never one of a person's batch. See
+// threadFinishFollower.
+func (self *threadMemberFinish) linkableThreadFinish(first, next ThreadFinishStep) bool {
+	return self.program == nil && self.version != nil && threadReviewId(self.version.Thread.Id) == next.Thread && first.Session == "" && next.Session == ""
+}
+
+// The ref the merge at commit was published to, while it still stands there as this device left it.
+func (self *threadMemberFinish) checkedThreadFinish(ctx context.Context, step ThreadFinishStep, commit EvsGitOid) (Id, error) {
+	if self.published == nil || self.prepared == nil || self.version == nil || threadReviewId(self.version.Thread.Id) != step.Thread || *self.published.Tip != commit {
+		return Id{}, ErrThreadReviewChanged
+	}
+	head, err := self.prepared.vault.readHeadAlone(ctx, self.published.RefId, true)
+	if err != nil {
+		return Id{}, err
+	}
+	if head.Version != self.published.Passed || head.Chain != self.published.Chain || head.Gap {
+		return Id{}, ErrThreadReviewChanged
+	}
+	return self.published.RefId, nil
+}
+
+// Where s is published: the repository itself, or the origin a container's repository names.
+func (self *threadMemberFinish) destination(s ThreadFinishStep) string {
+	if self.container != nil {
+		return self.container.remote
+	}
+	return s.Repository
 }
 
 // Independently check the exact merged tree. Skip deleted files and unchanged input. A blob of an
@@ -271,6 +338,10 @@ func (self *threadMemberFinish) current(ctx context.Context) error {
 		return ErrSidecarApprovalAuthority
 	}
 	for _, ref := range []*EvsGitReplayState{snap.branch, snap.target} {
+		if self.container != nil && ref.Passed == 0 {
+			// the container's branch, not pushed yet
+			continue
+		}
 		head, err := snap.vault.readHeadAlone(ctx, ref.RefId, true)
 		if err != nil {
 			return err
@@ -285,12 +356,17 @@ func (self *threadMemberFinish) current(ctx context.Context) error {
 // Submit exactly the checked tree as a non-fast-forward merge and verify it with the receiving reader.
 func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep, permit *ThreadFinishPermit) (*ThreadFinishEvidence, error) {
 	snap := self.prepared
-	if !self.checked || snap == nil || permit != nil || s.Base != snap.target.Tip.String() || s.Tip != snap.branch.Tip.String() {
+	if !self.checked || snap == nil || permit != nil || !self.basedOn(s, snap.target) || s.Tip != snap.branch.Tip.String() {
 		return nil, ErrThreadReviewChanged
 	}
 	self.checked = false
 	if err := self.current(ctx); err != nil {
 		return nil, err
+	}
+	if self.container != nil {
+		if err := self.container.publish(ctx, self.version, snap); err != nil {
+			return nil, err
+		}
 	}
 	source := newGitPushSource(snap.git.objects)
 	states := map[Id]*EvsGitReplayState{snap.branch.RefId: snap.branch, snap.target.RefId: snap.target}
@@ -308,7 +384,7 @@ func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep,
 	if err != nil {
 		return nil, err
 	}
-	update := &EvsGitPublishArgs{Repo: snap.vault, Source: source, State: state, Base: snap.overlay, RefName: snap.target.Name,
+	update := &EvsGitPublishArgs{Repo: snap.vault, Source: source, State: state, Base: snap.overlay, RefName: snap.target.Name, RunTainted: snap.untrusted,
 		BaseVersion: snap.target.Passed, BaseChain: snap.target.Chain, Old: snap.target.Tip, New: &merged,
 		OnAttempt: func(attempt *EvsGitPublishAttempt) error {
 			if attempt == nil || attempt.BaseVersion != snap.target.Passed || attempt.BaseChain != snap.target.Chain ||
@@ -336,5 +412,13 @@ func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep,
 	if err != nil || pushed == nil || after.Passed != pushed.Version || *after.Tip != merged {
 		return nil, errors.Join(err, ErrThreadReviewChanged)
 	}
+	self.published = after
 	return &ThreadFinishEvidence{Merged: true, Commit: &merged}, nil
+}
+
+// See threadFinishSettler.
+func (self *threadMemberFinish) settle(ctx context.Context, version *ThreadVersion) {
+	if self.container != nil {
+		self.container.settle(ctx, version, self.settings)
+	}
 }

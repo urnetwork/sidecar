@@ -18,7 +18,9 @@
 //	              that lost its place to another re-form is dropped, since the group that stands is adopted instead;
 //	              one refused 409 with a generation of the group it re-forms past g, which gkm's fence answers when
 //	              a claim landed first (QD-1187), is dropped too, and the re-former takes that generation and drafts
-//	              again at it, at most ReformRedraftCount times, then waits (ErrGkmWait)
+//	              again at it, at most ReformRedraftCount times, then waits (ErrGkmWait); one refused 403 whose pin
+//	              is not this state's, as gkm refuses one before its previous base, is dropped and drafted again at
+//	              this state once, where the signer rule is held anew
 //	           3  POST ladder: gen/1 to gen/<g>, the old Signed GenRotates byte for byte, ascending,
 //	              LadderBatchCount (64) a call
 //	           4  moves its own pins to the new group, epoch 0, with epoch 1's floor at gen/<g>'s auth, its
@@ -148,7 +150,7 @@ type GkmRepoAdminView interface {
 
 // §10.6's GroupForm signer rule at a state: a standing writable sidecar without capability bit 3 and, in an
 // owner-bound repo, the owner's consented device; outside owner-bound kinds, one of the repo's admins, its access log's
-// RepoAdmins (owner decision 8), a device of a network admin, a member whose role is Owner or Admin, or a device a
+// RepoAdmins (owner decision 8) but for the network's admin inbox, a device of a network admin, a member whose role is Owner or Admin, or a device a
 // state answering GkmRepoAdminView names. ErrGkmNotWriter for a signer the rule refuses. The rows hold no deletion's
 // effect on these, so a repo re-seeded as deleted is re-formed by the devices that formed it.
 func GkmFormSignerAllowed(view GkmAuthView, repoId Id, signerId Id) error {
@@ -181,9 +183,14 @@ func GkmFormSignerAllowed(view GkmAuthView, repoId Id, signerId Id) error {
 		}
 		return nil
 	}
-	for _, admin := range repo.GetAdmins() {
-		if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), signerId.Bytes()) {
-			return nil
+	// the network's admin inbox is its Owners' and Admins' alone, whose devices the next rule names: an admin row that
+	// outlived its member's role forms nothing (§15.8), and neither does one that a device filed for itself in the Team's
+	// record or directory (§8.8), whose right the last rule judges
+	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN && !aclTeamOwnRow(repo, signerId) {
+		for _, admin := range repo.GetAdmins() {
+			if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), signerId.Bytes()) {
+				return nil
+			}
 		}
 	}
 	if memberId, err := IdFromBytes(row.GetMemberId()); err == nil {
@@ -256,6 +263,7 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 			return nil, fmt.Errorf("%w: a GroupForm's previous group", ErrGkmMalformed)
 		}
 	}
+	unvouched := false
 	if moved != nil {
 		at, err := gkmMovedFormAuth(state, form.auth)
 		if errors.Is(err, ErrGkmAuthNotRetained) {
@@ -265,7 +273,11 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 			return nil, err
 		}
 		if err := gkmMovedFormAllowed(state, at, repoId, signerId, signed, moved); err != nil {
-			return nil, err
+			if _, given := hostedMergeEntryIn(state, moved.SourceGenesis); at != nil || given {
+				return nil, err
+			}
+			// no entry names the store: a later generation may vouch for it (§11.13.1's vouch row, gkm_moved_vouch.go)
+			unvouched = true
 		}
 		if at != nil {
 			state = at
@@ -281,6 +293,9 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 	form.signedBytes, err = gkmSignedBytes(signed)
 	if err != nil {
 		return nil, err
+	}
+	if unvouched {
+		return form, ErrGkmMovedFormUnvouched
 	}
 	return form, nil
 }
@@ -336,7 +351,7 @@ func GkmVerifyGroupForm(state GkmAuthView, repoId Id, signedBytes []byte) (*GkmG
 		return nil, fmt.Errorf("%w: a stored GroupForm: %w", ErrGkmMalformed, err)
 	}
 	form, err := gkmParseGroupForm(state, repoId, signed)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrGkmMovedFormUnvouched) {
 		return nil, err
 	}
 	return &GkmGroupFormFacts{GroupId: form.groupId, PreviousGroupId: form.previousGroupId, Generation: form.generation, Moved: form.moved}, nil
@@ -434,7 +449,7 @@ func (self *GkmGroupClient) learnForm(ctx context.Context, state GkmAuthView, re
 	if signed == nil {
 		return nil, nil
 	}
-	form, err := self.verifyServedForm(state, repoId, signed)
+	form, err := self.verifyServedForm(ctx, state, repoId, signed)
 	if err != nil || form.previousGroupId == (Id{}) {
 		return nil, err
 	}
@@ -453,8 +468,8 @@ func gkmFormOfGroup(forms []*bridge.Signed, groupId Id) *bridge.Signed {
 }
 
 // Verifies the selected form and keeps a re-form's evidence before its generations are interpreted.
-func (self *GkmGroupClient) verifyServedForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gkmVerifiedForm, error) {
-	form, err := gkmParseGroupForm(state, repoId, signed)
+func (self *GkmGroupClient) verifyServedForm(ctx context.Context, state GkmAuthView, repoId Id, signed *bridge.Signed) (*gkmVerifiedForm, error) {
+	form, err := self.parseVouchedForm(ctx, state, repoId, signed)
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +495,8 @@ func (self *GkmGroupClient) verifyServedForm(state GkmAuthView, repoId Id, signe
 // gen/<k> as groupId serves it, verified under its signer's admitted key: the group's own statement, or, in a
 // re-formed group at or below its form's generation, the statement the ladder carried, which names the group it was
 // claimed in (plan-KEYS-reform-ladder rule 3). The statement of another group is taken only under a form this device
-// verified, and still names the repo. What ParseGenRotate refuses is refused.
+// verified, and still names the repo. What ParseGenRotate refuses is refused, but a signer this state does not know
+// under a statement pinned above it is ErrGkmAuthAhead: it is judged once the log reaches the pin (§10.9).
 func (self *GkmGroupClient) parseServedGeneration(ctx context.Context, state GkmAuthView, repoId Id, groupId Id, generation uint64, signedBytes []byte) (*GkmGeneration, error) {
 	signed := &bridge.Signed{}
 	rotate := &protocol.GenRotate{}
@@ -498,7 +514,12 @@ func (self *GkmGroupClient) parseServedGeneration(ctx context.Context, state Gkm
 		return self.parseMovedGeneration(ctx, repoId, form, generation, signedBytes, signed)
 	}
 	if bytes.Equal(rotate.GetGroupId(), groupId.Bytes()) {
-		return ParseGenRotate(signedBytes, groupId, generation, GkmIdentityKeys(state))
+		parsed, err := ParseGenRotate(signedBytes, groupId, generation, GkmIdentityKeys(state))
+		if pin := rotate.GetAuth().GetVersion(); errors.Is(err, ErrGkmAuthentication) && state.Pin().GetVersion() < pin {
+			// its signer may be admitted, or have its key, only at an entry this device has yet to read
+			return nil, gkmPinAhead(pin, "gen/%d's signer at pin %d, above the state's %d", generation, pin, state.Pin().GetVersion())
+		}
+		return parsed, err
 	}
 	namedGroupId, err := IdFromBytes(rotate.GetGroupId())
 	if err != nil {
@@ -535,6 +556,8 @@ type GkmReformArgs struct {
 	Resume bool
 	// Set only by a migration with independently authenticated, frozen source keys.
 	moved *GkmMovedLadder
+	// The group this device pins is the one an earlier form of the same migration made, and is formed again over moved.
+	again bool
 }
 
 // A re-form under way, as the keychain holds it.
@@ -664,12 +687,14 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 			return Id{}, fmt.Errorf("%w: another GroupForm draft stands for the repo", ErrGkmReformRefused)
 		}
 	}
-	if record == nil && (args.Reseed || args.Resume) {
+	if record == nil && !args.again && (args.Reseed || args.Resume) {
 		// a group this device pins whose form stands at gkm was re-formed by an earlier call, or finished by a sync
 		// (QD-1143): the groups step run again, or its second call after such a sync, drafts no second re-form
 		if pins, err := client.repoPins(self.repoId); err == nil {
+			// a repo evs has just made again is one gkm goes on answering 404 for, for as long as it keeps an answer it
+			// gave another device before: no form stands, and the POST below has gkm read the repo's place again
 			signed, err := client.serviceForm(ctx, self.repoId, Id{})
-			if err != nil {
+			if err != nil && !(args.Reseed && IsGkmStatus(err, http.StatusNotFound)) {
 				return Id{}, err
 			}
 			if signed != nil {
@@ -679,7 +704,7 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 					if args.moved != nil && !bytes.Equal(newest.GetMoved(), args.moved.Bytes()) {
 						return Id{}, fmt.Errorf("%w: the standing form is not the carried group", ErrGkmReformRefused)
 					}
-					if _, err := gkmParseGroupForm(state, self.repoId, signed); err != nil {
+					if _, err := client.parseVouchedForm(ctx, state, self.repoId, signed); err != nil {
 						return Id{}, err
 					}
 					return pins.groupId, nil
@@ -692,10 +717,11 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 			return Id{}, fmt.Errorf("%w: no re-form of the repo stands to resume", ErrGkmKeyMissing)
 		}
 	}
-	drawCount, redraftCount := 0, 0
+	drawCount, redraftCount, repinned := 0, 0, false
+	moved := args.moved
 	for record == nil || record.phase == gkmReformPhasePosting {
 		if record == nil {
-			record, err = self.draftReform(state, args.moved)
+			record, err = self.draftReform(state, moved)
 			if err != nil {
 				return Id{}, err
 			}
@@ -704,7 +730,7 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 				return Id{}, err
 			}
 		}
-		posted, outrun, err := self.postReform(ctx, api, record)
+		posted, outrun, err := self.postReform(ctx, api, state, record)
 		if err != nil {
 			return Id{}, err
 		}
@@ -733,6 +759,24 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 			if err := self.takeOutrunInFlow(ctx, state, outrun); err != nil {
 				return Id{}, err
 			}
+		case gkmReformPinRefused:
+			if repinned {
+				return Id{}, fmt.Errorf("%w: gkm refused the GroupForm", ErrGkmNotWriter)
+			}
+			repinned = true
+			// the draft was signed at a state gkm may no longer hold, by a try cut short long ago: it goes, and another
+			// is drafted at this one, of the same carried ladder where its form names one
+			request, form := &protocol.GkmGroupReformRequest{}, &protocol.GroupForm{}
+			if proto.Unmarshal(record.request, request) != nil || proto.Unmarshal(request.GetForm().GetBody(), form) != nil {
+				return Id{}, fmt.Errorf("%w: a re-form record's request", ErrGkmMalformed)
+			}
+			if moved, err = ParseGkmMovedLadder(form); err != nil {
+				return Id{}, err
+			}
+			if err := self.dropReformDraft(record); err != nil {
+				return Id{}, err
+			}
+			record = nil
 		default:
 			record.phase = gkmReformPhaseLadder
 			if err := self.putReformRecord(record); err != nil {
@@ -779,7 +823,7 @@ func (self *gkmGroupManager) finishReformInFlow(ctx context.Context, record *gkm
 			return err
 		}
 	}
-	if err := self.runPendingInFlow(ctx); err != nil && !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) {
+	if err := self.runPendingInFlow(ctx, false); err != nil && !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) {
 		return err
 	}
 	return self.putReformRecord(nil)
@@ -921,6 +965,8 @@ const (
 	gkmReformIdTaken
 	// the group the form re-forms holds a generation past the form's (QD-1187's void closing)
 	gkmReformOutrun
+	// gkm refused the form, whose pin is not this device's state's
+	gkmReformPinRefused
 )
 
 // Step 2: POST forms with the record's bytes, sent again while its answer is lost. A form that lost its place to
@@ -928,7 +974,7 @@ const (
 // a generation past the form's is dropped with its record too, and answers gkmReformOutrun with that generation: gkm's
 // fence (QD-1186, QD-1187) voids a closing that finds one, a claim having landed first, or a refused claim having
 // written it between the closing marker and its verdict, and no try of these bytes files the form after that.
-func (self *gkmGroupManager) postReform(ctx context.Context, api GkmReformApi, record *gkmReformRecord) (posted gkmReformPost, outrun uint64, err error) {
+func (self *gkmGroupManager) postReform(ctx context.Context, api GkmReformApi, state GkmAuthView, record *gkmReformRecord) (posted gkmReformPost, outrun uint64, err error) {
 	client := self.client
 	request := &protocol.GkmGroupReformRequest{}
 	if err := proto.Unmarshal(record.request, request); err != nil {
@@ -961,6 +1007,13 @@ func (self *gkmGroupManager) postReform(ctx context.Context, api GkmReformApi, r
 			}
 			return gkmReformPosted, 0, fmt.Errorf("%w: another re-form of the repo stands", ErrGkmWait)
 		case refused && gkmError.Status == http.StatusForbidden:
+			form := &protocol.GroupForm{}
+			if err := proto.Unmarshal(request.GetForm().GetBody(), form); err != nil {
+				return gkmReformPosted, 0, fmt.Errorf("%w: a re-form record's request", ErrGkmMalformed)
+			}
+			if !proto.Equal(form.GetAuth(), state.Pin()) {
+				return gkmReformPinRefused, 0, nil
+			}
 			return gkmReformPosted, 0, fmt.Errorf("%w: gkm refused the GroupForm", ErrGkmNotWriter)
 		case refused:
 			return gkmReformPosted, 0, err
@@ -973,7 +1026,7 @@ func (self *gkmGroupManager) postReform(ctx context.Context, api GkmReformApi, r
 		}
 		// unknown: every write of the request is an If-None-Match create that equal bytes resume, so it goes again
 	}
-	return gkmReformPosted, 0, fmt.Errorf("%w: the re-form %w", ErrGkmUnavailable, errAnswerLost)
+	return gkmReformPosted, 0, gkmUnanswered("the re-form")
 }
 
 // The generation a 409's winner names past generation, a re-form's own, in the group request's form re-forms: a
@@ -1057,7 +1110,7 @@ func (self *gkmGroupManager) uploadLadder(ctx context.Context, api GkmReformApi,
 		landed := false
 		for sendCount := 0; !landed; sendCount += 1 {
 			if max(1, client.settings.CommitSendCount) <= sendCount {
-				return fmt.Errorf("%w: the ladder from generation %d got no answer", ErrGkmUnavailable, first)
+				return gkmUnanswered("the ladder from generation %d", first)
 			}
 			barrierKey := gkmPathId(record.groupId) + ":" + strconv.FormatUint(first, 10)
 			testHookBarrier(gkmBarrierReformLadderBefore, barrierKey)
@@ -1113,6 +1166,7 @@ func (self *GkmGroupClient) movePinsToReform(repoId Id, form *gkmVerifiedForm, e
 		return err
 	}
 	self.pinsMoved(repoId, stored, &next)
+	self.checkReaderKey()
 	// a fork seen at the old group's epoch names nothing of the new one
 	return self.editSyncRecord(repoId, func(record *gkmSyncRecord) {
 		record.epochFork, record.forkedEpoch = false, 0
@@ -1285,7 +1339,7 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 	// Brent's cycle check needs one checkpoint even across a long chain of re-forms.
 	checkpoint, interval, walked := newestGroupId, uint64(1), uint64(0)
 	for signed != nil && wantGroupId != pins.groupId {
-		form, err := gkmParseGroupForm(state, self.repoId, signed)
+		form, err := client.parseFormBefore(ctx, state, self.repoId, signed, newest)
 		if err != nil {
 			if errors.Is(err, ErrGkmAuthentication) || errors.Is(err, ErrGkmMalformed) {
 				return refuse(GkmRefusalSigner, 0, Id{}, "a GroupForm that does not verify")

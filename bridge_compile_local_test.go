@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -30,6 +31,14 @@ func testBridgeSignedBinding(t testing.TB, networkId Id, sidecarId Id, identityL
 	}
 	identityKey := testSigningKeyFromSeed(identitySeed[:]).PublicKey()
 	return signed, clientId, identityKey
+}
+
+// What a cache's load asks a judged state (ConfigState.IdentityKeyMatches), over identityKeys: a sidecar's key is the one
+// held for it, and none is a sidecar's that has none.
+func testBridgeAdmitted(identityKeys map[Id][]byte) func(sidecarId Id, identityPublicKey []byte) bool {
+	return func(sidecarId Id, identityPublicKey []byte) bool {
+		return len(identityPublicKey) != 0 && bytes.Equal(identityPublicKey, identityKeys[sidecarId])
+	}
 }
 
 // A binding verifies only for the network and sidecar asked about, under the identity key the config admits, both
@@ -164,7 +173,7 @@ func TestABindingCacheSurvivesItsStore(t *testing.T) {
 
 	loaded := NewBridgeBindingCache(7*24*time.Hour, 16)
 	identityKeys := map[Id][]byte{kept: keptKey, dropped: keptKey}
-	if err := loaded.Load(store, networkId, func(sidecarId Id) []byte { return identityKeys[sidecarId] }); err != nil {
+	if err := loaded.Load(store, networkId, testBridgeAdmitted(identityKeys)); err != nil {
 		t.Fatal(err)
 	}
 	if current := loaded.Current(kept); current == nil || current.ClientId != keptClient || !bytes.Equal(current.Signed, keptSigned) {
@@ -179,7 +188,145 @@ func TestABindingCacheSurvivesItsStore(t *testing.T) {
 	}
 
 	empty := NewBridgeBindingCache(7*24*time.Hour, 16)
-	if err := empty.Load(newTestConfigClientStore(), networkId, func(Id) []byte { return nil }); err != nil || len(empty.Snapshot().ClientIds(kept)) != 0 {
+	if err := empty.Load(newTestConfigClientStore(), networkId, testBridgeAdmitted(nil)); err != nil || len(empty.Snapshot().ClientIds(kept)) != 0 {
 		t.Errorf("an empty store: %v", err)
+	}
+}
+
+// 12.2.4's refresh: a sidecar's binding is due again its interval after api last answered for it, whether or not the
+// answer changed anything and over the cache's store; one from a file that held no time, and one read at a time the clock
+// was since set back from, are due at once, and a sidecar with no current binding never is.
+func TestABindingCacheKnowsWhichBindingsAreDue(t *testing.T) {
+	interval := 6 * time.Hour
+	networkId := testConfigId("due network")
+	early, late := testConfigId("early sidecar"), testConfigId("late sidecar")
+	earlySigned, _, earlyKey := testBridgeSignedBinding(t, networkId, early, "early", "early client", 1)
+	lateSigned, _, lateKey := testBridgeSignedBinding(t, networkId, late, "late", "late client", 1)
+	identityKeys := map[Id][]byte{early: earlyKey, late: lateKey}
+	start := time.UnixMilli(testConfigStartMs)
+	record := func(cache *BridgeBindingCache, signed []byte, sidecarId Id, now time.Time) bool {
+		t.Helper()
+		binding, err := VerifyBridgeBinding(signed, networkId, sidecarId, identityKeys[sidecarId])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cache.Record(binding, now)
+	}
+	check := func(what string, cache *BridgeBindingCache, now time.Time, want ...Id) {
+		t.Helper()
+		slices.SortFunc(want, Id.Cmp)
+		if due := cache.Due(now, interval); !slices.Equal(due, want) {
+			t.Errorf("%s: due %v, want %v", what, due, want)
+		}
+	}
+	cache := NewBridgeBindingCache(7*24*time.Hour, 16)
+	record(cache, earlySigned, early, start)
+	record(cache, lateSigned, late, start)
+	if record(cache, lateSigned, late, start.Add(time.Hour)) {
+		t.Error("the same binding again changed the cache")
+	}
+	store := newTestConfigClientStore()
+	if err := cache.Save(store); err != nil {
+		t.Fatal(err)
+	}
+	loaded := NewBridgeBindingCache(7*24*time.Hour, 16)
+	if err := loaded.Load(store, networkId, testBridgeAdmitted(identityKeys)); err != nil {
+		t.Fatal(err)
+	}
+	for _, held := range []struct {
+		name  string
+		cache *BridgeBindingCache
+	}{{name: "as recorded", cache: cache}, {name: "loaded", cache: loaded}} {
+		check(held.name+", short of the interval", held.cache, start.Add(interval-time.Millisecond))
+		check(held.name+", at the first's interval", held.cache, start.Add(interval), early)
+		check(held.name+", at both intervals", held.cache, start.Add(interval+time.Hour), early, late)
+		check(held.name+", the clock set back", held.cache, start.Add(-time.Hour), early, late)
+	}
+
+	// a file from before the time was kept, and one whose sidecar's key the config no longer admits
+	record(cache, lateSigned, late, time.UnixMilli(0))
+	record(cache, earlySigned, early, time.UnixMilli(0))
+	cache.Record(testBridgeCacheBinding(early, "early old client", 0), time.UnixMilli(0))
+	if err := cache.Save(store); err != nil {
+		t.Fatal(err)
+	}
+	untimed := NewBridgeBindingCache(7*24*time.Hour, 16)
+	delete(identityKeys, early)
+	if err := untimed.Load(store, networkId, testBridgeAdmitted(identityKeys)); err != nil {
+		t.Fatal(err)
+	}
+	check("a file with no time", untimed, start, late)
+}
+
+// When the first held binding is due again, as a Forwarder waits for it: the interval after the oldest of api's answers,
+// the same from the store before anything of it is loaded; an answer that held no binding that verifies counts as one
+// and leaves the binding as it is; and a cache of kept clients alone, like an empty store, has no such time.
+func TestABindingCacheKnowsWhenItsFirstRefreshIs(t *testing.T) {
+	interval := 6 * time.Hour
+	early, late, gone := testConfigId("early sidecar"), testConfigId("late sidecar"), testConfigId("gone sidecar")
+	start := time.UnixMilli(testConfigStartMs)
+	store := newTestConfigClientStore()
+	check := func(what string, cache *BridgeBindingCache, want time.Time) {
+		t.Helper()
+		if err := cache.Save(store); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := bridgeBindingStoredRefreshAt(store, interval)
+		if refreshAt := cache.RefreshAt(interval); err != nil || !refreshAt.Equal(want) || !stored.Equal(want) {
+			t.Errorf("%s: due %v, from the store %v (%v), want %v", what, refreshAt, stored, err, want)
+		}
+	}
+	if stored, err := bridgeBindingStoredRefreshAt(newTestConfigClientStore(), interval); err != nil || !stored.IsZero() {
+		t.Errorf("an empty store is due %v (%v)", stored, err)
+	}
+	cache := NewBridgeBindingCache(7*24*time.Hour, 16)
+	check("an empty cache", cache, time.Time{})
+	cache.Record(testBridgeCacheBinding(late, "late client", 1), start.Add(time.Hour))
+	check("one binding", cache, start.Add(time.Hour+interval))
+	cache.Record(testBridgeCacheBinding(early, "early client", 1), start)
+	check("two bindings", cache, start.Add(interval))
+	version := cache.Version()
+	cache.Answered(early, start.Add(2*time.Hour))
+	cache.Answered(gone, start)
+	check("an answer with no binding", cache, start.Add(time.Hour+interval))
+	if current := cache.Current(early); cache.Version() != version || current == nil || current.ClientId != testConfigId("early client") {
+		t.Errorf("an answer with no binding changed the cache: %+v", current)
+	}
+	cache.Record(testBridgeCacheBinding(early, "early client", 1), time.UnixMilli(0))
+	check("a time not known", cache, time.UnixMilli(0).Add(interval))
+}
+
+// A phone's VPN component keeps its peers' bindings over a restart: the record's name is one its sealed store takes
+// (sdk/device_sidecar_forward_store.go), which refuses the component's bindings.json.
+func TestForwarderBindingCacheKeepsANameTheAppsStoreTakes(t *testing.T) {
+	segment := regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,127}$`)
+	networkId, peer := testConfigId("forward binding network"), testConfigId("forward binding peer")
+	signed, client, identityKey := testBridgeSignedBinding(t, networkId, peer, "peer", "peer client", 1)
+	binding, err := VerifyBridgeBinding(signed, networkId, peer, identityKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	store := forwarderBindingStore{ForwarderStore: &testForwarderStore{
+		testConfigClientStore: newTestConfigClientStore(),
+		onCreate: func(name string) error {
+			names = append(names, name)
+			if !segment.MatchString(name) {
+				return ErrSidecarStoreName
+			}
+			return nil
+		},
+	}}
+	cache := NewBridgeBindingCache(7*24*time.Hour, 16)
+	cache.Record(binding, time.UnixMilli(testConfigStartMs))
+	if err := cache.Save(store); err != nil {
+		t.Fatalf("the cache was not kept under %q: %v", names, err)
+	}
+	restarted := NewBridgeBindingCache(7*24*time.Hour, 16)
+	if err := restarted.Load(store, networkId, testBridgeAdmitted(map[Id][]byte{peer: identityKey})); err != nil {
+		t.Fatal(err)
+	}
+	if current := restarted.Current(peer); current == nil || current.ClientId != client {
+		t.Errorf("after a restart the peer's binding is %+v", current)
 	}
 }

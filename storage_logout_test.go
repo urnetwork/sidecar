@@ -344,7 +344,17 @@ func TestASignOutKilledBeforeTheMarkIsAskedForAgain(t *testing.T) {
 		t.Fatalf("a sign-out with no word on the storage: %v", err)
 	}
 	world.assertOwn(t, true)
-	world.api.removeRefusal = &testApiRefusal{status: http.StatusUnauthorized, code: "unauthorized"}
+	// the first sign-out's entry stands in the log, which is what says that the refused client is gone
+	installTestRevocationAuthority(t, again, again.currentIdentity().SidecarId, testAdmissionRow(again.currentIdentity().SidecarId, 12))
+	byJwt, err := loadSidecarByJwt(again.currentCoreSecrets())
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.removeRefusal, world.api.goneBearers = nil, map[string]bool{byJwt: true}
+	}()
 	if err := again.LogoutWith(t.Context(), testLogoutDeletes); err != nil {
 		t.Fatal(err)
 	}
@@ -579,13 +589,13 @@ func TestASignOutCantTakeAnOpenStoreThatIsntListed(t *testing.T) {
 }
 
 // A host's file system one of whose stores something still has open.
-type testHeldStore struct {
+type testHeldStorageRoot struct {
 	StorageFsStores
 	StorageFs
 	name string
 }
 
-func (self *testHeldStore) RemoveStorageRoot(directory string) error {
+func (self *testHeldStorageRoot) RemoveStorageRoot(directory string) error {
 	if directory == self.name {
 		return ErrStorageHeld
 	}
@@ -625,7 +635,7 @@ func TestASignOutTakesTheFilesThatWaitForAPage(t *testing.T) {
 		}
 	}
 	// one that is still open keeps no other here
-	component.fs = &testHeldStore{StorageFsStores: disk.(StorageFsStores), StorageFs: disk, name: network + StorageExportRoomSuffix}
+	component.fs = &testHeldStorageRoot{StorageFsStores: disk.(StorageFsStores), StorageFs: disk, name: network + StorageExportRoomSuffix}
 	if err := component.storesElsewhere()(testNetworkId, nil); !errors.Is(err, ErrStorageHeld) {
 		t.Errorf("a store that is open: %v", err)
 	}

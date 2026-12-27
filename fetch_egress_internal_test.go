@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/netip"
 	"slices"
 	"testing"
@@ -90,40 +91,35 @@ func TestEgressLinkSearchLeavesOutItsOwnClient(t *testing.T) {
 	}
 }
 
-// A link searches for its exit without the sidecar's token, which api refuses on every provider route.
+// A link searches for its exit without the sidecar's token, which api refuses on every provider route. Api's refusal of a
+// search is its answer.
 func TestEgressLinkSearchCarriesNoToken(t *testing.T) {
-	settings := sidecarEgressLinkGeneratorSettings(&sidecarEgressGeneration{
-		apiUrl: "https://api.example", byJwt: testByJwt, serviceKeyExchange: DefaultServiceKeyExchangeSettings(),
-	})
-	discovery, ok := settings.ProviderDiscovery.(*sidecarEgressDiscovery)
-	if !ok || discovery.post == nil || discovery.apiUrl != "https://api.example" {
-		t.Fatalf("a link searches through %T", settings.ProviderDiscovery)
-	}
+	exit := connect.NewId()
+	status := http.StatusOK
+	transport := &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		args := &connect.FindProviders2Args{}
+		if err := json.Unmarshal(body, args); err != nil || request.Method != http.MethodPost || request.URL.Path != "/network/find-providers2" || args.Count != 3 {
+			t.Errorf("the search sends %s %s %s: %v", request.Method, request.URL, body, err)
+		}
+		if authorization := request.Header.Values("Authorization"); len(authorization) != 0 {
+			t.Errorf("the search carries %d tokens", len(authorization))
+		}
+		return syntheticResponse(request, status, `{"providers":[{"client_id":"`+exit.String()+`"}]}`, nil), nil
+	}}
+	settings := sidecarEgressGeneratorSettings(newTestSidecarApi(t, transport), DefaultServiceKeyExchangeSettings())
 	if _, ok := settings.ClientCredentials.(*sidecarEgressCredentials); !ok {
 		t.Errorf("a link mints through %T", settings.ClientCredentials)
 	}
-
-	exit := connect.NewId()
-	posted, refused := 0, errors.New("the api refused")
-	var answer error
-	discovery.post = func(ctx context.Context, requestUrl string, body []byte, byJwt string) ([]byte, error) {
-		posted += 1
-		args := &connect.FindProviders2Args{}
-		if err := json.Unmarshal(body, args); err != nil || requestUrl != "https://api.example/network/find-providers2" || byJwt != "" || args.Count != 3 {
-			t.Errorf("the search posts %s to %s with the token %q: %v", body, requestUrl, byJwt, err)
-		}
-		if answer != nil {
-			return nil, answer
-		}
-		return []byte(`{"providers":[{"client_id":"` + exit.String() + `"}]}`), nil
+	search := func() (*connect.FindProviders2Result, error) {
+		return settings.ProviderDiscovery.FindProviders2(t.Context(), testByJwt, &connect.FindProviders2Args{Count: 3})
 	}
-	found, err := discovery.FindProviders2(t.Context(), testByJwt, &connect.FindProviders2Args{Count: 3})
-	if err != nil || len(found.Providers) != 1 || found.Providers[0].ClientId != exit {
+	if found, err := search(); err != nil || len(found.Providers) != 1 || found.Providers[0].ClientId != exit {
 		t.Fatalf("the search finds %+v: %v", found, err)
 	}
-	answer = refused
-	if _, err := discovery.FindProviders2(t.Context(), testByJwt, &connect.FindProviders2Args{Count: 3}); !errors.Is(err, refused) || posted != 2 {
-		t.Fatalf("a refused search answers %v after %d posts", err, posted)
+	status = http.StatusBadRequest
+	refusal := (*SidecarApiError)(nil)
+	if _, err := search(); !errors.As(err, &refusal) || refusal.Status != status || transport.requestCount() != 2 {
+		t.Fatalf("a refused search answers %v after %d requests", err, transport.requestCount())
 	}
 }
 
@@ -333,6 +329,29 @@ func TestEgressSidecarParts(t *testing.T) {
 		t.Errorf("a search with no window: %v", err)
 	}
 	closeFetchComponent(component)
+}
+
+// What a lookup's refusal tells CONN's seam of the exit: silent, or answered with no address. The others keep their names,
+// and the egress's own code stays readable beneath each.
+func TestServiceEgressLookupErrors(t *testing.T) {
+	for _, c := range []struct {
+		code  SidecarEgressCode
+		cause error
+		want  error
+	}{
+		{code: SidecarEgressCodeTimeout, cause: ErrSidecarEgressExitSilent, want: ErrServiceEgressExitSilent},
+		{code: SidecarEgressCodeUnreachable, cause: ErrSidecarEgressExitSilent, want: ErrServiceEgressExitSilent},
+		{code: SidecarEgressCodeTimeout, want: ErrServiceEgressUnresolved},
+		{code: SidecarEgressCodeUnreachable, want: ErrServiceEgressUnresolved},
+		{code: SidecarEgressCodeNoSuchHost, want: ErrServiceEgressUnresolved},
+		{code: SidecarEgressCodeAddressRefused, want: ErrServiceEgressAddressRefused},
+		{code: SidecarEgressCodeUnavailable, want: ErrServiceEgressUnavailable},
+	} {
+		err := sidecarServiceEgressLookupError(sidecarEgressRefusal(c.code, c.cause, "planted"))
+		if !errors.Is(err, c.want) || SidecarEgressCodeOf(err) != c.code || serviceExitAnswered(err) != (c.want == ErrServiceEgressUnresolved || c.want == ErrServiceEgressAddressRefused) {
+			t.Errorf("%s with %v: %v", c.code, c.cause, err)
+		}
+	}
 }
 
 // Links that open nothing.

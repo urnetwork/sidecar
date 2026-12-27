@@ -48,6 +48,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"gopkg.in/yaml.v3"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -127,7 +128,7 @@ func NewSearchSignerHostsHttpClient(baseUrls []string, client *http.Client, sett
 	if client == nil {
 		return nil, errors.New("searchsigner's client holds no transport")
 	}
-	return &httpSearchSignerClient{baseUrls: parsedUrls, client: client, settings: settings}, nil
+	return &httpSearchSignerClient{baseUrls: parsedUrls, client: sidecar.HttpClientWithoutRedirects(client), settings: settings}, nil
 }
 
 // The client the block's vault file describes, through secretFile. An error naming the file alone where it does not

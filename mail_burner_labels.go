@@ -10,9 +10,16 @@
 //	         every label is equally likely and a retry or a restart's Lookup draws the same candidates in the same
 //	         order, and takes the burner its first run made, never a second label. A standing grant's use has no key,
 //	         so its seed is random: nothing reconciles it
-//	skip     a candidate the network publishes a host at is passed over, and so is one drawn twice; a burned or
-//	         removed label is passed over by mailcfg itself, which creates a burner only where its path never stood
+//	skip     a candidate over LabelMaxByteCount is passed over: a replying burner's selector is a DNS name under its
+//	         label, and at <selector>._domainkey.<blabel>.<net>.ur.network a label of 10 bytes is the longest whose
+//	         2,048-bit key a receiver without EDNS still gets in one answer of 512 bytes (§15.9.1). So is a candidate
+//	         the network publishes a host at, and one drawn twice, and so is a word the sending edge's screen refuses
+//	         any network, a reserved one or a brand's (ScreenName; smtpedge's From row): every reply from such a
+//	         burner would end refused. A burned or removed label is passed over by mailcfg itself, which creates a burner only where its path never stood
 //	         (MailConfig.CreateBurnerRecord), so a label is never reissued
+//
+// A burner made before keeps the label it drew: it receives as any does, and the account of a reply the edge refused
+// names the word and RotateBurner, whose new label is drawn here (mailBurnerLabelRefused; smtp_sender.go).
 //
 // The word list is embedded: changing it changes what a key draws, so it is appended to, never reordered. Nothing here
 // logs a label (I-13). Package-level functions are safe for concurrent use, and so is MailBurnerLabels.
@@ -79,6 +86,8 @@ type MailBurnerSettings struct {
 	// The draws a label drawer makes for each candidate it answers before it stops, so a network publishing hosts
 	// at nearly every label still ends (mail_burner_labels.go).
 	DrawsPerCandidate int
+	// The longest label drawn, over which a word is passed over (mail_burner_labels.go).
+	LabelMaxByteCount int
 	// How long a rotated address keeps receiving into its category's inbox before it burns, unless the person
 	// stops it now (§15.9's Rotation; owner decision 912, Q-UI-33): 30 days.
 	RotationKeep time.Duration
@@ -97,6 +106,7 @@ func DefaultMailBurnerSettings() *MailBurnerSettings {
 		CreatesWindow:     24 * time.Hour,
 		SiteMaxByteCount:  2048,
 		DrawsPerCandidate: 64,
+		LabelMaxByteCount: 10,
 		RotationKeep:      30 * 24 * time.Hour,
 
 		BounceTimeout:         5 * time.Second,
@@ -107,8 +117,8 @@ func DefaultMailBurnerSettings() *MailBurnerSettings {
 
 // Whether every value is in range.
 func (self *MailBurnerSettings) valid() bool {
-	return self != nil && 0 < self.CreatesWindow && 0 < self.SiteMaxByteCount && 0 < self.DrawsPerCandidate && 0 < self.RotationKeep &&
-		0 < self.BounceTimeout && 0 < self.BounceKnownInterval && 0 < self.BounceRefusedInterval
+	return self != nil && 0 < self.CreatesWindow && 0 < self.SiteMaxByteCount && 0 < self.DrawsPerCandidate && 0 < self.LabelMaxByteCount &&
+		0 < self.RotationKeep && 0 < self.BounceTimeout && 0 < self.BounceKnownInterval && 0 < self.BounceRefusedInterval
 }
 
 // The burner settings, the defaults where none were set.
@@ -125,6 +135,8 @@ type MailBurnerLabelsArgs struct {
 	CandidateCount int
 	// The draws made for each candidate before a draw stops short (MailBurnerSettings.DrawsPerCandidate).
 	DrawsPerCandidate int
+	// The longest label drawn (MailBurnerSettings.LabelMaxByteCount). Zero: any.
+	LabelMaxByteCount int
 	// The labels directly under the network's apex that it publishes a host at, read at each draw; nil for none.
 	PublishedHosts func() []string
 	// The words, nil for the embedded list. A test's own list.
@@ -133,16 +145,21 @@ type MailBurnerLabelsArgs struct {
 
 // A network's burner label drawer: Draw is its MailBurnerLabelsFunction. See the file header.
 type MailBurnerLabels struct {
-	words          []string
+	words []string
+	// the words of words whose mail the sending edge refuses, which stay in words since a word taken out would change
+	// what every key draws
+	refusedWords   map[string]bool
 	candidateCount int
 	// the draws made before a draw stops short
-	drawCount      int
-	publishedHosts func() []string
+	drawCount int
+	// zero for any
+	labelMaxByteCount int
+	publishedHosts    func() []string
 }
 
 // A drawer over args.
 func NewMailBurnerLabels(args *MailBurnerLabelsArgs) (*MailBurnerLabels, error) {
-	if args == nil || args.CandidateCount <= 0 || args.DrawsPerCandidate <= 0 {
+	if args == nil || args.CandidateCount <= 0 || args.DrawsPerCandidate <= 0 || args.LabelMaxByteCount < 0 {
 		return nil, fmt.Errorf("%w: no candidate or draw count", ErrMailBurnerLabelsInvalid)
 	}
 	words := args.Words
@@ -152,14 +169,18 @@ func NewMailBurnerLabels(args *MailBurnerLabelsArgs) (*MailBurnerLabels, error) 
 	if len(words) == 0 || 65536 < len(words) {
 		return nil, fmt.Errorf("%w: a word list of %d words", ErrMailBurnerLabelsInvalid, len(words))
 	}
+	refusedWords := map[string]bool{}
 	for _, word := range words {
 		if !mailBurnerWordValid(word) {
 			return nil, fmt.Errorf("%w: a word that is no lowercase ASCII word", ErrMailBurnerLabelsInvalid)
 		}
+		if mailBurnerWordRefused(word) {
+			refusedWords[word] = true
+		}
 	}
 	return &MailBurnerLabels{
-		words: slices.Clone(words), candidateCount: args.CandidateCount, drawCount: args.CandidateCount * args.DrawsPerCandidate,
-		publishedHosts: args.PublishedHosts,
+		words: slices.Clone(words), refusedWords: refusedWords, candidateCount: args.CandidateCount, drawCount: args.CandidateCount * args.DrawsPerCandidate,
+		labelMaxByteCount: args.LabelMaxByteCount, publishedHosts: args.PublishedHosts,
 	}, nil
 }
 
@@ -217,7 +238,7 @@ func (self *MailBurnerLabels) Draw(effectKey []byte) []string {
 	for draw := 0; len(labels) < self.candidateCount && draw < self.drawCount; draw += 1 {
 		word := self.words[drbg.below(len(self.words))]
 		label := fmt.Sprintf("%s-%04d", word, drbg.below(mailBurnerLabelNumberCount))
-		if shadowed[label] || slices.Contains(labels, label) {
+		if self.refusedWords[word] || shadowed[label] || slices.Contains(labels, label) || 0 < self.labelMaxByteCount && self.labelMaxByteCount < len(label) {
 			continue
 		}
 		labels = append(labels, label)
@@ -264,10 +285,24 @@ func (self *MailClient) burnerLabels() MailBurnerLabelsFunction {
 	labels, err := NewMailBurnerLabels(&MailBurnerLabelsArgs{
 		CandidateCount:    max(self.settings.Config.BurnerCandidateMaxCount, 1),
 		DrawsPerCandidate: self.burnerSettings().DrawsPerCandidate,
+		LabelMaxByteCount: self.burnerSettings().LabelMaxByteCount,
 		PublishedHosts:    self.publishedHosts,
 	})
 	if err != nil {
 		return nil
 	}
 	return labels.Draw
+}
+
+// Whether the sending edge refuses mail from a burner whose label starts with word, as it screens a network that
+// verified no domain, on probation or not.
+func mailBurnerWordRefused(word string) bool {
+	return ScreenName(word, &ScreenFacts{Probation: true}) != ScreenVerdictAllow
+}
+
+// Whether label is a burner's whose word the sending edge refuses, as one drawn before such words were passed over may
+// be: no reply leaves it until the burner is rotated.
+func mailBurnerLabelRefused(label string) bool {
+	dash := strings.LastIndexByte(label, '-')
+	return 0 < dash && mailBurnerWordValid(label[:dash]) && mailBurnerWordRefused(label[:dash])
 }

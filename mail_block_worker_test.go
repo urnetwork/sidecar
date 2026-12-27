@@ -7,9 +7,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/textproto"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Check when a retry remains eligible and which exit it uses.
@@ -113,7 +119,7 @@ func TestMailBlockClaimLapsesOnlyAtHolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.decisions[key].due(now.Add(10*time.Minute - time.Millisecond)) {
+	if next.decisions[key].due(second.vault.sidecarId, now.Add(10*time.Minute-time.Millisecond)) {
 		t.Fatal("claim expired early")
 	}
 	takeover, err := next.claim(ctx, next.decisions[key], now.Add(10*time.Minute))
@@ -182,7 +188,7 @@ func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
 		t.Fatalf("retry job %v", err)
 	}
 	for _, job := range book.decisions {
-		if job.blocked() || len(job.ApprovedHash) != 32 || job.FirstAttempt != now.UnixMilli() || job.due(now) {
+		if job.blocked() || len(job.ApprovedHash) != 32 || job.FirstAttempt != now.UnixMilli() || job.due(world.client.sidecarId, now) {
 			t.Fatalf("incorrect standalone job %+v", job)
 		}
 		list.answer(200)
@@ -193,6 +199,44 @@ func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
 		if len(list.taken()) != 2 || book.decisions[job.Card.Key].State != "unsubscribed" {
 			t.Fatalf("retry %+v", book.decisions[job.Card.Key])
 		}
+	}
+}
+
+// The log says why an unsubscribe waits and names nobody: an error's own text may hold a list's server.
+func TestMailBlockReasonNamesNobody(t *testing.T) {
+	dial := &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "letters.example"}}
+	err := errors.Join(ErrMailUnsubscribeEgress, fmt.Errorf("ask letters.example: %w", dial),
+		fmt.Errorf("letters.example said no"), &ApprovalPendingError{})
+	if reason := mailBlockReason(err); reason != "mail_unsubscribe_egress_unavailable, *net.DNSError, *errors.errorString, *sidecar.ApprovalPendingError" {
+		t.Errorf("the log reads %q", reason)
+	}
+}
+
+// The next job's wake-up counts from the pass's start, though the pass may take as long as a slow server does. One that
+// asked the person for her yes and ended a minute later slept a second minute on it.
+func TestMailBlockWaitTakesOffWhatThePassTook(t *testing.T) {
+	began := time.Unix(1700000000, 0)
+	for _, c := range []struct{ wait, took, want time.Duration }{
+		{wait: 0, took: time.Minute, want: 0},
+		{wait: time.Minute, took: 0, want: time.Minute},
+		{wait: time.Minute, took: 20 * time.Second, want: 40 * time.Second},
+		{wait: time.Minute, took: time.Minute, want: time.Millisecond},
+		{wait: time.Minute, took: time.Hour, want: time.Millisecond},
+	} {
+		if wait := mailBlockWait(c.wait, began, began.Add(c.took)); wait != c.want {
+			t.Errorf("a pass of %s that asked for %s waits %s, not %s", c.took, c.wait, wait, c.want)
+		}
+	}
+}
+
+// A job is due from the person's Done and no sooner, by the clock of the device that looks: a laptop an hour behind the
+// phone took it up at once, the phone took it back as the claim read as lapsed there, and each asked for a yes.
+func TestMailBlockJobIsDueFromDone(t *testing.T) {
+	done := time.Unix(1700000000, 0)
+	job := &mailBlockDecision{Card: MailBlockCard{Decision: "unsubscribe_block", Unsubscribe: "post"}, Finished: done.UnixMilli(), State: "pending"}
+	device := NewId()
+	if job.due(device, done.Add(-time.Hour)) || job.due(device, done.Add(-time.Millisecond)) || !job.due(device, done) {
+		t.Errorf("a job done at %s is due from %d", done, job.freeOn(device))
 	}
 }
 
@@ -344,10 +388,23 @@ func TestMailBlockApprovalWaitsWithoutDelayingTheBlock(t *testing.T) {
 		}
 		return book.decisions[key]
 	}
-	if job := advance(); job.State != "approval" || job.FirstAttempt != 0 || len(list.taken()) != 0 {
-		t.Fatalf("waiting %+v", job)
+	asked := advance()
+	if asked.State != "approval" || asked.FirstAttempt != 0 || len(list.taken()) != 0 {
+		t.Fatalf("waiting %+v", asked)
 	}
-	world.gate.pending = false
+	// Her yes will be to this device's request, so her other device leaves the job to it, and asks her itself only once
+	// this one has been gone for a claim's time.
+	settings, other := client.settings.Vault.blockSettings(), NewId()
+	retry, lapse := clock.Now().Add(settings.RetryInterval), clock.Now().Add(settings.ClaimTimeout)
+	if !asked.due(client.sidecarId, retry) || asked.due(other, retry) || asked.due(other, lapse.Add(-time.Millisecond)) || !asked.due(other, lapse) {
+		t.Fatalf("the job that waits for her yes is not its own device's: %+v", asked)
+	}
+	clock.now = clock.now.Add(time.Minute)
+	if job := advance(); job.State != "approval" || len(list.taken()) != 0 {
+		t.Fatalf("still waiting %+v", job)
+	}
+	// Her yes stands in the request's log, which the gate has not read yet: the next try asks it, and leaves on it.
+	world.gate.answered = true
 	clock.now = clock.now.Add(time.Minute)
 	if job := advance(); job.State != "unsubscribed" || job.FirstAttempt != clock.Now().UnixMilli() || len(list.taken()) != 1 || !blocked() {
 		t.Fatalf("approved %+v", job)
@@ -391,8 +448,8 @@ func TestMailBlockReplyUsesOneApprovedEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	message := verified.Message
-	if len(message.Recipients) != 1 || message.Recipients[0] != "remove@example.net" || !message.ApprovalNotAfter.Equal(now.Add(7*24*time.Hour)) {
-		t.Fatalf("recipients %v until %v", message.Recipients, message.ApprovalNotAfter)
+	if len(message.Recipients) != 1 || message.Recipients[0] != "remove@example.net" || !message.ApprovalNotAfter.Equal(now.Add(7*24*time.Hour)) || !message.SendBefore.Equal(now.Add(7*24*time.Hour)) {
+		t.Fatalf("recipients %v until %v, sent before %v", message.Recipients, message.ApprovalNotAfter, message.SendBefore)
 	}
 	if testMailSendRead(t, world, MailFolderSent, "leave") != nil {
 		t.Fatal("automatic reply started a thread")
@@ -427,7 +484,7 @@ func TestMailBlockDeniedApprovalIsFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := book.decisions[key]
-	if job.State != "failed" || book.history().Entries[0].Failure != "approval" || !job.blocked() || job.FirstAttempt != 0 || job.due(now.Add(time.Hour)) || len(list.taken()) != 0 {
+	if job.State != "failed" || book.history().Entries[0].Failure != "approval" || !job.blocked() || job.FirstAttempt != 0 || job.due(client.sidecarId, now.Add(time.Hour)) || len(list.taken()) != 0 {
 		t.Fatalf("denied job %+v", job)
 	}
 }
@@ -473,6 +530,68 @@ func TestMailBlockOldReceiverFilesOnlyInTrash(t *testing.T) {
 	notice.MailFrom = nil
 	if delivery, err := client.mailBlockIngest(ctx, old.repoId, notice, nil); err != nil || delivery.blocked {
 		t.Fatalf("blocked a delivery notice %v", err)
+	}
+}
+
+// A blocked sender's message that slipped past the receivers before a
+// lapse waits unfiled in its grace. The person finds it in Trash there too,
+// never in the Inbox, and it stays there once it is filed.
+func TestMailBlockWaitingMailIsInTrash(t *testing.T) {
+	shape := testMailUnsubscribeDefault()
+	world, _, _ := newTestMailUnsubscribeWorld(t, shape)
+	ctx, client := t.Context(), world.client
+	batch, err := client.GetBlockBatch(ctx)
+	if err != nil || len(batch.Cards) != 1 {
+		t.Fatalf("batch %+v, %v", batch, err)
+	}
+	if err := client.DecideBlock(ctx, batch.Cards[0].Key, "block"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.FinishBlockBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	blockedId := world.ingest.depositMessage(shape.raw("Late arrival")).id
+	other := []byte(strings.ReplaceAll(string(testMailIngestMessage("Rehearsal", "at seven")), "sender.example", "choir.example"))
+	trailer := testMailIngestTrailer(world.ingest.receiverId, other)
+	trailer.MailFrom = []byte("bounce@choir.example")
+	trailer.Evidence.Spf.Domain, trailer.Evidence.Dkim[0].Domain = "choir.example", "choir.example"
+	otherId := world.ingest.repo.deposit(world.ingest.receiverId, world.ingest.receiverId, testMailIngestPlaintext(t, other, trailer)).id
+	grace := &MailGrace{Kind: StorageGraceKindLapse, End: client.clock.Now().Add(90 * 24 * time.Hour), Hosted: true}
+	ingestor := testMailBlockIngestor(t, world)
+	client.stateLock.Lock()
+	client.binding.Grace = func() *MailGrace { return grace }
+	client.componentRun = &mailComponentRun{ctx: ctx, cancel: func() {}, ingestor: ingestor}
+	client.stateLock.Unlock()
+
+	for _, waits := range []bool{true, false} {
+		if !waits {
+			grace = nil
+			if pass := world.ingest.ingest(ingestor); pass.Ingested != 2 {
+				t.Fatalf("after the grace: %+v", pass)
+			}
+			client.invalidateMonth(world.ingest.repoId, MailYearMonthOf(testMailIngestReceiveMillis))
+		}
+		for folder, ids := range map[MailFolder][2]bool{MailFolderTrash: {true, false}, MailFolderInbox: {false, true}, MailFolderAll: {false, true}} {
+			page, err := client.List(ctx, &MailListArgs{Folder: folder})
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := [2]bool{}
+			for _, entry := range page.Entries {
+				id := mailEntryId(entry.Entry)
+				found[0], found[1] = found[0] || id == blockedId, found[1] || id == otherId
+				if (id == blockedId || id == otherId) && (entry.Waiting != waits || entry.Flags.Seen || entry.Flags.HasLabel(MailLabelBlocked) != (id == blockedId)) {
+					t.Fatalf("waiting %t, folder %v holds %+v with flags %+v", waits, folder, entry, entry.Flags)
+				}
+			}
+			if found != ids {
+				t.Fatalf("waiting %t, folder %v holds the blocked and the other message: %v, want %v", waits, folder, found, ids)
+			}
+		}
+		read, err := client.Read(ctx, &MailReadArgs{Month: MailYearMonthOf(testMailIngestReceiveMillis), Id: blockedId})
+		if err != nil || read.Waiting != waits || !read.Flags.Trash || !read.Flags.HasLabel(MailLabelBlocked) {
+			t.Fatalf("waiting %t, the blocked message reads %+v: %v", waits, read, err)
+		}
 	}
 }
 
@@ -662,6 +781,82 @@ func TestMailBlockPreviewAndSpamSelection(t *testing.T) {
 	committed, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "finish_reviewed", Review: current.Review})
 	if err != nil || committed.Batch == nil || !committed.Batch.Done || committed.Batch.Review != "" || list.dialCount() != 0 {
 		t.Fatal("current summary failed", err)
+	}
+}
+
+// A sender in the person's contacts makes no card while the app may read them, and the other rules alone decide once it
+// may not.
+func TestMailBlockContactsMakeNoCard(t *testing.T) {
+	world, _, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	client, ctx := world.client, t.Context()
+	messages, _, _, err := client.scanBlockMessages(ctx, Id{})
+	if err != nil || len(messages) == 0 {
+		t.Fatalf("no messages to protect: %d, %v", len(messages), err)
+	}
+	for _, test := range []struct {
+		contacts []string
+		want     int32
+	}{
+		{want: 1},
+		{contacts: []string{"someone-else@example.net"}, want: 1},
+		{contacts: []string{"someone-else@example.net", strings.ToUpper(messages[0].address)}, want: 0},
+		{contacts: nil, want: 1},
+	} {
+		if _, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "contacts", Contacts: test.contacts}); err != nil {
+			t.Fatal(err)
+		}
+		if count, err := client.BlockPreviewCount(ctx); err != nil || count != test.want {
+			t.Fatalf("with contacts %q the wizard offers %d senders, not %d: %v", test.contacts, count, test.want, err)
+		}
+	}
+	if _, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "count", Contacts: []string{messages[0].address}}); !errors.Is(err, ErrMailBlockChoice) {
+		t.Fatalf("another action took contacts: %v", err)
+	}
+}
+
+// Mail another member signed makes no card, whatever address they write from, where an outside sender's list like it does.
+func TestMailBlockMembersMakeNoCard(t *testing.T) {
+	world, _, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	client, ctx := world.client, t.Context()
+	member := world.repos.fixture.device(world.member)
+	const from, list, outsideList = "ana@workshop.example", "rota.workshop.example", "offers.outside.example"
+	world.ingest.authority.maySend[member.String()+" "+from] = true
+	letter := func(from string, list string, number int) []byte {
+		return fmt.Appendf(nil, "From: <%s>\r\nTo: %s\r\nSubject: Letter %d\r\nList-Id: <%s>\r\nMessage-ID: <%d@%s>\r\n\r\nHello.\r\n",
+			from, testMailIngestRecipient, number, list, number, list)
+	}
+	for number := range 3 {
+		world.ingest.repo.deposit(member, member, testMailIngestPlaintext(t, letter(from, list, number), &protocol.MailDeposit{
+			Version: mailFormatVersion, MailFrom: []byte(from), Recipients: []string{testMailIngestRecipient},
+		}))
+		world.ingest.depositMessage(letter("news@outside.example", outsideList, number))
+	}
+	mailboxId, err := client.mailboxId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.ingestAll(mailboxId)
+	messages, _, _, err := client.scanBlockMessages(ctx, Id{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, message := range messages {
+		counts[fmt.Sprintf("%s %t", message.list, message.protected)]++
+	}
+	if counts[list+" true"] != 3 || counts[outsideList+" false"] != 3 {
+		t.Fatalf("the messages of each list, and whether the wizard protects them: %v", counts)
+	}
+	batch, err := client.beginBlockBatch(ctx, Id{}, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := []string{}
+	for _, card := range batch.Cards {
+		offered = append(offered, card.Key)
+	}
+	if !slices.Contains(offered, "list:"+outsideList) || slices.Contains(offered, "list:"+list) {
+		t.Fatalf("the wizard offers %q", offered)
 	}
 }
 

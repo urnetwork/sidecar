@@ -11,3 +11,8 @@ func loggerOrDefault(log Logger) Logger {
 	}
 	return log
 }
+
+// Nothing: this leg links no connect, whose process-wide parts the other leg's sends to log.
+func SetProcessLogger(log Logger) (restore func()) {
+	return func() {}
+}

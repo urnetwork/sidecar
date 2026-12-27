@@ -8,7 +8,9 @@
 //	         state and an endpoint swap, and every EvsSettings.SubscribeResyncInterval, for each repo the cache holds a
 //	         slot copy of; for one repo as soon as a pin of its erasure ref rises, whichever call of the client raised
 //	         it. A pass that failed runs again after SubscribeRetryMaxWait at the latest. A cache with no slot copy
-//	         asks nothing until a read puts its first
+//	         asks nothing until a read puts its first. A read of the ERASEs for any other end (ReadErasures) applies
+//	         what it verified too (cacheDropErased), one that a kept read of the repo makes for that alone among them
+//	         (evs_mirror_cache_destroyed.go), so a device whose component runs no pass lets go as well
 //	asks     a repo: its erasure ref's head, read fresh. Where that is past what this device did, the ref's
 //	         statements, and each new ERASE's push record for the slots it names
 //	takes    for each slot an ERASE that counts in full names: the versions read with that slot's copy, the segments,
@@ -32,6 +34,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -180,13 +183,13 @@ func (self *EvsRepo) dropErasedCopies(ctx context.Context) (evsCacheErased, erro
 		done = first
 	}
 	slots := map[string]bool{}
-	reached, held := done, false
+	reached, held, uncounted := done, false, false
 	errs := []error{}
 	for _, statement := range walked[done.Version:] {
 		destroys := evsIsErase(statement) && statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_COMPLETION) == 0
 		switch {
 		case destroys && unchecked[statement.Version]:
-			held = true
+			held, uncounted = true, true
 		case destroys:
 			checked, err := self.pushPayload(ctx, head, statement)
 			if err != nil {
@@ -208,15 +211,105 @@ func (self *EvsRepo) dropErasedCopies(ctx context.Context) (evsCacheErased, erro
 			reached = evsCacheErased{Version: statement.Version, Chain: statement.Chain}
 		}
 	}
-	if err := cache.dropSlots(ctx, self.repoId, slots); err != nil {
+	if err := cache.dropErased(ctx, self.repoId, slots, done, reached); err != nil {
 		return evsCacheErased{}, errors.Join(append(errs, err)...)
 	}
-	if reached != done {
-		if err := evsCacheWriteJson(store, evsCacheErasedName, &reached); err != nil {
-			errs = append(errs, err)
+	cache.holdErasedBack(self.repoId, found, uncounted && len(errs) == 0)
+	return found, errors.Join(errs...)
+}
+
+// Applies what a read of the erasure ref verified, every ERASE after afterVersion through head, as a pass does: see the
+// file header's takes, stays and order rows.
+func (self *EvsClient) cacheDropErased(repoId Id, head *EvsVerifiedHead, afterVersion uint64, erasures []*EvsErasure) error {
+	cache := self.mirrorCache()
+	record, applied, err := func() (*evsCacheDestroyedRecord, *evsCacheErased, error) {
+		cache.lock.Lock()
+		defer cache.lock.Unlock()
+		if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
+			return nil, nil, err
+		}
+		record, err := self.cacheDestroyedWithLock(cache, repoId)
+		return record, cache.erasedThrough(repoId), err
+	}()
+	if err != nil || record == nil {
+		return err
+	}
+	if !bytes.Equal(evsCacheReseedOf(head), record.ErasureReseedId) {
+		// read before the pin fell: its versions are the lost history's
+		return nil
+	}
+	if head.Version <= afterVersion {
+		// it read no ERASE
+		return nil
+	}
+	first := evsCacheErased{Chain: EvsChainStart(repoId, head.RefId)}
+	done := first
+	if applied != nil {
+		if chain, known := head.chainAt(applied.Version); known && chain == applied.Chain {
+			done = *applied
+		} else if 0 < afterVersion {
+			// another history's: the next read takes the ref from its first
+			return cache.dropErased(context.Background(), repoId, nil, *applied, first)
 		}
 	}
-	return found, errors.Join(errs...)
+	if done.Version < afterVersion || head.Version <= done.Version {
+		// the read left out an ERASE not applied yet, or holds none that is new
+		return nil
+	}
+	slots := map[string]bool{}
+	reached, heldBack := evsCacheErased{Version: head.Version, Chain: head.Chain}, false
+	for _, erasure := range erasures {
+		switch {
+		case erasure.Version <= done.Version || erasure.Completion:
+		case erasure.Unchecked:
+			if !heldBack {
+				reached, heldBack = done, true
+				if chain, known := head.chainAt(erasure.Version - 1); known && done.Version < erasure.Version-1 {
+					reached = evsCacheErased{Version: erasure.Version - 1, Chain: chain}
+				}
+			}
+		default:
+			for _, key := range erasure.Keys {
+				slots[evsCacheSlotName(key.SlotId.Bytes())] = true
+			}
+		}
+	}
+	// one cut short leaves the rest to the next
+	if err := cache.dropErased(context.Background(), repoId, slots, done, reached); err != nil {
+		return err
+	}
+	cache.holdErasedBack(repoId, evsCacheErased{Version: head.Version, Chain: head.Chain}, heldBack)
+	return nil
+}
+
+// Takes the slots' copies and what was read with them, and then notes that the repo's ERASEs are applied through reached,
+// where they were through done.
+func (self *evsMirrorCache) dropErased(ctx context.Context, repoId Id, slots map[string]bool, done evsCacheErased, reached evsCacheErased) error {
+	if err := self.dropSlots(ctx, repoId, slots); err != nil {
+		return err
+	}
+	if reached == done {
+		return nil
+	}
+	store, err := self.repoStore(repoId)
+	if err != nil {
+		return err
+	}
+	return evsCacheWriteJson(store, evsCacheErasedName, &reached)
+}
+
+// Notes whether an ERASE that doesn't count in full is all that is left of the repo's through head, its erasure ref's.
+func (self *evsMirrorCache) holdErasedBack(repoId Id, head evsCacheErased, heldBack bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if !heldBack {
+		delete(self.erasedHeldBack, repoId)
+		return
+	}
+	if self.erasedHeldBack == nil {
+		self.erasedHeldBack = map[Id]evsCacheErased{}
+	}
+	self.erasedHeldBack[repoId] = head
 }
 
 // The repos the cache holds a slot copy of, none where it was never made.

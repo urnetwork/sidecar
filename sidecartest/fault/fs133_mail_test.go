@@ -34,6 +34,8 @@ type fs133MailRepo struct {
 	// the destination's: each deposit's plaintext, and each flag op carried, in order
 	deposits [][]byte
 	flags    [][]byte
+	// the paths that stood and were removed
+	removed map[string]bool
 }
 
 func newFs133MailRepo() *fs133MailRepo {
@@ -128,19 +130,18 @@ func (self *fs133MailRepo) Create(ctx context.Context, path string, content side
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if _, ok := self.files[path]; ok {
+	if _, ok := self.files[path]; ok || self.removed[path] {
 		return false, nil
 	}
 	self.files[path] = contentBytes
 	return true, nil
 }
 
-// Nothing is ever removed here, so what stood stands.
 func (self *fs133MailRepo) Stood(ctx context.Context, path string) (bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	_, ok := self.files[path]
-	return ok, nil
+	return ok || self.removed[path], nil
 }
 
 // The deposits whose message has no file yet: put stands for the ingest that files it.
@@ -172,6 +173,17 @@ func (self *fs133MailRepo) UnfiledCount(ctx context.Context, isErased func(messa
 // No message waits to be sent here, so no signer is anybody's.
 func (self *fs133MailRepo) SendsFor(signerId sidecar.Id) bool {
 	return false
+}
+
+// Removes path, which then stood once.
+func (self *fs133MailRepo) remove(path string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.files, path)
+	if self.removed == nil {
+		self.removed = map[string]bool{}
+	}
+	self.removed[path] = true
 }
 
 // A deposit's message and trailer, split from its tail as ingest splits it.
@@ -254,6 +266,54 @@ func TestFs133MailMergeUnitesEachMessageOnce(t *testing.T) {
 	fresh := newFs133MailRepo()
 	if _, err := sidecar.MailMerge(ctx, &sidecar.MailMergeArgs{Source: source, Destination: fresh, Settings: settings}); !errors.Is(err, sidecar.ErrStorageMergeRefused) || len(fresh.deposits) != 0 {
 		t.Fatalf("past the bound: %v, %d deposits", err, len(fresh.deposits))
+	}
+}
+
+// The mail that waits to be sent moves with its mailbox: each entry of the source's outbox stands in the destination with
+// its send's outcomes, and the forwarding and approvals beside them, the destination's own kept; and one a host of the
+// member's sent there is not brought back by a rerun, which would send it twice.
+func TestFs133MailMergeCarriesTheMailThatWaits(t *testing.T) {
+	ctx := context.Background()
+	key := bytes.Repeat([]byte{7}, 32)
+	outboxPath, err := sidecar.MailOutboxPath(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomePath, err := sidecar.MailOutcomePath(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalPath := sidecar.MailRecipientApprovalPath("ada", "someone@outside.example")
+	source := newFs133MailRepo()
+	source.put(outboxPath, []byte("a signed entry and its message"))
+	source.put(outcomePath, []byte("its outcomes so far"))
+	source.put(approvalPath, []byte("the source's approval"))
+	source.put(sidecar.MailForwardPath, []byte("the source's forwarding"))
+	source.put(sidecar.MailSpamModelPath, []byte("the source's model"))
+	destination := newFs133MailRepo()
+	destination.put(sidecar.MailForwardPath, []byte("the destination's forwarding"))
+
+	merge := &sidecar.MailMergeArgs{Source: source, Destination: destination}
+	result, err := sidecar.MailMerge(ctx, merge)
+	if err != nil || result.Written != 3 || result.Kept != 1 {
+		t.Fatalf("the merge: %+v, %v", result, err)
+	}
+	for path, want := range map[string]string{
+		outboxPath: "a signed entry and its message", outcomePath: "its outcomes so far", approvalPath: "the source's approval",
+		sidecar.MailForwardPath: "the destination's forwarding", sidecar.MailSpamModelPath: "",
+	} {
+		if got := string(destination.files[path]); got != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
+		}
+	}
+	// a host sent it, wrote its outcome and removed the entry
+	destination.put(outcomePath, []byte("sent"))
+	destination.remove(outboxPath)
+	if again, err := sidecar.MailMerge(ctx, merge); err != nil || again.Written != 0 {
+		t.Fatalf("a rerun: %+v, %v", again, err)
+	}
+	if _, ok := destination.files[outboxPath]; ok || string(destination.files[outcomePath]) != "sent" {
+		t.Fatal("a rerun brought back a mail that was sent")
 	}
 }
 

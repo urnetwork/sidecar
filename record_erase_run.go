@@ -25,6 +25,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -82,7 +83,7 @@ func (self *RecordEraser) RunEntries(ctx context.Context, logId Id, runId Id, sc
 		return entryIds, nil
 	}
 	for _, entry := range log.shownWithLock() {
-		if !bytes.Equal(entry.Header.Header.GetRunId(), runId[:]) || entry.State.KeyGone() || entry.Kind().Class() == RecordClassLog {
+		if !bytes.Equal(entry.Header.Header.GetRunId(), runId[:]) || entry.State.KeyGone() && entry.State != RecordEntryRedacted || entry.Kind().Class() == RecordClassLog {
 			continue
 		}
 		kind := entry.Kind()
@@ -282,8 +283,8 @@ func (self *RecordEraser) PlanAll(ctx context.Context, args *RecordEraseArgs) (*
 	return plan, nil
 }
 
-// Erases args' entries in as many erasures as EntryCount takes, stopping at the first that fails: the results of
-// those that ran.
+// Erases args' entries in as many erasures as EntryCount takes and the log's search index has room for, stopping at the
+// first that fails: the results of those that ran.
 func (self *RecordEraser) EraseAll(ctx context.Context, args *RecordEraseArgs) ([]*RecordEraseResult, error) {
 	if args == nil || len(args.EntryIds) == 0 {
 		return nil, fmt.Errorf("%w: an erasure names its entries", ErrRecordEraseInvalid)
@@ -293,11 +294,35 @@ func (self *RecordEraser) EraseAll(ctx context.Context, args *RecordEraseArgs) (
 	for start := 0; start < len(args.EntryIds); start += batch {
 		part := *args
 		part.EntryIds = args.EntryIds[start:min(start+batch, len(args.EntryIds))]
-		result, err := self.Erase(ctx, &part)
+		erased, err := self.eraseInRoom(ctx, &part)
+		results = append(results, erased...)
 		if err != nil {
 			return results, err
 		}
-		results = append(results, result)
+	}
+	return results, nil
+}
+
+// Erases args' entries as one erasure, or as several of fewer entries each where one of them all is more than the log's search
+// index has room for. ErrRecordEraseTooLarge is left for an entry that is too large by itself.
+func (self *RecordEraser) eraseInRoom(ctx context.Context, args *RecordEraseArgs) ([]*RecordEraseResult, error) {
+	result, err := self.Erase(ctx, args)
+	if err == nil {
+		return []*RecordEraseResult{result}, nil
+	}
+	if !errors.Is(err, ErrRecordEraseTooLarge) || len(args.EntryIds) < 2 {
+		return nil, err
+	}
+	results := []*RecordEraseResult{}
+	half := len(args.EntryIds) / 2
+	for _, entryIds := range [][]Id{args.EntryIds[:half], args.EntryIds[half:]} {
+		part := *args
+		part.EntryIds = entryIds
+		erased, err := self.eraseInRoom(ctx, &part)
+		results = append(results, erased...)
+		if err != nil {
+			return results, err
+		}
 	}
 	return results, nil
 }
@@ -386,6 +411,13 @@ func (self *SidecarRecord) SessionPruneEntries(ctx context.Context, spec *Sessio
 // What pruning spec would erase and cut, listed before the person confirms: nothing is erased. Refused under a harness
 // process, as a person's erasure is.
 func (self *SidecarRecord) SessionPrunePlan(ctx context.Context, spec *SessionPruneSpec, harnessAncestor bool) (*SessionPrunePlan, error) {
+	return self.SessionPrunePlanWithStatements(ctx, spec, harnessAncestor, nil)
+}
+
+// SessionPrunePlan on a device that may still have to file its admin row, as SessionPruneWithStatements does with
+// statements: the plan says no to a device that could not erase, and files nothing.
+func (self *SidecarRecord) SessionPrunePlanWithStatements(ctx context.Context, spec *SessionPruneSpec, harnessAncestor bool,
+	statements EvsFileStatementFunction) (*SessionPrunePlan, error) {
 	logId, entryIds, err := self.SessionPruneEntries(ctx, spec)
 	if err != nil {
 		return nil, err
@@ -395,7 +427,8 @@ func (self *SidecarRecord) SessionPrunePlan(ctx context.Context, spec *SessionPr
 		return plan, nil
 	}
 	eraser := self.Eraser()
-	planned, err := eraser.PlanAll(ctx, &RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: RecordErasureReasonPerson, HarnessAncestor: harnessAncestor})
+	planned, err := eraser.PlanAll(ctx, &RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: RecordErasureReasonPerson, HarnessAncestor: harnessAncestor,
+		Statements: statements})
 	if err != nil {
 		return nil, err
 	}
@@ -413,6 +446,13 @@ func (self *SidecarRecord) SessionPrunePlan(ctx context.Context, spec *SessionPr
 // Erases what spec names, the person's act confirmed on /dev/tty or in an app (RECORD.md section 8): every entry in as
 // many erasures as it takes.
 func (self *SidecarRecord) SessionPrune(ctx context.Context, spec *SessionPruneSpec, confirmed bool, harnessAncestor bool) (*SessionPruned, error) {
+	return self.SessionPruneWithStatements(ctx, spec, confirmed, harnessAncestor, nil)
+}
+
+// SessionPrune where the device's admin row is filed with statements, as RecordEraseArgs.Statements says: a daemon's,
+// whose EVS client holds no poster of the person's own.
+func (self *SidecarRecord) SessionPruneWithStatements(ctx context.Context, spec *SessionPruneSpec, confirmed bool, harnessAncestor bool,
+	statements EvsFileStatementFunction) (*SessionPruned, error) {
 	logId, entryIds, err := self.SessionPruneEntries(ctx, spec)
 	if err != nil {
 		return nil, err
@@ -422,7 +462,7 @@ func (self *SidecarRecord) SessionPrune(ctx context.Context, spec *SessionPruneS
 		return pruned, nil
 	}
 	results, err := self.Eraser().EraseAll(ctx, &RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: RecordErasureReasonPerson,
-		Confirmed: confirmed, HarnessAncestor: harnessAncestor})
+		Confirmed: confirmed, HarnessAncestor: harnessAncestor, Statements: statements})
 	for _, result := range results {
 		pruned.ErasureIds = append(pruned.ErasureIds, result.ErasureId)
 		pruned.Erased = append(pruned.Erased, result.Erased...)

@@ -26,7 +26,9 @@ type RemoteHarnessHost struct {
 	scheduler   func(context.Context, RemoteHarnessTarget) (*HarnessHostSample, error)
 	enclaveDial SshDeviceDial
 	shared      bool // native SSH management has a single transport per target
-	launch      func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
+	// hears of each link to a target that opened, whatever a probe met before
+	opened func(RemoteHarnessTarget)
+	launch func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
 	// An agent can request current identifiers through this read-only source. It never opens a person's session.
 	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
 	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
@@ -77,7 +79,7 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 		}
 		capture = permit.capture
 	}
-	list, targets, host, err := self.remoteHarnessListFor(ctx, capture, name, Id{})
+	list, targets, host, err := self.remoteHarnessTargetsFor(ctx, capture, name, Id{})
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +95,7 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 	if rowIndex < 0 {
 		return nil, self.harnessAbsence(ctx, capture, list, name)
 	}
-	if err := list.Harnesses[rowIndex].refusal(); err != nil {
+	if err := list.Harnesses[rowIndex].refusal(targets[name]); err != nil {
 		return nil, err
 	}
 	target := targets[name]
@@ -116,20 +118,39 @@ func (self *Sidecar) openRemoteHarnessAs(ctx context.Context, permit *harnessLin
 	return opened, nil
 }
 
+// Read the list for a person or an agent that asks for it, or for one of its
+// targets. A configuration that arrives meanwhile refuses the whole list, which
+// is then read under the new one. So does a lock other work holds for a moment,
+// which is waited for.
+func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
+	return self.remoteHarnessTargetsFor(ctx, self.CaptureMemberTeamScope, name, Id{})
+}
+
 // Open only an authorized and answering target.
 func (self *RemoteHarnessListEntry) available() bool {
 	return self.Reach == "allowed" && (self.State == "reachable" || self.State == "running")
 }
 
-// Why the row's target can't be opened, nil where it can.
-func (self *RemoteHarnessListEntry) refusal() error {
+// Why the row's target can't be opened, nil where opening may dial it.
+func (self *RemoteHarnessListEntry) refusal(target RemoteHarnessTarget) error {
 	switch {
 	case self.DeniedBy != "":
 		return &HarnessLinkRefusal{Reason: self.DeniedBy}
-	case !self.available():
+	case !self.openable(target):
 		return ErrRemoteHarnessUnavailable
 	}
 	return nil
+}
+
+// Whether opening may dial target, the row's own. The roster asks a host at
+// most once an interval (QD-1416), so its row can say for up to a minute what
+// a probe met before the host woke, or nothing where the configuration moved
+// since. The opening's own handshake decides then, under the same policy. An
+// enclave names a writer only while it runs and is admitted, so one that is
+// stopped or on its way is not dialed.
+func (self *RemoteHarnessListEntry) openable(target RemoteHarnessTarget) bool {
+	return self.available() || self.Reach == "allowed" && self.State == "not answering" ||
+		self.Reach == RemoteHarnessReachUnknown && target.writer != (Id{})
 }
 
 // Pin discovery and opening to the same member, caller and target. The
@@ -153,7 +174,7 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 	if target.scopeLock == nil {
 		target.scopeLock = new(sync.Mutex)
 	}
-	if host == nil || ctx.Err() != nil || !target.currentScope() {
+	if host == nil || ctx.Err() != nil || !target.standing() {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
@@ -175,6 +196,9 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 	if args == nil || args.Link == nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
+	if host.opened != nil {
+		host.opened(target)
+	}
 	options := *args
 	options.target = target.writer
 	options.targetName, options.sessionId = target.Name, sessionId
@@ -183,7 +207,7 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		if ctx.Err() != nil || component.current() != host || !target.currentScope() ||
+		if ctx.Err() != nil || component.current() != host || !target.standing() ||
 			sshJoinedRun(link) != (Id{}) && !sshJoinTargetMatches(link, target) {
 			return ErrHarnessRpcRefused
 		}
@@ -269,14 +293,14 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, live bool) (*RemoteHarnessList, error) {
 	selected := ""
 	if enclave != "" {
-		selected = "enclave:" + enclave
+		selected = self.namedRemoteHarness(ctx, "enclave:"+enclave)
 	}
 	return self.remoteHarnessSnapshot(ctx, self.CaptureMemberTeamScope, selected, live)
 }
 
 // Apply a verified filter before any observation or live read.
 func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, capture memberTeamScopeCapture, selected string, live bool) (*RemoteHarnessList, error) {
-	list, targets, host, err := self.remoteHarnessListFor(ctx, capture, selected, Id{})
+	list, targets, host, err := self.remoteHarnessTargetsFor(ctx, capture, selected, Id{})
 	if err != nil {
 		return nil, err
 	}

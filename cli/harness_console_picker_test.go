@@ -197,3 +197,53 @@ func TestUrHarnessConsolePickerNarrow(t *testing.T) {
 		t.Fatalf("unavailable row still has a rating %q", line)
 	}
 }
+
+// A detail longer than the window is wide goes on under itself, so the console never shows a row's multiple and hides how
+// little it finishes. The list keeps its rows as the highlight moves.
+func TestUrHarnessConsolePickerFoot(t *testing.T) {
+	const detail = "Mostly price: the worker local and free, about 1/158 the cost per finished task; finishes fewer, 72% against 91%, and takes about 4 times as long. On your ChatGPT plan, no charge per task within its limits."
+	const evidence = "Measured Dec 20 · 8 tasks, 3 rounds each"
+	member := &sidecar.InferModelsEntry{Name: "device", HarnessStrength: "weak"}
+	view := &urHarnessConsolePicker{view: &sidecar.InferPicker{Task: sidecar.PickerFiles, Rows: []*sidecar.InferPickerRow{
+		{Id: "pair", Name: "pair", Group: "Your plans", Worker: member, Tag: sidecar.PickerTag{Display: "36×", Detail: detail, Evidence: evidence}},
+		{Id: "device", Name: "device", Group: "On this device", Local: true, Worker: member, Tag: sidecar.PickerTag{Detail: "Free: no charge, electricity only."}},
+		{Id: "greyed", Name: "greyed", Group: "Your plans", Disabled: "Your team doesn't allow Grok", Tag: sidecar.PickerTag{Detail: detail}},
+	}}}
+	size := urHarnessConsoleSize{columns: 80, rows: 24}
+	foot := func(index int) (string, []string) {
+		view.index = index
+		rows := view.layout(size).rows
+		return strings.Join(rows[size.rows-5:size.rows-1], ""), rows
+	}
+	text, rows := foot(0)
+	if text != detail+evidence || !strings.Contains(rows[size.rows-1], "weak harness") {
+		t.Fatalf("the foot of 80 columns reads %q over %q", text, rows[size.rows-1])
+	}
+	for index, want := range []string{detail + evidence, "Free: no charge, electricity only.", "Your team doesn't allow Grok", ""} {
+		text, moved := foot(index)
+		if text != want {
+			t.Errorf("row %d's foot reads %q, want %q", index, text, want)
+		}
+		for line := 2; line < 6; line++ {
+			if strings.Trim(moved[line], "\x1b[1;360m›  ") == "" {
+				t.Errorf("row %d moved the list: line %d is empty", index, line)
+			}
+		}
+	}
+	size.rows = 8
+	view.index = 0
+	if rows := view.layout(size).rows; !strings.HasPrefix(rows[size.rows-2], "Mostly price") || rows[2] == "" || rows[4] == "" {
+		t.Fatalf("a short window lost its list: %q", rows)
+	}
+}
+
+// A type with no remote model to pick says why above the device's own.
+func TestUrHarnessConsolePickerSaysWhyNoRemoteModel(t *testing.T) {
+	const why = "below the network's assurance floor AP"
+	view := &urHarnessConsolePicker{view: &sidecar.InferPicker{Task: sidecar.PickerFiles, Title: "Recommended for Files and data", RemoteUnavailable: why,
+		Rows: []*sidecar.InferPickerRow{{Id: "device", Name: "device", Group: "On this device", Price: "Local · free", Local: true, Free: true}}}}
+	rows := view.layout(urHarnessConsoleSize{columns: 160, rows: 12}).rows
+	if rows[1] != "Recommended for Files and data · no remote model: "+why || !strings.Contains(rows[2], "Local · free") {
+		t.Fatalf("the picker reads %q over %q", rows[1], rows[2])
+	}
+}

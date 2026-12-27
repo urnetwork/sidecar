@@ -239,6 +239,48 @@ func TestCommunityStoreTargetRequiresTheExactEnrollmentAnchor(t *testing.T) {
 	}
 }
 
+// The holder proves the designation from the log it keeps itself, whether it founded the network, and so has no
+// enrollment head, or was admitted to it. No other device does, nor the holder at an earlier pin, over another Genesis
+// or with another key.
+func TestCommunityStoreHolderProvesItsOwnDesignation(t *testing.T) {
+	net := newTestConfigNet(t)
+	device := net.device("Store holder", net.ownerMemberId)
+	net.admitDevice(net.owner, device, 0)
+	genesis := bridge.GenesisChain(net.signedGenesis)
+	firstUse := &SidecarAnchor{GenesisSha256: genesis[:], Source: SidecarAnchorFirstUse}
+	invited := &SidecarAnchor{GenesisSha256: genesis[:], Head: net.log.Pin(), Source: SidecarAnchorInvite}
+	identityOf := func(device testConfigDevice) *SidecarIdentity {
+		return &SidecarIdentity{NetworkId: net.networkId, SidecarId: device.sidecarId, IdentityPublicKey: device.publicKey()}
+	}
+	founder, admitted := identityOf(net.owner), identityOf(device)
+	check := func(what string, anchor *SidecarAnchor, identity *SidecarIdentity, pin *bridge.AuthPin, want error) {
+		t.Helper()
+		if err := heldStoreDesignationStands(net.log.State(), anchor, identity, pin, testConfigStartMs); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", what, err, want)
+		}
+	}
+	check("no designation", firstUse, founder, net.log.Pin(), ErrEvsStoreNotDesignated)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, storeIndexerStatement(net, net.owner, testConfigSealKey(3)))
+	earlier := net.log.Pin()
+	check("the founder's store", firstUse, founder, earlier, nil)
+	check("another device's store", invited, admitted, earlier, ErrEvsStoreNotDesignated)
+	wrongGenesis := sha256.Sum256([]byte("a different Store's Signed Genesis"))
+	check("another Genesis", &SidecarAnchor{GenesisSha256: wrongGenesis[:]}, founder, earlier, ErrSidecarAnchorMismatch)
+	check("another head", &SidecarAnchor{GenesisSha256: genesis[:], Head: &bridge.AuthPin{Version: invited.Head.GetVersion(), Chain: wrongGenesis[:]}},
+		founder, earlier, ErrSidecarAnchorMismatch)
+	check("no pin", firstUse, founder, nil, ErrEvsStoreTargetUnverified)
+	otherKey := identityOf(net.owner)
+	otherKey.IdentityPublicKey = device.publicKey()
+	check("another key", firstUse, otherKey, earlier, ErrEvsStoreTargetUnverified)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(net.owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, true))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, storeIndexerStatement(net, device, testConfigSealKey(4)))
+	check("an earlier pin", invited, admitted, earlier, ErrEvsStoreTargetUnverified)
+	check("the admitted holder's store", invited, admitted, net.log.Pin(), nil)
+	check("the founder, whose store it was", firstUse, founder, net.log.Pin(), ErrEvsStoreNotDesignated)
+}
+
 func assertStoreTargetRefused(t *testing.T, state *ConfigState, anchor *SidecarAnchor, identity *SidecarIdentity, want error) {
 	t.Helper()
 	target, err := selectCommunityEvsStoreTarget(state, anchor, identity, testConfigStartMs)

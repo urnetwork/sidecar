@@ -54,11 +54,33 @@ func TestUrHarnessDeadlineTerminalUnderLoad(t *testing.T) {
 			t.Fatalf("input %d, %v", n, err)
 		}
 	}
+	// What the terminal wrote while the test waited for a call. One frame can be more than the terminal holds, and the
+	// child gives up on a write that waits past its bound, so the terminal is read during those waits too.
+	behind := ""
+	await := func(method string) testUrHarnessCall {
+		t.Helper()
+		waiting, answered, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		drained := make(chan string, 1)
+		go func() {
+			drained <- testUrHarnessConsoleUnixDrain(fd, int(waiting.Fd()))
+		}()
+		defer func() {
+			answered.Close()
+			behind += <-drained
+			waiting.Close()
+		}()
+		return fake.await(t, method)
+	}
 	// Drain output continuously. Every read remains bounded, even
 	// if a broken renderer keeps emitting unrelated model text.
 	observe := func(want string, until time.Time) {
 		t.Helper()
 		var display strings.Builder
+		display.WriteString(behind)
+		behind = ""
 		for !strings.Contains(display.String(), want) {
 			left := time.Until(until)
 			if left <= 0 {
@@ -75,7 +97,7 @@ func TestUrHarnessDeadlineTerminalUnderLoad(t *testing.T) {
 			display.Write(testUrHarnessConsoleUnixRead(t, fd))
 		}
 	}
-	if !fake.await(t, sidecar.HarnessDaemonMethodEvents).confirmed {
+	if !await(sidecar.HarnessDaemonMethodEvents).confirmed {
 		t.Fatal("missing attended subscription")
 	}
 	observe("[Stop]", time.Now().Add(urTestTimeout))
@@ -109,23 +131,51 @@ func TestUrHarnessDeadlineTerminalUnderLoad(t *testing.T) {
 		<-started
 		key(letter)
 		<-finished
-		fake.await(t, sidecar.HarnessDaemonMethodEvents)
+		await(sidecar.HarnessDaemonMethodEvents)
 	}
 	write("\r")
-	steer := fake.await(t, sidecar.HarnessDaemonMethodPrompt)
+	steer := await(sidecar.HarnessDaemonMethodPrompt)
 	var params sidecar.HarnessPromptParams
 	if !steer.confirmed || json.Unmarshal(steer.params, &params) != nil || params.Mode != sidecar.HarnessPromptModeSteer || params.Text != draft || params.Agent != fake.agent.Agent {
 		t.Fatal("typing did not steer the active run")
 	}
 	observe("Steer queued", time.Now().Add(bound))
 	write("\x1b[B" + strings.Repeat("\x1b[C", 5) + "\r\r\x04")
-	stop := fake.await(t, sidecar.HarnessDaemonMethodPrompt)
+	stop := await(sidecar.HarnessDaemonMethodPrompt)
 	var abort sidecar.HarnessPromptParams
 	if !stop.confirmed || json.Unmarshal(stop.params, &abort) != nil || abort.Mode != sidecar.HarnessPromptModeAbort || abort.Agent != fake.agent.Agent {
 		t.Fatal("stop did not reach the active run")
 	}
+	testUrHarnessConsoleUnixDrain(fd, int(child.report.Fd()))
 	child.wait(t)
 	if len(fake.callsOf(sidecar.HarnessDaemonMethodClose)) != 0 {
 		t.Fatal("terminal detach closed the agent")
+	}
+}
+
+// Reads the terminal until the descriptor until has something to read or its writer closed it, and returns what it read.
+func testUrHarnessConsoleUnixDrain(terminal int, until int) string {
+	var output strings.Builder
+	var buf [4096]byte
+	fds := []unix.PollFd{{Fd: int32(terminal), Events: unix.POLLIN}, {Fd: int32(until), Events: unix.POLLIN}}
+	for {
+		if _, err := unix.Poll(fds, -1); err != nil && err != unix.EINTR {
+			return output.String()
+		} else if err != nil {
+			continue
+		}
+		if fds[0].Revents != 0 {
+			n, err := unix.Read(terminal, buf[:])
+			if 0 < n {
+				output.Write(buf[:n])
+			} else if err != unix.EINTR && err != unix.EAGAIN {
+				// the other side is closed, which poll would tell again and again
+				fds[0].Fd = -1
+			}
+			continue
+		}
+		if fds[1].Revents != 0 {
+			return output.String()
+		}
 	}
 }

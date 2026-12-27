@@ -44,9 +44,11 @@ const (
 	SidecarAnchorFirstUse SidecarAnchorSource = 3
 	// A verified storage join uses its own sealed store anchor.
 	SidecarAnchorStoreJoin SidecarAnchorSource = 4
+	// That anchor once the joined store moved up whole: the hosted store goes on with its log.
+	SidecarAnchorStoreMoved SidecarAnchorSource = 5
 	// The hosted store's log, which a device came to trust before it gave its own store over to it. Kept in the merge's mark
 	// in storage.state, never as the enrollment's anchor.
-	SidecarAnchorStoreMerge SidecarAnchorSource = 5
+	SidecarAnchorStoreMerge SidecarAnchorSource = 6
 )
 
 var (
@@ -190,19 +192,31 @@ func (self *Sidecar) Anchor() (*SidecarAnchor, error) {
 	return readSidecarAnchor(secrets)
 }
 
-// SHA-256 of the Signed Genesis of the log that this device follows, for what it says or signs of its network: its
-// enrollment's, and once it joined another store or gave its own over to the hosted one that store's, which its clients
-// use only after its log was verified. ErrSidecarStoreAbsent before any is recorded.
+// The anchor of the log this device follows now: the store's it joined, whose number its person compared, the hosted
+// store's it gave its own over to, or else its enrollment's. Anchor keeps the Genesis of the island a Community device
+// held before it joined, and nothing said of the store's log is said over that one: neither a safety number nor a
+// recovery key's genesis signature.
+func (self *Sidecar) LogAnchor() (*SidecarAnchor, error) {
+	if joinedLogAnchor != nil {
+		if anchor, err := joinedLogAnchor(self); anchor != nil || err != nil {
+			return anchor, err
+		}
+	}
+	return self.Anchor()
+}
+
+// SHA-256 of the Signed Genesis of the log that this device follows (LogAnchor), for what it says or signs of its
+// network. ErrSidecarStoreAbsent before any is recorded.
 func (self *Sidecar) followedGenesis() ([]byte, error) {
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil {
 		return nil, err
 	}
-	if record, err := self.storageStateRecord(); err == nil && record.StoreInUse != nil && len(record.StoreInUse.GenesisSha256) == sha256.Size {
-		return bytes.Clone(record.StoreInUse.GenesisSha256), nil
-	}
 	return anchor.GenesisSha256, nil
 }
+
+// The storage join supplies this on legs that can follow a store held by another device; nil for no joined store.
+var joinedLogAnchor func(*Sidecar) (*SidecarAnchor, error)
 
 // Reads the enrollment anchor from the caller's specific keychain namespace.
 func readSidecarAnchor(secrets sidecarAnchorSecrets) (*SidecarAnchor, error) {

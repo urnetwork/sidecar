@@ -116,6 +116,8 @@ type DaemonSocketStatus struct {
 	Draining bool `json:"draining"`
 	// The streams in flight.
 	Inflight int `json:"inflight"`
+	// The daemon has no connection to the platform now, so a listen forward is registered and nobody reaches it.
+	Offline bool `json:"offline,omitempty"`
 	// A tls/ or smtp/ listen forward's grant end, in milliseconds since the epoch: the end its listen asked, where its
 	// grant is the one a decision on that listen activated (owner decision 687), after which the service ends the
 	// listen. 0 where a standing grant passed it and for a name whose listen asks no grant.
@@ -196,6 +198,8 @@ type daemonSocketBackend interface {
 	listeners(ctx context.Context, address *SocketAddress) (*SocketListeners, error)
 	// The K_sock ring of the network's verified config head, nil while none is installed.
 	keyRing() *SocketKeyRing
+	// Whether the network's Sidecar has no connection to the platform now.
+	offline() bool
 }
 
 // See daemonSocketBackend: GET /socket/list on the attached generation's token, unavailable between generations.
@@ -223,6 +227,11 @@ func (self *sidecarSocketBackend) keyRing() *SocketKeyRing {
 		return nil
 	}
 	return component.currentKeyRing()
+}
+
+// See daemonSocketBackend.
+func (self *sidecarSocketBackend) offline() bool {
+	return self.sidecar.lifecycleState() == SidecarStateOffline
 }
 
 // The daemon's sockets: every forward it holds, by network, and each network's shares (socket_share.go).
@@ -386,6 +395,8 @@ func daemonSocketErrorStatus(err error) (string, uint32) {
 		retryAfterMs = uint32(codeErr.RetryAfter.Milliseconds())
 	}
 	switch {
+	case errors.Is(err, ErrSocketOffline):
+		return DaemonSocketSessionOffline, 0
 	case errors.Is(err, ErrSocketNoListener):
 		return string(SocketErrorCodeNoListener), retryAfterMs
 	case errors.Is(err, ErrSocketBusy):
@@ -505,6 +516,7 @@ func (self *DaemonSockets) listenForward(ctx context.Context, networkId Id, addr
 		target:    net.JoinHostPort(host, strconv.Itoa(port)),
 		settings:  backend.settings(),
 		listener:  listener,
+		offline:   backend.offline,
 		ctx:       listenCtx,
 		cancel:    cancel,
 		serving:   true,
@@ -982,9 +994,14 @@ type daemonSocketListen struct {
 	target   string
 	settings *SidecarSocketSettings
 	listener daemonSocketListener
+	// the backend's
+	offline func() bool
 	// ends with the listener or the daemon
 	ctx    context.Context
 	cancel context.CancelFunc
+
+	// held while the listener is told the serving state, so what it is told last is the newest; taken before stateLock
+	servingLock sync.Mutex
 
 	stateLock sync.Mutex
 	serving   bool
@@ -1030,23 +1047,36 @@ func (self *daemonSocketListen) forward(conn *SocketConn) {
 
 // The target refused: serving false, and one probe loop dialing it again (§9.9).
 func (self *daemonSocketListen) refused() {
-	startProbe, setServing := func() (bool, bool) {
+	startProbe, changed := func() (bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		setServing := self.serving
+		changed := self.serving
 		self.serving = false
 		if self.probing {
-			return false, setServing
+			return false, changed
 		}
 		self.probing = true
-		return true, setServing
+		return true, changed
 	}()
-	if setServing {
-		self.listener.SetServing(false)
+	if changed {
+		self.tellServing()
 	}
 	if startProbe {
 		go self.probe()
 	}
+}
+
+// Tells the listener the serving state as it stands: a probe's answer and a refusal that cross each tell it, and the
+// second of them tells the newer state, whichever changed it.
+func (self *daemonSocketListen) tellServing() {
+	self.servingLock.Lock()
+	defer self.servingLock.Unlock()
+	serving := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.serving
+	}()
+	self.listener.SetServing(serving)
 }
 
 // Dials the target every TargetProbeInterval until it answers, then serves again. Ends with the forward.
@@ -1068,7 +1098,7 @@ func (self *daemonSocketListen) probe() {
 			self.serving = true
 			self.probing = false
 		}()
-		self.listener.SetServing(true)
+		self.tellServing()
 		return
 	}
 }
@@ -1103,6 +1133,7 @@ func (self *daemonSocketListen) status() *DaemonSocketStatus {
 		Serving:   serving,
 		Draining:  draining,
 		Inflight:  self.listener.inflightCount(),
+		Offline:   self.offline(),
 	}
 	if grantExpires := self.listener.GrantExpires(); !grantExpires.IsZero() {
 		status.GrantExpiresMs = grantExpires.UnixMilli()

@@ -116,15 +116,19 @@ func (self *sshCommandClient) copyShaped(link *sshDeviceLink, live func() bool) 
 // A private dial is bound both to the exact peer and to the same
 // authority used at the last dispatch check.
 func (self *sshCommandClient) dial(ctx context.Context, target Id) context.Context {
-	request := &sshCommandDial{origin: self.origin, current: self.current, user: self.op.user, target: target, serve: self.serve}
+	request := &sshCommandDial{origin: self.origin, current: self.current, user: self.op.user, target: target,
+		serve: func(link *sshDeviceLink, requests <-chan *ssh.Request, binding *HarnessAttachOriginArgs, sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) error {
+			return self.serve(ctx, link, requests, binding, sign)
+		}}
 	return context.WithValue(ctx, sshCommandDialKey{}, request)
 }
 
 // Ask for the signed purpose only after the ordinary signed origin has
 // been accepted. No shell, probe, generic exec or alternate user on error.
-func (self *sshCommandClient) serve(link *sshDeviceLink, requests <-chan *ssh.Request, binding *HarnessAttachOriginArgs, sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) error {
+// ctx bounds the wait for a configuration this device was told of.
+func (self *sshCommandClient) serve(ctx context.Context, link *sshDeviceLink, requests <-chan *ssh.Request, binding *HarnessAttachOriginArgs, sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) error {
 	live := func() bool {
-		return self.current != nil && self.current() && link.grant.verify() == nil && link.grant.login == self.op.user
+		return self.current != nil && self.current() && link.grant.verifyFollowed(ctx) == nil && link.grant.login == self.op.user
 	}
 	if !live() || self.matches != nil && !self.matches(link.grant) || !sshEffectSameOrigin(self.origin, binding.Origin) || self.op.operation == "shell" && self.onOpen == nil || self.op.operation != "lookup" && self.onOutput == nil {
 		return ErrSshCommandRefused
@@ -190,15 +194,21 @@ func (self *sshCommandClient) serve(link *sshDeviceLink, requests <-chan *ssh.Re
 		self.onOpen(&sshInteractive{link: link, current: live})
 	}
 	first, second := <-drained, <-drained
-	if first != nil || second != nil || !live() {
-		return ErrSshCommandRefused
+	if first != nil || second != nil {
+		return sshCommandRefusal("its output ended early, or came once this device was no longer current")
+	}
+	if !live() {
+		return sshCommandRefusal("this device was no longer current at the end of its output")
 	}
 	request, ok := <-requests
-	if !ok || request == nil || !request.WantReply || request.Type != "exit-status" || !self.readExitStatus(request.Payload) || !live() {
-		return ErrSshCommandRefused
+	if !ok || request == nil || !request.WantReply || request.Type != "exit-status" || !self.readExitStatus(request.Payload) {
+		return sshCommandRefusal("no exit status came")
+	}
+	if !live() {
+		return sshCommandRefusal("this device was no longer current at its exit status")
 	}
 	if err := request.Reply(true, nil); err != nil {
-		return ErrSshCommandRefused
+		return sshCommandRefusal("its exit status could not be answered")
 	}
 	return nil
 }

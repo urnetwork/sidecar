@@ -454,6 +454,23 @@ func (self *SafetyInputs) questionPersonWords(runId Id, prompt uint64, call int,
 	}
 }
 
+// Adds what a question of the tainted run runId names to the targets its actions may have copied (§33.5): the question and
+// its options are the run's own text, whichever of them the person picks. It is no input, and never scored.
+func (self *SafetyInputs) questionTargets(runId Id, texts []string) {
+	var targets safetyTargetIndex
+	for _, text := range texts {
+		targets.read(text, self.settings.RunTargetCount)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return
+	}
+	if state := self.stateWithLock(runId); state != nil {
+		state.targets.merge(targets, self.settings.RunTargetCount)
+	}
+}
+
 // Keeps the newest person text within the run's byte budget. The caller holds the state lock.
 func (self *SafetyInputs) personWordsWithLock(state *safetyRunState, text string) {
 	state.personWords = append(state.personWords, text)
@@ -528,6 +545,14 @@ func (self *SafetyInputs) RunInputs(runId Id) *SafetyRunInputs {
 		snapshot.Unknown = safetyAddReason(snapshot.Unknown, "the run read untrusted data no hook registered")
 	}
 	return snapshot
+}
+
+// Whether an input of runId's still waits for its score.
+func (self *SafetyInputs) awaitsScore(runId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state, ok := self.runIdStates[runId]
+	return ok && state.pendingCount != 0
 }
 
 // Waits until none of runId's inputs waits for its score, or ctx ends; ctx's error then.
@@ -607,19 +632,7 @@ func (self *SafetyInputs) finish(queued *safetyQueuedInput, score *SafetyScore, 
 	if input.evicted || !input.pending {
 		return
 	}
-	held := &queued.state.targets
-	if held.hashes == nil {
-		held.hashes = targets.hashes
-	} else {
-		for hash := range targets.hashes {
-			if len(held.hashes) >= self.settings.RunTargetCount {
-				held.full = true
-				break
-			}
-			held.hashes[hash] = true
-		}
-	}
-	held.full = held.full || targets.full
+	queued.state.targets.merge(targets, self.settings.RunTargetCount)
 	input.pending = false
 	if err != nil {
 		if !errors.Is(err, ErrSafetyUnavailable) {

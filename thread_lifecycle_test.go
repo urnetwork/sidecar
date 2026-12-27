@@ -95,8 +95,79 @@ func TestThreadWorkspaceRefusalKeepsTheOnlyCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.agent.Close()
-	if got, err := os.ReadFile(path); err != nil || string(got) != "only copy" {
-		t.Fatalf("unsent workspace %q: %v", got, err)
+	for _, ended := range []string{"agent", "Harness"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != "only copy" {
+			t.Fatalf("unsent workspace after its %s closed %q: %v", ended, got, err)
+		}
+		world.world.harness.Close()
+	}
+}
+
+// The device's saves of the folders this world's runs left (harness_kept_folder.go).
+func (self *harnessThreadTestWorld) keptSaves(t *testing.T) *testHarnessKept {
+	return &testHarnessKept{testHarnessGitDevice: &testHarnessGitDevice{t: t, world: self.world}}
+}
+
+// A workspace that could not be saved at its run's end, as while the store is out of reach, is tried again until it can
+// be, then removed.
+func TestThreadWorkspaceSavedOnceTheStoreAnswers(t *testing.T) {
+	world := newHarnessThreadTestWorldOn(t, true, newTestHarnessStarts(t).args())
+	folder := world.agent.(*harnessAgent).workspace.HostPath()
+	world.agent.Close()
+	if _, err := os.Stat(world.clone); err != nil {
+		t.Fatalf("the unsaved workspace: %v", err)
+	}
+	// its work reaches the remote, so the next attempt finds nothing unsaved
+	threadTestGit(t, world.clone, "checkout", "-q", "main")
+	threadTestGit(t, world.clone, "merge", "-q", "--ff-only", "fix-cache")
+	threadTestGit(t, world.clone, "push", "-q", "origin", "main", "fix-cache")
+	world.keptSaves(t).await(nil)
+	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the saved workspace still stands: %v", err)
+	}
+}
+
+// The files of a run that its host's stop cut off stay for the run, which goes on in them, whether its work was saved or
+// not. A run that its person closed leaves none once its work is saved.
+func TestThreadWorkspaceStaysForARunTakenUpAgain(t *testing.T) {
+	for _, each := range []struct {
+		saved bool
+		// the registry of open runs names the workspace, so the run is taken up again in it
+		recorded bool
+		stands   bool
+	}{{saved: true, recorded: true, stands: true}, {saved: false, recorded: true, stands: true}, {saved: true}} {
+		world := newHarnessThreadTestWorld(t, true)
+		native := world.agent.(*harnessAgent)
+		native.workspaceRecorded.Store(each.recorded)
+		if each.saved {
+			threadTestGit(t, world.clone, "checkout", "-q", "main")
+			threadTestGit(t, world.clone, "merge", "-q", "--ff-only", "fix-cache")
+			threadTestGit(t, world.clone, "push", "-q", "origin", "main", "fix-cache")
+		}
+		world.world.harness.Close()
+		got, err := os.ReadFile(filepath.Join(world.clone, "cache.txt"))
+		if each.stands && (err != nil || string(got) != "fixed\n") || !each.stands && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("saved %v, recorded %v: the file after its host stopped: %q, %v", each.saved, each.recorded, got, err)
+		}
+		if kept := &world.world.harness.kept; kept.cancel != nil || !kept.closed {
+			t.Fatal("a stopped Harness tries to save the work again")
+		}
+	}
+}
+
+// Work that no attempt can save, a stash, stays where it is and is not tried again.
+func TestThreadWorkspaceWithAStashIsNotTriedAgain(t *testing.T) {
+	world := newHarnessThreadTestWorldOn(t, true, newTestHarnessStarts(t).args())
+	folder := filepath.Base(world.agent.(*harnessAgent).workspace.HostPath())
+	threadTestWrite(t, world.clone, "cache.txt", "stashed\n")
+	threadTestGit(t, world.clone, "stash", "-q")
+	world.agent.Close()
+	world.keptSaves(t).await(nil)
+	if _, err := os.Stat(world.clone); err != nil {
+		t.Fatalf("the workspace that holds a stash: %v", err)
+	}
+	if !world.world.harness.kept.stuck(folder) {
+		t.Fatal("the Harness tries to save the stash again")
 	}
 }
 

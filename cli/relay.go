@@ -10,9 +10,10 @@
 //	             at once with mcp.McpCodeRestarted, retryable, since nothing says whether it ran
 //	session      a pre-2026-07-28 peer's initialize, its notifications/initialized and each subscription, each kept once
 //	             the daemon answered it with a result; a resources/unsubscribe drops one
-//	reconnect    dial again, spawning a daemon where none answers, every RelayReconnectInterval until one does; then
-//	             replay the session under the relay's own ids, keeping their answers from the harness, before any new
-//	             line goes through; a harness line read meanwhile waits for the new connection
+//	reconnect    dial again, spawning a daemon where none answers, every RelayReconnectInterval until one does, and no
+//	             oftener where one answers and ends the connection; then replay the session under the relay's own ids,
+//	             keeping their answers from the harness, before any new line goes through; a harness line read
+//	             meanwhile waits for the new connection
 //	2026-07-28   a peer that sends no initialize keeps no session, so nothing replays, and its long-lived
 //	             subscriptions/listen is in flight and fails retryably like any call
 //	EVS offer    a configured offer or a visible agreement with a running daemon requires a fresh reader connection
@@ -126,6 +127,8 @@ type urRelay struct {
 	// replayed requests' id keys, each with its original connection
 	replayKeyAnswered map[string]*urRelayReplay
 	nextReplayId      int
+	// when a lost connection was last dialed again, zero before the first time
+	redialed time.Time
 	// why the relay cannot go on, nil while it can; stopped closes when it is set
 	fatal   error
 	stopped chan struct{}
@@ -598,6 +601,9 @@ func urRelayRestartedAnswer(id json.RawMessage) []byte {
 // replaying has started its own reconnect, and this one gives up. A daemon of another version stops the relay.
 func (self *urRelay) reconnect() {
 	fmt.Fprintln(self.cli.stderr, "ur mcp: the daemon went away; reconnecting")
+	if !self.awaitRedial() {
+		return
+	}
 	for {
 		if self.ctx.Err() != nil {
 			return
@@ -625,6 +631,28 @@ func (self *urRelay) reconnect() {
 		self.publish(connection)
 		return
 	}
+}
+
+// Waits until RelayReconnectInterval has passed since the last redial, which it has for a daemon that restarted. One that
+// takes each connection and ends it again, as while it closes, is dialed no oftener than one that does not answer.
+// False once the relay is ending.
+func (self *urRelay) awaitRedial() bool {
+	wait := func() time.Duration {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return time.Until(self.redialed.Add(self.cli.settings.RelayReconnectInterval))
+	}()
+	if 0 < wait {
+		select {
+		case <-self.ctx.Done():
+			return false
+		case <-time.After(wait):
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.redialed = time.Now()
+	return true
 }
 
 // Stops the relay for good with err.

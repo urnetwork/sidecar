@@ -37,6 +37,7 @@ type testUrDevices struct {
 	list      *sidecar.DaemonDevicesListReply
 	waiting   *sidecar.DaemonDevicesWaitingReply
 	preview   *sidecar.DaemonDevicesPreviewReply
+	named     *sidecar.DaemonDevicesNameReply
 	revoke    *sidecar.DaemonDevicesRevokeReply
 	refuse    sidecar.DaemonDevicesRefuseReply
 	keep      sidecar.DaemonDevicesKeepReply
@@ -68,6 +69,7 @@ func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
 		}},
 		method(sidecar.DaemonMethodDevicesPreview, false, func() any { return self.preview }),
 		method(sidecar.DaemonMethodDevicesKeep, false, func() any { return &self.keep }),
+		method(sidecar.DaemonMethodDevicesName, true, func() any { return self.named }),
 		method(sidecar.DaemonMethodDevicesRevoke, true, func() any { return self.revoke }),
 		method(sidecar.DaemonMethodDevicesRefuse, true, func() any { return &self.refuse }),
 		method(sidecar.DaemonMethodDevicesProposal, false, func() any { return self.proposal }),
@@ -259,6 +261,45 @@ func TestRevokeWaitsForThePersonAtThePrompt(t *testing.T) {
 	}
 }
 
+// ur devices name sends the confirmed call only after a yes on the terminal, for a label a device may have, and prints the
+// name the network shows for the device, a later admission's suffix included.
+func TestDevicesNameAsksBeforeItNamesADevice(t *testing.T) {
+	phoneId := sidecar.NewId()
+	devices := &testUrDevices{named: &sidecar.DaemonDevicesNameReply{SidecarId: phoneId, Name: "phone-2"}}
+	daemon := startTestDevicesDaemon(t, devices)
+	for _, c := range []struct {
+		arguments []string
+		answer    string
+		exit      int
+		says      string
+		params    string
+	}{
+		{arguments: []string{phoneId.String(), "phone"}, answer: "n", exit: urExitOk, says: "nothing changed"},
+		{arguments: []string{phoneId.String(), "phone"}, exit: urExitFailed, says: errUrNoTty.Error()},
+		{arguments: []string{phoneId.String(), "Dana's phone"}, answer: "y", exit: urExitFailed, says: sidecar.ErrConfigClientNameInvalid.Error()},
+		{arguments: []string{phoneId.String(), "phone"}, answer: "y", exit: urExitOk, says: phoneId.String() + " is phone-2 now",
+			params: fmt.Sprintf(`{"device":%q,"name":"phone"}`, phoneId)},
+		{arguments: []string{"phone-2", "--clear"}, answer: "y", exit: urExitOk, says: phoneId.String() + " has no name now", params: `{"device":"phone-2"}`},
+	} {
+		before := len(devices.callsOf(sidecar.DaemonMethodDevicesName))
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) {
+			if c.answer == "" {
+				return nil, errors.New("no terminal")
+			}
+			return &testTty{lines: []string{c.answer}}, nil
+		}
+		code := cli.main(t.Context(), append([]string{"ur", "devices", "name"}, c.arguments...))
+		if said := stdout.String() + stderr.String(); code != c.exit || !strings.Contains(said, c.says) {
+			t.Errorf("ur devices name %q answered %q: exit %d, %q", c.arguments, c.answer, code, said)
+		}
+		calls := devices.callsOf(sidecar.DaemonMethodDevicesName)[before:]
+		if c.params == "" && len(calls) != 0 || c.params != "" && (len(calls) != 1 || !calls[0].confirmed || string(calls[0].params) != c.params) {
+			t.Errorf("ur devices name %q answered %q sent %d calls: %+v", c.arguments, c.answer, len(calls), calls)
+		}
+	}
+}
+
 // D-CORE-13: ur devices revoke signs only after a yes typed on the terminal. With no terminal it refuses and no
 // signing call reaches the daemon, whatever stdin holds; a no changes nothing; a yes sends the confirmed call with the
 // plan the person read and the keys they left selected.
@@ -291,7 +332,8 @@ func TestRevokeNeedsTty(t *testing.T) {
 	// the plan was on the terminal before the question
 	shown := tty.written.String()
 	if !strings.Contains(shown, phoneId.String()) || !strings.Contains(shown, "as an ordinary removal") || !strings.Contains(shown, keptKeyId+" (presence), entry 8: kept") ||
-		!strings.Contains(shown, goneKeyId+" (presence), entry 8: revoked with the device") || !strings.Contains(shown, "authenticator") {
+		!strings.Contains(shown, goneKeyId+" (presence), entry 8: revoked with the device") || !strings.Contains(shown, "authenticator") ||
+		!strings.Contains(shown, "keeps what it had already downloaded") {
 		t.Errorf("the terminal showed %q", shown)
 	}
 	// a yes
@@ -494,7 +536,8 @@ func TestRevokeCompromiseTakesSince(t *testing.T) {
 	if params := previewParams(0); params.Reason != sidecar.DeviceRevokeCompromise || params.SinceN != 17 || params.LostAtMs != 0 {
 		t.Errorf("a position: %+v", params)
 	}
-	if shown := tty.written.String(); !strings.Contains(shown, "as compromise, from entry 17") || !strings.Contains(shown, "parks ") {
+	if shown := tty.written.String(); !strings.Contains(shown, "as compromise, from entry 17 (older than the entries this device keeps") ||
+		!strings.Contains(shown, "parks ") {
 		t.Errorf("the terminal showed %q", shown)
 	}
 	// a plan that voids no recovery binding says nothing of one
@@ -631,6 +674,39 @@ func TestApproveRevokeThatLosesFilesSignsThePlanShown(t *testing.T) {
 	calls, params := devices.callsOf(sidecar.DaemonMethodDevicesRevoke), &sidecar.DaemonDevicesRevokeParams{}
 	if len(calls) != 1 || json.Unmarshal(calls[0].params, params) != nil || params.PlanId != planId || params.Loses != hex.EncodeToString(loses.Digest[:]) || len(target.decisions) != 0 {
 		t.Fatalf("signed %+v, decided %v", params, target.decisions)
+	}
+}
+
+// §7.9. A lost device's revocation is never held for the keys of a shared inbox or of the Team's record, and confirming its
+// plan confirms their loss, so the terminal says before the question what each row means.
+func TestRevokeSaysWhatASharedInboxLoses(t *testing.T) {
+	words := map[string]string{
+		"admin " + sidecar.InboxKeysNobody:   "its mail becomes unreadable for everyone",
+		"admin " + sidecar.InboxKeysWaiting:  "or the key server did not answer: its mail may become unreadable for everyone",
+		"admin " + sidecar.InboxKeysOthers:   "this device doesn't read an inbox named others: it can't tell whether those who do have its keys",
+		"record " + sidecar.InboxKeysNobody:  "nobody else reads the Team's record: what it holds becomes unreadable for everyone",
+		"record " + sidecar.InboxKeysWaiting: "or the key server did not answer: what it holds may become unreadable for everyone",
+		"record " + sidecar.InboxKeysOthers:  "this device doesn't read the Team's record: it can't tell whether those who do have its keys",
+	}
+	for name := range words {
+		phoneId := sidecar.NewId()
+		plan := testDevicesPlan(phoneId)
+		plan.Items = []*sidecar.DaemonDeviceRevokeItem{
+			{Effect: sidecar.DeviceRevokeEffectLose, Kind: sidecar.DeviceRevokeKindInbox, Id: hex.EncodeToString(sidecar.NewId().Bytes()), Name: name},
+		}
+		daemon := startTestDevicesDaemon(t, &testUrDevices{preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan}})
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"n"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String()}); code != urExitOk {
+			t.Fatalf("exit %d: %q", code, stderr.String())
+		}
+		shown := tty.written.String()
+		for row, said := range words {
+			if strings.Contains(shown, said) != (row == name) {
+				t.Errorf("a plan with a row named %s: %q", name, shown)
+			}
+		}
 	}
 }
 
@@ -801,7 +877,7 @@ func TestDevicesSigningMethodsAreConfirmOnly(t *testing.T) {
 		sidecar.DaemonMethodDevicesWaiting,
 	}
 	signers := []string{
-		sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign,
+		sidecar.DaemonMethodDevicesName, sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign,
 		sidecar.DaemonMethodDevicesRevokeBegin, sidecar.DaemonMethodDevicesRevokeFinish,
 		sidecar.DaemonMethodDevicesCosignBegin, sidecar.DaemonMethodDevicesCosignFinish,
 		sidecar.DaemonMethodApprovalsDecideBegin, sidecar.DaemonMethodApprovalsDecideFinish,

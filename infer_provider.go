@@ -62,6 +62,12 @@ type InferProviderForms interface {
 	Form(envelopeId string) InferProviderHalf
 }
 
+// A half whose provider speaks more than Chat Completions names the form each of its models takes, by the provider's
+// own id for it, so the Harness knows which changes keep a cached prefix (entry 25 §50.4).
+type inferProviderHalfForms interface {
+	ApiForm(providerModelId string) InferApiForm
+}
+
 // What a half builds one call's request from: the call the router checked, and what the policy pins for its model.
 type InferProviderRequestArgs struct {
 	// The call: its request, entry, effort and name, and the policy the checks read.
@@ -137,6 +143,9 @@ type InferProviderStreamEnd struct {
 	Receipt []byte
 	// Whether the stream reached the provider's own end, rather than closing early.
 	Complete bool
+	// Whether the provider ended the answer at a token limit, the request's, the model's or its context's, rather than
+	// where the model ended it.
+	CutByLength bool
 }
 
 // A direct call's receipt to check.

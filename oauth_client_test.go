@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -332,6 +333,79 @@ func TestRefresh401AfterNewerToken(t *testing.T) {
 	if connection := connect.world.Connection(args.RepoId); connection.State != sidecar.ConnectionStateRejected || connection.Reason != sidecar.ConnectionReasonUnauthorized {
 		t.Errorf("the record: %s %s", connection.State, connection.Reason)
 	}
+}
+
+// What a provider says of a token the connection holds no more is no word on the connection the person made since: a fresh
+// token's 401 refreshes from the new token, and an invalid_grant whose rejection the person's new sign-in overtook
+// leaves it active.
+func TestLateRefusalLeavesANewConnectionAlone(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	laptop := connect.world.Device(nil)
+	repoId := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	connect.share(repoId, desktop, laptop)
+	ctx := testConnectContext(t)
+	reconnect := func() {
+		t.Helper()
+		if _, err := connect.connectDesktop(laptop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, Purpose: sidecar.ConnectPurposeReconnect, RepoId: repoId},
+			connect.google, &computetest.FakeOauthConsent{User: testConnectUser}); err != nil {
+			t.Fatalf("connecting again: %v", err)
+		}
+	}
+	active := func(name string) {
+		t.Helper()
+		if connection := connect.world.Connection(repoId); connection.State != sidecar.ConnectionStateActive {
+			t.Fatalf("%s: the new connection is %s %s", name, connection.State, connection.Reason)
+		}
+	}
+
+	fresh, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId})
+	if err != nil || !fresh.Fresh {
+		t.Fatalf("a first token: %v", err)
+	}
+	reconnect()
+	again, err := desktop.Client.Unauthorized(ctx, fresh)
+	if err != nil || !again.Fresh {
+		t.Fatalf("a late 401: %v", err)
+	}
+	active("a late 401")
+	if _, err := desktop.Client.Unauthorized(ctx, again); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectionRejected {
+		t.Fatalf("the new token's own 401: %v", err)
+	}
+	reconnect()
+
+	// the grant ends, the desktop's refresh is refused, and the person connects again before its word is written
+	desktop.Restart()
+	for i := range connect.google.Grants() {
+		if err := connect.google.EndGrant(testConnectCurrentToken(t, connect.google, i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, release := make(chan struct{}), make(chan struct{})
+	once := sync.Once{}
+	connect.world.HoldWrites(func(writeRepoId sidecar.Id, writer sidecar.Id) {
+		if writeRepoId == repoId && writer == desktop.Id {
+			once.Do(func() {
+				close(held)
+				<-release
+			})
+		}
+	})
+	defer connect.world.HoldWrites(nil)
+	call := testConnectTokenAsync(ctx, desktop, repoId)
+	select {
+	case <-held:
+	case <-ctx.Done():
+		t.Fatal("the refused refresh wrote nothing")
+	}
+	reconnect()
+	close(release)
+	access, err := call.wait(t)
+	if err != nil {
+		t.Fatalf("a late invalid_grant: %v", err)
+	}
+	access.Clear()
+	active("a late invalid_grant")
 }
 
 // A refusal that names the client, not the grant, marks the member's connections to that service suspended, not
