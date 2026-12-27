@@ -55,7 +55,8 @@ var (
 
 // The last day of an enclave as the network's storage.
 type EnclaveStoreEnd struct {
-	// What runs on it is allowed until then, ms since the epoch, 0 where nothing says.
+	// What runs on it is allowed until then, ms since the epoch, 0 where nothing says. Where nothing renews it, a day less, so
+	// that the storage is still there all through the date that this is told as.
 	AtMs int64
 	// Whether a yes of the person's brings it to a newer image, before that day or after. Where it doesn't, the storage has
 	// to be moved out by then, or it is lost for good.

@@ -126,6 +126,87 @@ func TestAnEnclaveOpensUntilItsLastYesIsOver(t *testing.T) {
 	}
 }
 
+// At the device that has the storage, with the network's log really held: the word is refused while a yes counts, and while a
+// start that it allowed wasn't ended. Then the log is held no longer, and the move waits for the person.
+func TestALostEnclaveGivesTheNetworksLogBack(t *testing.T) {
+	phone, ctx := newStorageBackTestPhone(t, nil), t.Context()
+	phone.ownExport()
+	device := phone.sidecar
+	installTestStorageNoMerge(t, device)
+	engine := device.StorageMigrations()
+	sequencer, networkId, err := device.pushedLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := sequencer.State(ctx, networkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tagId, firstId, startId := NewId(), NewId(), NewId()
+	migration, err := device.beginStorePush(ctx, engine, state, storageHomeRef(state, phone.device.sidecarId), firstId, tagId,
+		[]*SidecarMigrationRepo{{RepoId: testConfigId("a folder"), Admin: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip, err := sequencer.Tip(ctx, networkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sequencer.stopFor(ctx, networkId, firstId, tip, true, func(*ConfigState) error { return nil },
+		func(context.Context) (Id, error) { return migration.MigrationId, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.updateRecordInTurn(ctx, migration.MigrationId, func(migration *SidecarMigration) {
+		migration.Home.Enclave.Ready, migration.Home.Enclave.HeldAtMs = true, device.clock.Now().UnixMilli()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	act := func(call *StorageMigrateDriverRequest) error {
+		_, err := device.takePushAct(ctx, engine, migration.MigrationId, call)
+		return err
+	}
+	requireHeld := func(step string, want bool) {
+		t.Helper()
+		if held, err := sequencer.HeldFor(ctx, networkId); err != nil || (held != nil) != want {
+			t.Fatalf("%s: the log is held for %+v, %v", step, held, err)
+		}
+	}
+	if err := act(&StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveRestart}); !errors.Is(err, errInvalidSettings) {
+		t.Fatalf("a yes for no start: %v", err)
+	}
+	if err := act(&StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveRestart, Opening: &StorageEnclaveOpening{
+		StartId: startId, NotAfterMs: device.clock.Now().Add(enclaveStoreReopenLifetime).UnixMilli(),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld("a yes was allowed", true)
+	lost := func(endedIds ...Id) error {
+		return act(&StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveLost, EndedIds: endedIds})
+	}
+	if err := lost(startId); !errors.Is(err, ErrStorageEnclaveOpens) {
+		t.Fatalf("while the yes counts: %v", err)
+	}
+	phone.clock.advance(enclaveOpeningTime)
+	if err := lost(); !errors.Is(err, ErrStorageEnclaveOpens) {
+		t.Fatalf("a start that wasn't ended: %v", err)
+	}
+	requireHeld("the word was refused", true)
+	if err := lost(startId); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld("the word counts", false)
+	if err := lost(startId); err != nil {
+		t.Fatalf("given again: %v", err)
+	}
+	ended, err := engine.Get(migration.MigrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enclave := ended.pushedInto(); ended.State != SidecarMigrationFailed || enclave.opens() || enclave.held() || enclave.Ready || !enclave.Stopped || len(enclave.OpenIds) != 0 {
+		t.Fatalf("the move after it: %+v, %+v", ended, enclave)
+	}
+}
+
 // Every start that a yes was signed for loses its sign-in at our servers by a signed removal that the network's log never
 // sees, and only their answer lets the move end.
 func TestTheStartsOfALostEnclaveLoseTheirSignIn(t *testing.T) {
@@ -196,8 +277,18 @@ func TestTheStoragesLastDayIsItsImagesEnd(t *testing.T) {
 	// the same computer where nothing brings it to a newer image, whose cloud the policy says nothing of
 	elsewhere := cloneCloudStackRecord(world.first)
 	elsewhere.Cloud = CloudAws
-	if end := wizard.storeEnd(row, elsewhere); end.AtMs != admittedMs || end.Renews || end.imageEndsMs != 0 {
+	if end := wizard.storeEnd(row, elsewhere); end.AtMs != admittedMs-day || end.Renews || end.imageEndsMs != 0 {
 		t.Fatalf("with no policy for its cloud: %+v", end)
+	}
+	// told as a date, it is still open at that date's end, wherever the person is
+	for _, zone := range []*time.Location{time.UTC, time.FixedZone("west", -12*3600), time.FixedZone("east", 14*3600)} {
+		told := time.UnixMilli(wizard.storeEnd(row, elsewhere).AtMs).In(zone)
+		if next := time.Date(told.Year(), told.Month(), told.Day()+1, 0, 0, 0, 0, zone); admittedMs < next.UnixMilli() {
+			t.Fatalf("by %s, and it ends at %s", told.Format(time.DateOnly), time.UnixMilli(admittedMs).In(zone))
+		}
+	}
+	if end := wizard.storeEnd(&bridge.SidecarRow{}, elsewhere); end.AtMs != 0 {
+		t.Fatalf("an end that nothing names: %+v", end)
 	}
 
 	newer := world.releaseImage()

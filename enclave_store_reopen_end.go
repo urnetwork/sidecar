@@ -8,7 +8,8 @@
 //	renewed   on Google Cloud a running enclave goes over to a newer image with a yes of the person's, before that day or
 //	          after, so its storage is never lost by it
 //	lost      on AWS nothing brings one to a newer image. The storage has to be moved out by then, and each of the person's
-//	          devices says so from enclaveStoreMoveOutTime ahead until it is out
+//	          devices says so from enclaveStoreMoveOutTime ahead until it is out. The day is told as a date, so it is the one
+//	          that is over before the real end wherever the person is, and what they move on that day has the time to go
 //	rented    a computer rented through us holds no network's storage, so none of this is said of one: it has no disk that
 //	          lasts, and CheckEnclaveCloudAdmission opens none to a start that a broker made
 package sidecar
@@ -26,6 +27,8 @@ const (
 	// How long ahead, where nothing renews it, they are told to move the storage out. A fixed image gives the one before it
 	// as long.
 	enclaveStoreMoveOutTime = 30 * 24 * time.Hour
+	// How long before the real end the day is where nothing renews it.
+	enclaveStoreMoveOutSpare = 24 * time.Hour
 )
 
 func init() {
@@ -67,6 +70,14 @@ func (self *EnclaveStoreEnd) soon(now time.Time) bool {
 
 // The end of record's enclave, one of whose starts row admits.
 func (self *CloudWizard) storeEnd(row *bridge.SidecarRow, record *CloudStackRecord) *EnclaveStoreEnd {
+	end := self.storeRealEnd(row, record)
+	if !end.Renews && end.AtMs != 0 {
+		end.AtMs -= enclaveStoreMoveOutSpare.Milliseconds()
+	}
+	return end
+}
+
+func (self *CloudWizard) storeRealEnd(row *bridge.SidecarRow, record *CloudStackRecord) *EnclaveStoreEnd {
 	end := &EnclaveStoreEnd{AtMs: row.GetNotAfter(), Renews: cloudRenewsEnclaves(record.Cloud)}
 	if self.args.Enclaves == nil {
 		return end
