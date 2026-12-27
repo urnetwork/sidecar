@@ -78,6 +78,24 @@ func TestInferLocalCatalogSaysWhichModelIsTooSlowHere(t *testing.T) {
 	}
 }
 
+// The library for Linux ends its process on a processor without AVX, so no model is offered there; the others run without.
+func TestInferLocalCatalogNamesAProcessorWithoutAvx(t *testing.T) {
+	settings := DefaultInferSettings()
+	manifest, err := InferReleaseManifest(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for platform, offered := range map[string]bool{"linux/amd64": false, "darwin/amd64": true} {
+		device := testInferDevice(platform, InferDeviceClassDesktop, 32, false)
+		device.LacksAvx = true
+		for _, entry := range testInferLocalCatalog(t, manifest, device).Entries() {
+			if (entry.Unavailable == "") != offered || !offered && !strings.Contains(entry.Unavailable, "AVX") {
+				t.Errorf("%s without AVX: %s is %q", platform, entry.Model, entry.Unavailable)
+			}
+		}
+	}
+}
+
 // The best rate counts: a computer busy at one look is measured again a minute later, and one found fast enough never is.
 func TestInferMemoryRateKeepsItsBest(t *testing.T) {
 	clock := newTestEnvelopeClock()

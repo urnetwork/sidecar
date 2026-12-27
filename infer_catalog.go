@@ -230,6 +230,8 @@ type InferDeviceCapabilities struct {
 	// How fast its processor reads its memory, in bytes a second, as measured on it (infer_engine_speed.go); 0 when not
 	// measured, which finds no model too slow for it.
 	MemoryBytesPerSecond int64 `json:"memory_bytes_per_second,omitempty"`
+	// Whether it is an x86-64 processor without AVX, as some of 2020 still are; false where it wasn't looked for.
+	LacksAvx bool `json:"lacks_avx,omitempty"`
 	// What it can run a model on beyond its CPU, which every device has.
 	Accelerators []InferAccelerator `json:"accelerators"`
 }
@@ -855,6 +857,8 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		case !device.holdsMemory(model.MinMemoryByteCount, settings):
 			unavailable = fmt.Sprintf("it needs %.1f GiB of memory, and this device has %.1f GiB",
 				float64(model.MinMemoryByteCount)/inferGibByteCount, float64(device.MemoryByteCount)/inferGibByteCount)
+		case device.LacksAvx && manifest.Engine(device.Platform).NeedsAvx:
+			unavailable = "it needs a processor with AVX, which this device's lacks"
 		case device.tooSlowFor(model.DecodeByteCount, settings):
 			unavailable = device.tooSlowReason(model.DecodeByteCount)
 		case len(files) == 0:

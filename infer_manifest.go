@@ -157,6 +157,9 @@ type InferManifestEngine struct {
 	// LiteRT-LM's version, pinned for this platform alone, so a release that breaks one platform keeps the last good
 	// one there (Q-INFER-2).
 	Version string `json:"version"`
+	// Whether the library ends its process on an x86-64 processor without AVX, as LiteRT-LM's for Linux does; a model
+	// is not offered on one.
+	NeedsAvx bool `json:"needs_avx,omitempty"`
 	// The engine's C library, which the helper loads with purego; at least one on a desktop, none on a phone.
 	Libraries []*InferManifestFile `json:"libraries"`
 	// The closed GPU plugins, if any.
