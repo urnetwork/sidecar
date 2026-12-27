@@ -916,6 +916,10 @@ func (self *FakePlay) serveOrderRefund(writer http.ResponseWriter, request *http
 		known = known || product.orderId == orderId
 	}
 	for _, subscription := range self.subscriptions {
+		if subscription.baseOrderId == "" {
+			// it waits for its renewal, and no order was made yet
+			continue
+		}
 		known = known || subscription.baseOrderId == orderId || subscription.latestOrderId == orderId || strings.HasPrefix(orderId, subscription.baseOrderId+"..")
 	}
 	if !known {

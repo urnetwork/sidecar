@@ -415,6 +415,9 @@ func TestFakePlayTierChangesAtTheRenewal(t *testing.T) {
 	if next["productId"] != mini || next["expiryTime"] != nil || sub["linkedPurchaseToken"] != first || play.LatestOrderId(waits) != "" {
 		t.Fatalf("the plan that waits: %v of %v", next, sub)
 	}
+	if status, answer := testPlayCall(t, play, http.MethodPost, "orders/:refund?revoke=true"); status != http.StatusNotFound {
+		t.Fatalf("a refund of a change that made no order: %d %v", status, answer)
+	}
 
 	kept, err := play.Replace(waits, &FakePlayPurchase{ProductId: pro, BasePlanId: "monthly", KeepsBillingDate: true})
 	if err != nil {
