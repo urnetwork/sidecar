@@ -36,7 +36,7 @@ const (
 	CloudCodeConflict = "CLOUD_CONFLICT"
 	// The VM's sidecar is still admitted: the device's revocation runs before the VM and its disk are deleted.
 	CloudCodeRevokeFirst = "CLOUD_REVOKE_FIRST"
-	// This build can't make that computer yet: it names no sign-in client, template or image for it, or nothing here
+	// This build can't make that computer: it names no sign-in client, template or image for it, or nothing here
 	// checks what an enclave there runs. Nothing was begun.
 	CloudCodeNotReleased = "CLOUD_NOT_RELEASED"
 	// An enclave's evidence is not verified on this build (cloud-attest, T70): no enclave is admitted.
