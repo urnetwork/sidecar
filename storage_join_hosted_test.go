@@ -66,14 +66,15 @@ func TestAnIslandOffersItsMoveUpOnceAListNamedNoNetworkStore(t *testing.T) {
 		hosted := newStorageJoinTestStore(world.net)
 		hosted.refuse(&ConfigSequencerError{Status: http.StatusConflict, Code: storageLogLocalCode, Err: errors.New("no hosted log")})
 		device.serveHosted(hosted)
-		offers := func(step string, want int) {
+		// the page offers this island's move unless it waits, and nothing is recorded before the person's yes
+		waits := func(step string, want bool) {
 			t.Helper()
 			migrations, err := device.sidecar.StorageMigrations().List()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(migrations) != want || want != 0 && (migrations[0].Reason != SidecarMigrationUpgrade || !migrations[0].Whole) {
-				t.Fatalf("%s, beside a network store %t: the island offers %+v", step, beside, migrations)
+			if device.sidecar.storageJoinIslandWaits() != want || len(migrations) != 0 {
+				t.Fatalf("%s, beside a network store %t: the island waits %t, recorded %+v", step, beside, !want, migrations)
 			}
 		}
 
@@ -81,20 +82,18 @@ func TestAnIslandOffersItsMoveUpOnceAListNamedNoNetworkStore(t *testing.T) {
 		if _, err := device.sidecar.ProposeStorageMoves(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		offers("before a list", 0)
-		want := 1
+		waits("before a list", false)
 		if beside {
 			device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
-			want = 0
 		}
 		device.pass()
-		offers("in the pass that listed", want)
+		waits("in the pass that listed", beside)
 	}
 }
 
 // HOME-7's second store (§7.9's join, merge and upgrade rows; D-EVS-80): the NAS's log is the hosted one, and a phone
 // that keeps an island of its own joins it only once its person compared the number and a device there admitted it. Its
-// island's repos then wait as a merge into the hosted store, in place of the whole move up api could no longer take, and
+// island's repos then wait as a merge into the hosted store, since api takes no second log of the network's whole, and
 // the pin the join verified is what the phone holds api to from then on.
 func TestAnIslandJoinsTheHostedLogOfAnotherStore(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
@@ -127,48 +126,25 @@ func TestAnIslandJoinsTheHostedLogOfAnotherStore(t *testing.T) {
 		t.Fatalf("with no hosted log: %+v", status)
 	}
 	engine := device.sidecar.StorageMigrations()
-	whole, err := storageMoveProposeOnce(t.Context(), engine, &StorageMigrationProposal{
-		Reason: SidecarMigrationUpgrade, Repos: []*SidecarMigrationRepo{{RepoId: repoId, Admin: true}},
-		Source:       StorageStoreRef{Mode: StorageModeIsland, HolderId: &joiner.sidecarId, GenesisSha256: islandGenesis},
-		Destinations: []StorageStoreRef{{Mode: StorageModeHosted, GenesisSha256: islandGenesis}},
-	}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// a network store another of the network's devices holds goes first, so this island's own move is not offered
+	// a network store another of the network's devices holds goes first, so this island's own move waits
 	nas := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, hostedGenesis)
 	device.listing.set(nas)
 	if status := device.pass(); status.NetworkEntries != 1 || len(status.Candidates) != 0 {
 		t.Fatalf("beside a network store: %+v", status)
 	}
-	if _, err := engine.Get(whole.MigrationId); err == nil {
-		t.Fatal("the island's own move up waits before the network store's")
-	}
-	_, state := device.sidecar.storageJoinOwnStore()
-	offered := func() *SidecarMigration {
-		t.Helper()
-		migration, err := device.sidecar.proposeStoreUpgrade(t.Context(), engine, device.sidecar.currentIdentity(), device.inUse(), true, state)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return migration
-	}
-	if migration := offered(); migration != nil {
-		t.Fatalf("beside a network store the island offers %+v", migration)
+	if !device.sidecar.storageJoinIslandWaits() {
+		t.Fatal("the island's own move up goes before the network store's")
 	}
 	device.listing.set()
 	device.pass()
-	if whole = offered(); whole == nil || !whole.Whole {
-		t.Fatalf("with no network store the island offers %+v", whole)
+	if device.sidecar.storageJoinIslandWaits() {
+		t.Fatal("with no network store the island's own move waits")
 	}
 
 	// its own log there, as an adoption not finished here leaves it, is no store to join
 	device.hosted = newStorageJoinTestStore(island)
 	if status := device.pass(); len(status.Candidates) != 0 {
 		t.Fatalf("its own log is offered: %+v", status)
-	}
-	if _, err := engine.Get(whole.MigrationId); err != nil {
-		t.Fatalf("its own move up went: %v", err)
 	}
 
 	// the NAS moved up first
@@ -180,9 +156,6 @@ func TestAnIslandJoinsTheHostedLogOfAnotherStore(t *testing.T) {
 	if status.Stage != StorageJoinCompare || candidate == nil || !candidate.Hosted || !candidate.Verified || candidate.Confirmed || candidate.Admitted ||
 		candidate.SafetyNumber != world.number(t, joiner) || !bytes.Equal(candidate.GenesisSha256, hostedGenesis) {
 		t.Fatalf("the hosted log: %+v, %+v", status, candidate)
-	}
-	if _, err := engine.Get(whole.MigrationId); err == nil {
-		t.Fatal("the move up that api can no longer take still waits")
 	}
 	stays("before the comparison")
 	if err := device.sidecar.ConfirmStoreJoin(founderId, world.number(t, joiner), SidecarActConfirmed); err != nil {

@@ -192,6 +192,9 @@ type EvsClientArgs struct {
 	// Whether this device's connection costs by the byte now (Sidecar.SetMetered), on which a mount's trim reads nothing
 	// back (evs_local_trim.go). Nil for one that does not.
 	Metered func() bool
+	// Called with each repo that the hosted evs answers 409 SHREDDING for, on the caller's goroutine, so it must not
+	// block (evs_repo_ended.go). Nil for none.
+	RepoEnded func(repoId Id)
 }
 
 // A repo CreateRepo made, as EvsClientArgs.RepoCreated takes it.
@@ -379,6 +382,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			clock:              clock,
 			fetches:            runtime.GOOS == "js",
 			offline:            browserOffline,
+			repoEnded:          args.RepoEnded,
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},

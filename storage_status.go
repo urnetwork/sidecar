@@ -339,6 +339,8 @@ type sidecarStorageDevice struct {
 	moves       any
 	moveVersion atomic.Int64
 	metered     *bool
+	// the repos that our servers deleted after a plan's end (evs_repo_ended.go)
+	ended evsEndedRepos
 }
 
 // Adds source under name, a track's own ("service", "cache", "queue", ...), after the ones already there; the answer

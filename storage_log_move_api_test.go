@@ -163,6 +163,19 @@ func TestStorageUpgradeAsksWhereItsLogIs(t *testing.T) {
 		}
 	}
 
+	// it went home from there: whose store writes on is for the tip to say, and an answer without one is none
+	chain, _ := json.Marshal(bytes.Repeat([]byte{7}, 32))
+	digest, _ := json.Marshal(genesisSha256)
+	_, home := newTestConfigLogMoveServer(t, fmt.Sprintf(`200 {"state":"released","tip":{"n":4,"chain":%s},"genesis_sha256":%s}`, chain, digest),
+		fmt.Sprintf(`200 {"state":"released","genesis_sha256":%s}`, digest))
+	if got, err := home.HostedConfigLog(t.Context(), genesisSha256); err != nil || got.State != ConfigHostedLogReleased ||
+		got.Tip.GetVersion() != 4 || !bytes.Equal(got.Tip.GetChain(), bytes.Repeat([]byte{7}, 32)) {
+		t.Fatalf("a log that went home: %+v %v", got, err)
+	}
+	if _, err := home.HostedConfigLog(t.Context(), genesisSha256); !errors.Is(err, ErrSidecarApiReply) {
+		t.Fatalf("one that names no tip: %v", err)
+	}
+
 	server, api := newTestConfigLogMoveServer(t, `200 {}`)
 	server.err = errors.New("no route")
 	if _, err := api.HostedConfigLog(t.Context(), genesisSha256); !errors.Is(err, ErrConfigHostedNotConnected) {

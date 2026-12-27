@@ -79,6 +79,16 @@ func (self *mailReposTestWorld) serveRepo(writer http.ResponseWriter, request *h
 		evsTestRefuse(writer, &evsTestRefusal{status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}})
 		return
 	}
+	refusals := map[protocol.EvsRepoState]protocol.EvsRefusalCode{
+		protocol.EvsRepoState_EVS_REPO_DELETED:   protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED,
+		protocol.EvsRepoState_EVS_REPO_SHREDDING: protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING,
+		protocol.EvsRepoState_EVS_REPO_SHREDDED:  protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING,
+		protocol.EvsRepoState_EVS_REPO_MOVED:     protocol.EvsRefusalCode_EVS_REFUSAL_MOVED,
+	}
+	if code, refused := refusals[state]; refused {
+		evsTestRefuse(writer, &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: code}})
+		return
+	}
 	body, _ := proto.Marshal(&protocol.EvsRepoObject{RepoId: repoId, State: state})
 	writer.Write(body)
 }

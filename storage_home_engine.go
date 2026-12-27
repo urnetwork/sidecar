@@ -10,8 +10,8 @@
 //	        (homeHolds). A stop before that leaves a source that has everything
 //	proof   the source takes the freeing of a repo only after this device's proof of it (storage_home_proof.go)
 //
-// A repo that isn't the same after its copy is copied again from the source, three times over, before the move says that it
-// failed. An answer that didn't come leaves the record running: the runner tries again (storage_move_run.go).
+// A repo that isn't the same after its copy is copied anew from the source, three times over, before the move says that it
+// failed (storage_home_again.go). An answer that didn't come leaves the record running: the runner tries again (storage_move_run.go).
 
 package sidecar
 
@@ -26,7 +26,16 @@ const storageHomeCopyAgainCount = 3
 
 // Gives a whole move into a device's store what its record needs, once.
 func (self *SidecarMigration) beginHome() {
-	if !self.Whole || self.Home != nil || self.Destination == nil || storageRefHosted(*self.Destination) || self.removesStoreHere() {
+	if !self.Whole || self.Home != nil || self.Destination == nil || storageRefHosted(*self.Destination) {
+		return
+	}
+	// the yes was to everything that the store holds. What the review of a merge's repos would ask is answered elsewhere: a
+	// repo that this device may not move stops the move before the source is asked to stop anything (checkWholeRepos),
+	// and a disk that is full is waited for (homeRoom)
+	self.Reviewed = true
+	if self.removesStoreHere() {
+		// nothing is fetched or proven: the store stands here, and only the network's list of devices changes
+		self.Home = &SidecarMigrationHome{Direction: StorageHomeToDevice, Stage: StorageHomeStageClear, Committed: true}
 		return
 	}
 	self.Home = &SidecarMigrationHome{Direction: StorageHomeToDevice, Stage: StorageHomeStageFetch}
@@ -126,20 +135,14 @@ func (self *storageMigrationRun) homeVerify(ctx context.Context, repo *SidecarMi
 	if home == nil {
 		return self.verify(ctx, repo)
 	}
-	row := home.repo(repo.RepoId)
 	key, err := self.prove(ctx, repo.RepoId)
 	if err != nil {
 		return err
 	}
 	if key != "" {
-		if storageHomeCopyAgainCount <= row.CopyAgainCount {
-			return fmt.Errorf("%w: %s differs after %d copies", ErrStorageMigrateMismatch, key, row.CopyAgainCount+1)
-		}
-		row.CopyAgainCount += 1
-		repo.Step = SidecarMigrationStepPlaced
-		return errors.Join(errStorageMigrateRetryPending, fmt.Errorf("%w: %s", ErrStorageMigrateMismatch, key), self.save())
+		return self.homeCopyAgain(repo, key)
 	}
-	row.Proven = true
+	home.repo(repo.RepoId).Proven = true
 	// the store here holds it whole now, and a phone has no space for both
 	return self.homeForget(repo.RepoId)
 }
@@ -190,6 +193,8 @@ func (self *storageMigrationRun) homeEnded(ctx context.Context, err error) (bool
 func (self *SidecarMigration) homeEnded(err error, save func() error) (bool, error) {
 	home := self.Home
 	switch {
+	case self.removesStoreHere():
+		return false, nil
 	case errors.Is(err, ErrStorageMigrationHandoverRefused):
 		// the source goes on as before, and what was fetched stays for the person's next try
 		home.Stage, home.Committed = StorageHomeStageFetch, false
@@ -227,8 +232,9 @@ func (self *storageMigrationRun) homeRoom(err error) error {
 	return errors.Join(errStorageMigrateRetryPending, ErrStorageDiskFull, err)
 }
 
-// Takes back a move that isn't committed: the mirrors go, then the record.
-func (self *StorageMigrationEngine) cancelHome(ctx context.Context, migrationId Id) error {
+// Takes back a move that isn't committed: the mirrors go, which lie in mirrors, the evs client's store, then the record.
+// It asks no other store, which may be away for good.
+func (self *StorageMigrationEngine) cancelHome(mirrors SidecarStore, migrationId Id) error {
 	release, err := self.claimRun(migrationId)
 	if err != nil {
 		return err
@@ -244,34 +250,40 @@ func (self *StorageMigrationEngine) cancelHome(ctx context.Context, migrationId 
 	if !migration.HomeCancels() {
 		return ErrStorageHomeCommitted
 	}
-	if client, err := self.args.Client(ctx, migration.Source); err == nil {
-		for _, repo := range migration.Repos {
-			mirror, err := newEvsMigrationMirror(client, repo.RepoId, migrationId, DefaultEvsMirrorSettings())
-			if err != nil {
-				return err
-			}
-			if err := mirror.Store().Forget(); err != nil {
-				return err
-			}
+	for _, repo := range migration.Repos {
+		store, err := evsMigrationMirrorStore(mirrors, repo.RepoId, migrationId)
+		if err != nil {
+			return err
 		}
-	} else if !errors.Is(err, ErrStorageStoreUnreachable) {
-		return err
+		if err := store.Forget(); err != nil {
+			return err
+		}
 	}
-	return self.forgetRecord(migrationId)
+	return self.forget(migrationId)
 }
 
-// Drops the record, under its claimed run.
-func (self *StorageMigrationEngine) forgetRecord(migrationId Id) error {
-	if err := self.args.Store.Remove(storageMigrateRecordName(migrationId)); err != nil {
-		return err
+// Records the start of a pending whole move into destinationId, which the runner then makes (storage_move_run.go).
+// Nothing has moved. home changes what the record says of itself, nil for nothing.
+func (self *StorageMigrationEngine) beginWhole(migrationId Id, destinationId Id, home func(home *SidecarMigrationHome)) (*SidecarMigration, error) {
+	release, err := self.claimRun(migrationId)
+	if err != nil {
+		return nil, err
 	}
-	self.stateLock.Lock()
-	delete(self.byId, migrationId)
-	self.stateLock.Unlock()
-	if changed := self.args.Changed; changed != nil {
-		changed()
+	defer release()
+	migration, err := self.Get(migrationId)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	if !migration.Whole {
+		return nil, fmt.Errorf("%w: not a whole move", ErrStorageMigrationState)
+	}
+	if err := migration.wholeRefusal(); err != nil {
+		return nil, err
+	}
+	if err := self.begin(migration, destinationId, home); err != nil {
+		return nil, err
+	}
+	return migration.clone(), nil
 }
 
 // The bytes of the source's objects that the mirror holds.

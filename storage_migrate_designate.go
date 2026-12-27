@@ -85,7 +85,7 @@ type StorageMoveParams struct {
 // Proposals run one at a time in the process, so two callers never record one move twice.
 var storageMoveProposeLock sync.Mutex
 
-// The designating island's whole move, or an upgrade's (storage_migrate_upgrade.go), as this device's state stands:
+// The designating island's whole move, or what the plan asks for (storage_migrate_upgrade.go), as this device's state stands:
 // recorded pending, or the one already recorded; nil with no error where none is due (the file header's designated
 // row). Called at each limits answer.
 func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration, error) {
@@ -120,8 +120,7 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 	}
 	proposal := storageMoveDesignatedProposal(identity.SidecarId, inUse, initialized, state)
 	if given || proposal == nil || storageRefHosted(self.currentStoreRef()) {
-		// at a paid tier the store moves up instead (storage_migrate_upgrade.go)
-		return self.proposeStoreUpgrade(ctx, engine, identity, inUse, initialized, state)
+		return self.proposeTierMove(ctx, engine, identity, inUse, initialized, state)
 	}
 	repos, err := storageMigrationReposFrom(state, identity.SidecarId, self.clock.Now())
 	if err != nil {

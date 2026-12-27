@@ -239,3 +239,19 @@ func TestMoveTakenBackHasProvenNothing(t *testing.T) {
 		t.Fatalf("the completion of a proven repo: %d", recorder.Code)
 	}
 }
+
+// A request that read its rows before the repo was opened and cut again proves nothing of the new cut, also under the same
+// move's id.
+func TestAProofIsOfTheCutThatItsRowsWereReadIn(t *testing.T) {
+	migrationId := testId("migration")
+	next := &protocol.EvsMoveProof{MigrationId: migrationId.Bytes(), Whole: true}
+	for cutMs, proves := range map[int64]bool{1000: true, 2000: false} {
+		read := &EvsRepoRead{Object: &protocol.EvsRepoObject{
+			State: protocol.EvsRepoState_EVS_REPO_MOVING, MigrationId: migrationId.Bytes(), StateMs: cutMs,
+		}}
+		object, err := decideMoveProof(migrationId, 1000, "", next)(read)
+		if proves != (err == nil) || proves != object.GetMoveProof().GetWhole() {
+			t.Fatalf("a proof of the cut at 1000 on the one at %d: %v, %v", cutMs, object, err)
+		}
+	}
+}

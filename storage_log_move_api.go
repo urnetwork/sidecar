@@ -38,6 +38,8 @@ const (
 	ConfigLogMoveWriting ConfigLogMoveState = "writing"
 	// The hosted store has the log, and appends to it.
 	ConfigLogMoveAdopted ConfigLogMoveState = "adopted"
+	// It had the log, which went home from there at the tip named: a store of the network's own goes on with it.
+	ConfigLogMoveReleased ConfigLogMoveState = "released"
 	// It was given up, and is never taken any more.
 	ConfigLogMoveEnded ConfigLogMoveState = "ended"
 )
@@ -266,6 +268,10 @@ func (self *SidecarApi) ConfigLogMove(ctx context.Context, moveId *Id) (*ConfigL
 		if len(move.GenesisSha256) != sha256.Size {
 			return nil, configLogMoveReplyError()
 		}
+	case ConfigLogMoveReleased:
+		if len(move.GenesisSha256) != sha256.Size || !validConfigAdoptionPin(move.Tip) {
+			return nil, configLogMoveReplyError()
+		}
 	default:
 		return nil, configLogMoveReplyError()
 	}
@@ -295,6 +301,8 @@ func (self *SidecarApi) HostedConfigLog(ctx context.Context, genesisSha256 []byt
 	switch move.State {
 	case ConfigLogMoveAdopted:
 		return ConfigHostedLog{State: ConfigHostedLogHeld, MigrationId: move.MoveId}, nil
+	case ConfigLogMoveReleased:
+		return ConfigHostedLog{State: ConfigHostedLogReleased, MigrationId: move.MoveId, Tip: move.Tip}, nil
 	case ConfigLogMoveWriting:
 		return arriving, nil
 	case ConfigLogMoveReserved:
