@@ -161,7 +161,7 @@ func mailBlockRead(ctx context.Context, settings *MailBlockSettings, content *Bl
 	if err != nil || len(header.Values("From")) != 1 {
 		return nil, header, nil
 	}
-	item := &mailBlockMessage{address: sender.Address, name: sender.Name, ref: message.Id, inbox: message.Address, subject: message.Subject, read: message.Seen, spam: message.Spam, protected: message.Code != "" || mailBlockSensitive(message.Subject, message.Snippet)}
+	item := &mailBlockMessage{address: sender.Address, name: sender.Name, ref: message.Id, inbox: message.Address, subject: message.Subject, read: message.Seen, spam: message.Spam}
 	if len(header.Values("List-Id")) == 1 {
 		value := header.Get("List-Id")
 		item.list = mailBlockList(settings, value)
@@ -184,6 +184,8 @@ func mailBlockRead(ctx context.Context, settings *MailBlockSettings, content *Bl
 	} else if results != nil && !results.GetEvidenceUnavailable() {
 		item.dmarc = results.GetDmarc() == protocol.DmarcVerdict_DMARC_PASS
 	}
+	// a forged sender writes the same words, and checks that failed or are unknown vouch for none (§15.9.2, D-BW-12)
+	item.needed = item.dmarc && (message.Code != "" || mailBlockSensitive(message.Subject, message.Snippet))
 	own := message.AddressKind == "admin" || message.AddressKind == "id"
 	item.method(ctx, header, original, passes, own && mailUnsubscribeScope(entry, message) == nil)
 	return item, header, nil
