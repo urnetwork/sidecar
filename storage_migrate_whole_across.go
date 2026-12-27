@@ -68,7 +68,7 @@ func openStorageWholeAcross(ctx context.Context, sidecar *Sidecar, source Storag
 	if follower == nil || follower.Client() == nil {
 		return nil, ErrStorageRefused
 	}
-	handle := sidecar.StoreHandle(source)
+	handle := sidecar.StoreHandle(sidecar.storageRefNow(source))
 	if err := handle.Err(); err != nil {
 		return nil, err
 	}

@@ -107,7 +107,7 @@ func (self *Sidecar) arriveEnclaveStore(ctx context.Context, device *SidecarStor
 		return 0, false
 	}
 	elsewhere := inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && *inUse.HolderId != identity.SidecarId
-	if !elsewhere || !volume.indexerHolds(*networkId) {
+	if !elsewhere || !self.logNamesStore(identity.SidecarId) || !volume.indexerHolds(*networkId) {
 		if record.StoreHome != nil {
 			// it was named no longer, or its own store is the one in use by now
 			if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreHome = nil }); err != nil {
@@ -121,6 +121,16 @@ func (self *Sidecar) arriveEnclaveStore(ctx context.Context, device *SidecarStor
 		self.log.Infof("[storage]the network's storage did not arrive here yet: %s", err)
 	}
 	return device.ListenRetryInterval, true
+}
+
+// Whether the log that this device verified names sidecarId the network's store.
+func (self *Sidecar) logNamesStore(sidecarId Id) bool {
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return false
+	}
+	indexer, named := state.StoreIndexer()
+	return named && indexer.SidecarId == sidecarId
 }
 
 // Opens the empty store on this enclave's disk and brings the network's log into it, up to the old holder's stop.

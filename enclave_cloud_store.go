@@ -153,7 +153,7 @@ func (self *EnclaveCloudStore) indexerHolds(networkId Id) bool {
 	}
 	signed, ok := state.StoreIndexer()
 	id := volume.host.identity.SidecarId
-	if !ok || signed.SidecarId != id || signed.Scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK || signed.NetworkId != networkId {
+	if !ok || signed.Scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK || signed.NetworkId != networkId {
 		return false
 	}
 	running := volume.host.running
@@ -167,7 +167,14 @@ func (self *EnclaveCloudStore) indexerHolds(networkId Id) bool {
 		return false
 	}
 	mode, holder, _ := running.knownStorageModeAndHolder()
-	return mode == StorageModeNetwork && holder != nil && *holder == id && volume.currentDisk() && volume.admitted() == state
+	if mode != StorageModeNetwork || holder == nil || !volume.currentDisk() || volume.admitted() != state {
+		return false
+	}
+	if signed.SidecarId == id {
+		return *holder == id
+	}
+	// another device was named: this one has the storage until that one has taken the log, and then gives it the rest
+	return running.givesHeldStore()
 }
 
 // Open only the current store by its canonical name. Recheck the mount

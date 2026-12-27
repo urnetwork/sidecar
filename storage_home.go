@@ -139,7 +139,7 @@ func (self *SidecarMigration) HomeProgress() (repoCount int64, byteCount int64) 
 				repoCount += 1
 			}
 			continue
-		case self.Home.Stage == StorageHomeStageClear, row.Proven:
+		case self.Home.Stage == StorageHomeStageClear, row.Proven, repo.Step == SidecarMigrationStepActivated:
 		default:
 			continue
 		}
@@ -172,6 +172,8 @@ type StorageHomePlace struct {
 	Phone        bool
 	Browser      bool
 	Enclave      bool
+	// Our servers, by way of this device: an enclave gives its storage to a device alone. ClientId is zero.
+	Servers bool
 	// The move makes it an admin of repos that only the person's other devices administer, for good. The person is told
 	// before the yes.
 	JoinsAdmins bool

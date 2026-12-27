@@ -143,7 +143,7 @@ func (self *storageHomeMover) Look(ctx context.Context, direction StorageHomeDir
 		look.Estimate = time.Duration(float64(look.ByteCount) / float64(rate) * float64(time.Second))
 	}
 	for _, place := range look.Places {
-		if !place.This {
+		if place.sidecarId != standing.identity.SidecarId {
 			continue
 		}
 		// everything, and one repo's copy beside it until the source took the word for it
@@ -227,12 +227,19 @@ func (self *storageHomeMover) places(ctx context.Context, standing *storageHomeS
 	}
 	names := self.sidecar.deviceNames()
 	places := []*StorageHomePlace{}
+	_, inEnclave := ConfigRowEnclaveAdmission(standing.state.SidecarRow(*standing.inUse.HolderId))
 	for sidecarId, row := range standing.state.sidecars {
 		if sidecarId == *standing.inUse.HolderId || !self.mayHold(standing, sidecarId) {
 			continue
 		}
 		if sidecarId == standing.identity.SidecarId {
-			places = append(places, self.here(standing))
+			here := self.here(standing)
+			places = append(places, here)
+			if inEnclave && !self.sidecar.StorageMoves().closed() {
+				servers := *here
+				servers.Servers, servers.This, servers.ClientId, servers.Name = true, false, Id{}, ""
+				places = append(places, &servers)
+			}
 			continue
 		}
 		if _, enclave := ConfigRowEnclaveAdmission(row); enclave {
@@ -257,10 +264,12 @@ func (self *storageHomeMover) places(ctx context.Context, standing *storageHomeS
 		switch {
 		case place.This:
 			return 0
+		case place.Servers:
+			return 1
 		case place.Enclave:
-			return 2
+			return 3
 		}
-		return 1
+		return 2
 	}
 	slices.SortFunc(places, func(a *StorageHomePlace, b *StorageHomePlace) int {
 		if order := rank(a) - rank(b); order != 0 {
@@ -320,7 +329,8 @@ func (self *storageHomeMover) Agree(ctx context.Context, look *StorageHomeLook, 
 	if place.Enclave && self.sidecar.pushesFrom(source) {
 		return self.sidecar.beginStorePush(ctx, standing.engine, standing.state, standing.inUse, place.sidecarId, place.enclaveTagId, look.Repos)
 	}
-	if place.This {
+	here := place.This || place.Servers
+	if here {
 		if err := self.sidecar.takeStoreHere(standing.state, destination); err != nil {
 			return nil, err
 		}
@@ -333,7 +343,7 @@ func (self *storageHomeMover) Agree(ctx context.Context, look *StorageHomeLook, 
 		return migration, err
 	}
 	return standing.engine.beginWhole(migration.MigrationId, place.sidecarId, func(home *SidecarMigrationHome) {
-		home.Direction, home.Elsewhere = storageHomeDirectionTo(source, place.Enclave), !place.This
+		home.Direction, home.Elsewhere, home.ThenUp = storageHomeDirectionTo(source, place.Enclave), !here, place.Servers
 		if place.Enclave {
 			home.Enclave = &SidecarMigrationEnclave{TagId: place.enclaveTagId, FirstId: place.sidecarId}
 		}
@@ -511,6 +521,7 @@ func (self *storageHomeMover) away(ctx context.Context, sidecarId Id) bool {
 	if self.sidecar.sidecarApi == nil {
 		return false
 	}
+	sidecarId = self.sidecar.storageHolderNow(sidecarId)
 	served, err := self.sidecar.sidecarApi.StorageMovesWithDevices(ctx)
 	if err != nil || served.NowMs == 0 {
 		return false
@@ -542,7 +553,7 @@ func (self *storageHomeMover) Cancel(ctx context.Context, migrationId Id) error 
 	}
 	if !storageRefHosted(migration.Source) {
 		// the device that has the storage is its holder again by name, or the other one would go on
-		designation := &IndexerDesignation{SidecarId: storageMigrateHolder(migration.Source), home: true}
+		designation := &IndexerDesignation{SidecarId: self.sidecar.storageHolderNow(storageMigrateHolder(migration.Source)), home: true}
 		if err := self.sidecar.designateStoreHolder(ctx, designation, nil); err != nil && !errors.Is(err, ErrSidecarActPending) {
 			return err
 		} else if err != nil && migration.pushedInto() != nil {

@@ -178,3 +178,49 @@ func (self *StorageMoves) stepHome(job *storageMoveJob, engine *StorageMigration
 	}
 	return wait, needNanoUsd, err
 }
+
+// The move up that a person's yes to our servers goes on with once the storage is on this device (SidecarMigrationHome.
+// ThenUp), begun; nil for none or for later. Anything that is the person's to say, such as a paired device that would get
+// full access, a rule in the way or their unlock for a signature, leaves it to the page's own offer of that move.
+func (self *StorageMoves) upNext(ctx context.Context) (*SidecarMigration, error) {
+	engine := self.sidecar.StorageMigrations()
+	if engine == nil {
+		return nil, nil
+	}
+	migrations, err := engine.List()
+	if err != nil {
+		return nil, err
+	}
+	index := slices.IndexFunc(migrations, func(migration *SidecarMigration) bool {
+		return migration.home() && migration.Home.ThenUp && migration.State == SidecarMigrationDone
+	})
+	if index < 0 {
+		return nil, nil
+	}
+	later := func(err error) bool { return ctx.Err() != nil || storageMoveAwayWait(err) != StorageMoveWaitNone }
+	look, err := self.mover.Look(ctx)
+	if err != nil && later(err) {
+		return nil, err
+	}
+	var up *SidecarMigration
+	if err == nil && look != nil {
+		switch look.Blocked {
+		case StorageMoveBlockedBusy, StorageMoveBlockedConnection, StorageMoveBlockedServer:
+			return nil, nil
+		}
+		if look.Blocked == "" && len(look.LetIn) == 0 && !look.NeedsSecond {
+			if look.MigrationId == (Id{}) {
+				look.MigrationId = NewId()
+			}
+			if up, err = self.mover.Agree(ctx, look, SidecarActConfirmed); err != nil && later(err) {
+				return nil, err
+			}
+		}
+	}
+	_, forgetErr := engine.updateRecord(migrations[index].MigrationId, func(migration *SidecarMigration) {
+		if migration.Home != nil {
+			migration.Home.ThenUp = false
+		}
+	})
+	return up, errors.Join(err, forgetErr)
+}

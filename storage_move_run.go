@@ -1115,7 +1115,10 @@ func (self *StorageMoves) goOn() {
 func (self *StorageMoves) goOnHeld() {
 	migration := self.open()
 	if migration == nil && self.mover != nil && self.sidecar.ctx != nil && !self.closed() {
-		next, err := self.mover.Next(self.sidecar.ctx)
+		next, err := self.upNext(self.sidecar.ctx)
+		if next == nil && err == nil {
+			next, err = self.mover.Next(self.sidecar.ctx)
+		}
 		if err != nil {
 			self.sidecar.log.Infof("[storage]this device's part of the move to our servers was not read: %s", err)
 		}

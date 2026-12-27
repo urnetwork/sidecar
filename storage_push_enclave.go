@@ -145,9 +145,15 @@ func (self *Sidecar) pushInto(ctx context.Context, tagId Id) (*SidecarMigration,
 			return migration, nil, nil
 		}
 	}
-	driver, _, err := storageHolderDriver(self)
+	driver, holderId, err := storageHolderDriver(self)
 	if err != nil || driver == nil {
 		return nil, nil, err
+	}
+	if state, err := self.verifiedConfigState(); err != nil {
+		return nil, nil, err
+	} else if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(holderId)); enclave {
+		// the storage is in an enclave already, which moves nothing, and answers nobody while it is locked
+		return nil, nil, nil
 	}
 	migrations, err := driver.Migrations(ctx)
 	if err != nil {
@@ -363,7 +369,8 @@ func (self *Sidecar) beginStorePush(
 	}
 	for _, migration := range recorded {
 		if enclave := migration.pushedInto(); enclave != nil && enclave.TagId == tagId && migration.State != SidecarMigrationDone {
-			return migration, nil
+			// repos is what a person has just said yes to, nil for a pass
+			return self.goOnPush(ctx, engine, state, migration, enclaveSidecarId, repos != nil)
 		}
 	}
 	identity := self.currentIdentity()
@@ -391,6 +398,29 @@ func (self *Sidecar) beginStorePush(
 	}
 	self.wakeStorageMoves()
 	return migration, nil
+}
+
+// The open move into an enclave that is named again: by its next start, where it began again before the log was held for
+// the one that was named, or by a person's new yes to one that had stopped.
+func (self *Sidecar) goOnPush(ctx context.Context, engine *StorageMigrationEngine, state *ConfigState, migration *SidecarMigration, enclaveSidecarId Id, yes bool) (*SidecarMigration, error) {
+	enclave := migration.pushedInto()
+	next := enclave.FirstId != enclaveSidecarId && !enclave.stopped() && !enclave.opens()
+	if !next && (!yes || migration.State != SidecarMigrationFailed && migration.State != SidecarMigrationPaused) {
+		return migration, nil
+	}
+	migration, err := engine.updateRecordInTurn(ctx, migration.MigrationId, func(migration *SidecarMigration) {
+		if next {
+			destination := storageHomeRef(state, enclaveSidecarId)
+			migration.pushedInto().FirstId, migration.Home.Named = enclaveSidecarId, false
+			migration.Destination, migration.Destinations = &destination, []StorageStoreRef{destination.clone()}
+		}
+		migration.pushedInto().Stopped = false
+		migration.State, migration.Error = SidecarMigrationRunning, ""
+	})
+	if err == nil {
+		self.wakeStorageMoves()
+	}
+	return migration, err
 }
 
 // Whether sidecarId is a start of the enclave that the move goes into, by state's log. False for any other move.
@@ -692,7 +722,12 @@ func (self *storageWholePush) enclaveRun(ctx context.Context, sequencer *ConfigS
 // Has this device's own clients use the store at destination, which its log went to, and keeps its own store open to give
 // the rest.
 func (self *Sidecar) followPushedStore(ctx context.Context, destination StorageStoreRef) error {
-	if inUse, initialized := self.storageJoinInUse(); initialized && storageSameStore(inUse, destination) {
+	uses := func() bool {
+		// the enclave may have begun again since, as another device by the log's word
+		inUse, initialized := self.storageJoinInUse()
+		return initialized && (storageSameStore(inUse, destination) || storageSameStore(inUse, self.storageRefNow(destination)))
+	}
+	if uses() {
 		return nil
 	}
 	follower := self.ConfigFollower()
@@ -703,7 +738,7 @@ func (self *Sidecar) followPushedStore(ctx context.Context, destination StorageS
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
 	self.leaveHeldStore(ctx)
-	if inUse, initialized := self.storageJoinInUse(); !initialized || !storageSameStore(inUse, destination) {
+	if !uses() {
 		return errors.Join(errStorageMigrateRetryPending, fmt.Errorf("%w: this device does not use the enclave's storage", ErrStorageMigrationIncomplete))
 	}
 	return nil
