@@ -16,7 +16,10 @@
 //	          page's time; on stdout for text, on stderr for the machine formats
 //	since     --since and --until take RFC 3339, or a span back from now: 30m, 24h, 7d
 //	status    per repo the index state, the format, the all policy, what latest and all cover, cache bytes and what is
-//	          not yet searchable
+//	          not yet searchable, or that nobody counted it
+//	coverage  a push made without an index is not found here, and no count tells of it yet, so the coverage line says
+//	          that it is not known whether every file is in the index, and complete only for a counted 0; ur rg opens
+//	          the files that the index lacks
 //	sync      a round now on every followed index ref of the repo, or of every repo, all's too with --more; --evict drops
 //	          the cache first, keeping §5.9's search state; --policy sets this device's all policy (§18.4's modes), or
 //	          "default"
@@ -67,6 +70,8 @@ type urSearchParams struct {
 	sidecar.SearchToolArgs
 	Network  string `json:"network,omitempty"`
 	Progress bool   `json:"progress,omitempty"`
+	// The person's own mail alone, for ur mail search.
+	Mail bool `json:"mail,omitempty"`
 }
 
 // search.status's control params.
@@ -394,7 +399,12 @@ func runUrSearchStatus(ctx context.Context, cli *urCli, options docopt.Opts) err
 		if repo.AllCachedThrough != "" {
 			line += "  all cached through " + repo.AllCachedThrough
 		}
-		line += fmt.Sprintf("  all %d B cached, %d B missing  %d not yet searchable", repo.AllCachedByteCount, repo.AllMissingByteCount, repo.Uncovered)
+		line += fmt.Sprintf("  all %d B cached, %d B missing", repo.AllCachedByteCount, repo.AllMissingByteCount)
+		if repo.Uncovered == nil {
+			line += "  not known whether every file is in the index"
+		} else {
+			line += fmt.Sprintf("  %d changes not yet searchable", *repo.Uncovered)
+		}
 		cli.printf("%s\n", urSearchSafe(line))
 	}
 	for _, exclusion := range reply.Excluded {

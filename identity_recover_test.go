@@ -323,6 +323,8 @@ type recoverTestGroups struct {
 	// the config group's key a RecoveryWrap gives the device, nil for none yet
 	key   *EvsRepoKey
 	phase SidecarRecoveryPhase
+	// how many of the next anchor checks gkm answers with a 503
+	unanswered int
 	// what each run of the check answered
 	anchorErrs []error
 	repos      []*GkmRecoveryRepo
@@ -338,6 +340,10 @@ func (self *recoverTestGroups) FetchRecoveryWraps(ctx context.Context, binding *
 
 func (self *recoverTestGroups) AnchorRecovery(ctx context.Context, args *GkmRecoverArgs) error {
 	self.calls = append(self.calls, "anchor")
+	if 0 < self.unanswered {
+		self.unanswered -= 1
+		return &GkmError{Status: http.StatusServiceUnavailable}
+	}
 	switch self.phase {
 	case SidecarRecoveryAnchored:
 		return nil

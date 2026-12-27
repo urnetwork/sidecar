@@ -132,10 +132,13 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 80, 89, []string{"80 support SupportFields"})
 	// Programs use field 90 for kinds 28 and 29 and reserve 91 to 119 (QD-1675).
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 90, 119, []string{"90 device_action DeviceActionFields"})
-	// A publish's version-6 sign-in fields (QD-1510), and a version-7 re-file's predecessor and publication (QD-1867).
+	// A publish's version-6 sign-in fields (QD-1510), a version-7 re-file's predecessor and publication (QD-1867),
+	// a version-9 mail category's site and the label a rotation replaces, and a version-10 request's one agent, its
+	// level and its limit.
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 120, 129, []string{"120 open_routes bool", "121 visitor_pays uint32",
-		"122 predecessor_grant_id bytes", "123 publish_generation bytes"})
-	if action.Fields().Len() != 41-4+17+1+1+2+2 {
+		"122 predecessor_grant_id bytes", "123 publish_generation bytes", "124 category_site string", "125 follows_label string",
+		"126 agent_id bytes", "127 agent_level uint32", "128 spend_limit_nano_usd uint64"})
+	if action.Fields().Len() != 41-4+17+1+1+2+2+2+3 {
 		t.Errorf("CanonicalAction holds %d fields", action.Fields().Len())
 	}
 	for number := protoreflect.FieldNumber(1); number <= 41; number++ {

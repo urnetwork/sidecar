@@ -41,6 +41,9 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 		phone.net.Fakes().Quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: tier, Limits: map[string]int64{}, StorageHosted: &hosted, StorageMoveOpen: tier != "free"})
 	}
 	limits("free", false)
+	// the api takes no log of a network whose storage is on its own devices (409 local_store). Without its refusal a phone
+	// that has yet to hear of its plan begins the log there, and then once more in its own store
+	phone.api.SetLocalStore(networkId, true)
 
 	// the network begins on the phone alone
 	running, err := phone.instance.AddSidecarIn(networkId, nil)
@@ -105,7 +108,6 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 	}
 
 	// the person pays for a plan that keeps its files with our servers, whose word on that follows the log's arrival
-	phone.api.SetLocalStore(networkId, true)
 	phone.api.SetStorageMoves(networkId, &sidecar.StorageServedMoves{Log: sidecar.StorageServedLogDevices, Files: sidecar.StorageServedFilesGo})
 	limits("pro", false)
 	adopted := func() bool {
@@ -129,6 +131,21 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 	t.Cleanup(end)
 	stops := make(chan *stopAt)
 	seen := map[string]bool{}
+	// what the phone's folder still has of the repo. Files go while it looks
+	left := func() (paths []string) {
+		_ = filepath.WalkDir(phone.directory, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.Type().IsRegular() && strings.Contains(path, sidecar.EvsKeyId(repoId)) {
+				paths = append(paths, path)
+			}
+			return nil
+		})
+		return paths
+	}
+	// a repo counts as moved in the phone's store only after its last barrier here. From then on the emptied store waits 20
+	// seconds, and then 10 minutes for requests that are still on their way (§11.12)
+	const emptiedWait = 20*time.Second + 10*time.Minute
+	var emptiedAt time.Time
+	waited := 0
 	sidecar.SetTestHooks(&sidecar.TestHooks{Barrier: func(name string, key string) {
 		if name != "storage_upgrade.barrier" {
 			return
@@ -177,6 +194,9 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 				continue
 			}
 			seen[at.key] = true
+			if strings.HasPrefix(at.key, string(sidecar.StorageMigrateBarrierFree)+" ") {
+				emptiedAt = phone.net.Clock().Now()
+			}
 			read(evs, "before.txt", at.key)
 			running.Close()
 			close(at.goOn)
@@ -207,6 +227,18 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 				t.Fatalf("the move ended at %s: %s", migration.Stage, migration.Error)
 			}
 			done = migration.State == sidecar.SidecarMigrationDone
+			if migration.Stage == sidecar.StorageMoveStageCleaning {
+				gone := done || len(left()) == 0
+				// read after the look, so that an early end can't pass for a late one
+				if wait := phone.net.Clock().Now().Sub(emptiedAt); wait < emptiedWait {
+					if gone {
+						t.Fatalf("the emptied store was gone %s after its last repo moved, before the %s", wait, emptiedWait)
+					}
+					waited += 1
+				}
+				// every file is with the hosted store by now, and only the wait is left. Not faster: see passTime
+				phone.net.Clock().Advance(300 * time.Millisecond)
+			}
 		}
 		pause("the move")
 	}
@@ -217,6 +249,10 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 		if !seen[string(barrier)+" "+repoId.String()] {
 			t.Errorf("the move of the phone's repo did not pass %s (%v)", barrier, seen)
 		}
+	}
+
+	if waited == 0 {
+		t.Error("the emptied store was never seen in its wait")
 	}
 
 	// everything is with the hosted store now, and nothing in the phone's folder
@@ -231,13 +267,8 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 	if versions := hostedVersions(); versions <= moved {
 		t.Fatalf("a write after the move left the hosted store at %d versions", versions)
 	}
-	if err := filepath.WalkDir(phone.directory, func(path string, entry fs.DirEntry, err error) error {
-		if err == nil && entry.Type().IsRegular() && strings.Contains(path, sidecar.EvsKeyId(repoId)) {
-			t.Errorf("the phone's folder still holds %s", path)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	for _, path := range left() {
+		t.Errorf("the phone's folder still holds %s", path)
 	}
 	stop()
 	if err := phone.instance.Restart(); err != nil {

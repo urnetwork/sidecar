@@ -24,6 +24,16 @@ A preset turns off every unit that a package enables at its installation, and `m
 
 The staged image check follows unit activation links, dependencies and alias drop-ins from the multi-user boot target. It checks the local-only socket policy and the measured boot service. Guest finalization records the locked package identities of the kernel, EFI stub, systemd, Dracut dispatcher and nft. The builder extracts the x86-64 fallback UKI from the raw image and checks its stub, kernel and verity root mapping. It requires a single gzip-compressed CPIO initramfs and checks the effective Dracut startup units, the locked dispatcher and nft binary, and the first Dracut command-line hook and firewall rules. It then renames the verified file to `ur-enclave.raw`. Release qualification exercises boot, firewall ordering and measurements on the Linux guest.
 
+## Run the agents' container on the built image
+
+`room-test.sh IMAGE KERNEL_PACKAGE TEST_PROGRAM` boots the image's kernel and root in a local VM with the core's own test
+program, and passes only where the container starts there with its firewall, overlay, scope, veth and filter, and holds
+what they promise. Run it for each new kernel package, systemd or nftables: no other check starts the container on them.
+The program is `CGO_ENABLED=0 go test -c -tags ur_enclave .` of the image's own commit. The same command in `cli/` makes
+the program for a second run, with `ROOM_TESTS='TestUrEnclaveEgressInTheRoom TestUrGatewayLookupsWhileTheFirstThreadIsApart'`
+in the environment: there the daemon's tun, firewall and routes go through every egress mode, and what a container and the
+host reach is asked in each. The gateway then names its caller while a thread of the program is in another network.
+
 ## The check tools of program templates
 
 A template's checks run in the agents' container with tools that the release pins (DESIGN-COMPUTE.md 41.8). The guest has each as one tar in `/usr/lib/ur/template-tools`, outside the container. The daemon compares its bytes with `programtemplates/tools.json`, which this commit's `ur` and apps carry, and unpacks it for one check alone. Only the broker's guests have them, since templates run nowhere else.

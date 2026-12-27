@@ -71,7 +71,7 @@ const urKeyStoreDirectoryName = "keystore"
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "daemon",
-		usage:   "  ur daemon [--auto-spawned | --unit] [--allow-older] [--app-ur=<path>] [--ephemeral] [--port=<port>] [--listen=<ip>...] [--mcp-evs-read-extension=<name>] [--cloud-boot=<cloud>]",
+		usage:   "  ur daemon [--auto-spawned | --unit] [--app-started] [--allow-older] [--app-ur=<path>] [--ephemeral] [--port=<port>] [--listen=<ip>...] [--mcp-evs-read-extension=<name>] [--cloud-boot=<cloud>]",
 		summary: "run the instance's daemon in the foreground",
 		run:     runUrDaemon,
 	})
@@ -173,6 +173,8 @@ type urNetworkStatus struct {
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// What other devices say of this one's copy of the network's log (status_witness.go), nil where nothing compares it.
+	Witness *urNetworkWitness `json:"witness,omitempty"`
 	// How far a new device's check of the network's log is, nil outside one.
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
@@ -182,6 +184,9 @@ type urNetworkStatus struct {
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
+	// Where in the log the removals stand that this device signed and no other device has shown that it holds
+	// (status_removals.go).
+	UnwitnessedRemovals []uint64 `json:"unwitnessed_removals,omitempty"`
 	// The optional lines of the compute policy that this build ignores, by name (attest_policy_optional.go).
 	PolicyIgnored []string `json:"policy_ignored,omitempty"`
 	// The network's first record and what an app's set-up page asks beside it (setNetworkStart): "" while its log was not
@@ -193,6 +198,8 @@ type urNetworkStatus struct {
 	RecoveryKeyHash string `json:"recovery_key_hash,omitempty"`
 	// The hash, in hex, of their newer code that others still have to sign, which doesn't count yet; "" for none.
 	RecoveryKeyWaiting string `json:"recovery_key_waiting,omitempty"`
+	// When the one that counts was made, in ms since the epoch; 0 for none and where that isn't known here.
+	RecoveryKeyMadeMs int64 `json:"recovery_key_made_ms,omitempty"`
 	// Where the first record would go: hosted, own, or "" while the plan isn't known or the store takes no log now.
 	NetworkStartStore string `json:"network_start_store,omitempty"`
 	// What is lost with this device alone: access, store, or "" for nothing known.
@@ -301,6 +308,9 @@ type urDaemonNetwork struct {
 	inApp bool
 	// daemon.end was called (cmd_install_daemon.go)
 	endedForGood atomic.Bool
+	// the URnetwork app started this daemon (--app-started), and its erase was asked for (app_daemon_left.go)
+	appStarted   bool
+	erasesLeft   atomic.Bool
 	supportLog   sidecar.SupportLogWriter
 	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
@@ -439,6 +449,8 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			IdleLocked: status.IdleLocked,
 			Generation: status.Generation,
 			IndexShare: status.IndexShare,
+			// empty where nothing here compares the log with another device's
+			UnwitnessedRemovals: status.UnwitnessedRevocations,
 			// one whose Sidecar has not looked since the keys came back says nothing of them
 			LostPassOpens:  status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
 			KeptDevices:    network.Sidecar.DaemonKeptDevices(),
@@ -446,6 +458,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			StorageStart:   string(network.Sidecar.StorageStart()),
 			UpdateRequired: network.Sidecar.UpdateRequired(),
 		}
+		networkStatus.Witness = newUrNetworkWitness(&status)
 		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
@@ -1044,12 +1057,17 @@ func urServiceUrlsFromHostTable(settings *sidecar.SidecarSettings) error {
 
 // Install both §16.5 registrations before enabling an optional agreement.
 // This completes before the first session can start.
-func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.McpCallSink, name string) error {
+// watches tells the sessions of the hosted networks' changes from here on, nil for none.
+func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.McpCallSink, name string, watches *urMcpWatches) error {
 	catalog := mcp.NewDaemonMcpCatalog(server, sink)
 	catalog.Install(server)
 	// every other row of the one catalog, listed and answering what it needs (DESIGN-MCP.md §51.4; D-AG-1)
 	mcp.InstallMcpCatalogPlaceholders(catalog, server)
-	mcp.NewDaemonMcpResources(ctx, server).Install()
+	resources := mcp.NewDaemonMcpResources(ctx, server)
+	resources.Install()
+	if watches != nil {
+		watches.serve(resources)
+	}
 	if name != "" {
 		return server.EnableEvsReadExtension(name)
 	}
@@ -1112,6 +1130,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return
 		}
 		cli.inApp.waitForLate()
+		if network != nil && network.erasesLeft.Load() {
+			runErr = errors.Join(runErr, daemon.EraseInstanceLeft(context.WithoutCancel(ctx), cli.instance, sidecar.SidecarActConfirmed))
+		}
 		if cli.beforeDaemonUnlock != nil {
 			cli.beforeDaemonUnlock(stateDirectory)
 		}
@@ -1119,6 +1140,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}()
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	unit, _ := options.Bool("--unit")
+	appStarted, _ := options.Bool("--app-started")
 	appUr, _ := options.String("--app-ur")
 	if appUr != "" {
 		if !filepath.IsAbs(appUr) {
@@ -1320,7 +1342,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network = &urDaemonNetwork{inApp: cli.inApp != nil, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+	network = &urDaemonNetwork{inApp: cli.inApp != nil, appStarted: appStarted && autoSpawned && !ephemeral, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
 		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, tuning: tunes}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
@@ -1332,7 +1354,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// the bridges and ur tun end with the daemon, the tun's routes removed, on every path Run returns by; each network's
 	// bridge is built over its config follower (daemon_config.go)
 	bridgeArgs := urBridgeDaemonArgsOf(cli.instance, log)
+	mcpWatches := &urMcpWatches{}
 	bridgeArgs.Build = newUrBridgeBuild(&urBridgeBuildArgs{
+		McpWatches:     mcpWatches,
 		StateDirectory: stateDirectory,
 		Listeners:      daemon.LocalListeners,
 		DaemonBridges:  network.sharedDaemonBridges,
@@ -1524,7 +1548,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		}
 	}
 	// §16.5's tools and resources keep recording W calls through ingest.
-	if err := installUrMcpCatalog(ctx, mcpServer, ingest, evsReadExtension); err != nil {
+	if err := installUrMcpCatalog(ctx, mcpServer, ingest, evsReadExtension, mcpWatches); err != nil {
 		daemon.Close()
 		return err
 	}

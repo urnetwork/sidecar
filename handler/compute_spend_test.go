@@ -708,6 +708,9 @@ func TestComputeReadRoutesRefuseBadQueries(t *testing.T) {
 		{label: "no month", handler: NewComputeStatementHandler(nil), query: url.Values{}},
 		{label: "a month of one digit", handler: NewComputeStatementHandler(nil), query: url.Values{"month": {"2026-1"}}},
 		{label: "a day for a month", handler: NewComputeStatementHandler(nil), query: url.Values{"month": {"2026-11-01"}}},
+		{label: "another part", handler: NewComputeStatementHandler(nil), query: url.Values{"month": {"2026-11"}, "part": {"rows"}}},
+		{label: "an empty part", handler: NewComputeStatementHandler(nil), query: url.Values{"month": {"2026-11"}, "part": {""}}},
+		{label: "a balance with something else", handler: NewComputeBalanceHandler(nil), query: url.Values{"with": {"charges"}}},
 		{label: "a breakdown by sidecar", handler: NewComputeSpendHandler(nil), query: url.Values{"by": {"sidecar"}}},
 	}
 	owner := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
@@ -771,6 +774,13 @@ func TestComputeSpendRouteRefusesWhatIsNoConsentedDevice(t *testing.T) {
 // A Member's reads are filtered to their member and a role that sees the network's to none; the charges route takes
 // the device's limit.
 func TestComputeReadRoutesFilterAMembersView(t *testing.T) {
+	// the lots alone are refused to a Member before any store is read: an empty list would read as no credit at all
+	var notSeen *ComputeApiRefusal
+	_, err := NewComputeStatementHandler(nil)(nil, context.Background(), testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER),
+		&ComputeApiRequest{Query: url.Values{"month": {"2026-11"}, "part": {ComputeStatementPartLots}}})
+	if !errors.As(err, &notSeen) || notSeen.Code != ComputeApiRefusalMayNotSee || notSeen.Status != http.StatusForbidden {
+		t.Errorf("a Member's lots: %v", err)
+	}
 	member := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	if memberId := computeApiViewMember(member); memberId == nil || *memberId != *member.MemberId {
 		t.Errorf("a Member's view is filtered to %v", memberId)

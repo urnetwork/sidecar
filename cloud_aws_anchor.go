@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A stack's trust anchors in IAM Roles Anywhere (D-ENC-21; DESIGN-COMPUTE.md §11.3's scope): one per device, its
 // source that device's own CA certificate, tagged ur:stack=<stack id>, so the stack's role, which trusts its issuer's

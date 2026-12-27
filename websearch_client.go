@@ -6,36 +6,40 @@
 //
 //  1. policy    the newest verified policy's search line under a current freshness ticket, and the catalog's
 //     search/parallel/<mode> at its price (WebSearchPolicy); else search_off, nothing sent
-//  2. budget    the device's own budget check holds the search's price first (WebSearchBudget, INFER's ledger), since a
+//  2. terms     our service asked, by GET /compute/terms, whether the network accepted the web search clause published now
+//     and whether its searches are open (websearch_terms.go): terms_required with the terms, search_off, or
+//     device_refused where it shows this device none; an answer that can't be had is unavailable. Before this passes nothing goes to the gateway, not even to ask the price,
+//     since the request for the price carries the question
+//  3. budget    the device's own budget check holds the search's price first (WebSearchBudget, INFER's ledger), since a
 //     query the broker then refuses has reached the gateway unpaid: insufficient_quota
-//  3. pace      at most DevicePaceCount searches a DevicePaceWindow from this device, taken before the budget's hold: a
+//  4. pace      at most DevicePaceCount searches a DevicePaceWindow from this device, taken before the budget's hold: a
 //     search past it waits its turn, at most half of AnswerTimeout, and is then refused rate_limited (device_limit.go;
 //     DESIGN-THIRD-PASS §53.6). One refused here, at the budget or for want of a window takes no place
-//  4. egress    a session on auto egress whatever the network's egress mode (R-SRCH-4), on an exit other than the last
+//  5. egress    a session on auto egress whatever the network's egress mode (R-SRCH-4), on an exit other than the last
 //     search's where the egress offers one (WebSearchDialer): DoH through it, the policy's host dialed pinned, TLS to
 //     that host alone, so a query goes nowhere but there; no egress answers unavailable
-//  5. request   POST /api/search, its JSON body objective (left out when empty), search_queries and mode alone, never
+//  6. request   POST /api/search, its JSON body objective (left out when empty), search_queries and mode alone, never
 //     session_id, advanced_settings, a location or a client model, with Content-Type, Accept-Encoding and a
 //     User-Agent naming ur and its version, nothing else
-//  6. offer     the 402's x402 v2 offer checked against the policy and the catalog (websearch_x402.go): bad_offer, unpaid
-//  7. admission a 32-byte nonce and a 16-byte request id drawn; {pay_to, nonce} sealed to searchsigner
+//  7. offer     the 402's x402 v2 offer checked against the policy and the catalog (websearch_x402.go): bad_offer, unpaid
+//  8. admission a 32-byte nonce and a 16-byte request id drawn; {pay_to, nonce} sealed to searchsigner
 //     (websearch_seal.go) and POST compute/v1/search/authorize with this device's unreported outcomes; a lost answer
 //     asked again with the same request id, attempt and sealed bytes, which the signer re-signs to the same bytes
-//  8. check     the answer opened under the device's own request and held to the same payee and value, its own nonce,
+//  9. check     the answer opened under the device's own request and held to the same payee and value, its own nonce,
 //     the fixed window of a minute near this device's clock, and a signature recovering to the policy's payer;
 //     else refused, counted, nothing paid
-//  9. paid      before it leaves, the query's BeforePay is told the payment's nonce and minute (the tool journals them);
+//  10. paid     before it leaves, the query's BeforePay is told the payment's nonce and minute (the tool journals them);
 //     then the same body, on the same connection, with x402 v2's payload base64 in the settings' header
-//  10. answer    read within AnswerTimeout of the paid retry leaving and AnswerMaxByteCount: search_id, results (url,
+//  11. answer    read within AnswerTimeout of the paid retry leaving and AnswerMaxByteCount: search_id, results (url,
 //     title, publish_date, excerpts), warnings, usage, session_id, and PAYMENT-RESPONSE's transaction where sent
-//  11. retries   a 402 after paying (the gateway lost its payee) takes the next attempt, a new nonce and its own hold
+//  12. retries   a 402 after paying (the gateway lost its payee) takes the next attempt, a new nonce and its own hold
 //     under the same request id, up to AttemptMaxCount; a 429 waits its Retry-After and goes again through the same
 //     exit, never another (§21.9), at most RateLimitedRetryCount times
-//  12. outcome   every search that reached its paid retry counts one class: ok, provider_error (an error or unreadable
+//  13. outcome   every search that reached its paid retry counts one class: ok, provider_error (an error or unreadable
 //     answer after payment), timeout (no answer within AnswerTimeout) or refused (the paid retry refused: a second
 //     402 past the last attempt, a payment error, a 429 past its retries); and so does an authorization refused at
 //     the check
-//  13. answer    WebSearchAnswer: the results, the raw answer's SHA-256, the nonce, the minute, the transaction and the
+//  14. answer    WebSearchAnswer: the results, the raw answer's SHA-256, the nonce, the minute, the transaction and the
 //     price, for the tool's stub
 //
 // The unpaid request and its paid retry share one connection, so both leave by one exit; one the gateway closes is
@@ -169,6 +173,7 @@ type WebSearchClientArgs struct {
 	Settings *WebSearchSettings
 	// Required.
 	Policy WebSearchPolicy
+	Terms  WebSearchTerms
 	Broker WebSearchBroker
 	Dialer WebSearchDialer
 	Budget WebSearchBudget
@@ -192,6 +197,7 @@ type WebSearchClientArgs struct {
 type WebSearchClient struct {
 	settings      *WebSearchSettings
 	policy        WebSearchPolicy
+	terms         WebSearchTerms
 	broker        WebSearchBroker
 	dialer        WebSearchDialer
 	budget        WebSearchBudget
@@ -211,8 +217,8 @@ type WebSearchClient struct {
 
 // A client over args.
 func NewWebSearchClient(args *WebSearchClientArgs) (*WebSearchClient, error) {
-	if args == nil || args.Policy == nil || args.Broker == nil || args.Dialer == nil || args.Budget == nil {
-		return nil, errors.New("web search client: a policy, a broker, a dialer and a budget")
+	if args == nil || args.Policy == nil || args.Terms == nil || args.Broker == nil || args.Dialer == nil || args.Budget == nil {
+		return nil, errors.New("web search client: a policy, the terms, a broker, a dialer and a budget")
 	}
 	settings := args.Settings
 	if settings == nil {
@@ -233,6 +239,7 @@ func NewWebSearchClient(args *WebSearchClientArgs) (*WebSearchClient, error) {
 	return &WebSearchClient{
 		settings:      settings,
 		policy:        args.Policy,
+		terms:         args.Terms,
 		broker:        args.Broker,
 		dialer:        args.Dialer,
 		budget:        args.Budget,
@@ -401,8 +408,8 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 	return run.search(ctx)
 }
 
-// query under the policy, at the catalog's price and held by the device's budget, ready to go but for its session; the
-// caller releases its first hold.
+// query under the policy and the network's terms, at the catalog's price and held by the device's budget, ready to go
+// but for its session; the caller releases its first hold.
 func (self *WebSearchClient) prepare(ctx context.Context, query *WebSearchQuery, mode string) (*webSearchRun, error) {
 	line, err := self.policy.Line(ctx)
 	if err != nil {
@@ -410,6 +417,9 @@ func (self *WebSearchClient) prepare(ctx context.Context, query *WebSearchQuery,
 	}
 	price, err := self.policy.Price(ctx, WebSearchEngineParallel, mode)
 	if err != nil {
+		return nil, err
+	}
+	if err := webSearchTermsHold(ctx, self.terms); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(&webSearchBody{Objective: query.Objective, SearchQueries: query.Queries, Mode: mode})

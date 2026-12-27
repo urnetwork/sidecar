@@ -80,6 +80,11 @@ func TestMailFindRunsOnTheReceiver(t *testing.T) {
 	if result, err := device.Find(ctx, &MailFindArgs{Text: "code"}); err != nil || !result.Limited || engine.last().Scope != SearchLatest {
 		t.Errorf("mail that no index covers: %+v, %v", result, err)
 	}
+	// what the receiver's search left out reaches the paired device, which must not say that nothing matches
+	engine.progress = SearchProgress{LeftOut: &SearchLeftOut{Text: true, BeforeMillis: 7, Unread: true}}
+	if result, err := device.Find(ctx, &MailFindArgs{Text: "code"}); err != nil || !result.Limited || result.LeftOut == nil || *result.LeftOut != *engine.progress.LeftOut {
+		t.Errorf("mail without an index: %+v, %v", result, err)
+	}
 	for name, args := range map[string]*MailFindArgs{
 		"no text": {Text: " "}, "a long text": {Text: strings.Repeat("a", 513)}, "a time before": {Text: "a", SinceMillis: -1}, "none": nil,
 		"no text of UTF-8": {Text: "\xff"},

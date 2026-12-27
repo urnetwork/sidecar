@@ -95,3 +95,57 @@ func TestListenersOwnersMatchOnAFakeLibprocTable(t *testing.T) {
 		t.Errorf("in a process that refuses this one: %+v", *refused)
 	}
 }
+
+// A source whose OS lists no process, and what its kernel says of one.
+type testRefusingOwnerSource struct {
+	*testOwnerSource
+	own    int
+	kernel map[int]string
+	uid    uint32
+	listed int
+}
+
+func (self *testRefusingOwnerSource) pids() []int {
+	self.listed += 1
+	return []int{}
+}
+
+func (self *testRefusingOwnerSource) self() int { return self.own }
+
+func (self *testRefusingOwnerSource) kernelName(pid int, uid uint32) string {
+	if uid != self.uid {
+		return ""
+	}
+	return self.kernel[pid]
+}
+
+// An app in its sandbox: its own sockets are found as ever, another program is named where the socket's record says one
+// process and the kernel still knows it as this user's, and nothing else is called a system program.
+func TestListenersOwnersWhereTheProcessesAreNotListed(t *testing.T) {
+	source := &testRefusingOwnerSource{
+		testOwnerSource: &testOwnerSource{processes: map[int]testOwnerProcess{900: {name: "the app", handles: []uint64{0x1}}}},
+		own:             900, kernel: map[int]string{400: "node", 401: "python3"}, uid: 501,
+	}
+	scanner := newListenersOwnerScanner(source, 501, 4096)
+	own, one, two, gone, other := testOwnerSocket(8080, 0x1, 501), testOwnerSocket(3000, 0x2, 501), testOwnerSocket(3001, 0x3, 501), testOwnerSocket(3002, 0x4, 501), testOwnerSocket(80, 0x5, 0)
+	// the app's own socket was used last by a helper of the system's
+	hints := map[uint64][]int32{0x1: {77, 77}, 0x2: {400, 400}, 0x3: {400, 401}, 0x4: {402, 402}, 0x5: {1, 1}}
+	for range 2 {
+		scanner.owners([]*ListenersSocket{own, one, two, gone, other}, hints)
+		if own.Owner != ListenersOwnerProgram || own.Pid != 900 || own.Program != "the app" {
+			t.Fatalf("its own: %+v", *own)
+		}
+		if one.Owner != ListenersOwnerProgram || one.Pid != 400 || one.Program != "node" {
+			t.Fatalf("one process: %+v", *one)
+		}
+		if two.Owner != ListenersOwnerUnknown || gone.Owner != ListenersOwnerUnknown || two.Program+gone.Program != "" {
+			t.Fatalf("two processes, and one that ended: %+v, %+v", *two, *gone)
+		}
+		if other.Owner != ListenersOwnerOtherUser {
+			t.Fatalf("another user's: %+v", *other)
+		}
+	}
+	if source.listed != 1 {
+		t.Fatalf("the list was asked for %d times", source.listed)
+	}
+}

@@ -2,14 +2,19 @@
 // grant, its method, path and body exactly the command run; ur-cli asks all for a Team command and auth_keys for v0's
 // key; ur admin members remove shows the plan, and on a yes the server's denial and then the MemberRevoke, which a no
 // never reaches, and which a member the server denied already still gets; the act method is a Confirm one, so MCP
-// and unconfirmed calls never reach it; ur admin idp add refuses a client secret before any consent; and an answer a
-// replay gave without its credential says how to make another.
+// and unconfirmed calls never reach it; ur admin idp add takes a client secret on the terminal alone and sends it
+// after the consent; and an answer a replay gave without its credential says how to make another.
 
 package cli
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"maps"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,6 +114,10 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	if err != nil || urcliCommandScope(login) != "auth_keys" {
 		t.Errorf("v0's key asks %s", urcliCommandScope(login))
 	}
+	// leaving a Team asks a scope that reaches nothing else
+	if scope := urcliCommandScope(&sidecar.AdminCommand{Method: "POST", Path: "/network/member-leave"}); scope != "member_leave" {
+		t.Errorf("leaving a Team asks %s", scope)
+	}
 
 	// a replay's answer carries no secret, which the server never keeps
 	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
@@ -130,7 +139,11 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 // Someone who waits for a paid seat is told from someone whose device waits to be let in, which an admin can do.
 func TestAdminMembersTellsWhoWaitsForASeat(t *testing.T) {
 	members := []map[string]any{}
-	for _, member := range []map[string]any{{"email": "in@example.com"}, {"email": "device@example.com", "pending": true}, {"email": "seat@example.com", "pending": true, "waiting_for_seat": true}} {
+	for _, member := range []map[string]any{
+		{"email": "in@example.com"}, {"email": "device@example.com", "pending": true}, {"email": "seat@example.com", "pending": true, "waiting_for_seat": true},
+		{"email": "out@example.com", "pending": true, "suspended": true},
+		{"email": "idp@example.com", "pending": true, "suspended": true, "removal_waits": true},
+	} {
 		member["member_id"], member["role"] = sidecar.NewId(), "member"
 		members = append(members, member)
 	}
@@ -140,8 +153,9 @@ func TestAdminMembersTellsWhoWaitsForASeat(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 3 || !strings.HasSuffix(lines[0], " in@example.com") || !strings.HasSuffix(lines[1], " device@example.com (pending)") ||
-		!strings.HasSuffix(lines[2], " seat@example.com (waits for a seat)") {
+	if len(lines) != 5 || !strings.HasSuffix(lines[0], " in@example.com") || !strings.HasSuffix(lines[1], " device@example.com (pending)") ||
+		!strings.HasSuffix(lines[2], " seat@example.com (waits for a seat)") || !strings.HasSuffix(lines[3], " out@example.com (suspended)") ||
+		!strings.HasSuffix(lines[4], " idp@example.com (suspended, and the removal waits for the admins)") {
 		t.Errorf("ur admin members prints %q", lines)
 	}
 }
@@ -401,19 +415,99 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 	}
 }
 
-// ur admin idp add refuses a client_secret IdP before any consent, so its secret never reaches the authorization URL
-// or the consent page, and takes no secret on its command line at all.
-func TestAdminIdpAddRefusesAClientSecretBeforeAnyConsent(t *testing.T) {
+// ur admin idp add takes a client secret on the terminal alone (decision 1451, which ended its refusal): with no
+// terminal, with nothing typed or with a secret on the command line there is no consent and no command.
+func TestAdminIdpAddTakesAClientSecretOnTheTerminalAlone(t *testing.T) {
 	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{}` })
-	cli, _, stderr := newTestUrCli("")
-	if code := cli.main(context.Background(), []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=c", "--client-auth=client_secret"}); code == urExitOk || len(*runs) != 0 {
-		t.Fatalf("a client_secret IdP: exit %d, %d runs", code, len(*runs))
+	secretRuns := 0
+	previous := urAdminRunSecretCommand
+	urAdminRunSecretCommand = func(context.Context, *urCli, *sidecar.AdminCommand, bool, *sidecar.AdminCommandSecret) ([]byte, error) {
+		secretRuns += 1
+		return []byte(`{}`), nil
 	}
-	if !strings.Contains(stderr.String(), "from the console") {
-		t.Errorf("the refusal: %s", stderr.String())
+	t.Cleanup(func() { urAdminRunSecretCommand = previous })
+	add := []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=c"}
+	for name, c := range map[string]struct {
+		arg string
+		tty func() (urTty, error)
+	}{
+		"no terminal":                  {arg: "--client-auth=client_secret", tty: func() (urTty, error) { return nil, errors.New("no terminal") }},
+		"nothing typed":                {arg: "--client-auth=client_secret", tty: func() (urTty, error) { return &testTty{lines: []string{""}}, nil }},
+		"a secret on the command line": {arg: "--client-secret=synthetic", tty: func() (urTty, error) { return &testTty{lines: []string{"synthetic"}}, nil }},
+	} {
+		cli, _, _ := newTestUrCli("")
+		cli.openTty = c.tty
+		if code := cli.main(t.Context(), append(slices.Clone(add), c.arg)); code == urExitOk || len(*runs) != 0 || secretRuns != 0 {
+			t.Errorf("%s: exit %d, %d and %d runs", name, code, len(*runs), secretRuns)
+		}
 	}
-	if code := cli.main(context.Background(), []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=c", "--client-secret=synthetic"}); code == urExitOk || len(*runs) != 0 {
-		t.Fatalf("a secret on the command line: exit %d, %d runs", code, len(*runs))
+}
+
+// ur admin idp add with a client secret, against a server of its own: the consented body holds the commitment alone,
+// the secret and its salt come beside it after the consent and match it, a lost answer sends the same again, a person
+// who does not agree sends nothing, and nothing ur prints or opens holds the secret or its salt.
+func TestAdminIdpAddSendsItsClientSecretAfterTheConsentAlone(t *testing.T) {
+	const clientSecret = "synthetic-idp-secret-4f1e"
+	for _, approve := range []bool{true, false} {
+		fake := newTestUrcliServer(t)
+		fake.dropCommandCount = 1
+		fake.commandPath, fake.scope = "/network/idp", "all"
+		fake.answer = map[string]any{"idp_id": sidecar.NewId()}
+		opened, sent, commitment := "", []string{}, ""
+		fake.checkCommand = func(r *http.Request, body []byte) {
+			sent = append(sent, r.Header.Values(sidecar.AdminCommandSecretHeader)...)
+			args := map[string]string{}
+			if err := json.Unmarshal(body, &args); err != nil {
+				t.Error(err)
+			}
+			commitment = args["client_secret_commitment"]
+			delete(args, "client_secret_commitment")
+			if want := map[string]string{"issuer": "https://idp.example", "client_id": "c", "client_auth": "client_secret"}; !maps.Equal(args, want) {
+				t.Errorf("the command's body holds %v beside the commitment", args)
+			}
+		}
+		terminal := installTestUrcliEnv(t, fake, approve)
+		newEnv := newUrcliEnv
+		newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
+			env, err := newEnv(cli)
+			if err == nil {
+				open := env.openBrowser
+				env.openBrowser = func(authorizationUrl string) error {
+					opened = authorizationUrl
+					return open(authorizationUrl)
+				}
+			}
+			return env, err
+		}
+		cli, stdout, stderr := newTestUrCli("")
+		tty := &testTty{lines: []string{clientSecret}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		code := cli.main(t.Context(), []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=c", "--client-auth=client_secret"})
+		if approve != (code == urExitOk) {
+			t.Fatalf("agreed %t: exit %d: %s", approve, code, stderr)
+		}
+		if !approve {
+			if len(sent) != 0 || fake.commandCount != 0 {
+				t.Errorf("a person who did not agree: %d secrets sent, %d commands", len(sent), fake.commandCount)
+			}
+		} else if len(sent) != 2 || sent[0] != sent[1] {
+			t.Errorf("%d secrets sent, want the same with each of two attempts", len(sent))
+		} else if secret, err := sidecar.ParseAdminCommandSecret(sent[0]); err != nil || string(secret.Secret()) != clientSecret || !secret.Matches(commitment) {
+			t.Errorf("the secret sent is not the one the command commits to: %v", err)
+		}
+		if !strings.Contains(opened, "client_secret_commitment") {
+			t.Error("the authorization URL commits to no secret")
+		}
+		shown := opened + stdout.String() + stderr.String() + terminal.String() + tty.written.String()
+		hidden := []string{clientSecret, base64.RawURLEncoding.EncodeToString([]byte(clientSecret))}
+		for _, header := range sent {
+			hidden = append(hidden, header, header[:40])
+		}
+		for _, text := range hidden {
+			if strings.Contains(shown, text) {
+				t.Error("ur shows the client secret or its salt")
+			}
+		}
 	}
 }
 

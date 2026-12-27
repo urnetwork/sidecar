@@ -106,7 +106,7 @@ const aclDecisionSkewMs = int64(60 * 1000)
 const aclGrantIdDomain = "urnetwork-sidecar-v1/grant"
 
 // The spend check is not installed, so no decision spends (MCP-M3-03).
-var ErrAclSpendCheckUnbuilt = fmt.Errorf("%w: §16.6's spend check is not installed", ErrConfigRuleMissing)
+var ErrAclSpendCheckUnbuilt = fmt.Errorf("%w: the check of a spent approval is not installed", ErrConfigRuleMissing)
 
 // grant_id = SHA-256("urnetwork-sidecar-v1/grant" || approval_id || payload_sha256), which an approval fixes, so one
 // approval activates at most one grant (§8.8, D-MCP-12's AD2).
@@ -312,6 +312,8 @@ func aclGrantFoldOf(body *aclGrantBody, endMs int64) (*aclGrantFold, error) {
 	// the rule's src: the subject, or for a share's inbound half the other network (QD-820)
 	atomId := AclDerivedAtom(AclDerivedAtomSidecar, ask.Subject.Bytes())
 	atom := &protocol.AclAtom{Atom: atomId.Bytes(), SidecarIds: [][]byte{ask.Subject.Bytes()}}
+	// an inbound half's asker, who answers for the other network's way in while the grant stands (judgeShareMakers)
+	var maker []byte
 	if ask.share() {
 		outbound, err := ask.shareHalf()
 		if err != nil {
@@ -320,6 +322,7 @@ func aclGrantFoldOf(body *aclGrantBody, endMs int64) (*aclGrantFold, error) {
 		if !outbound {
 			atomId = AclDerivedAtom(AclDerivedAtomNetwork, ask.ShareNetworkId.Bytes())
 			atom = &protocol.AclAtom{Atom: atomId.Bytes(), NetworkIds: [][]byte{ask.ShareNetworkId.Bytes()}}
+			maker = ask.Subject.Bytes()
 		}
 	}
 	fold := &aclGrantFold{
@@ -331,7 +334,8 @@ func aclGrantFoldOf(body *aclGrantBody, endMs int64) (*aclGrantFold, error) {
 			PortsLimited: 0 < len(ask.Ports) || 0 < len(action.Action.GetSealedDetail()),
 			Expires:      endMs,
 			// the requests rule the action names, the only one MatchAclRequest asks
-			SourceRuleId: bytes.Clone(ask.RuleId),
+			SourceRuleId:   bytes.Clone(ask.RuleId),
+			MakerSidecarId: maker,
 		},
 		atom:          atom,
 		retainUntilMs: aclGrantRetainUntilMs(body.decisions),
@@ -496,7 +500,7 @@ func (self *AclState) grantTouches(ask *AclGrantAsk, action *protocol.CanonicalA
 			socket := aclSocketTarget{tokenPaths: target.GetSocketTokens()}
 			for i := range self.sidecars {
 				listener := &self.sidecars[i]
-				if listener.hardDeny(nowMs) == 0 && self.sidecarListensOnTarget(listener, &socket, nowMs) {
+				if self.logDeny(listener, nowMs) == 0 && self.sidecarListensOnTarget(listener, &socket, nowMs) {
 					touch(listener)
 				}
 			}

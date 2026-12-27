@@ -12,6 +12,8 @@
 //	listen, publish, forward, route, device_access, network_share, access
 //	                  a grant in force that a request asked for: of a device of the person's, or one whose request this
 //	                  device reads                                            by its GrantRevoke
+//	expose, egress, group_address, spending_limit
+//	                  what the person starts at one computer: standing_approvals_start.go
 //
 // What stands is read from what enforces it, never from the log of approvals alone, so a yes whose effect ended by itself
 // or elsewhere isn't listed. The log adds who asked, on which device the yes was given and when.
@@ -23,9 +25,8 @@
 // Only the person reads the list or ends anything in it: a program that acts as itself is refused here, and an agent's
 // process by the daemon's rows (standing_approvals_daemon.go).
 //
-// Not in the list, and ended elsewhere: an invite, which no approval gives today (the team's page, ur admin members); a
-// raised budget (the compute settings); what a device lets out, and a subnet or a port it exposes (its bridge's page, on
-// that device, which alone can withdraw them); an enclave's direct egress (the enclave's page); a write to an agent's
+// Not in the list, and ended elsewhere: an invite, which no approval gives today (the team's page, ur admin members); an
+// enclave's direct egress (the enclave's page); a gateway grant's higher limit (its own page); a write to an agent's
 // settings, which is over once it ran; and mail to a server that can't be authenticated, which no app asks for yet.
 //
 // Safe for concurrent use.
@@ -151,6 +152,11 @@ type StandingApproval struct {
 	// The device it was given for, and that device's name.
 	SidecarId   Id     `json:"sidecar_id"`
 	SidecarName string `json:"sidecar_name,omitempty"`
+	// The agent whose spending limit it raised, and the limit's period (StandingApprovalPeriod*).
+	ForAgentId *Id    `json:"for_agent_id,omitempty"`
+	Period     string `json:"period,omitempty"`
+	// The way out that a device was given: none, or exits, through devices of the network.
+	EgressMode string `json:"egress_mode,omitempty"`
 	// The device that access goes to.
 	TargetId   *Id    `json:"target_id,omitempty"`
 	TargetName string `json:"target_name,omitempty"`
@@ -212,6 +218,8 @@ type StandingApprovalTakenBack struct {
 	Approval *StandingApproval `json:"approval"`
 	// It ended, and the history doesn't say so yet: the cancel couldn't be filed.
 	Untold bool `json:"untold,omitempty"`
+	// It stands until the person says yes to this request, which its end asks for (standing_approvals_start.go).
+	AsksId *Id `json:"asks_id,omitempty"`
 }
 
 // The kinds of one enforcing store: how what stands is read there, and how one of its rows ends.
@@ -242,6 +250,8 @@ type StandingApprovals struct {
 	sources  []*standingApprovalSource
 	// files an approval's cancel by this device
 	cancel func(ctx context.Context, approvalId Id) error
+	// runs again once the person said yes to approvalId, nil where nothing waits here
+	whenApproved func(approvalId Id, again func(ctx context.Context) error)
 	// the member this device may take back for, or why it may take nothing back
 	standing func() (Id, error)
 	names    func() map[Id]string
@@ -257,6 +267,9 @@ func standingApprovalListedKind(action *protocol.CanonicalAction) (StandingAppro
 		return StandingApprovalTemplate, true
 	}
 	if kind, ok := StandingApprovalKindOf(action); ok {
+		return kind, true
+	}
+	if kind, ok := standingApprovalStartKind(action); ok {
 		return kind, true
 	}
 	kind := SidecarActionKind(action.GetKind())
@@ -396,7 +409,19 @@ func (self *StandingApprovals) TakeBack(ctx context.Context, id string, origin S
 	end := standingApprovalEndsByCancel
 	if source.end != nil {
 		if end, err = source.end(ctx, approval, check); err != nil {
-			return nil, err
+			asksId := standingApprovalAsks(err)
+			if asksId == nil {
+				return nil, err
+			}
+			if self.whenApproved != nil {
+				self.whenApproved(*asksId, func(laterCtx context.Context) error {
+					// as the person's own act, which it was
+					_, err := self.TakeBack(carryPersonStart(ctx, laterCtx), id, origin, check)
+					return err
+				})
+			}
+			taken.AsksId = asksId
+			return taken, nil
 		}
 	}
 	if end == standingApprovalEndedTold {
@@ -438,6 +463,8 @@ func standingApprovalDescribe(approval *StandingApproval, fact *standingApproval
 	case StandingApprovalTemplate:
 		approval.Action = approvalKindName(SidecarActionKind(action.GetKind()))
 		approval.Name = cmp.Or(action.GetHost(), action.GetDnsName(), action.GetPath(), action.GetAlias())
+	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit:
+		standingApprovalDescribeStart(approval, fact)
 	default:
 		standingApprovalDescribeGrant(approval, action)
 	}
@@ -648,28 +675,35 @@ func (self *StandingApprovals) grants(selfId Id, engine func() (*AclEngine, erro
 			approvals := []*StandingApproval{}
 			for i := range state.rules {
 				rule := &state.rules[i]
-				if len(rule.row.GetSourceRuleId()) == 0 || !rule.activeAt(nowMs) {
+				if len(rule.row.GetSourceRuleId()) == 0 || !rule.standsAt(nowMs) {
 					continue
 				}
 				subjectId, single := state.grantSubject(rule)
 				subject := state.sidecarState(subjectId)
 				grantId := hex.EncodeToString(rule.row.GetRuleId())
 				named := keyFacts[grantId]
-				mine := single && subject != nil && subject.hasOwner && own.hasOwner && subject.owner == own.owner
+				// another network's way in is its asker's, who may be no admin now, and every admin's to see (§17.9)
+				lets := rule.makerId != (Id{})
+				if lets {
+					subjectId = rule.makerId
+					subject, single = state.sidecarState(subjectId), true
+				}
+				mine := single && subject != nil && subject.hasOwner && own.hasOwner && subject.owner == own.owner || lets && aclSignerAdmin(own)
 				if len(named) == 0 && !mine {
 					continue
 				}
 				// a request says what it asked for, a rule only what it allows
-				approval := standingFactsApproval(standingApprovalGrantKind(0 < len(rule.networkTargets), standingApprovalRuleActions(rule)), named)
+				approval := standingFactsApproval(standingApprovalGrantKind(lets || 0 < len(rule.networkTargets), standingApprovalRuleActions(rule)), named)
 				if len(named) == 0 {
 					approval.SidecarId = subjectId
 					standingApprovalDescribeRule(approval, rule)
+					approval.NetworkId = state.shareRuleNetwork(rule)
 				}
 				approval.Id = standingApprovalId(approval.Kind, grantId)
 				approval.ExpiresMs = rule.expiresMs
 				// §8.8: the grant's subject, one who may approve it, or an admin
 				if !aclSignerAdmin(own) && !state.grantSubjectIs(rule, selfId) && !state.grantApprover(rule, own, now.UnixMilli()) {
-					if approval.AdminEnds = !single; single {
+					if approval.AdminEnds = lets || !single; !approval.AdminEnds {
 						approval.EndsOn = &subjectId
 					}
 				}
@@ -686,6 +720,26 @@ func (self *StandingApprovals) grants(selfId Id, engine func() (*AclEngine, erro
 			return standingApprovalEnded, revoke(ctx, grantIdBytes, check)
 		},
 	}
+}
+
+// The other network of a share's grant: the one an inbound half lets in, or an outbound half reaches. Nil for any other
+// rule.
+func (self *AclState) shareRuleNetwork(rule *aclRule) *Id {
+	if len(rule.networkTargets) == 1 {
+		networkId := rule.networkTargets[0]
+		return &networkId
+	}
+	if rule.makerId == (Id{}) {
+		return nil
+	}
+	for _, atomIndex := range rule.srcAtoms {
+		if atomRow := self.atomRow(atomIndex); atomRow != nil && len(atomRow.GetNetworkIds()) == 1 {
+			if networkId, err := IdFromBytes(atomRow.GetNetworkIds()[0]); err == nil {
+				return &networkId
+			}
+		}
+	}
+	return nil
 }
 
 // What a rule allows, in the actions' order.

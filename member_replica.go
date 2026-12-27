@@ -35,6 +35,7 @@ type MemberReplica struct {
 	hints          *GkmHints
 	upkeep         *GkmUpkeep
 	removeRecovery func()
+	removeRevoke   func()
 	follower       *SidecarConfigFollower
 	closeOnce      sync.Once
 
@@ -117,8 +118,15 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 		replica.Close()
 		return nil, err
 	}
+	// an app's composition adds the replica's evs component itself; a page that is a full device has none to do it
+	var attach func(*MemberReplica) error
 	if join != nil && join.attach != nil {
-		if err := join.attach(replica); err != nil {
+		attach = join.attach
+	} else if pageConfigWrites {
+		attach = (*MemberReplica).attachEvs
+	}
+	if attach != nil {
+		if err := attach(replica); err != nil {
 			replica.Close()
 			return nil, err
 		}
@@ -253,6 +261,9 @@ func (self *MemberReplica) Close() {
 		if self.evs != nil {
 			self.evs.Close()
 		}
+		if self.removeRevoke != nil {
+			self.removeRevoke()
+		}
 		if self.removeRecovery != nil {
 			self.removeRecovery()
 		}
@@ -361,6 +372,8 @@ func (self *MemberReplica) open() error {
 	keys.GkmGroupClient = group
 	self.group = group
 	self.installRecovery(group)
+	// a device or person removed here loses the keys at once (identity_revoke_group.go)
+	self.removeRevoke = running.InstallGroupRevokeEffects(group)
 	group.AttachHints(self.ctx, self.hints)
 	args, err := running.EvsClientArgs(keys, self.verifiedConfig, nil)
 	if err != nil {
@@ -376,6 +389,8 @@ func (self *MemberReplica) open() error {
 	// a move while the clients took their endpoints: each takes the newest store the listener heard
 	self.keepStoreClients(moves, nil, self.evs)
 	running.BindEvsFormat2(self.evs)
+	// a new file is versioned as the repo's, the network's or the platform's rules say
+	running.BindEvsVersioningRules(self.evs)
 	self.evs.EnablePrefixRules(running.EvsPrefixRulesArgs())
 	running.BindMemberSearch(self.ctx, func() (*EvsClient, error) {
 		evs := self.Evs()

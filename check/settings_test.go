@@ -270,8 +270,27 @@ func defaultCheckSettings() *checkSettings {
 		sidecarPageMaxSegmentCount:   100000,
 		sidecarPageGateMarginPercent: 10,
 		sidecarPagePrograms: []*sidecarPageProgram{
-			{name: "sidecar-store.wasm", target: "build_sidecar_store_wasm", measuredByteCount: 39088098},
-			{name: "sidecar-proof.wasm", target: "build_sidecar_proof_wasm", measuredByteCount: 3837930},
+			{name: "sidecar-store.wasm", target: "build_sidecar_store_wasm", measuredByteCount: 39088098, ownFunctions: []string{
+				sidecarBasePath + "/storageengines.",
+				sidecarBasePath + "/evsservice.",
+				sidecarBasePath + "/gkmservice.",
+			}},
+			{name: "sidecar-proof.wasm", target: "build_sidecar_proof_wasm", measuredByteCount: 3837930, ownFunctions: []string{
+				sidecarBasePath + "/smtpproof.ProveEncodedPart",
+				sidecarBasePath + "/zk/vole.Prove",
+			}},
+			{name: "sidecar-tuning.wasm", target: "build_sidecar_tuning_wasm", measuredByteCount: 19992994, ownFunctions: []string{
+				sidecarBasePath + "/tuning.NewTuner",
+				sidecarBasePath + "/tuning.CheckClaim",
+				sidecarBasePath + "/tuning.ServeProgram",
+				sidecarBasePath + "/bench.Check",
+			}},
+			{name: "sidecar-cloud.wasm", target: "build_sidecar_cloud_wasm", measuredByteCount: 32116314, ownFunctions: []string{
+				// not its constructor, whose name begins the one of the page's own side of it, NewCloudProgramPage
+				sidecarBasePath + ".(*CloudProgram).",
+				sidecarBasePath + ".(*CloudGcpAdapter).",
+				sidecarBasePath + ".(*cloudAwsAdapter).",
+			}},
 		},
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",

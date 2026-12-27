@@ -153,6 +153,7 @@ config_rights.go
 config_rows_only.go
 config_seal.go
 config_settings.go
+config_share_renewal.go
 config_state.go
 config_state_at.go
 config_unrecorded.go
@@ -203,6 +204,7 @@ evs_log_reply.go
 evs_log_transcript.go
 evs_merkle.go
 evs_mirror_layout.go
+evs_moved_refs.go
 evs_moved_statement.go
 evs_name.go
 evs_padme.go
@@ -215,6 +217,8 @@ evs_proof.go
 evs_push_record.go
 evs_push_time.go
 evs_read.go
+evs_read_access.go
+evs_read_along.go
 evs_read_extension.go
 evs_reconstruct.go
 evs_record.go
@@ -288,6 +292,7 @@ identity_authority.go
 identity_binding.go
 identity_committer.go
 identity_credential.go
+identity_deleted_question_extension.go
 identity_devices.go
 identity_erase_extension.go
 identity_extension.go
@@ -302,6 +307,7 @@ identity_remove_api.go
 identity_revoke_cloud.go
 identity_revoke_device.go
 identity_revoke_keep_other.go
+identity_revoke_loses.go
 identity_revoke_plan.go
 identity_revoke_read.go
 identity_revoke_self.go
@@ -336,6 +342,8 @@ mls_treekem.go
 mls_treemath.go
 model_tiers.go
 monitor.go
+network_shares_none.go
+presence_act_signs.go
 protocol/acl.pb.go
 protocol/attest.pb.go
 protocol/config.pb.go
@@ -362,6 +370,7 @@ record_action_build.go
 record_action_kinds.go
 record_action_rules.go
 record_approval_log.go
+record_approval_retired.go
 record_batch.go
 record_body.go
 record_chain.go

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -192,6 +193,18 @@ func (self *testMcpCalendarAuthority) ConfigWriter(sidecarId sidecar.Id, memberI
 
 func (self *testMcpCalendarAuthority) ApprovalCapable(sidecarId sidecar.Id) bool {
 	return false
+}
+
+func (self *testMcpCalendarAuthority) Browser(sidecarId sidecar.Id) bool {
+	return false
+}
+
+func (self *testMcpCalendarAuthority) PresenceKey(keyId []byte, sidecarId sidecar.Id, memberId sidecar.Id, at time.Time) *bridge.KeyRow {
+	return nil
+}
+
+func (self *testMcpCalendarAuthority) NetworkId() sidecar.Id {
+	return sidecar.Id{}
 }
 
 // The root's disclosure check over the fixture's policy, nothing acknowledged: the person's scope on a member device,

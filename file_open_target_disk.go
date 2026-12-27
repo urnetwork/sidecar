@@ -215,3 +215,6 @@ func (self *fileWorkspaceTarget) external(ctx context.Context, base *fileEditorV
 	}
 	return self.read(ctx, base.path)
 }
+
+// A folder stays when a session ends as its repositories say (harnessFolderUnsaved), whatever the person has a copy of.
+func (self *fileWorkspaceTarget) handedOut(name string, data []byte) {}

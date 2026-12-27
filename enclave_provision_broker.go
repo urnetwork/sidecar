@@ -1,7 +1,7 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The room host (DESIGN-COMPUTE §4.7, §11.7, §11.11; QD-1632, QD-1698): what a person's own device brings to an enclave
-// that URnetwork's broker starts for it, on every computer and phone that opens a Sidecar. It is installed where nothing
+// that URnetwork's broker starts for it, on every computer, phone and browser that opens a Sidecar. It is installed where nothing
 // else provides an enclave (EnclaveClientSettings.Rooms), and offers a machine only while two sides both say so:
 //
 //	offered   the server's price list names a seller this build knows, with its shape and price (GET /compute/tiers,
@@ -42,15 +42,17 @@ type enclaveRoomHost struct {
 	client *EnclaveClient
 	store  *EnclaveSettingsStore
 	gate   *ComputePolicyGate
+	// the acts on an enclave's egress, and the filer that they file through (enclave_provision_broker_egress.go)
+	egress *EnclaveEgress
+	filer  *BridgeFiler
 }
 
 var _ EnclaveProvisionSource = (*enclaveRoomHost)(nil)
-var _ ProgramTemplateProvider = (*enclaveRoomHost)(nil)
 var _ EnclaveStartAuthority = (*enclaveRoomHost)(nil)
 var _ enclavePredecessorHost = (*enclaveRoomHost)(nil)
 var _ enclaveIncarnationHost = (*enclaveRoomHost)(nil)
 
-// Lets provisionHost build the room host, which a browser's build has no part for.
+// Lets provisionHost build the room host, in ur.io's page too.
 func init() {
 	provisionEnclaveRooms = newEnclaveRoomHost
 }
@@ -73,7 +75,11 @@ func newEnclaveRoomHost(device *Sidecar) (EnclaveProvisionSource, *EnclaveLifecy
 	if err != nil {
 		return nil, nil, err
 	}
-	host := &enclaveRoomHost{device: device, client: client, store: store, gate: gate}
+	egress, filer, err := newEnclaveRoomEgress(device, store)
+	if err != nil {
+		return nil, nil, err
+	}
+	host := &enclaveRoomHost{device: device, client: client, store: store, gate: gate, egress: egress, filer: filer}
 	keeper := &EnclaveKeeper{Store: store, Clock: device.clock, Observe: host.observe, RevokeLost: host.revokeEnded}
 	return host, &EnclaveLifecycle{
 		Sidecar: device, Store: store, Keeper: keeper, DecideRemoval: host.Decide,
@@ -442,12 +448,7 @@ func (self *enclaveRoomHost) observe(ctx context.Context, target EnclaveLifecycl
 	})
 	if ended || view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_STOPPING {
 		stop, known := self.stopOf(ctx, target, place)
-		facts.Stop = stop
-		// the broker alone knows that the balance ended a room. A person's or a run's stop in the record stands
-		// before it, and a record that can't be read leaves the cause open, so nothing starts again unasked
-		if known && stop.Cause == "" && view.GetFailure() == EnclaveFailureBalance {
-			facts.Stop = EnclaveStopRecord{Cause: EnclaveStopBalance}
-		}
+		facts.Stop = enclaveStopWithBroker(view, stop, known)
 	}
 	if facts.Stop.Cause == EnclaveStopBalance {
 		facts.BalanceReady = self.balanceReady(ctx)
@@ -522,6 +523,19 @@ func enclaveRecordedStop(entries []*RecordReadEntry, target EnclaveLifecycleTarg
 				stop = EnclaveStopRecord{Cause: EnclaveStopRun, RunId: runId, Tainted: body.GetCauseRunTainted()}
 			}
 		}
+	}
+	return stop
+}
+
+// Why a room ended: the record's word, and what the broker alone knows. A standing hold is why nothing starts, whoever
+// stopped the room before it. That the balance ended one counts only behind a record that could be read and names no
+// other cause, so nothing starts again unasked.
+func enclaveStopWithBroker(view *protocol.EnclaveView, stop EnclaveStopRecord, known bool) EnclaveStopRecord {
+	switch {
+	case view.GetFailure() == EnclaveFailureHold:
+		return EnclaveStopRecord{Cause: EnclaveStopHold}
+	case view.GetFailure() == EnclaveFailureBalance && known && stop.Cause == "":
+		return EnclaveStopRecord{Cause: EnclaveStopBalance}
 	}
 	return stop
 }
@@ -626,6 +640,9 @@ func (self *enclaveRoomHost) inspect(ctx context.Context, enclaveId Id, incarnat
 		return nil, err
 	}
 	view, err := self.client.Get(ctx, enclaveId)
+	if enclaveRoomUnknown(err) || err == nil && view.GetIncarnation() < incarnation {
+		return nil, errors.Join(ErrEnclaveSettingsUnavailable, errEnclaveUnplaced)
+	}
 	if err != nil {
 		return nil, errors.Join(ErrEnclaveSettingsUnavailable, err)
 	}
@@ -640,19 +657,14 @@ func (self *enclaveRoomHost) inspect(ctx context.Context, enclaveId Id, incarnat
 	switch view.GetState() {
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPING, protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED:
 		known := true
+		var stop EnclaveStopRecord
 		if state.SidecarId != nil {
-			var stop EnclaveStopRecord
 			target := EnclaveLifecycleTarget{EnclaveId: enclaveId, SidecarId: *state.SidecarId, Incarnation: incarnation}
 			stop, known = self.stopOf(ctx, target, place)
-			inspection.StopCause = string(stop.Cause)
 		}
-		if inspection.StopCause == "" && known {
-			switch view.GetFailure() {
-			case EnclaveFailureBalance:
-				inspection.StopCause = string(EnclaveStopBalance)
-			case EnclaveFailureLost:
-				inspection.StopCause = string(EnclaveStopLoss)
-			}
+		inspection.StopCause = string(enclaveStopWithBroker(view, stop, known).Cause)
+		if inspection.StopCause == "" && known && view.GetFailure() == EnclaveFailureLost {
+			inspection.StopCause = string(EnclaveStopLoss)
 		}
 	}
 	return inspection, nil

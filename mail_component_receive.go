@@ -97,6 +97,14 @@ func (self *mailReceiverLookups) strictChain(ctx context.Context, root string, s
 	return dnsWatchStrictChain(ctx, self.validator, self.platformZones, root, self.clock, sniHost, recipientDomains, spkiSha256)
 }
 
+// Whether the Community store this device's mail goes into has no room. The one receiver is the store's holder, whose
+// own cap answers (D-MAIL-18). One that has just stopped being it, and serves until its next re-list
+// (mail_receiver_community.go), deposits with the new holder: that holder's refusal of this device's changes answers.
+func (self *Sidecar) mailStoreFull() bool {
+	state := self.StorageStatus()
+	return mailCommunityStorage(state) && state.Full
+}
+
 // A receiver factory over sidecar.
 func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 	return func(args *mailReceiverFactoryArgs) (*MailReceiver, func(), error) {
@@ -178,12 +186,8 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 				}
 				return MailZone{Root: canonicalNetworkLabelRoot(zone.Root), Net: zone.Label}.Domain(), nil
 			},
-			Status: args.Api.MailStatus,
-			// on Community the store's bytes are its holder's: its cap answers full (D-MAIL-18)
-			StoreFull: func() bool {
-				state := sidecar.StorageStatus()
-				return mailCommunityStorage(state) && state.Full
-			},
+			Status:    args.Api.MailStatus,
+			StoreFull: sidecar.mailStoreFull,
 			// the holder's cap alone once the mail repos are its store's: api's storage_full is the hosted store's,
 			// true in a chosen downgrade's grace for the repos it holds read-only (mail_grace.go)
 			StoreOwnsFull: func() bool {
@@ -215,6 +219,13 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 				}
 				return listener, nil
 			},
+			Decisions: func() MailReceiverDecisions {
+				gate, err := sidecar.ApprovalGate()
+				if err != nil {
+					return nil
+				}
+				return gate.Inbox()
+			},
 			Keys:      sidecar.MailReceiverKeys(),
 			Publisher: newMailReceiverDnsPublisher(dns, sidecar.Sign, networkId, identity.SidecarId, args.Clock),
 			Names: func(ctx context.Context) ([]string, error) {
@@ -238,11 +249,12 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			Admit: func(ctx context.Context, metadata []byte, spkiSha256 []byte) bool {
 				return strict.AdmitMetadata(ctx, metadata, receive.Session.IngressMaxByteCount, spkiSha256)
 			},
-			Community:   newMailSidecarReceiverCommunity(sidecar, identity.SidecarId),
-			TlsSettings: sidecar.settings.Tls,
-			Clock:       args.Clock,
-			Log:         args.Log,
-			Settings:    receive.Receiver,
+			Community:         newMailSidecarReceiverCommunity(sidecar, identity.SidecarId),
+			YieldsToReceivers: args.YieldsToReceivers,
+			TlsSettings:       sidecar.settings.Tls,
+			Clock:             args.Clock,
+			Log:               args.Log,
+			Settings:          receive.Receiver,
 		})
 		if err != nil {
 			closeParts()
@@ -305,6 +317,22 @@ func newMailSidecarReceiverCommunity(sidecar *Sidecar, sidecarId Id) *MailReceiv
 		},
 		Alarm: func(reason SidecarMailReceiverAlarm, sidecarId Id) {
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventMailReceiverAlarm, SidecarId: &sidecarId, MailReceiverAlarm: reason})
+		},
+		InBrowser: func(sidecarId Id) bool {
+			authority, ok := sidecar.authority().(*ConfigAuthority)
+			if !ok {
+				return false
+			}
+			state := authority.client.State()
+			return state != nil && state.SidecarRow(sidecarId).GetCapabilities()&configCapabilityBrowser != 0
+		},
+		Granted: func() bool {
+			client, ok := sidecar.mail.Load().(*MailClient)
+			if !ok {
+				return false
+			}
+			binding, _, err := client.bound()
+			return err == nil && client.mayReceive(binding)
 		},
 		Settings: settings,
 	}

@@ -18,6 +18,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -309,6 +310,91 @@ func TestAclGateResumesAboveItsPinAfterRetention(t *testing.T) {
 	cache.Changed(net.networkId)
 	if load := aclGateTestNextLoad(t, loads); load.err != nil || !proto.Equal(load.pin, net.log.Pin()) {
 		t.Fatalf("entry after the restored base: %+v, %v", load.pin, load.err)
+	}
+}
+
+// A gate that starts at a base holds every device to its own key, the first device's or another's: before the base, in the
+// base's tail and after it, while it runs and when it starts anew. So the next base's rows are the gate's own too.
+func TestAclGateStartedAtABaseTakesWhatEachDeviceSigned(t *testing.T) {
+	net, tag, _ := newTestConfigTagNet(t)
+	member, laptop := net.consentedMember("ann")
+	delegation := net.delegate(net.owner, "ci", []Id{tag}, 5, net.timeMs+testConfigHourMs)
+	fold := func() {
+		t.Helper()
+		if verdict := net.fold(net.owner, net.n, net.log.State().Base().GetConfigVersion()+1); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+	}
+	admit := func(label string) testConfigDevice {
+		t.Helper()
+		device := net.device(label, member)
+		net.admitDevice(laptop, device, 0)
+		return device
+	}
+	fold()
+	phone, agent := admit("ann phone"), net.device("ci agent", Id{})
+	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.agentAdmission(delegation, agent, true, net.timeMs+testConfigHourMs)); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+
+	source := newAclGateTestSource()
+	same := func(what string, cache *AclGateCache, loads chan aclGateTestLoad) *ConfigState {
+		t.Helper()
+		source.publish(net)
+		cache.Changed(net.networkId)
+		if load := aclGateTestNextLoad(t, loads); load.err != nil || !proto.Equal(load.pin, net.log.Pin()) {
+			t.Fatalf("%s: %v at %v, want %v", what, load.err, load.pin, net.log.Pin())
+		}
+		snapshot, status := cache.State(net.networkId)
+		if status != AclGateLoaded {
+			t.Fatalf("%s: status %d", what, status)
+		}
+		testConfigStatesEqual(t, snapshot.Config, net.log.State())
+		return snapshot.Config
+	}
+	running, runningLoads := newAclGateTestCache(t, source, newAclGateTestClock(), nil)
+	if state := same("started at the base", running, runningLoads); state.SidecarRow(phone.sidecarId) == nil || state.SidecarRow(agent.sidecarId) == nil {
+		t.Fatal("a device let in after the base is missing")
+	}
+	tablet := admit("ann tablet")
+	same("while it runs", running, runningLoads)
+	fold()
+	same("at the next base", running, runningLoads)
+
+	net.mustPost(tablet, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	started, startedLoads := newAclGateTestCache(t, source, newAclGateTestClock(), nil)
+	for what, state := range map[string]*ConfigState{
+		"the one that runs": same("a device removed while it runs", running, runningLoads),
+		"one started anew":  same("a device removed before it started", started, startedLoads),
+	} {
+		if state.SidecarRow(phone.sidecarId).GetRevokedAt() == 0 {
+			t.Errorf("%s still has the removed device", what)
+		}
+	}
+}
+
+// The keys a gate keeps of a run are those its statements bring, proposed ones too, and past the start only those a row
+// names.
+func TestAclGateKeepsTheKeysOfARun(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, laptop := net.consentedMember("ann")
+	proposed := net.device("a proposed device", net.ownerMemberId)
+	proposal := net.makeEntry(bridge.AuthEntryKindStatement, net.sign(net.owner, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, &protocol.AuthorityProposal{
+		Header: net.header(), StatementType: uint32(bridge.SignedType_SIGNED_SIDECAR_ADMIT),
+		Statement: testConfigMarshal(t, net.admission(proposed, nil, false, 0, 0)),
+	}))
+	store := newConfigSigningKeyStore(nil)
+	aclGateKeepSigningKeys(store, append(slices.Clone(net.entries), proposal, []byte("no entry")))
+	held := func(device testConfigDevice) bool {
+		return store.inMemory([bridge.SigningKeyHashSize]byte(testSigningKeyHash(device.publicKey()))) != nil
+	}
+	if !held(laptop) || !held(proposed) {
+		t.Fatalf("after the run: the laptop's %t, the proposed device's %t", held(laptop), held(proposed))
+	}
+	aclGateForgetSigningKeys(store, net.log.State())
+	if !held(laptop) || held(proposed) {
+		t.Fatalf("past the start: the laptop's %t, the proposed device's %t", held(laptop), held(proposed))
 	}
 }
 

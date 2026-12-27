@@ -14,8 +14,9 @@
 //
 // A change set (ComputePolicyChangeSet) names what a sitting changes, §14.10's list: a measurement profile as a
 // provider rolls an image, with its review, reproduced or listed with the list's SHA-256 (§5.4's Review); a model id;
-// a disclosure's text at a new version, a fact having changed, or at a new revision, its words alone (§2.8); a direct,
-// search, services or support line; a provider or its custody; a revocation, or one withdrawn; and what leaves. The
+// a disclosure's text at a new version, a fact having changed, or at a new revision, its words alone (§2.8);
+// support:urnetwork's two forms, of which the support line's list of companies chooses one; a direct, search, services
+// or support line; a provider or its custody; a revocation, or one withdrawn; and what leaves. The
 // builder refuses a version not above the last, a not_after past PolicyMaxLifetime from the signing (the staging
 // policy's StagingPolicyLifetime, §5.4's 7 days), a profile without a review record, and a disclosure whose fact
 // changed without its version raised, or whose version rose with no fact changed: among the facts, a TEE provider's
@@ -27,7 +28,8 @@
 // before its reader refuses a whole policy carrying it (QD-1794). It is on: the first release that reads a policy at all
 // reads the descriptor (lead's decision 1248). A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
-// CloudEndorsementSignable.
+// CloudEndorsementSignable. Both refuse a value that is missing or made up, whatever the settings
+// (attest_policy_build_values.go).
 //
 // The canonical form, the bytes a sitting signs: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -96,7 +98,7 @@ var (
 	// An optional line this release has no reader for: only its reader's entry says that it takes nothing away.
 	errComputePolicyBuildOptional = errors.New("an optional line has no reader")
 	// A ticket batch outside §5.4's bounds, or one with no ticket.
-	errComputePolicyBuildBatch = errors.New("the batch is outside §5.4's bounds")
+	errComputePolicyBuildBatch = errors.New("the batch is outside its bounds")
 )
 
 // A refusal for reason, its message naming what was wrong in the pipeline's words.
@@ -130,20 +132,23 @@ type ComputePolicyBuildSettings struct {
 	// release reads a policy without reading the descriptor (lead's decision 1248). It holds staging and production
 	// alike.
 	TeeTransportSignable bool
-	// Whether all releases in use can read the new provider and model fields (QD-2130).
+	// Whether Build and CheckSignable take the fields that a seller's evidence, price and comparison need (QD-2130): the
+	// lowest microcode and the mitigations of SEV-SNP, a profile's GPU floors and service TD, a provider's holder and
+	// price source, and a model's weights and benchmark. On since the first release reads them and no release reads a
+	// policy without them (lead's decision 1448), as TeeTransportSignable is.
 	SellerPolicySignable bool
-	// Whether every release still in use reads the cache policy. Held by default.
+	// Whether they take the cache line (QD-2131). On, for the same reason.
 	CacheSignable bool
 	// Whether Build and CheckSignable take a profile whose firmware measurement comes from a launch endorsement (its
 	// endorsement member, QD-1538; STORAGE-814 T70): false, so both refuse one, naming the profile, for the same reason
-	// as TeeTransportSignable, a release from before the reader refusing the whole policy. A sitting turns it on once
-	// the release that reads it is the oldest one in use, as QD-1794 rules for the transport. It holds staging and
-	// production alike.
+	// as TeeTransportSignable, a release from before the reader refusing the whole policy. Off although the first release
+	// has the reader: no endorsement of Google's own was ever read with it (testdata/attest/gce/README.md), so nobody
+	// knows that it takes a real one (lead's decision 1448). It holds staging and production alike.
 	CloudEndorsementSignable bool
-	// Off for staging and production until every supported release reads
-	// featured_delistings. An empty line still requires the new reader.
+	// Whether they take the featured_delistings line, an empty one included. On since no release reads a policy without
+	// the line's reader (lead's decision 1448).
 	FeaturedDelistingsSignable bool
-	// Off until every supported release reads provider_keys, as for featured_delistings.
+	// Whether they take the provider_keys line. On, for the same reason.
 	ProviderKeysSignable bool
 }
 
@@ -157,11 +162,11 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		TicketHorizonWarning:       10 * 24 * time.Hour,
 		NightlyTicketWarning:       36 * time.Hour,
 		TeeTransportSignable:       true,
-		SellerPolicySignable:       false,
-		CacheSignable:              false,
+		SellerPolicySignable:       true,
+		CacheSignable:              true,
 		CloudEndorsementSignable:   false,
-		FeaturedDelistingsSignable: false,
-		ProviderKeysSignable:       false,
+		FeaturedDelistingsSignable: true,
+		ProviderKeysSignable:       true,
 	}
 }
 
@@ -213,6 +218,9 @@ type ComputePolicyChangeSet struct {
 	Support            json.RawMessage `json:"support,omitempty"`
 	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
 	ProviderKeys       json.RawMessage `json:"provider_keys,omitempty"`
+	// support:urnetwork in its two forms, one of which the support line's list of companies chooses and fills
+	// (support_disclosure.go). Its version and revision are the build's to set, so it is no disclosure change of its own.
+	SupportForms *ComputePolicySupportForms `json:"support_forms,omitempty"`
 	// Disclosure texts, each put by its id at a new version or a new revision.
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
 	// The highest tier of each provider, each put whole by its id. Its since_ms is the build's to set.
@@ -511,6 +519,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
 	}
+	if err := self.checkSupportDisclosure(parsed, args.Previous); err != nil {
+		return nil, err
+	}
 	if err := self.checkPlans(parsed); err != nil {
 		return nil, err
 	}
@@ -530,6 +541,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 		return nil, err
 	}
 	if err := self.checkOptional(parsed); err != nil {
+		return nil, err
+	}
+	if err := self.checkValues(parsed, signedAt); err != nil {
 		return nil, err
 	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
@@ -952,10 +966,105 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 			note("GPU %s revoked", serial)
 		}
 	}
+	if changes.SupportForms != nil {
+		applied, err := self.applySupportForms(policy, previous, changes.SupportForms, signedAt)
+		if err != nil {
+			return nil, err
+		}
+		notes = append(notes, applied)
+	}
 	if err := computePolicyCheckLabelMoves(policy, previous, changes); err != nil {
 		return nil, err
 	}
 	return notes, nil
+}
+
+// Puts support:urnetwork in the form the policy's support line chooses, filled from its list (support_disclosure.go):
+// a new version with no grace where more is read or kept than before, else a new revision, which asks nobody.
+func (self *ComputePolicyBuilder) applySupportForms(policy *ComputePolicy, previous *ComputePolicy, forms *ComputePolicySupportForms, signedAt time.Time) (string, error) {
+	refuse := func(format string, args ...any) error {
+		return computePolicyBuildError(errComputePolicyBuildDisclosure, "disclosure %s: %s", SupportDisclosureId, fmt.Sprintf(format, args...))
+	}
+	line, err := ParseSupportPolicyLine(policy.Support)
+	if err != nil {
+		return "", refuse("its form follows from the support line, which does not read: %s", err)
+	}
+	texts, err := forms.texts(line)
+	if err != nil {
+		return "", refuse("%s", err)
+	}
+	change := &ComputePolicyDisclosureChange{Change: ComputePolicyDisclosureFact, Disclosure: &ComputePolicyDisclosure{Id: SupportDisclosureId, Version: 1, Locales: texts}}
+	before, beforeLine, err := supportDisclosureBefore(previous)
+	if err != nil {
+		return "", refuse("%s", err)
+	}
+	switch {
+	case before == nil:
+	case forms.Fact || line.widens(beforeLine):
+		change.Disclosure.Version = before.Version + 1
+	case computePolicyWordsEqual(texts, before.Locales):
+		return fmt.Sprintf("disclosure %s: version %d stands, its form unchanged", SupportDisclosureId, before.Version), nil
+	default:
+		change.Change = ComputePolicyDisclosureWords
+		change.Disclosure.Version, change.Disclosure.Revision, change.Disclosure.GraceDays = before.Version, before.Revision+1, before.GraceDays
+	}
+	return self.applyDisclosure(policy, previous, change, signedAt)
+}
+
+// support:urnetwork in the policy before, nil for none, and the support line beside it. A policy that carried the text and
+// no line named no company, so any company now is one more.
+func supportDisclosureBefore(previous *ComputePolicy) (*ComputePolicyDisclosure, *SupportPolicyLine, error) {
+	if previous == nil {
+		return nil, &SupportPolicyLine{}, nil
+	}
+	if len(previous.Support) == 0 {
+		return previous.Disclosure(SupportDisclosureId), &SupportPolicyLine{}, nil
+	}
+	line, err := ParseSupportPolicyLine(previous.Support)
+	return previous.Disclosure(SupportDisclosureId), line, err
+}
+
+// Holds support:urnetwork to the support line beside it, however each came into the policy (§28.13): every company on
+// the list is named with its days, none that left still is, and where more is read or kept than in the policy before,
+// the version rose with no grace, so everyone is asked again.
+func (self *ComputePolicyBuilder) checkSupportDisclosure(policy *ComputePolicy, previous *ComputePolicy) error {
+	disclosure := policy.Disclosure(SupportDisclosureId)
+	if len(policy.Support) == 0 || disclosure == nil {
+		return nil
+	}
+	refuse := func(format string, args ...any) error {
+		return computePolicyBuildError(errComputePolicyBuildDisclosure, "disclosure %s: %s", SupportDisclosureId, fmt.Sprintf(format, args...))
+	}
+	line, err := ParseSupportPolicyLine(policy.Support)
+	if err != nil {
+		return refuse("%s", err)
+	}
+	for _, text := range disclosure.Locales {
+		if fault := supportDisclosureTextFault(line, text); fault != "" {
+			return refuse("its text in %s has %s", text.Locale, fault)
+		}
+	}
+	before, beforeLine, err := supportDisclosureBefore(previous)
+	if err != nil {
+		return refuse("%s", err)
+	}
+	if before == nil {
+		return nil
+	}
+	if line.widens(beforeLine) && (disclosure.Version <= before.Version || disclosure.GraceDays != 0) {
+		return refuse("a company on the support line reads or keeps more than before: a new version with no grace")
+	}
+	for _, gone := range beforeLine.Subprocessors {
+		if line.Subprocessor(gone.Name) != nil {
+			continue
+		}
+		for _, text := range disclosure.Locales {
+			if slices.ContainsFunc(slices.Concat([]string{text.Summary}, text.Exposed, text.Private), func(part string) bool { return strings.Contains(part, gone.Name) }) {
+				return refuse("its text in %s still names %s, which left the support line", text.Locale, gone.Name)
+			}
+		}
+	}
+	return nil
 }
 
 // A TEE provider's label is a fact its disclosures state, in their header and summary (§2.8; DESIGN-SECOND-PASS entry
@@ -1138,6 +1247,9 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 			disclosureIds = append(disclosureIds, change.Disclosure.Id)
 		}
 	}
+	if changes.SupportForms != nil {
+		disclosureIds = append(disclosureIds, SupportDisclosureId)
+	}
 	custodyProviders := []string{}
 	for _, custody := range changes.Custody {
 		if custody != nil {
@@ -1300,6 +1412,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 	if lifetime <= 0 || !now.Before(policy.NotAfter()) || now.Add(lifetime).Before(policy.NotAfter()) {
 		return nil, computePolicyBuildError(errComputePolicyBuildNotAfter, "not_after %s is not after now, %s, and within %s of it",
 			policy.NotAfter().Format(time.RFC3339), now.UTC().Format(time.RFC3339), lifetime)
+	}
+	if err := self.checkValues(policy, now); err != nil {
+		return nil, err
 	}
 	return policy, nil
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -19,6 +20,10 @@ type testUrCloudStand struct {
 	facts     *sidecar.CloudStackFacts
 	projects  []*sidecar.CloudProject
 	signedIn  bool
+	// what is answered to somebody who isn't signed in, CLOUD_SIGN_IN by default
+	signInCode string
+	// what a delete is answered until then, "" for none
+	deleteCode string
 	// a delete is refused until the person says that the store goes too
 	holdsStore bool
 	calls      []string
@@ -48,7 +53,7 @@ func (self *testUrCloudStand) cli(t *testing.T, ttyLines ...string) (*urCli, *te
 			testUrCloudMethod(self, sidecar.DaemonMethodCloudStacks, false, func(params *sidecar.DaemonCloudStackParams) (any, error) { return self.statuses, nil }),
 			testUrCloudMethod(self, sidecar.DaemonMethodCloudFacts, false, func(params *sidecar.DaemonCloudFactsParams) (any, error) {
 				if !self.signedIn {
-					return nil, &sidecar.CloudError{Code: sidecar.CloudCodeSignIn, Reason: "sign in"}
+					return nil, &sidecar.CloudError{Code: cmp.Or(self.signInCode, sidecar.CloudCodeSignIn), Reason: "sign in"}
 				}
 				if self.facts == nil {
 					return nil, &sidecar.CloudError{Code: sidecar.CloudCodeNotThere, Reason: "no such server"}
@@ -64,6 +69,9 @@ func (self *testUrCloudStand) cli(t *testing.T, ttyLines ...string) (*urCli, *te
 				return &sidecar.CloudCredential{}, nil
 			}),
 			testUrCloudMethod(self, sidecar.DaemonMethodCloudDelete, true, func(params *sidecar.DaemonCloudDeleteParams) (any, error) {
+				if self.deleteCode != "" && !self.signedIn {
+					return nil, &sidecar.CloudError{Code: self.deleteCode, Reason: "sign in"}
+				}
 				self.deletes = append(self.deletes, params)
 				if self.holdsStore && !params.DeleteStore {
 					return nil, &sidecar.CloudError{Code: sidecar.CloudCodeHoldsStore, Reason: "it holds the store"}
@@ -138,6 +146,28 @@ func TestUrCloudListsServersNobodyChecked(t *testing.T) {
 	}
 }
 
+// ur cloud tells of a refused enclave what is left of it and where, the project too, and how to delete it.
+func TestUrCloudTellsWhatARefusedEnclaveLeft(t *testing.T) {
+	stand, _, own := newTestUrCloudStand(t)
+	stand.statuses[0].Code, stand.statuses[0].Message = sidecar.CloudCodeEvidence, "its evidence was refused"
+	stand.statuses[0].Left = &sidecar.CloudStackLeft{Cloud: sidecar.CloudGcp, Account: "my-project", Region: "us-central1", Disk: "ur-one-data\x1b[2J"}
+	cli, output, _ := stand.cli(t)
+	if code := cli.main(t.Context(), []string{"ur", "cloud"}); code != urExitOk {
+		t.Fatalf("%d %s", code, output.stderr)
+	}
+	for _, want := range []string{
+		own.String() + "  Google Cloud  us-central1  indexer  its evidence was refused\n    Left in Google Cloud, my-project, us-central1: ur-one-data",
+		"\n    Delete it: ur cloud delete " + own.String() + "\n",
+	} {
+		if !strings.Contains(output.stdout.String(), want) {
+			t.Errorf("%q is not in %q", want, output.stdout)
+		}
+	}
+	if strings.Contains(output.stdout.String(), "\x1b") {
+		t.Errorf("a name's control bytes reach the terminal: %q", output.stdout)
+	}
+}
+
 // The delete signs in, has the person pick the project, shows the cloud's word on the terminal and sends the digest of
 // what was shown. The store needs its own yes.
 func TestUrCloudDeletesWhatTheCloudShowed(t *testing.T) {
@@ -160,6 +190,28 @@ func TestUrCloudDeletesWhatTheCloudShowed(t *testing.T) {
 	if stand.answer != `{"project":"second"}` || len(stand.deletes) != 2 || stand.deletes[0].FactsSha256 != "the server shown" ||
 		stand.deletes[0].DeleteStore || !stand.deletes[1].DeleteStore || stand.deletes[1].StackId != claimed {
 		t.Fatalf("%s, %+v", stand.answer, stand.deletes)
+	}
+}
+
+// A sign-in that Google ended is asked for again like a missing one, for a server and for what a cut-off making left.
+func TestUrCloudDeleteSignsInAgainAfterGoogleEndedIt(t *testing.T) {
+	for _, code := range []string{sidecar.CloudCodeSignIn, sidecar.CloudCodeSignInEnded} {
+		stand, claimed, _ := newTestUrCloudStand(t)
+		stand.signInCode = code
+		cli, output, _ := stand.cli(t, "2", "y")
+		if exit := cli.main(t.Context(), []string{"ur", "cloud", "delete", claimed.String()}); exit != urExitOk || len(stand.deletes) != 1 || !stand.signedIn {
+			t.Errorf("%s: %d %s, %d deleted", code, exit, output.stderr, len(stand.deletes))
+		}
+
+		stand, _, own := newTestUrCloudStand(t)
+		stand.deleteCode = code
+		record := stand.statuses[0].Record
+		record.Planned, record.Resources = record.Resources, nil
+		stand.statuses[0].Unfinished = true
+		cli, output, _ = stand.cli(t, "y")
+		if exit := cli.main(t.Context(), []string{"ur", "cloud", "delete", own.String()}); exit != urExitOk || len(stand.deletes) != 1 || stand.deletes[0].Removed {
+			t.Errorf("%s, unfinished: %d %s, %+v", code, exit, output.stderr, stand.deletes)
+		}
 	}
 }
 

@@ -39,6 +39,12 @@
 //	           with a gap change. A delivery whose log does not answer is owed again after ReadRetryWait, the mark
 //	           kept where it got to; one whose log evs or the token exchange refuses for good raises the gap at once,
 //	           the exchange's invalid_scope after ExchangeScopeWaitTimeout of tries (evsDeliveryRetries)
+//	wakes      on a phone (SubscribeWakesOnly) a lease that stands while the app is closed wakes it, so only the
+//	           subscriptions made to (EvsSubscribeArgs.Wakes) outlive the client: Close deletes the other leases, and
+//	           the next start those that a killed process left. An ended one stays stored, marked, until evs has
+//	           answered its delete or it has lapsed, so a phone that closes offline deletes it once it is online. A
+//	           subscription made to wake is stored as one, and the next Subscribe of the same ref and paths goes on with
+//	           it, renewing it where it is over SubscribeRenewAge old, so evs holds the lease throughout
 //	pin waits  (evs_subscribe_pin_wait.go) a read or delivery that meets a statement pinned above this device's config
 //	           state never waits for the log on the round: its ref is held, the rounds skipping just that ref while
 //	           the subscriber's pin waiter waits for the pin within AuthPinWaitTimeout (QD-1202), and the ref is
@@ -56,6 +62,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -117,6 +124,10 @@ type evsSubscriptionRecord struct {
 	Prefixes  []string `json:"prefixes,omitempty"`
 	// When its lease last answered 200; 0 while one is still owed.
 	LeasedAtMs int64 `json:"leased_at_ms,omitempty"`
+	// It wakes the closed app (EvsSubscribeArgs.Wakes).
+	Wakes bool `json:"wakes,omitempty"`
+	// It has ended, and evs hasn't answered the delete of its lease. LeasedAtMs is then when it ended.
+	Ended bool `json:"ended,omitempty"`
 }
 
 // One subscription as the subscriber holds it.
@@ -142,6 +153,27 @@ type evsSubscriptionState struct {
 	// Earlier epochs' prefixes to delete once the current epoch's lease lands.
 	retiredEpochPrefixes map[uint64][]EvsTokenPath
 	callback             EvsRepoChangeFunction
+	// it wakes the closed app, and, while kept, an earlier process made it and nothing in this one has taken it over
+	wakes bool
+	kept  bool
+	// on a phone, a POST of its lease went out that no answer came to: evs may hold it
+	unanswered bool
+}
+
+// How long evs keeps a lease that nothing renews (§11.10).
+const evsLeaseLife = 7 * 24 * time.Hour
+
+// A lease whose subscription ended, or moved to another epoch. A phone keeps it, stored, until evs has let it go.
+type evsEndedLease struct {
+	lease *evsSubscriptionView
+	// evs lets it lapse evsLeaseLife after this at the latest
+	endedAt time.Time
+	// a POST of it that went unanswered can still land behind a first delete, so there is a second
+	again bool
+	// when its delete may be tried, zero for now, and how many tries in a row failed
+	dueAt        time.Time
+	failureCount int
+	sending      bool
 }
 
 // Keeps the exact lease scope until the newer lease is confirmed.
@@ -243,7 +275,13 @@ type evsSubscriber struct {
 	listeners     map[int]*evsRepoChangeListener
 	listenerSeq   int
 	// leases of ended subscriptions, which the next round deletes
-	pendingDeletes []*evsSubscriptionView
+	endedLeases []*evsEndedLease
+	// the POSTs of leases and the DELETEs of ended ones that evs hasn't answered
+	underWay *MonitorValue[int]
+	// on a phone: Close has begun, and leases nothing more but what wakes the app; and a sign-out has, which leases
+	// nothing at all until it is given up (releaseLeases)
+	closing  bool
+	released bool
 	// the run loop's lifetime, and its end
 	runCancel context.CancelFunc
 	runDone   chan struct{}
@@ -266,6 +304,8 @@ type evsSubscriber struct {
 	erasedVersions map[Id]uint64
 	erasedRepoIds  map[Id]bool
 	erasedWake     chan struct{}
+	// whoever else holds copies of what an ERASE names, a device's search cache among them, by listenerSeq
+	erasedListeners map[int]func(repoId Id)
 }
 
 // A listener of one repo's changes, or every repo's.
@@ -287,6 +327,7 @@ func newEvsSubscriber(client *EvsClient) *evsSubscriber {
 		listeners:       map[int]*evsRepoChangeListener{},
 		wake:            make(chan struct{}, 1),
 		roundCount:      NewMonitorValue(0),
+		underWay:        NewMonitorValue(0),
 		pinHolds:        map[evsRefKey]*evsPinHold{},
 		pinReleaseCount: NewMonitorValue(0),
 		erasedVersions:  map[Id]uint64{},
@@ -329,6 +370,9 @@ type EvsSubscribeArgs struct {
 	Paths []string
 	// The subscription's own changes, beside the client's listeners. nil for none.
 	Changes EvsRepoChangeFunction
+	// Its lease stands on while the app is closed and wakes it (the file header's wakes row). It goes on with the one
+	// that an earlier process left with the same ref and paths.
+	Wakes bool
 }
 
 // Leases a subscription (see the file header) and answers once its lease answered 200, or once the caller's ctx ended
@@ -382,6 +426,7 @@ func (self *EvsClient) Close() {
 		<-done
 	}
 	self.subscriber.endPinWaits()
+	self.subscriber.endLeasesThatDoNotWake()
 	if self.sharing != nil {
 		self.sharing.close()
 	}
@@ -457,6 +502,9 @@ func (self *evsSubscriber) load() error {
 		return err
 	}
 	states := []*evsSubscriptionState{}
+	// on a phone, what a process that was killed left leased and nothing takes over, and what evs still has to let go
+	left := []*evsSubscriptionState{}
+	ended := []*evsEndedLease{}
 	for _, entry := range entries {
 		repoId, err := ParseId(strings.TrimPrefix(entry.Name, evsSubscriptionDirectory))
 		if err != nil {
@@ -475,6 +523,17 @@ func (self *evsSubscriber) load() error {
 			if err != nil {
 				return err
 			}
+			if record.Ended {
+				ended = append(ended, &evsEndedLease{lease: state.view(), endedAt: state.leasedAt})
+				continue
+			}
+			if self.client.settings.SubscribeWakesOnly && !state.wakes {
+				// one with no answer yet can have reached evs all the same
+				state.unanswered = state.leasedAt.IsZero()
+				left = append(left, state)
+				continue
+			}
+			state.kept = state.wakes
 			states = append(states, state)
 		}
 	}
@@ -484,17 +543,140 @@ func (self *evsSubscriber) load() error {
 			return err
 		}
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.loaded {
-		return nil
+	loads := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.loaded {
+			return false
+		}
+		for _, state := range states {
+			self.subscriptions[state.id] = state
+			self.startMarksWithLock(state, pins)
+		}
+		self.endedLeases = append(self.endedLeases, ended...)
+		for _, state := range left {
+			self.endWithLock(state)
+		}
+		self.loaded = true
+		return true
+	}()
+	if loads {
+		self.persistReposOf(left)
 	}
-	for _, state := range states {
-		self.subscriptions[state.id] = state
-		self.startMarksWithLock(state, pins)
-	}
-	self.loaded = true
 	return nil
+}
+
+// Rewrites the stored subscriptions of each repo of ended. A file that does not rewrite names a phone's as standing,
+// and the next start ends it again.
+func (self *evsSubscriber) persistReposOf(ended []*evsSubscriptionState) {
+	repoIds := map[Id]bool{}
+	for _, state := range ended {
+		repoIds[state.repoId] = true
+	}
+	for repoId := range repoIds {
+		if err := self.persist(repoId); err != nil {
+			self.client.log.Infof("[evs]the ended subscriptions of a repo stay stored until the next start")
+		}
+	}
+}
+
+// On a phone, ends every subscription that does not wake the app and deletes its lease, within SubscribeCloseTimeout; what
+// evs hasn't let go by then stays stored. The rounds have ended, a Subscribe under way leases nothing from here on, and
+// the POSTs that went out before come in first.
+func (self *evsSubscriber) endLeasesThatDoNotWake() {
+	settings := self.client.settings
+	if !settings.SubscribeWakesOnly {
+		return
+	}
+	ended := []*evsSubscriptionState{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.closing = true
+		for id, state := range self.subscriptions {
+			if !state.wakes {
+				ended = append(ended, state)
+				delete(self.subscriptions, id)
+				self.endWithLock(state)
+			}
+		}
+	}()
+	self.persistReposOf(ended)
+	if 0 < settings.SubscribeCloseTimeout {
+		ctx, cancel := context.WithTimeout(context.Background(), settings.SubscribeCloseTimeout)
+		defer cancel()
+		self.deleteAllEnded(ctx)
+	}
+}
+
+// Waits until evs has answered every POST and DELETE under way, false where ctx ends first.
+func (self *evsSubscriber) awaitAnswers(ctx context.Context) bool {
+	for {
+		count, changed := self.underWay.Get()
+		if count == 0 {
+			return true
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+// Deletes every ended lease at once, after the POSTs under way.
+func (self *evsSubscriber) deleteAllEnded(ctx context.Context) {
+	if !self.awaitAnswers(ctx) {
+		// a POST can land behind the delete of its lease, which the next start then sends
+		return
+	}
+	endedLeases := func() []*evsEndedLease {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Clone(self.endedLeases)
+	}()
+	var deletes sync.WaitGroup
+	for _, ended := range endedLeases {
+		deletes.Go(func() { self.deleteEnded(ctx, ended) })
+	}
+	deletes.Wait()
+	// a round may have sent one of them
+	self.awaitAnswers(ctx)
+}
+
+// On a phone that is signing out, deletes every lease it holds, those that wake the app among them, while it still has a
+// client to do so, within SubscribeCloseTimeout. The subscriptions stay, and lease nothing until restore, for a sign-out
+// that is given up. A daemon's leases stay as they are.
+func (self *EvsClient) releaseLeases(ctx context.Context) (restore func()) {
+	subscriber, settings := self.subscriber, self.settings
+	if !settings.SubscribeWakesOnly || subscriber.load() != nil {
+		return func() {}
+	}
+	repoIds := map[Id]bool{}
+	func() {
+		subscriber.stateLock.Lock()
+		defer subscriber.stateLock.Unlock()
+		subscriber.released = true
+		for _, state := range subscriber.subscriptions {
+			subscriber.endWithLock(state)
+			state.leasedAt, state.renewAt, state.leaseDueAt, state.unanswered = time.Time{}, time.Time{}, time.Time{}, false
+			repoIds[state.repoId] = true
+		}
+	}()
+	for repoId := range repoIds {
+		subscriber.persist(repoId)
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.SubscribeCloseTimeout)
+	defer cancel()
+	subscriber.deleteAllEnded(ctx)
+	return func() {
+		func() {
+			subscriber.stateLock.Lock()
+			defer subscriber.stateLock.Unlock()
+			subscriber.released = false
+		}()
+		subscriber.wakeRounds()
+	}
 }
 
 // A stored record's state.
@@ -504,7 +686,7 @@ func evsSubscriptionStateOf(repoId Id, record *evsSubscriptionRecord) (*evsSubsc
 	if err != nil {
 		return nil, refused
 	}
-	state := &evsSubscriptionState{id: id, repoId: repoId, paths: record.Paths, pathEpoch: record.PathEpoch}
+	state := &evsSubscriptionState{id: id, repoId: repoId, paths: record.Paths, pathEpoch: record.PathEpoch, wakes: record.Wakes}
 	if record.RefId != "" {
 		refId, err := ParseId(record.RefId)
 		if err != nil {
@@ -559,23 +741,45 @@ func (self *evsSubscriber) persist(repoId Id) error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		records := []*evsSubscriptionRecord{}
+		add := func(lease *evsSubscriptionView, leasedAt time.Time) *evsSubscriptionRecord {
+			record := &evsSubscriptionRecord{Id: lease.id.String(), PathEpoch: lease.pathEpoch}
+			if lease.refId != nil {
+				record.RefId = lease.refId.String()
+			}
+			for _, prefix := range lease.prefixes {
+				record.Prefixes = append(record.Prefixes, prefix.KeyString())
+			}
+			if !leasedAt.IsZero() {
+				record.LeasedAtMs = leasedAt.UnixMilli()
+			}
+			records = append(records, record)
+			return record
+		}
 		for _, state := range self.subscriptions {
 			if state.repoId != repoId {
 				continue
 			}
-			record := &evsSubscriptionRecord{Id: state.id.String(), Paths: state.paths, PathEpoch: state.pathEpoch}
-			if state.refId != nil {
-				record.RefId = state.refId.String()
+			record := add(state.view(), state.leasedAt)
+			record.Paths, record.Wakes = state.paths, state.wakes
+			if self.client.settings.SubscribeWakesOnly {
+				// what waits for the current epoch's lease to land
+				for epoch, prefixes := range state.retiredEpochPrefixes {
+					retired := state.view()
+					retired.pathEpoch, retired.prefixes = epoch, prefixes
+					add(retired, self.client.clock.Now()).Ended = true
+				}
 			}
-			for _, prefix := range state.prefixes {
-				record.Prefixes = append(record.Prefixes, prefix.KeyString())
-			}
-			if !state.leasedAt.IsZero() {
-				record.LeasedAtMs = state.leasedAt.UnixMilli()
-			}
-			records = append(records, record)
 		}
-		slices.SortFunc(records, func(a *evsSubscriptionRecord, b *evsSubscriptionRecord) int { return strings.Compare(a.Id, b.Id) })
+		if self.client.settings.SubscribeWakesOnly {
+			for _, ended := range self.endedLeases {
+				if ended.lease.repoId == repoId {
+					add(ended.lease, ended.endedAt).Ended = true
+				}
+			}
+		}
+		slices.SortFunc(records, func(a *evsSubscriptionRecord, b *evsSubscriptionRecord) int {
+			return cmp.Or(strings.Compare(a.Id, b.Id), cmp.Compare(a.PathEpoch, b.PathEpoch))
+		})
 		return records
 	}()
 	name := evsSubscriptionDirectory + repoId.String()
@@ -614,7 +818,7 @@ func (self *evsSubscriber) subscribe(ctx context.Context, repo *EvsRepo, args *E
 	if err := self.load(); err != nil {
 		return nil, err
 	}
-	state := &evsSubscriptionState{id: NewEvsRepoId(), repoId: repo.repoId, paths: slices.Clone(args.Paths), callback: args.Changes}
+	state := &evsSubscriptionState{id: NewEvsRepoId(), repoId: repo.repoId, paths: slices.Clone(args.Paths), callback: args.Changes, wakes: args.Wakes}
 	epochRefId := Id{}
 	if args.RefId != nil || args.RefName != nil {
 		refId, err := repo.resolveRefId(ctx, args.RefName, args.RefId)
@@ -634,6 +838,15 @@ func (self *evsSubscriber) subscribe(ctx context.Context, repo *EvsRepo, args *E
 		}
 		epochRefId = mainRefId
 	}
+	if args.Wakes {
+		if id, renews, ok := self.takeOver(state); ok {
+			if renews {
+				// one that fails is owed to the rounds, and evs holds the lease it has
+				self.lease(ctx, id)
+			}
+			return &EvsSubscription{cancel: func() { self.unsubscribe(id) }}, nil
+		}
+	}
 	pathEpoch, err := self.currentEpoch(ctx, repo, epochRefId)
 	if err != nil {
 		return nil, err
@@ -646,12 +859,19 @@ func (self *evsSubscriber) subscribe(ctx context.Context, repo *EvsRepo, args *E
 	if err != nil {
 		return nil, err
 	}
-	func() {
+	closed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.closing && !state.wakes {
+			return true
+		}
 		self.subscriptions[state.id] = state
 		self.startMarksWithLock(state, pins)
+		return false
 	}()
+	if closed {
+		return nil, ErrSidecarClosed
+	}
 	if err := self.persist(repo.repoId); err != nil {
 		self.drop(state.id)
 		return nil, err
@@ -689,6 +909,55 @@ func (self *evsSubscriber) subscribe(ctx context.Context, repo *EvsRepo, args *E
 			self.wakeRounds()
 			return subscription, nil
 		}
+	}
+}
+
+// Goes on with the subscription that an earlier process left with wanted's repo, ref and paths, wanted's callback on
+// it, and answers its id and whether its lease is old enough to renew; false where there is none. Others like it end,
+// their lease being the same one.
+func (self *evsSubscriber) takeOver(wanted *evsSubscriptionState) (id Id, renews bool, ok bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var taken *evsSubscriptionState
+	for _, state := range self.subscriptions {
+		if !state.kept || state.repoId != wanted.repoId || !evsSameRef(state.refId, wanted.refId) || !slices.Equal(state.paths, wanted.paths) {
+			continue
+		}
+		if taken != nil {
+			delete(self.subscriptions, state.id)
+			continue
+		}
+		taken = state
+	}
+	if taken == nil {
+		return Id{}, false, false
+	}
+	taken.kept = false
+	taken.callback = wanted.callback
+	return taken.id, taken.leasedAt.IsZero() ||
+		!self.client.clock.Now().Before(taken.leasedAt.Add(self.client.settings.SubscribeRenewAge)), true
+}
+
+// Ends the subscriptions that an earlier process left to wake the app and that nothing in this one has taken over.
+func (self *evsSubscriber) endKept() {
+	self.endEach(func(state *evsSubscriptionState) bool { return state.kept })
+}
+
+// Ends the subscriptions for which ends says so, whichever process made each. It is asked under stateLock.
+func (self *evsSubscriber) endEach(ends func(state *evsSubscriptionState) bool) {
+	ended := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		ended := []Id{}
+		for id, state := range self.subscriptions {
+			if ends(state) {
+				ended = append(ended, id)
+			}
+		}
+		return ended
+	}()
+	for _, id := range ended {
+		self.unsubscribe(id)
 	}
 }
 
@@ -871,22 +1140,44 @@ func (self *evsSubscriber) notePinned(head *EvsVerifiedHead) {
 	}
 }
 
-// A pin of repoId's erasure ref at version: one past the last wakes the pass over the cache.
+// Calls listener with a repo each time a pin of its erasure ref rises, whichever call of the client raised it, until
+// remove. The listener does no I/O and never blocks.
+func (self *EvsClient) addErasedListener(listener func(repoId Id)) (remove func()) {
+	subscriber := self.subscriber
+	subscriber.stateLock.Lock()
+	defer subscriber.stateLock.Unlock()
+	subscriber.listenerSeq += 1
+	listenerId := subscriber.listenerSeq
+	if subscriber.erasedListeners == nil {
+		subscriber.erasedListeners = map[int]func(repoId Id){}
+	}
+	subscriber.erasedListeners[listenerId] = listener
+	return func() {
+		subscriber.stateLock.Lock()
+		defer subscriber.stateLock.Unlock()
+		delete(subscriber.erasedListeners, listenerId)
+	}
+}
+
+// A pin of repoId's erasure ref at version: one past the last wakes the pass over the cache, and tells the listeners.
 func (self *evsSubscriber) noteErased(repoId Id, version uint64) {
-	rose := func() bool {
+	rose, listeners := func() (bool, []func(repoId Id)) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if version <= self.erasedVersions[repoId] {
-			return false
+			return false, nil
 		}
 		self.erasedVersions[repoId] = version
 		self.erasedRepoIds[repoId] = true
-		return true
+		return true, slices.Collect(maps.Values(self.erasedListeners))
 	}()
 	if rose {
 		select {
 		case self.erasedWake <- struct{}{}:
 		default:
+		}
+		for _, listener := range listeners {
+			listener(repoId)
 		}
 	}
 }
@@ -901,26 +1192,121 @@ func (self *evsSubscriber) takeErased() []Id {
 }
 
 // Ends a subscription: its record goes now, and its leases, those no other subscription still leases, at the next
-// round, a delete that fails being left to the leases' 7-day life.
+// round, a delete that fails being left to the leases' 7-day life. On a phone the record goes with evs's answer to the
+// delete (deleteEnded).
 func (self *evsSubscriber) unsubscribe(id Id) {
 	state := self.drop(id)
 	if state == nil {
 		return
 	}
+	ends := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return 0 < len(self.endWithLock(state))
+	}()
 	self.persist(state.repoId)
-	if !state.leasedAt.IsZero() {
+	if ends {
+		self.wakeRounds()
+	}
+}
+
+// Ends state's leases, the retired epochs' among them, and answers them.
+func (self *evsSubscriber) endWithLock(state *evsSubscriptionState) []*evsEndedLease {
+	if !state.leasedAt.IsZero() || state.unanswered {
 		state.retireLease(state.pathEpoch, state.prefixes)
 	}
-	retired := state.takeRetiredLeases()
-	if len(retired) == 0 {
+	return self.endLeasesWithLock(state.takeRetiredLeases(), state.unanswered)
+}
+
+// Hands leases to the rounds that delete them, and answers them. again is for leases that evs may have made without an
+// answer reaching this device.
+func (self *evsSubscriber) endLeasesWithLock(leases []*evsSubscriptionView, again bool) []*evsEndedLease {
+	ended := []*evsEndedLease{}
+	for _, lease := range leases {
+		ended = append(ended, &evsEndedLease{lease: lease, endedAt: self.client.clock.Now(), again: again})
+	}
+	self.endedLeases = append(self.endedLeases, ended...)
+	return ended
+}
+
+// Deletes an ended lease, but for the prefixes that a subscription leases now. On a phone it is forgotten once evs has
+// answered or it has lapsed, and tried again until then; elsewhere this one try is all.
+func (self *evsSubscriber) deleteEnded(ctx context.Context, ended *evsEndedLease) {
+	sends := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if ended.sending || !slices.Contains(self.endedLeases, ended) {
+			return false
+		}
+		ended.sending = true
+		self.underWay.Update(func(count int) int { return count + 1 })
+		return true
+	}()
+	if !sends {
 		return
 	}
+	lease, settings := ended.lease, self.client.settings
+	prefixes := self.unsharedPrefixes(lease)
+	err := self.deleteLeases(ctx, lease.repoId, lease.refId, lease.pathEpoch, prefixes)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.pendingDeletes = append(self.pendingDeletes, retired...)
+		defer self.underWay.Update(func(count int) int { return count - 1 })
+		ended.sending = false
+		now := self.client.clock.Now()
+		answered := err == nil || evsLeaseGone(err)
+		if settings.SubscribeWakesOnly && 0 < len(prefixes) {
+			if answered {
+				self.leaseAgainWithLock(lease, prefixes)
+			}
+			if !answered && now.Before(ended.endedAt.Add(evsLeaseLife)) {
+				ended.failureCount += 1
+				ended.dueAt = now.Add(min(settings.SubscribeRetryMinWait<<min(16, ended.failureCount-1), settings.SubscribeRetryMaxWait))
+				return
+			}
+			if answered && ended.again {
+				ended.again = false
+				ended.dueAt = now.Add(settings.SubscribeRetryMinWait)
+				return
+			}
+		}
+		self.endedLeases = slices.DeleteFunc(self.endedLeases, func(other *evsEndedLease) bool { return other == ended })
 	}()
-	self.wakeRounds()
+	if settings.SubscribeWakesOnly {
+		if err := self.persist(lease.repoId); err != nil {
+			self.client.log.Infof("[evs]an ended subscription stays stored until the next start")
+		}
+	}
+}
+
+// Owes the lease of every subscription that came to lease one of prefixes while its delete was under way.
+func (self *evsSubscriber) leaseAgainWithLock(deleted *evsSubscriptionView, prefixes []EvsTokenPath) {
+	for _, state := range self.subscriptions {
+		if state.repoId != deleted.repoId || state.pathEpoch != deleted.pathEpoch || !evsSameRef(state.refId, deleted.refId) {
+			continue
+		}
+		leased := state.prefixes
+		if len(leased) == 0 {
+			leased = []EvsTokenPath{{}}
+		}
+		if slices.ContainsFunc(leased, func(prefix EvsTokenPath) bool { return slices.ContainsFunc(prefixes, prefix.Equal) }) {
+			state.leasedAt, state.leaseDueAt = time.Time{}, time.Time{}
+		}
+	}
+}
+
+// Whether evs's answer to a delete says that there is no lease: its repo is gone, or on its way.
+func evsLeaseGone(err error) bool {
+	evsError, ok := EvsErrorOf(err)
+	if !ok || evsError.OutcomeUnknown {
+		return false
+	}
+	switch evsError.Code {
+	case protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED,
+		protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING:
+		return true
+	}
+	return false
 }
 
 // The prefixes no other subscription of the same repo, ref and epoch leases: what a delete of an ended one's may take.
@@ -928,6 +1314,13 @@ func (self *evsSubscriber) unsharedPrefixes(ended *evsSubscriptionView) []EvsTok
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	prefixes := ended.prefixes
+	if self.released {
+		// a sign-out keeps the subscriptions until it is through, and none of their leases
+		if len(prefixes) == 0 {
+			return []EvsTokenPath{{}}
+		}
+		return prefixes
+	}
 	if len(prefixes) == 0 {
 		// A whole-ref lease needs an explicit empty prefix in an exact DELETE.
 		prefixes = []EvsTokenPath{{}}
@@ -968,14 +1361,18 @@ func evsSameRef(a *Id, b *Id) bool {
 // subscription's first, its last try at the window's end, and is final after it. Answers whether the refusal was
 // final, and the error: nil once the lease answered 200, or where the subscription has moved or ended.
 func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
+	// whether an earlier POST already went unanswered
+	unanswered := false
 	attempted := func() *evsSubscriptionView {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		state := self.subscriptions[id]
-		if state == nil {
+		if state == nil || self.released || self.closing && !state.wakes {
 			return nil
 		}
-		return &evsSubscriptionView{id: id, repoId: state.repoId, refId: state.refId, pathEpoch: state.pathEpoch, prefixes: state.prefixes}
+		unanswered, state.unanswered = state.unanswered, self.client.settings.SubscribeWakesOnly
+		self.underWay.Update(func(count int) int { return count + 1 })
+		return state.view()
 	}()
 	if attempted == nil {
 		return false, nil
@@ -990,18 +1387,19 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 	}, nil)
 	now := self.client.clock.Now()
 	settings := self.client.settings
-	var retired []*evsSubscriptionView
+	var retired []*evsEndedLease
 	obsolete := false
 	final := false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		defer self.underWay.Update(func(count int) int { return count - 1 })
 		state := self.subscriptions[id]
 		if state == nil {
 			obsolete = true
 			if err == nil {
 				// An in-flight request can create a lease after Close removed it.
-				retired = append(retired, attempted)
+				retired = self.endLeasesWithLock([]*evsSubscriptionView{attempted}, false)
 			}
 			return
 		}
@@ -1013,7 +1411,7 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 				if state.leasedAt.IsZero() {
 					state.retireLease(attempted.pathEpoch, attempted.prefixes)
 				} else {
-					retired = append(retired, attempted)
+					retired = self.endLeasesWithLock([]*evsSubscriptionView{attempted}, false)
 				}
 			}
 			return
@@ -1023,6 +1421,10 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 			wait := min(settings.SubscribeRetryMinWait<<min(16, state.leaseFailureCount-1), settings.SubscribeRetryMaxWait)
 			var scopeRefused bool
 			final, scopeRefused = evsLeaseRefusalOf(err)
+			if final || errors.Is(err, errEvsNoServiceToken) {
+				// evs refused this one, or was never sent it
+				state.unanswered = unanswered
+			}
 			if scopeRefused {
 				if state.scopeRefusedAt.IsZero() {
 					state.scopeRefusedAt = now
@@ -1048,7 +1450,8 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 		state.leaseDueAt = time.Time{}
 		state.leaseFailureCount = 0
 		state.scopeRefusedAt = time.Time{}
-		retired = state.takeRetiredLeases()
+		state.unanswered = false
+		retired = self.endLeasesWithLock(state.takeRetiredLeases(), false)
 		rereadAt := now.Add(settings.SubscribeRereadDelay)
 		if state.refId == nil {
 			self.queueDiscoveryWithLock(state.repoId, evsDiscoverMoved, true, rereadAt)
@@ -1064,8 +1467,8 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 			return false, err
 		}
 	}
-	for _, lease := range retired {
-		self.deleteLeases(ctx, lease.repoId, lease.refId, lease.pathEpoch, self.unsharedPrefixes(lease))
+	for _, ended := range retired {
+		self.deleteEnded(ctx, ended)
 	}
 	return false, nil
 }
@@ -1084,10 +1487,10 @@ func evsSubscriptionRequestOf(repoId Id, refId *Id, pathEpoch uint64, prefixes [
 }
 
 // DELETE /evs/v1/subscriptions of the caller's leases on a ref in epoch: the prefixes named, nothing when none is.
-// A failure is left to the leases' 7-day life.
-func (self *evsSubscriber) deleteLeases(ctx context.Context, repoId Id, refId *Id, epoch uint64, prefixes []EvsTokenPath) {
+// A failure is left to the leases' 7-day life, but on a phone (deleteEnded).
+func (self *evsSubscriber) deleteLeases(ctx context.Context, repoId Id, refId *Id, epoch uint64, prefixes []EvsTokenPath) error {
 	if len(prefixes) == 0 {
-		return
+		return nil
 	}
 	request := evsSubscriptionRequestOf(repoId, refId, epoch, prefixes)
 	err := self.client.http.callMessage(ctx, &evsCall{
@@ -1101,6 +1504,7 @@ func (self *evsSubscriber) deleteLeases(ctx context.Context, repoId Id, refId *I
 	if err != nil {
 		self.client.log.Infof("[evs]a lease delete went unanswered; the lease lapses in 7 d")
 	}
+	return err
 }
 
 // Queues a read of refId of repoId, or of every subscribed ref with nil, at dueAt (zero for now). An earlier due
@@ -1208,15 +1612,13 @@ func (self *evsSubscriber) runDue(ctx context.Context) time.Time {
 	for _, id := range leaseIds {
 		self.lease(ctx, id)
 	}
-	pendingDeletes := func() []*evsSubscriptionView {
+	endedLeases := func() []*evsEndedLease {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		pendingDeletes := self.pendingDeletes
-		self.pendingDeletes = nil
-		return pendingDeletes
+		return slices.DeleteFunc(slices.Clone(self.endedLeases), func(ended *evsEndedLease) bool { return now.Before(ended.dueAt) })
 	}()
-	for _, ended := range pendingDeletes {
-		self.deleteLeases(ctx, ended.repoId, ended.refId, ended.pathEpoch, self.unsharedPrefixes(ended))
+	for _, ended := range endedLeases {
+		self.deleteEnded(ctx, ended)
 	}
 	for _, repoId := range resyncRepoIds {
 		self.resyncLeases(ctx, repoId)
@@ -1277,18 +1679,26 @@ func (self *evsSubscriber) dueMarks(now time.Time) []evsRefKey {
 func (self *evsSubscriber) nextDue() time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if 0 < len(self.pendingDeletes) {
-		return self.client.clock.Now()
-	}
-	if len(self.subscriptions) == 0 {
+	if self.released {
+		// the sign-out deletes what there is, and wakes the rounds if it is given up
 		return time.Time{}
 	}
-	next := self.nextResyncAt
+	next := time.Time{}
 	earlier := func(at time.Time) {
 		if !at.IsZero() && (next.IsZero() || at.Before(next)) {
 			next = at
 		}
 	}
+	for _, ended := range self.endedLeases {
+		earlier(ended.dueAt)
+		if ended.dueAt.IsZero() {
+			earlier(self.client.clock.Now())
+		}
+	}
+	if len(self.subscriptions) == 0 {
+		return next
+	}
+	earlier(self.nextResyncAt)
 	earlier(self.resetResyncAt)
 	for _, state := range self.subscriptions {
 		switch {
@@ -1662,6 +2072,11 @@ type evsSubscriptionView struct {
 	pathEpoch uint64
 	prefixes  []EvsTokenPath
 	callback  EvsRepoChangeFunction
+}
+
+// The lease state holds or asks for.
+func (self *evsSubscriptionState) view() *evsSubscriptionView {
+	return &evsSubscriptionView{id: self.id, repoId: self.repoId, refId: self.refId, pathEpoch: self.pathEpoch, prefixes: self.prefixes}
 }
 
 // The subscriptions that follow a ref, copied, in id order.
@@ -2107,9 +2522,10 @@ func (self *evsSubscriber) followEpoch(ctx context.Context, repo *EvsRepo, refId
 			if state == nil || current <= state.pathEpoch {
 				return
 			}
-			if !state.leasedAt.IsZero() {
+			if !state.leasedAt.IsZero() || state.unanswered {
 				state.retireLease(state.pathEpoch, state.prefixes)
 			}
+			state.unanswered = false
 			state.pathEpoch = current
 			state.prefixes = prefixes
 			state.leasedAt = time.Time{}

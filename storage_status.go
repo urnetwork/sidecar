@@ -72,7 +72,8 @@ type SidecarStorageState struct {
 	DiskBytes int64
 	// Its free space then.
 	FreeBytes int64
-	// The holder is at its cap, refusing pushes that add payload (§20.7's list).
+	// The holder is at its cap, refusing pushes that add payload (§20.7's list): on the holder by its own count, on
+	// another device while the holder refuses its waiting changes so (evs_queue_deliver.go).
 	Full bool
 	// This device's cache of a Community store another device holds (§11.11).
 	CacheBytes int64
@@ -81,6 +82,9 @@ type SidecarStorageState struct {
 	// Pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync status, never the migration
 	// bar.
 	Queued int
+	// Changes made here while the holder was away that didn't land, because the file changed there too or the store refused
+	// them for good, and that the person hasn't decided on yet (storage_conflicts.go).
+	Conflicts int
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
 	// This device's store was restored from an export and is still locked (storage_recover_alone.go), which nobody
@@ -115,7 +119,19 @@ type SidecarStorageState struct {
 	// Counts on with each change of a move to our servers that no other field shows, so that a page that shows the move
 	// reads it again.
 	MoveVersion int64
+	// Why this device goes on with a storage of its own beside its network's, one of StorageApart's, "" where it doesn't.
+	Apart string
 }
+
+// The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and
+// what is saved here isn't there. Nothing is lost by either, and the device works as before.
+const (
+	// What this device holds can't move to the network's storage yet.
+	StorageApartKeeps = "keeps_own"
+	// It holds nothing, or that isn't known, and can't join the network's storage yet: a person would have to compare a
+	// number first, which no page offers (Sidecar.ConfirmStoreJoin).
+	StorageApartOutside = "outside"
+)
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
 const (
@@ -331,6 +347,18 @@ func (self *Sidecar) StorageChanged() {
 	if raise {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
 	}
+}
+
+// Raises a storage event though the state may be the one raised last: a restored store's lock-down is none of its fields,
+// and a page that shows the restore, the app's host and `ur daemon`'s listeners read it again at the event.
+func (self *Sidecar) tellStorageAloneEnded() {
+	state := self.StorageStatus()
+	func() {
+		self.storage.stateLock.Lock()
+		defer self.storage.stateLock.Unlock()
+		self.storageRaisedWithLock(state, self.clock.Now())
+	}()
+	self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
 }
 
 // Notes state as raised at now and drops the queue-only event waiting, which state's count overtakes.

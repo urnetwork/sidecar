@@ -29,7 +29,7 @@ const gitHostToolDescription = " It also takes a repository on another git host 
 type gitHostSource interface {
 	// What a session opens with, for a run: its address, program and push are the caller's to set.
 	Open(run gitHostRun) (*gitHostOpenArgs, error)
-	// Where a repository's store is on this device, nil for nowhere.
+	// Where a repository's store is on this device, nil for nowhere, as on a page, whose worktrees keep their own.
 	Place(address *GitHostAddress) gitStorePlace
 	// Whether a yes to a repository would open it: there is a key for it, and its host is known. Nobody is asked
 	// before.
@@ -50,6 +50,20 @@ type gitRepositoryUseEffect struct {
 	run     *HarnessRun
 	address *GitHostAddress
 	use     *GitRepositoryUse
+	// Whether the run may read the repository now, as the call that asks finds it.
+	permitted func(ctx context.Context) error
+}
+
+var _ SidecarEffectStanding = (*gitRepositoryUseEffect)(nil)
+
+// See SidecarEffectStanding: the run is no longer asked for what the person said yes to.
+func (self *gitRepositoryUseEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	err := self.permitted(ctx)
+	ask := (*GitHostAskError)(nil)
+	if errors.As(err, &ask) {
+		return ask.Reason != self.use.Reason, nil
+	}
+	return err == nil, err
 }
 
 // Adds the approved repository to the list unless it was asked for one session, and lets that session read it.
@@ -81,6 +95,8 @@ type GitToolOutside struct {
 type gitHostCall struct {
 	*HarnessRun
 	source gitHostSource
+	// The store that the worktree keeps itself, nil for one of the source's.
+	place gitStorePlace
 	// The worktree's main directory on this host, and what marks the worktree as holding what outsiders wrote.
 	directory string
 	mark      func() error
@@ -111,8 +127,12 @@ func (self *gitHostCall) connect(address string) (*GitHostRemoteArgs, error) {
 	if err != nil {
 		return nil, err
 	}
+	place := self.place
+	if place == nil {
+		place = self.source.Place(parsed)
+	}
 	args := &GitHostRemoteArgs{
-		open: *open, name: parsed.Name(), read: self.gitHostsRead, place: self.source.Place(parsed),
+		open: *open, name: parsed.Name(), read: self.gitHostsRead, place: place,
 		directory: self.directory, temporary: true, mark: self.mark,
 		taint: func(ctx context.Context) error {
 			if err := self.Taint(ctx, RunTaintUntrustedData); err != nil {
@@ -165,7 +185,10 @@ func (self *gitHostCall) permit(ctx context.Context, open *gitHostOpenArgs) erro
 		}
 		if _, err := self.Authorize(ctx, &HarnessAuthorizeRequest{
 			Kind: SidecarActionGitRepositoryUse, Action: action, PolicyRisk: SidecarRiskHigh, AgentAskedRisk: SidecarRiskHigh, Uses: 1,
-			Effect: &gitRepositoryUseEffect{source: self.source, run: self.HarnessRun, address: ask.Address, use: use},
+			Effect: &gitRepositoryUseEffect{source: self.source, run: self.HarnessRun, address: ask.Address, use: use, permitted: func(ctx context.Context) error {
+				_, _, err := gitHostPermitted(ctx, open)
+				return err
+			}},
 		}); errors.Is(err, ErrHarnessApprovalRefused) || errors.Is(err, ErrApprovalDenied) || errors.Is(err, ErrApprovalCancelled) {
 			// the gate says it by itself where the answer came before this call asked
 			refused = err

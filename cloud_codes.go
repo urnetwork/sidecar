@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http
 
 // The cloud wizard's refusal codes (STORAGE-814 T65; FS-143, FS-144): what the apps and ur show for a refused plan,
 // create or delete. A refusal names its code and a reason in words, never a credential, a token, an invite or an
@@ -17,6 +17,9 @@ const (
 	CloudCodeNotOffered = "CLOUD_NOT_OFFERED"
 	// This device holds no credential for the cloud: the setup sign-in runs first (cloud.sign_in_begin).
 	CloudCodeSignIn = "CLOUD_SIGN_IN"
+	// The cloud ended the setup sign-in while something was done under it, as Google does with all of an account's sign-ins
+	// to sidecar at once: what stands stays as it is, and the act goes on after another sign-in.
+	CloudCodeSignInEnded = "CLOUD_SIGN_IN_ENDED"
 	// The VM's sidecar holds the network's store: its delete waits for the store to move, or for the person to confirm
 	// deleting it with the VM.
 	CloudCodeHoldsStore = "CLOUD_HOLDS_STORE"
@@ -30,6 +33,9 @@ const (
 	CloudCodeConflict = "CLOUD_CONFLICT"
 	// The VM's sidecar is still admitted: the device's revocation runs before the VM and its disk are deleted.
 	CloudCodeRevokeFirst = "CLOUD_REVOKE_FIRST"
+	// This build can't make that computer yet: it names no sign-in client, template or image for it, or nothing here
+	// checks what an enclave there runs. Nothing was begun.
+	CloudCodeNotReleased = "CLOUD_NOT_RELEASED"
 	// An enclave's evidence is not verified on this build (cloud-attest, T70): no enclave is admitted.
 	CloudCodeEvidence = "CLOUD_EVIDENCE"
 	// v1 shares no cloud credential between devices (QD-1670): each device that manages the stack signs in itself.
@@ -55,6 +61,8 @@ const (
 	CloudCodeReplaced = "CLOUD_REPLACED"
 	// The app is signed in as another member than the one this device belongs to.
 	CloudCodeOtherMember = "CLOUD_OTHER_MEMBER"
+	// the sign-in is to another project or account than the stack's, and nothing was changed
+	CloudCodeOtherAccount = "CLOUD_OTHER_ACCOUNT"
 )
 
 // Every CloudError, for errors.Is.

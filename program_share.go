@@ -115,6 +115,11 @@ type ProgramShareSettings struct {
 	// How long the effect waits for the share's entries to land: 30 seconds. Past it the entries stay in the writer's
 	// journal, signed, for its pump to push, and Lookup finds the version either way. Non-positive waits not at all.
 	LandTimeout time.Duration
+	// How often a review is made again after its network's rules, or this Sidecar's own state, moved under it, and how long
+	// it waits before each: 10 times, 100 milliseconds. A device reads the rules anew at its start, so a person who opens the
+	// sheet right then would read that nothing can be shared. Zero makes none again.
+	ReviewAgainCount    int
+	ReviewAgainInterval time.Duration
 }
 
 // The defaults, the only place one is set.
@@ -123,6 +128,9 @@ func DefaultProgramShareSettings() *ProgramShareSettings {
 		IdByteCount:    16,
 		ReviewMaxCount: 8,
 		LandTimeout:    30 * time.Second,
+
+		ReviewAgainCount:    10,
+		ReviewAgainInterval: 100 * time.Millisecond,
 	}
 }
 
@@ -483,13 +491,20 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 			rows = append(rows, row)
 		}
 	}
-	serving := ProgramCommunityServingDevices(&ProgramCommunityDevices{
-		Ref: ref, MemberId: vault.memberId, Rows: rows,
-		// the config's rows do not say which devices run ur daemon: this one, where it does
-		Daemon: func(sidecarId Id) bool { return daemon && sidecarId == deviceId },
-	})
+	// the config's rows do not say which devices serve shares: this one, where its ur daemon or its app does
+	servesHere := daemon || self.ServesProgramShares()
+	servingOf := func(listening map[Id]bool) *ProgramCommunityServing {
+		return ProgramCommunityServingDevices(&ProgramCommunityDevices{
+			Ref: ref, MemberId: vault.memberId, Rows: rows,
+			Daemon: func(sidecarId Id) bool { return servesHere && sidecarId == deviceId || listening[sidecarId] },
+		})
+	}
+	serving := servingOf(nil)
 	if !programShareHostProved(ref, vault.memberId, host) {
 		serving = &ProgramCommunityServing{Warning: ProgramCommunityServingProofRequired}
+	} else if serving.Warning == ProgramCommunityServingNone {
+		// and any other of the member's that serves the host already, for a share made before
+		serving = servingOf(self.programShareListening(ctx, host))
 	}
 	return &ProgramShareSource{
 		Program: review.definition, archive: review.archive, Removed: sheet.removedByRule, Host: host, Zone: zone, Serving: serving,
@@ -595,6 +610,22 @@ func (self *ProgramShares) allowed() (protocol.ProgramsShareMode, error) {
 // Reviews args' program for a share: the person's act, confirmed in the app's UI or on /dev/tty (see the file header).
 // The sheet is held for its Share until it expires; nothing is written.
 func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, confirmed bool) (*ProgramShareReview, error) {
+	for again := 0; ; again += 1 {
+		review, err := self.review(ctx, args, confirmed)
+		if again >= self.settings.ReviewAgainCount || !errors.Is(err, errProgramExportUnavailable) {
+			return review, err
+		}
+		// it held nothing and showed nothing, and each reads and checks everything anew
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(self.settings.ReviewAgainInterval):
+		}
+	}
+}
+
+// One Review.
+func (self *ProgramShares) review(ctx context.Context, args *ProgramShareArgs, confirmed bool) (*ProgramShareReview, error) {
 	if !confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}

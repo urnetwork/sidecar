@@ -7,8 +7,9 @@
 //	           conflict is read back for its markers (jj_conflict.go)
 //	left out   a file with a secret the change's own version does not have (§37's detector), so no credential enters a
 //	           history that is pushed later; a new file past JjSettings.NewFileByteCount, as stock jj leaves it; one past
-//	           GitSettings.FileByteCount. The change keeps what it had of it, and the answer names it. What is no file
-//	           and no link is passed over
+//	           GitSettings.FileByteCount; an edit of the text that says what stands against what, where a conflict is not
+//	           one of files, while any of that text stands. The change keeps what it had of it, and the answer names it.
+//	           What is no file and no link is passed over
 //	written    git's own checkout (git_worktree.go), with a record beside git's index of what was written. A file that is
 //	           in no change is never written over: the command stops before it moves anything, and names it
 //
@@ -36,15 +37,19 @@ func (self *jjBlockedError) Error() string {
 	return "These files are in no change and would be overwritten:\n  " + strings.Join(self.paths, "\n  ") + "\nMove or remove them first."
 }
 
-// A file left out of a snapshot: the detector's rule, or its size.
+// A file left out of a snapshot: the detector's rule, its size, or that it still describes its conflict.
 type jjLeftOut struct {
 	path      string
 	rule      string
 	byteCount int64
+	described bool
 }
 
 // Why, as an answer says it.
 func (self *jjLeftOut) String() string {
+	if self.described {
+		return fmt.Sprintf("  %s: still says what is in conflict there; its new content in place of that text settles it", gitQuotePath(self.path))
+	}
 	if self.rule != "" {
 		return fmt.Sprintf("  %s: looks like it holds a secret (%s)", gitQuotePath(self.path), self.rule)
 	}
@@ -129,6 +134,10 @@ func (self *jjFiles) snapshot(ctx context.Context, tree jjTree, recorded bool) (
 		if err != nil {
 			return nil, err
 		}
+		if file := conflictFiles[name]; file != nil && info.Mode().IsRegular() && file.describes(string(side.content)) {
+			snapshot.left = append(snapshot.left, &jjLeftOut{path: name, described: true})
+			return held, nil
+		}
 		if rule, err := self.flagged(ctx, side.content, held); err != nil {
 			return nil, err
 		} else if rule != "" {
@@ -152,16 +161,11 @@ func (self *jjFiles) snapshot(ctx context.Context, tree jjTree, recorded bool) (
 			return nil, err
 		}
 		if entry.Mode != EvsGitModeGitlink {
-			state, err := self.record.EntryState(ctx, entry, indexTime)
+			state, err := self.record.changeState(ctx, entry, indexTime)
 			if err != nil && !errors.Is(err, ErrGitFileTooLarge) {
 				return nil, err
 			}
-			gone := state == GitEntryDeleted
-			if state == GitEntryTypeChanged {
-				info, err := self.repository.fileSystem.Lstat(entry.Path)
-				gone = err == nil && info.IsDir()
-			}
-			if gone {
+			if state == GitEntryDeleted {
 				if err := set(entry.Path, jjValue{}); err != nil {
 					return nil, err
 				}
@@ -234,7 +238,7 @@ func (self *jjFiles) flagged(ctx context.Context, content []byte, held *GitIndex
 
 // Refuses where writing tree would write over a file that is in no change: see the file header.
 func (self *jjFiles) check(ctx context.Context, snapshot *jjSnapshot, tree jjTree) error {
-	if tree.same(snapshot.tree) {
+	if tree.reads(snapshot.tree) {
 		return nil
 	}
 	oid, _, err := self.trees.materialize(ctx, tree)
@@ -311,7 +315,7 @@ func (self *jjFiles) checkout(ctx context.Context, snapshot *jjSnapshot, tree jj
 	}
 	defer lock.Abandon()
 	index := snapshot.index
-	if !tree.same(snapshot.tree) {
+	if !tree.reads(snapshot.tree) {
 		oid, _, err := self.trees.materialize(ctx, tree)
 		if err != nil {
 			return nil, err

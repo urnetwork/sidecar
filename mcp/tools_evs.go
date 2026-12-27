@@ -1134,6 +1134,7 @@ func mcpEvsWriteOutward(ctx context.Context, call *McpCall, network McpEvsNetwor
 		return nil, errMcpEvsOutward
 	}
 	outcome := sidecarAction.Outcome
+	call.noteUse(outcome)
 	switch {
 	case outcome == nil:
 		return nil, errMcpEvsUncertain

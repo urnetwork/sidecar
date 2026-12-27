@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -17,7 +18,8 @@ type storageJoinTransition struct {
 	follower  *SidecarConfigFollower
 	start     func() error
 	source    StorageStoreRef
-	// The island's merge, whose repos are named once its clients are retired; nil where none is due or it is recorded.
+	// The island's merge, whose repos are named once its clients are retired, or the island alone where nothing merges it
+	// (storage_join_keep.go); nil where none is due or it is recorded.
 	merge    *StorageMigrationProposal
 	selected bool
 	started  bool
@@ -45,9 +47,7 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 		join.stateLock.Unlock()
 		return false
 	}
-	join.rebinding.Store(true)
-	join.switchingSince = self.clock.Now()
-	join.stopSwitching = self.clock.AfterFunc(self.storageSwitchingWaitsAfter(), join.switchingChanged)
+	join.beginSwitchingWithLock(self)
 	join.stateLock.Unlock()
 	join.switchingChanged()
 	if err := self.keepStorageJoinAnchor(candidate); err != nil {
@@ -83,7 +83,16 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	if !transition.selected {
 		if transition.merge != nil {
 			// the retired clients' writes are over and none can follow, so what the island holds now is all it will
-			if err := self.proposeClosedIslandMerge(ctx, transition.merge); err != nil {
+			err := self.proposeClosedIslandMerge(ctx, transition.merge)
+			if errors.Is(err, errStorageJoinKeepsOwn) {
+				// something was saved while the device joined: its clients go back to the store that holds it
+				self.log.Infof("[storage]this device keeps its own store: %s", err)
+				if ref, err := self.refreshCurrentStore(); err == nil {
+					self.resumeStorageJoinSelection(ctx, transition, ref)
+				}
+				return false
+			}
+			if err != nil {
 				self.log.Warningf("[storage]the island's move into the joined store was not recorded: %s", err)
 				return false
 			}
@@ -150,6 +159,14 @@ func (self *Sidecar) finishStorageJoinTransition(cancelled bool) {
 	self.memberReplicaChanged()
 }
 
+// A change of stores is under way: nobody opens clients of their own until it is over. Under stateLock, and
+// switchingChanged follows without it.
+func (self *storageJoin) beginSwitchingWithLock(sidecar *Sidecar) {
+	self.rebinding.Store(true)
+	self.switchingSince = sidecar.clock.Now()
+	self.stopSwitching = sidecar.clock.AfterFunc(sidecar.storageSwitchingWaitsAfter(), self.switchingChanged)
+}
+
 // The change of stores is over, or was given up.
 func (self *storageJoin) endSwitching() {
 	func() {
@@ -193,6 +210,9 @@ func (self *Sidecar) fillStorageSwitchingOf(state *SidecarStorageState) {
 	}()
 	state.SwitchingWaits = state.Switching && state.HolderId != nil && !state.HolderThis && !state.HolderReachable &&
 		self.storageSwitchingWaitsAfter() <= self.clock.Now().Sub(since)
+	if !state.Switching {
+		state.Apart = self.storageApart()
+	}
 }
 
 // The change of stores under way as a failure and the join's status tell it, nil for none (storageJoinSwitching).
@@ -346,11 +366,7 @@ func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() e
 	replica.storeLock.Unlock()
 	self.AwaitRetiredStorageWrites(writes)
 	if self.detachMemberEvsForJoin(replica.evs) {
-		options.attach = func(replacement *MemberReplica) error {
-			remove, err := self.AddComponent(replacement.EvsComponent())
-			replacement.removeEvs = remove
-			return err
-		}
+		options.attach = (*MemberReplica).attachEvs
 	}
 	replica.Close()
 	return func() error {

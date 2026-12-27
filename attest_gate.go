@@ -187,7 +187,7 @@ type ComputePolicyGate struct {
 	refresh  func(ctx context.Context) error
 	// One refresh at a time: a slot taken within the caller's context.
 	refreshSlot chan struct{}
-	// Closed at the first remote work asked, which starts the fetcher's own schedule.
+	// Closed at the first remote work asked, or the first turn to support, which starts the fetcher's own schedule.
 	wanted     chan struct{}
 	wantedOnce sync.Once
 
@@ -223,9 +223,7 @@ func (self *ComputePolicyGate) RemoteWork(ctx context.Context, operation Compute
 	if !slices.Contains(ComputeRemoteOperations, operation) {
 		return &ComputeRemoteLapsedError{Operation: operation, Reason: ComputeRemoteLapseOperationUnknown}
 	}
-	self.wantedOnce.Do(func() {
-		close(self.wanted)
-	})
+	self.want()
 	lapsed := self.check(operation)
 	if lapsed == nil || !lapsed.Reason.fetchable() || self.refresh == nil {
 		return computeRemoteLapseError(lapsed)
@@ -283,8 +281,16 @@ func (self *ComputePolicyGate) Ticket() []byte {
 	return ticket.File()
 }
 
-// A channel closed once remote work has been asked for, which the fetcher's schedule waits on, so a device that
-// never uses remote compute fetches nothing.
+// Starts the fetcher's own schedule, once: remote work was asked for, or somebody turned to support, whose address and
+// readers the policy names (support_component.go).
+func (self *ComputePolicyGate) want() {
+	self.wantedOnce.Do(func() {
+		close(self.wanted)
+	})
+}
+
+// A channel closed at the first want, which the fetcher's schedule waits on, so a device that uses neither remote
+// compute nor support fetches nothing.
 func (self *ComputePolicyGate) Wanted() <-chan struct{} {
 	return self.wanted
 }

@@ -283,6 +283,10 @@ func (self *storageComponent) closeIslandPairings() {
 // records the designating island's whole move once its log designates another device (storage_migrate_designate.go),
 // which only a host that can hold the island does.
 func (self *storageComponent) limitsAnswered() {
+	// the first answer says which store is in use: what waits for that hears it now, not at the next read
+	if self.sidecar.storeTracker().isProvisional() {
+		self.sidecar.RefreshCurrentStore()
+	}
 	self.reconcile()
 	if service := self.held(); service != nil {
 		service.HostChanged()
@@ -519,7 +523,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.CapBytes = status.CapBytes
 		state.DiskBytes = status.DiskBytes
 		state.FreeBytes = status.FreeBytes
-		state.Full = status.Full
+		// While this device changes stores, the write queue can have said it of the store it moves to.
+		state.Full = state.Full || status.Full
 		// A migration can appear in both sources. Keep the larger count whichever source registered first.
 		state.Migrations = max(state.Migrations, len(status.Migrations))
 		waitsFor, err := service.AloneWaitsFor(context.Background())

@@ -230,6 +230,36 @@ func TestDecisionNamesTheRequestShown(t *testing.T) {
 	}
 }
 
+// A request that nobody waits for any more is still listed, and says so. Approving it signs nothing and says that it does
+// nothing, on every host and by the unlock too; a denial is signed as for any other.
+func TestRetiredRequestIsListedAndNotApproved(t *testing.T) {
+	for _, host := range []ApprovalHost{ApprovalHostDaemon, ApprovalHostAppLocal, ApprovalHostAppRemote} {
+		world := newTestApproverWorld(t)
+		approver := world.approver.ForHost(host)
+		request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+		world.log.stateLock.Lock()
+		world.log.pending[0].Retired = true
+		world.log.stateLock.Unlock()
+		items, err := approver.Pending(t.Context())
+		if err != nil || len(items) != 1 || !items[0].Retired || items[0].Render == nil || !slices.Contains(items[0].Decisions, SidecarDecisionDeny) {
+			t.Fatalf("host %d lists %+v, %v", host, items, err)
+		}
+		if err := approver.Decide(t.Context(), request.ApprovalId(), testShownApproval(request), SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalRetired) {
+			t.Errorf("host %d approves it: %v", host, err)
+		}
+		if _, err := approver.UnlockAsk(t.Context(), request.ApprovalId()); !errors.Is(err, ErrApprovalRetired) {
+			t.Errorf("host %d asks for the unlock: %v", host, err)
+		}
+		if world.decisionCount() != 0 {
+			t.Fatalf("host %d signed %d decisions", host, world.decisionCount())
+		}
+		deny := &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}
+		if err := approver.Decide(t.Context(), request.ApprovalId(), deny, SidecarActConfirmed, nil); err != nil || world.decisionCount() != 1 {
+			t.Errorf("host %d denies it: %v", host, err)
+		}
+	}
+}
+
 // An approval of request as it is now, as a host makes it from the item it showed.
 func testShownApproval(request *StoredApprovalRequest) *SidecarRequestDecision {
 	return &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}

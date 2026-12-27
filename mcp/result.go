@@ -4,7 +4,7 @@
 // fields tag it,
 //
 //	{"trust": "own" | "member" | "untrusted", "source": "...", "metered_bytes": n, "marker_broken": true?,
-//	 "offline": {"holder": "...", "holder_id": "...", "since_millis": n}?, "data": {...}}
+//	 "done_before": "<RFC 3339>"?, "offline": {"holder": "...", "holder_id": "...", "since_millis": n}?, "data": {...}}
 //
 // in structuredContent, and, with Content left empty, one TextContent of the same JSON, the typed handler's form
 // (go-sdk mcp/server.go:398-442), so a client of any version reads the same tagged data. trust is the lowest the
@@ -28,6 +28,11 @@
 // On Community a result read from this device's cache while the store's holder is away carries offline {holder,
 // holder_id, since_millis} (§16.5's offline row, D-MCP-36): SetOffline, which the evs tools call from the read's own
 // EvsFileInfo.Offline, so the agent reads that the data is the cache's as of its fetch, and its holder's to refresh.
+//
+// done_before says that an approved action of the call was done at that time, before the call, and not done again
+// (McpCall.noteUse): the data is then its answer from the approval's record. A handler that passes the gate notes its
+// outcome, so no agent reads "written" or "sent" as done now, and every tool that can act declares the field. Not
+// socket_listen, which registers its listen in every call, under the grant that stands.
 //
 // A result past SidecarMcpSettings.ResultByteCount keeps its tags and drops its data for the ur:// resource that holds
 // it: a resource_link from 2025-06-18 on, else a text naming the resource, by the session's negotiated version, since
@@ -438,6 +443,8 @@ type mcpEnvelope[Count int64 | *int64] struct {
 	Source       string   `json:"source"`
 	MeteredBytes Count    `json:"metered_bytes"`
 	MarkerBroken bool     `json:"marker_broken,omitempty"`
+	// When an approved action of the call was done, where that was before the call, RFC 3339 (McpCall.noteUse)
+	DoneBefore string `json:"done_before,omitempty"`
 	// Community data read from the cache while the store's holder is away (SetOffline)
 	Offline *McpHolderOffline `json:"offline,omitempty"`
 	Data    json.RawMessage   `json:"data,omitempty"`
@@ -470,6 +477,7 @@ func (self *McpResult) envelope(data json.RawMessage, meteredBytes int64) (*mcpW
 			Source:       self.source,
 			MeteredBytes: count,
 			MarkerBroken: self.markerBroken,
+			DoneBefore:   self.call.doneBefore(),
 			Offline:      self.offline,
 			Data:         data,
 		}, self.trust == McpTrustUntrusted, self.stubbed, nil

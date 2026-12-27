@@ -223,3 +223,48 @@ func TestNetPlatformClientsOtherThanRequiredPanic(t *testing.T) {
 		t.Errorf("the platform was built for a refused client")
 	}
 }
+
+// A bridge world's client counts as on the fakes unless its control goes to a platform the world was given: T2's own
+// platform, no platform and a control the Net does not know all count, so a T3 run that reached them fails.
+func TestABridgeClientIsOnTheFakesUnlessItsPlatformWasGiven(t *testing.T) {
+	fake := func(net *Net) BridgeNetPlatform { return newBridgeNetFakePlatform(net, DefaultBridgeNetSettings()) }
+	for _, test := range []struct {
+		name     string
+		control  func(ctx context.Context, net *Net, clientId connect.Id) connect.OutOfBandControl
+		platform func(net *Net) BridgeNetPlatform
+		want     bool
+	}{
+		{name: "T2's platform", platform: fake, want: true},
+		{name: "no platform", platform: func(net *Net) BridgeNetPlatform { return nil }, want: true},
+		{name: "a platform given", platform: func(net *Net) BridgeNetPlatform { return &testGivenBridgePlatform{BridgeNetPlatform: fake(net)} }},
+		{name: "another control", control: func(ctx context.Context, net *Net, clientId connect.Id) connect.OutOfBandControl {
+			return &testRefusingOutOfBandControl{}
+		}, want: true},
+	} {
+		func() {
+			net := NewNet(t.Context(), nil)
+			defer net.Close()
+			clientId := connect.NewId()
+			var control connect.OutOfBandControl
+			if test.control != nil {
+				control = test.control(net.Context(), net, clientId)
+			} else {
+				control = &bridgeNetControl{ctx: net.Context(), clientId: clientId, platform: test.platform(net), workers: newBridgeNetControls()}
+			}
+			net.exchange.addClientWithControl(net.Context(), "client", clientId, netClientSettings(), control)
+			if used := net.UsesPlatformFakes(); used != test.want {
+				t.Errorf("%s: on the fakes: %t, want %t", test.name, used, test.want)
+			}
+			// one client on the fakes is enough, whatever the others are on
+			net.AddClient("fake", nil)
+			if !net.UsesPlatformFakes() {
+				t.Errorf("%s: a client on the fakes went uncounted beside another", test.name)
+			}
+		}()
+	}
+}
+
+// A platform a bridge world was given, which is not T2's own by its type.
+type testGivenBridgePlatform struct {
+	BridgeNetPlatform
+}

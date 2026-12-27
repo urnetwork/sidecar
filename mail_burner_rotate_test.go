@@ -11,6 +11,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -31,11 +32,10 @@ func (self *mailConfigTestGate) forgetUses() {
 	self.outcomes = map[string]*SidecarOutcome{}
 }
 
-// A burner for site, rotated: what the world's client made, the gate's recorded uses forgotten first, since the test
-// gate keys a use by the action's bytes and a rotation keeps the name its creation was approved for.
+// The category at address, rotated. The gate keeps every use it recorded: a rotation names the label it replaces, so it
+// is neither its category's creation nor an earlier rotation.
 func testMailRotate(t *testing.T, world *mailBurnerTestWorld, address string, stopNow bool) *MailBurnerRotated {
 	t.Helper()
-	world.gate.forgetUses()
 	rotated, err := world.client.RotateBurner(context.Background(), &MailBurnerRotateArgs{Address: address, StopNow: stopNow})
 	if err != nil {
 		t.Fatal(err)
@@ -155,15 +155,14 @@ func TestMailRotateStopNowBurnsTheOldAddressInTheSamePush(t *testing.T) {
 		t.Fatalf("the end's pass burned %d again: %v", burned, err)
 	}
 	// the old address rotates no more, and a burned label is no category's current one
-	world.gate.forgetUses()
 	if _, err := world.client.RotateBurner(ctx, &MailBurnerRotateArgs{Address: created.Address}); !errors.Is(err, ErrMailBurnerRotated) {
 		t.Fatalf("a second rotation of an old address: %v", err)
 	}
 }
 
 // A lost answer leaves the use uncertain; the same use run again finds its own label rather than drawing a second,
-// the gate's lookup finds it done, and the same rotation asked again answers it as it stands. A key's label made
-// for another use, here the burner's own creation's under the test gate's key, is passed over.
+// the gate's lookup finds it done, and the same rotation asked again answers it as it stands. Its use is not its
+// category's creation's.
 func TestMailRotateARetryFindsItsOwnLabel(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
@@ -171,7 +170,7 @@ func TestMailRotateARetryFindsItsOwnLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.gate.forgetUses()
+	creationKey := mailConfigTestEffectKey(world.gate.lastAction().Canonical)
 	world.configRepo.loseAnswer = errors.New("the answer was lost")
 	if _, err := world.client.RotateBurner(ctx, &MailBurnerRotateArgs{Address: created.Address}); err == nil {
 		t.Fatal("a lost answer answered a rotation")
@@ -182,6 +181,9 @@ func TestMailRotateARetryFindsItsOwnLabel(t *testing.T) {
 	}
 	action := world.gate.lastAction()
 	effectKey := mailConfigTestEffectKey(action.Canonical)
+	if bytes.Equal(effectKey, creationKey) {
+		t.Fatal("a rotation has its category's creation's use")
+	}
 	oldName, _ := mailConfigBurnerName(created.Label)
 	effect := &mailConfigRotateBurnerEffect{config: config, old: oldName, name: "example", keep: DefaultMailBurnerSettings().RotationKeep}
 	writes := world.configRepo.writeCount
@@ -228,7 +230,6 @@ func TestMailRotateABurnedLabelIsNeverReused(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.SetBurnerLabels(func(effectKey []byte) []string { return []string{"otter-4821"} })
-	world.gate.forgetUses()
 	created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "shop.example.org"})
 	if err != nil || created.Label != "otter-4821" {
 		t.Fatalf("the category %+v: %v", created, err)
@@ -239,7 +240,6 @@ func TestMailRotateABurnedLabelIsNeverReused(t *testing.T) {
 		t.Fatalf("the rotation drew %s", rotated.Label)
 	}
 	config.SetBurnerLabels(func(effectKey []byte) []string { return []string{"heron-0007", "otter-4821", "kite-0042"} })
-	world.gate.forgetUses()
 	if _, err := world.client.RotateBurner(ctx, &MailBurnerRotateArgs{Address: rotated.Address}); !errors.Is(err, ErrMailConfigAddressTaken) {
 		t.Fatalf("a rotation with only used labels to draw: %v", err)
 	}
@@ -261,7 +261,6 @@ func TestMailRotateTwoDevicesLeaveOneSuccessor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.gate.forgetUses()
 	config.SetBurnerLabels(func(effectKey []byte) []string { return []string{"kite-0042"} })
 	// the other device's rotation lands between this one's read of the old label and its push
 	var raced *MailBurnerRotation

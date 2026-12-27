@@ -110,6 +110,9 @@ type Bridge struct {
 	heldRejects       map[netip.Prefix]time.Time
 	overlayDrainSince map[string]time.Time
 
+	// a measured enclave's egress mode (SetEnclaveEgress), which every publication projects; none until its daemon says
+	enclaveEgress atomic.Int32
+
 	stateLock sync.Mutex
 	// the posture's decision the bridge last adopted
 	decision PostureDecision
@@ -161,6 +164,7 @@ func NewBridge(ctx context.Context, store PostureStore, host BridgeHost, setting
 		overlayDrainSince: map[string]time.Time{},
 		reachDone:         make(chan struct{}),
 	}
+	self.enclaveEgress.Store(int32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE))
 	self.reach = newBridgeReach(self.policy.reach, settings)
 	// the shares' ratchets live in the posture's store, so a restart refuses a ShareCert below one kept (§17.9)
 	self.policy.SetShareRatchet(posture)

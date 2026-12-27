@@ -83,6 +83,41 @@ func TestStorageQuotaPassesTheKeysThatRationSharedDrives(t *testing.T) {
 	}
 }
 
+// A drop's own uploads past the cap or within the disk's reserve spend this disk's room, so the holder's own day bounds
+// them, whatever api answered: nothing yet, limits not enforced, or a smaller or larger row of the hosted store's.
+func TestStorageQuotaBoundsADropsUploadsByItsOwnDay(t *testing.T) {
+	const mib = int64(1024 * 1024)
+	hosted := storageTestTightLimits(true)
+	hosted.Limits["evs_drop_upload_bytes_per_day"] = 1024 * mib
+	for name, limits := range map[string]*sidecar.QuotaLimits{
+		"no answer yet": nil, "not enforced": storageTestTightLimits(false), "no row": storageTestTightLimits(true), "the hosted store's row": hosted,
+	} {
+		clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+		networkId := sidecar.NewId()
+		quota := sidecar.NewStorageQuota(networkId, clock, &storageTestLimits{limits: limits}, nil, nil)
+		count := func(byteCount int64) *sidecar.QuotaRefusal {
+			t.Helper()
+			refusal, err := quota.CountRate(context.Background(), connect.Id(networkId), map[string]int64{sidecar.QuotaRateKeyDropUploadBytes: byteCount}, connect.Id(sidecar.NewId()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return refusal
+		}
+		if refusal := count(256 * mib); refusal != nil {
+			t.Fatalf("%s: the day's bytes: %+v", name, refusal)
+		}
+		dayEnd := sidecar.QuotaRateWindowUtcDay.End(sidecar.QuotaRateWindowUtcDay.Index(clock.Now()))
+		want := sidecar.QuotaRefusal{LimitKey: "evs_drop_upload_bytes_per_day", Limit: 256 * mib, Used: 256 * mib, RetryAfterMs: sidecar.QuotaRetryAfterMs(clock.Now(), dayEnd)}
+		if refusal := count(1); refusal == nil || *refusal != want {
+			t.Fatalf("%s: a byte more: %+v, want %+v", name, refusal, want)
+		}
+		clock.AdvanceTo(dayEnd)
+		if refusal := count(1); refusal != nil {
+			t.Fatalf("%s: the next day: %+v", name, refusal)
+		}
+	}
+}
+
 func TestStorageQuotaCountsReadReceiptsWhileEnforced(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	networkId := sidecar.NewId()

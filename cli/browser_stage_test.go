@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
@@ -65,10 +67,6 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vault, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{Sidecar: owner, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member})
-	if err != nil {
-		t.Fatal(err)
-	}
 	evs, err := urDaemonEvsClient(owner)
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +81,29 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 	if err := record.PrepareDirectWrites(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The owner's follower makes its person's vault by itself. Were one made here too, there would be two whenever the
+	// follower is first. evs tells it a look later that the vault takes writes, and what it writes before then waits in its spool.
+	for err := record.VaultReady(); err != nil; err = record.VaultReady() {
+		if ctx.Err() != nil {
+			t.Fatalf("the vault takes no captures: %v", err)
+		}
+		// that look is planned by the network's clock, which nobody else moves before a browser comes
+		testPassStep(ctx, world.Clock(), max(0, time.Since(world.Clock().Now())))
+	}
+	if err := engines.Sync(ctx, network); err != nil {
+		t.Fatal(err)
+	}
+	acl, err := config.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vaults := slices.DeleteFunc(acl.RepoIds(), func(repoId sidecar.Id) bool {
+		return acl.Repo(repoId).GetKind() != protocol.RepoKind_REPO_KIND_VAULT
+	})
+	if len(vaults) != 1 {
+		t.Fatalf("the owner has %d vaults", len(vaults))
+	}
+	vault := vaults[0]
 	note := "The first signed note in this browser fixture."
 	refs, err := record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, NoSession: true, Body: &protocol.CoordinationBody{Text: note}})
 	if err != nil || len(refs) != 1 || refs[0].Spooled || refs[0].LogId != vault {

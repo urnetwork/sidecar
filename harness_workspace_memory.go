@@ -36,10 +36,14 @@ import (
 type harnessMemoryEntry struct {
 	directory bool
 	data      []byte
+	// when it was written, of a git store's files alone (git_memory_store.go): zero for the agent's
+	modTime time.Time
 }
 
 // One agent's workspace in memory.
 type harnessMemoryWorkspace struct {
+	// tells its worktrees from another agent's in a folder of the same name
+	id           Id
 	clock        Clock
 	names        workspaceNames
 	capByteCount int64
@@ -52,11 +56,18 @@ type harnessMemoryWorkspace struct {
 	heldByteCount int64
 	// the mutation queue: one write at a time per path
 	pathLocks map[string]*sync.Mutex
+	// how often the files changed or were saved, and what the last count of the unsaved said (harness_workspace_memory_unsaved.go)
+	changeCount uint64
+	saved       map[string]*harnessMemoryEntry
+	unsaved     harnessMemoryUnsaved
+	// the open files and the locks of the git stores in it (git_memory_store.go)
+	stores gitMemoryStores
 }
 
 // A fresh, empty workspace using the Harness clock and memory cap.
 func newHarnessMemoryWorkspace(args *harnessWorkspaceArgs) *harnessMemoryWorkspace {
 	return &harnessMemoryWorkspace{
+		id:           NewId(),
 		clock:        clockOrReal(args.Clock),
 		capByteCount: args.CapByteCount,
 		entries:      map[string]*harnessMemoryEntry{".": {directory: true}},
@@ -88,6 +99,7 @@ func (self *harnessMemoryWorkspace) Remove() error {
 	defer self.stateLock.Unlock()
 	self.removed = true
 	self.entries = map[string]*harnessMemoryEntry{}
+	self.stores = gitMemoryStores{}
 	self.heldByteCount = 0
 	return nil
 }
@@ -256,6 +268,7 @@ func (self *harnessMemoryWorkspace) writeWithMutation(held string, data []byte) 
 	}
 	self.entries[held] = file
 	self.heldByteCount += added - freed
+	self.changeCount++
 	self.names.put(held, file.data, self.clock.Now())
 	return nil
 }
@@ -342,16 +355,17 @@ func (self harnessMemoryFS) Stat(name string) (fs.FileInfo, error) {
 }
 
 // An entry's file information: its base name, its size, a directory's mode or a file's, and no time, since the
-// workspace keeps none.
+// workspace keeps none but a git store's.
 type harnessMemoryFileInfo struct {
 	name      string
 	size      int64
 	directory bool
+	modTime   time.Time
 }
 
 // The file information of the entry at held.
 func harnessMemoryInfo(held string, entry *harnessMemoryEntry) *harnessMemoryFileInfo {
-	return &harnessMemoryFileInfo{name: path.Base(held), size: int64(len(entry.data)), directory: entry.directory}
+	return &harnessMemoryFileInfo{name: path.Base(held), size: int64(len(entry.data)), directory: entry.directory, modTime: entry.modTime}
 }
 
 // See fs.FileInfo.
@@ -372,9 +386,9 @@ func (self *harnessMemoryFileInfo) Mode() fs.FileMode {
 	return 0o600
 }
 
-// None kept.
+// Zero where none is kept.
 func (self *harnessMemoryFileInfo) ModTime() time.Time {
-	return time.Time{}
+	return self.modTime
 }
 
 // See fs.FileInfo.
@@ -468,6 +482,7 @@ func (self *harnessMemoryWorkspace) undoCreatedFile(held string) error {
 	if entry := self.entries[held]; entry != nil && !entry.directory {
 		self.heldByteCount -= harnessMemoryEntryByteCount(held, entry)
 		delete(self.entries, held)
+		self.changeCount++
 	}
 	return nil
 }

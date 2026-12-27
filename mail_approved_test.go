@@ -215,6 +215,8 @@ func (self *testMailApprovedState) ApprovalCapable(sidecarId Id, memberId Id) bo
 	return self.signer != nil && sidecarId == self.signer.sidecarId
 }
 
+func (self *testMailApprovedState) Browser(sidecarId Id) bool { return false }
+
 func (self *testMailApprovedState) PresenceKey(keyId []byte, memberId Id) *bridge.KeyRow {
 	return nil
 }

@@ -1,4 +1,4 @@
-//go:build !ur_engine && !darwin && !(android && (arm64 || amd64)) && !ios_extension && !sidecar_http
+//go:build !ur_engine && !darwin && !(android && cgo && (arm64 || amd64)) && !ios_extension && !sidecar_http
 
 package sidecar
 

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The cloud wizard's settings (owner decision 817; D-REPO-11's cloud_ family; DESIGN-COMPUTE §11.3, §11.7). Every limit
 // the engine and its adapters read is a field here, its default set only in DefaultCloudSettings (QD-702): the
@@ -55,6 +55,9 @@ type CloudSettings struct {
 	// Only suggest a region after the person chose this cloud, and only
 	// within 50 ms of this device (§6.6.1, D-TEE-11).
 	PreferredRegionRoundTrip time.Duration
+	// What the wizard runs on where this program has no connections of its own to a cloud: ur.io's page, whose adapters are
+	// another program's (CloudProgramPage.Host). Nil is the Sidecar's own adapters (CloudHost).
+	Host func(sidecar *Sidecar) (*CloudWizardHostArgs, error) `json:"-"`
 	// Each cloud the wizard offers, by its name (CloudGcp, CloudAws).
 	Clouds map[string]*CloudOfferSettings
 	// How long a minted invite lives: 15 minutes, at most, never pre-approved (question storage-plan-cloud-invite-mint).
@@ -94,6 +97,10 @@ type CloudSettings struct {
 	SignInLifetime time.Duration
 	// The most setup sign-ins open at once on this device.
 	SignInMaxCount int
+	// The page that a cloud brings the person back to, for ur.io's setup: Google's sign-in and the AWS template's second
+	// way back. It is the key origin's own (§18.8), so what it brings, in the fragment alone, reaches no server and none
+	// of ur.io's own pages.
+	BrowserReturnUrl string
 	// The GCP adapter's own settings (cloud_gcp.go): its OAuth client, the release's images, the zones of each region,
 	// the confidential type and disk types per family, the kept token's and leaf's lifetimes and its call bounds; it
 	// reads GCP's kinds, regions, shapes, disk bounds and endpoints from Clouds[CloudGcp].
@@ -132,7 +139,7 @@ func DefaultCloudSettings() *CloudSettings {
 				},
 				DataDiskMaxGiB: 64 * 1024,
 				DataDiskMinGiB: 10,
-				// the REST APIs, the STS's mTLS endpoint, and Google's OAuth authorize and token endpoints (cloud_gcp.go)
+				// the REST APIs, the STS's mTLS endpoint, and Google's OAuth authorize, token and userinfo endpoints (cloud_gcp.go)
 				EndpointUrls: map[string]string{
 					CloudGcpServiceCompute:         "https://compute.googleapis.com",
 					CloudGcpServiceIam:             "https://iam.googleapis.com",
@@ -143,6 +150,7 @@ func DefaultCloudSettings() *CloudSettings {
 					CloudGcpServiceResourceManager: "https://cloudresourcemanager.googleapis.com",
 					CloudGcpServiceOauthAuthorize:  "https://accounts.google.com",
 					CloudGcpServiceOauthToken:      "https://oauth2.googleapis.com",
+					CloudGcpServiceOpenidConnect:   "https://openidconnect.googleapis.com",
 				},
 			},
 			CloudAws: {
@@ -183,6 +191,7 @@ func DefaultCloudSettings() *CloudSettings {
 		TokenLifetime:            900 * time.Second,
 		SignInLifetime:           10 * time.Minute,
 		SignInMaxCount:           4,
+		BrowserReturnUrl:         "https://sidecar.ur.io/v1/cloud-return",
 		Gcp:                      DefaultCloudGcpSettings(),
 		Ca:                       DefaultCloudCaSettings(),
 		Enclave:                  DefaultCloudEnclaveSettings(),

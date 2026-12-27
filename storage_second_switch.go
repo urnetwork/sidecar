@@ -246,11 +246,11 @@ func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err 
 		if err := self.compareClosed(ctx, repo); err != nil {
 			return false, err
 		}
-		digest, err := self.moveOf(repo).fileMoved(ctx, repo.RepoId)
+		filed, err := self.moveOf(repo).fileMoved(ctx, repo.RepoId)
 		if err != nil {
 			return false, err
 		}
-		repo.BoundaryFiled, repo.ActivationDigest = true, digest[:]
+		filed.keep(repo)
 		repo.Step = SidecarMigrationStepVerified
 		if err := self.save(); err != nil {
 			return false, err
@@ -268,7 +268,7 @@ func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err 
 	if err != nil {
 		return false, err
 	}
-	if err := storageSecondDeletedError(split.deletedThere); err != nil {
+	if err := split.check(); err != nil {
 		return false, err
 	}
 	for _, repo := range split.moving {
@@ -371,7 +371,8 @@ func (self *storageSecondRun) reopenHome(ctx context.Context) error {
 	return self.save()
 }
 
-// Files the merge entry, with the writers of this device's sessions that the network's log doesn't know.
+// Files the merge entry, with what was filed of each repo's copy and the writers of this device's sessions that the network's
+// log doesn't know.
 func (self *storageSecondRun) sendEntry(ctx context.Context) error {
 	writers := []ConfigHostedMergeWriter{}
 	for _, pair := range self.migration.Second.Pairs {
@@ -388,7 +389,42 @@ func (self *storageSecondRun) sendEntry(ctx context.Context) error {
 		}
 		writers, _ = RecordMergeEntryWriters(sessionWriters)
 	}
-	return self.component.giveStoreOver(ctx, self.service, self.api, self.network, self.migration.MigrationId, writers)
+	repos, err := self.broughtRepos(ctx)
+	if err != nil {
+		return err
+	}
+	return self.component.giveStoreOver(ctx, self.service, self.api, self.network, self.migration.MigrationId, writers, repos)
+}
+
+// Every repo that opens under the entry, as its copy was filed. After it nothing but this counts as brought by the move. A
+// record that doesn't hold what was filed, one of an earlier version's, has it filed again: the store here is closed, so
+// the copy is the same, and no entry of this record names anything yet.
+func (self *storageSecondRun) broughtRepos(ctx context.Context) ([]ConfigHostedMergeRepo, error) {
+	repos := []ConfigHostedMergeRepo{}
+	for _, repo := range self.migration.Repos {
+		if repo.Finished() {
+			continue
+		}
+		if !storageSecondFiled(repo) {
+			return nil, fmt.Errorf("%w: repo %s isn't filed", ErrStorageMigrationIncomplete, repo.RepoId)
+		}
+		brought, ok := repo.brought(self.arrivalId(repo), self.migration.Source.GenesisSha256)
+		if !ok {
+			filed, err := self.moveOf(repo).fileMoved(ctx, repo.RepoId)
+			if err != nil {
+				return nil, err
+			}
+			filed.keep(repo)
+			if err := self.save(); err != nil {
+				return nil, err
+			}
+			if brought, ok = repo.brought(self.arrivalId(repo), self.migration.Source.GenesisSha256); !ok {
+				return nil, fmt.Errorf("%w: what was filed of repo %s", ErrStorageMigrationIncomplete, repo.RepoId)
+			}
+		}
+		repos = append(repos, brought)
+	}
+	return repos, nil
 }
 
 // Opens the hidden copies under the standing entry, and has this device follow the network's log.
@@ -502,11 +538,11 @@ func (self *storageSecondRun) openCopy(ctx context.Context, repo *SidecarMigrati
 		return err
 	}
 	// its boundaries were filed anew since: the same ones, or nothing opens
-	digest, fileErr := move.fileMoved(ctx, repo.RepoId)
+	filed, fileErr := move.fileMoved(ctx, repo.RepoId)
 	if fileErr != nil {
 		return errors.Join(err, fileErr)
 	}
-	if !bytes.Equal(digest[:], repo.ActivationDigest) {
+	if !bytes.Equal(filed.activation[:], repo.ActivationDigest) {
 		return errors.Join(errStorageMigrateActivationChanged, err)
 	}
 	if err := destination.callMergeActivation(ctx, http.MethodPost, migrationId, repo.ActivationDigest); err != nil {
@@ -603,8 +639,8 @@ func (self *storageSecondRun) openUnknown(ctx context.Context, hosted *ConfigSta
 	return nil
 }
 
-// This device's clients use the hosted store from here on, and take up the groups that the merge formed there before
-// anything else is written.
+// This device's clients use the hosted store from here on and follow its log, and take up the groups that the merge formed
+// there before anything else is written.
 func (self *storageSecondRun) follow(ctx context.Context) error {
 	sidecar := self.mover.sidecar
 	if inUse, _ := sidecar.storageJoinInUse(); !storageRefHosted(inUse) {
@@ -615,8 +651,12 @@ func (self *storageSecondRun) follow(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, storageSecondFollowTimeout)
 	defer cancel()
 	for {
+		if err := self.mover.changeFollower(followCtx, self.migration.Destination.GenesisSha256); err != nil {
+			return err
+		}
 		state, err := sidecar.verifiedConfigState()
 		if err == nil && bytes.Equal(state.genesisChain[:], self.migration.Destination.GenesisSha256) {
+			self.mover.followerChanged()
 			break
 		}
 		select {

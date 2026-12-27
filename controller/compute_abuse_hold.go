@@ -4,10 +4,10 @@
 // every broker admission reads (computeservice's abuse_hold.go).
 //
 //	ComputeAbuseHoldSuspend  the hold committed in one transaction (model's compute_abuse_hold), then projected for
-//	                         every broker instance, then the network's enclaves stopped through ENC's
-//	                         ComputeAbuseHoldListener, the indexer's among them
+//	                         every broker instance, then ENC's ComputeAbuseHoldListener asked, which answers once
+//	                         the compute block has begun to stop the network's enclaves; the indexer's goes on
 //	ComputeAbuseHoldResume   the hold ended and projected; nothing restarts: an enclave the hold stopped waits for its
-//	                         keeper or its sponsor, whose start the broker admits again (§17.2's trap)
+//	                         sponsor, whose start the broker admits again (§17.2's trap)
 //
 // Neither touches the ledger: a held network keeps its balance, its lots, its charges and its records (D-CABUSE-1),
 // and §9.9's state goes on as the balance moves it. A projection that fails after the commit is said in the answer:
@@ -27,11 +27,12 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// What an operator's hold stops: ENC's (C§11.11), which registers it. None registered stops nothing, since no enclave
-// runs before M14. Each call is idempotent: a network held twice is stopped once.
+// Whether an operator's hold stopped the network's enclaves: ENC's (C§11.11), which api registers (computeservice's
+// EnclaveHoldWait). None registered says nothing of them. Each call is idempotent: a network held twice is stopped once.
 type ComputeAbuseHoldListener interface {
-	// Stops every enclave of networkId, the network's indexer enclave among them, each stop's cause the operator's
-	// hold, so a keeper starts none of them again while it stands.
+	// nil once every enclave of networkId is stopping or stopped, but the network's indexer enclave, which a hold leaves
+	// running (owner decision 1456). The compute block stops them as a person's own Stop does, for as long as the hold
+	// stands, and a keeper starts none of them again.
 	Held(env operator.Env, ctx context.Context, networkId operator.Id) error
 }
 
@@ -78,11 +79,12 @@ type ComputeAbuseHoldRequest struct {
 type ComputeAbuseHoldEnclaves string
 
 const (
-	// No listener is registered: no enclave runs before ENC's M14, so nothing was there to stop.
+	// No listener is registered: this binary links no enclaves, so nothing was there to stop.
 	ComputeAbuseHoldEnclavesNone ComputeAbuseHoldEnclaves = "none"
-	// The listener stopped the network's enclaves, or found none running.
+	// Every enclave of the network is stopping or stopped, or none was running.
 	ComputeAbuseHoldEnclavesStopped ComputeAbuseHoldEnclaves = "stopped"
-	// The listener failed: alarmed, and asked again by a retry of the suspension.
+	// The listener failed, or some enclave still ran when its wait ended: alarmed, and asked again by a retry of the
+	// suspension.
 	ComputeAbuseHoldEnclavesFailed ComputeAbuseHoldEnclaves = "failed"
 	// A resume restarts nothing (§17.2's trap).
 	ComputeAbuseHoldEnclavesUntouched ComputeAbuseHoldEnclaves = "untouched"

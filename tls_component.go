@@ -126,6 +126,8 @@ type TlsComponent struct {
 	closeCtSources func()
 	// §13.10's publishes; nil for a component made without its Sidecar
 	publisher *tlsPublisher
+	// the public names a person gives from an app; nil where nothing is published
+	given *tlsNames
 
 	stateLock sync.Mutex
 	// raised for each generation attached, so an older one's end does not detach a newer one's api
@@ -371,6 +373,7 @@ func NewTlsComponent(ctx context.Context, args *TlsComponentArgs) (*TlsComponent
 	}
 	if args.sidecar != nil {
 		self.publisher = newTlsPublisher(&sidecarTlsPublishBackend{sidecar: args.sidecar, args: args.Publish, settings: args.Manager.Settings}, args.Manager.Settings)
+		self.given = newTlsNames(ctx, self.publisher, args)
 	}
 	if args.CtWatch != nil {
 		watchArgs := *args.CtWatch
@@ -609,6 +612,9 @@ func (self *TlsComponent) Close() {
 	}()
 	for _, listener := range listeners {
 		listener.Close()
+	}
+	if self.given != nil {
+		self.given.close()
 	}
 	if self.publisher != nil {
 		self.publisher.close()

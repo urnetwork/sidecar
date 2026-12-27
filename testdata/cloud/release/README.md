@@ -38,6 +38,9 @@ measurement.
 
 Format 1 lists AWS's SEV-SNP launch measurements alone. The firmware measurement of a Google VM comes from Google's
 signed endorsement (QD-1538). The image's own registers (RTMR1-2 on TDX, the vTPM's PCRs on SEV-SNP) belong in
-enc-m14-08's enclave measurement manifest, which no release carries yet. Until it does, `VerifyCloudEnclaveEvidence`
-refuses every Google incarnation after verifying its evidence. TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip
-checks that refusal.
+enc-m14-08's enclave measurement manifest, which no release carries yet. The device already reads RTMR1 and RTMR2 where
+Google's enclave image lists them as `tdx_registers` (`rtmr1` and `rtmr2`, 48 bytes each in lowercase hex); no tool
+writes that field yet. Until a release has it, `VerifyCloudEnclaveEvidence` refuses every Google incarnation after
+verifying its evidence, and on SEV-SNP it does so with it too, since nothing here lists the vTPM's PCRs.
+TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip checks that refusal, and that a TDX release with the registers
+passes by those very values alone.

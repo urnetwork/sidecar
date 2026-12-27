@@ -311,6 +311,14 @@ type EvsSettings struct {
 	// Whether this host is a background daemon, which waits out SubscribeResetMaxWait after an incomplete reset: the
 	// desktop daemon is; an app in the foreground, a phone's (ApplyMobileEvsSettings), is not.
 	SubscribeBackground bool
+	// Whether only the subscriptions that wake the app (EvsSubscribeArgs.Wakes) keep their leases once this client
+	// closes, or was killed: a phone's (ApplyMobileEvsSettings), since every lease left standing wakes the closed app
+	// (§18.7), and a vault leased whole would at each model call (owner decision 573).
+	SubscribeWakesOnly bool
+	// With SubscribeWakesOnly, how long Close takes at most to delete the other leases: 3 s, of the few that an OS
+	// leaves an app that is ending. One that evs hasn't let go by then stays stored as ended, and the next start deletes
+	// it. Non-positive leaves them all to that.
+	SubscribeCloseTimeout time.Duration
 	// The paths one Subscribe takes, each a lease's token prefix: the format's bound on a lease request
 	// (EvsFormatSettings.SubscriptionMaxPrefixCount), 16.
 	SubscribeMaxPrefixCount int
@@ -410,6 +418,10 @@ type EvsSettings struct {
 	// `ur status` names at most StatusPathCount versioned paths whose history holds most of a ref's storage, 5
 	// (evs_storage_status.go).
 	StatusPathCount int
+	// The page of old versions walks a ref of at most OldVersionsPushCount versions, 4,000, reading the records of
+	// OldVersionsReadCount pushes at once, 8 (evs_old_versions.go).
+	OldVersionsPushCount int
+	OldVersionsReadCount int
 
 	// The cache of a store another device holds (evs_mirror_cache.go; §11.11's cache, evict and offline rows,
 	// D-EVS-76). CacheByteCount is the cap of a client whose composition names none, D-CORE-24's:
@@ -550,6 +562,7 @@ func DefaultEvsSettings() *EvsSettings {
 		SubscribeRetryMinWait:          time.Second,
 		SubscribeRetryMaxWait:          5 * time.Minute,
 		SubscribeRetryCount:            8,
+		SubscribeCloseTimeout:          3 * time.Second,
 		SubscribeBackground:            true,
 		SubscribeMaxPrefixCount:        DefaultEvsFormatSettings().SubscriptionMaxPrefixCount,
 		WriteAtTipTryCount:             3,
@@ -583,6 +596,8 @@ func DefaultEvsSettings() *EvsSettings {
 		DropBodyKeepByteCount:          4 * 1024 * 1024,
 		DropBodyReadCount:              4,
 		StatusPathCount:                5,
+		OldVersionsPushCount:           4000,
+		OldVersionsReadCount:           8,
 		CacheByteCount:                 DefaultSidecarStorageSettings().CacheByteCount,
 		CachePageCount:                 256,
 		CacheAccessGranularity:         time.Hour,
@@ -629,6 +644,7 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.MapUploadCount = 2
 	settings.MapperMobile = true
 	settings.SubscribeBackground = false
+	settings.SubscribeWakesOnly = true
 	settings.ReadShareByteCount = 2 * 1024 * 1024
 	settings.ReadShareValueByteCount = 256 * 1024
 }

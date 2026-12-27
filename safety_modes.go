@@ -250,7 +250,11 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 func (self *Sidecar) updateSafetyApprovalSettingsAt(ctx context.Context, scope safetyApprovalScope, store *MemberHarnessConfig,
 	place *memberHarnessConfigPlace, observeSource, checkScope func(safetyApprovalScope) error,
 	withReview func(func() error) error, mode string, change MemberHarnessConfigChange) (bool, error) {
-	saving := &harnessSaving{save: harnessSaveApprovals, needed: func(*MemberHarnessConfigRead) bool { return mode != safetyApprovalModeAsk }}
+	saving := &harnessSaving{
+		save: HarnessSaveApprovals, facts: approvalsOnFacts(), needed: func(*MemberHarnessConfigRead) bool { return mode != safetyApprovalModeAsk },
+		// a person reviewed the explanation of exactly this change
+		provesApprovals: withReview != nil && mode == safetyApprovalModeAuto,
+	}
 	writeCtx, cancel := self.safetyApprovalOperationContext(ctx, scope)
 	defer cancel()
 	check := func() error {
@@ -342,7 +346,7 @@ func (self *Sidecar) safetyApprovalOperationContext(ctx context.Context, scope s
 }
 
 // Edits only the approvals key and skips a write where the preference already matches. Without
-// turnsAutoOn, in a browser, it only ever narrows it, to ask.
+// turnsAutoOn, in a browser, it only ever narrows it, to ask: turning them on there is safetyApprovalTurnOnChange.
 func safetyApprovalModeChange(mode string, turnsAutoOn bool) MemberHarnessConfigChange {
 	return func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		previous, err := safetyApprovalMode(config)
@@ -361,8 +365,22 @@ func safetyApprovalModeChange(mode string, turnsAutoOn bool) MemberHarnessConfig
 	}
 }
 
-// Refuses a browser the act that turns automatic approvals on.
-var errSafetyApprovalTurnsOnElsewhere = fmt.Errorf("%w: a browser turns no automatic approvals on", ErrHarnessConfigRefused)
+// Turns automatic approvals on in one write, the mode and the acknowledgment of their explanation at the version the person
+// was shown: what a browser writes, whose one proof is of both (safety_modes_proof.go).
+func safetyApprovalTurnOnChange(version uint32) MemberHarnessConfigChange {
+	setMode, acknowledge := safetyApprovalModeChange(safetyApprovalModeAuto, true), computeDisclosureAckChange(safetyApprovalDisclosureId, version)
+	return func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		edits, err := setMode(config)
+		if err != nil || safetyApprovalAcknowledged(config, version) {
+			return edits, err
+		}
+		acknowledgment, err := acknowledge(config)
+		return append(edits, acknowledgment...), err
+	}
+}
+
+// Refuses a browser the act that turns automatic approvals on without the person's proof.
+var errSafetyApprovalTurnsOnElsewhere = fmt.Errorf("%w: a browser turns automatic approvals on only with the person's passkey", ErrHarnessConfigRefused)
 
 // Whether a write of the member's config turns automatic approvals on, whatever key it was for: the mode becomes auto,
 // which a config without the key has too, or their disclosure is acknowledged, without which auto decides nothing.
@@ -373,15 +391,9 @@ func safetyApprovalTurnedOn(before *MemberHarnessConfigRead, after *MemberHarnes
 			return true
 		}
 	}
-	acknowledged := func(config *MemberHarnessConfigRead) uint32 {
-		ack := readComputeDisclosureAcks(config)
-		if ack.Gap != "" {
-			return 0
-		}
-		return ack.Versions[safetyApprovalDisclosureId]
-	}
-	version := acknowledged(after)
-	return version != 0 && version != acknowledged(before)
+	version, written := safetyApprovalAcknowledgedVersion(after), safetyApprovalWrittenVersion(after)
+	return version != 0 && version != safetyApprovalAcknowledgedVersion(before) ||
+		written != 0 && written != safetyApprovalWrittenVersion(before)
 }
 
 // Whether the person may acknowledge the disclosure of id on this device. A browser leaves the one of automatic
@@ -587,6 +599,20 @@ func readSafetyApprovalSettings(config *MemberHarnessConfigRead, version uint32)
 func safetyApprovalAcknowledged(config *MemberHarnessConfigRead, version uint32) bool {
 	ack := readComputeDisclosureAcks(config)
 	return ack.Gap == "" && ack.Versions[safetyApprovalDisclosureId] == version
+}
+
+// The version of their explanation that the person acknowledged, 0 for none and where the acknowledgments don't read.
+func safetyApprovalAcknowledgedVersion(config *MemberHarnessConfigRead) uint32 {
+	if ack := readComputeDisclosureAcks(config); ack.Gap != "" {
+		return 0
+	}
+	return safetyApprovalWrittenVersion(config)
+}
+
+// The version that the file holds for their explanation, also where another acknowledgment beside it doesn't read, which
+// keeps it from counting only until somebody repairs that one.
+func safetyApprovalWrittenVersion(config *MemberHarnessConfigRead) uint32 {
+	return readComputeDisclosureAcks(config).Versions[safetyApprovalDisclosureId]
 }
 
 // Returns the preference that counts, auto where there is none, and ask where the file doesn't read.

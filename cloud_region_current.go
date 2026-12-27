@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // QD-2178. The device asking to see a comparison must remain a
 // personal member device on the same signed configuration and policy.

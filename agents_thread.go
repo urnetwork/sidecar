@@ -105,9 +105,13 @@ type AgentSendResult struct {
 	DepositRepoId Id
 	// A retry found the message already landed.
 	Duplicate bool
+	// When it was sent, where the approval's use was done before this call; zero for any other.
+	SentTime time.Time
 	// The recipient's state from its status (§20.7: agent_send answers it), offline among them, so a sender can say when
 	// a reply may come; empty for a message to every agent.
 	RecipientState AgentState
+	// It was stopped, and reads the message at its next prompt: no message starts a turn of it.
+	RecipientStopped bool
 }
 
 // The message's id, from its key (§20.7's ids row).
@@ -407,22 +411,26 @@ func (self *AgentsClient) landPrepared(ctx context.Context, prepared *agentPrepa
 	if prepared.crossMember() {
 		testHookBarrier("agents_thread.deposit.before", "")
 		if err := self.depositMessage(ctx, prepared.depositRepoId, data); err != nil {
+			self.outboxLeft()
 			return nil, err
 		}
 		testHookBarrier("agents_thread.deposit.after", "")
 		if err := self.outboxDeposited(prepared.repoId, message, data, prepared.agentId, prepared.tainted); err != nil {
+			self.outboxLeft()
 			return nil, err
 		}
 	}
+	testHookBarrier("agents_thread.write.before", "")
 	duplicate, err := self.landMessage(ctx, prepared.repoId, repo, message, data, prepared.agentId, prepared.tainted)
 	if err != nil {
+		self.outboxLeft()
 		return nil, err
 	}
 	// across members the thread lives, on this side, in the sender's own repo, which holds the copy
 	result := &AgentSendResult{Message: message, RepoId: prepared.repoId, Path: message.Path(), Duplicate: duplicate,
 		DepositRepoId: prepared.depositRepoId}
 	if prepared.stateOf != "" {
-		result.RecipientState = self.recipientState(ctx, prepared.place, prepared.stateOf)
+		result.RecipientState, result.RecipientStopped = self.recipientState(ctx, prepared.place, prepared.stateOf)
 	}
 	return result, nil
 }

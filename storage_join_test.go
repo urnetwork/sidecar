@@ -472,6 +472,19 @@ func (self *storageJoinTestDevice) ownIsland(own *testConfigNet) *storageJoinTes
 	return authority
 }
 
+// The island own is in use with its log standing, and holds repos, or nothing that anybody saved where empty.
+func (self *storageJoinTestDevice) islandHolds(own *testConfigNet, repos []*SidecarMigrationRepo, empty bool, err error) {
+	self.t.Helper()
+	self.ownIsland(own)
+	self.sidecar.SetCurrentStoreGenesis(storageJoinTestGenesis(own))
+	self.sidecar.storageJoin().islandRepos = func(ctx context.Context, source StorageStoreRef, sidecarId Id) ([]*SidecarMigrationRepo, bool, error) {
+		if source.Mode != StorageModeIsland || !bytes.Equal(source.GenesisSha256, storageJoinTestGenesis(own)) {
+			self.t.Errorf("the island was asked as %+v", source)
+		}
+		return repos, empty, err
+	}
+}
+
 // One pass, a list forced as at a start.
 func (self *storageJoinTestDevice) pass() *StorageJoinStatus {
 	self.t.Helper()
@@ -2109,7 +2122,7 @@ func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
 		world.store.publish(world.net)
 
 		device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
-		device.ownIsland(island)
+		device.islandHolds(island, nil, true, nil)
 		device.holders.serve(world.holder.sidecarId, world.store)
 		device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
 		status := device.pass()
@@ -2130,7 +2143,7 @@ func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
 		world.store.publish(world.net)
 
 		device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
-		device.ownIsland(island)
+		device.islandHolds(island, nil, true, nil)
 		device.holders.serve(world.holder.sidecarId, world.store)
 		device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
 		if status := device.pass(); status.Joined != nil || status.Stage != StorageJoinCompare {

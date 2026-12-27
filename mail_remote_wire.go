@@ -120,6 +120,7 @@ const (
 	MailRemoteCallVaultDelete       = "vault_delete"
 	MailRemoteCallUsedAt            = "used_at"
 	MailRemoteCallLoginEnd          = "login_end"
+	MailRemoteCallUnchecked         = "unchecked"
 	MailRemoteCallOneTimeCodes      = "one_time_codes"
 	MailRemoteCallGroups            = "groups"
 	MailRemoteCallGroupMemberAdd    = "group_member_add"
@@ -201,7 +202,7 @@ func mailRemoteAppCallIsRead(call string) bool {
 func mailRemoteAppCallKnown(call string) bool {
 	switch call {
 	case MailRemoteCallBurnerCreate, MailRemoteCallBurn, MailRemoteCallBurnerPause, MailRemoteCallVaultPut, MailRemoteCallVaultUpdate,
-		MailRemoteCallVaultDelete, MailRemoteCallLoginEnd, MailRemoteCallOneTimeCodes, MailRemoteCallFillLogins, MailRemoteCallFillCredential, MailRemoteCallStoreCandidate, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
+		MailRemoteCallVaultDelete, MailRemoteCallLoginEnd, MailRemoteCallUnchecked, MailRemoteCallOneTimeCodes, MailRemoteCallFillLogins, MailRemoteCallFillCredential, MailRemoteCallStoreCandidate, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
 		return true
 	}
 	return mailRemoteAppCallIsRead(call)

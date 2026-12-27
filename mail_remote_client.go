@@ -92,7 +92,7 @@ func (self *mailRemoteCall) send(ctx context.Context, call string, request []byt
 		return nil, err
 	}
 	timeout := self.client.remoteSettings().CallTimeout
-	if call == MailRemoteCallOpenFile || call == MailRemoteCallLoginEnd {
+	if call == MailRemoteCallOpenFile || call == MailRemoteCallLoginEnd || call == MailRemoteCallUnchecked {
 		timeout = self.client.remoteSettings().FileTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -456,15 +456,14 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 		if result := effect.answer(); result != nil {
 			return result, nil
 		}
-		// a use done before: the receiver's record names the send, which send_result reads
-		if len(outcome.EffectRef) == 0 {
-			return &MailSendResult{replayed: true}, nil
-		}
+		// a use done before: the receiver's record names the send, which send_result reads. A send that reached nobody
+		// names none (the effect's Run), and is never told as sent
 		sendId, err := IdFromBytes(outcome.EffectRef)
-		if err != nil {
+		if err != nil || sendId == (Id{}) {
 			return nil, fmt.Errorf("%w: the recorded outcome names no send", ErrMailSendUncertain)
 		}
-		return &MailSendResult{SendId: sendId, replayed: true}, nil
+		sentBefore, _ := outcome.DoneBefore()
+		return &MailSendResult{SendId: sendId, SentBefore: sentBefore, replayed: true}, nil
 	case outcome.State == ApprovalOutcomeNotDone:
 		if outcome.Err != nil {
 			return nil, outcome.Err
@@ -654,6 +653,8 @@ type mailRemoteAliasEffect struct {
 	call    *mailRemoteCall
 	name    string
 	request func(effectKey []byte) any
+	// a create's: nil while the address that the use of effectKey made stands at the receiver (madeAlias)
+	made func(ctx context.Context, effectKey []byte) error
 	// the receiver's answer to a create, kept for the caller
 	created *MailAddressLookup
 }
@@ -677,6 +678,21 @@ func (self *mailRemoteAliasEffect) Run(ctx context.Context, effectKey []byte) ([
 	}
 	self.created = wire.Lookup
 	return wire.EffectRef, nil
+}
+
+var _ SidecarEffectStanding = (*mailRemoteAliasEffect)(nil)
+
+// See SidecarEffectStanding: the address a create made stands at the receiver. A removal names the version it removes,
+// which never stands again, so its use always answers.
+func (self *mailRemoteAliasEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	if self.made == nil {
+		return true, nil
+	}
+	err := self.made(ctx, effectKey)
+	if errors.Is(err, ErrMailConfigNotMade) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Runs an alias act through this device's gate, its effect the remote call (the file header's act row), and
@@ -741,15 +757,21 @@ func (self *mailRemoteCall) createAlias(ctx context.Context, args *MailAliasCrea
 	if err := ValidateNewMailLocalPart(args.LocalPart); err != nil {
 		return nil, err
 	}
+	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.LocalPart, AliasGroup: args.Group}
 	effect := &mailRemoteAliasEffect{call: self, name: MailRemoteCallAliasCreate, request: func(effectKey []byte) any {
 		return &mailRemoteAliasCreateRequest{LocalPart: args.LocalPart, Group: args.Group, EffectKey: effectKey}
+	}, made: func(ctx context.Context, effectKey []byte) error {
+		return self.madeAlias(ctx, canonical, effectKey)
 	}}
-	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.LocalPart, AliasGroup: args.Group}
-	if err := self.aliasAct(ctx, canonical, &args.Action, effect); err != nil {
+	outcome, err := self.gatedAct(ctx, canonical, &args.Action, effect)
+	if err != nil {
 		return nil, err
 	}
 	if effect.created == nil {
-		// a recorded outcome, its effect not run again: the receiver's addresses say what stands
+		// a recorded outcome, its effect not run again: the receiver says whether what the use made still stands
+		if err := self.madeAlias(ctx, canonical, outcome.effectKey); err != nil {
+			return nil, err
+		}
 		lookups, err := self.aliases(ctx)
 		if err != nil {
 			return nil, err
@@ -762,6 +784,29 @@ func (self *mailRemoteCall) createAlias(ctx context.Context, args *MailAliasCrea
 		return nil, ErrMailConfigUncertain
 	}
 	return effect.created, nil
+}
+
+// Whether the address a recorded use of canonical made still stands at the receiver: ErrMailConfigNotMade where it
+// doesn't, or where the use made a burner, and ErrMailConfigUncertain where no key names the use to ask by.
+func (self *mailRemoteCall) madeAlias(ctx context.Context, canonical *protocol.CanonicalAction, effectKey []byte) error {
+	if len(effectKey) == 0 {
+		return ErrMailConfigUncertain
+	}
+	stored, err := NewCanonicalAction(canonical)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrMailConfigInvalid, err)
+	}
+	made, err := self.lookup(ctx, SidecarActionAliasCreate, stored.Bytes, effectKey)
+	if err != nil {
+		return err
+	}
+	if made == nil || made.State != ApprovalOutcomeDone {
+		return ErrMailConfigNotMade
+	}
+	if _, label, ok := parseMailConfigEffectRef(made.EffectRef); !ok || label != "" {
+		return ErrMailConfigNotMade
+	}
+	return nil
 }
 
 // An alias's deletion through the receiver (MailClient.DeleteAlias). The receiver's mailcfg holds the record, so it is

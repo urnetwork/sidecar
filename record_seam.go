@@ -56,6 +56,8 @@ type RecordStreamRefusal struct {
 	Code protocol.EvsRefusalCode
 	// Whether evs recorded it against the push id.
 	Recorded bool
+	// Whether it says that the store's holder has no room (EvsError.holderFull).
+	holderFull bool
 }
 
 // Names the code and its status, nothing of the push.
@@ -157,13 +159,18 @@ type RecordStreamPush struct {
 	SlotRows []*RecordSlotRow
 	// In the push's order, each creating its path.
 	Entries []*RecordStreamEntry
-	// The body files the push creates, each at s/<n> (DESIGN-COMPUTE §24.5). A push holds at least one entry: a body
-	// rides beside its header or in a later push of the writer's that carries one.
+	// The body files the push creates, each at s/<n> (DESIGN-COMPUTE §24.5): beside its header, or in a later push of
+	// the writer's, which may carry bodies alone. That one has no slot, since each body's key is in its header's.
 	Bodies []*RecordStreamBody
 	// §7.9's pin the push declares at least, at which readers judge the writer's right (RECORD.md section 5.5's right
 	// step): a binding may declare a newer pin of the same chain, its own newest verified state's, and refuses while
 	// that state is below this one, so no entry's policy_version passes the pin it is judged at.
 	AuthPin *bridge.AuthPin
+}
+
+// Whether the push holds an entry, or bodies alone and then no slot.
+func (self *RecordStreamPush) Carries() bool {
+	return 0 < len(self.Entries) || 0 < len(self.Bodies) && len(self.SlotRows) == 0 && self.SlotId == (Id{})
 }
 
 // What a committed push answers: its ref's new version, and evs's time for it, the push time readers take, which evs

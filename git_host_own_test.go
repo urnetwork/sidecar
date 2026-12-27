@@ -103,6 +103,33 @@ func TestGitHostOwnConnection(t *testing.T) {
 	}
 }
 
+// A browser has no own connection, whatever another device of the person's was allowed: such a port is refused by a name
+// that asks nobody to allow it, and every other port is reached as ever.
+func TestGitHostOwnConnectionNever(t *testing.T) {
+	world := newTestGitHostWorld(t, "srv/app.git")
+	ordinary, own, row, route := testGitHostOwnServer(world, AclComputeEgressAuto)
+	ways := &gitHostEgress{dialer: ordinary, own: own, choice: func() (*ServiceEgressDialArgs, error) { return route, nil }, ownNever: true}
+	world.args.Dial, world.args.DialOwn = ways.Dial, ways.DialOwn
+	for _, row.OwnConnection = range []bool{false, true} {
+		if session, err := world.open(testGitHostOwnAddress); session != nil || !errors.Is(err, ErrGitHostOwnNever) || len(own.asked) != 0 {
+			t.Errorf("allowed %v: %v, %d own windows", row.OwnConnection, err, len(own.asked))
+		}
+		address := &GitHostAddress{User: "git", Host: "git.own.example", Path: "/srv/app.git"}
+		if _, err := probeGitHostKey(t.Context(), ways.Dial, address, DefaultGitHostSettings()); !errors.Is(err, ErrGitHostOwnNever) {
+			t.Errorf("a look at its key: %v", err)
+		}
+	}
+	if err := ways.OwnAllowed(); !errors.Is(err, ErrGitHostOwnNever) {
+		t.Errorf("its yes: %v", err)
+	}
+	ordinary.dialErr = nil
+	conn, err := ways.Dial(t.Context(), "git.own.example", 443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+}
+
 // A team whose policy sends git through its exit has no own connection, and a policy that doesn't read has none either:
 // both as they stand at the dial, whatever the row says.
 func TestGitHostOwnConnectionOfATeam(t *testing.T) {

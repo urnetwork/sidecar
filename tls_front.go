@@ -520,6 +520,9 @@ type TlsFrontArgs struct {
 	VisitorTokenInProcess bool
 	// Supplies verified grant changes for immediate retirement without waiting for the next request.
 	visitorConfig *ConfigClient
+	// The endpoint makes its own links, one at a time (tls_publish_link.go), so no link token that this sidecar signed
+	// counts.
+	ownLinks bool
 	// The edge-login issuer, SidecarSettings.AuthUrl: absolute, no trailing slash. Empty refuses every sign-in, under
 	// members, members-device, accounts and invited alike.
 	IssuerUrl string
@@ -558,6 +561,7 @@ type TlsFront struct {
 	networkId   Id
 	sidecarId   Id
 	policy      TlsFrontPolicy
+	ownLinks    bool
 	certificate func(serverName string) (*tls.Certificate, error)
 	dialTarget  func(ctx context.Context) (net.Conn, error)
 	alpnChanged func()
@@ -593,6 +597,8 @@ type TlsFront struct {
 	// what the front last told the listener, true as the listener begins
 	serving   bool
 	liveConns map[*TlsFrontConn]bool
+	// under ownLinks, the link that counts, nil for none
+	link *tlsFrontLink
 	// the claim each custom name's pending TLS-ALPN-01 challenge is answered under (SetCustomAlpnChallenge)
 	acmeNameClaimSeqs map[string]uint64
 }
@@ -674,6 +680,7 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 		networkId:   args.NetworkId,
 		sidecarId:   args.SidecarId,
 		policy:      args.Policy,
+		ownLinks:    args.ownLinks,
 		certificate: args.Certificate,
 		dialTarget:  dialTarget,
 		alpnChanged: alpnChanged,
@@ -1054,6 +1061,27 @@ func (self *TlsFront) untrack(conn *TlsFrontConn) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.liveConns, conn)
+}
+
+// The endpoint's own link, nil for none. It is never changed.
+func (self *TlsFront) currentLink() *tlsFrontLink {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.link
+}
+
+// Makes link the one that counts, nil for none, and ends every connection there is, a WebSocket with it:
+// whoever is on one came before this link. What comes after is held to it.
+func (self *TlsFront) setLink(link *tlsFrontLink) {
+	conns := func() []*TlsFrontConn {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.link = link
+		return slices.Collect(maps.Keys(self.liveConns))
+	}()
+	for _, conn := range conns {
+		conn.reset(protocol.StreamResetCode_RST_REVOKED)
+	}
 }
 
 // A dial of the target failed, so the probe runs now rather than at its interval.

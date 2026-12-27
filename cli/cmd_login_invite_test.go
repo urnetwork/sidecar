@@ -67,7 +67,7 @@ func (self *testUrMembers) register(t *testing.T, daemon *sidecar.Daemon) {
 	t.Helper()
 	for name, confirm := range map[string]bool{
 		sidecar.DaemonMethodMembersInviter: false, sidecar.DaemonMethodMembersInviteKeep: true, sidecar.DaemonMethodMembersJoinsRead: false,
-		sidecar.DaemonMethodMembersJoinAsk: true, sidecar.DaemonMethodMembersJoinState: false,
+		sidecar.DaemonMethodMembersJoinAsk: true, sidecar.DaemonMethodMembersJoinState: false, sidecar.DaemonMethodMembersInviteForget: true,
 	} {
 		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
@@ -341,5 +341,62 @@ func TestApproveReadsTheInvitedDevicesFirst(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "approve"}); code != urExitOk || !strings.Contains(stdout.String(), "nothing waits") ||
 		!strings.Contains(stderr.String(), "devices of people you invited can't be listed now") {
 		t.Errorf("exit %d: %q %q", code, stdout, stderr)
+	}
+}
+
+// ur admin members invites lists what is open, a page at a time, and shows nothing a terminal would act on.
+func TestAdminInvitesLists(t *testing.T) {
+	inviteId, inviterId, after := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	answer := `{"invites":[{"invite_id":"` + inviteId.String() + `","email":"new.person\u001b[2J@example.com","role":"it_admin","inviter_member_id":"` + inviterId.String() +
+		`","expire_time":"2027-01-02T03:04:05Z"}],"more":true}`
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return answer })
+	cli, stdout, stderr := newTestUrCli("")
+	if code := cli.main(t.Context(), []string{"ur", "admin", "members", "invites", "--after=" + after.String()}); code != urExitOk || len(*runs) != 1 {
+		t.Fatalf("exit %d, %d commands: %s", code, len(*runs), stderr)
+	}
+	command := (*runs)[0].command
+	if command.Method != http.MethodGet || command.Path != "/network/member-invites" || string(command.Body) != `{"after":"`+after.String()+`"}` {
+		t.Errorf("%s %s %s", command.Method, command.Path, command.Body)
+	}
+	if out := stdout.String(); !strings.Contains(out, inviteId.String()) || !strings.Contains(out, "as it admin, until 2027-01-02T03:04:05Z, invited by "+inviterId.String()) ||
+		strings.Contains(out, "\x1b") || !strings.Contains(out, "--after="+inviteId.String()) {
+		t.Errorf("ur shows %q", out)
+	}
+	answer = `{"invites":[]}`
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "admin", "members", "invites"}); code != urExitOk || !strings.Contains(stdout.String(), "no invite is open") || len((*runs)[1].command.Body) != 0 {
+		t.Errorf("none: exit %d: %q %s", code, stdout, (*runs)[1].command.Body)
+	}
+}
+
+// ur admin members uninvite takes one back, and this computer forgets what it kept of it, or says that it couldn't. A
+// refusal forgets nothing.
+func TestAdminUninvite(t *testing.T) {
+	inviteId := sidecar.NewId()
+	for _, c := range []struct {
+		name, answer, want string
+		forget             any
+		forgets, fails     bool
+	}{
+		{name: "taken back", answer: `{}`, forgets: true},
+		{name: "not forgotten here", answer: `{}`, forget: errors.New("synthetic failure"), want: "wasn't erased", forgets: true},
+		{name: "in already", answer: `{"error":{"message":"No.","code":"accepted"}}`, want: "ur admin members remove", fails: true},
+		{name: "not open", answer: `{"error":{"message":"The invite is not open any more.","code":"not_open"}}`, want: "not open any more", fails: true},
+	} {
+		t.Log(c.name)
+		runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return c.answer })
+		members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersInviteForget: c.forget}}
+		cli, _, stderr := newTestUrCli(startTestUrMembersDaemon(t, &testUrDaemonTarget{}, members).socketPath)
+		code := cli.main(t.Context(), []string{"ur", "admin", "members", "uninvite", inviteId.String()})
+		if (code != urExitOk) != c.fails || !strings.Contains(stderr.String(), c.want) || len(*runs) != 1 {
+			t.Fatalf("exit %d, %d commands: %q", code, len(*runs), stderr)
+		}
+		command, forgotten := (*runs)[0].command, &sidecar.DaemonMembersInviteForgetParams{}
+		if command.Method != http.MethodPost || command.Path != "/network/member-invite-revoke" || string(command.Body) != `{"invite_id":"`+inviteId.String()+`"}` {
+			t.Errorf("%s %s %s", command.Method, command.Path, command.Body)
+		}
+		if members.call(t, sidecar.DaemonMethodMembersInviteForget, forgotten) != c.forgets || c.forgets && forgotten.InviteId != inviteId {
+			t.Errorf("forgets %s", forgotten.InviteId)
+		}
 	}
 }

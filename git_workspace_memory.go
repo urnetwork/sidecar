@@ -170,6 +170,7 @@ func (self *gitMemoryWorkspace) Create(name string, perm fs.FileMode, exclusive 
 	entry := &harnessMemoryEntry{}
 	workspace.entries[held] = entry
 	workspace.heldByteCount += added
+	workspace.changeCount++
 	return &gitMemoryWriter{workspace: workspace, held: held, entry: entry}, nil
 }
 
@@ -191,6 +192,7 @@ func (self *gitMemoryWriter) Write(data []byte) (int, error) {
 	self.entry = &harnessMemoryEntry{data: append(self.entry.data, data...)}
 	workspace.entries[self.held] = self.entry
 	workspace.heldByteCount += int64(len(data))
+	workspace.changeCount++
 	return len(data), nil
 }
 
@@ -291,6 +293,7 @@ func (self *gitMemoryWorkspace) rename(oldName, newName string, activity *gitFil
 		delete(workspace.entries, held)
 	}
 	workspace.heldByteCount += added
+	workspace.changeCount++
 	return nil
 }
 
@@ -322,6 +325,7 @@ func (self *gitMemoryWorkspace) remove(name string, activity *gitFileActivity) e
 	self.moved([]string{held}, held, "", activity)
 	workspace.heldByteCount -= harnessMemoryEntryByteCount(held, entry)
 	delete(workspace.entries, held)
+	workspace.changeCount++
 	return nil
 }
 

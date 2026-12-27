@@ -521,11 +521,12 @@ func (self *GoApps) Answer(ctx context.Context, key string, questionKey string, 
 		deviceId := question.DeviceId
 		permission.DeviceId, permission.Audience = &deviceId, answer.Audience
 		permission.ExpiresMillis = now.Add(time.Duration(answer.DurationMillis) * time.Millisecond).UnixMilli()
+		permission.Started = run.ThisDevice && personStartsKind(ctx, SidecarActionPublish)
 	} else if !slices.Contains(question.Accesses, answer.Access) {
 		return goAppRefusal(GoAppRefusedFailed, "that is no answer to this question", nil)
 	}
 	// asked before the run's grants are taken: nothing else of the run waits for the person
-	confirm := self.confirmPublish(key, run.FileSha256, []*GoAppPermission{permission})
+	confirm := self.confirmPublish(key, record.Name, run.FileSha256, []*GoAppPermission{permission})
 	if err := confirm(ctx); err != nil {
 		return err
 	}

@@ -436,7 +436,13 @@ func (self *Sidecar) SetHarnessReviewer(ctx context.Context, params *HarnessRevi
 	if err != nil {
 		return err
 	}
-	saving := &harnessSaving{save: HarnessSaveReviewer, accepts: accepts, content: content}
+	saving := &harnessSaving{save: HarnessSaveReviewer, accepts: accepts, content: content,
+		facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+			facts.agent(params.Agent).reviewerChoice(choice.Reviewer)
+			if accepts != "" {
+				facts.name(ApprovalLineProvider, accepts)
+			}
+		})}
 	_, err = edit.config.Update(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if read == nil || read.VaultId != edit.Vault || read.Version != edit.Version || read.Source == MemberHarnessConfigSourceUnreadable {
 			return nil, ErrHarnessReviewAcknowledgment

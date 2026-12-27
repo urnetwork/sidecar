@@ -13,6 +13,7 @@
 //	           subject the tagged sidecar's, or an untagged device's own and its ceiling; per member and per network
 //	           add budgets the broker alone counts, across devices
 //	run        a Harness's or a gateway grant's budget for its run, which its holder passes
+//	grant      a gateway grant's own for a day or a month, which the gateway holds beside these (gateway_budget.go)
 //	raises     an approved kind-21 raise lifts the one budget it names, for its period, until its expiry (§7.4, §8.6)
 //
 // ClampGrant holds a gateway grant's or a Harness agent's budget to the default for its agent unless an approved
@@ -78,6 +79,8 @@ const (
 	ComputeBudgetNameNetwork = "network"
 	// A Harness's or a gateway grant's run.
 	ComputeBudgetNameRun = "run"
+	// A gateway grant's own for a day or a month, below its agent's (§8.6): the device's alone.
+	ComputeBudgetNameGrant = "grant"
 	// What a member may spend through one agent of another's that they were given: their grant's limit, under its id.
 	ComputeBudgetNameGuest = "guest"
 )

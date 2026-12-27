@@ -3,4 +3,7 @@
 package sidecar
 
 // Opens an island's look at whether it has anything to move to the external tests.
-var StorageMoveCarriesNothing = storageMoveCarriesNothing
+var (
+	StorageMoveCarriesNothing = storageMoveCarriesNothing
+	StorageMoveNothingWritten = storageMoveNothingWritten
+)

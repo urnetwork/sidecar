@@ -334,6 +334,46 @@ func TestUrDaemonFollowsVerifiedForwardApproval(t *testing.T) {
 	}
 }
 
+// ur tun ip <ip> on the bridge ur daemon builds: the person's command claims the address through the network's own filer,
+// so it stands in the log; the same call with no confirmation is refused, and so is a second address.
+func TestUrTunIpClaimsAnAddressInTheLog(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	world.saveBlock(network, 80)
+	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("tun ip config group"), &sidecar.GkmGenerationArgs{
+		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: network.Clock().Now(), HoldersSha256: make([]byte, sha256.Size),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
+	world.standing(running, network)
+	daemon := world.daemon(running)
+
+	client, err := sidecar.DialDaemon(world.ctx, daemon.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Call(world.ctx, urMethodTunIp, &urTunParams{Address: "100.80.3.7"}, false, &urTunIpReply{}); err == nil || !strings.Contains(err.Error(), errUrTunIpPerson.Error()) {
+		t.Fatalf("a claim nobody confirmed: %v", err)
+	}
+	ur := func(address string) (string, string, int) {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		code := cli.main(world.ctx, []string{"ur", "tun", "ip", address})
+		return stdout.String(), stderr.String(), code
+	}
+	if stdout, stderr, code := ur("100.80.3.7"); code != urExitOk || !strings.Contains(stdout, "claimed    100.80.3.7") {
+		t.Fatalf("ur tun ip 100.80.3.7: %d %s%s", code, stdout, stderr)
+	}
+	network.Sync()
+	world.standing(running, network)
+	if stdout, stderr, code := ur("100.80.3.8"); code == urExitOk {
+		t.Fatalf("a second address: %s%s", stdout, stderr)
+	}
+}
+
 // A control daemon hosting each Sidecar under its network, serving the tun's methods over the world's bridges.
 func (self *testUrFollowWorld) daemon(sidecars ...*sidecar.Sidecar) *testUrDaemon {
 	self.t.Helper()
@@ -568,6 +608,9 @@ func TestTunNamesTheRefusalOfANetworksFollower(t *testing.T) {
 	if shown := statusOut.String(); !strings.Contains(shown, "config:   followed, at position") ||
 		!strings.Contains(shown, "config:   refused: ") || !strings.Contains(shown, "another genesis") {
 		t.Fatalf("ur status printed:\n%s", shown)
+	} else if strings.Count(shown, "witness:") != 1 || !strings.Contains(shown, "witness:  none: this computer doesn't compare") {
+		// hosted storage, whose log no daemon compares yet
+		t.Errorf("ur status says of the comparison with other devices:\n%s", shown)
 	}
 
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
@@ -624,7 +667,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	service := &urDesktopTls{
 		running: running, follower: running.ConfigFollower(), stateDirectory: t.TempDir(), network: &urDaemonNetwork{},
 	}
-	if _, err := service.clientNames(world.ctx); err != nil {
+	if _, err := service.follower.ClientNames(world.ctx); err != nil {
 		t.Fatalf("client names from the verified config head: %v", err)
 	}
 	var publish *sidecar.DaemonMethod

@@ -26,7 +26,8 @@
 //
 //	SHA-256("urnetwork-sidecar-v1/revoke-plan" || 0x00 || sidecar_id, 16 B || u64be(revoked_at) ||
 //	        u64be(standing_since_n) || u8(reason) || u64be(since_n) || u32be(signatures) || u8(presence) ||
-//	        u32be(key count) || each key item's u16be(length) || key_id, in key_id byte order)
+//	        u32be(key count) || each key item's u16be(length) || key_id, in key_id byte order ||
+//	        the digest of what the removal loses, where it loses anything (identity_revoke_loses.go))
 //
 // where revoked_at is the entry that revoked the target, 0 while it stands; standing_since_n the since_n of its
 // standing compromise revocation, 0 for none; and reason SidecarRevokeReason's value, 1 lost or 4 compromise. It names
@@ -70,6 +71,8 @@ const (
 	DeviceRevokeCodeStale      = "REVOKE_STALE"
 	DeviceRevokeCodeMoving     = "REVOKE_MOVING"
 	DeviceRevokeCodeRefused    = "REVOKE_REFUSED"
+	// the person wasn't shown that files would open on no device any more (identity_revoke_loses.go)
+	DeviceRevokeCodeLosesFiles = "REVOKE_LOSES_FILES"
 )
 
 // DeviceRevokeItem's effects and the kinds this file adds to the cascade's.
@@ -105,6 +108,8 @@ type deviceRevokePlanIdFields struct {
 	signatures     int
 	presence       bool
 	keyIds         [][]byte
+	// DeviceRevokeLoses.Digest, empty for nothing
+	loses []byte
 }
 
 // The PlanId of fields, in the encoding this file's head fixes.
@@ -130,6 +135,7 @@ func deviceRevokePlanId(fields *deviceRevokePlanIdFields) Id {
 		encoded = binary.BigEndian.AppendUint16(encoded, uint16(len(keyId)))
 		encoded = append(encoded, keyId...)
 	}
+	encoded = append(encoded, fields.loses...)
 	digest := sha256.Sum256(encoded)
 	return Id(digest[:len(Id{})])
 }
@@ -142,6 +148,10 @@ type deviceRevokeDerivation struct {
 	signsRevoke bool
 	// the entry that revoked the target, 0 while it stands
 	revokedAt uint64
+	// since_n is the position after the tip, which a Suspend signed ahead of the revocation takes
+	holdsFirst bool
+	// the alarm whose revoke answer this is, nil for none: signing it decides that alarm
+	approvalId *Id
 	// the pin the plan was derived at
 	at             *bridge.AuthPin
 	targetMemberId Id
@@ -207,7 +217,13 @@ func (self *Sidecar) keepRevokePreview(derivation *deviceRevokeDerivation) {
 		self.revokePlans.settings = defaultSidecarRevokePlanSettings()
 	}
 	self.revokePlans.previews = slices.DeleteFunc(self.revokePlans.previews, func(preview *sidecarRevokePreview) bool {
-		return preview.derivation.plan.PlanId == derivation.plan.PlanId
+		if preview.derivation.plan.PlanId != derivation.plan.PlanId {
+			return false
+		}
+		if derivation.approvalId == nil {
+			derivation.approvalId = preview.derivation.approvalId
+		}
+		return true
 	})
 	self.revokePlans.previews = append(self.revokePlans.previews, &sidecarRevokePreview{derivation: derivation})
 	if previewMaxCount := self.revokePlans.settings.previewMaxCount; previewMaxCount < len(self.revokePlans.previews) {
@@ -312,8 +328,14 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 
 	voidedKeyIds := [][]byte{}
 	if revokeReason == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
+		// the last position it can start from: after a merge entry of the device's at the tip it is the next one, since nothing
+		// else keeps what that entry brought
+		last := tip
+		if deviceKeepsFrom(authority, sidecarId) == tip+1 {
+			last = tip + 1
+		}
 		if sinceFixed {
-			if sinceN == 0 || tip < sinceN {
+			if sinceN == 0 || last < sinceN {
 				return refuse(DeviceRevokeCodeSince)
 			}
 		} else {
@@ -322,9 +344,9 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 				if self.clock.Now().Before(lostAt) {
 					return refuse(DeviceRevokeCodeSince)
 				}
-				proposed = tip
-				if n, _, found := authority.ProposedSince(lostAt); found && n < tip {
-					proposed = n
+				proposed = last
+				if n, _, found := authority.ProposedSince(lostAt); found {
+					proposed = min(n, tip)
 				}
 			}
 			switch {
@@ -333,13 +355,17 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 				return refuse(DeviceRevokeCodeSince)
 			case sinceN == 0:
 				sinceN = proposed
-			case tip < sinceN || (proposed != 0 && proposed < sinceN):
+			case last < sinceN || (proposed != 0 && proposed < sinceN):
 				return refuse(DeviceRevokeCodeSince)
 			}
 		}
 		plan.SinceN = sinceN
+		plan.Loses = deviceRevokeLosesOf(authority, target, sidecarId, sinceN)
+		derivation.holdsFirst = tip < sinceN
 		if sinceTime, found := revokes.EntryTime(sinceN); found {
 			plan.SinceTime = sinceTime
+		} else if derivation.holdsFirst {
+			plan.SinceTime = deviceKeepsFromTime(authority, sidecarId)
 		}
 		items, err := sidecarAuthorityCascadeBy(authority, []Id{identity.SidecarId}, sidecarId, sinceN)
 		if err != nil {
@@ -401,12 +427,14 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 	switch {
 	case derivation.signsRevoke:
 		plan.Presence = authority.PresenceRequired(deviceRevokeStatement(identity.SidecarId, bridge.SignedType_SIGNED_SIDECAR_REVOKE, revoke))
-		if 1 < plan.Signatures && !plan.Presence {
+		if (1 < plan.Signatures || derivation.holdsFirst) && !plan.Presence {
 			plan.Presence = authority.PresenceRequired(deviceRevokeStatement(identity.SidecarId, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Subject: sidecarId.Bytes()}))
 		}
 	default:
 		plan.Presence = authority.PresenceRequired(deviceRevokeStatement(identity.SidecarId, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{}))
 	}
+	// what is lost is said by the key origin's sheet, which stands in front of the passkey alone
+	plan.Presence = plan.Presence || plan.Loses != nil && self.asksInBrowser()
 	names := self.deviceNames()
 	plan.Name = names[sidecarId]
 	nameDeviceRevokeItems(plan.Items, names)
@@ -419,6 +447,7 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 		signatures:     plan.Signatures,
 		presence:       plan.Presence,
 		keyIds:         derivation.keyIds(),
+		loses:          plan.Loses.digest(),
 	})
 	return derivation, nil
 }

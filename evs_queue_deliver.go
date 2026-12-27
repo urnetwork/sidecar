@@ -23,14 +23,22 @@
 //	outcomes  committed: the push, its version and the path versions kept, the content out of the cache; PATH_CONFLICT,
 //	          evs's or the planner's on a base a newer version passed, and a removal of a path gone: conflict, kept
 //	          against the queue_id and raising evs_conflict {RepoId, RefId, Path: the written path, RequestId: the
-//	          queue_id}, never rebased; an answer evs gave for good: refused with its code; the holder away or the
-//	          generation's end: the change stays and the round stops; any other failure the same, counted, and once
-//	          past QueueFailureCount with no attempt open, refused (EVS_QUEUE_FAILED)
+//	          queue_id}, never rebased; an answer evs gave for good: refused with its code; the holder away, sealing
+//	          stopped (ErrHeadStop) until another device confirms the log, or the generation's end: the change stays and
+//	          the round stops, and so while the holder has no room for it, its store at its cap or its disk full; any
+//	          other failure the same, counted, and once past QueueFailureCount with no attempt open, refused
+//	          (EVS_QUEUE_FAILED). What a person wrote in a conflict or a refused change stays until the person has decided
+//	          (evs_queue_conflict.go; owner decision 1466)
+//	full      that answer alone, never a holder away or an answer lost, shows the holder full on this device too
+//	          (SidecarStorageState.Full), until a change gets through or none waits; in memory, so a restart shows it
+//	          again only once the holder says it again
 //	pick      a round delivers each change from the copy evsQueue.pick read, the change picked until the round lets it
 //	          go, so no join (evs_queue_join.go) rewrites it meanwhile and none of a join's writes is lost to the copy
 //	loop      a round at each change queued, the holder link's change of state, an endpoint swap and every
 //	          QueueRetryInterval while a change waits, until the generation's ctx ends (EvsComponent.Attach);
 //	          DeliverQueue runs one round now
+//	drops     beside each round, what a person's deletion of a file's old versions takes from this queue, unless the
+//	          holder is away (evs_queue_drop.go)
 //
 // The legs that reach a store another device holds: every leg but the forwarding role's and the page's, as
 // storage_current_remote.go. Safe for concurrent use: one round at a time.
@@ -53,7 +61,8 @@ import (
 func init() {
 	evsQueueRunLoop = runEvsQueueDelivery
 	evsQueueDeliverOnce = func(ctx context.Context, client *EvsClient) error {
-		return client.writeQueue().deliverRound(ctx)
+		_, err := client.writeQueue().roundAndDrops(ctx)
+		return err
 	}
 }
 
@@ -63,9 +72,6 @@ const (
 	evsQueueStatementPostBound = 10 * time.Minute
 	evsQueueStatementSealBound = 30 * time.Minute
 )
-
-// The code a change ends refused with past QueueFailureCount failures that gave no final answer.
-const EvsQueueCodeFailed = "EVS_QUEUE_FAILED"
 
 // A change's delivery begins (§22.4), keyed by its queue_id.
 const evsQueueBarrierDeliver = "evs.queue.deliver"
@@ -92,16 +98,19 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 	for ctx.Err() == nil {
 		// before the round, so a change of state meanwhile is not missed
 		changed, swapped := client.holderChanged(), client.http.endpointSwapped()
-		err := queue.deliverRound(ctx)
+		look, err := queue.roundAndDrops(ctx)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil && client.log.V(1).Enabled() {
 			client.log.Infof("[evs]the write queue's round: %v", err)
 		}
-		var retry <-chan time.Time
+		var retry, drops <-chan time.Time
 		if err != nil || 0 < queue.waitingCount.Load() {
 			retry = client.clock.After(client.settings.QueueRetryInterval)
+		}
+		if !look.IsZero() {
+			drops = client.clock.After(max(0, look.Sub(client.clock.Now())))
 		}
 		select {
 		case <-ctx.Done():
@@ -109,8 +118,23 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 		case <-changed:
 		case <-swapped:
 		case <-retry:
+		case <-drops:
 		}
 	}
+}
+
+// One round, and a look at the drops this device made, which a round that failed doesn't stop unless the holder is away.
+// Answers when to look at them again, zero where none waits.
+func (self *evsQueue) roundAndDrops(ctx context.Context) (time.Time, error) {
+	err := self.deliverRound(ctx)
+	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil {
+		return time.Time{}, err
+	}
+	look, dropErr := self.applyDrops(ctx)
+	if err == nil {
+		err = dropErr
+	}
+	return look, err
 }
 
 // One round (the file header): each waiting change in the order made, checking QueueFirst before each delivery.
@@ -121,6 +145,7 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 	source, sourceErr := self.client.queueSource(endpoint)
 	if sourceErr != nil {
 		if record, err := self.oldest(nil); err != nil || record == nil {
+			self.clearFullUnlessWaiting()
 			return err
 		}
 		return sourceErr
@@ -135,12 +160,33 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 			return nil
 		}
 		if err != nil || record == nil {
+			self.clearFullUnlessWaiting()
 			return err
 		}
 		if err := self.deliverPicked(dispatch, record); err != nil {
+			if evsQueueHolderFullOf(err) && !errors.Is(err, errEvsQueueFirst) {
+				self.noteFullHolder(&source.HolderId)
+			}
 			return err
 		}
+		self.noteFullHolder(nil)
 		delivered = true
+	}
+}
+
+// Notes the holder that refused a waiting change for want of room, nil for none (the file header's full row), and
+// raises what that changes in the storage status.
+func (self *evsQueue) noteFullHolder(holderId *Id) {
+	before := self.fullHolderId.Swap(holderId)
+	if (before == nil) != (holderId == nil) || before != nil && *before != *holderId {
+		self.changed()
+	}
+}
+
+// With nothing waiting, no change of this device is refused.
+func (self *evsQueue) clearFullUnlessWaiting() {
+	if self.waitingCount.Load() == 0 {
+		self.noteFullHolder(nil)
 	}
 }
 
@@ -265,6 +311,9 @@ func (self *evsQueue) deliverFile(ctx context.Context, record *evsQueueRecord) e
 				return err
 			}
 			if !landed {
+				if record.BaseRefused, err = self.refusalOf(*write.After); err != nil {
+					return err
+				}
 				return self.conflict(ctx, repo, record, EvsQueueCodeBase)
 			}
 			pathWrite.IfVersion = &version
@@ -343,6 +392,16 @@ var evsQueueInvalidErrors = []error{
 	ErrEvsWriteInvalid, ErrEvsPathKind, ErrEvsReservedPath, ErrEvsGitRef, ErrEvsFormatUnsupported, ErrEvsRekeyChanged,
 }
 
+// Whether err is the holder's answer that it has no room (EvsError.holderFull), as a record's push hears it too.
+func evsQueueHolderFullOf(err error) bool {
+	var record *RecordStreamRefusal
+	if errors.As(err, &record) {
+		return record.holderFull
+	}
+	refusal, ok := EvsErrorOf(err)
+	return ok && refusal.holderFull()
+}
+
 // A change that met err with no conflict: it ends refused where evs answered for good or the write is refused on its
 // inputs; else it stays, the round stopping, counted where nothing says the failure is the holder's absence. The
 // attempts this delivery kept SENT stay open only where err leaves their outcome unknown: the holder or the link gone
@@ -355,7 +414,7 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 		return err
 	}
 	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil ||
-		errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
+		errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) || errors.Is(err, ErrHeadStop) {
 		return err
 	}
 	if evsQueueFileUnapplied(record, err) {
@@ -365,25 +424,27 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 		// Keep the staged content and attempt until the original store can answer.
 		return err
 	}
+	if evsQueueHolderFullOf(err) {
+		// the refused push never commits, so the next round makes another
+		record.Attempts = nil
+		return errors.Join(err, self.keep(record))
+	}
 	if evsError, ok := EvsErrorOf(err); ok && !evsError.OutcomeUnknown {
 		record.Attempts = nil
 		if !evsError.RefusesNothing() && evsError.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
 			// evs's answer for good, its code kept
-			record.State, record.Code = EvsQueueRefused, strings.TrimPrefix(evsError.Code.String(), "EVS_REFUSAL_")
-			return self.end(record)
+			return self.refuse(record, strings.TrimPrefix(evsError.Code.String(), "EVS_REFUSAL_"))
 		}
 	}
 	for _, invalid := range evsQueueInvalidErrors {
 		if errors.Is(err, invalid) {
 			record.Attempts = nil
-			record.State, record.Code = EvsQueueRefused, EvsQueueCodeInvalid
-			return self.end(record)
+			return self.refuse(record, EvsQueueCodeInvalid)
 		}
 	}
 	record.Failures += 1
 	if self.client.settings.QueueFailureCount <= record.Failures && len(record.Attempts) == 0 {
-		record.State, record.Code = EvsQueueRefused, EvsQueueCodeFailed
-		return self.end(record)
+		return self.refuse(record, EvsQueueCodeFailed)
 	}
 	if keepErr := self.keep(record); keepErr != nil {
 		return keepErr
@@ -391,9 +452,17 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 	return err
 }
 
+// Ends a change refused for good with code, what a person wrote kept (the file header's outcomes row).
+func (self *evsQueue) refuse(record *evsQueueRecord, code string) error {
+	record.State, record.Code = EvsQueueRefused, code
+	record.Kept = evsQueueKeepsFile(self.client.Repo(record.RepoId), record)
+	return self.end(record)
+}
+
 // Ends a change in a conflict with code, raising evs_conflict for each written path (the file header's outcomes row).
 func (self *evsQueue) conflict(ctx context.Context, repo *EvsRepo, record *evsQueueRecord, code string) error {
 	record.State, record.Code = EvsQueueConflict, code
+	record.Kept = evsQueueKeepsFile(repo, record)
 	if err := self.end(record); err != nil {
 		return err
 	}
@@ -427,6 +496,19 @@ func (self *evsQueue) landedVersion(successor *evsQueueRecord, queueId Id, path 
 		return record.PathVersions[i], true, nil
 	}
 	return 0, false, nil
+}
+
+// Why the change a queued one was based on was refused for good, its own base's reason where it had one; "" where it wasn't,
+// or where only its content here was lost or a deletion took it, which says nothing of the later one's.
+func (self *evsQueue) refusalOf(queueId Id) (string, error) {
+	record, err := self.endedRecord(queueId)
+	switch {
+	case err != nil || record == nil:
+		return "", err
+	case record.State == EvsQueueRefused && record.Code != EvsQueueCodeContent && record.Code != EvsQueueCodeDropped:
+		return record.Code, nil
+	}
+	return record.BaseRefused, nil
 }
 
 // Resolves attempts from the history (the file header's resolve row): the attempt found committed and the version it
@@ -527,6 +609,7 @@ func (self *evsQueue) deliverDeposit(ctx context.Context, record *evsQueueRecord
 		return err
 	}
 	defer body.Close()
+	replayed := record.Deposit != nil
 	result, err := repo.Deposit(ctx, &EvsDepositArgs{
 		Body: body, Size: record.Body.Size, pending: record.Deposit,
 		prepare: func(request *evsDepositRequest) error {
@@ -556,6 +639,13 @@ func (self *evsQueue) deliverDeposit(ctx context.Context, record *evsQueueRecord
 		return self.end(record)
 	case evsQueueStoreCutover(err):
 		return err
+	}
+	if refusal, ok := EvsErrorOf(err); ok && evsQueueHolderFullOf(err) && (!replayed || !refusal.Recorded) {
+		if refusal.Recorded {
+			// of its one send: that request never commits, so the next round seals another
+			record.Deposit = nil
+		}
+		return errors.Join(err, self.keep(record))
 	}
 	if record.Deposit != nil {
 		// its request is kept: replayed at the next round, never sealed again, until evs answers it. A refusal of a

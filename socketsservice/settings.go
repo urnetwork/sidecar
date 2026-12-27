@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/pageorigin"
 )
 
 // A settings value the engine cannot run on. The wrapping error names the field.
@@ -208,6 +209,10 @@ type SocketsSettings struct {
 	// ur/'s services and their grants (namespace_ur.go; §9.6, QD-190): a ur/ ticket's grant and its {svc_} pair live a
 	// service's GrantLifetime, refreshed per Find. A tls/ or smtp/ pair takes the store's EdgePairTtl instead (QD-656).
 	Platform *SocketPlatformSettings
+	// The page origins whose browsers may call what a page needs of the service and read its answers (package
+	// pageorigin; socketsRoutes): ur.io's key origin, https://sidecar.ur.io, exactly. The host reads them from its
+	// environment. None by default.
+	BrowserOrigins []string
 	// How long one store call may take before it reads as unavailable: 2 s, inside a dialer's 5 s
 	// accept timeout.
 	StoreTimeout time.Duration
@@ -422,6 +427,11 @@ func (self *SocketsSettings) Validate() error {
 	}
 	if err := self.Gate.Validate(); err != nil {
 		return err
+	}
+	for _, origin := range self.BrowserOrigins {
+		if err := pageorigin.Check(origin); err != nil {
+			return fmt.Errorf("%w: a browser origin: %w", ErrSocketsSettingsRefused, err)
+		}
 	}
 	if err := self.Platform.Validate(); err != nil {
 		return err

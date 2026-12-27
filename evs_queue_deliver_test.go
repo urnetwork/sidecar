@@ -680,7 +680,8 @@ func TestEvsQueueKeepsChangesDuringRepositoryCutover(t *testing.T) {
 // Outcomes: a queued push whose repo the holder's config dropped meanwhile is refused with its code (REPO_DELETED),
 // and the queue goes on to the next; a failure evs answered nothing to stops the round, counted, and past
 // QueueFailureCount ends the change refused with EVS_QUEUE_FAILED; a change's outcome is kept QueueOutcomeKeep and
-// then pruned, its effect key with it.
+// then pruned, its effect key with it, but a refused change of a person's stays past it, until they deleted it (owner
+// decision 1466).
 func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	client := writer.test.client
@@ -735,8 +736,20 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 		t.Fatalf("the status: %+v, %v", status, err)
 	}
 
-	// kept a week, then pruned at the next load
+	// kept a week, then the refused ones stay for the person, and once deleted are pruned at the next load
 	writer.test.clock.advance(client.settings.QueueOutcomeKeep + time.Hour)
+	writer.restart(t)
+	if entry, ok, err := writer.test.client.QueueLookup("refused a"); err != nil || !ok || entry.QueueId != refusedId || entry.Code != "REPO_DELETED" {
+		t.Fatalf("a refused change the person hasn't decided on: %+v, %v, %v", entry, ok, err)
+	}
+	if status, err := writer.test.client.QueueStatus(); err != nil || status.Refused != 2 {
+		t.Fatalf("the status before the person decided: %+v, %v", status, err)
+	}
+	for _, queueId := range []Id{refusedId, failingId} {
+		if _, err := writer.test.client.SettleChange(t.Context(), queueId, EvsConflictDelete, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	writer.restart(t)
 	if _, ok, err := writer.test.client.QueueLookup("refused a"); err != nil || ok {
 		t.Fatalf("an outcome past its keep: %v, %v", ok, err)
@@ -747,6 +760,34 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	if status, err := writer.test.client.QueueStatus(); err != nil || status.Refused != 0 {
 		t.Fatalf("the status after the keep: %+v, %v", status, err)
 	}
+}
+
+// A device that was away for days may seal nothing new in a shared group until another device confirms its log
+// (HeadStopState.SealAllowed). What it queued waits for that however long it takes, and lands then.
+func TestEvsQueueKeepsAChangeWhileSealingIsStopped(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	client.settings.QueueFailureCount = 2
+	writer.commit(t, "out/seed.txt", []byte("seed"))
+	writer.holder.goAway()
+	queueId := writer.queue(t, "out/a.txt", []byte("written while away"), 1, nil)
+	gkm := &evsTestEnsureRefusedGkm{GkmClient: client.args.Gkm}
+	client.args.Gkm = gkm
+	gkm.set(&HeadStopError{Cause: HeadStopUnwitnessed, GroupId: evsTestId("group"), Since: client.clock.Now()})
+	writer.holder.comeBack()
+	for range client.settings.QueueFailureCount + 2 {
+		if err := client.DeliverQueue(t.Context()); !errors.Is(err, ErrHeadStop) {
+			t.Fatalf("a round while sealing is stopped: %v", err)
+		}
+		if entry := writer.entry(t, queueId); entry.State != EvsQueueWaiting {
+			t.Fatalf("the change while sealing is stopped: %+v", entry)
+		}
+	}
+	gkm.set(nil)
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, queueId)
 }
 
 // One week offline: count changes made a few minutes apart over 7 days, across 8 paths, each path's later changes

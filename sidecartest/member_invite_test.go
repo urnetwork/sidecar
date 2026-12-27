@@ -728,3 +728,50 @@ func TestTwoApprovalsAtOnceLetOneDeviceIn(t *testing.T) {
 		t.Error("the tablet was let in too")
 	}
 }
+
+// A person refuses a device they don't know: it leaves the list, nothing is signed, and the invite and its person stand,
+// so another device by the same link is asked about. One that was let in is never refused, and api isn't asked.
+func TestAPersonRefusesADeviceThatWaits(t *testing.T) {
+	world := newTestInviteWorld(t)
+	link := world.invite(bridge.MemberRole_MEMBER_ROLE_MEMBER, 24*time.Hour)
+	stranger, memberId := world.enrolled("a stranger's phone"), sidecar.NewId()
+	world.take(world.ask(stranger, link, memberId))
+	world.offered(stranger)
+	strangerId, before := stranger.Identity().SidecarId, world.tip()
+	refuse := func(sidecarId sidecar.Id, origin sidecar.SidecarActOrigin) error {
+		return world.running().RefuseWaitingDevice(world.admission.Context(), sidecarId, origin)
+	}
+	refusals := func() int { return world.api.RouteCount(FakeApiWaitingRefuseRoute) }
+
+	if err := refuse(strangerId, sidecar.SidecarActUnconfirmed); !errors.Is(err, sidecar.ErrSidecarActMode) || refusals() != 0 {
+		t.Errorf("with no person: %v after %d", err, refusals())
+	}
+	world.api.RefuseWaitingWith(sidecar.SidecarRefuseForbidden)
+	var refusal *sidecar.SidecarRefuseError
+	if err := refuse(strangerId, sidecar.SidecarActConfirmed); !errors.As(err, &refusal) || refusal.Code != sidecar.SidecarRefuseForbidden {
+		t.Errorf("another's to refuse: %v", err)
+	}
+	world.offered(stranger)
+	world.api.RefuseWaitingWith("")
+	if err := refuse(strangerId, sidecar.SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if item := world.item(stranger); item != nil || world.api.InviteJoin(strangerId) != nil || world.tip() != before {
+		t.Errorf("after it: %+v, %d entries", item, world.tip()-before)
+	}
+	world.letsNobodyIn("a refused device", stranger, memberId)
+	if err := refuse(strangerId, sidecar.SidecarActConfirmed); !errors.As(err, &refusal) || refusal.Code != sidecar.SidecarRefuseGone {
+		t.Errorf("again: %v", err)
+	}
+
+	phone := world.enrolled("lin phone")
+	world.take(world.ask(phone, link, memberId))
+	if err := world.laptop.Decide(world.offered(phone).ApprovalId, sidecar.SidecarDecisionApprove); err != nil {
+		t.Fatal(err)
+	}
+	world.letIn(phone, memberId, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	count := refusals()
+	if err := refuse(phone.Identity().SidecarId, sidecar.SidecarActConfirmed); !errors.As(err, &refusal) || refusal.Code != sidecar.SidecarRefuseSettled || refusals() != count {
+		t.Errorf("a device that is in: %v after %d", err, refusals()-count)
+	}
+}

@@ -137,6 +137,10 @@ type ApprovalRender struct {
 	Preview string
 	// A mail's preview as the action holds it, for the lines of the page (approval_lines.go).
 	mailPreview string
+	// What a public name's request says beside its action, nil for none, and whether strangers can open the name
+	// (approval_lines_name.go).
+	name      *approvalName
+	strangers bool
 	// Who asks, from which run and agent, the zero Id for none.
 	RequesterSidecarId Id
 	RunId              Id
@@ -363,6 +367,7 @@ func approvalRenderHead(request *StoredApprovalRequest) *ApprovalRender {
 	if render.Kind == SidecarActionMail {
 		render.mailPreview = action.GetPreview()
 	}
+	render.name, render.strangers = approvalNameOf(request), approvalNameStrangers(protocol.AclAudience(action.GetAudience()))
 	render.Uses, _ = request.Uses()
 	for _, approver := range request.Request.GetApprovers() {
 		render.Approvers = append(render.Approvers, recordIdOf(approver))

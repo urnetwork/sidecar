@@ -169,12 +169,12 @@ func (self *Sidecar) Inviter() (*SidecarInviter, error) {
 	if identity == nil || !self.memberAdmitSigning(authority, Id{}, bridge.MemberRole_MEMBER_ROLE_MEMBER).Counts {
 		return nil, ErrSidecarApprovalAuthority
 	}
-	anchor, err := self.Anchor()
+	genesisSha256, err := self.followedGenesis()
 	if err != nil {
 		return nil, err
 	}
 	return &SidecarInviter{
-		GenesisSha256: anchor.GenesisSha256, Pin: authority.Pin(), SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
+		GenesisSha256: genesisSha256, Pin: authority.Pin(), SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
 	}, nil
 }
 
@@ -412,7 +412,7 @@ func (self *Sidecar) memberJoinRefusal(authority SidecarAuthority, item *sidecar
 		SidecarId:         join.sidecarId.Bytes(),
 		IdentityPublicKey: item.IdentityPublicKey,
 		MemberId:          join.memberId.Bytes(),
-		Capabilities:      uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED),
+		Capabilities:      item.joinCapabilities(),
 	}, func(proven sidecarMemberJoin) bool { return proven == join })
 }
 
@@ -501,7 +501,7 @@ func (self *Sidecar) decideMemberJoin(ctx context.Context, item *sidecarApproval
 		IdentityPublicKey: item.IdentityPublicKey,
 		IdentityAlg:       configIdentityAlgDouble,
 		MemberId:          join.memberId.Bytes(),
-		Capabilities:      uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED),
+		Capabilities:      item.joinCapabilities(),
 	}); err != nil {
 		return err
 	}
@@ -610,6 +610,11 @@ func (self *Sidecar) TakeMemberJoins(ctx context.Context, joins []*SidecarMember
 	})
 }
 
+// The bits of the invited device's admission: invited, and browser where the item says so.
+func (self *sidecarApprovalRecord) joinCapabilities() uint32 {
+	return uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED) | self.Capabilities&configCapabilityBrowser
+}
+
 // Whether join is the one the item came with.
 func (self *sidecarApprovalRecord) sameJoin(join *SidecarMemberJoin) bool {
 	return join != nil && self.Join != nil && self.SidecarId != nil && self.MemberId != nil && *self.SidecarId == join.SidecarId &&
@@ -646,9 +651,11 @@ func (self *Sidecar) takeMemberJoin(ctx context.Context, identity *SidecarIdenti
 		return held, nil
 	}
 
-	if item.IdentityPublicKey, err = self.waitingDeviceKey(ctx, identity, sidecarId); err != nil {
+	binding, err := self.waitingDeviceBinding(ctx, identity, sidecarId)
+	if err != nil {
 		return nil, err
 	}
+	item.IdentityPublicKey, item.Capabilities = binding.IdentityPublicKey, item.Capabilities|binding.browserCapability()
 	if err := self.checkTakenJoin(authority, item); err != nil {
 		return nil, err
 	}

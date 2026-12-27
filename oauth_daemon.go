@@ -678,6 +678,8 @@ const (
 	DaemonMethodConnectionsConnectCheck   = "connections.connect.check"
 	DaemonMethodConnectionsConnect        = "connections.connect"
 	DaemonMethodConnectionsEgress         = "connections.egress"
+	DaemonMethodConnectionsReplaceLs      = "connections.replace.ls"
+	DaemonMethodConnectionsReplaceDismiss = "connections.replace.dismiss"
 	DaemonNotifyConnectionsConnectBrowser = "connections.connect.browser"
 )
 
@@ -730,10 +732,16 @@ type DaemonConnectionDisconnectParams struct {
 	Anyway      bool   `json:"anyway,omitempty"`
 }
 
+// connections.replace.dismiss's params: the connection or the calendar that connections.replace.ls named.
+type DaemonConnectionReplaceDismissParams struct {
+	Network string `json:"network,omitempty"`
+	RepoId  Id     `json:"repo_id"`
+}
+
 // connections.connect.check's and connections.connect's params (DESIGN-COMPUTE §15.1's ur connect rows): a new
 // connection of a policy's service, or of a person's own definition by its issuer (desktops), or a sign-in again for a
-// connection by its repo or its label: a feature added, the connection made usable on this device, or one that its
-// provider ended connected again.
+// connection by its repo or its label: a feature added, the connection made usable on this device, one that its provider
+// ended connected again, or one a removed device could read replaced (ConnectionReplace.Begin).
 type DaemonConnectionConnectParams struct {
 	Network string         `json:"network,omitempty"`
 	Purpose ConnectPurpose `json:"purpose"`
@@ -777,6 +785,8 @@ type DaemonConnectionBrowser struct {
 	RedirectUri string `json:"redirect_uri"`
 	// Unix milliseconds by the daemon's clock, past which the sign-in has ended.
 	ExpiresAtMs int64 `json:"expires_at_ms"`
+	// A Replace's: every old sign-in has ended at the provider by now.
+	OldEnded bool `json:"old_ended,omitempty"`
 }
 
 // What a completed sign-in made: the connection as it stands, and the features the person chose that stay off for want
@@ -799,6 +809,9 @@ type DaemonConnectionRefusalReply struct {
 	// What a disconnect that could not end every token came to: each token's outcome; the record stays removed and
 	// nothing was deleted.
 	Disconnected *ConnectionDisconnected `json:"disconnected,omitempty"`
+	// Every old sign-in of the connection to replace ended at its provider before this refusal of the new one, so no device
+	// uses it until the person signs in again (ErrConnectionReplaceEnded).
+	OldEnded bool `json:"old_ended,omitempty"`
 }
 
 // A refusal's code (ConnectionRefusalCode), with a disclosure's id, version and summary line where the code is
@@ -821,6 +834,11 @@ func ConnectionRefusalCode(err error) string {
 	}
 	if code := ServiceErrorCodeOf(err); code != "" {
 		return string(code)
+	}
+	var refusal *ConnectRefusal
+	if errors.As(err, &refusal) && refusal.Declined {
+		// on the provider's page
+		return DaemonConnectionCodeDeclined
 	}
 	switch {
 	case errors.Is(err, ErrSidecarNoIdentity):
@@ -861,9 +879,14 @@ func ConnectionRefusalCode(err error) string {
 	return ""
 }
 
-// err as a refusal's reply, nil for an error that is no refusal.
+// err as a refusal's reply, nil for an error that is no refusal. One of any kind that follows the end of the old sign-ins
+// is one, unavailable where it has no code, so that their end is told.
 func NewDaemonConnectionRefusalReply(err error) *DaemonConnectionRefusalReply {
 	code := ConnectionRefusalCode(err)
+	oldEnded := errors.Is(err, ErrConnectionReplaceEnded)
+	if code == "" && oldEnded {
+		code = DaemonConnectionCodeUnavailable
+	}
 	if code == "" {
 		return nil
 	}
@@ -876,5 +899,5 @@ func NewDaemonConnectionRefusalReply(err error) *DaemonConnectionRefusalReply {
 	if errors.As(err, &serviceError) {
 		refusal.Message = serviceError.Message
 	}
-	return &DaemonConnectionRefusalReply{Refusal: refusal}
+	return &DaemonConnectionRefusalReply{Refusal: refusal, OldEnded: oldEnded}
 }

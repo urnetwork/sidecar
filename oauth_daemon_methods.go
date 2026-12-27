@@ -37,10 +37,16 @@
 //	connections.egress           a Confirm method that sets a connection's route, auto or direct (Q-CONN-16), the
 //	                             person's confirmed act (Sidecar.SetConnectionEgress); refused where the network's policy
 //	                             sets every connection's route
+//	connections.replace.ls       what the member's removed devices could still sign in to (ConnectionReplaceViews): the
+//	                             connections and the calendars offered on this device. connections.connect with the
+//	                             purpose replace ends a connection's old sign-ins and signs in anew
+//	connections.replace.dismiss  a Confirm method: the person's word that one need not be replaced, or that they ended the
+//	                             old one themselves (DismissConnectionReplace)
 //
 // ur daemon registers them (cli/cmd_connections_methods.go), with connections.connect.check, connections.connect,
-// connections.disconnect and connections.egress refused to a caller with a harness process among its ancestors, so an
-// agent's shell can neither connect, disconnect nor reroute a service; ur native-host relays none. Every act's origin is
+// connections.disconnect, connections.egress and connections.replace.dismiss refused to a caller with a harness process
+// among its ancestors, so an agent's shell can neither connect, disconnect nor reroute a service, nor hide from the person
+// what a removed device could still sign in to; ur native-host relays none. Every act's origin is
 // the call's: a person's confirmed control call alone connects or disconnects (§25.5's Who), whatever the method says. A
 // refusal is the reply {"refusal": {...}} (NewDaemonConnectionRefusalReply), naming no token, code or secret. A session
 // that says it acts as an agent, and one from a container, is no person's, confirmed or not. Safe for concurrent use.
@@ -217,6 +223,33 @@ func DaemonConnectionMethods() []*DaemonMethod {
 					return nil, err
 				}
 				return answer(sidecar.SetConnectionEgress(ctx, daemonConnectionOrigin(call), params.Label, params.Egress))
+			},
+		},
+		{
+			Name:    DaemonMethodConnectionsReplaceLs,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				sidecar, err := sidecarOf(call, &DaemonConnectionsParams{})
+				if err != nil {
+					return nil, err
+				}
+				return answer(sidecar.ConnectionReplaceViews(ctx))
+			},
+		},
+		{
+			Name:    DaemonMethodConnectionsReplaceDismiss,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonConnectionReplaceDismissParams{}
+				sidecar, err := sidecarOf(call, params)
+				if err != nil {
+					return nil, err
+				}
+				if params.RepoId == (Id{}) {
+					return nil, fmt.Errorf("%w: no connection named", errDaemonConnectionParams)
+				}
+				return answer(struct{}{}, sidecar.DismissConnectionReplace(ctx, daemonConnectionOrigin(call), params.RepoId))
 			},
 		},
 	}
@@ -459,7 +492,7 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 		}
 		args.OwnDefinition, args.OwnClientSecret = definition, secret
 		args.Features = daemonConnectionFeatureNames(definition)
-	case ConnectPurposeAddFeature, ConnectPurposeUseHere, ConnectPurposeReconnect:
+	case ConnectPurposeAddFeature, ConnectPurposeUseHere, ConnectPurposeReconnect, ConnectPurposeReplace:
 		if params.RepoId != nil {
 			// Begin holds it to the member's own
 			args.RepoId = *params.RepoId
@@ -473,30 +506,16 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 	default:
 		return nil, fmt.Errorf("%w: a purpose ur connect does not ask", ErrConnectRefused)
 	}
-	flow, err := connector.Begin(ctx, args)
+	flow, oldEnded, err := daemonConnectionBegin(ctx, sidecar, connector, args)
 	if err != nil {
 		return nil, err
 	}
 	defer flow.Close()
-	if flow.Loopback() == nil {
-		return nil, errDaemonConnectionNoLoopback
-	}
-	replaced, leave := attempts.open(sidecar)
-	defer leave()
-	if err := call.Notify(DaemonNotifyConnectionsConnectBrowser, &DaemonConnectionBrowser{
-		Url:         flow.AuthorizationUrl(),
-		RedirectUri: flow.RedirectUri(),
-		ExpiresAtMs: flow.request.expiresAt.UnixMilli(),
-	}); err != nil {
-		return nil, errDaemonConnectionNoBrowser
-	}
-	redirect, err := daemonConnectionRedirect(ctx, call, connector, flow, replaced)
+	result, err := daemonConnectionSignIn(ctx, call, sidecar, connector, attempts, flow, oldEnded)
 	if err != nil {
-		return nil, err
-	}
-	leave()
-	result, err := flow.Complete(ctx, redirect.String())
-	if err != nil {
+		if oldEnded {
+			err = connectionReplaceEnded(err)
+		}
 		return nil, err
 	}
 	connected := &DaemonConnectionConnected{FeaturesOff: slices.Clone(result.FeaturesOff)}
@@ -515,6 +534,51 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 		connected.Connection = connectionViewOf(result.Entry, definition, me.Platform)
 	}
 	return connected, nil
+}
+
+// The page of a begun flow sent to the caller, its redirect awaited, and the sign-in completed. oldEnded is what the page
+// says of a Replace.
+func daemonConnectionSignIn(ctx context.Context, call *DaemonCall, sidecar *Sidecar, connector *Connector, attempts *daemonConnectionAttempts, flow *ConnectFlow, oldEnded bool) (*ConnectResult, error) {
+	if flow.Loopback() == nil {
+		return nil, errDaemonConnectionNoLoopback
+	}
+	replaced, leave := attempts.open(sidecar)
+	defer leave()
+	if err := call.Notify(DaemonNotifyConnectionsConnectBrowser, &DaemonConnectionBrowser{
+		Url:         flow.AuthorizationUrl(),
+		RedirectUri: flow.RedirectUri(),
+		ExpiresAtMs: flow.request.expiresAt.UnixMilli(),
+		OldEnded:    oldEnded,
+	}); err != nil {
+		return nil, errDaemonConnectionNoBrowser
+	}
+	redirect, err := daemonConnectionRedirect(ctx, call, connector, flow, replaced)
+	if err != nil {
+		return nil, err
+	}
+	leave()
+	return flow.Complete(ctx, redirect.String())
+}
+
+// Begins args' sign-in. A Replace ends the connection's old sign-ins at the provider first, once the new one is begun, and
+// begins nothing where one could not be ended (ConnectionReplace.Begin): whether they have ended.
+func daemonConnectionBegin(ctx context.Context, sidecar *Sidecar, connector *Connector, args *ConnectArgs) (*ConnectFlow, bool, error) {
+	if args.Purpose != ConnectPurposeReplace {
+		flow, err := connector.Begin(ctx, args)
+		return flow, false, err
+	}
+	replace, err := sidecar.ConnectionReplace()
+	if err != nil {
+		return nil, false, err
+	}
+	replacing, err := replace.Begin(ctx, &ConnectionReplaceArgs{Origin: args.Origin, RepoId: args.RepoId, MemberId: args.MemberId})
+	if err != nil {
+		return nil, false, err
+	}
+	if replacing.Flow == nil {
+		return nil, false, errDaemonConnectionNoLoopback
+	}
+	return replacing.Flow, replacing.Ended, nil
 }
 
 // The loopback's one redirect, awaited as the person's time: refused once the request's FlowLifetime has passed, once

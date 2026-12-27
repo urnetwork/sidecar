@@ -209,8 +209,8 @@ func TestCloudAwsDaemonCreateThroughTheConsole(t *testing.T) {
 		kept := &sidecar.CloudCredential{}
 		err = world.Call(t, sidecar.DaemonMethodCloudSignInEnd, endHere, false, kept)
 		if answer != returnLink {
-			if cloudAwsTestCode(err) != sidecar.CloudCodeSignIn || len(aws.Calls()) != before {
-				t.Fatal("another account reached AWS")
+			if cloudAwsTestCode(err) != sidecar.CloudCodeOtherAccount || len(aws.Calls()) != before {
+				t.Fatalf("another account: %v, %d calls to AWS", err, len(aws.Calls())-before)
 			}
 			continue
 		}

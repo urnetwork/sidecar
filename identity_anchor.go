@@ -44,6 +44,9 @@ const (
 	SidecarAnchorFirstUse SidecarAnchorSource = 3
 	// A verified storage join uses its own sealed store anchor.
 	SidecarAnchorStoreJoin SidecarAnchorSource = 4
+	// The hosted store's log, which a device came to trust before it gave its own store over to it. Kept in the merge's mark
+	// in storage.state, never as the enrollment's anchor.
+	SidecarAnchorStoreMerge SidecarAnchorSource = 5
 )
 
 var (
@@ -185,6 +188,20 @@ func (self *Sidecar) Anchor() (*SidecarAnchor, error) {
 		return nil, err
 	}
 	return readSidecarAnchor(secrets)
+}
+
+// SHA-256 of the Signed Genesis of the log that this device follows, for what it says or signs of its network: its
+// enrollment's, and once it joined another store or gave its own over to the hosted one that store's, which its clients
+// use only after its log was verified. ErrSidecarStoreAbsent before any is recorded.
+func (self *Sidecar) followedGenesis() ([]byte, error) {
+	anchor, err := self.Anchor()
+	if err != nil {
+		return nil, err
+	}
+	if record, err := self.storageStateRecord(); err == nil && record.StoreInUse != nil && len(record.StoreInUse.GenesisSha256) == sha256.Size {
+		return bytes.Clone(record.StoreInUse.GenesisSha256), nil
+	}
+	return anchor.GenesisSha256, nil
 }
 
 // Reads the enrollment anchor from the caller's specific keychain namespace.

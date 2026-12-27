@@ -13,6 +13,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -58,6 +59,36 @@ func (self *testAttestStream) Read(out []byte) (int, error) {
 // A stream that repeats for label.
 func testAttestRandom(label string) io.Reader {
 	return &testAttestStream{label: "urnetwork-sidecar test attest stream " + label}
+}
+
+// byteCount bytes in lowercase hex that stand in a test for a hash, a measurement or an id somebody measured, the same
+// for label every run. The pipeline can't tell them from real ones, which is why no file of the tests writes one down:
+// what is written down here, anybody can copy into a change set, and the pipeline refuses those (attest_policy_build_values.go).
+func testAttestMeasured(label string, byteCount int) string {
+	value := make([]byte, byteCount)
+	// the stream never ends and never fails
+	io.ReadFull(testAttestRandom("measured "+label), value)
+	return hex.EncodeToString(value)
+}
+
+// The policy after previous with changes applied as the pipeline applies them, 7 days long from at, which staging and
+// production both take, and held to none of the pipeline's checks: for a test of what a device does with a newer policy
+// over the vectors' own values, which the pipeline signs for nobody, and of a document made outside the pipeline.
+func testAttestVectorNext(t testing.TB, previous *ComputePolicy, changes *ComputePolicyChangeSet, at time.Time) []byte {
+	t.Helper()
+	policy, err := computePolicyJsonCopy(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.Version, policy.NotAfterMs = previous.Version+1, at.Add(DefaultAttestSettings().StagingPolicyLifetime).UnixMilli()
+	if _, err := NewComputePolicyBuilder(nil).apply(policy, previous, changes, at); err != nil {
+		t.Fatal(err)
+	}
+	document, err := computePolicyCanonical(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return document
 }
 
 // Keys of both kinds from label, the same every run.

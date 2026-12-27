@@ -3,8 +3,10 @@
 //
 //	ur admin team                                GET /network/team-billing: the plan, its seats and who waits for one, or
 //	                                             what a plan costs
-//	ur admin team create                         runs nothing: the server takes that act from a signed-in Owner alone,
-//	                                             never from an admin token, so it says where it is done
+//	ur admin team create [--year] [--seats=<n>]  the whole way: the network's owner signs in on the terminal, since the
+//	                                             server makes a team for nobody else, reads what it costs and what stays,
+//	                                             says yes, pays on the payment page, and ur goes on once it is paid
+//	                                             (cmd_admin_team_create.go)
 //	ur admin team buy [--year] [--seats=<n>]     POST /network/team-checkout: what the plan costs, what becomes of a Pro
 //	                                             that runs, then the payment page's link. Nothing is charged here
 //	ur admin team seats <n>                      POST /network/team-seats-quote, what it costs on the terminal, and after
@@ -47,7 +49,7 @@ var _ = registerUrAdminPart(&urAdminPart{
 	word: "team",
 	usage: []string{
 		"  ur admin team [--device]",
-		"  ur admin team create",
+		"  ur admin team create [--year] [--seats=<seats>]",
 		"  ur admin team buy [--year] [--seats=<seats>] [--device]",
 		"  ur admin team seats <seats> [--device]",
 	},
@@ -122,8 +124,7 @@ type urAdminTeamSeatsQuote struct {
 func runUrAdminTeam(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	switch {
 	case urOptionBool(options, "create"):
-		cli.printf("A team is made signed in, by the network's Owner: %s\nThe network stays a team for good, even when its plan ends.\n", urAdminTeamPageUrl)
-		return nil
+		return runUrAdminTeamCreate(ctx, cli, options)
 	case urOptionBool(options, "buy"):
 		return runUrAdminTeamBuy(ctx, cli, options)
 	case urOptionBool(options, "seats"):
@@ -264,30 +265,52 @@ func printUrAdminTeamPros(out io.Writer, pros []*urAdminTeamPro) {
 
 // ur admin team buy.
 func runUrAdminTeamBuy(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	term := urAdminTeamMonth
-	if urOptionBool(options, "--year") {
-		term = urAdminTeamYear
-	}
-	body := map[string]any{"term": term}
-	if text := urOptionString(options, "--seats"); text != "" {
-		seats, err := parseUrAdminTeamSeats(text)
-		if err != nil {
-			return err
-		}
-		body["seats"] = seats
-	}
-	command, err := urAdminCommand("POST", "/network/team-checkout", body)
+	purchase, err := urAdminTeamPurchaseOf(options)
 	if err != nil {
 		return err
 	}
-	checkout := &struct {
-		CheckoutUrl string            `json:"checkout_url"`
-		Offer       *urAdminTeamOffer `json:"offer"`
-		Pro         []*urAdminTeamPro `json:"pro"`
-	}{}
+	command, err := urAdminCommand("POST", "/network/team-checkout", purchase)
+	if err != nil {
+		return err
+	}
+	checkout := &urAdminTeamCheckout{}
 	if err := urAdminRun(ctx, cli, options, command, checkout); err != nil {
 		return urAdminTeamError(err)
 	}
+	return showUrAdminTeamCheckout(cli, checkout, purchase.Term)
+}
+
+// What a person buys: POST /network/team-checkout's body.
+type urAdminTeamPurchase struct {
+	Term string `json:"term"`
+	// 0 for the seats of the first price
+	Seats int64 `json:"seats,omitempty"`
+}
+
+func urAdminTeamPurchaseOf(options docopt.Opts) (*urAdminTeamPurchase, error) {
+	purchase := &urAdminTeamPurchase{Term: urAdminTeamMonth}
+	if urOptionBool(options, "--year") {
+		purchase.Term = urAdminTeamYear
+	}
+	if text := urOptionString(options, "--seats"); text != "" {
+		seats, err := parseUrAdminTeamSeats(text)
+		if err != nil {
+			return nil, err
+		}
+		purchase.Seats = seats
+	}
+	return purchase, nil
+}
+
+// POST /network/team-checkout's answer.
+type urAdminTeamCheckout struct {
+	CheckoutUrl string            `json:"checkout_url"`
+	Offer       *urAdminTeamOffer `json:"offer"`
+	Pro         []*urAdminTeamPro `json:"pro"`
+}
+
+// Says what the plan costs, then shows and opens the page where it is paid.
+func showUrAdminTeamCheckout(cli *urCli, checkout *urAdminTeamCheckout, term string) error {
 	// the person reads what they buy before they get the page, so an answer without it gives no link
 	prices := &strings.Builder{}
 	if !printUrAdminTeamOffer(prices, checkout.Offer, term) || !strings.HasPrefix(checkout.CheckoutUrl, "https://") {

@@ -20,9 +20,11 @@
 //
 // `ur evs log` marks the boundary from EvsHistoryMovedBelow (evs_history.go).
 //
-// Incomplete: a statement a reply carries alone, with no version (evs_proof.go's statement-alone row, the mirror's
-// coverage and a drop's preview), is judged as any statement is, so one at or below a boundary refuses there until
-// those callers name its version.
+// marked       a statement taken so says it (EvsStatement.movedUnjudged), and every later check of its signer reads the mark:
+//	             format 2's rules, a DROP's signer, a git commit's key and an import. A merged DROP proves no deletion
+//
+// Incomplete: a statement that a reply carries alone with no version (evs_proof.go's statement-alone row) and the DROPs
+// that a mirror reads back for its cache are judged as any statement is, so one at or below a boundary refuses there.
 
 package sidecar
 

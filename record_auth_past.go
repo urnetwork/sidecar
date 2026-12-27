@@ -27,7 +27,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"slices"
@@ -216,12 +215,7 @@ func (self *configRecordAuth) stoodAt(row *bridge.SidecarRow, position uint64) b
 			return false
 		}
 	}
-	for _, suspension := range self.acl.Rows().GetSuspensions() {
-		if bytes.Equal(suspension.GetSubject(), row.GetSidecarId()) && suspension.GetAt() <= position {
-			return false
-		}
-	}
-	return true
+	return !self.acl.logSuspendedSince(row, position)
 }
 
 // Where the park that ended at liftedAt began: a cascade parks at its span's end, unless the sidecar was parked

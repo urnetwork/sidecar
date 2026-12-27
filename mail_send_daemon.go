@@ -207,7 +207,8 @@ type DaemonMailDomainOutcome struct {
 	RetryAfterMillis int64 `json:"retry_after_ms"`
 	// The sending device's last write of this domain's result, in unix milliseconds; 0 for unknown.
 	UpdateTimeMillis int64 `json:"update_time_ms"`
-	// SmtpTlsLevel's number: 0 for none reached, 1 to 4 for TL1 to TL4.
+	// SmtpTlsLevel's number: 0 for none reached, 1 to 4 for TL1 to TL4. tls_refused: 4 where the person may allow the
+	// domain (SmtpDomainOutcome.TlsLevel).
 	TlsLevel uint32 `json:"tls_level"`
 	// queued, where this device sends it itself: as DaemonMailDomainCheck's, absent for not known.
 	UploadByteCount uint64 `json:"upload_byte_count,omitempty"`
@@ -223,6 +224,8 @@ type DaemonMailSendReply struct {
 	Recipients []*DaemonMailSendRecipient `json:"recipients,omitempty"`
 	// The sent copy was kept in this device's member's mailbox.
 	SentCopy bool `json:"sent_copy,omitempty"`
+	// When this same mail was sent, in unix milliseconds, where the gate answered from its record: nothing was sent now.
+	SentBeforeMillis int64 `json:"sent_before_ms,omitempty"`
 }
 
 // One recipient's outcome of a send.
@@ -542,10 +545,18 @@ func newDaemonMailWaitingSendsReply(sends []*MailWaitingSend) *DaemonMailWaiting
 	return reply
 }
 
+// When result's mail was sent before this call, as the daemon's replies carry it; 0 for one sent now.
+func mailSentBeforeMillis(result *MailSendResult) int64 {
+	if result.SentBefore.IsZero() {
+		return 0
+	}
+	return result.SentBefore.UnixMilli()
+}
+
 // result's reply: the send and each recipient's outcome.
 func newDaemonMailSendReply(result *MailSendResult) *DaemonMailSendReply {
 	sendId := result.SendId
-	reply := &DaemonMailSendReply{SendId: &sendId, SentCopy: result.SentCopy}
+	reply := &DaemonMailSendReply{SendId: &sendId, SentCopy: result.SentCopy, SentBeforeMillis: mailSentBeforeMillis(result)}
 	for _, recipient := range result.Recipients {
 		if recipient == nil {
 			continue

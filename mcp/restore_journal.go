@@ -74,6 +74,8 @@ type restoreJournalRecord struct {
 	// done's and ended's outcome and copies.
 	Result string   `json:"result,omitempty"`
 	Copies []string `json:"copies,omitempty"`
+	// end's time, Unix milliseconds.
+	Millis int64 `json:"millis,omitempty"`
 	// begin's preview.
 	Plan *RestorePlan `json:"plan,omitempty"`
 }
@@ -107,6 +109,7 @@ type restoreJournal struct {
 	paths        map[int]*restoreJournalPath
 	beginSeen    bool
 	endSeen      bool
+	endMillis    int64
 	recordedSeen bool
 }
 
@@ -180,6 +183,7 @@ func (self *restoreJournal) take(record *restoreJournalRecord) {
 		return
 	case restoreJournalEnd:
 		self.endSeen = true
+		self.endMillis = record.Millis
 		return
 	case restoreJournalRecorded:
 		self.recordedSeen = true
@@ -230,7 +234,7 @@ func (self *restoreJournal) append(record *restoreJournalRecord) error {
 // The apply's result as the journal holds it: each path's ended outcome, else its done one, else error for a path
 // never finished.
 func (self *restoreJournal) result(runId sidecar.Id) *RestoreApplyResult {
-	result := &RestoreApplyResult{RunId: runId, Paths: []*RestorePathResult{}, Recorded: self.recordedSeen}
+	result := &RestoreApplyResult{RunId: runId, Paths: []*RestorePathResult{}, Recorded: self.recordedSeen, EndMillis: self.endMillis}
 	if self.plan == nil {
 		return result
 	}

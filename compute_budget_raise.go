@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Kind 21's effect and lookup on the device (DESIGN-COMPUTE §14.3, §16.3's kind 21 rows, D-BAL-8; BAL-M12-16), so
 // Sidecar.Authorize can reserve a compute_budget_raise and run it: ComputeClient.RaiseBudget (BAL-M12-17), the

@@ -1,7 +1,7 @@
 //go:build !ios_extension
 
-// What a person approves with the computer's own unlock (§16.6; owner decision 1151), on the side that shows the request
-// and signs: one waiting request of this computer's own, and the approval the unlock stands for. ur daemon asks for the
+// What a person approves with the computer's own unlock (§16.6; owner decisions 1151 and 1472), on the side that shows the
+// request and signs: one waiting request of this computer's own, and the approval the unlock stands for. ur daemon asks for the
 // unlock between the two (approvals_unlock_daemon.go):
 //
 //	ask     the request as this device's log holds it, whole or not at all, with review, a hash of its stored bytes and
@@ -82,7 +82,7 @@ type ApprovalUnlockAsk struct {
 	// What the action does and to what, for the prompt: "send mail to dana@example.com and 2 more". Built from the
 	// action's own fields, never from an agent's words.
 	Act string
-	// The agent that asks, zero for none.
+	// The agent that asks, or whose limit the person raises, zero for none.
 	AgentId Id
 	// Filed in a run that had read content from outside, or in a flagged entry.
 	Outside bool
@@ -90,9 +90,12 @@ type ApprovalUnlockAsk struct {
 	// 1152); empty for every other.
 	MailDomain string
 	// The unlock alone doesn't approve it, and a key held here signs it after the unlock (record_approval_key.go): its
-	// yes lasts, which is Lasts, or this network doesn't take the unlock for it.
+	// yes lasts, which is Lasts, and an agent asked, or this network doesn't take the unlock for it.
 	Key   bool
 	Lasts bool
+	// The person started it themselves at this computer (owner decision 1472): Act says how long it lasts, and Lasts stands
+	// without Key where the unlock alone approves it.
+	Started bool
 
 	waiting *RecordPendingApproval
 }
@@ -137,7 +140,7 @@ func (self *ApprovalApprover) unlockTakes(waiting *RecordPendingApproval, identi
 	if recordIdOf(request.Request.GetRequesterSidecarId()) != identity.SidecarId || !approvalRequestNames(request, own.MemberId) {
 		return ErrApprovalUnlockNotOwn
 	}
-	if err := approvalUnlockTakes(request.Action, identity.SidecarId); err != nil {
+	if err := approvalUnlockHere(request.Action, identity.SidecarId, self.started(request, identity.SidecarId)); err != nil {
 		return err
 	}
 	if request.Request.GetEarlier() != nil {
@@ -201,17 +204,23 @@ func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id) (*Ap
 	if err != nil {
 		return nil, err
 	}
+	if waiting.Retired {
+		return nil, ErrApprovalRetired
+	}
 	return self.unlockAsk(ctx, waiting, identity, own)
 }
 
 // waiting as an unlock would approve it, or why it can't.
 func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar) (*ApprovalUnlockAsk, error) {
-	key, lasts := false, false
+	started := self.started(waiting.Request, identity.SidecarId)
+	key, lasts := false, started && approvalStartLasts(waiting.Request.Action.Action)
 	if err := self.unlockTakes(waiting, identity, own); err != nil {
 		if key = self.host == ApprovalHostAppRemote && self.keyTakes(waiting, identity, own) == nil; !key {
 			return nil, err
 		}
-		_, lasts = StandingApprovalKindOf(waiting.Request.Action.Action)
+		if !started {
+			_, lasts = StandingApprovalKindOf(waiting.Request.Action.Action)
+		}
 	}
 	render, calendar, err := self.approvable(ctx, waiting.Request)
 	if err != nil {
@@ -223,11 +232,19 @@ func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPend
 		// a review whose time is over, or whose stored request is not the one it shows, has no card to approve either
 		return nil, ErrApprovalUnshown
 	}
-	act, domain := "", ""
-	if !lasts {
+	act, domain, agentId := "", "", render.AgentId
+	switch {
+	case started:
+		// the person asks: the prompt names an agent only where the act is about one
+		if act, agentId = self.startAct(waiting.Request, identity.SidecarId), approvalStartAgent(waiting.Request.Action.Action); act == "" {
+			err = ErrApprovalUnshown
+		}
+	case lasts:
+		if act = approvalKeyAct(waiting.Request.Action.Action); act == "" {
+			err = ErrApprovalUnshown
+		}
+	default:
 		act, domain, err = self.unlockAct(waiting.Request, identity.SidecarId)
-	} else if act = approvalKeyAct(waiting.Request.Action.Action); act == "" {
-		err = ErrApprovalUnshown
 	}
 	if err != nil {
 		return nil, err
@@ -241,11 +258,12 @@ func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPend
 		Review:     review,
 		Code:       self.sidecar.approvalAppsState().code(waiting),
 		Act:        act,
-		AgentId:    render.AgentId,
+		AgentId:    agentId,
 		Outside:    render.Tainted || render.Flagged,
 		MailDomain: domain,
 		Key:        key,
 		Lasts:      lasts,
+		Started:    started,
 		waiting:    waiting,
 	}, nil
 }
@@ -261,7 +279,7 @@ func (self *ApprovalApprover) unlockStill(ctx context.Context, asked *ApprovalUn
 		return nil, err
 	}
 	if now.Review != asked.Review || now.Code != asked.Code || now.Act != asked.Act || now.AgentId != asked.AgentId ||
-		now.Outside != asked.Outside || now.MailDomain != asked.MailDomain || now.Key != asked.Key || now.Lasts != asked.Lasts {
+		now.Outside != asked.Outside || now.MailDomain != asked.MailDomain || now.Key != asked.Key || now.Lasts != asked.Lasts || now.Started != asked.Started {
 		return nil, ErrApprovalUnlockChanged
 	}
 	return now, nil
@@ -396,7 +414,14 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 	enclave := action.GetEnclave()
 	switch SidecarActionKind(action.GetKind()) {
 	case SidecarActionAliasCreate:
-		return "make the mail address " + name(action.GetAlias())
+		act := "make the mail address " + name(action.GetAlias())
+		switch {
+		case action.GetCategorySite() != "":
+			act += " for " + name(action.GetCategorySite())
+		case action.GetFollowsLabel() != "":
+			act += " in place of the one at " + name(action.GetFollowsLabel())
+		}
+		return act
 	case SidecarActionAliasDelete:
 		return "delete the mail address " + name(action.GetAlias())
 	case SidecarActionDnsSet:
@@ -415,7 +440,7 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 	case SidecarActionRestore:
 		return "put back " + approvalUnlockCount(len(action.GetRestorePaths()), "file") + " as an earlier run left them"
 	case SidecarActionEnclaveCreate:
-		price := "at " + approvalComputeUsd(enclave.GetPricePerHour()) + " an hour"
+		price := "at " + approvalUnlockUsd(enclave.GetPricePerHour()) + " an hour"
 		if enclave.GetRegion() != "" && enclave.GetPricePerHour() == 0 {
 			price = "at a price that is not known"
 		}
@@ -545,6 +570,11 @@ func approvalUnlockName(text string) string {
 		return line
 	}
 	return "\"" + strings.ReplaceAll(line, "\"", "?") + "\""
+}
+
+// An amount in a prompt: "5.00 US dollars". The Linux prompt shows no "$" (cli/ur-unlock's clean).
+func approvalUnlockUsd(nanoUsd uint64) string {
+	return strings.TrimPrefix(approvalComputeUsd(nanoUsd), "$") + " US dollars"
 }
 
 // promptLine, a long one cut in its middle.

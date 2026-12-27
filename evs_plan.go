@@ -474,6 +474,8 @@ type EvsWritePlan struct {
 type evsPushDrop interface {
 	fill(push *EvsPushPlan) error
 	check(statement *EvsStatement, push *EvsPushPlan) error
+	// whether the push's uploads are the drop's own kept heads alone, which go marked as such (evs_upload.go)
+	uploadsKeptHeadsAlone() bool
 }
 
 // Adds an index writer's writes to the plan the hook was given, which PlanWrite plans in the same push once the hook
@@ -793,7 +795,7 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 	// first one's head; every path's own newest is what its batch read, which 5g holds it to at commit
 	readBatch := func(batch []string, fresh bool) error {
 		return func() error {
-			result, err := self.readWithin(ctx, args.RefId, batch, 0, fresh, budget)
+			result, err := self.readPathsWithin(ctx, args.RefId, self.alongPaths(args.RefId, batch), fresh, budget)
 			if err != nil {
 				return err
 			}

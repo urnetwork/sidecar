@@ -209,6 +209,19 @@ func (self *MailClient) resumeVaultDeletions(ctx context.Context) error {
 	return nil
 }
 
+// Notes a use of a burner or an id that mail for it proves, which the mailbox's ingest tells (MailVault.NoteUsedAt).
+// Nothing on a device without the owner's consent.
+func (self *MailClient) noteVaultUsedAt(ctx context.Context, address string, domain string, at time.Time) error {
+	vault, err := self.Vault()
+	if err != nil {
+		return err
+	}
+	if err := vault.NoteUsedAt(ctx, address, domain, at); !errors.Is(err, ErrMailVaultNotConsented) {
+		return err
+	}
+	return nil
+}
+
 // Shreds an entry's every version (MailVault.DeleteVaultEntry).
 func (self *MailClient) DeleteVaultEntry(ctx context.Context, entryId Id) error {
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {

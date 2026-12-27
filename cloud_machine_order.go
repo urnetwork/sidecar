@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // CO-53 orders the person's VM choices. It neither upgrades nor
 // downgrades a label. Only a verified report can establish that label.

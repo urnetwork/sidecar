@@ -88,6 +88,20 @@ func (self *mailEraseTestStore) ReadNewest(ctx context.Context, path string, max
 	return content, pushTime, nil
 }
 
+// The version that stands, with its push's time.
+func (self *mailEraseTestStore) ReadStanding(ctx context.Context, path string, maxByteCount int, fresh bool) ([]byte, *mailStanding, error) {
+	content, standing, err := self.mailVaultTestStore.ReadStanding(ctx, path, maxByteCount, fresh)
+	if err != nil {
+		return nil, nil, err
+	}
+	self.eraseLock.Lock()
+	defer self.eraseLock.Unlock()
+	if pushes := self.pushes[path]; 0 < len(pushes) {
+		standing.time = pushes[len(pushes)-1].time
+	}
+	return content, standing, nil
+}
+
 func (self *mailEraseTestStore) ReadPushedBy(ctx context.Context, path string, by time.Time, present time.Time, maxByteCount int) (*mailPushedContent, error) {
 	self.eraseLock.Lock()
 	defer self.eraseLock.Unlock()

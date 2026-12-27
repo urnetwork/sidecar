@@ -439,7 +439,7 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 			return nil, errors.New("a kind with no registered lookup is refused before its reserve")
 		}
 		if outcome := self.outcomes[string(action.Canonical)]; outcome != nil && outcome.State != ApprovalOutcomeUncertain {
-			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef)}, nil
+			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef), RecordedTime: outcome.RecordedTime}, nil
 		}
 		self.runCount += 1
 		return nil, nil
@@ -1089,7 +1089,7 @@ func TestMailConfigAnUnseatedDeviceCreatesNothing(t *testing.T) {
 	if _, err := phone.config.CreateAddress(ctx, &MailCreateAddressArgs{LocalPart: "grace", Kind: protocol.MailAddressKind_MAIL_ADDRESS_ID, MailboxRepoId: testMailConfigMailboxId}); !errors.Is(err, ErrMailConfigUnseated) {
 		t.Errorf("create: %v", err)
 	}
-	if _, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId}); !errors.Is(err, ErrMailConfigUnseated) {
+	if _, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId}); !errors.Is(err, ErrMailConfigUnseated) {
 		t.Errorf("create burner: %v", err)
 	}
 	if err := phone.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "ada"}); !errors.Is(err, ErrMailConfigUnseated) {
@@ -1392,17 +1392,17 @@ func TestMailConfigBurnerRecords(t *testing.T) {
 	})
 	ctx := context.Background()
 	undrawn := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
-	if _, err := undrawn.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId}); !errors.Is(err, ErrMailConfigNoGate) {
+	if _, err := undrawn.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId}); !errors.Is(err, ErrMailConfigNoGate) {
 		t.Fatalf("with no label drawer: %v", err)
 	}
 
 	// the first creation's answer is lost: the same use again finds its label and makes no second burner
 	repo.loseAnswer = errors.New("the answer was lost")
-	first, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId})
+	first, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil || first.Label != "otter-4821" || first.State != protocol.MailBurnerState_MAIL_BURNER_LIVE || first.CreatedMillis != 1793923200000 || !first.Granted {
 		t.Fatalf("the first burner: %+v, %v", first, err)
 	}
-	again, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId})
+	again, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil || again.Label != "otter-4821" || len(repo.standingPaths()) != 1 {
 		t.Fatalf("the same use again: %+v, %v", again, err)
 	}
@@ -1415,7 +1415,7 @@ func TestMailConfigBurnerRecords(t *testing.T) {
 	}
 
 	// another use draws the same labels and takes the next one that never stood
-	second, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "news", MailboxRepoId: testMailConfigMailboxId})
+	second, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "news", Site: "news.example", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil || second.Label != "heron-0007" {
 		t.Fatalf("the second burner: %+v, %v", second, err)
 	}
@@ -1471,7 +1471,7 @@ func TestMailConfigBurnerRecords(t *testing.T) {
 	if lookup := phone.resolve(t, "shop@lynx-1234.acme.root.example"); lookup.Known {
 		t.Fatalf("a removed label: %+v", lookup)
 	}
-	_, err = phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "forum", MailboxRepoId: testMailConfigMailboxId})
+	_, err = phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "forum", Site: "forum.example", MailboxRepoId: testMailConfigMailboxId})
 	if !errors.Is(err, ErrMailConfigAddressTaken) || !errors.Is(err, ErrSidecarEffectNotDone) {
 		t.Fatalf("a use whose every label stood: %v", err)
 	}
@@ -1494,7 +1494,7 @@ func TestMailConfigBurnerRecords(t *testing.T) {
 	desktop := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, func(args *MailConfigArgs) {
 		args.BurnerLabels = func(effectKey []byte) []string { return []string{"crow-0002", "wren-0001"} }
 	})
-	if burner, err := desktop.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId}); err != nil || burner.Label != "wren-0001" {
+	if burner, err := desktop.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId}); err != nil || burner.Label != "wren-0001" {
 		t.Fatalf("a burner past an ungranted label: %+v, %v", burner, err)
 	}
 }
@@ -1802,7 +1802,7 @@ func TestMailConfigOverEvsKeepsAliasesFromTheServer(t *testing.T) {
 		t.Fatalf("created %+v", created)
 	}
 	// its own action, since the stand-in gate keys a use by its action's bytes
-	burner, err := owner.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: canary + "-burner", MailboxRepoId: testMailConfigMailboxId})
+	burner, err := owner.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: canary + "-burner", Site: canary + ".example", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil || burner.Label != "otter-4821" {
 		t.Fatalf("the burner: %+v, %v", burner, err)
 	}

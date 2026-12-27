@@ -602,7 +602,7 @@ func spendDecisionSignerAt(decision *StoredApprovalDecision, state SpendState, s
 	if key == nil {
 		return Id{}, spendRefuse(SpendRefusalSigner, fmt.Errorf("no live presence key of member %s countersigns it", approver))
 	}
-	if err := VerifyPresenceCountersignature(signed, ApprovalPurpose, key); err != nil {
+	if err := verifyPresenceCountersignatureOf(state.Browser(signerId), signed, ApprovalPurpose, key); err != nil {
 		return Id{}, spendRefuse(SpendRefusalSignature, err)
 	}
 	return signerId, nil

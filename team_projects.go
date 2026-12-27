@@ -96,6 +96,7 @@ type teamProjectNames struct {
 	devices map[Id]string
 }
 
+// The names as the config has them now. A read that fails leaves the devices without theirs.
 func (self *Sidecar) teamProjectNames(ctx context.Context) *teamProjectNames {
 	devices, err := self.computeConfigSidecarNames(ctx)
 	if err != nil {
@@ -233,6 +234,8 @@ type teamProjectsView struct {
 	offered  bool
 }
 
+// The projects of items that args ask for, by name. A repo asked for by its id that nobody announced is there for who
+// administers it.
 func (self *teamProjectsView) projects(items []*DirectoryItem, args *TeamProjectsArgs) []*TeamProject {
 	projects := []*TeamProject{}
 	for _, item := range items {

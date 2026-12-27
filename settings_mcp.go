@@ -39,15 +39,18 @@ type SidecarMcpSettings struct {
 	// How long past not_after a local use reserved before it may still complete its effect under its effect_key:
 	// 10 min (§16.6's expiry row). Past it a retry only reconciles, by the kind's Lookup.
 	ApprovalCompleteTimeout time.Duration
+	// How long a use that proved it did nothing answers the same action asked again: 1 min, for whoever waited on the same
+	// approval and comes a little later. Past it the action asks afresh (owner decision 1461).
+	ApprovalNotDoneAnswerTimeout time.Duration
 	// How often the requester's inbox asks the approval log for the decisions of its pending requests, the poll
 	// behind ur://approval/{id} until the record's hints reach the inbox: 30 s, a reading, since §16.8 names
 	// hints and no poll.
 	ApprovalPollInterval time.Duration
-	// When the inbox polls again after its start, and how many times it does so, each at twice the time of the one before,
-	// while a request waits: 1 s and 5, so at 1, 2, 4, 8 and 16 s. A decision made right before the app closed is in this
-	// device's journal then, and reaches the log a moment after the next start.
+	// When the inbox polls again after its start, while a request waits: 1 s. A decision made right before the app closed
+	// is in this device's journal then, and reaches the log a moment after the next start.
 	ApprovalStartPollInterval time.Duration
-	ApprovalStartPollCount    int
+	// How many times it does so, each at twice the time of the one before: 5, so at 1, 2, 4, 8 and 16 s.
+	ApprovalStartPollCount int
 	// How long the inbox waits for this device's record to send a decision made here before it reads the log all the same:
 	// 10 s.
 	ApprovalSendTimeout time.Duration
@@ -383,27 +386,28 @@ type SidecarRecordSettings struct {
 // A fresh value each call, as DefaultSidecarSettings's is.
 func defaultSidecarMcpSettings() *SidecarMcpSettings {
 	return &SidecarMcpSettings{
-		InstructionsHeadCharCount:  512,
-		InstructionsCharCount:      2048,
-		SessionCallCount:           8,
-		SessionWriteRate:           SidecarRate{Count: 20, Burst: 20, Interval: 1 * time.Second},
-		ResultByteCount:            256 * 1024,
-		CallTimeout:                30 * time.Second,
-		ResourceByteCount:          16 * 1024 * 1024,
-		ApprovalFileRetention:      30 * 24 * time.Hour,
-		ApprovalRequestTimeout:     24 * time.Hour,
-		ApprovalCompleteTimeout:    10 * time.Minute,
-		ApprovalPollInterval:       30 * time.Second,
-		ApprovalStartPollInterval:  1 * time.Second,
-		ApprovalStartPollCount:     5,
-		ApprovalSendTimeout:        10 * time.Second,
-		ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
-		ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
-		PresenceKeyLifetime:        365 * 24 * time.Hour,
-		SshSigningKeyLifetime:      365 * 24 * time.Hour,
-		RunFileRetention:           30 * 24 * time.Hour,
-		RunFileByteCount:           1024 * 1024,
-		SecretMatch:                DefaultSecretMatchSettings(),
+		InstructionsHeadCharCount:    512,
+		InstructionsCharCount:        2048,
+		SessionCallCount:             8,
+		SessionWriteRate:             SidecarRate{Count: 20, Burst: 20, Interval: 1 * time.Second},
+		ResultByteCount:              256 * 1024,
+		CallTimeout:                  30 * time.Second,
+		ResourceByteCount:            16 * 1024 * 1024,
+		ApprovalFileRetention:        30 * 24 * time.Hour,
+		ApprovalRequestTimeout:       24 * time.Hour,
+		ApprovalCompleteTimeout:      10 * time.Minute,
+		ApprovalNotDoneAnswerTimeout: 1 * time.Minute,
+		ApprovalPollInterval:         30 * time.Second,
+		ApprovalStartPollInterval:    1 * time.Second,
+		ApprovalStartPollCount:       5,
+		ApprovalSendTimeout:          10 * time.Second,
+		ApprovalPhoneLeaseRenewAge:   24 * time.Hour,
+		ApprovalPhoneLeaseExpiry:     7 * 24 * time.Hour,
+		PresenceKeyLifetime:          365 * 24 * time.Hour,
+		SshSigningKeyLifetime:        365 * 24 * time.Hour,
+		RunFileRetention:             30 * 24 * time.Hour,
+		RunFileByteCount:             1024 * 1024,
+		SecretMatch:                  DefaultSecretMatchSettings(),
 	}
 }
 

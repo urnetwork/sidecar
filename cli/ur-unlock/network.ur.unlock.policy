@@ -88,6 +88,16 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.removed-delete">
+    <description>Delete what a removed device had deleted</description>
+    <message>URnetwork was asked to delete for good all the saved logins and the mail that the removed device $(device) had deleted. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.device-link">
     <description>Open agent sessions on another device</description>
     <message>ur was asked to open and control agent sessions on $(device). This lasts until the app closes, 12 hours at most. Unlock only if you asked for this just now.</message>
@@ -151,6 +161,26 @@
   <action id="network.ur.unlock.approve-key-outside">
     <description>Approve one request of an agent that read content from outside, with your key</description>
     <message>ur was asked to approve: $(act), $(asker) (request $(code)). Your key approves this: your network takes no approval by this computer's unlock alone. The agent had read content from outside. Unlock only if you have read this request in the app or with "ur approve".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.approve-start">
+    <description>Approve one request of yours that lasts</description>
+    <message>ur was asked to approve: $(act), $(asker) (request $(code)). This lasts until its end or until you take it back, in the app under Settings, Approvals, or with "ur approvals take-back". Unlock only if you have read this request in the app or with "ur approve".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.approve-start-outside">
+    <description>Approve one request of yours that lasts, asked for beside content from outside</description>
+    <message>ur was asked to approve: $(act), $(asker) (request $(code)). This lasts until its end or until you take it back, in the app under Settings, Approvals, or with "ur approvals take-back". It was asked for beside content from outside. Unlock only if you have read this request in the app or with "ur approve".</message>
     <defaults>
       <allow_any>auth_self</allow_any>
       <allow_inactive>auth_self</allow_inactive>

@@ -216,6 +216,11 @@ func TestRecordApprovalsRefusesDnsAtVersionEight(t *testing.T) {
 	testRecordApprovalsRefusesDnsVersion(t, 8, sidecar.ErrCanonicalActionInvalid, sidecar.ErrCanonicalActionVersionUnknown)
 }
 
+// Version 9 belongs to a mail category's address (§15.9). The approver recognizes it and refuses a DNS action.
+func TestRecordApprovalsRefusesDnsAtVersionNine(t *testing.T) {
+	testRecordApprovalsRefusesDnsVersion(t, 9, sidecar.ErrCanonicalActionInvalid, sidecar.ErrCanonicalActionVersionUnknown)
+}
+
 // Version 10 is the same for one agent, and no DNS action's either.
 func TestRecordApprovalsRefusesDnsAtVersionTen(t *testing.T) {
 	testRecordApprovalsRefusesDnsVersion(t, 10, sidecar.ErrCanonicalActionInvalid, sidecar.ErrCanonicalActionVersionUnknown)
@@ -424,6 +429,59 @@ func TestRecordApprovalsWithdrawalLeavesTheApproversList(t *testing.T) {
 		if _, err := requesterRecord.Approvals().Cancels(t.Context(), requests[0].ApprovalId()); err != nil {
 			t.Fatalf("the withdrawal beside a decision that came after it: %v", err)
 		}
+	}
+}
+
+// The device that asked says that it no longer waits for a request: the approver's list keeps it, marked, with its notice
+// as it was, and it is no use and no cancel. The same said by another device of the member's marks nothing. A request that
+// was approved before stands approved.
+func TestRecordApprovalsRetiredStaysListed(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, approver := world.device(true), world.device(true)
+	requesterRecord, approverRecord := requester.open(), approver.open()
+	requests := []*sidecar.StoredApprovalRequest{}
+	for _, value := range []string{"198.51.100.7", "198.51.100.8", "198.51.100.9"} {
+		request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, value).Bytes, "", nil))
+		if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+			t.Fatal(err)
+		}
+		requests = append(requests, request)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(requests[2]), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range []*sidecar.StoredApprovalRequest{requests[0], requests[2]} {
+		if _, err := requesterRecord.Approvals().FileRetired(request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := approverRecord.Approvals().FileRetired(requests[1]); err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []*sidecar.SidecarRecord{requesterRecord, approverRecord} {
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := approverRecord.Approvals().Pending(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired := map[sidecar.Id]bool{}
+	for _, waiting := range pending {
+		retired[waiting.Request.ApprovalId()] = waiting.Retired
+	}
+	if len(retired) != 2 || !retired[requests[0].ApprovalId()] || retired[requests[1].ApprovalId()] {
+		t.Errorf("listed %v, want %s retired and %s not", retired, requests[0].ApprovalId(), requests[1].ApprovalId())
+	}
+	if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[2].ApprovalId()); err != nil {
+		t.Errorf("the approval given before: %v", err)
+	}
+	if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[0].ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
+		t.Errorf("the retired request: %v", err)
 	}
 }
 

@@ -526,6 +526,7 @@ func mcpHarnessAuthorize(call *McpCall) func(ctx context.Context, request *sidec
 		if err := authorizer.Authorize(ctx, action, nil); err != nil {
 			return nil, err
 		}
+		call.noteUse(action.Outcome)
 		return action.Outcome, nil
 	}
 }

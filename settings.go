@@ -192,6 +192,10 @@ type SidecarSettings struct {
 	// kill or a lost answer leaves it pending, retried with the same bytes (§5.6's sign row, §5.9). 7 days, §7.9's
 	// most, a reading: §5.6 sets none shorter, and a cosign at k > 1 needs the whole of it.
 	StatementTimeout time.Duration
+	// How long what an act signed waits before it is posted again, after a post whose answer was lost or a log this
+	// device did not reach (identity_pending.go): 30 s, doubled after each round that leaves one, to at most ten times
+	// it. Non-positive is the default.
+	StatementRetryInterval time.Duration
 	// How long a change of the admins' roles waits for their signatures (identity_role_change.go), at most
 	// StatementTimeout: 3 days.
 	RoleChangeTimeout time.Duration
@@ -1085,7 +1089,7 @@ func DefaultGkmSettings() *GkmSettings {
 func (self *GkmSettings) validate() error {
 	switch {
 	case GkmReaderKeyLifetime < self.ReaderKeyLifetime || self.ReaderKeyLifetime <= self.ReaderKeyReplaceAge:
-		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past §10.5's bound or not past its replacement", errInvalidSettings)
+		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past its bound or not past its replacement", errInvalidSettings)
 	case 0 < self.ReaderKeyRetryWait && (self.ReaderKeyRetryFactor < 1 || self.ReaderKeyRetryMaxWait < self.ReaderKeyRetryWait):
 		return fmt.Errorf("%w: Gkm.ReaderKeyRetryFactor below 1 or ReaderKeyRetryMaxWait below its first wait", errInvalidSettings)
 	case self.KeyPackageCount < self.KeyPackageLowCount:
@@ -1174,6 +1178,17 @@ type SidecarSocketSettings struct {
 	Share *SidecarShareSettings
 	// The listeners list (§9.6, D-SOCK-22; socket_listeners.go). nil takes DefaultSidecarSocketListenersSettings.
 	Listeners *SidecarSocketListenersSettings
+	// The names this device keeps to, whatever the network's policy would allow it (socket_names_held.go): ur.io's
+	// page's. Zero (nil) holds the device to none, and a page's Worker is refused with it (validate).
+	Names *SidecarSocketNamesSettings `settings:"zero"`
+}
+
+// The names a device keeps to on §9's sockets, each canonical and in its own network, or the platform's.
+type SidecarSocketNamesSettings struct {
+	// What it listens on.
+	Listen []string
+	// What it dials.
+	Dial []string
 }
 
 // The daemon's socket forwards (§9.9; daemon_socket.go): a listen forward's local target, which sets serving, and the
@@ -1237,7 +1252,7 @@ type SidecarShareSettings struct {
 
 // The desktop daemon's registrar settings, the only source of their defaults.
 func DefaultSidecarSocketSettings() *SidecarSocketSettings {
-	return &SidecarSocketSettings{
+	settings := &SidecarSocketSettings{
 		HeartbeatInterval:       15 * time.Second,
 		Jitter:                  0.2,
 		EagerReportInterval:     2 * time.Second,
@@ -1273,6 +1288,14 @@ func DefaultSidecarSocketSettings() *SidecarSocketSettings {
 		},
 		Listeners: DefaultSidecarSocketListenersSettings(),
 	}
+	if sidecarSettingsLeg == sidecarLegWorker {
+		// a browser has the sockets for its mail and its network's store (owner decisions 1150 and 1440)
+		settings.Names = &SidecarSocketNamesSettings{
+			Listen: []string{"smtp/25/mx"},
+			Dial:   []string{"ur/smtpedge", "evs/store"},
+		}
+	}
+	return settings
 }
 
 // What the walk of numbers cannot hold: a jitter that never takes a wait to zero, a move fraction no larger than the
@@ -1289,6 +1312,9 @@ func (self *SidecarSocketSettings) validate() error {
 		return fmt.Errorf("%w: Sockets.DialBusyBackoff is past DialBusyBackoffMax", errInvalidSettings)
 	case self.Share != nil && self.Share.ExpiresMax < self.Share.ExpiresDefault:
 		return fmt.Errorf("%w: Sockets.Share.ExpiresDefault is past ExpiresMax", errInvalidSettings)
+	case sidecarSettingsLeg == sidecarLegWorker && self.Names == nil:
+		// a page never runs held to no names, whoever made its settings
+		return fmt.Errorf("%w: Sockets.Names is nil in a page's Worker", errInvalidSettings)
 	}
 	return nil
 }
@@ -1520,6 +1546,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockMaxRoundTrip:       30 * time.Second,
 		ApiClockRetryShift:         5 * time.Second,
 		StatementTimeout:           7 * 24 * time.Hour,
+		StatementRetryInterval:     30 * time.Second,
 		RoleChangeTimeout:          3 * 24 * time.Hour,
 		PendingRemoveRetryInterval: 30 * time.Second,
 		MemberJoinInterval:         6 * time.Hour,

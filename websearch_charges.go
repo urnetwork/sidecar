@@ -23,8 +23,12 @@
 //	dispute   each surplus raised as charge_mismatch through INFER's dispute route (§6.7), once per charge: a charge
 //	          raised is remembered for the reach, and api keeps one dispute per request id, so two devices raising it
 //	          make one dispute; the dispute holds the charge, refunded at URnetwork's cost if the record bears it out
-//	          (BAL's). Until INFER-M12-06's device route lands, the Sidecar's disputer refuses each, which the result
-//	          counts as failed, and nothing is held
+//	          (BAL's). One the broker did not take, past the network's day of disputes among them, is counted as failed
+//	          and raised again at the next check
+//	too soon  a surplus is left for a later check, counted as unverified, until the record holds something the device
+//	          the charge names wrote ChargeCheckRecordWait after it, since that device may have searched and gone
+//	          offline before its record left; a device silent for ChargeCheckSilentWait is judged without. On a Sidecar
+//	          no minute is judged while the record was not read to every device's end
 //
 // The check reads ids, minutes and counts, never a query or a result. On a Sidecar it runs every ChargeCheckInterval
 // while the newest verified policy offers search (G-SRCH-parallel), on a member's own device (an untagged one, or an
@@ -42,6 +46,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The record's names for web search's tool entries: the MCP tool's, as the ingest counts it on ur's server, and the
@@ -56,8 +62,6 @@ const (
 )
 
 var (
-	// What the Sidecar's disputer answers until INFER-M12-06's device route for charge_mismatch lands: nothing is held.
-	ErrWebSearchDisputeUnbuilt = errors.New("web search: charge_mismatch's route is not built on this device yet (INFER-M12-06)")
 	// The device holds no member's records to check: a tagged sidecar other than an enclave, or one whose admission does
 	// not read yet.
 	ErrWebSearchChargeCheckNoMember = errors.New("web search: this device checks no member's charges")
@@ -90,6 +94,8 @@ type WebSearchUnreadSpan struct {
 type WebSearchRecordedSearches struct {
 	Authorizations []*WebSearchRecordedAuthorization
 	Unread         []*WebSearchUnreadSpan
+	// The time of the newest entry each device has in the records, by its sidecar id: what it wrote before is there.
+	Written map[Id]time.Time
 }
 
 // The searches the member's records hold whose entries fall from since to until (see the file header's records row).
@@ -135,7 +141,8 @@ type WebSearchChargeCheckResult struct {
 	ChargesRead int
 	// The surplus charges raised this check.
 	Disputed []*ComputeChargeRow
-	// Surplus charges in minutes the record could not be read for, left undisputed.
+	// Surplus charges in minutes the record could not be read for, or whose device it may not hold whole yet, left
+	// undisputed.
 	Unverified int
 	// Surplus charges whose dispute was not raised, asked again next check.
 	Failed int
@@ -267,6 +274,13 @@ func (self *WebSearchChargeCheck) unread(searches *WebSearchRecordedSearches, ke
 	return false
 }
 
+// Whether the records may still lack the search behind charge: the device it names has written nothing to them since the
+// search would have ended, and has not been silent for so long that the charge is judged without.
+func (self *WebSearchChargeCheck) awaitsDevice(searches *WebSearchRecordedSearches, charge *ComputeChargeRow, now time.Time) bool {
+	return searches.Written[charge.SidecarId].Before(charge.StartTime.Add(self.settings.ChargeCheckRecordWait)) &&
+		now.Before(charge.StartTime.Add(self.settings.ChargeCheckSilentWait))
+}
+
 // One check now (see the file header).
 func (self *WebSearchChargeCheck) Check(ctx context.Context) (*WebSearchChargeCheckResult, error) {
 	memberId, err := self.memberId()
@@ -339,6 +353,10 @@ func (self *WebSearchChargeCheck) Check(ctx context.Context) (*WebSearchChargeCh
 		})
 		for _, charge := range ordered[:surplus] {
 			if self.raised(charge.ChargeId, now) {
+				continue
+			}
+			if self.awaitsDevice(searches, charge, now) {
+				result.Unverified += 1
 				continue
 			}
 			err := self.disputes.Dispute(ctx, &WebSearchChargeDispute{Charge: charge, Recorded: len(recorded), Charged: len(charges)})
@@ -613,6 +631,7 @@ func (self *webSearchSidecarChargeRecords) Searches(ctx context.Context, since t
 	}
 	rows := []*RecordQueryRow{}
 	truncated := false
+	readLogId := logId
 	cursor := ""
 	for page := 0; ; page += 1 {
 		if self.settings.ChargeCheckRecordPageMaxCount <= page {
@@ -633,16 +652,25 @@ func (self *webSearchSidecarChargeRecords) Searches(ctx context.Context, since t
 			return nil, err
 		}
 		rows = append(rows, read.Rows...)
+		if read.Log != nil {
+			readLogId = read.Log.LogId
+		}
+		// a sync that failed leaves out what another device wrote since
+		truncated = truncated || read.Stale
 		if read.NextCursor == "" {
 			break
 		}
 		cursor = read.NextCursor
+	}
+	if _, whole := record.Reader().Streams(readLogId); !whole {
+		truncated = true
 	}
 	searches, harnessCalls := webSearchRecordedFromRows(rows)
 	if truncated {
 		// the record not read to its end: no minute of the span can be told
 		searches.Unread = append(searches.Unread, &WebSearchUnreadSpan{FromS: since.Unix(), ToS: until.Unix()})
 	}
+	searches.Written = record.Reader().NewestEntryTimes(readLogId)
 	webSearchHarnessAuthorizations(searches, harnessCalls, self.settings.ChargeCheckRunMaxCount, func(runId Id) (map[string]*WebSearchStub, error) {
 		view, err := reader.Open(ctx, logId, runId)
 		if err != nil {
@@ -686,12 +714,28 @@ func (self *webSearchSidecarCharges) Charges(ctx context.Context, cursor string)
 	return charges, nil
 }
 
-// A Sidecar's dispute route: INFER-M12-06's, not built yet, so each dispute is refused and nothing is held.
-type webSearchSidecarDisputes struct{}
+// A Sidecar's dispute route: InferDispute, the broker's.
+type webSearchSidecarDisputes struct {
+	sidecar *Sidecar
+}
 
-// See WebSearchChargeDisputes.
+// See WebSearchChargeDisputes. It names ids and counts alone: the searches charged, and none on this device's side, since
+// no recorded search is left for the charge.
 func (self *webSearchSidecarDisputes) Dispute(ctx context.Context, dispute *WebSearchChargeDispute) error {
-	return ErrWebSearchDisputeUnbuilt
+	charge := dispute.Charge
+	provider, ok := computeProviderSlugs[charge.Provider]
+	if !ok {
+		// a charge that names no provider this build knows: web search pays one engine
+		provider = WebSearchEngineParallel
+	}
+	_, err := self.sidecar.InferDispute(ctx, &protocol.InferDispute{
+		RequestId:     charge.SubjectRef.Bytes(),
+		Provider:      provider,
+		ChargeId:      charge.ChargeId.Bytes(),
+		DeviceUsage:   &protocol.InferDisputeUsage{},
+		ProviderUsage: &protocol.InferDisputeUsage{Searches: uint64(max(charge.Units.Searches, 0))},
+	})
+	return err
 }
 
 // The member whose agents' charges sidecar checks, by its own row in the verified config: an untagged device's member,
@@ -749,7 +793,7 @@ func newWebSearchChargesComponent(sidecar *Sidecar) (*webSearchChargesComponent,
 		MemberId: func() (Id, error) { return webSearchSidecarChargeMember(sidecar) },
 		Charges:  &webSearchSidecarCharges{sidecar: sidecar},
 		Records:  &webSearchSidecarChargeRecords{sidecar: sidecar, settings: settings},
-		Disputes: &webSearchSidecarDisputes{},
+		Disputes: &webSearchSidecarDisputes{sidecar: sidecar},
 		Enabled:  policy.Offered,
 		Clock:    sidecar.clock,
 		Log:      sidecar.log,

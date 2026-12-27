@@ -143,7 +143,7 @@ func TestLoginStandsWithoutTheUnlockForACode(t *testing.T) {
 		t.Fatalf("exit %d, %d bindings: %q", code, len(target.bindings), stderr.String())
 	}
 	if said := stdout.String(); !strings.Contains(said, "no recovery code was bound: "+urUnlockReasonWords[sidecar.PersonUnlockNotSetUp]) ||
-		!strings.Contains(said, "on another device of yours") {
+		!strings.Contains(said, "Set one, then get your 12 words") {
 		t.Errorf("a login without a code says %q", said)
 	}
 	checkTestNoWordPrinted(t, words, stdout.String())

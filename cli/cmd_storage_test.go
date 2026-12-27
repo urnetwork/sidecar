@@ -106,7 +106,7 @@ func TestUrStorageStatusReadsTheIsland(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	out := stdout.String()
-	if !strings.HasPrefix(out, "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on.\n"+
+	if !strings.HasPrefix(out, "Your data lives on your devices.\n"+
 		"On this device (desk).\n") ||
 		!strings.Contains(out, "mode:       island") || !strings.Contains(out, "holder:     this device (desk)") ||
 		!strings.Contains(out, "store:      3 MiB, no cap; disk 100 GiB, 40 GiB free") {
@@ -128,7 +128,7 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		Queued: 12, Migrations: 1, Migration: "pending", MigrationBytes: 5 << 20,
 	})
 	for i, want := range []string{
-		"Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on.",
+		"Your data lives on your devices.",
 		"On nas, your store indexer.",
 		"mode:       network",
 		"holder:     nas " + indexerId.String() + ", offline",
@@ -162,6 +162,21 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 	this := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", HolderThis: true, CacheBytes: 1})
 	if this[1] != "On this device (nas), your store indexer." || strings.Contains(strings.Join(this, "\n"), "cache:") {
 		t.Errorf("this device's network store: %q", this)
+	}
+	// a device that goes on with its own storage says so here and in ur status, whatever its network's storage is
+	for apart, want := range map[string]string{
+		sidecar.StorageApartKeeps:   "This device keeps its own storage. Its files can't move to your network's storage yet, so your other devices don't show them.",
+		sidecar.StorageApartOutside: "This device keeps its own storage. It can't join your network's storage yet, so your other devices don't show what you save here.",
+	} {
+		for _, mode := range []string{"island", "hosted"} {
+			state := &sidecar.DaemonStorageState{Mode: mode, HolderThis: mode == "island", Apart: apart}
+			if lines := urStorageStatusLines(state); !slices.Contains(lines, "apart:      "+want) {
+				t.Errorf("%s in %s storage: %q", apart, mode, lines)
+			}
+			if line := urStatusStorageLine(state); !strings.HasSuffix(line, "\n            "+want) {
+				t.Errorf("%s in %s storage, in ur status: %q", apart, mode, line)
+			}
+		}
 	}
 	hosted := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted"})
 	if len(hosted) != 2 || hosted[0] != "Compute plans and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||

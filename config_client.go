@@ -79,6 +79,8 @@ var (
 	ErrConfigClientGenesis = errors.New("config client: another genesis")
 	// api serves less than this device holds proof of: a hint's position, or a pin it held, is past what api serves.
 	ErrConfigClientWithheld = errors.New("config client: withheld")
+	// A follow ended with more of the log to read (Followed).
+	ErrConfigClientBehind = errors.New("config client: more to read")
 	// a joining device's follow that ended before the log did, with no error of its own
 	errConfigClientUnread = errors.New("config client: the log was not read to its end")
 )
@@ -337,6 +339,8 @@ type ConfigClient struct {
 	saveDue bool
 
 	configLog atomic.Pointer[ConfigLog]
+	// a follow since this client opened read the log to its end (Followed)
+	followed atomic.Bool
 	// Only the newest decrypted head this client actually verified, for offline policy tests.
 	localHead atomic.Pointer[configClientLocalHead]
 	// the log a full start builds while its pages apply, nil outside one: what VerifiedState answers before configLog
@@ -350,6 +354,8 @@ type ConfigClient struct {
 	unconfirmedRead bool
 	// how far a start's replay of the head's records has come, nil outside one (StartProgress)
 	startProgress atomic.Pointer[ConfigStartProgress]
+	// whether the run's last follow failed
+	followFailed atomic.Bool
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
@@ -717,6 +723,22 @@ func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	return self.follow(followCtx)
 }
 
+// Answers once a follow since this client opened has read the log to its end, running one now where none has: from then
+// on State shows every entry that api answered this device before it started, which the state kept over a restart may
+// not.
+func (self *ConfigClient) Followed(ctx context.Context) error {
+	if self.followed.Load() {
+		return nil
+	}
+	if err := self.CatchUp(ctx); err != nil {
+		return err
+	}
+	if !self.followed.Load() {
+		return fmt.Errorf("%w: the log has more to read", ErrConfigClientBehind)
+	}
+	return nil
+}
+
 // A team hint (§6.8's push, topic team): its version is a log position, which a follow fetches through. A resync
 // follows too. Never blocks.
 func (self *ConfigClient) ReceiveNotice(notice PushNotice) {
@@ -788,6 +810,7 @@ func (self *ConfigClient) run() {
 		if self.ctx.Err() != nil {
 			return
 		}
+		self.followFailed.Store(err != nil)
 		wait := self.settings.FollowInterval
 		if err != nil {
 			if self.log.V(1).Enabled() {
@@ -953,6 +976,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		if !more {
 			self.checkWithheld(last)
 			self.cover(last)
+			self.followed.Store(true)
 			return nil
 		}
 	}
@@ -1957,6 +1981,9 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 		}
 		self.client.keepReplay(check.records)
 	}
+	if check.Previous != nil && check.PreviousHead == nil {
+		check.PreviousHead = func() (*ConfigHead, error) { return self.client.headOfBase(self.ctx, check.Previous.Base()) }
+	}
 	facts, err := checkConfigBase(head, check, check.CompileRows)
 	if check.records != nil && (!errors.Is(err, ErrConfigHeadUnavailable) || errors.Is(err, errConfigReplaySaved)) {
 		// it came to an end, or the kept one is of no use
@@ -1973,6 +2000,17 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 	self.client.keepDecided(facts.decided)
 	self.client.localHead.Store(&configClientLocalHead{version: check.Header.GetConfigVersion(), chain: [sha256.Size]byte(headSha256), head: head})
 	return facts, nil
+}
+
+// The head a base names: the one this device read last where that is it, else read again.
+func (self *ConfigClient) headOfBase(ctx context.Context, base *bridge.ProjectionHeader) (*ConfigHead, error) {
+	if base == nil {
+		return nil, fmt.Errorf("%w: no base before", ErrConfigHeadUnavailable)
+	}
+	if local := self.localHead.Load(); local != nil && local.head != nil && local.version == base.GetConfigVersion() && bytes.Equal(local.chain[:], base.GetConfigHeadSha256()) {
+		return local.head, nil
+	}
+	return self.args.Heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
 }
 
 // How far a start's replay of the head's records has come, for a page that shows it.
@@ -2158,6 +2196,11 @@ func verifyConfigAuthProofAt(state *ConfigState, entries [][]byte, through *brid
 	return nil
 }
 
+// The most of one projection page this device reads. Our servers put up to 4 MiB of entries and bases' rows on a page
+// (ConfigSequencerSettings.ReadPageByteCount), or one entry with 4 MiB of rows, a third more in base64: under the bound of
+// other answers a device that was away for some weeks, or joins, could never read the log again.
+const configProjectionReplyMaxByteCount = 8 * 1024 * 1024
+
 // GET /network/config/projection?after= (§7.9's read row; plan-TEAM-genesis-custody #3): the entries after a position,
 // with their bases' rows and, from 0, the Signed Genesis. 503 while entry 1 exists without its genesis.
 func (self *SidecarApi) GetConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
@@ -2170,6 +2213,8 @@ func (self *SidecarApi) GetConfigProjection(ctx context.Context, after uint64) (
 		method:    "GET",
 		url:       self.settings.ApiUrl + "/network/config/projection?" + query.Encode(),
 		bearer:    true,
+
+		responseMaxByteCount: configProjectionReplyMaxByteCount,
 	}, nil, reply)
 	if err != nil {
 		return nil, err

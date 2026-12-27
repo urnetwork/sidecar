@@ -44,6 +44,10 @@ type testCloudNetwork struct {
 	failOnce map[string]error
 	// what the console's boot line must name, and the error its identity check answers
 	identityErr error
+	// the person's answer to an act, as a browser asks them; nil for an app, which has asked before
+	confirms func(act *cloudAct) error
+	// the devices' files can move into the store of a computer in the cloud
+	takesStore bool
 }
 
 // A network with this device and nothing admitted.
@@ -128,6 +132,24 @@ func (self *testCloudNetwork) cloudStoreHolder() (Id, bool, error) {
 	return *self.holder, true, nil
 }
 
+// As the test says.
+func (self *testCloudNetwork) cloudTakesStore() bool {
+	return self.takesStore
+}
+
+// Asks nobody unless the test asks in the person's place.
+func (self *testCloudNetwork) cloudConfirms() bool {
+	return self.confirms != nil
+}
+
+// The test's answer.
+func (self *testCloudNetwork) cloudConfirm(ctx context.Context, act *cloudAct) error {
+	if self.confirms == nil {
+		return nil
+	}
+	return self.confirms(act)
+}
+
 // The fake VM's safety number where a test sets none.
 var testCloudBootSafety = strings.Repeat("0123456789", 6)
 
@@ -147,6 +169,8 @@ type testCloudStack struct {
 	invite    string
 	console   []byte
 	state     string
+	// the data disk as the cloud describes it, nil once deleted
+	disk *CloudDataDisk
 }
 
 // A cloud in memory: its stacks, every call by name, and the errors given once. A created VM writes its boot line at
@@ -154,9 +178,11 @@ type testCloudStack struct {
 type testCloudAdapter struct {
 	stateLock sync.Mutex
 	cloud     string
-	stacks    map[Id]*testCloudStack
-	calls     []string
-	failOnce  map[string]error
+	// where a stack goes, "synthetic-project" by default
+	account  string
+	stacks   map[Id]*testCloudStack
+	calls    []string
+	failOnce map[string]error
 	// CreateStack makes the stack, then answers this error, as a lost answer would
 	loseCreateAnswer error
 	silent           bool
@@ -168,6 +194,12 @@ type testCloudAdapter struct {
 	enclaveConsole func(args *CloudCreateArgs) []byte
 	// what each created stack's metadata held beside its invite
 	created []*CloudCreateArgs
+	// the create finds the data disk there, and so names none that it made
+	diskFound bool
+	// changes what the cloud says of a data disk, before the VM is gone and after
+	diskEdit func(disk *CloudDataDisk, isVmGone bool)
+	// what the test took from the build, by kind (MissingToMake)
+	missing map[string]string
 }
 
 // A cloud named cloud.
@@ -203,6 +235,11 @@ func (self *testCloudAdapter) Cloud() string {
 	return self.cloud
 }
 
+// What the test took from this build, by kind: nothing by default.
+func (self *testCloudAdapter) MissingToMake(kind string) string {
+	return self.missing[kind]
+}
+
 // The settings' machine type, and a price from the catalog.
 func (self *testCloudAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*CloudPlan, error) {
 	if err := self.call("plan"); err != nil {
@@ -215,18 +252,38 @@ func (self *testCloudAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*C
 	}, nil
 }
 
+// The names that CreateStack takes.
+func (self *testCloudAdapter) PlanStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	if err := self.call("plan_stack"); err != nil {
+		return nil, err
+	}
+	return self.names(args), nil
+}
+
+func (self *testCloudAdapter) names(args *CloudCreateArgs) *CloudStackResources {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	account := self.account
+	if account == "" {
+		account = "synthetic-project"
+	}
+	return &CloudStackResources{
+		StackId: args.StackId, Cloud: self.cloud, Account: account, Region: args.Plan.Region,
+		Names: map[string]string{"instance": "ur-" + args.StackId.String(), "disk": "ur-" + args.StackId.String() + "-data"},
+	}
+}
+
 // Makes the stack with the invite in its metadata.
 func (self *testCloudAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
 	if err := self.call("create"); err != nil {
 		return nil, err
 	}
+	resources := self.names(args)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	resources := &CloudStackResources{
-		StackId: args.StackId, Cloud: self.cloud, Account: "synthetic-project", Region: args.Plan.Region,
-		Names: map[string]string{"instance": "ur-" + args.StackId.String(), "disk": "ur-" + args.StackId.String() + "-data"},
-	}
-	stack := &testCloudStack{resources: resources, invite: args.Invite, state: "running"}
+	stack := &testCloudStack{resources: resources, invite: args.Invite, state: "running", disk: &CloudDataDisk{
+		Id: "disk of " + args.StackId.String(), IsLabelled: true, IsMadeEmpty: true, IsOnVm: true, AttachedAt: time.UnixMilli(1_700_000_000_000),
+	}}
 	if !self.silent {
 		safety := self.vmSafety
 		if safety == "" {
@@ -246,7 +303,12 @@ func (self *testCloudAdapter) CreateStack(ctx context.Context, args *CloudCreate
 		self.loseCreateAnswer = nil
 		return nil, err
 	}
-	return resources, nil
+	// the stack found later names no disk as made
+	made := cloneCloudStackRecord(&CloudStackRecord{Resources: resources}).Resources
+	if !self.diskFound && cloudEnclaveKind(args.Plan.Kind) {
+		made.Names[CloudNameMadeDisk] = stack.disk.Id
+	}
+	return made, nil
 }
 
 // The stack by its label.
@@ -326,7 +388,43 @@ func (self *testCloudAdapter) DeleteVm(ctx context.Context, stack *CloudStackRes
 	defer self.stateLock.Unlock()
 	if found, ok := self.stacks[stack.StackId]; ok {
 		found.console, found.state = nil, "gone"
+		if found.disk != nil {
+			found.disk.IsOnVm, found.disk.WasDetached = false, true
+		}
 	}
+	return nil
+}
+
+// What the cloud says of the stack's data disk, as diskEdit has it.
+func (self *testCloudAdapter) DataDisk(ctx context.Context, stack *CloudStackResources) (*CloudDataDisk, error) {
+	if err := self.call("disk"); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	found, ok := self.stacks[stack.StackId]
+	if !ok || found.disk == nil {
+		return nil, nil
+	}
+	disk := *found.disk
+	if self.diskEdit != nil {
+		self.diskEdit(&disk, found.state == "gone")
+	}
+	return &disk, nil
+}
+
+// Deletes the data disk alone.
+func (self *testCloudAdapter) DeleteDataDisk(ctx context.Context, stack *CloudStackResources, diskId string) error {
+	if err := self.call("delete_disk"); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	found, ok := self.stacks[stack.StackId]
+	if !ok || found.disk == nil || found.disk.Id != diskId || found.disk.IsOnVm {
+		return cloudRefusal(CloudCodeConflict, "another disk, or one in use")
+	}
+	found.disk = nil
 	return nil
 }
 
@@ -495,6 +593,11 @@ func (self *testCloudWizardWorld) rebuild(t *testing.T, adapter CloudAdapter) {
 		t.Fatal(err)
 	}
 	self.wizard = wizard
+}
+
+// The world's wizard as in a build whose release has the enclaves' images and their check, until the next rebuild.
+func (self *testCloudWizardWorld) releaseEnclaves() {
+	self.wizard.enclaveMissing = func(cloud string) string { return "" }
 }
 
 // A plain indexer's create on gcp.
@@ -713,11 +816,19 @@ func TestCloudCreateRefusesAMismatchedBootLine(t *testing.T) {
 	}
 }
 
-// No invite or VM without the provider that will check its evidence.
+// No invite or VM without the provider that will check its evidence: nothing is begun, and where the rule that says so
+// (canMake) let one through, create still stops before the invite.
 func TestCloudCreateRefusesUnverifiedEnclaveEvidence(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
 	params := testCloudCreateParams()
 	params.Plan.Kind = CloudKindAgentsEnclave
+	if _, err := world.wizard.Create(t.Context(), params); CloudErrorCode(err) != CloudCodeNotReleased {
+		t.Fatalf("an enclave's create with nothing that checks it: %v", err)
+	}
+	if stacks, err := world.wizard.Stacks(t.Context()); err != nil || len(stacks) != 0 || world.adapter.count("plan") != 0 {
+		t.Fatalf("the refused create left %d records: %v", len(stacks), err)
+	}
+	world.releaseEnclaves()
 	if _, err := world.wizard.Create(t.Context(), params); CloudErrorCode(err) != CloudCodeEvidence {
 		t.Fatalf("an enclave's create: %v", err)
 	}
@@ -876,6 +987,7 @@ func TestCloudPlanRefusesWhatIsNotOffered(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
 	aws := newTestCloudAdapter(CloudAws)
 	world.wizard.args.Adapters[CloudAws] = aws
+	world.releaseEnclaves()
 	for _, args := range []*CloudPlanArgs{
 		{Cloud: "azure", Kind: CloudKindIndexer, Shape: "cpu-2", Region: "us-central1"},
 		{Cloud: CloudAws, Kind: CloudKindIndexerEnclave, Shape: "cpu-2", Region: "us-east-1"},

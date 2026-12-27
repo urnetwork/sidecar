@@ -1034,6 +1034,104 @@ func TestVerifiersReadTheReleaseOriginTable(t *testing.T) {
 	}
 }
 
+// Owner decision 1437: ur.io's key origin countersigns, in ur.io's page or in a window of its own, and proves no new
+// key. Under any other page it is refused, and so is every other origin with a page of another one above it. Each
+// assertion is validly signed, so only where it was asked can refuse it.
+func TestTheKeyOriginCountersignsUnderUrIoAlone(t *testing.T) {
+	statements := testActStatements(1)
+	statement := statements[0]
+	key, publicKey := testP256Key(t)
+	place := func(assertion *testWebAuthnAssertion, origin string, rest string) {
+		assertion.clientDataJson = fmt.Appendf(nil, `{"type":%q,"challenge":%q,"origin":%q%s}`,
+			assertion.clientType, assertion.challenge, origin, rest)
+	}
+	const keyOrigin, page = webAuthnKeyOrigin, webAuthnWebOrigin
+	plain := func(origin string) string { return "http" + strings.TrimPrefix(origin, "https") }
+	under := func(origin string) string { return strings.Replace(origin, "://", "://preview.", 1) }
+	android := webAuthnOrigins[1]
+	for _, c := range []struct {
+		origin       string
+		rest         string
+		countersigns bool
+		proves       bool
+	}{
+		// the frame in ur.io's page, as Chromium and Firefox write it, and as Safari does
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`, countersigns: true},
+		{origin: keyOrigin, rest: `,"crossOrigin":true`, countersigns: true},
+		// its own window
+		{origin: keyOrigin, rest: `,"crossOrigin":false`, countersigns: true},
+		{origin: keyOrigin, countersigns: true},
+		// under another page, or saying two things
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"https://phish.example"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + page + `.phish.example"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + under(page) + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + plain(page) + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + keyOrigin + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":false,"topOrigin":"` + page + `"`},
+		{origin: keyOrigin, rest: `,"topOrigin":"` + page + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":"true"`},
+		{origin: plain(keyOrigin), rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		{origin: keyOrigin + ".phish.example", rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		{origin: under(keyOrigin), rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		// every other origin asks as the page itself
+		{origin: page, countersigns: true, proves: true},
+		{origin: page, rest: `,"crossOrigin":false`, countersigns: true, proves: true},
+		{origin: page, rest: `,"crossOrigin":true`},
+		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"` + keyOrigin + `"`},
+		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"https://phish.example"`},
+		{origin: page, rest: `,"topOrigin":"` + page + `"`},
+		{origin: android, countersigns: true, proves: true},
+		{origin: android, rest: `,"crossOrigin":true`},
+	} {
+		check := testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) { place(assertion, c.origin, c.rest) })
+		countersigned := testCountersignedAct(t, statements, check)[0]
+		proof := testGoodWebAuthnAssertion(t, testProofPurpose, testProofType, testBody)
+		place(proof, c.origin, c.rest)
+		for name, answer := range map[string]struct {
+			err    error
+			passes bool
+		}{
+			"countersignature": {passes: c.countersigns, err: VerifyPresenceCountersign(countersigned, statement.purpose,
+				SignedKeyAlgWebAuthnEs256, publicKey)},
+			"a new key's proof": {passes: c.proves, err: VerifySigned(proof.sign(t, key, testProofPurpose, testProofType, testBody),
+				testProofPurpose, testProofType, SignedKeyAlgWebAuthnEs256, publicKey)},
+			// what counts for a browser: every place above that is the key origin's, and no other
+			"a browser's countersignature": {passes: c.countersigns && c.origin == keyOrigin, err: VerifyKeyOriginCountersign(countersigned,
+				statement.purpose, SignedKeyAlgWebAuthnEs256, publicKey)},
+			"a browser's new key's proof": {passes: c.countersigns && c.origin == keyOrigin, err: VerifyKeyOriginSigned(proof.sign(t, key, testProofPurpose, testProofType, testBody),
+				testProofPurpose, testProofType, SignedKeyAlgWebAuthnEs256, publicKey)},
+			"a browser's new key": {passes: c.countersigns && c.origin == keyOrigin, err: CheckKeyOriginRegistrationClientData(
+				fmt.Appendf(nil, `{"type":"webauthn.create","challenge":"AA","origin":%q%s}`, c.origin, c.rest))},
+		} {
+			if answer.passes != (answer.err == nil) || !answer.passes && !errors.Is(answer.err, ErrSignedEvidence) {
+				t.Errorf("%s from %s with %q: %v", name, c.origin, c.rest, answer.err)
+			}
+		}
+	}
+	// an answer to a get makes no key, and a key that doesn't say where it was asked is none of a browser's
+	if err := CheckKeyOriginRegistrationClientData(fmt.Appendf(nil, `{"type":"webauthn.get","challenge":"AA","origin":%q}`, keyOrigin)); !errors.Is(err, ErrSignedEvidence) {
+		t.Errorf("a get as a create: %v", err)
+	}
+	good := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) { place(assertion, keyOrigin, "") }))[0]
+	if err := VerifyKeyOriginCountersign(good, statement.purpose, SignedKeyAlgEcdsaP256, publicKey); !errors.Is(err, ErrSignedKey) {
+		t.Errorf("a platform key's countersignature: %v", err)
+	}
+	if err := VerifyKeyOriginSigned(&Signed{}, testProofPurpose, testProofType, SignedKeyAlgEcdsaP256, publicKey); !errors.Is(err, ErrSignedKey) {
+		t.Errorf("a platform key's proof: %v", err)
+	}
+	// and no app's key is made there
+	for _, rest := range []string{"", `,"crossOrigin":true,"topOrigin":"` + page + `"`} {
+		made := fmt.Appendf(nil, `{"type":"webauthn.create","challenge":"AA","origin":%q%s}`, keyOrigin, rest)
+		if err := CheckWebAuthnRegistrationClientData(made); !errors.Is(err, ErrSignedEvidence) {
+			t.Errorf("a key made in the frame with %q: %v", rest, err)
+		}
+	}
+	if WebAuthnOriginAllowed(keyOrigin) {
+		t.Error("a host may ask for a new key at the key origin")
+	}
+}
+
 // The same floor as a per-use assertion's, sizes written here and each assertion validly signed, so only the size can
 // refuse it.
 func TestVerifyPresenceCountersignAuthenticatorDataFloor(t *testing.T) {

@@ -10,7 +10,8 @@
 //	            the container and no process in it runs without the filter. A filter that cannot be installed execs
 //	            nothing
 //	kernel      unprivileged BPF and io_uring off are read from /proc/sys before anything starts
-//	root        the overlay of the image's root and the scratch volume's upper layer, mounted at the plan's root;
+//	root        the overlay of the image's root and the scratch volume's upper layer, their owners mapped to the
+//	            container's range (enclave_container_root_linux.go), mounted at the plan's root;
 //	            RootHandle's descriptor is /proc/<first process>/root, O_PATH, the root as the container's
 //	            processes see it, and EnclaveContainerOpenInRoot opens beneath it with openat2's RESOLVE_IN_ROOT
 //	            and RESOLVE_NO_MAGICLINKS, so a link an agent planted resolves inside
@@ -25,8 +26,8 @@
 //	            and whether it runs in the container's PID namespace, read from /proc/<pid>/ns/pid
 //
 // It needs systemd-run, systemd-nspawn and util-linux's nsenter in the image (ENC-M14-16), cgroup v2 with
-// cgroup.kill (Linux 5.14), openat2 (5.6), idmapped mounts of the overlay (map ownership) and the kernel settings
-// enclave/container/'s sysctl file sets.
+// cgroup.kill (Linux 5.14), openat2 (5.6), ID-mapped mounts of the scratch volume and the image's root (ext4 has them
+// since 5.12), overlayfs over mapped layers (5.19) and the kernel settings enclave/container/'s sysctl file sets.
 
 package sidecar
 
@@ -65,6 +66,12 @@ func init() {
 	}
 	enclaveContainerBuildPeer = enclaveContainerPeerOfConn
 }
+
+// Where nspawn mounts a machine's exported sockets, by the machine's name.
+const enclaveContainerNspawnExportPath = "/run/systemd/nspawn/unix-export"
+
+// How much of a runtime's words an error carries.
+const enclaveContainerWordsMaxByteCount = 512
 
 // The shim's exit codes, as a shell's for a command that could not run.
 const (
@@ -237,7 +244,7 @@ func enclaveContainerMounted(path string) (bool, error) {
 }
 
 // Makes the container's directories and files and mounts the overlay of the image's root and the scratch volume's
-// upper layer, unless one is mounted there already.
+// upper layer, unless one is mounted there already (enclave_container_root_linux.go). One that takes no file is no root.
 func (self *enclaveContainerLinuxSystem) PrepareRoot(ctx context.Context, plan *EnclaveContainerPlan) error {
 	if info, err := os.Stat(plan.LowerPath); err != nil || !info.IsDir() {
 		return fmt.Errorf("%w: the image's root %s", ErrEnclaveContainerKernel, plan.LowerPath)
@@ -265,15 +272,24 @@ func (self *enclaveContainerLinuxSystem) PrepareRoot(ctx context.Context, plan *
 			return err
 		}
 	}
+	// a runtime that was killed leaves this mount, and the next one refuses to start over it
+	if err := unix.Unmount(filepath.Join(enclaveContainerNspawnExportPath, plan.MachineName), unix.MNT_DETACH|unix.UMOUNT_NOFOLLOW); err != nil &&
+		!errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOENT) {
+		return err
+	}
 	mounted, err := enclaveContainerMounted(plan.RootPath)
 	if err != nil {
 		return err
 	}
-	if mounted {
-		return nil
+	if !mounted {
+		if err := enclaveContainerMountRoot(plan); err != nil {
+			return fmt.Errorf("%w: its root: %w", ErrEnclaveContainerKernel, err)
+		}
 	}
-	options := "lowerdir=" + plan.LowerPath + ",upperdir=" + plan.UpperPath + ",workdir=" + plan.WorkPath
-	return unix.Mount("overlay", plan.RootPath, "overlay", 0, options)
+	if err := enclaveContainerReadyRoot(plan); err != nil {
+		return errors.Join(err, self.ReleaseRoot(plan))
+	}
+	return nil
 }
 
 // Detaches the overlay; one not mounted is no error.
@@ -291,6 +307,22 @@ type enclaveContainerLinuxProcess struct {
 	cgroupPath string
 	// whether cgroupPath is this process's own leaf, removed once it exits
 	cgroupLeaf bool
+	// what the supervisor writes, nil for an Exec
+	words *os.File
+}
+
+// The end of what the supervisor wrote, which says why it ended.
+func (self *enclaveContainerLinuxProcess) lastWords() string {
+	if self.words == nil {
+		return ""
+	}
+	info, err := self.words.Stat()
+	if err != nil {
+		return ""
+	}
+	said := make([]byte, min(info.Size(), enclaveContainerWordsMaxByteCount))
+	n, _ := self.words.ReadAt(said, info.Size()-int64(len(said)))
+	return strings.TrimSpace(strings.ToValidUTF8(string(said[:n]), "?"))
 }
 
 // The process's pid in the daemon's namespace.
@@ -346,7 +378,7 @@ func (self *enclaveContainerLinuxProcess) Kill() error {
 }
 
 // Starts command with its own process group, a parent-death kill and, for a leaf, in a cgroup of its own.
-func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
+func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *EnclaveContainerCommand) (*enclaveContainerLinuxProcess, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -400,7 +432,7 @@ func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *Encla
 	// Check again after preparing the leaf. Once started, the caller owns the process.
 	err := ctx.Err()
 	if err == nil {
-		err = cmd.Start()
+		err = enclaveContainerOnStarter(cmd.Start)
 	}
 	if err != nil {
 		if process.cgroupLeaf {
@@ -411,14 +443,53 @@ func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *Encla
 	return process, nil
 }
 
-// Starts the runtime's supervisor.
+// The one thread that starts the containers' processes, for as long as the daemon runs. Pdeathsig ends a process with the
+// thread that started it and not with the program, so on any other thread a process would end with the next goroutine
+// that is locked to that thread and returns.
+var enclaveContainerStarter = sync.OnceValue(func() chan<- func() {
+	starts := make(chan func())
+	go func() {
+		runtime.LockOSThread()
+		for start := range starts {
+			start()
+		}
+	}()
+	return starts
+})
+
+// Runs start on that thread and answers its error.
+func enclaveContainerOnStarter(start func() error) error {
+	ends := make(chan error, 1)
+	enclaveContainerStarter() <- func() { ends <- start() }
+	return <-ends
+}
+
+// Starts the runtime's supervisor. What it says of itself goes to a file in memory and not to a pipe, which a process
+// that it left behind could hold open; the container's console isn't part of it.
 func (self *enclaveContainerLinuxSystem) Start(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
-	return self.run(ctx, command)
+	fd, err := unix.MemfdCreate("ur-container", unix.MFD_CLOEXEC)
+	if err != nil {
+		return nil, err
+	}
+	words := os.NewFile(uintptr(fd), "ur-container")
+	heard := *command
+	heard.Stderr = words
+	process, err := self.run(ctx, &heard)
+	if err != nil {
+		words.Close()
+		return nil, err
+	}
+	process.words = words
+	return process, nil
 }
 
 // Starts an Exec's shim in a leaf of its own.
 func (self *enclaveContainerLinuxSystem) Run(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
-	return self.run(ctx, command)
+	process, err := self.run(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	return process, nil
 }
 
 // The container's first process: the process of the scope's tree one PID namespace deeper than the daemon's, pid 1
@@ -468,7 +539,11 @@ func (self *enclaveContainerLinuxSystem) PrepareExecCgroup(plan *EnclaveContaine
 	if plan.ExecLimits == nil {
 		return nil
 	}
-	return plan.ExecLimits.prepare(plan.ScopeCgroupPath, plan.ExecCgroupPath)
+	err := plan.ExecLimits.prepare(plan.ScopeCgroupPath, plan.ExecCgroupPath)
+	if errors.Is(err, unix.EBUSY) {
+		return fmt.Errorf("%w: %w", errEnclaveContainerSettling, err)
+	}
+	return err
 }
 
 // Writes one kernel setting of the calling thread's network namespace.

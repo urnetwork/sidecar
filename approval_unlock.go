@@ -11,11 +11,16 @@
 //	          takes channel device
 //	once      an approval of one use, alone and not one of a rule's several approvers. A denial needs no unlock and is
 //	          none of this channel's
-//	action    approvalUnlockTakes': an act that is over once it ran, or a yes that ends with the session or the run it
-//	          was given to: the use of a git repository that is on the person's list already (owner decision 1212). What
-//	          stands afterwards and lets an agent or somebody else do more is refused: a template, a schedule, a
-//	          repository's standing Finish, a repository put on the list or let onto cloud computers, reach, a share,
-//	          an invite, a budget. The one exception is a listen for this device's own mail (owner decision 1152)
+//	action    approvalUnlockTakes', one of two:
+//	            single   an act that is over once it ran, or a yes that ends with the session or the run it was given
+//	                     to: the use of a git repository that is on the person's list already (owner decision 1212).
+//	                     With them a listen for this device's own mail (owner decision 1152)
+//	            started  an act that lasts, on this list, where the person at the asking computer started it themselves
+//	                     (person_start.go; owner decision 1472). That computer alone knows whether they did, says so to
+//	                     nobody and neither shows nor keeps an unlock where it can't tell (approvalUnlockHere). Every
+//	                     other reader takes its word, as for channel harness
+//	          Everything else is refused, whoever started it: a template, an invite, access, a repository put on the list
+//	          or let onto cloud computers, an enclave's direct egress, a payment
 //	evidence  the governing list names unlock, or its document names no list at all. The compiled rows cannot tell a
 //	          document that names all three of the others from one that names none, and they stay as they are, since
 //	          every reader recompiles them: the computer that asks reads the document and refuses the first
@@ -29,6 +34,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
@@ -37,15 +43,14 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// An action that a computer's own unlock never approves, since it lasts or lets somebody else in.
-var ErrApprovalUnlockLasting = errors.New("the computer's own unlock approves one act and nothing that lasts: approve it on another device or with a presence key")
+// An action that lasts or lets somebody else in, and that a computer's own unlock doesn't approve: an agent asked for it,
+// nobody can tell who did, or no unlock ever does.
+var ErrApprovalUnlockLasting = errors.New("the computer's own unlock approves what lasts only where you started it yourself: approve it on another device or with a presence key")
 
-// The acts an unlock approves, each over once it ran. A kind that is not here is refused, a new one too until somebody
-// judged it. Not here, for what they leave standing: publish, forward, expose, a change to what this device lets out,
-// an invite, a share, a write to what agents are configured by, an access request, mail to a server nobody can
-// authenticate, an enclave's direct egress, a raised budget, a shared program and a schedule. Nor an agent's use of a
-// git repository, which approvalUnlockTakes judges by why it is asked. Nor a payment, which no request carries yet, so
-// that nothing says what a prompt for one would name.
+// The acts an unlock approves whoever asks, each over once it ran. A kind that is not here is refused, a new one too
+// until somebody judged it: approvalUnlockStarts has those that last and that the person may start. In neither: an invite,
+// a write to what agents are configured by, an access request, mail to a server nobody can authenticate, an enclave's
+// direct egress. Nor a payment, which no request carries yet, so that nothing says what a prompt for one would name.
 var approvalUnlockKinds = []SidecarActionKind{
 	SidecarActionAliasCreate,
 	SidecarActionAliasDelete,
@@ -80,8 +85,69 @@ func approvalChannelUnlock(decision *StoredApprovalDecision) bool {
 	return protocol.ApprovalChannel(decision.Decision.GetChannel()) == ApprovalChannelUnlock
 }
 
-// nil where an unlock may approve requester's own action, else ErrApprovalUnlockLasting: the file header's action row.
+// nil where an unlock may approve requester's own action, else ErrApprovalUnlockLasting: the file header's action row, as
+// every reader but the asking computer has it.
 func approvalUnlockTakes(action *StoredCanonicalAction, requester Id) error {
+	err := approvalUnlockSingle(action, requester)
+	if err != nil && approvalUnlockStarts(action, requester) == nil {
+		return nil
+	}
+	return err
+}
+
+// approvalUnlockTakes on the asking computer itself, which knows whether its person started the act: person is the word of
+// its own ledger (ApprovalRequestRow.Person).
+func approvalUnlockHere(action *StoredCanonicalAction, requester Id, person bool) error {
+	if person {
+		return approvalUnlockTakes(action, requester)
+	}
+	return approvalUnlockSingle(action, requester)
+}
+
+// nil where action lasts and an unlock may approve it once requester's own person started it: owner decision 1472's list.
+// Each is about requester itself or the person's own agent, and stands under Settings, Approvals with its end. A kind that
+// is not here is refused.
+func approvalUnlockStarts(action *StoredCanonicalAction, requester Id) error {
+	if action == nil || action.Action == nil {
+		return ErrApprovalUnlockLasting
+	}
+	canonical := action.Action
+	kind := SidecarActionKind(canonical.GetKind())
+	refused := fmt.Errorf("%w: kind %d", ErrApprovalUnlockLasting, canonical.GetKind())
+	if canonical.GetScope() {
+		return fmt.Errorf("%w: a template", ErrApprovalUnlockLasting)
+	}
+	takes := false
+	switch kind {
+	case SidecarActionPublish, SidecarActionListen, SidecarActionForward:
+		ask, err := ParseAclGrantAction(canonical)
+		if err != nil || ask.Subject != requester || ask.share() && kind != SidecarActionForward {
+			return fmt.Errorf("%w: a grant that is not this computer's own", ErrApprovalUnlockLasting)
+		}
+		takes = !slices.Contains(ask.Allow, protocol.AclAction_ACL_ACTION_SSH)
+	case SidecarActionExpose:
+		takes = bytes.Equal(canonical.GetTargetSidecarId(), requester.Bytes())
+	case SidecarActionEgressChange:
+		takes = len(canonical.GetSubject()) == len(Id{})
+	case SidecarActionComputeBudgetRaise:
+		// a gateway grant's limit has no agent, and nothing here takes a raise of it back
+		takes = len(canonical.GetBudget().GetAgentId()) == len(Id{})
+	case SidecarActionProgramShare, SidecarActionProgramSchedule:
+		takes = true
+	case SidecarActionAliasCreate:
+		takes = canonical.GetAliasGroup() != "" && len(canonical.GetGrantDst()) == 0 && len(canonical.GetGrantAllow()) == 0
+	case SidecarActionThreadsFinish:
+		plan, err := readThreadFinishAction(canonical.GetDeviceAction())
+		takes = err == nil && plan.Always
+	}
+	if !takes {
+		return refused
+	}
+	return nil
+}
+
+// nil where an unlock approves requester's own action whoever asked for it.
+func approvalUnlockSingle(action *StoredCanonicalAction, requester Id) error {
 	if action == nil || action.Action == nil {
 		return ErrApprovalUnlockLasting
 	}

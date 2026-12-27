@@ -63,15 +63,17 @@ func (self *Sidecar) providerKeyPageMember(me *deviceSealSelf) bool {
 		return false
 	}
 	registered := store.page.Load()
-	if registered == nil || registered.sidecar != self {
-		return false
-	}
+	return registered != nil && registered.sidecar == self && self.pageMemberStands(me) && store.page.Load() == registered
+}
+
+// Whether me is this Worker's own device and stands now: see providerKeyPageStands.
+func (self *Sidecar) pageMemberStands(me *deviceSealSelf) bool {
 	state, err := self.verifiedConfigState()
 	if err != nil {
 		return false
 	}
 	nowMs := max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli())
-	return providerKeyPageStands(state, self.currentIdentity(), me, nowMs) && store.page.Load() == registered
+	return providerKeyPageStands(state, self.currentIdentity(), me, nowMs)
 }
 
 // Whether me is its member's own enrolled page device by state's signed rows at nowMs, with the rights of a device of
@@ -80,8 +82,8 @@ func providerKeyPageStands(state *ConfigState, identity *SidecarIdentity, me *de
 	if me == nil || me.MemberId == nil || me.ReadOnly || identity == nil || identity.SidecarId != me.SidecarId {
 		return false
 	}
-	own := PageDeviceAdmission(state, identity, false)
-	if own == nil || own.MemberId != *me.MemberId || own.Row.GetCapabilities() != 0 {
+	own := pageMemberAdmission(state, identity)
+	if own == nil || own.MemberId != *me.MemberId {
 		return false
 	}
 	_, standing := state.standingSidecar(me.SidecarId, nowMs)

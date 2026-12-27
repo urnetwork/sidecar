@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -30,6 +31,7 @@ type testMemberConfigVersion struct {
 	data    []byte
 	// the authorization pin it was signed at, 0 for one nobody can tell
 	authVersion uint64
+	time        time.Time
 }
 
 // A vault holding harness/config.json's versions, oldest first, as an EvsRepo serves them: History newest first, a
@@ -37,8 +39,9 @@ type testMemberConfigVersion struct {
 // base version.
 type testMemberConfigVault struct {
 	versions []*testMemberConfigVersion
-	// the pin the next versions are signed at
+	// the pin the next versions are signed at, and when
 	authVersion uint64
+	now         time.Time
 	// the rounds History and ReadHead took; reads of a walk come side by side
 	roundLock  sync.Mutex
 	roundCount int
@@ -67,7 +70,7 @@ func (self *testMemberConfigVault) put(signer Id, data []byte) uint64 {
 	version := self.newest() + 1
 	self.versions = append(self.versions, &testMemberConfigVersion{
 		version: version, pushId: testConfigId(fmt.Sprintf("push %d", version)), signer: signer, removed: data == nil, data: bytes.Clone(data),
-		authVersion: self.authVersion,
+		authVersion: self.authVersion, time: self.now,
 	})
 	return version
 }
@@ -90,7 +93,7 @@ func (self *testMemberConfigVault) History(ctx context.Context, args *EvsReadArg
 	for _, version := range self.versions {
 		versions = append(versions, &EvsHistoryVersion{
 			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed,
-			AuthVersion: version.authVersion,
+			AuthVersion: version.authVersion, Time: version.time,
 		})
 	}
 	history := testVaultHistory(versions, args)
@@ -170,6 +173,28 @@ type testMemberConfigAuthority struct {
 	vaults          map[Id]Id
 	// where each was admitted; none where no test asks
 	admittedAt map[Id]uint64
+	// the browsers, the presence keys and the network, where a test asks
+	browsers     map[Id]bool
+	presenceKeys []*bridge.KeyRow
+	networkId    Id
+}
+
+func (self *testMemberConfigAuthority) Browser(sidecarId Id) bool {
+	return self.browsers[sidecarId]
+}
+
+func (self *testMemberConfigAuthority) PresenceKey(keyId []byte, sidecarId Id, memberId Id, at time.Time) *bridge.KeyRow {
+	for _, key := range self.presenceKeys {
+		if bytes.Equal(key.GetKeyId(), keyId) && bytes.Equal(key.GetSigner(), sidecarId.Bytes()) && bytes.Equal(key.GetMemberId(), memberId.Bytes()) &&
+			key.GetRevokedAt() == 0 && at.UnixMilli() < key.GetNotAfter() {
+			return key
+		}
+	}
+	return nil
+}
+
+func (self *testMemberConfigAuthority) NetworkId() Id {
+	return self.networkId
 }
 
 // The earliest admission among memberId's devices whose versions count, 0 where one's is not known.

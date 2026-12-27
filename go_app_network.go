@@ -12,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Safe for concurrent use.
@@ -128,20 +126,16 @@ func (self *goAppSidecarNetwork) publishChoices(ctx context.Context, name string
 	now := self.sidecar.clock.Now()
 	audiences, longest := []string{}, time.Duration(0)
 	for _, audience := range goAppAudiences {
-		value, _ := tlsPublishAudienceOf(audience)
-		ask, err := ParseAclGrantAction(&protocol.CanonicalAction{Kind: uint32(SidecarActionPublish), Version: 1, Host: plan.host, Port: uint32(plan.port),
-			Audience: uint32(value), AppMode: uint32(plan.appMode), Subject: identity.SidecarId.Bytes(), GrantDst: []string{"dns:" + plan.host, "sock:" + plan.name},
-			GrantAllow: []string{"publish", "listen"}, RuleId: make([]byte, aclAtomByteCount)})
-		if err != nil {
+		asked := *plan
+		asked.audience, _ = tlsPublishAudienceOf(audience)
+		_, held, err := tlsPublishRequestRule(state, identity.SidecarId, &asked, now)
+		if errors.Is(err, errTlsPublishAsk) {
 			return "", nil, 0, err
 		}
-		ask.RuleId = nil
-		match, err := MatchAclRequest(state, ask, now)
 		if err != nil {
 			continue
 		}
-		_, longestMillis := aclRequestGrantEnd(match.Rule, 0, now.UnixMilli())
-		if held := time.Duration(longestMillis) * time.Millisecond; longest == 0 || held < longest {
+		if longest == 0 || held < longest {
 			longest = held
 		}
 		audiences = append(audiences, audience)

@@ -12,8 +12,8 @@ import (
 )
 
 // The filer's args over a network's standing follower and its client. ur daemon's follower runs no general config
-// writer, only the one a person's confirmed save takes (ConfigClient.ConfirmedWriter), which `ur bridge block` saves its
-// head through (QD-1205); a share's accept and activation keep to a general one.
+// writer, only the one a person's confirmed save takes (ConfigClient.ConfirmedWriter), which `ur bridge block` and a
+// share's accept, activation and end save their heads through (QD-1205; decision 1438).
 func urBridgeFilerArgs(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient, grants *sidecar.AclGrantFiler) *sidecar.BridgeFilerArgs {
 	return &sidecar.BridgeFilerArgs{
 		Sidecar: running, Config: client, Heads: follower.Heads(), Grants: grants, AclLocal: follower.AclLocal,
@@ -45,6 +45,12 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	filerArgs := urBridgeFilerArgs(running, follower, client, grants)
 	filerArgs.Settings = sidecar.DefaultBridgeFilerSettings()
 	filerArgs.Settings.Compile = wire.componentSettings.Compile
+	shareArgs, err := running.BridgeShareFilerArgs()
+	if err != nil {
+		wire.close()
+		return nil, err
+	}
+	filerArgs.Share = shareArgs
 	filer, err := sidecar.NewBridgeFiler(filerArgs)
 	if err != nil {
 		wire.close()
@@ -83,8 +89,13 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		},
 	}
 	removeRules := filer.Register()
-	removeApprovals, err := follower.HostApprovals(wire.host.ctx, engine, client)
+	// an agent that waits hears of what was decided meanwhile too
+	endMcpWatch := func() {}
+	removeApprovals, err := follower.HostApprovals(wire.host.ctx, engine, client, func() {
+		endMcpWatch = wire.args.McpWatches.watch(wire.args.NetworkId, running, client)
+	})
 	if err != nil {
+		endMcpWatch()
 		removeRules()
 		wire.close()
 		return nil, err
@@ -97,6 +108,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	}
 	network.discovery = discovery
 	network.close = func() {
+		endMcpWatch()
 		if discovery != nil {
 			discovery.close()
 		}

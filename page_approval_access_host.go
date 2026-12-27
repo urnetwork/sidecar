@@ -11,6 +11,7 @@ type pageDirectoryAccessHost struct {
 	sidecar *Sidecar
 }
 
+// What the channel reads and decides requests by, on every leg that has a directory.
 func newPageAccessHost(running *Sidecar) pageAccessHost {
 	return &pageDirectoryAccessHost{sidecar: running}
 }
@@ -29,6 +30,7 @@ func (self *Sidecar) PendingAccessRequests(ctx context.Context) []*PendingAccess
 	return pendingAccessRequestsOf(views, self.DirectoryRequestNames(ctx, views))
 }
 
+// The requests for a repo that this device may decide, in the page's form; names are those of views, one for each.
 func pendingAccessRequestsOf(views []*DirectoryRequestView, names []*DirectoryRequestNames) []*PendingAccessRequest {
 	requests := []*PendingAccessRequest{}
 	for i, view := range views {

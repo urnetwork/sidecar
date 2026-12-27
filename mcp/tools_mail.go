@@ -1005,6 +1005,10 @@ func addMailTools(catalog *McpCatalog) {
 			return nil, mcpMailSendError(err)
 		}
 		McpMeter(ctx, int64(len(in.Subject)+len(in.Text)))
+		if sent != nil {
+			// the mail's own gate, which the client passes
+			call.noteDoneBefore(sent.SentBefore)
+		}
 		return mcpMailSendOutOf(sent), nil
 	})
 

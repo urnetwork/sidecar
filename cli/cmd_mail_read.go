@@ -44,6 +44,7 @@ const urMailMessagesUsage = "  ur mail ls [<place>] [--folder=<folder>] [--limit
 	"  ur mail delete <message>... [--undo] [--network=<net>]\n" +
 	"  ur mail block <message> [--unsubscribe] [--network=<net>]\n" +
 	"  ur mail blocked [--json] [--network=<net>]\n" +
+	"  ur mail cleanup [--spam] [--network=<net>]\n" +
 	"  ur mail unblock <sender> [--network=<net>]\n" +
 	"  ur mail rule [--json] [--network=<net>]\n" +
 	"  ur mail rule on [--keep=<sender>]... [--network=<net>]\n" +
@@ -75,6 +76,7 @@ func runUrMailMessages(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		{name: "delete", run: runUrMailDelete},
 		{name: "block", run: runUrMailBlock},
 		{name: "blocked", run: runUrMailBlocked},
+		{name: "cleanup", run: runUrMailCleanup},
 		{name: "unblock", run: runUrMailUnblock},
 		{name: "rule", run: runUrMailRule},
 		{name: "keep", run: runUrMailKeep},
@@ -152,8 +154,18 @@ func runUrMailList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "--json") {
 		return printUrMailJson(cli, page)
 	}
-	if len(page.Messages) == 0 {
+	if len(page.Messages)+len(page.Waiting) == 0 {
 		cli.printf("no messages\n")
+	}
+	for _, message := range page.Waiting {
+		cli.printf("%s\n", urMailLine(message.Id, urMailTime(message.TimeMillis), "waits", message.From, message.Subject, message.Address))
+	}
+	if 0 < len(page.Waiting) || page.WaitingMore {
+		more := ""
+		if page.WaitingMore {
+			more = "; more wait than are shown"
+		}
+		fmt.Fprintf(cli.stderr, "mail that waits has arrived, and opens once the network's plan is paid or its mail has moved to your own storage%s\n", more)
 	}
 	for _, message := range page.Messages {
 		state := ""
@@ -335,6 +347,8 @@ type urMailSearchReply struct {
 	Messages []*urMailFound `json:"messages"`
 	// why some mail was not searched, none where all of it was
 	Partial []string `json:"partial,omitempty"`
+	// what of it was left out, where the daemon says so
+	LeftOut *sidecar.SearchLeftOut `json:"left_out,omitempty"`
 }
 
 // The messages hits name.
@@ -350,7 +364,8 @@ func urMailFoundOf(hits []*sidecar.SearchToolHit) []*urMailFound {
 	return messages
 }
 
-// ur mail search (§16.10): the search ur search runs, held to mail. Recent mail unless --older asks for all of it.
+// ur mail search (§16.10): the search ur search runs, of the person's own mail repos by name, which searches a repo that
+// has no index by its message list and says what that leaves out. Recent mail unless --older asks for all of it.
 // Untrusted text is always asked for, since a mail search shows little else: the daemon first taints the caller's runs,
 // and it withholds sign-in mail by the person's own switch, as for ur search.
 func runUrMailSearch(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -366,8 +381,8 @@ func runUrMailSearch(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err != nil {
 		return err
 	}
-	params := &urSearchParams{Network: urOptionString(options, "--network"), SearchToolArgs: sidecar.SearchToolArgs{
-		Query: urOptionString(options, "<query>"), Scope: "network", Filters: &sidecar.SearchToolFilters{PathPrefix: urMailMessagePathPrefix},
+	params := &urSearchParams{Network: urOptionString(options, "--network"), Mail: true, SearchToolArgs: sidecar.SearchToolArgs{
+		Query: urOptionString(options, "<query>"), Filters: &sidecar.SearchToolFilters{PathPrefix: urMailMessagePathPrefix},
 		Latest: !older, More: older, Fuzzy: true, Untrusted: "include", Sort: "time", WaitMs: waitMs,
 		Limit: min(limit, sidecar.DefaultSearchToolSettings().HitMaxCount),
 	}}
@@ -375,11 +390,17 @@ func runUrMailSearch(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err != nil {
 		return err
 	}
-	reply := &urMailSearchReply{Messages: urMailFoundOf(hits), Partial: urSearchPartialReasons(last)}
+	reply := &urMailSearchReply{Messages: urMailFoundOf(hits), LeftOut: urMailLeftOut(last)}
+	reply.Partial = urSearchPartialReasons(last)
 	if urOptionBool(options, "--json") {
 		return printUrMailJson(cli, reply)
 	}
-	if len(reply.Messages) == 0 {
+	switch {
+	case len(reply.Messages) != 0:
+	case len(reply.Partial) != 0:
+		// never "no messages" over mail that wasn't searched
+		cli.printf("no messages in what was searched\n")
+	default:
 		cli.printf("no messages\n")
 	}
 	for _, message := range reply.Messages {
@@ -402,6 +423,19 @@ func runUrMailSearch(ctx context.Context, cli *urCli, options docopt.Opts) error
 		fmt.Fprintf(cli.stderr, "recent mail alone was searched: --older searches all of it\n")
 	}
 	return nil
+}
+
+// What the search left out of the person's mail, every repo's together; nil for nothing. A repo of mail that it couldn't
+// search at all is mail that couldn't be read, and is said so in place of naming this command.
+func urMailLeftOut(result *sidecar.SearchToolResult) *sidecar.SearchLeftOut {
+	var leftOut *sidecar.SearchLeftOut
+	for _, coverage := range result.Coverage {
+		if coverage.Mail && coverage.LeftOut == nil && slices.Contains(urSearchGapReasons, coverage.State) {
+			coverage.LeftOut = &sidecar.SearchLeftOut{Unread: true}
+		}
+		leftOut = leftOut.With(coverage.LeftOut)
+	}
+	return leftOut
 }
 
 // What each message's path begins with (sidecar.MailMessagePath), which keeps a search to mail.

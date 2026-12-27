@@ -49,6 +49,8 @@ type urMailUnsubscribeReply struct {
 	State      string      `json:"state,omitempty"`
 	Status     int         `json:"status,omitempty"`
 	ApprovalId *sidecar.Id `json:"approval_id,omitempty"`
+	// When the list was asked, in unix milliseconds, where it was before this call and not now.
+	AskedBeforeMillis int64 `json:"asked_before_ms,omitempty"`
 }
 
 // The method over target, when its networks run mail: the caller is checked as mail.flags' is, against every hosted
@@ -97,7 +99,7 @@ func urMailUnsubscribeMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				case result == nil:
 					return nil, sidecar.ErrMailUnsubscribeUncertain
 				}
-				return &urMailUnsubscribeReply{State: result.State, Status: result.Status}, nil
+				return &urMailUnsubscribeReply{State: result.State, Status: result.Status, AskedBeforeMillis: result.AskedBeforeMillis}, nil
 			},
 		},
 	}

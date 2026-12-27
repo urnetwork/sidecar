@@ -14,9 +14,11 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"unique"
 )
 
 // A pause affects paid requests only, on every device including the web build.
@@ -119,18 +121,32 @@ type InferError struct {
 	DisclosureId      string `json:"disclosure_id,omitempty"`
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
 	// What the provider of a person's own key said. Never part of Message or Error, which a model may read.
-	ProviderText ProviderWords `json:"provider_text,omitempty"`
+	ProviderText ProviderWords `json:"provider_text,omitzero"`
 }
 
 // What a provider said about a call on a person's own key: untrusted text, already without anything of the key
 // (providerKeyErrorText), that may still quote what the person sent. It goes to their own session and screen and nowhere
 // else, by Shown or as JSON. Formatted, as in a log line, an error's text or a panic's value, it is only that a provider
-// said something. It stands in exported fields alone, since fmt asks no method of an unexported one's value.
-type ProviderWords string
+// said something.
+//
+// The words stand behind a handle, which is an address to whoever prints it. A verb that fits a value of fmt's own is not
+// the only one that is ever used: under one that doesn't, fmt writes the whole value around it and asks no method of
+// anything inside, so words held as a string would stand in the text of every struct that has them. Equal words are ==.
+type ProviderWords struct {
+	words unique.Handle[string]
+}
+
+// text as a provider's words; the zero value for none.
+func NewProviderWords(text string) ProviderWords {
+	if text == "" {
+		return ProviderWords{}
+	}
+	return ProviderWords{words: unique.Make(text)}
+}
 
 // That there are words, and none of them.
 func (self ProviderWords) String() string {
-	if self == "" {
+	if self == (ProviderWords{}) {
 		return ""
 	}
 	return "[a provider's words]"
@@ -143,7 +159,26 @@ func (self ProviderWords) Format(state fmt.State, verb rune) {
 
 // The words, for the screen or the session of the person who made the call.
 func (self ProviderWords) Shown() string {
-	return string(self)
+	if self == (ProviderWords{}) {
+		return ""
+	}
+	return self.words.Value()
+}
+
+// The words as a JSON string, for the person's own session. Its field is omitzero, so that no words are no member.
+// Which characters are escaped is the outer encoder's choice.
+func (self ProviderWords) MarshalJSON() ([]byte, error) {
+	return harnessPiMarshal(self.Shown())
+}
+
+// Takes the words back from the JSON string that MarshalJSON wrote.
+func (self *ProviderWords) UnmarshalJSON(data []byte) error {
+	text := ""
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	*self = NewProviderWords(text)
+	return nil
 }
 
 // The code and why.

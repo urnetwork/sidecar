@@ -466,7 +466,8 @@ func (self *testUrMailInboxClient) Find(ctx context.Context, args *sidecar.MailF
 	self.inboxLock.Lock()
 	defer self.inboxLock.Unlock()
 	self.found = append(self.found, args)
-	return &sidecar.MailFindResult{Hits: []*sidecar.MailFindHit{{Id: "202612/a", Subject: args.Text}}, Limited: true, Kept: true}, nil
+	return &sidecar.MailFindResult{Hits: []*sidecar.MailFindHit{{Id: "202612/a", Subject: args.Text}}, Limited: true, Kept: true,
+		LeftOut: &sidecar.SearchLeftOut{Text: true, BeforeMillis: 7}}, nil
 }
 
 func (self *testUrMailInboxClient) AttachDraftFile(ctx context.Context, draftId sidecar.Id, name string, source io.Reader) (*sidecar.MailDraftFile, error) {
@@ -672,6 +673,29 @@ func testUrMailInboxMessage(n byte, trust sidecar.MailTrust) *sidecar.MailInboxM
 	return &sidecar.MailInboxMessage{
 		Id: ref.String(), RepoId: sidecar.Id{0x51}, Address: "bo@acme.root.example", AddressKind: "id", From: "Ada <ada@sender.example>",
 		Subject: "a synthetic subject", Labels: []string{}, Trust: string(trust), TlsLabel: "opportunistic", Code: "482913",
+	}
+}
+
+// Outside mail that only waits, in a downgrade's grace, taints the caller's runs as a listed message does, and a taint
+// that fails answers none of it.
+func TestUrMailListTaintsForOutsideMailThatWaits(t *testing.T) {
+	waiting := testUrMailInboxMessage(1, sidecar.MailTrustUntrusted)
+	waiting.Waiting = true
+	target := &testUrMailInboxTarget{client: &testUrMailInboxClient{
+		page: &sidecar.MailInboxPage{Messages: []*sidecar.MailInboxMessage{}, Waiting: []*sidecar.MailInboxMessage{waiting}},
+	}}
+	control := dialTestUrMailDaemon(t, startTestControlDaemon(t, target, nil), sidecar.DaemonModeControl)
+	page := &sidecar.MailInboxPage{}
+	if err := control.Call(t.Context(), urMethodMailList, map[string]any{"network": "acme"}, false, page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Waiting) != 1 || !page.Waiting[0].Waiting || len(target.taints) != 1 || target.pids[0] != os.Getpid() {
+		t.Fatalf("the page %+v, taints %v by %v", page, target.taints, target.pids)
+	}
+	target.taintErr = errors.New("the run took no taint")
+	refused := &sidecar.MailInboxPage{}
+	if err := control.Call(t.Context(), urMethodMailList, map[string]any{"network": "acme"}, false, refused); err == nil || len(refused.Waiting) != 0 {
+		t.Fatalf("after a taint that failed: %+v, %v", refused, err)
 	}
 }
 

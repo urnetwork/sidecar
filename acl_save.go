@@ -512,6 +512,18 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 		return nil, err
 	}
 
+	if !head.HasFile(ConfigHeadSocketKeyPath) {
+		// a network from before the first head held K_sock gets it with this save (AclSave), so a document that names
+		// an application's socket compiles here as it will there
+		socketKey, err := MarshalSocketKeyFile(NewSocketKeyFile())
+		if err != nil {
+			return nil, err
+		}
+		if head, err = head.WithFile(ConfigHeadSocketKeyPath, socketKey); err != nil {
+			return nil, err
+		}
+	}
+
 	compileRows := ConfigCompileRowsOf(input.State)
 	compile, err := NewAclCompileInput(head, compileRows)
 	if err != nil {
@@ -792,6 +804,10 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 				return nil, err
 			}
 		}
+		if !next.HasFile(ConfigHeadSocketKeyPath) {
+			// the K_sock the plan compiled under; one the network has is the writer's to change (config_socket_key.go)
+			return next.withFileOf(ConfigHeadSocketKeyPath, plan.Head)
+		}
 		return next, nil
 	}})
 	if plan.ref != nil && (errors.Is(err, ErrConfigHeadConflict) || errors.Is(err, ErrAclSaveStale)) {
@@ -1020,18 +1036,24 @@ func (self *Sidecar) confirmAclSave(ctx context.Context, save HarnessSave, plan 
 	if err != nil {
 		return false, err
 	}
-	return self.confirmAclDocument(ctx, save, document, plan.ref, plan.Digest)
+	return self.confirmAclDocument(ctx, save, document, plan.ref, plan.Digest, func() []*ApprovalLine {
+		return aclPolicyFacts(plan.BaseHead.File(ConfigHeadPolicyPath), document, plan.Preview.changedResolutions())
+	})
 }
 
 // Asks whether document takes its place at tip, by the presence key: ErrSidecarActPresence for every answer but the
-// person's yes. digest is the plan's, which says whom each name of the document stands for.
-func (self *Sidecar) confirmAclDocument(ctx context.Context, save HarnessSave, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte) (asked bool, err error) {
+// person's yes. digest is the plan's, which says whom each name of the document stands for, and facts makes the lines of what
+// changes.
+func (self *Sidecar) confirmAclDocument(ctx context.Context, save HarnessSave, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte,
+	facts func() []*ApprovalLine) (asked bool, err error) {
 	content := binary.BigEndian.AppendUint64(nil, tip.Version)
 	content = append(append(content, tip.Chain[:]...), digest[:]...)
-	gate, err := self.openHarnessSave(&harnessSaving{save: save, content: append(content, document...)})
+	saving := &harnessSaving{save: save, content: append(content, document...)}
+	gate, err := self.openHarnessSave(saving)
 	if err != nil || !gate.waits(nil) {
 		return false, err
 	}
+	saving.facts = facts()
 	// the policy is the network's, which every question names, and in no vault
 	return true, gate.confirm(ctx, Id{})
 }

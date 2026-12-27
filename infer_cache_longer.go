@@ -70,7 +70,7 @@ func (self *Sidecar) SetHarnessCacheLonger(ctx context.Context, mode string, arg
 	}
 	saving := &harnessSaving{save: HarnessSaveModels, content: append([]byte(harnessCacheLongerKey+":"), raw...), needed: func(read *MemberHarnessConfigRead) bool {
 		return harnessCacheLongerMode(read) != mode
-	}}
+	}, facts: harnessSaveFact(func(facts *harnessSaveFacts) { facts.setTo(harnessCacheLongerKey, raw) })}
 	_, err = store.Update(ctx, args.of(saving), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return []*MemberHarnessConfigEdit{{Path: []string{"harness", harnessCacheLongerKey}, Value: raw}}, nil
 	})

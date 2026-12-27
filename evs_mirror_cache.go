@@ -557,6 +557,22 @@ func (self *EvsClient) CacheKeptOffline(repoId Id) (bool, error) {
 	return cache.offline[repoId], nil
 }
 
+// The repos kept offline, in id order; none where nothing was ever cached.
+func (self *EvsClient) CacheKeptOfflineRepos() ([]Id, error) {
+	cache := self.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	repoIds := []Id{}
+	if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
+		return repoIds, err
+	}
+	for repoId := range cache.offline {
+		repoIds = append(repoIds, repoId)
+	}
+	slices.SortFunc(repoIds, func(a Id, b Id) int { return a.Cmp(b) })
+	return repoIds, nil
+}
+
 // The storage status's cache fields from this client's cache (§5.4's SidecarStorageState.CacheBytes): a
 // StorageStatusSource the composition registers beside the client ("cache"), whose cap storage.state gives.
 func (self *EvsClient) FillCacheStatus(state *SidecarStorageState) {

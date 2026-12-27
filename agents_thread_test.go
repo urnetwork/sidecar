@@ -11,6 +11,7 @@ package sidecar
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 // The laptop's agent fix, its agent orchestrator, and the person's me on the laptop and the phone.
@@ -271,5 +272,35 @@ func TestCreateOnlyCollisionAlarms(t *testing.T) {
 	}
 	if waiting, err := env.laptop.outboxList(); err != nil || len(waiting) != 0 {
 		t.Fatalf("the outbox kept a message whose id is taken: %d, %v", len(waiting), err)
+	}
+}
+
+// A message to an agent whose approval was used before is not sent again: the answer says so with the time, and names
+// the thread and the message that went, never the ones this call composed and did not write.
+func TestATaintedSendDoneBeforeSaysWhereAndWhen(t *testing.T) {
+	thread, err := NewAgentThreadId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	composed, err := NewAgentThreadId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := AgentMessageIdForEffect([]byte("the first use"))
+	tainted := &AgentTaintedSend{prepared: &agentPreparedSend{repoId: NewId(), message: &AgentMessage{
+		Thread: composed, Seq: 1, Kind: AgentMessageKindMessage, To: &AgentAddress{Name: "fix"}}}}
+	at := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	path := AgentMessagePath(thread, id)
+	sent, err := tainted.Outcome(&SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: []byte(path), RecordedTime: at})
+	if err != nil || !sent.Duplicate || !sent.SentTime.Equal(at) || sent.Path != path || sent.Message.Thread != thread || sent.Message.Id != id {
+		t.Fatalf("a message sent before: %+v, %v", sent, err)
+	}
+	if tainted.prepared.message.Thread != composed {
+		t.Error("the composed message was changed")
+	}
+	result := agentSendToolResultOf(sent)
+	if want := "Not sent again: this same message to fix was already sent at 2026-12-26T15:04:05Z, in thread " + thread.String() + "."; result.text() != want ||
+		result.SentTime != "2026-12-26T15:04:05Z" {
+		t.Errorf("the answer %q, %q", result.text(), result.SentTime)
 	}
 }

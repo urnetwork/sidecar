@@ -132,11 +132,7 @@ func urConfigureRemoteLfs(ctx context.Context, cli *urCli, url string) error {
 	if err != nil {
 		return err
 	}
-	urPath, err := urCommandExecutable()
-	if err != nil {
-		return err
-	}
-	urPath, err = urStableCommandPath(urPath)
+	urPath, err := urLfsAgentPath()
 	if err != nil {
 		return err
 	}
@@ -145,6 +141,15 @@ func urConfigureRemoteLfs(ctx context.Context, cli *urCli, url string) error {
 		return err
 	}
 	return sidecar.EvsLfsConfigureClone(ctx, runner, gitDir, urPath, sidecar.EvsLfsAgentArgsFor(repo))
+}
+
+// The ur that a clone's config names as its git-lfs agent, by a path that stays as releases change.
+func urLfsAgentPath() (string, error) {
+	path, err := urCommandExecutable()
+	if err != nil {
+		return "", err
+	}
+	return urStableCommandPath(path)
 }
 
 // The git of the PATH, run with no config of the person's.

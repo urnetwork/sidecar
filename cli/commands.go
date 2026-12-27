@@ -168,6 +168,14 @@ type urSettings struct {
 	// storage on a slow connection, and how long between two looks: 250 ms (approve_here.go).
 	ApprovalSeenWait     time.Duration
 	ApprovalSeenInterval time.Duration
+	// How long ur support erase shows an erasure that it began, 1 min, and how long between two looks: 1 s. The daemon
+	// goes on with it afterwards.
+	SupportEraseWait     time.Duration
+	SupportEraseInterval time.Duration
+	// How long ur admin team create waits for the payment that the person makes on its page, 30 min, past a bank's own
+	// confirmation, and how long between two looks: 3 s.
+	TeamPaidWait     time.Duration
+	TeamPaidInterval time.Duration
 	// How long ur waits before it asks a second time how much unsaved work this computer keeps: 3 s, past a daemon's
 	// first look into the folders after its start (cmd_threads_unsaved.go).
 	KeptCountRetryWait time.Duration
@@ -217,6 +225,10 @@ func defaultUrSettings() *urSettings {
 		StorageRestoreGoOnTimeout: 10 * time.Minute,
 		ApprovalSeenWait:          10 * time.Second,
 		ApprovalSeenInterval:      250 * time.Millisecond,
+		SupportEraseWait:          1 * time.Minute,
+		SupportEraseInterval:      1 * time.Second,
+		TeamPaidWait:              30 * time.Minute,
+		TeamPaidInterval:          3 * time.Second,
 		KeptCountRetryWait:        3 * time.Second,
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
@@ -262,6 +274,9 @@ type urCli struct {
 	dialDaemon func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error)
 	// starts `ur daemon` detached with args after "daemon", its output going nowhere near stdout
 	spawnDaemon func(args []string) error
+	// The requests this command has waited on (urApproveInPlace), which each of its calls names: a no to one of them answers
+	// it, and one that was given before it began doesn't.
+	waitedOn []sidecar.Id
 	// Runs in ur daemon once its Sidecars have closed, before it gives the instance's lock back: nil, but in a test.
 	beforeDaemonUnlock func(stateDirectory string)
 	// Called once a daemon that this command had to start answers; nil calls nothing.
@@ -496,7 +511,7 @@ func (self *urCli) commandExit(name string, err error) int {
 	}
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		reason := sidecar.RedactAuthKey(err.Error())
+		reason := urPlainReason(sidecar.RedactAuthKey(err.Error()))
 		if (name == "install" || name == "setup" || name == "uninstall") && !strings.Contains(reason, "ur doctor") {
 			reason += ", or run ur doctor"
 		}
@@ -710,7 +725,7 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 
 // callDaemon for a method that waits on the person or on another service, for at most timeout.
 func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	callCtx, cancel := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), timeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), spawnArgs)
 	if err != nil {
@@ -729,7 +744,7 @@ func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, 
 		}
 		// each with its whole time: a call that finds mail ready must not be cut short and told as nothing done
 		err = func() error {
-			againCtx, cancelAgain := context.WithTimeout(ctx, timeout)
+			againCtx, cancelAgain := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), timeout)
 			defer cancelAgain()
 			return client.Call(againCtx, method, params, confirmed, result)
 		}()
@@ -746,7 +761,7 @@ func (self *urCli) callDaemonPresence(ctx context.Context, method string, params
 // callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as that prompt
 // may stand, and the presence key's after it, and a terminal without a desktop around it shows the prompt itself.
 func (self *urCli) callDaemonUnlocking(ctx context.Context, method string, params any, result any) error {
-	callCtx, cancel := context.WithTimeout(ctx, sidecar.DefaultPersonUnlockSettings().PromptTimeout+urPresenceCheckTimeout()+self.settings.CallTimeout)
+	callCtx, cancel := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), sidecar.DefaultPersonUnlockSettings().PromptTimeout+urPresenceCheckTimeout()+self.settings.CallTimeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), nil)
 	if err != nil {

@@ -428,7 +428,7 @@ func parseApprovalVersions(stored []byte, actionKnown func(uint32) bool, request
 	if request.GetVersion() == approvalRequestVersion3 {
 		kind := SidecarActionKind(action.Action.GetKind())
 		if (kind != SidecarActionMail && kind != SidecarActionAliasCreate) || action.Action.GetAliasGroup() != "" ||
-			action.Action.GetScope() || request.GetUses() != 1 || request.GetTainted() ||
+			action.Action.GetVersion() == canonicalActionVersionCategory || action.Action.GetScope() || request.GetUses() != 1 || request.GetTainted() ||
 			len(request.GetRunId()) != 0 || len(request.GetAgentId()) != 0 || request.GetSummary() != "" {
 			return nil, fmt.Errorf("%w: completion requires a person's one-use mail or address", ErrRecordStoredInvalid)
 		}

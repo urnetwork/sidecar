@@ -4,11 +4,23 @@
 #   design/source/build.sh           writes DESIGN.md and DESIGN-DEFER.md at the repo root
 #   design/source/build.sh OUT.md    writes OUT.md instead, and DESIGN-DEFER.md beside it, to check a build without
 #                                    touching either: give OUT.md a directory of its own
+#   design/source/build.sh --check   says whether the two at the repo root are what these sources make, and changes
+#                                    neither: an edit made in DESIGN.md alone would be lost at the next build
 #
 # Needs python3 (built and checked with Python 3.13). Intermediate files go to asm/v7/ and are git-ignored.
 set -eu
 src=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$src/../.." && pwd)
+if [ "${1:-}" = --check ]; then
+	made=$(mktemp -d)
+	trap 'rm -rf "$made"' EXIT
+	"$src/build.sh" "$made/DESIGN.md" > /dev/null
+	for name in DESIGN.md DESIGN-DEFER.md; do
+		diff "$root/$name" "$made/$name" || { echo "$name isn't what design/source makes: put the lines marked < into the sources" >&2; exit 1; }
+	done
+	echo "DESIGN.md and DESIGN-DEFER.md are what design/source makes"
+	exit 0
+fi
 out=${1:-"$root/DESIGN.md"}
 case $out in /*) ;; *) out="$(pwd)/$out" ;; esac
 mkdir -p "$(dirname "$out")"

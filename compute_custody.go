@@ -140,7 +140,7 @@ func (self *Sidecar) RegisterComputeCustody(kind ComputeCustodyKind, source Comp
 		return row.held == computeCustodyHeldOnDevice && row.kind == kind
 	})
 	if !heldOnDevice {
-		return nil, fmt.Errorf("%w: %s is no device-held kind of §2.5", ErrComputeCustodyRefused, kind)
+		return nil, fmt.Errorf("%w: %s is no kind that a device holds", ErrComputeCustodyRefused, kind)
 	}
 	if source == nil {
 		return nil, fmt.Errorf("%w: %s with no source", ErrComputeCustodyRefused, kind)

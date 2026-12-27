@@ -74,8 +74,9 @@ Tiers (16.6): **R** read, with `readOnlyHint`; **W** in-network write; **O** out
 | `search`, `search_agents`, `search_status` | R | none on evs but `more`'s fetches by sync position, debited (owner decision 10), and non-writers' read receipts in owner-bound repos (D-MCP-18); untrusted hits' text only on request, tainting the run first (16.10) |
 
 ```text
-every tool takes an optional network (16.4); results carry trust and source (16.6) and metered_bytes, and from a
-                 Community store this device does not hold, offline while its holder is unreachable (below)
+every tool takes an optional network (16.4); results carry trust and source (16.6) and metered_bytes, from a
+                 Community store this device does not hold, offline while its holder is unreachable (below), and
+                 done_before where the call's approved action was done before the call and not again (16.6)
 evs_repos() -> repos (url, ref_mode), store    evs_list(repo, path or prefix, cursor?) -> entries
 evs_history(repo, path, cursor?) -> versions   evs_read(repo, path or hit, version?) -> content or link
 evs_find(query?, pattern?, path?, limit?, everywhere?) -> files, each with why it matched (DESIGN-COMPUTE.md §39.12)
@@ -183,7 +184,8 @@ directory_requests(view: mine | incoming, state?, cursor?) -> requests and decis
                  lists the requests this member approves, read-only
 directory_request(target, access, reason?, expires?, subject?) -> request_id, state: pending, or
                  approval_pending:<id> while the member's decision is awaited
-run_restore(run_id, paths?, dry_run, preview_id?) -> diff, restored, conflicts (path, reason, copies), preview_id
+run_restore(run_id, paths?, dry_run, preview_id?) -> diff, restored, conflicts (path, reason, copies), preview_id;
+                 applied_before and applied_time where the apply was over before the call
 search(query, scope?, repos?, ref?, filters?, group_by?, sort?, latest?, more?, verify?, untrusted?, fuzzy?,
        limit?, wait_ms?, cursor?) -> hits, groups, coverage, counts, complete, next_cursor        (16.10)
 search_agents(task?, scope?, since?, active_only?, more?, limit?, cursor?) -> groups, coverage, next_cursor
@@ -199,7 +201,7 @@ resources, all subscribable: ur://evs/{repo}/{+path}  ur://mail/{alias}  ur://re
 
 ### 16.6 Local security
 
-**A Go app is a caller of its own (DESIGN-COMPUTE.md §58.6; not built yet, 2026-12-24).** Beside the person's confirmed act, MCP and the hooks there is one more kind of caller: a Go app, known by the hash of its file. It has only what the person approved for that file. It can't approve anything, read a key or a secret, change a member, a device or the policy, or make the daemon's control calls.
+**A Go app is a caller of its own (DESIGN-COMPUTE.md §58.6; built, in no released app, 2026-12-26).** Beside the person's confirmed act, MCP and the hooks there is one more kind of caller: a Go app, known by the hash of its file. It has only what the person approved for that file. It can't approve anything, read a key or a secret, change a member, a device or the policy, or make the daemon's control calls.
 
 **Pending mail (QD-1750, I-8).** Only the affirmative approval of the unchanged message, sender and recipients authorizes the one send under AN-75 (§15.10). Preserve AN-58’s matching address rule. Until supported, show the explicit second press of Send. Never poll and submit on the person’s behalf.
 
@@ -288,7 +290,7 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 | `auto` (owner decision 772) | channel 4, for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule: the requesting device's own safety classifier, in the person's auto mode, the default, under `auto_ok` (DESIGN-COMPUTE.md §27.9); the decision's signer is its spender, its action version 5 with basis taint and no rule, its request tainted, spendable only by its signer and never at a server gate or for a grant, TS1 taking it as a decision on a tainted request; recorded with its `auto_verdict` entry and never presented as a person's approval; `evidenceDefault`, every channel, admits `auto`, and a document or rule that lists channels without it forces ask |
 | `unlock` (owner decision 1151) | channel 6, for the requesting computer's own request alone: after the person unlocked that computer for this one request, below; its identity key. It is weaker than `device` and `presence` and never recorded or shown as either; `evidenceDefault`, where the document writes none, admits `unlock`, and a document or rule that lists channels without it refuses it |
 
-**The computer's own unlock (owner decision 1151; not built, 2026-12-23).** On Windows, Linux and the Mac a person may approve what an agent on that same computer asks for with the computer's own unlock: Windows Hello, Touch ID or their password. The desktop apps and `ur` both offer it. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission, with one exception, which is the lead's reading and not the owner's words: it may allow receiving mail on that computer for the person's own address. That lasts until mail is turned off (owner decision 1152); the prompt says so and how to turn it off, and it never allows sending. It never allows a device to receive a Team's mail (owner decision 1296). The evidence is a kind of its own, `unlock`, not `presence`. A Team's admins can turn it off, by a policy key of its own, `evidenceUnlock`, so that doing so doesn't stop automatic approvals (owner decision 1209). It also approves the two repeated questions about an outside git repository that is already on the person's list: that the session has read text from outside, and that a scheduled program didn't name the repository. That yes ends with the session or the run (owner decision 1212; DESIGN-COMPUTE.md §57.2). On a Linux computer without our service there is no such prompt, so the app offers to install the service instead (owner decision 1233). Until this is built, another device of the person's approves, a registered presence key does, or the harness's prompt where `harness_ok` allows it. In every app Approve is to stay dimmed until the end of the request has been on the screen, as is every other button that decides for the person, “I understand” under a notice among them; Deny, No and “Don't send” always work (owner decisions 1155, 1156; DESIGN-UI.md; not built, 2026-12-24).
+**The computer's own unlock (owner decision 1151; built, in no released app, 2026-12-26).** On Windows, Linux and the Mac a person may approve what an agent on that same computer asks for with the computer's own unlock: Windows Hello, Touch ID or their password. The desktop apps and `ur` both offer it. The prompt names what is asked, the agent and a short code. It approves that one request. What lasts it approves only where the person started it themselves (owner decision 1472), with one exception, which is the lead's reading and not the owner's words: it may allow receiving mail on that computer for the person's own address. That lasts until mail is turned off (owner decision 1152); the prompt says so and how to turn it off, and it never allows sending. It never allows a device to receive a Team's mail (owner decision 1296). The evidence is a kind of its own, `unlock`, not `presence`. A Team's admins can turn it off, by a policy key of its own, `evidenceUnlock`, so that doing so doesn't stop automatic approvals (owner decision 1209). It also approves the two repeated questions about an outside git repository that is already on the person's list: that the session has read text from outside, and that a scheduled program didn't name the repository. That yes ends with the session or the run (owner decision 1212; DESIGN-COMPUTE.md §57.2). On a Linux computer without our service there is no such prompt, so the app offers to install the service instead (owner decision 1233). Until this is built, another device of the person's approves, a registered presence key does, or the harness's prompt where `harness_ok` allows it. In every app Approve is to stay dimmed until the end of the request has been on the screen, as is every other button that decides for the person, “I understand” under a notice among them; Deny, No and “Don't send” always work (owner decisions 1155, 1156; DESIGN-UI.md; built, in no released app, 2026-12-26).
 
 **Where there is no `ur` (owner decision 1269; a condition of the first release, not joined yet, 2026-12-24).** Each desktop app runs the sidecar inside itself and asks for the computer's unlock itself. What the unlock can't approve by the rules above is said before the person tries.
 
@@ -301,7 +303,7 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 - *Only what can be taken back (owner decision 1277).* Until the list below is there, such a key approves only what already has a place to take it back: shared links, schedules and repositories.
 - *Where an admin switched off the unlock (owner decision 1288; not joined yet).* With `evidenceUnlock` off, such a key may approve one single act in the app too, but only where the policy accepts keys, and with the same two prompts as `ur approve`; the app says which of the two is used.
 
-*How the unlock and the key are held in the app (owner decisions 1269, 1272, 1277, 1288; record_approval_key.go, approvals_unlock.go; written, not joined yet, 2026-12-24).*
+*How the unlock and the key are held in the app (owner decisions 1269, 1272, 1277, 1288; record_approval_key.go, approvals_unlock.go; built, in no released app, 2026-12-26).*
 
 ```text
 one call     the app sends the request's id and its review, and nothing else: approvals.unlock to ur daemon, and
@@ -339,9 +341,9 @@ What isn't held:
 - *`ur`'s own keys on Windows and Linux.* A program of the same person that reads `ur`'s memory or its key store there has the identity key. It then needs one yes to a key prompt that names only ur.io, and for a single act, where the policy takes the unlock, none. This is so without 1272 too. Closing it takes keys that such a program can't use: a store that gives them to `ur`'s signed program alone, or a signature made in the computer's security chip. A Mac's keychain does the first already for what the signed bundle stores.
 - *On Linux* every program of the person can call `ur-unlock` on the system bus and have it open the password window with words of its own. The window is the system's, nothing is handed over, and the answer goes to that program alone, so it approves nothing.
 
-**What a person allowed for good (owner decision 1277; a condition of the first release; in the core and `ur`, their tests not run yet, 2026-12-25).** One list, under Settings, Approvals, in every app and in `ur`, shows each lasting approval: templates, access to a device or a socket, shares with another network, and “Always finish work in this repository”. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. “Always finish work in this repository” ends by itself, as its text promises, and the core has to hold it to that.
+**What a person allowed for good (owner decision 1277; a condition of the first release; in the core and `ur`, their tests not run yet, 2026-12-25).** One list, under Settings, Approvals, in every app and in `ur`, shows each lasting approval: templates, access to a device or a socket, shares with another network, and “Always finish work in this repository”. Since owner decision 1472 also open ports, how a device reaches the internet, a group's mail address and a higher spending limit. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. Where ending it is itself an act that needs a yes, as setting a device's internet access back to automatic or deleting a group's address, Take back asks for that yes, and the line stands until it is given. “Always finish work in this repository” ends by itself, as its text promises, and the core has to hold it to that.
 
-**The person's language (owner decision 1161; not built, 2026-12-24).** The core writes an approval page's text in English today: its reasons, its warnings and what approving means. It is to give each such sentence an id with the values in it, and the apps show the sentence in the person's language. What the request itself holds, such as a command or an address, is shown as it is. The core's English text stays on the page, closed at first, behind “Full text”. A sentence whose id an app doesn't know shows in English rather than not at all. Nothing is released before every kind of request has this.
+**The person's language (owner decision 1161; built, in no released app, 2026-12-26).** The core writes an approval page's text in English today: its reasons, its warnings and what approving means. It is to give each such sentence an id with the values in it, and the apps show the sentence in the person's language. What the request itself holds, such as a command or an address, is shown as it is. The core's English text stays on the page, closed at first, behind “Full text”. A sentence whose id an app doesn't know shows in English rather than not at all. Nothing is released before every kind of request has this.
 
 ```text
 approval_capable(d, M) = consented(d, M) (§8.5), untagged, not ephemeral, not read_only (§7.9), and d's host
@@ -379,7 +381,8 @@ A person also acknowledges a compute disclosure on an approval-capable device or
 register                  a consented, approval-capable device signs KeyRegister after a device or presence
                           decision, never harness; a presence key's KeyRegister also carries the new key's own
                           signature over its body (WebAuthn: UP and UV set; fields 9 and 10 under purpose
-                          key-proof, §7.9's record bytes) and, from a device that registered a live presence key,
+                          key-proof, §7.9's record bytes; for a browser, asked for in the key origin alone, §7.9's
+                          Browsers) and, from a device that registered a live presence key,
                           that key's countersignature (countersign, below); clients request attestation none, so
                           KeyRegister.attestation stays in the format empty and no device or reader verifies an
                           attestation (owner decision 608); a P-256 key's public_key, in KeyRegister and KeyRow
@@ -429,7 +432,19 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
                           its current signer's certificate, which for a rotated key depends on the Android
                           version, so those of before and after a rotation are both listed. The app reads
                           this table through the sdk and keeps none of its own. Exact match, no subdomain or
-                          wildcard; tests use fixture origins in testdata/
+                          wildcard, and refused where the client data says that a page of another origin was above
+                          the one that asked (crossOrigin or a topOrigin); tests use fixture origins in testdata/
+  the key origin          https://sidecar.ur.io, a name of its own beside that table (webAuthnKeyOrigin; owner
+                          decisions 1437 and 1441): where a browser's passkey is made, replaced, removed and answered,
+                          beside the key origin's own words, where ur.io's page neither has the challenge nor can change
+                          them. For a device with the bit browser it is the only one that counts, for a KeyRegister's own
+                          proof as for a countersignature (7.9's Browsers); no other device's KeyRegister is proven
+                          there. Taken
+                          in ur.io's page (crossOrigin with topOrigin https://ur.io, or with none, as Safari writes
+                          it, the key origin's frame-ancestors then being what names ur.io) and in a window of its
+                          own; under any other page refused. Chrome asks in such a frame from version 84. Safari and
+                          Firefox get a window of the key origin's own instead (18.8), and every browser gets one to
+                          make a passkey. ur.io's page never asks for one
 webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security chip makes no P-256 key for it:
                           webauthn-es256's rows hold, but for the key and its signature
   key                     KeyRegister.public_key is the RSA modulus alone, big-endian with no zero in front, 2,048
@@ -450,7 +465,8 @@ ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUser
   registration            no remote attestation of a Secure Enclave key's access control exists on an unmanaged
                           device, and none is asked; its label is presence, as every key's is (owner decision 608)
   per use                 DER ECDSA P-256 over §6.9's signed bytes; presence is the registering device's assertion
-countersign               (§7.9's presence row; owner decisions 185, 187) a key's per-use check over an act's
+countersign               (§7.9's presence row; owner decisions 185, 187; a browser's from the key origin alone,
+                          owner decision 1441) a key's per-use check over an act's
                           countersigned bytes in place of §6.9's signed bytes, a WebAuthn key's challenge being
                           base64url(SHA-256(those bytes)), with UV: a WebAuthn key with UV set, and
                           ecdsa-p256-sha256 only from a key created with kSecAccessControlUserPresence, used
@@ -459,7 +475,7 @@ countersign               (§7.9's presence row; owner decisions 185, 187) a key
                           replay); api, evs, gkm and every member device run it alike from the key's KeyRow
 ```
 
-**Android outside Google Play (owner decision 1154; not built, 2026-12-23).** An app that didn't come from Google Play is to approve with a key in the Android Keystore, which the phone uses only after its screen lock, in place of a passkey. A phone without a screen lock gets no weaker key. Where the phone is the person's only device, the page warns them about turning the lock off. Builds from Google Play keep the passkey above.
+**The phone's own key on Android (owner decisions 1154 and 1455; outside Google Play built, for Google Play written, its tests not run yet, both in no released app, 2026-12-26).** An app that didn't come from Google Play is to approve with a key in the Android Keystore, which the phone uses only after its screen lock, in place of a passkey. In a build from Google Play the passkey above stays the first way, and the phone's own key is offered where Google can make no passkey or the person left its page. One of the two is enough, so no second one is offered beside one that is there. The key asks for the finger, the face or the PIN at each use. A phone without a screen lock gets none, and no weaker one either. Where the phone is the person's only device, the page warns them about turning the lock off.
 
 **Spend check (D-MCP-12)**, run before any effect: by the executing daemon (spend step 1, below) and, for a hosted network, by every server gate after its stored-result lookup, a Community network's gates checking no decision (above; owner decision 816):
 
@@ -531,7 +547,7 @@ AD3  a decision evaluated on a projection the spender knows to be forked is refu
 AD4  a gate learns no field it lacked: requester_sidecar_id is the bearer's own, auth_pin holds public ids
 ```
 
-**Approving with the computer's unlock (owner decision 1151).** Somebody who has only a computer may approve there what an agent on that computer asks for. The proof is that the person unlocked the computer for this one request, asked for by `ur daemon` itself with the system's own prompt, as for a saved login's password (§15.10; owner decision 1102 has where a system gives no such prompt: the request is then refused with the reason and another device approves it).
+**Approving with the computer's unlock (owner decisions 1151, 1472).** Somebody who has only a computer may approve there what an agent on that computer asks for. The proof is that the person unlocked the computer for this one request, asked for by `ur daemon` itself with the system's own prompt, as for a saved login's password (§15.10; owner decision 1102 has where a system gives no such prompt: the request is then refused with the reason and another device approves it).
 
 ```text
 prompt       ur was asked to approve: <act>, for the agent "<name>" on this computer (request <code>). Unlock
@@ -546,20 +562,32 @@ order        the app sends approvals.unlock with the request's id and review, th
              differ, asks, and reads the request again: it must be the same bytes, still open and under the same
              policy. Then it signs over the stored bytes, once. A denial takes the ordinary yes and no unlock
 refused      before any prompt: a caller that is an agent, a container, below a harness's process or one whose
-             process cannot be told; another sidecar's request; anything that lasts or covers more than one act
-             (below); a policy without unlock; a network whose keys are lost. One prompt at a time, and the
+             process cannot be told; another sidecar's request; anything that lasts and that the person didn't
+             start here, or that covers several acts (below); a policy without unlock; a network whose keys are lost. One prompt at a time, and the
              same limits as a login's password has
 one act      alias_create without a group, alias_delete, dns_set, dns_delete, mail_send, restore, enclave_create,
              enclave_delete, fetch_unlisted_url, tainted_send, calendar_write, service_write, support_send,
              mail_unsubscribe, delivery_review, git_push, and threads_finish for one Finish. A push says the
-             worst it does: deletes, replaces commits, moves a tag, else pushes. A template, a schedule, a
-             standing Finish, reach, a share, an invite, a publish, an egress change, an agent's configuration
-             and a budget are refused: an unlock never gives a lasting permission. A new kind is refused until
-             this list names it
+             worst it does: deletes, replaces commits, moves a tag, else pushes. These pass whoever asks. A new
+             kind is refused until this list or the next one names it
+what lasts   only where the person started it at this computer (owner decision 1472): publish, listen and forward
+             for this computer itself, a share taken from another network included; expose of this computer;
+             egress_change of a device; compute_budget_raise of an agent's limit; program_share;
+             program_schedule; alias_create for a group; threads_finish for a standing Finish. The prompt names
+             what, for whom and how long, from the action's own fields. Each stands under Settings, Approvals
+             with Take back, which works from this computer
+the start    a mark that this process alone sets, for one call and for the kinds that the call's method starts: ur
+             daemon where the caller's whole ancestry is known and holds no agent's program, an app for its own
+             button, a run for the person's own answer in it. No field of a call says it. It is kept beside the
+             request in this computer's own ledger and not in the signed request, so another device or a server
+             learns nothing of it and takes this computer's word. No mark, or a process that can't be told, is no
+             start. A request of an agent's never gets the mark later, and a person's start never joins one
+never        a template, an invite, a share given to another network, a shell on another device, an agent's
+             configuration, an enclave's direct egress and a gateway key's budget, whoever started them
 one session  git_repository_use, only where the repository is on the person's list already: a session that has read
              text from outside asks again, or a scheduled program asks for one that wasn't chosen for it. The yes
-             ends with that session or run (owner decision 1212). Putting a repository on the list, or letting it
-             onto the person's cloud computers, lasts and is refused
+             ends with that session or run (owner decision 1212). A request to put a repository on the list, or to
+             let it onto the person's cloud computers, is refused: the person does both in Settings themselves
 exception    the listen for this device's own mail, smtp/25/mx or a scope's beneath it (owner decisions 1151,
              1152). It lasts until mail is turned off, it receives and never sends, and the prompt says which
              addresses, that it lasts and how to turn it off
@@ -696,7 +724,25 @@ restart     each Reserve without an Outcome reconciles by step 5's Lookup(effect
             undone
 retry       the same action, through a fresh MCP session too, returns the recorded outcome or completes an
             uncertain one under its effect_key; a different action never takes a reserved use; an uncertain
-            use stays consumed
+            use stays consumed. A done outcome is returned only while what the use did stands (owner decision
+            1461): an effect that sets a state says so (SidecarEffectStanding.Stands), by what this device
+            last read and by what it filed itself since, which that read may not show yet. Egress changes,
+            bridge rules, forwards, direct internet, dns_set and dns_delete, mail addresses and categories,
+            unverified-TLS allowances, a program's schedule and a run's use of a git repository say so. Where
+            it doesn't stand, or that isn't known, the use is passed over, the approval it was under is not
+            taken for this action, and the action goes on as one never asked; an effect without the question
+            answers as recorded. A not_done outcome is returned for ApprovalNotDoneAnswerTimeout (1 min), to
+            the callers that waited with it. Neither gives a use back, and the newest denial still refuses. An
+            answer from a done outcome says that it was not done now and when it was: the harness before the
+            tool's result, MCP in the result's done_before, and ur mail in its text. A tool whose act leaves
+            something standing (an address, a served name, a bridge, a socket's grant) answers what stands
+a no        a denied request refuses the same act of the same run and agent for as long as the request would have
+            lasted, and files nothing, so an agent's or a background worker's act isn't asked again. What the
+            person pressed themselves, in an app or in ur, is the exception: their no ends that request alone.
+            The press that waited on it hears the no, and their next press files a new request, which needs a yes
+            of its own. The mark of the person's start (below) says whose press it is, for acts of every kind.
+            An act in a run, with an agent, in a tainted run, or with what a page's text chose never counts as
+            a press. A caller that can't say which requests its press waited on hears an earlier no once
 cancel      an approver signs ApprovalCancel{approval_id}, delivered like a decision; the daemon appends
             Cancel; for a server-gated decision, POST /approval/cancel {the cancel, the decision} inserts each
             use_index in 0 .. uses-1 that no row holds, state cancelled, effect_key and result NULL and the
@@ -729,7 +775,7 @@ AU1  for every approval, effects <= uses, counted at each step 5 component (outb
 AU2  every effect has a durable Reserve or approval_use row, committed before it or in its transaction
 AU3  no crash or lost response frees a use; an uncertain use is completed or reported, never spent by
      another action
-AU4  a retry of the same action returns the original outcome
+AU4  a retry of the same action returns the original outcome while it stands
      for each calendar addition read its stored UID, derived from the action id and original index (§23.8 of DESIGN-COMPUTE)
 ```
 
@@ -858,7 +904,7 @@ Offer the embedded Claude Code plugin in `ur install claude`. Write it only with
 
 **The harness config** (sidecar/design/mocks/recurd-app.html:986-1009), with per-agent overrides, is one file, `harness/config.json`, on the `main` file-mode ref of the member's vault in each network: UTF-8 JSON, one object, `"version": 1`, at most 64 KiB, unknown keys kept verbatim on rewrite and ignored with a warning in `ur status`. A missing file means defaults, an unparsable file or an unknown version means defaults and a `config_unreadable` coverage gap, and a sidecar that cannot read the vault (tagged, cloud) uses defaults. It holds no hook, ask rule or MCP entry: those come only from `ur install`'s own template, and no synced change rewrites a harness file or re-seals a hash. Two keys act (owner decision 452): `record.redact.pii`, `off` or `hash`, default `hash`, from M3 (Redact before seal, below), and `claims`, `{"default": auto|prompt|off, "projects": {<project key>: value}}`, from M6, which `ur directory runs` and `SetRuns` write per member and project (that writer is not built yet, 2026-12-23, so a value holds only on the device where it was set) and CORE-M6-02 reads at a session's start under D-CORE-18's rule (16.11), a tagged sidecar, which reads no vault, taking the team default and `.ur`; `agents.<label>` overrides those two keys only. `record.capture` is kept and ignored, capture staying this section's fixed set, since a narrowing control weakens R-MCP-4 and needs a person-only surface first; `reach` and `identity` are kept, ignored and warned about, so a `reach:` block files no request until [a later design](DESIGN-DEFER.md#mcp-harness-config-keys) (§8.5). `models` acts (owner decision 743, which amends owner decision 452's wait): the person's model settings, written only by the person's own act, `ur models set` on /dev/tty or `Models().SetSettings` in an app's UI, never through MCP (DESIGN-COMPUTE.md §16.4). DESIGN-COMPUTE.md adds four keys, each written only by the person's own act, never through MCP: `compute.disclosures`, `{"<id>": <version>}`, the disclosures the person acknowledged, by `ur disclosures ack` on /dev/tty or `AckDisclosure` in an app's UI, §5.8's Confirm method `compute.disclosure.ack` in remote mode (owner decision 765); `approvals`, `{"mode": "auto" or "ask", "kinds": {…}}`, the person's automatic-approval setting, `auto` when absent, by `ur approvals mode` on /dev/tty or the apps' Approvals settings, Confirm method `approvals.mode` (owner decision 772); and `compute.indexer_grant`, `{enclave_id, provider, label, setup_by}`, a member's grant of their mailbox to the network's indexer enclave, on /dev/tty or in an app's UI, which each of their devices reads to seat each new incarnation (owner decision 752); and `support`, `{"agents": true, "agent_logs": true}`, whether the person's agents may write to URnetwork's support and attach the support log, by `ur support set` on /dev/tty, refused to a caller with a harness process among its ancestors, or the app's support settings, Confirm method `support.settings` (owner decision 783). The sponsor's agents' enclaves read `compute.disclosures` and `approvals` from the vault as their devices, no reader taking a version an enclave wrote (owner decision 775). `ur install --gateway` installs the gateway's provider entry, the Harness is recorded natively, and the gateway writes `model_call` (owner decision 736; DESIGN-COMPUTE.md §8.8, §8.9). A value applies at each run's next SessionStart and is fixed for that session: a narrower one at once, a wider one (`pii` from `hash` to `off`, a wider `claims`) only after the member confirms on `/dev/tty` or in an app, never through MCP, and the next run's Coverage names the change.
 
-**What a removed device wrote here (owner decision 1135; written, not joined yet, 2026-12-24).** Its versions stop counting (DESIGN-COMPUTE.md's QD-1392), and what they had limited doesn't fall open. A setting counts at the strictest of the default, the newest version that counts and every version passed over that could be read, until the person answers. Approvals and sign-in mail go back to asking. Of two ways out that can't be compared, neither counts until the person says. Where the versions weren't read to the end, the first use asks, and a run that nobody attends waits in Needs you. `ur settings` lists each one, with who wrote it, and `ur settings confirm` answers, on the terminal alone.
+**What a removed device wrote here (owner decision 1135; built, in no released app, 2026-12-26).** Its versions stop counting (DESIGN-COMPUTE.md's QD-1392), and what they had limited doesn't fall open. A setting counts at the strictest of the default, the newest version that counts and every version passed over that could be read, until the person answers. Approvals and sign-in mail go back to asking. Of two ways out that can't be compared, neither counts until the person says. Where the versions weren't read to the end, the first use asks, and a run that nobody attends waits in Needs you. `ur settings` lists each one, with who wrote it, and `ur settings confirm` answers, on the terminal alone.
 
 **Ids in search answers.** `search` and `search_agents` pass a document's id on only where this device proves it: by its own signed index, or by making the id again with its own key (owner decisions 1129 and 1132; DESIGN-COMPUTE.md's QD-2160).
 
@@ -929,7 +975,9 @@ restorable(R, p) = every change of p since base is edit-attributed to R, the cha
             not hash-only, not changed during the walk), and the current bytes equal R's last after_sha256
 dry_run     the restorable paths, and every other changed path with its reason (foreign, shell, chain-broken,
             changed-since, not-exact, dropped), plus a preview_id binding the (path, current kind and hash,
-            target kind, mode and hash) set, a kind being absent, file or symlink
+            target kind, mode and hash) set, a kind being absent, file or symlink, and, past the first, how many
+            restores of that same set have ended (decision 1467): a file changed back after its restore and
+            planned again gets another preview_id, so its apply asks where one is asked, and restores
 apply       requires that preview_id; the worktree's apply lock orders only restores, since editors, shells and
             other harnesses never take it, so apply checks the bytes it displaces, never an earlier read; per
             path, in preview order, journaling each step in the point before taking it:
@@ -1072,8 +1120,10 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // decisions 737, 749); tls_publish uses 6 for 120 and 121 and 7 for
                                             // re-filing with 122 and 123. Version 8 is kind 15's requested
                                             // Harness grant alone, fields 8, 10, 11, 28 and 29, with scope
-                                            // false (QD-2084); version 10 the same for one agent, with 126 to
-                                            // 128 beside. Refuse unknown versions.
+                                            // false (QD-2084). Version 9 is kind 8's for a category's address,
+                                            // fields 22 and one of 124 and 125, with scope false (§15.9).
+                                            // Version 10 is version 8's for one agent, with 126 to 128 beside.
+                                            // Refuse unknown versions.
   bool scope = 13;                          // a multi-use template (16.6), which an agent asks for only through
                                             // mail_send's uses (owner decision 613)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
@@ -1151,6 +1201,8 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   uint32 visitor_pays = 121;                // AclVisitorPays number
   bytes predecessor_grant_id = 122;         // re-file only, 32 B
   bytes publish_generation = 123;           // re-file only, 16 B
+  string category_site = 124;               // mail_alias_create, a new category: its site's registrable domain
+  string follows_label = 125;               // mail_alias_create, a rotation: the label it replaces
   bytes agent_id = 126;                     // version 10 only, 16 B: the one agent asked for
   uint32 agent_level = 127;                 // version 10 only: AclAgentLevel number
   uint64 spend_limit_nano_usd = 128;        // version 10 only: above 0 at the prompt level, 0 at the look level
@@ -1260,7 +1312,7 @@ message SupportFields {
   BundleManifest bundle = 5;                // the support log's bundle's, where the message carries one
   repeated FileFields files = 6;            // at most 3, each shown whole on the card
   bytes client_ref = 7;                     // 16 bytes, the one the message was built with (16.6's support lookup)
-  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage
+  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage, 3 a person and URnetwork's own AI
   bytes reader_scope = 9;                   // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
 }
 // A support log bundle's manifest: what an agent and a card learn of it, never an event's fields
@@ -1560,7 +1612,7 @@ accepted      inside a suspension lifted later, inside an older deletion of the 
 - **Redaction** (DESIGN-COMPUTE.md §37.9; CO-74). A member's redaction rewrites each entry of their vault that holds the value as an erasure does: a `redacted` entry, kind 63, holds the body with each occurrence replaced by its marker and names the entry it replaces by `ContentRef`; then an ERASE of the old body's key, which reaches every copy as above, and an `erasure` entry, reason 5, `redaction`. The old header stays in its writer's chain, so every chain still verifies, and readers show the replacement in its place. Verify the sealed replacement before ERASE. Suppress the old bytes, enforce the original retention and visibility, and never act on rewritten approval or grant bytes. Keep completion pending until every holder confirms read-back and purge or the person's removal of that device verifies (RECORD.md section 6.4). A team record entry is its admins' to redact, since an author can't erase one (RECORD.md section 8).
 - **Mirrors and site loss (D-MCP-10).** After a site loss, the table's designated mirrors (slot copies included; `ur status` reports one partial past 1 h behind, §11.13) and depositors' spools, each deposit kept until a CONSUME's consumed_through mark passes it (§11.12), re-upload signed entries verbatim (§19.10), so chains and pins verify; entries in neither are lost. On Community no site loss touches a log (owner decision 816): its holder's loss is its store's site loss, a new holder taking the newest export whole once one can be brought back (§11.13.1; not built), or a phone its island's OS backup, then what devices' retained runs, mirrors and caches hold past it, every entry's bytes verbatim, so chains and pins verify, and losing what none of them, a depositor's spool or a write queue holds (§11.13.1's lost holder).
 - **Approvals.** A request goes to a log its approver reads, copied to any team record: the member's vault; for a tagged sidecar, its sponsor's by deposit, or the team record while it has none (§7.10); for an admin, the team record. A phone learns of requests by a lease on each such log whole (§11.10), every push to it hinting the phone or, with the app closed, waking it (§18.7), a Community store's holder sending both (§18.7's Community wakes; owner decision 816); should §22.8's wake counts on T4's surrogates show capture pushes spending the phones' wake budget, the review phase gives the vault a notice per pending request, as the directory has (D-SDK-28, 16.11's `q/` notices): the requester writes `a/<approval_id>` beside its request entry, a decision or cancel removes or rewrites it, phones lease that prefix alone, and a repair rule like the directory's covers a crash between the entry and the notice (owner decision 573). From M11, since DESIGN-COMPUTE.md's session entries push with their runs' calls, each request writes its `a/<approval_id>` notice, and phones lease `a/` and the inbox prefixes rather than the whole vault (owner decision 757, which amends owner decision 573; DESIGN-COMPUTE.md §24.7). A directory access request takes this route for its endorsement, then the directory's (16.11). A member's decision returns through that vault; admin approvals, and all for deposit-only requesters, activate requested grants once, as §8.8 `GrantActivate` deltas (D-ACL-7, D-MCP-12), which every admitted sidecar reads. A decision on any other action, or a cancel, for a requester that reads no vault (a tagged or ephemeral sidecar), and an admin's decision on a member's, return as an `ApprovalDelivery{header, requester_sidecar_id, sealed}`, a §7.9 delta with SignedType 0x1110 that the approver's device files after it signs, `sealed` being the Signed `ApprovalDecision` or `ApprovalCancel` HPKE-XWing to the requester's current ReaderKey (`gkm/rk/<sidecar_id>`, §10.5), so only the requester opens it; it counts against `config_statements_per_day`, shows api its signer, requester and size (§2.8's api-7), a Community store's holder sequencing it instead, which shows api nothing (owner decision 816), and authorizes nothing, since the requester still runs the spend check, and it serves 16.11's endorsement too, `filed_by` 3 keeping its meaning (owner decision 447). Verifiers run 16.6's spend check against §7.9's admissions, §8.5's consent, `KeyRegister` records and pins (I-16). A person's statement about a change is no approval: an `attestation` entry (RECORD.md's kind 29), which `ur record attest` files on `/dev/tty` or in an app's UI, says one reviewed, tested or approved named commits, with an SSHSIG where the member holds a key; it sits outside the I-8 gate and is never called an approval (owner decision 453).
-- **Reach receipts** (owner decision 25) come from the endpoint enforcing the grant: the listener for listens and publishes (§9 tickets, §13.7's front), the provider for forwards and routes (§17.9; sealed source subject, grant), §14.9's `SmtpSender` for sends and §15.7's ingest for received mail. The TLS front's receipt names the publishing sidecar as `owner`, leaves `approver` empty, carries in `server_name` the name the visitor asked for, the TLS SNI, publish receipts coalescing per (grant, peer, server name, window), so a visitor who reaches two aliases in a window gets two receipts and `relays` keeps R-MCP-7's meaning (owner decision 465), takes as `grant_id` the lowest agreeing rule_id bytewise, the header's grant_id set only for a 32-byte activated grant's id, and as `policy_version` the config version the grant was read at; a stream counts when its first target connection opens and its TLS bytes, both ways, when it ends, in windows aligned to `ReachReceiptCoalesce` from the epoch (§13.7; owner decision 431). DESIGN-COMPUTE.md §12.7's SSH sessions into an enclave are receipts of kind 7 `ssh` from the enclave's SSH server, `ur ssh-server`: one a session and never coalesced, the enclave's sidecar the `owner` and the client sidecar the one peer, with the login user, the open and close times and the bytes each way in fields 12 to 16, which any other kind leaves unset (owner decision 737; RECORD.md sections 6.2 and 21).
+- **Reach receipts** (owner decision 25) come from the endpoint enforcing the grant: the listener for listens and publishes (§9 tickets, §13.7's front), the provider for forwards and routes (§17.9; sealed source subject, grant), §14.9's `SmtpSender` for sends and §15.7's ingest for received mail. In a Team, mail that arrives in a member's own mailbox leaves no receipt, in no record: when one person gets mail is about that person, so only the group and admin inboxes' receives go to the team record (owner decision 1470). The TLS front's receipt names the publishing sidecar as `owner`, leaves `approver` empty, carries in `server_name` the name the visitor asked for, the TLS SNI, publish receipts coalescing per (grant, peer, server name, window), so a visitor who reaches two aliases in a window gets two receipts and `relays` keeps R-MCP-7's meaning (owner decision 465), takes as `grant_id` the lowest agreeing rule_id bytewise, the header's grant_id set only for a 32-byte activated grant's id, and as `policy_version` the config version the grant was read at; a stream counts when its first target connection opens and its TLS bytes, both ways, when it ends, in windows aligned to `ReachReceiptCoalesce` from the epoch (§13.7; owner decision 431). DESIGN-COMPUTE.md §12.7's SSH sessions into an enclave are receipts of kind 7 `ssh` from the enclave's SSH server, `ur ssh-server`: one a session and never coalesced, the enclave's sidecar the `owner` and the client sidecar the one peer, with the login user, the open and close times and the bytes each way in fields 12 to 16, which any other kind leaves unset (owner decision 737; RECORD.md sections 6.2 and 21).
 - **Retention.** Defaults: 400 days (90 searchable) for the team record, owner-set for the vault. Expiry erases entries as above, from the log admin's device; an admin BASE then re-lists the live set, removing only entries whose erasure is complete (owner decision 461), keeping every push statement (§11.8's refs table), and the expired ciphertext stays, keyless, until a later GC, unscheduled (§11.13; owner decision 246), which a preservation hold would pause as it pauses every server-side GC (§21.9; owner decision 133). A team's own legal hold (Later) suspends expiry.
 - **Export** (owner decision 932). RECORD.md section 9's `ur record export` exports a log its reader holds, the agents' record in the member's vault with its sessions among them, beside §11.12's `ur evs export`; the first release brings that export to the apps too, through an sdk call decided ahead of its code.
 - **Search (16.10).** Each log's index holds only documents built from that log's own entries, for its own readers: its coordination entries and, in the vault and the team record, one run card per run and stream, registered as `run/` || run_id under its stream's ref_id (16.10; owner decision 459); the directory's documents and fields are 16.11's. Each entry's header fields come from the verified entry, as §11.14's fields 6-15 for this class: 6 kind, 7 writer sidecar_id, 8 agent_id, 9 agent label, 10 run_id, 11 session ids, 12 tools, 13 claim expires, 14 claim state, 15 reserved; the title is field 4 and the text field 5. `searchable_days` masks older entries at query time; the team directory's index takes one, its cards ref and its ur/index alike: the coordination class's governing RetentionPolicy, which `ur admin directory --searchable` sets (16.11's settings row; owner decision 660).
@@ -1816,7 +1868,10 @@ search out    structuredContent under a declared outputSchema (D-MCP-13):
               snippet (<= 200 B), line, open {tool, arguments}
   groups      key, agent_label, agent_id, device, member, trust, stub, active, last_activity, runs, claims,
               hit_count, top
-  coverage    per repo, as above; counts {confirmed, possible, near, untrusted_withheld, masked, repos, excluded}
+  coverage    per repo, as above; mail for a mailbox or group inbox that was left out; left_out {text, before_ms,
+              unread} for mail searched without an index: the text past a message's start, mail from before that
+              time, mail that couldn't be read; counts {confirmed, possible, near, untrusted_withheld, masked,
+              repos, excluded}
   status      complete, too_broad, next_cursor, tainted, trust, metered_bytes
 open          evs_read(repo, path or hit), mail_read(id or hit), record_query by entry_id, run_id or hit, and a
               directory hit by directory_list or record_query, its prose only under include (16.11); a stub

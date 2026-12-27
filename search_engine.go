@@ -30,6 +30,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -400,7 +401,7 @@ func searchRowFiltersOf(request *SearchRequest, normalizer *indexNormalizer, mem
 				filters.fields = append(filters.fields, &searchFieldFilter{fieldName: name, term: term})
 			}
 		default:
-			return nil, fmt.Errorf("%w: a filter named %d bytes long that §16.10 does not name", ErrSearchRequest, len(filter.Name))
+			return nil, fmt.Errorf("%w: an unknown filter with a name %d bytes long", ErrSearchRequest, len(filter.Name))
 		}
 	}
 	return filters, nil
@@ -496,7 +497,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 			self.repoEnds = append(self.repoEnds, end)
 		}
 		exclude := func(reason string) {
-			self.excluded = append(self.excluded, SearchExclusion{RepoId: repoId, RefId: &refId, Reason: reason})
+			self.excluded = append(self.excluded, SearchExclusion{RepoId: repoId, RefId: &refId, Reason: reason, Mail: entry.repo.mail()})
 		}
 		fallback := func(reason string) error {
 			if entry.repo.ReceiptRequired && errors.Is(engine.args.Sync.lastError(repoId, indexId), errSearchSyncReceipt) {
@@ -527,7 +528,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 					if view.valid != nil {
 						self.validScope = append(self.validScope, view.valid)
 					}
-					self.scans = append(self.scans, &searchEngineScan{view: view, scope: entry, reason: reason,
+					self.scans = append(self.scans, &searchEngineScan{view: view, scope: entry, reason: reason, reachedMs: nowMs,
 						since: searchSearchableSinceSeconds(nowMs, entry.repo.SearchableAge)})
 					return nil
 				}
@@ -762,8 +763,9 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 				}
 			}
 		}
-		scan.position = result.position
+		scan.position, scan.reachedMs = result.position, cmp.Or(result.reachedMs, scan.reachedMs)
 		if result.done {
+			scan.done = true
 			self.scanIndex += 1
 			self.searched += 1
 		}
@@ -968,9 +970,15 @@ func (self *searchEngineStream) progressNow() SearchProgress {
 	}
 	total := len(self.scans)
 	for _, scan := range self.scans {
+		leftOut := scan.leftOut(self.request.Since)
+		progress.LeftOut = progress.LeftOut.With(leftOut)
 		progress.Coverage = append(progress.Coverage, SearchRepoCoverage{
-			RepoId: scan.scope.repo.RepoId, RefId: scan.scope.ref.RefId, State: scan.reason,
+			RepoId: scan.scope.repo.RepoId, RefId: scan.scope.ref.RefId, State: scan.reason, LeftOut: leftOut,
 		})
+	}
+	if searchBreadthOf(self.request) == SearchBreadthRepo && slices.ContainsFunc(self.excluded, func(exclusion SearchExclusion) bool { return exclusion.Mail }) {
+		// mail that was asked for by its repo
+		progress.LeftOut = progress.LeftOut.With(&SearchLeftOut{Unread: true})
 	}
 	for _, ref := range self.refs {
 		total += len(ref.plan.steps)

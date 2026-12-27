@@ -47,8 +47,9 @@ func TestSizeGateSidecarHttp(t *testing.T) {
 }
 
 // §18.10 (owner decision 794): ur.io's page Worker's main on the sidecar_page leg, stripped and packed, against its gate,
-// the size spike's measured stripped size plus its margin, and against a browser's limit on its data segments; and the
-// same main with a table planted past the gate's margin, the figure a tenth as large again would add, fails.
+// the size spike's measured stripped size plus its margin, and against a browser's limit on its data segments, and without
+// the code of the programs beside it; and the same main with a table planted past the gate's margin, the figure a tenth as
+// large again would add, and with a call of the store's engines, fails for both.
 func TestPageLegSizeGate(t *testing.T) {
 	repository := openThisCheckout(t)
 	settings := repository.settings
@@ -61,12 +62,13 @@ func TestPageLegSizeGate(t *testing.T) {
 		t.Errorf("the gate holds, so sidecarPageSizeGate should be on")
 	}
 	failFindings(t, "size", rowOff(t.Logf, switchOn, "sidecarPageSizeGate", findings))
+	failFindings(t, "size", settings.sidecarPageSlipFindings(size))
 
 	plantByteCount := max(settings.sidecarPageMaxByteCount-size.byteCount, 0) + plantedPastTheGateByteCount
 	directory := t.TempDir()
 	plantPath := filepath.Join(directory, "planted_page_size_js.go")
-	plant := "//go:build js && wasm && sidecar_page\n\npackage main\n\nimport \"os\"\n\nvar plantedPageTable = \"" +
-		plantedTable(int(plantByteCount)) + "\"\n\nfunc init() {\n\tif 1000000 < len(os.Args) {\n\t\tprintln(plantedPageTable[len(os.Args)%len(plantedPageTable)])\n\t}\n}\n"
+	plant := "//go:build js && wasm && sidecar_page\n\npackage main\n\nimport (\n\t\"os\"\n\n\t\"" + repository.modulePath + "/storageengines\"\n)\n\nvar plantedPageTable = \"" +
+		plantedTable(int(plantByteCount)) + "\"\n\nfunc init() {\n\tif 1000000 < len(os.Args) {\n\t\t_, _, err := storageengines.New(nil)(nil)\n\t\tprintln(plantedPageTable[len(os.Args)%len(plantedPageTable)], err)\n\t}\n}\n"
 	if err := os.WriteFile(plantPath, []byte(plant), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +76,8 @@ func TestPageLegSizeGate(t *testing.T) {
 	planted := repository.measureSidecarPage(t, overlay)
 	t.Logf("%d B with %d B planted", planted.byteCount, plantByteCount)
 	wantFindings(t, settings.sidecarPageSizeFindings(planted), fmt.Sprintf("over its %d B gate", settings.sidecarPageMaxByteCount))
+	wantFindings(t, settings.sidecarPageSlipFindings(planted), "sidecar/storageengines., which sidecar-store.wasm is there for",
+		"sidecar/evsservice., which sidecar-store.wasm is there for", "sidecar/gkmservice., which sidecar-store.wasm is there for")
 }
 
 // §18.10: each program that ur.io loads beside that main, built and packed the same way, against its own gate.
@@ -83,7 +87,7 @@ func TestPageProgramSizeGate(t *testing.T) {
 	for _, program := range settings.sidecarPagePrograms {
 		size := repository.measureSidecarPageProgram(t, program)
 		t.Logf("%s: %d B packed, measured %d B when it was cut; %d data segments", program.name, size.byteCount, program.measuredByteCount, size.segmentCount)
-		failFindings(t, "size", settings.sidecarPageProgramFindings(program, size))
+		failFindings(t, "size", append(settings.sidecarPageProgramFindings(program, size), sidecarPageOwnFunctionFindings(program, size)...))
 	}
 }
 

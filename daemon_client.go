@@ -76,8 +76,8 @@ func DaemonAppGroupSocketName(instance string) string {
 	return daemonAppGroupSocketNamePrefix + hex.EncodeToString(sum[:])[:7]
 }
 
-// A JSON-RPC 2.0 request line. ur_confirmed and ur_quiet (WithDaemonQuiet) sit beside params, where only a ur or an app
-// sets them.
+// A JSON-RPC 2.0 request line. ur_confirmed, ur_quiet (WithDaemonQuiet) and ur_waits (WithPersonWaits) sit beside params,
+// where only a ur or an app sets them.
 type daemonRpcRequest struct {
 	JsonRpc     string          `json:"jsonrpc"`
 	Id          json.RawMessage `json:"id,omitempty"`
@@ -85,6 +85,8 @@ type daemonRpcRequest struct {
 	Params      json.RawMessage `json:"params,omitempty"`
 	UrConfirmed bool            `json:"ur_confirmed,omitempty"`
 	UrQuiet     bool            `json:"ur_quiet,omitempty"`
+	// nil where the caller doesn't say, which an empty list does
+	UrWaits *[]Id `json:"ur_waits,omitempty"`
 }
 
 // A JSON-RPC 2.0 response line.
@@ -117,6 +119,9 @@ type DaemonRpcErrorData struct {
 	// storage_switching or storage_switching_waits; SidecarDeletionRefusalReason's: account_stands, deletion_unheard or
 	// deletion_no_sign_in; SidecarTakeBackRefusalReason's; or SidecarHostCredentialStoreRefused.
 	Reason string `json:"reason"`
+	// The network's Sidecar here was still starting as the call began (sidecar_starting.go): DaemonStartRuns, so the same
+	// read answers in a moment, or DaemonStartWaits, empty for neither. An act may have been done for all it says.
+	Start string `json:"start,omitempty"`
 	// The device that storage_switching_waits waits for, nil where there is none to name.
 	HolderId *Id `json:"holder_id,omitempty"`
 	// disclosure_required's: the disclosure to accept and its version, models:tiers for the page on who reads a
@@ -126,14 +131,51 @@ type DaemonRpcErrorData struct {
 	Scope      ComputeDisclosureScope `json:"scope,omitempty"`
 }
 
+// DaemonRpcErrorData.Start's values.
+const (
+	DaemonStartRuns = "runs"
+	// The start doesn't get on, or takes longer than one does.
+	DaemonStartWaits = "waits"
+)
+
 // The reasons of a use refused for want of an acceptance, and for a privacy tier that is off.
 const (
 	DaemonReasonDisclosureRequired = ComputeDisclosureCodeRequired
 	DaemonReasonTierOff            = "tier_off"
 )
 
+// The failure of an act on a share with another network. Its answer says why it was refused (BridgeShareRefusalReason),
+// which the other refusals of Bridge's filings don't: they are no share's.
+type daemonShareActError struct {
+	err error
+}
+
+// The failure's own text.
+func (self *daemonShareActError) Error() string {
+	return self.err.Error()
+}
+
+// The failure itself, for errors.Is and errors.As.
+func (self *daemonShareActError) Unwrap() error {
+	return self.err
+}
+
 // What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
 func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
+	data := daemonRpcReasonOf(err)
+	if starting := (*SidecarStartingError)(nil); errors.As(err, &starting) {
+		if data == nil {
+			data = &DaemonRpcErrorData{}
+		}
+		if data.Start = DaemonStartRuns; starting.Waits {
+			data.Start = DaemonStartWaits
+		}
+	}
+	return data
+}
+
+// The reason of err by its fixed id, with what goes with it, nil for none.
+func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
 	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err), SidecarTakeBackRefusalReason(err))
 	if required := (*DisclosureRequiredError)(nil); reason == "" && errors.As(err, &required) && required.cause == nil {
 		return &DaemonRpcErrorData{Reason: DaemonReasonDisclosureRequired, Disclosure: required.Id, Version: required.Version, Scope: required.Scope}
@@ -146,6 +188,9 @@ func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
 	}
 	if reason == "" && errors.Is(err, ErrSidecarHostCredentialStore) {
 		reason = SidecarHostCredentialStoreRefused
+	}
+	if refused := (*daemonShareActError)(nil); reason == "" && errors.As(err, &refused) {
+		reason = BridgeShareRefusalReason(err)
 	}
 	if reason == "" {
 		return nil
@@ -332,6 +377,9 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 	id := json.RawMessage(strconv.FormatInt(self.nextId, 10))
 	request := &daemonRpcRequest{JsonRpc: "2.0", Id: id, Method: method, UrConfirmed: confirmed}
 	request.UrQuiet, _ = ctx.Value(daemonQuietKey{}).(bool)
+	if waits := personWaits(ctx); waits != nil {
+		request.UrWaits = &waits
+	}
 	if params != nil {
 		encoded, err := json.Marshal(params)
 		if err != nil {

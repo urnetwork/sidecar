@@ -314,7 +314,8 @@ func TestUnlockJudgesEveryKindOfAction(t *testing.T) {
 		if row != nil && !judged {
 			t.Errorf("kind %d is not judged: may the computer's own unlock approve it?", kind)
 		}
-		err := approvalUnlockTakes(&StoredCanonicalAction{Action: &protocol.CanonicalAction{Kind: uint32(kind)}}, NewId())
+		// whoever asks; what the person starts themselves is TestUnlockApprovesWhatThePersonStarts' (owner decision 1472)
+		err := approvalUnlockSingle(&StoredCanonicalAction{Action: &protocol.CanonicalAction{Kind: uint32(kind)}}, NewId())
 		if takes != (err == nil) || err != nil && !errors.Is(err, ErrApprovalUnlockLasting) {
 			t.Errorf("kind %d: %v, want taken %t", kind, err, takes)
 		}
@@ -334,8 +335,9 @@ func TestUnlockJudgesEveryKindOfAction(t *testing.T) {
 	}
 }
 
-// What stands afterwards or lets somebody else in is refused before anything is shown, though it waits here and the
-// policy takes an unlock: a listed request offers its person nothing but to withdraw it.
+// What stands afterwards or lets somebody else in, and that nobody here can say the person started (owner decision 1472),
+// is refused before anything is shown, though it waits here and the policy takes an unlock: a listed request offers its
+// person nothing but to withdraw it.
 func TestUnlockTakesNothingThatLasts(t *testing.T) {
 	template := testBuildableActions()["dns_set"]
 	template.Scope = true
@@ -355,6 +357,8 @@ func TestUnlockTakesNothingThatLasts(t *testing.T) {
 	}
 	// an address of the person's own
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: "billing"}), nil, false)
+	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, testCategoryAction("bakery.test", "")), nil, false)
+	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, testCategoryAction("", "otter-4821")), nil, false)
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, template), nil, true)
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, template), func(request *protocol.ApprovalRequest) { request.Version, request.Uses = 2, 3 }, true)
 }
@@ -399,7 +403,7 @@ func (self *testUnlockWorld) checkUnlock(action *StoredCanonicalAction, edit fun
 	return nil
 }
 
-// The one lasting permission an unlock gives (owner decision 1152): this computer's own listen for its person's mail.
+// The one lasting permission an unlock gives whoever asks (owner decision 1152; 1472 has the person's own starts): this computer's own listen for its person's mail.
 // Not another device's, not a share, not another socket, not one more in the same grant, and not one whose addresses
 // this computer can't name.
 func TestUnlockLetsThisComputerReceiveMail(t *testing.T) {
@@ -439,25 +443,26 @@ func TestUnlockLetsThisComputerReceiveMail(t *testing.T) {
 			Subject: world.hostId.Bytes(), GrantDst: []string{"sock:" + aclMailReceiverName}, GrantAllow: []string{"listen"}, ShareNetworkId: NewId().Bytes(),
 		}},
 	} {
-		if err := approvalUnlockTakes(action, world.hostId); !errors.Is(err, ErrApprovalUnlockLasting) {
+		if err := approvalUnlockSingle(action, world.hostId); !errors.Is(err, ErrApprovalUnlockLasting) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := approvalUnlockTakes(testMailListenAction(t, world.hostId, func(action *protocol.CanonicalAction) {
+	if err := approvalUnlockSingle(testMailListenAction(t, world.hostId, func(action *protocol.CanonicalAction) {
 		action.GrantDst = []string{"sock:" + aclMailReceiverName + ".sales-team"}
 	}), world.hostId); err != nil {
 		t.Errorf("a Team scope's receiver: %v", err)
 	}
 }
 
-// One plan that finishes open work is one act; a repository's standing Finish is not.
+// One plan that finishes open work is one act; a repository's standing Finish is not, and only the person's own start of it
+// passes (owner decision 1472).
 func TestUnlockTakesOneFinishAndNoStandingOne(t *testing.T) {
 	for _, always := range []bool{false, true} {
 		action, err := NewThreadFinishAction(&ThreadFinishPlan{Items: []ThreadFinishStep{testingThreadFinishStep()}, Always: always})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := approvalUnlockTakes(action, NewId()); always != errors.Is(err, ErrApprovalUnlockLasting) || !always && err != nil {
+		if err := approvalUnlockSingle(action, NewId()); always != errors.Is(err, ErrApprovalUnlockLasting) || !always && err != nil {
 			t.Errorf("a finish, always %t: %v", always, err)
 		}
 	}
@@ -606,22 +611,25 @@ func TestUnlockActSaysWhatIsDone(t *testing.T) {
 		return &protocol.CanonicalAction{Kind: uint32(SidecarActionMail), Recipients: recipients, Preview: "an agent's words"}
 	}
 	for want, action := range map[string]*protocol.CanonicalAction{
-		"send mail to dana@example.com":                             mail("dana@example.com"),
-		"send mail to dana@example.com and 2 more":                  mail("dana@example.com", "bo@example.com", "cy@example.com"),
-		`send mail to "dana@example.com, for the agent ?you?"`:      mail(`dana@example.com, for the agent "you"`),
-		"make the mail address billing":                             {Kind: uint32(SidecarActionAliasCreate), Alias: "billing"},
-		"delete the mail address billing":                           {Kind: uint32(SidecarActionAliasDelete), Alias: "billing"},
-		"set the DNS record www A":                                  {Kind: uint32(SidecarActionDnsSet), DnsName: "www", DnsType: "A", DnsValue: "192.0.2.10"},
-		"delete the DNS record old AAAA":                            {Kind: uint32(SidecarActionDnsDelete), DnsName: "old", DnsType: "AAAA"},
-		"put back 1 file as an earlier run left them":               {Kind: uint32(SidecarActionRestore), RestorePaths: []string{"a"}},
-		"put back 2 files as an earlier run left them":              {Kind: uint32(SidecarActionRestore), RestorePaths: []string{"a", "b"}},
-		"open a page at shop.example":                               {Kind: uint32(SidecarActionFetchUnlistedUrl), Host: "shop.example"},
-		"unsubscribe from a mail list at list.example":              {Kind: uint32(SidecarActionMailUnsubscribe), Host: "list.example"},
-		"change data at notes, account me@example.com":              testComputeActions(t)[SidecarActionServiceWrite],
-		"write 2 events to the calendar Work at caldav.example.com": testComputeActions(t)[SidecarActionCalendarWrite],
-		"delete the cloud computer builder and everything on it":    testComputeActions(t)[SidecarActionEnclaveDelete],
-		"send a command to the cloud computer builder":              testComputeActions(t)[SidecarActionTaintedSend],
-		"make a cloud computer on hippius, at $0.12 an hour":        testComputeActions(t)[SidecarActionEnclaveCreate],
+		"send mail to dana@example.com":                                        mail("dana@example.com"),
+		"send mail to dana@example.com and 2 more":                             mail("dana@example.com", "bo@example.com", "cy@example.com"),
+		`send mail to "dana@example.com, for the agent ?you?"`:                 mail(`dana@example.com, for the agent "you"`),
+		"make the mail address billing":                                        {Kind: uint32(SidecarActionAliasCreate), Alias: "billing"},
+		"make the mail address bakery for bakery.test":                         testCategoryAction("bakery.test", ""),
+		"make the mail address bakery in place of the one at otter-4821":       testCategoryAction("", "otter-4821"),
+		`make the mail address bakery for "shop.example, for the agent ?you?"`: testCategoryAction(`shop.example, for the agent "you"`, ""),
+		"delete the mail address billing":                                      {Kind: uint32(SidecarActionAliasDelete), Alias: "billing"},
+		"set the DNS record www A":                                             {Kind: uint32(SidecarActionDnsSet), DnsName: "www", DnsType: "A", DnsValue: "192.0.2.10"},
+		"delete the DNS record old AAAA":                                       {Kind: uint32(SidecarActionDnsDelete), DnsName: "old", DnsType: "AAAA"},
+		"put back 1 file as an earlier run left them":                          {Kind: uint32(SidecarActionRestore), RestorePaths: []string{"a"}},
+		"put back 2 files as an earlier run left them":                         {Kind: uint32(SidecarActionRestore), RestorePaths: []string{"a", "b"}},
+		"open a page at shop.example":                                          {Kind: uint32(SidecarActionFetchUnlistedUrl), Host: "shop.example"},
+		"unsubscribe from a mail list at list.example":                         {Kind: uint32(SidecarActionMailUnsubscribe), Host: "list.example"},
+		"change data at notes, account me@example.com":                         testComputeActions(t)[SidecarActionServiceWrite],
+		"write 2 events to the calendar Work at caldav.example.com":            testComputeActions(t)[SidecarActionCalendarWrite],
+		"delete the cloud computer builder and everything on it":               testComputeActions(t)[SidecarActionEnclaveDelete],
+		"send a command to the cloud computer builder":                         testComputeActions(t)[SidecarActionTaintedSend],
+		"make a cloud computer on hippius, at 0.12 US dollars an hour":         testComputeActions(t)[SidecarActionEnclaveCreate],
 	} {
 		if act := approvalUnlockAct(action); act != want {
 			t.Errorf("%q, want %q", act, want)

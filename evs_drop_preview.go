@@ -48,6 +48,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -64,6 +65,9 @@ type EvsDropPreviewArgs struct {
 	Paths []string
 	// Every file below each directory named, each a lineage.
 	Recursive bool
+	// The directory the person named, where Paths are the files below it that they were shown: what EvsDropConfirmText
+	// then asks them to type. Each path must be below it. Not with Recursive.
+	Under string
 	// Rename ancestors through file_id: not built, refused.
 	Follow bool
 	// Dry runs evs already holds, each batch's preview id in order: the lineages are walked again and evs read for
@@ -86,6 +90,8 @@ type EvsDropPreviewBatch struct {
 	InlineBytes  uint64
 	PackedBytes  uint64
 	YoungBytes   uint64
+	// the changes of this device that go with it, as they stood at the dry run (evs_queue_drop.go): none is added later
+	unsent []*evsQueueDropChange
 	// the push that dropped it, once one committed (evs_drop_push.go)
 	committed *EvsDropPushResult
 }
@@ -97,6 +103,8 @@ type EvsDropPreview struct {
 	// The ref, and the paths the dry run was asked for as the person named them (EvsDropConfirmText).
 	RefName    []byte
 	NamedPaths []string
+	// Each name is a directory, whose files below it are the lineages.
+	NamedFolder bool
 	// Every batch's lineages in order, and the batches, one DROP push each.
 	Lineages []*EvsDropLineage
 	Batches  []*EvsDropPreviewBatch
@@ -110,7 +118,10 @@ type EvsDropPreview struct {
 	// What a device that keeps full copies of the network's repos does with the content, for a person before they agree:
 	// one of EvsDropFullCopies and EvsDropFullCopiesUnread, or "" where no designation names such a device for the repo.
 	FullCopies string
-	repoId     Id
+	// How many changes that this device made to the deleted files among them, and never stored, go too once the drop is
+	// carried out (evs_queue_drop.go): nobody else has them. It counts the batches' own lists, which are what goes.
+	UnsentCount int
+	repoId      Id
 }
 
 // What a dry run says that a drop leaves.
@@ -240,7 +251,17 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	if args.Follow {
 		return nil, fmt.Errorf("%w: --follow is not built", ErrEvsDropPath)
 	}
+	named := slices.Clone(args.Paths)
+	if args.Under != "" {
+		if len(args.Paths) == 0 || args.Recursive {
+			return nil, fmt.Errorf("%w: a directory with no files named below it", ErrEvsDropPath)
+		}
+		named = []string{args.Under}
+	}
 	for _, path := range args.Paths {
+		if args.Under != "" && !strings.HasPrefix(path, args.Under+"/") {
+			return nil, fmt.Errorf("%w: a file that is not below the directory named", ErrEvsDropPath)
+		}
 		if err := self.admitContent(ctx, evsContentName, path); err != nil {
 			return nil, err
 		}
@@ -257,7 +278,7 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	if err != nil {
 		return nil, err
 	}
-	preview := &EvsDropPreview{RefName: refName, NamedPaths: slices.Clone(args.Paths), repoId: self.repoId}
+	preview := &EvsDropPreview{RefName: refName, NamedPaths: named, NamedFolder: args.Recursive || args.Under != "", repoId: self.repoId}
 	kept := false
 	defer func() {
 		// a dry run no drop can name takes its lists on disk with it
@@ -301,6 +322,12 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	}
 	preview.PreviewId = preview.Batches[0].PreviewId
 	preview.FullCopies = self.dropFullCopies(ctx)
+	for _, batch := range preview.Batches {
+		if batch.unsent, err = self.client.writeQueue().changesOfBatch(self, refName, batch); err != nil {
+			return nil, err
+		}
+		preview.UnsentCount += len(batch.unsent)
+	}
 	if !args.Detach {
 		self.client.keepDropPreview(preview)
 		kept = true
@@ -696,7 +723,7 @@ func (self *EvsRepo) dropStatement(ctx context.Context, head *EvsVerifiedHead, s
 		if len(sent) == 0 {
 			return nil, fmt.Errorf("%w: evs's log serves no statement at the drop's version %d", ErrEvsDropNotPending, version)
 		}
-		verified, err := self.client.verifier.VerifyStatement(ctx, sent, self.repoId, head.RefId)
+		verified, err := self.client.verifier.verifyAlone(ctx, sent, self.repoId, head.RefId, version)
 		if err != nil {
 			return nil, err
 		}

@@ -9,10 +9,12 @@
 //	                                  QD-1380), a change of today's no-task search, which a search flag still asks for
 //	ur agents send|broadcast|inbox|reply
 //	                                  cmd_agents_send.go
+//	ur agents revoke <name>           ends one agent of this device's for good (the root's agents_end.go), once the person
+//	                                  confirms it on /dev/tty; never from under a harness
 //	ur agents <task>                  search_agents through the daemon's control method search.agents, its groups by
 //	                                  (network, sidecar, agent label) with their runs and claims, active groups first,
-//	                                  in ur search's formats (search_format.go); ls, send, broadcast, inbox and reply are
-//	                                  subcommands, never a task
+//	                                  in ur search's formats (search_format.go); ls, send, broadcast, inbox, reply and
+//	                                  revoke are subcommands, never a task
 //
 // The search: --since and --until take what ur search's do; the daemon's search_agents looks back 30 d where no
 // --since is given. Untrusted text is withheld off a terminal unless --untrusted include is given, and asking for it
@@ -46,9 +48,10 @@ func init() {
 			"  ur agents broadcast <text> [--team] [--subject=<subject>] [--json] [--network=<network>]",
 			"  ur agents inbox [--thread=<thread>] [--untrusted=<untrusted>] [--json] [--network=<network>]",
 			"  ur agents reply <thread> <text> [--to=<name>] [--json] [--network=<network>]",
+			"  ur agents revoke <name> [--json] [--network=<network>]",
 			"  ur agents [<task>] [--scope=<scope>] [--repo=<repo>]... [--network=<network>] [--since=<time>] [--until=<time>] [--more] [--untrusted=<untrusted>] [--limit=<n>] [--wait=<duration>] [--format=<format>]",
 		}, "\n"),
-		summary: "your agents: what they are doing, messages to them and their replies, or which agents work on a task",
+		summary: "your agents: what they are doing, messages to them and their replies, which agents work on a task, or the end of one",
 		run:     runUrAgents,
 	})
 }
@@ -60,6 +63,7 @@ var urAgentsSubcommands = map[string]func(ctx context.Context, cli *urCli, optio
 	"broadcast": runUrAgentsBroadcast,
 	"inbox":     runUrAgentsInbox,
 	"reply":     runUrAgentsReply,
+	"revoke":    runUrAgentsRevoke,
 }
 
 // The flags only the search takes: given with no task, they ask for a no-task search, as ur agents did before ls.
@@ -284,6 +288,10 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 	} else if !agent.Person {
 		head += "  no status yet"
 	}
+	if agent.Stopped {
+		// until its next prompt
+		head += "  stopped"
+	}
 	if agent.Host != "" {
 		head += "  on " + agent.Host
 	}
@@ -315,4 +323,39 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 		lines = append(lines, "  summary: not found yet under many versions of other writers, the next list reads on")
 	}
 	return lines
+}
+
+// ur agents revoke <name>.
+func runUrAgentsRevoke(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	name := urOptionString(options, "<name>")
+	confirmed, err := confirmOnTty(cli, "End the agent "+urSearchSafe(name)+" on this device for good? What it does in sidecar now stops, its key is "+
+		"deleted, and messages it has not sent yet are dropped. Its files and its record stay.")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		return errors.New("nothing was ended")
+	}
+	end := &sidecar.AgentEnd{}
+	params := &sidecar.DaemonAgentsRevokeParams{Network: urOptionString(options, "--network"), Name: name}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodAgentsRevoke, params, true, end); err != nil {
+		return err
+	}
+	if urOptionBool(options, "--json") {
+		encoded, err := urSearchJson(end)
+		if err != nil {
+			return err
+		}
+		_, err = cli.stdout.Write(encoded)
+		return err
+	}
+	line := string(end.Name) + " has ended"
+	if 0 < end.Stopped {
+		line += ", and what it was doing is stopped"
+	}
+	if !end.Retired {
+		line += "; it leaves your list when the network can be reached"
+	}
+	cli.printf("%s\n", urSearchSafe(line))
+	return nil
 }

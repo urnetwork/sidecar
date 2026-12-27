@@ -86,6 +86,9 @@ type ApprovalLedgerRow struct {
 // The ApprovalRequest the requester filed, as stored, which request_sha256 and action_id cover.
 type ApprovalRequestRow struct {
 	Request []byte `json:"request"`
+	// The person started the act themselves, by this computer's own knowledge at the filing (person_start.go). The
+	// request doesn't say it.
+	Person bool `json:"person,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.
@@ -172,6 +175,9 @@ type ApprovalCancelRow struct {
 	// the requester took its own request back (record_approval_withdraw.go), and whether that was a person's act
 	Withdrawn bool `json:"withdrawn,omitempty"`
 	Person    bool `json:"person,omitempty"`
+	// the person's no on this very sidecar, which refuses the same act from then on, as an approver's denial does. A
+	// build that doesn't know the word reads a cancel, which nothing spends on either
+	Refused bool `json:"refused,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.
@@ -193,8 +199,9 @@ type ApprovalLedgerState struct {
 	ApprovalId Id
 	// Every row, in the order appended, kinds this build does not know included.
 	Rows []*ApprovalLedgerRow
-	// The first request row's ApprovalRequest, nil for none.
+	// The first request row's ApprovalRequest, nil for none, and whether the person started its act (ApprovalRequestRow).
 	Request []byte
+	Person  bool
 	// Each decision row's Signed, in order.
 	Decisions [][]byte
 	// In use_index order, each action once.
@@ -237,7 +244,7 @@ func foldApprovalLedger(approvalId Id, encodedRows [][]byte) (*ApprovalLedgerSta
 		case ApprovalLedgerRequest:
 			body := &ApprovalRequestRow{}
 			if err = json.Unmarshal(row.Body, body); err == nil && state.Request == nil {
-				state.Request = body.Request
+				state.Request, state.Person = body.Request, body.Person
 			}
 		case ApprovalLedgerDecision:
 			body := &ApprovalDecisionRow{}
