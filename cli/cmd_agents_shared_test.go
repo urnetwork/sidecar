@@ -318,6 +318,10 @@ func TestAgentsShareAndEnd(t *testing.T) {
 	if code, _, _ := shared.run("y", "share", "build", "on"); code == urExitOk || shared.daemon.take(t, nil) != "" {
 		t.Error("one that can't be shared was shown")
 	}
+	page.NotShown = sidecar.TeamAgentNotShownClosed
+	if code, _, printed := shared.run("y", "share", "build", "on"); code == urExitOk || !strings.Contains(printed, "isn't open now") || shared.daemon.take(t, nil) != "" {
+		t.Errorf("one that isn't open was shown: %s", printed)
+	}
 	page.Here = false
 	if code, _, _ := shared.run("y", "end", "build", "ana@example.com"); code == urExitOk || shared.daemon.take(t, nil) != "" {
 		t.Error("access ended from another device")
