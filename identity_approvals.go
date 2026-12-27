@@ -106,6 +106,9 @@ type SidecarApprovalItem struct {
 	// device (§7.9). Both 0 for any other kind.
 	SignatureCount   int
 	SignaturesNeeded int
+	// An admission's and its alarm's: the device is a browser that acts for its member, by the mark that approving signs or
+	// that its admission has. What asks for the yes says ApprovalBrowserMeaning first.
+	Browser bool
 	// An invited person's first device: the invite this device made, whose proof the device showed, and whom approving
 	// lets in. Nil for any other item.
 	Invite *SidecarApprovalInvite
@@ -501,6 +504,7 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 			RaisedAt:     time.UnixMilli(item.RaisedAtMs),
 			SafetyNumber: self.itemSafetyNumber(authority, item),
 			Decisions:    kind.eligible(self, authority, item),
+			Browser:      kind.letsIn && item.browserDevice(authority),
 		}
 		if item.ProposalId != "" {
 			approvalItem.ProposalId, _ = hex.DecodeString(item.ProposalId)
@@ -517,6 +521,18 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 		items = append(items, approvalItem)
 	}
 	return items, nil
+}
+
+// Whether the item's device is a browser that acts for its member: by the admission that the item asks for, or by the one
+// that the log has. A page that only reads acts for nobody.
+func (self *sidecarApprovalRecord) browserDevice(authority SidecarAuthority) bool {
+	capabilities := self.Capabilities
+	if self.SidecarId != nil {
+		if admission := authority.Admission(*self.SidecarId); admission != nil && admission.Row != nil {
+			capabilities |= admission.Row.GetCapabilities()
+		}
+	}
+	return capabilities&configCapabilityBrowser != 0 && !sidecarIsPageWorker(capabilities)
 }
 
 // Fills what a waiting recovery's item says of it: a recovery_window's rule, and the end of the window for one of its
