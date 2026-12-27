@@ -101,12 +101,12 @@ func TestABrowsersRemovalIsHeldForAnInboxsKeys(t *testing.T) {
 	if unsaid.Digest() == shown.Digest() {
 		t.Error("a removal that loses an inbox's keys has the digest of one that loses none")
 	}
-	asked, denied := 0, 0
+	asked, denied, said := 0, 0, ""
 	world.running.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck {
-		asked += 1
+		asked, said = asked+1, testSaveFactsText(step.Facts)
 		return nil
 	})
-	deny := func(ctx context.Context) error {
+	deny := func(ctx context.Context, statement []byte) error {
 		denied += 1
 		return nil
 	}
@@ -122,6 +122,10 @@ func TestABrowsersRemovalIsHeldForAnInboxsKeys(t *testing.T) {
 	// the loss is agreed to, and the person's key is still asked for
 	if _, err := world.running.RemoveMember(ctx, &agreed, nil, deny); !errors.Is(err, sidecar.ErrSidecarActPresence) || asked != 1 || denied != 0 {
 		t.Fatalf("without the person's key, asked for %d times, the server denied %d times: %v", asked, denied, err)
+	}
+	// the page's word on the loss counts for nothing: the sheet names the inbox and what becomes of it
+	if !strings.Contains(said, "member="+world.sam.String()) || !strings.Contains(said, "inbox_keys="+sidecar.HarnessSaveWordInboxGroup+"\ninbox_keys="+inboxId.String()+"\ninbox_keys=") {
+		t.Errorf("the sheet says %q", said)
 	}
 	world.running.SetHarnessSavePresence(nil)
 	if _, err := world.running.RemoveMember(ctx, &agreed, nil, deny); err != nil || denied != 1 {

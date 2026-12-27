@@ -209,7 +209,7 @@ func (self *Sidecar) fileMentionCard(ctx context.Context, args FileOpenArgs) (*F
 	if !ok {
 		return nil, errHarnessDesignNotAllowed
 	}
-	settings := DefaultFileEditorSettings()
+	settings := self.fileEditorSettings()
 	var card *FileCard
 	switch key.scope.where {
 	case 1:
@@ -402,7 +402,7 @@ func (self *Sidecar) fileRemovedMention(ctx context.Context, repo *EvsRepo, targ
 		return card, nil
 	}
 	card.Size = info.Size
-	card.Preview = fileEditorDecode(out.buffer.Bytes(), settings).preview(settings)
+	card.Preview = settings.preview(name, out.buffer.Bytes())
 	if _, _, err := target.authorize(ctx, name, false); err != nil {
 		return nil, err
 	}

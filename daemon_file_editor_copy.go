@@ -91,7 +91,7 @@ func (self *Sidecar) fileMakeCopy(ctx context.Context, id string, pid int) (*Fil
 	if session.mine != nil {
 		data = session.mine
 	}
-	if fileEditorDecode(data, session.settings).reason != "" {
+	if fileKindIsBinary(session.settings.kind(session.base.path, data)) || fileEditorDecode(data, session.settings).reason != "" {
 		return nil, ErrFileEditorReadOnly
 	}
 	vault, err := self.personDrafts(session.settings)

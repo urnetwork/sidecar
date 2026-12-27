@@ -74,7 +74,8 @@ func TestGrokEachRequestNamesUrnetwork(t *testing.T) {
 			t.Fatalf("missing referrer at %s", request.Path)
 		}
 	}
-	if count != 3 {
+	// the metadata, the code, one poll and the signing keys
+	if count != 4 {
 		t.Fatalf("saw %d application requests", count)
 	}
 }

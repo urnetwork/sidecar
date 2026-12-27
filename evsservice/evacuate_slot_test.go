@@ -4,7 +4,7 @@
 //
 //	rows   one dead record per row of 14.2.5, with the delete switched on: a slot absent at the HEAD, one of another
 //	       statement's origin, one of none, a re-seeded one, the record's own settled, which goes, and its own
-//	       unsettled, which stays; with the switch off, as it is in this release, every slot stays, counted. A hold
+//	       unsettled, which stays; while the run may delete none, every slot stays, counted. A hold
 //	       keeps the record's own slot, an object stored between the HEAD and the DELETE answers 412 and stays, and
 //	       a HEAD the store does not answer leaves the minute waiting. FS-8's clause as 14.8 amends it: the dead
 //	       records' own slots are gone at 26 h, and a slot a dead record listed and did not create stands
@@ -33,6 +33,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -114,13 +115,15 @@ func (self *pushFixture) requireSlotReadBack(named map[uint64]sidecar.EvsTokenPa
 
 // An evacuation fixture with the delete of a dead record's own slots on, as every release runs it.
 func newSlotEvacuateFixture(t *testing.T) *evacuateFixture {
-	return newEvacuateFixture(t, func(settings *EvacuatorSettings) { settings.DeleteDeadSlots = true })
+	fixture := newEvacuateFixture(t, func(settings *EvacuatorSettings) { settings.DeleteDeadSlots = true })
+	fixture.format2 = &testFormat2Gate{purge: sidecar.Format2On}
+	return fixture
 }
 
 // A new evacuator whose run calls atStep at each step, nil calling nothing, with no kill of the fixture's.
 func (self *evacuateFixture) evacuatorWith(atStep func(name string, key string) error) *Evacuator {
 	self.t.Helper()
-	evacuator, err := NewEvacuator(self.host.ServiceHost(), &EvacuatorDeps{Settings: self.settings, EvsSettings: self.settings2(), atStep: atStep})
+	evacuator, err := NewEvacuator(self.host.ServiceHost(), &EvacuatorDeps{Settings: self.settings, EvsSettings: self.settings2(), Format2: self.format2, atStep: atStep})
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -235,6 +238,71 @@ func TestEvacuationKeepsEveryDeadRecordsSlotWhileTheDeleteIsOff(t *testing.T) {
 		if step == BarrierEvacuateSlotHeadBefore {
 			t.Fatal("a slot was HEADed with the delete off")
 		}
+	}
+}
+
+// No dead record's slot is judged or deleted on a cluster whose build has not passed the suite, nor while the live brake
+// `format2.deletes` is closed: each stays, counted kept, and none is HEADed.
+func TestEvacuationKeepsEveryDeadRecordsSlotWithoutTheProofOrTheBrakeOpen(t *testing.T) {
+	for name, closed := range map[string]func(fixture *evacuateFixture){
+		"the build hasn't passed": func(fixture *evacuateFixture) { fixture.host.Blobs.SetSettlePassed("meta-1", false) },
+		"the brake is closed":     func(fixture *evacuateFixture) { fixture.format2 = &testFormat2Gate{purge: sidecar.Format2Observe} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newSlotEvacuateFixture(t)
+			rows := fixture.putSlotRows(t)
+			closed(fixture)
+			fixture.requireEvacuated(func(result *EvacuationResult) bool {
+				return result.DeadCount == len(rows) && result.SlotKeptCount == len(rows) && result.SlotDeletedCount == 0 && result.SlotAbsentCount == 0
+			})
+			for _, row := range rows {
+				if _, origin, _, found := fixture.slotObject(row.slotId); row.planted && !row.late && (!found || origin != row.origin) {
+					t.Fatalf("%s: found %t under %+v", row.label, found, origin)
+				}
+			}
+			if slices.Contains(fixture.steps, BarrierEvacuateSlotHeadBefore) {
+				t.Fatal("a slot was HEADed")
+			}
+		})
+	}
+}
+
+// The brake closed, or the build's proof gone, in a running pass, after a slot was judged and before its DELETE issues:
+// the slot stays, counted kept.
+func TestEvacuationKeepsASlotOnceTheBrakeClosesInTheRun(t *testing.T) {
+	for name, closeIn := range map[string]func(fixture *evacuateFixture, gate *testFormat2Gate){
+		"the brake": func(_ *evacuateFixture, gate *testFormat2Gate) {
+			gate.stateLock.Lock()
+			defer gate.stateLock.Unlock()
+			gate.purge = sidecar.Format2Observe
+		},
+		"the proof": func(fixture *evacuateFixture, _ *testFormat2Gate) {
+			fixture.host.Blobs.SetSettlePassed("meta-1", false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newSlotEvacuateFixture(t)
+			gate := &testFormat2Gate{purge: sidecar.Format2On}
+			fixture.format2 = gate
+			fixture.commit("committed")
+			slotId, _, body := checkTestSlot(t, "braked")
+			plan := fixture.plan()
+			fixture.createWithSlot(plan, checkTestPath("braked"), slotId, body)
+			_, own := fixture.bodyAndOrigin(plan)
+			fixture.putBatch(1, fixture.unposted(plan))
+			fixture.plantSlot(slotId, body, own)
+			fixture.age()
+			result, err := fixture.evacuatorWith(func(step string, _ string) error {
+				if step == BarrierEvacuateSlotDeleteBefore {
+					closeIn(fixture, gate)
+				}
+				return nil
+			}).Run(fixture.ctx, "meta-1")
+			if err != nil || result.SlotKeptCount != 1 || result.SlotDeletedCount != 0 || result.HasBatches {
+				t.Fatalf("result %+v %v", result, err)
+			}
+			fixture.requireSlotOrigin(slotId, body, own)
+		})
 	}
 }
 

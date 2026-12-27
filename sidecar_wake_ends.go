@@ -430,12 +430,8 @@ func (self *wakeEndsEvsVault) write(ctx context.Context, sidecarId Id, content [
 	if err != nil {
 		return err
 	}
-	versioning := EvsVersioningKeepSetting
-	if repo.Client().Format2Admitted() {
-		versioning = EvsVersioningOff
-	}
 	_, err = repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-		Path: wakeEndsPath(sidecarId), Content: bytes.NewReader(content), Options: &EvsWriteOptions{Versioning: versioning},
+		Path: wakeEndsPath(sidecarId), Content: bytes.NewReader(content), Options: &EvsWriteOptions{Versioning: EvsVersioningOff},
 	}}})
 	return err
 }

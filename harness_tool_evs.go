@@ -169,6 +169,7 @@ var errHarnessEvsPrefixRules = map[string]error{
 	"unavailable": errors.New("EVS_PREFIX_RULE (unavailable): the version the rules allow is gone from evs and this device holds no copy"),
 	"base":        errors.New("EVS_PREFIX_RULE (base): a new shared branch holds a file outside this device's prefixes"),
 	"tag":         errors.New("EVS_PREFIX_RULE (tag): a tag reaches a file outside this device's prefixes"),
+	"merge":       errors.New("EVS_PREFIX_RULE (merge): the merge brings files into this shared branch that this device may not change there: push it as a new branch or to a branch of your own, or merge this branch into main"),
 }
 
 // Registers the six tools.

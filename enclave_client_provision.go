@@ -331,19 +331,13 @@ type EnclaveProviderAnswer struct {
 	None bool `json:"none"`
 	// the person's own agents' enclave takes templates, whatever None says of imports
 	Templates bool `json:"templates,omitempty"`
-	// a skill or a program can be imported, which no release can yet (ImportsProvided): until one can, None says it
+	// a skill or a program can be imported (ImportsProvided)
 	Imports bool `json:"imports,omitempty"`
 }
 
 // What an app asks before it offers to install a template or an import (DESIGN-UI D-UI-131).
 func (self *Sidecar) EnclaveProvider() *EnclaveProviderAnswer {
 	return &EnclaveProviderAnswer{None: self.NoEnclaveProvider(), Templates: self.TemplatesProvided(), Imports: self.ImportsProvided()}
-}
-
-// Whether this device can import a skill or a program into an enclave of its own. No release has a provider that fills
-// one yet (programImportProvisionSource).
-func (self *Sidecar) ImportsProvided() bool {
-	return false
 }
 
 // Whether nobody provides an enclave for an import to this device yet: exactly while EnclaveClientSettings.Provision is

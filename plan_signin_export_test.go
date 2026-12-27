@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// Keep fixture clients and the only opt-in to sign-in in the test binary.
+// Sign-ins and ends of a test's device, over fixture clients alone.
 package sidecar
 
 import (
@@ -20,7 +20,6 @@ func (self *PlanDeviceForTest) TestSignin(settings *PlanSettings, clock Clock, e
 	signin, err := newPlanSignin(&planSigninArgs{
 		Store: self.Plans, Settings: settings, Http: self.Renewal.http, Clock: clock,
 		ApprovalCapable: device.Connector.approvalCapable,
-		Notes:           func() (SidecarStore, error) { return device.Notes, nil },
 		Disclosures:     func() (PlanConnectDisclosure, error) { return device.world.disclosures, nil },
 	})
 	if err != nil {
@@ -41,23 +40,6 @@ func (self *ConnectDeviceForTest) FailVaultForTest(err error) {
 		return
 	}
 	self.repos.failReads(func(repoId Id) error { return err })
-}
-
-// Another device of the person's is making a repo of theirs: this device's first count reads of it find its key still on
-// its way, and the store's waits for it run on clock. Answers how many reads it has had.
-func (self *PlanDeviceForTest) HalfMadeRepoForTest(count int, clock Clock) (reads func() int) {
-	made, readCount := self.Device.world.world.newRepo(self.Device.world.Member), 0
-	self.Plans.connections.clock = clock
-	self.Device.repos.failReads(func(repoId Id) error {
-		if repoId != made {
-			return nil
-		}
-		if readCount += 1; readCount <= count {
-			return ErrGkmKeyMissing
-		}
-		return nil
-	})
-	return func() int { return readCount }
 }
 
 // Runs then once this device's next Leave has held the person's logins against what it showed them, before it ends them.

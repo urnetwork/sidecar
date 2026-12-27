@@ -153,7 +153,8 @@ func searchHitOf(hit *searchRankedHit) SearchHit {
 		result.DocKind = int(hit.row.docKind)
 		result.Tainted = hit.row.flags&indexRowTainted != 0
 		result.Outside = hit.row.flags&indexRowOutside != 0
-		result.Cut = hit.row.flags&indexRowInexact != 0
+		result.inexact = hit.row.flags&indexRowInexact != 0
+		result.Cut = result.inexact
 		for field := indexFieldSubject; field <= indexFieldLast; field += 1 {
 			result.Cut = result.Cut || hit.row.flags&indexRowCutFlag(field) != 0
 		}

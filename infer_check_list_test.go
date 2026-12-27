@@ -68,7 +68,6 @@ func TestInferCatalogListReadsTheAcknowledgmentsOnce(t *testing.T) {
 	})
 	path := &planPath{settings: DefaultPlanSettings(), infer: world.settings, checker: world.checker.(*inferSourceChecker),
 		store: func() (*PlanStore, error) { return desktop.plans, nil }}
-	path.settings.SignInOn = true
 	rows := path.planLoginEntries(&planSelection{path: path, repoId: saved.RepoId, version: testPlanPolicyVersion}, definitions.Get(PlanIdGrok), current)
 	catalog, err := newInferCatalog(rows, nil, "", world.settings)
 	if err != nil {

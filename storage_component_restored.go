@@ -115,13 +115,18 @@ func (self *StorageStateRecord) storeDirectoryGenesis(genesisSha256 []byte) []by
 	return nil
 }
 
-// The store a move is bringing whole into the device identity names, nil for none (StoreArriving).
+// The store a move is bringing whole into the device identity names, nil for none: StoreArriving, and StoreHome from the
+// person's yes on, whose copy begins before the source stops anything.
 func (self *StorageStateRecord) arrivingAt(identity *SidecarIdentity) *storageStateStoreRef {
-	if self == nil || self.StoreArriving == nil || identity == nil || self.StoreArriving.HolderId == nil ||
-		*self.StoreArriving.HolderId != identity.SidecarId {
+	if self == nil || identity == nil {
 		return nil
 	}
-	return self.StoreArriving
+	for _, arriving := range []*storageStateStoreRef{self.StoreArriving, self.StoreHome} {
+		if arriving != nil && arriving.HolderId != nil && *arriving.HolderId == identity.SidecarId {
+			return arriving
+		}
+	}
+	return nil
 }
 
 // Whether the restored store is the one this device's clients use.

@@ -606,6 +606,10 @@ enum MessageType {
   ENCLAVE_SETTINGS = 0x1408; ENCLAVE_SETTINGS_RESULT = 0x1409; // DESIGN-COMPUTE.md §11.7's steps in the
                                               // person's own cloud; peer RPC, the device that made B sending
                                               // the admitted incarnation its settings sealed to P (QD-1543)
+  GIT_HOST = 0x140B; GIT_HOST_RESULT = 0x140C; // DESIGN-COMPUTE.md §57; peer RPC on the control class too, an
+                                              // agents' enclave asking a device of its sponsor (git_host.proto)
+  STORAGE_COPY = 0x140D; STORAGE_COPY_RESULT = 0x140E; // §11.13; peer RPC between a network's own devices about the
+                                              // full copies of its storage; JSON
   TLS_EDGE_OPEN = 0x1501; TLS_HINT = 0x1502;  // §13; StreamOpen metadata; push tls
   TLS_CHARGE_BIND = 0x1503; TLS_CHARGE_BIND_RESULT = 0x1504; // §13.7; RPC listener to tlsedge (owner decision 812)
   SMTP_PREAMBLE = 0x1601; SMTP_PREAMBLE_RESULT = 0x1602; SMTP_OUTCOME = 0x1603; // §14; stream to smtpedge, the
@@ -641,7 +645,9 @@ enum SignedType {
   // 0x11xx §8 acl statements, GrantActivate: 0x1101 to 0x110F in §8.8's row order, then 0x1110
   //   ApprovalDelivery (§16.8; owner decision 447) and 0x1111 RepoPrefixRules
   // 0x12xx §7 config records and log statements: 0x1201 to 0x1215 in §7.9's row order, then
-  //   SIGNED_ROLE_RIGHTS 0x1216 (7.5's RoleRights; purpose authority)
+  //   SIGNED_ROLE_RIGHTS 0x1216 (7.5's RoleRights; purpose authority), SIGNED_ROLE_FOLLOW 0x1217 and
+  //   SIGNED_ROLE_LEAVE 0x1218 (auth.proto's RoleFollow and RoleLeave; purpose authority), and SIGNED_MEMBER_ACT 0x1219
+  //   (config.proto's MemberAct, for api alone and never in the log; purpose member-act)
   // 0x13xx §10: SIGNED_GEN_ROTATE 0x1301, SIGNED_READER_KEY 0x1302, SIGNED_READER_WRAP 0x1303,
   //   SIGNED_DELEGATION_WRAP 0x1304, SIGNED_GROUP_FORM 0x1305 (purpose group-form), SIGNED_UR_MLS_CREDENTIAL
   //   0x1306 (purpose mls-credential; §10.4)
@@ -664,7 +670,7 @@ enum SignedType {
   //   SIGNED_HUMAN_INPUT = 0x180C (purpose human-input, QD-2000), local only. Leave 0x180B withdrawn
   //   (QD-1642). This statement adds no record kind or RPC.
   // 0x19xx §17: 17.8's statements 0x1901-0x1907 (purpose bridge), WindowDelegation 0x1908 and ShareCert
-  //   0x1909 (window-delegation)
+  //   0x1909 (window-delegation); SIGNED_SHARE_STATEMENT 0x190A (share_statement.proto's; purpose bridge)
 }
 ```
 

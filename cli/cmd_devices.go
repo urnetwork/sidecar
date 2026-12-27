@@ -149,6 +149,9 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if device.AdmittedAtMs != 0 {
 			notes = append(notes, "admitted "+time.UnixMilli(device.AdmittedAtMs).UTC().Format(time.RFC3339))
 		}
+		if letIn := urDeviceLetIn(device.LetIn); letIn != "" {
+			notes = append(notes, letIn)
+		}
 		if device.LastChangeMs != 0 {
 			notes = append(notes, "last change "+time.UnixMilli(device.LastChangeMs).UTC().Format(time.RFC3339))
 		}
@@ -364,12 +367,20 @@ func urPrintRevokeLoses(tty io.Writer, loses *sidecar.DaemonDeviceRevokeLoses, h
 // What a removal ends beside the device's Sidecar, in the words every app has for it (owner decision 1592), where the
 // plan says so.
 func urPrintRevokeSignOut(tty io.Writer, plan *sidecar.DaemonDeviceRevokePlan) {
-	switch plan.SignOut {
-	case sidecar.DeviceSignOutEnds:
-		fmt.Fprintln(tty, "  It's also signed out of URnetwork. Its VPN and providing stop until you sign in there again.")
-	case sidecar.DeviceSignOutUnless:
-		fmt.Fprintln(tty, "  It's also signed out of URnetwork, unless you've set up Sidecar there again. Its VPN and providing then stop until you sign in there again.")
+	if words := urSignOutWords(plan.SignOut); words != "" {
+		fmt.Fprintln(tty, "  "+words)
 	}
+}
+
+// The words for a DeviceSignOut* value, also where another question's yes removes a lost device; "" for nothing to say.
+func urSignOutWords(signOut string) string {
+	switch signOut {
+	case sidecar.DeviceSignOutEnds:
+		return "It's also signed out of URnetwork. Its VPN and providing stop until you sign in there again."
+	case sidecar.DeviceSignOutUnless:
+		return "It's also signed out of URnetwork, unless you've set up Sidecar there again. Its VPN and providing then stop until you sign in there again."
+	}
+	return ""
 }
 
 // What a plan's rows of moved repos mean, after them: the revocation is not held for them, since each minute a lost device

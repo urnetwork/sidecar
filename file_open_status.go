@@ -65,8 +65,11 @@ func (self *Sidecar) fileEditorStatus(ctx context.Context, id string) (*FileEdit
 		return result, nil
 	}
 	if session.conflict != nil {
-		merged := fileEditorMerge(base.data, session.mine, session.conflict.data)
-		result = session.result("conflict", session.conflict, merged.Content)
+		content := session.conflict.data
+		if !fileKindIsBinary(session.settings.kind(session.conflict.path, content)) {
+			content = fileEditorMerge(base.data, session.mine, content).Content
+		}
+		result = session.result("conflict", session.conflict, content)
 		result.SessionId = id
 		result.EditByteCount = session.settings.EditByteCount
 		return result, nil

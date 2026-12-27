@@ -569,7 +569,7 @@ func (self *Sidecar) checkStorageBackExport(ctx context.Context, picked StorageF
 		if err != nil {
 			return errors.Join(errStorageBackAway, err)
 		}
-		if err := storageBackOwnChain(state, offer); err != nil {
+		if err := storageBackOwnChain(state, offer); err != nil && !storageBackIsCopy(picked) {
 			return err
 		}
 	}
@@ -796,9 +796,9 @@ func (self *Sidecar) StorageBringBackPage(ctx context.Context) (*StorageBringBac
 	if err != nil {
 		return nil, err
 	}
-	back := self.storageBack()
+	back, copyAhead := self.storageBack(), storagePagesLocal != nil && self.keepsStorageCopyAhead()
 	back.stateLock.Lock()
-	page := &StorageBringBackPage{Parts: []*StorageBringBackPart{}, Error: back.problem, FreeByteCount: -1}
+	page := &StorageBringBackPage{Parts: []*StorageBringBackPart{}, Error: back.problem, FreeByteCount: -1, CanPickCopy: copyAhead}
 	if back.work != nil {
 		page.Stage = back.work.stage
 	}
@@ -937,6 +937,20 @@ func (self *Sidecar) ActOnStorageBringBack(ctx context.Context, act *StorageBrin
 	running := back.running()
 	isBringing := running == StorageBringBackBringing || record.Step == storageBackStepBringing
 	switch act.Act {
+	case StorageBringBackActCheckCopy:
+		if isBringing {
+			return errStorageBackMoving
+		}
+		if err := self.checkStorageBackOther(record); err != nil {
+			return err
+		}
+		if storagePagesLocal == nil || !self.keepsStorageCopyAhead() {
+			return errStorageCopyNone
+		}
+		back.stop()
+		if !self.runStorageBack(StorageBringBackChecking, func(ctx context.Context) error { return storagePagesLocal.checkCopy(self, ctx) }) {
+			return errStorageBackAway
+		}
 	case StorageBringBackActCheck:
 		if isBringing {
 			return errStorageBackMoving

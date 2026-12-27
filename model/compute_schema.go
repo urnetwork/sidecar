@@ -551,7 +551,8 @@ func ComputeLedgerMigrations() []*operator.Migration {
 	steps = append(steps, computeStorageDeleteMigrations()...)
 	steps = append(steps, computeTierStoreSidecarMigrations()...)
 	steps = append(steps, computeOtherPlanMigrations()...)
-	return append(steps, computeCreditClosedMigrations()...)
+	steps = append(steps, computeCreditClosedMigrations()...)
+	return append(steps, computeMonthlyStartMigrations()...)
 }
 
 // Which sidecar's app reported the store purchase a tier stands on (§48.6, TIER-2), after every earlier step: another

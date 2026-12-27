@@ -36,6 +36,9 @@ const (
 	EvsQueueWaitsLocked EvsQueueWaits = "locked"
 )
 
+// Where a join stands (StorageJoinPage.Stage).
+type StorageJoinPageStage string
+
 // Where a network's content lives, as this device sees it (owner decision 816), which §18.5's Storage().Status() also
 // answers. Exactly §5.4's.
 type SidecarStorageState struct {
@@ -189,6 +192,9 @@ type SidecarStorageState struct {
 	// The network keeps its own storage, so a person may have further devices keep full copies of it, and how many do.
 	CopiesOffered bool
 	Copies        int
+	// this device has a full copy with something that the storage doesn't have. Its page is then this person's too, though they
+	// are no Owner any more: only they can delete it
+	CopyStays bool
 }
 
 // The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and
@@ -339,6 +345,8 @@ type sidecarStorageDevice struct {
 	moves       any
 	moveVersion atomic.Int64
 	metered     *bool
+	// the repos that our servers deleted after a plan's end (evs_repo_ended.go)
+	ended evsEndedRepos
 }
 
 // Adds source under name, a track's own ("service", "cache", "queue", ...), after the ones already there; the answer

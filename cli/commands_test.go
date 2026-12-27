@@ -253,6 +253,8 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli.settings.KeptCountRetryWait = 0
 	cli.settings.ApprovalSeenWait = 0
 	cli.settings.ApprovalSeenInterval = time.Millisecond
+	// a test of its own reads an invitation (cmd_login_invite_review_test.go)
+	cli.reviewInvite = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (bool, error) { return true, nil }
 	// no test reads the embedded host table or dials a host it names
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error { return errors.New("no service urls in this test") }
 	cli.hostList = func() (*sidecar.SidecarHostList, error) { return nil, errors.New("no host table in this test") }
@@ -1069,7 +1071,7 @@ func TestLogoutAsksForTheStorageItDeletes(t *testing.T) {
 		{name: "json", storage: own, args: []string{"--json"}, lines: []string{"y", "y"}, failed: true, says: []string{`"logged_out":false`, `"state":"own"`, "--delete-storage"}},
 		{name: "the other flag", storage: own, args: []string{"--keep-unreadable-storage"}, lines: []string{"y", "y"}, failed: true, says: []string{"--delete-storage"}},
 		{name: "json, the flag", storage: own, args: []string{"--json", "--delete-storage"}, out: true, says: []string{`"logged_out":true`}},
-		{name: "shared", storage: shared, lines: []string{"y", "y"}, failed: true, says: []string{"old laptop", awayId.String(), personId.String(), "isn't possible yet"}},
+		{name: "shared", storage: shared, lines: []string{"y", "y"}, failed: true, says: []string{"old laptop", awayId.String(), personId.String(), "ur storage move"}},
 		{name: "shared, the flag", storage: shared, args: []string{"--delete-storage"}, failed: true, says: []string{"old laptop"}},
 		{name: "shared, the other flag", storage: shared, args: []string{"--keep-unreadable-storage"}, failed: true, says: []string{"old laptop"}},
 		{name: "unreadable, a no", storage: unread, lines: []string{"n"}, says: []string{"It stays here", "nothing changed"}},

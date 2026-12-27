@@ -110,8 +110,8 @@ const (
 	ConnectionStateRemoved ConnectionState = "removed"
 	// A plan's alone (§30.6): the company answered its limit, and the login waits until the time it gave (§30.9).
 	ConnectionStateLimited ConnectionState = "limited"
-	// A plan's alone (§30.6): the company does not let the account's tier in (a 403 at renewal, plan_not_allowed), so
-	// the login is kept unused and no one is asked to sign in again.
+	// A plan's alone (§30.6): the company does not let the account's plan in, or takes no sign-in from this app, so the
+	// login is kept unused and no one is asked to sign in again.
 	ConnectionStateOff ConnectionState = "off"
 )
 
@@ -127,7 +127,7 @@ const (
 	ConnectionReasonRefreshLost ConnectionReason = "refresh_lost"
 	// invalid_client, unauthorized_client, deleted_client or a provider's notice: the client itself was refused.
 	ConnectionReasonClientRefused ConnectionReason = "client_refused"
-	// A plan's renewal answered that the account's tier is not let in (§30.3's 403, plan_not_allowed).
+	// The company does not let the account's plan be used outside its own apps (plan_not_allowed).
 	ConnectionReasonNotAllowed ConnectionReason = "not_allowed"
 )
 
@@ -164,7 +164,7 @@ func (self ConnectionState) holds(reason ConnectionReason) bool {
 	case ConnectionStateSuspended:
 		return reason == ConnectionReasonClientRefused
 	case ConnectionStateOff:
-		return reason == ConnectionReasonNotAllowed
+		return reason == ConnectionReasonNotAllowed || reason == ConnectionReasonClientRefused
 	}
 	return reason == ""
 }

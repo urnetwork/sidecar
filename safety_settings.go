@@ -58,7 +58,7 @@ type SafetySettings struct {
 	// The most code points one entry's prototype may hold: 32; Unicode's longest, U+FDFA's, holds 18.
 	ConfusablesTargetMaxCodePointCount int
 	// How many times its input's size a normalized view may grow to, at any step, before the text is refused as
-	// unscorable, which asks: 16. NFKC grows a text at most 11 times (U+FDFA), and the skeletons a few.
+	// unscorable, which asks: 16. NFKC grows a text at most 11 times (U+FDFA), and the look-alikes a few.
 	NormalizeGrowthMaxFactor int
 	// How many passes of the view's steps the normalizer runs to reach the view that its steps leave unchanged: 4. Two
 	// reach it for any text Unicode's own data gives; a text still changing after these is refused as unscorable.

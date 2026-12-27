@@ -5,15 +5,19 @@
 // makes the key and lists it, and neither stores nor is sent the name.
 //
 //	write   an Owner's or Admin's device, the person having confirmed it: the head is saved and named by a base as any
-//	        config change is. An empty name removes one, as revoking the key does
+//	        config change is. An empty name removes one
+//	device  a pre-approved key's name stands beside the Delegation that its devices were let in by, so that each of them
+//	        shows it, and keeps it once the key has ended (device_let_in.go)
 //	bound   a name is a line of text a person reads, never an authorization input. The table keeps the newest
 //	        MaxCount keys: an id starts with its key's creation time, so the oldest go first, whose keys have long expired
 
 package sidecar
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -74,9 +78,36 @@ func (self *ConfigHead) AuthKeyNames() (map[Id]string, error) {
 	return names, nil
 }
 
-// This head with authKeyId named name, or unnamed for an empty one; every other name and file kept. The head itself
-// where that is what it holds.
-func (self *ConfigHead) withAuthKeyName(authKeyId Id, name string, settings *ConfigAuthKeyNameSettings) (*ConfigHead, error) {
+// An auth key as the network's config names it.
+type AuthKeyNamed struct {
+	Name string
+	// The Delegation that a pre-approved key's devices are let in by, nil for any other key.
+	DelegationId []byte
+}
+
+// The auth keys that AuthKeyNames shows, each with its Delegation.
+func (self *ConfigHead) authKeysNamed() (map[Id]*AuthKeyNamed, error) {
+	names, err := self.AuthKeyNames()
+	if err != nil {
+		return nil, err
+	}
+	table, err := self.Names()
+	if err != nil {
+		return nil, err
+	}
+	named := map[Id]*AuthKeyNamed{}
+	for _, row := range table.GetAuthKeys() {
+		authKeyId := configIdOrZero(row.GetAuthKeyId())
+		if name := names[authKeyId]; name != "" {
+			named[authKeyId] = &AuthKeyNamed{Name: name, DelegationId: bytes.Clone(row.GetDelegationId())}
+		}
+	}
+	return named, nil
+}
+
+// This head with authKeyId named name, or unnamed for an empty one; every other name and file kept. delegationId is a
+// pre-approved key's, nil for what the head holds of it. The head itself where that is what it holds.
+func (self *ConfigHead) withAuthKeyName(authKeyId Id, delegationId []byte, name string, settings *ConfigAuthKeyNameSettings) (*ConfigHead, error) {
 	table, err := self.Names()
 	if err != nil {
 		return nil, err
@@ -85,17 +116,31 @@ func (self *ConfigHead) withAuthKeyName(authKeyId Id, name string, settings *Con
 	if err != nil {
 		return nil, err
 	}
-	if held[authKeyId] == name {
-		return self, nil
-	}
-	delete(held, authKeyId)
-	if name != "" {
-		held[authKeyId] = name
-	}
 	edited := proto.Clone(table).(*protocol.ConfigNameTable)
 	edited.AuthKeys = nil
-	for keyId, keyName := range held {
-		edited.AuthKeys = append(edited.AuthKeys, &protocol.ConfigAuthKeyName{AuthKeyId: keyId.Bytes(), Name: keyName})
+	heldDelegationId := []byte(nil)
+	for _, row := range table.GetAuthKeys() {
+		switch keyId := configIdOrZero(row.GetAuthKeyId()); {
+		case held[keyId] == "":
+			// no release shows it
+		case keyId == authKeyId:
+			heldDelegationId = row.GetDelegationId()
+		default:
+			edited.AuthKeys = append(edited.AuthKeys, &protocol.ConfigAuthKeyName{
+				AuthKeyId: keyId.Bytes(), Name: held[keyId], DelegationId: bytes.Clone(row.GetDelegationId()),
+			})
+		}
+	}
+	if len(delegationId) == 0 {
+		delegationId = heldDelegationId
+	}
+	if held[authKeyId] == name && bytes.Equal(delegationId, heldDelegationId) {
+		return self, nil
+	}
+	if name != "" {
+		edited.AuthKeys = append(edited.AuthKeys, &protocol.ConfigAuthKeyName{
+			AuthKeyId: authKeyId.Bytes(), Name: name, DelegationId: bytes.Clone(delegationId),
+		})
 	}
 	slices.SortFunc(edited.AuthKeys, func(a *protocol.ConfigAuthKeyName, b *protocol.ConfigAuthKeyName) int {
 		return cmp.Compare(string(a.GetAuthKeyId()), string(b.GetAuthKeyId()))
@@ -116,11 +161,26 @@ func (self *Sidecar) AuthKeyNames() (map[Id]string, bool) {
 	return names, err == nil
 }
 
+// AuthKeyNames, each with the Delegation that its devices are let in by.
+func (self *Sidecar) AuthKeysNamed() (map[Id]*AuthKeyNamed, bool) {
+	_, head, ok := self.computeConfigHead()
+	if !ok {
+		return nil, false
+	}
+	named, err := head.authKeysNamed()
+	return named, err == nil
+}
+
 // Names authKeyId for everyone who reads the network's config, or removes its name for an empty one: a person's
 // confirmed act on an Owner's or Admin's device, done once the base naming the head is published. The name goes into
 // the encrypted head alone. ErrSidecarActMode for any other origin, ErrConfigAuthKeyNameInvalid,
 // ErrServiceSettingsSigner's refusal for a device that is no admin's, and the writer's own errors.
 func (self *Sidecar) SetAuthKeyName(ctx context.Context, authKeyId Id, name string, origin SidecarActOrigin) error {
+	return self.SetPreApprovedAuthKeyName(ctx, authKeyId, nil, name, origin)
+}
+
+// SetAuthKeyName for a pre-approved key, whose devices show the name by their Delegation, delegationId.
+func (self *Sidecar) SetPreApprovedAuthKeyName(ctx context.Context, authKeyId Id, delegationId []byte, name string, origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
@@ -129,7 +189,7 @@ func (self *Sidecar) SetAuthKeyName(ctx context.Context, authKeyId Id, name stri
 	if err != nil {
 		return err
 	}
-	if authKeyId == (Id{}) {
+	if authKeyId == (Id{}) || len(delegationId) != 0 && len(delegationId) != sha256.Size {
 		return fmt.Errorf("%w: no auth key", ErrConfigAuthKeyNameInvalid)
 	}
 	authority, ok := self.authority().(*ConfigAuthority)
@@ -152,7 +212,7 @@ func (self *Sidecar) SetAuthKeyName(ctx context.Context, authKeyId Id, name stri
 		return errors.New("no config writer runs for this network on this device")
 	}
 	_, err = writer.SaveHead(ctx, func(head *ConfigHead) (*ConfigHead, error) {
-		return head.withAuthKeyName(authKeyId, name, settings)
+		return head.withAuthKeyName(authKeyId, delegationId, name, settings)
 	})
 	if errors.Is(err, ErrConfigWriterNothing) {
 		// the config names it so already

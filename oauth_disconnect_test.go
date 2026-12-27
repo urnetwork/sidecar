@@ -712,6 +712,50 @@ func TestDisconnectServiceNoLongerListed(t *testing.T) {
 	}
 }
 
+// The listing goes again by itself while it fails. The person hears of a connection to replace once for each device they
+// lost, however many tries another list of the same device or the next lost device's takes.
+func TestLostDevicesOfferReplaceOnceThroughFailedTries(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	ctx := testConnectContext(t)
+	id := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	first, second := connect.world.Device(nil), connect.world.Device(nil)
+	connect.share(id, desktop, first)
+	connect.share(id, desktop, second)
+	lifecycle := desktop.Lifecycle()
+	tries := func(what string, want int) {
+		t.Helper()
+		for range 3 {
+			lifecycle.Step(ctx)
+		}
+		count := 0
+		for _, event := range lifecycle.Events() {
+			if event == "connection_replace "+id.String() {
+				count += 1
+			}
+		}
+		if count != want {
+			t.Errorf("%s: the connection offered %d times, want %d", what, count, want)
+		}
+	}
+	away := errors.New("the calendar's store is away")
+	for _, device := range []*sidecar.ConnectDeviceForTest{first, second} {
+		lifecycle.FailCalendar(device, away)
+		connect.world.Revoke(device, &sidecar.ConnectRevokeArgsForTest{KeepEntries: true})
+	}
+	tries("while the first device's calendar links do not list", 0)
+	lifecycle.FailCalendar(first, nil)
+	tries("while the second's do not", 1)
+	lifecycle.FailCalendar(second, nil)
+	tries("once all lists", 2)
+	if calendars := lifecycle.CalendarRevoked(); len(calendars) != 2 {
+		t.Errorf("the calendar links listed %d times for two devices", len(calendars))
+	}
+	// taken again by a compromise's cascade: a new position, and a new offer
+	connect.world.Revoke(first, &sidecar.ConnectRevokeArgsForTest{KeepEntries: true, Compromise: true})
+	tries("after the first device is found compromised", 3)
+}
+
 // A device admitted after a revocation is asked nothing for it, and a listing whose offer could not be kept raises nothing
 // and goes again at the next wake, which offers once.
 func TestRevocationOffersOnlyFromThisDevicesAdmission(t *testing.T) {

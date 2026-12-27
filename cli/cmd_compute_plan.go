@@ -137,6 +137,11 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTiers, &sidecar.DaemonComputeParams{Network: network}, false, plans); err != nil {
 		return err
 	}
+	if tier, asked, err := urComputePlanAtRenewal(options, plans, tier); err != nil {
+		return err
+	} else if asked {
+		return runUrComputePlanAtRenewal(ctx, cli, network, plans, tier)
+	}
 	if word != "" {
 		if line := plans.Period.StoreChangeLine(); line != "" {
 			cli.printf("%s.\n", line)
@@ -219,6 +224,12 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	if plans.Period != nil {
 		cli.printf("Current period ends %s (%s)\n", time.UnixMilli(plans.Period.EndMs).UTC().Format("Jan 2, 2006"), plans.Period.Market)
+		if line := plans.Period.NextLine(); line != "" {
+			cli.printf("%s\n", line)
+			if plans.Period.Market == "stripe" {
+				cli.printf("Take that back: ur compute plan --keep\n")
+			}
+		}
 		if plans.Period.Market == "stripe" {
 			cli.printf("Its invoices, its card and its end: ur compute billing\n")
 		}

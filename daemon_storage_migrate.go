@@ -81,8 +81,8 @@ const (
 
 // The refusals' messages. None names an id or a path (I-13).
 const (
-	daemonStorageRefusedExportHosted = "a hosted network's store is URnetwork's: exporting it is not built"
-	daemonStorageRefusedExportHolder = "only the device that holds an island's store exports it"
+	daemonStorageRefusedExportHosted = "your network's storage is on our servers, so there is no store to export. To save everything as files, take everything out: ur takeout <folder>"
+	daemonStorageRefusedExportHolder = "another device holds this storage: export it there"
 	daemonStorageRefusedExportElse   = "an export of this network is running into another folder"
 )
 
@@ -270,6 +270,8 @@ type DaemonStorageMigration struct {
 	HolderPhone bool  `json:"holder_phone,omitempty"`
 	Lost        bool  `json:"lost,omitempty"`
 	LostChanges bool  `json:"lost_changes,omitempty"`
+	// What going on without it does to its app: a DeviceSignOut* value (StorageMoves.LostSignOut).
+	SignOut string `json:"sign_out,omitempty"`
 	// Each device that brings a storage in, this one first where it has a part.
 	Devices []*StorageMoveDevice `json:"devices,omitempty"`
 	// The app itself is the daemon, so the move goes on only while the app is open.
@@ -330,7 +332,7 @@ type DaemonStorageImportCheck struct {
 	ObjectCount uint64 `json:"object_count"`
 }
 
-// storage.import's reply: the check, and the refusal of what is not built (the file header). A refusal of the check
+// storage.import's reply: the check, or its refusal, as of what cannot be brought back here. A refusal of the check
 // itself carries no check.
 type DaemonStorageImportReply struct {
 	Import *DaemonStorageImportCheck `json:"import,omitempty"`

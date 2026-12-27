@@ -25,15 +25,6 @@ func testHarnessSaveFacts(text string) []*ApprovalLine {
 	return harnessSaveFact(func(facts *harnessSaveFacts) { facts.whole(HarnessSaveFactInstructions, text) })
 }
 
-// testFactTexts of each sheet.
-func testSheetTexts(sheets [][]*ApprovalLine) [][]string {
-	texts := [][]string{}
-	for _, facts := range sheets {
-		texts = append(texts, testFactTexts(facts))
-	}
-	return texts
-}
-
 // The lines as text, each value on its own: "2 role: role_admin" of the second thing.
 func testFactTexts(facts []*ApprovalLine) []string {
 	texts := []string{}
@@ -54,6 +45,15 @@ func testFactTexts(facts []*ApprovalLine) []string {
 			text = fmt.Sprintf("%d %s", line.Entry, text)
 		}
 		texts = append(texts, text)
+	}
+	return texts
+}
+
+// The texts of every sheet that a saver was shown, one entry for each.
+func testSheetTexts(sheets [][]*ApprovalLine) [][]string {
+	texts := make([][]string, 0, len(sheets))
+	for _, facts := range sheets {
+		texts = append(texts, testFactTexts(facts))
 	}
 	return texts
 }
@@ -272,6 +272,27 @@ func TestEveryTeamAccessChangeIsSaid(t *testing.T) {
 	}
 }
 
+// A role that follows a group is said with the group, whether it is one of ours or the Team's own, and one that follows none
+// any more says so.
+func TestARoleThatFollowsAGroupIsSaid(t *testing.T) {
+	view, roleId := &TeamAccessView{source: &TeamAccessSource{State: &ConfigState{}}}, NewId()
+	for _, c := range []struct {
+		change *TeamAccessProposal
+		want   []string
+	}{
+		{change: &TeamAccessProposal{Role: "admin", Follows: true, FollowGroup: "it"}, want: []string{"act: role_follows", "role: role_admin", "group: it"}},
+		{change: &TeamAccessProposal{Role: "admin", Follows: true}, want: []string{"act: role_follows", "role: role_admin", "group: not_read"}},
+		{change: &TeamAccessProposal{Role: "auditor"}, want: []string{"act: role_follows_none", "role: role_auditor", "group: none"}},
+		{change: &TeamAccessProposal{RoleId: &roleId, Follows: true, FollowGroup: "sales"}, want: []string{"act: role_follows", "own_role: " + roleId.String(), "group: sales"}},
+	} {
+		facts := &harnessSaveFacts{}
+		c.change.Change = TeamAccessChangeRoleFollow
+		if got := facts.change(view, nil, c.change); !got || !slices.Equal(testFactTexts(facts.made()), c.want) {
+			t.Errorf("says %q, not %q", testFactTexts(facts.made()), c.want)
+		}
+	}
+}
+
 // Every statement that the log takes the person's key for says what it does, without the network's policy where it names its
 // own device, person or key: a browser asks for none that doesn't. A new type has to come here or among the access view's.
 func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {
@@ -287,7 +308,7 @@ func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {
 	device, person, none := "device: studio | "+deviceId.String(), "member: "+memberId.String(), "address: not_read"
 	said := map[bridge.SignedType]bool{
 		// by the access view (TestEveryTeamAccessChangeIsSaid), and the two that carry another
-		bridge.SignedType_SIGNED_ADMIN_SET: true, bridge.SignedType_SIGNED_MEMBER_REVOKE: true, bridge.SignedType_SIGNED_ROLE_RIGHTS: true,
+		bridge.SignedType_SIGNED_ADMIN_SET: true, bridge.SignedType_SIGNED_MEMBER_REVOKE: true, bridge.SignedType_SIGNED_ROLE_RIGHTS: true, bridge.SignedType_SIGNED_ROLE_FOLLOW: true,
 		bridge.SignedType_SIGNED_SIDECAR_ADMIT: true, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL: true, bridge.SignedType_SIGNED_AUTHORITY_COSIGN: true,
 	}
 	for _, statement := range []struct {

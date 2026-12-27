@@ -62,11 +62,11 @@
 //
 // Registered for agents repos in the process's registry, its seams at their defaults: the driver identity and the
 // verified config states of the two repo clients, the destination's K_label, and its log's labels as they stand.
-// NewAgentsMerge takes other seams, and Plan answers what a merge would carry, for the engine's join step.
+// NewAgentsMerge takes other seams, and Plan answers what a merge would carry. The step that brings an agent's own repo
+// files its RepoCreate with the label AgentsMergeLabel answers, before the merge (storage_migrate_agents.go,
+// storage_second_enter.go): the default labels bind only one that the destination's log holds already.
 //
-// Incomplete: the default labels bind only a label the destination's log holds already, so a carried agent with a repo
-// refuses, or stays behind, until the engine's join step filed that repo's RepoCreate with the label AgentsMergeLabel
-// answers. Another sidecar's agent, an enclave's or a paired device's, does not come over, though D-SKILL-13 moves
+// Incomplete: another sidecar's agent, an enclave's or a paired device's, does not come over, though D-SKILL-13 moves
 // every agent's card: §20.4's readers take a card only from its own sidecar, so only that sidecar can write it again
 // in the destination. A carried status and summary age from the merge, as evs keeps no older push time for a copy; a
 // summary's older versions, its history, stay with the source; a renamed agent's messages keep its old name in their
@@ -138,8 +138,8 @@ type AgentsMergeLabels interface {
 	Label(ctx context.Context, label *AgentsMergeRepoLabel) error
 }
 
-// The labels the destination's log holds as it stands (AclState.MemberAgentRepoLabeled): no join step files one
-// (see the file header's incomplete), so a label binds only where the log folded it already, a same-id repo's.
+// The labels the destination's log holds as it stands (AclState.MemberAgentRepoLabeled): the repo's own step filed its
+// label before, so one that the log doesn't hold binds nothing.
 type agentsMergeLogLabels struct {
 	authority AgentsAuthority
 	memberId  Id
@@ -150,7 +150,7 @@ func (self *agentsMergeLogLabels) Label(ctx context.Context, label *AgentsMergeR
 	if self.authority.MemberAgentRepoLabeled(self.memberId, label.RepoId, label.LabelMac) {
 		return nil
 	}
-	return fmt.Errorf("%w: the destination's log does not bind %s's agent repo to its label, and no join step files it there",
+	return fmt.Errorf("%w: the destination's log does not bind %s's agent repo to its label, so its repo didn't come before it",
 		ErrStorageMergeRefused, label.Name)
 }
 

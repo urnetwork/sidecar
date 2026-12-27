@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"slices"
@@ -104,6 +105,11 @@ func (self *testStorageMover) ApproveSecondStorage(ctx context.Context, migratio
 
 func (self *testStorageMover) AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool) error {
 	self.act(ctx, "answer_removed_device")
+	return nil
+}
+
+func (self *testStorageMover) Cancel(ctx context.Context, migrationId Id) error {
+	self.act(ctx, "cancel")
 	return nil
 }
 
@@ -337,6 +343,72 @@ func TestAYesIsToTheDevicesThatWereShown(t *testing.T) {
 	// a second yes is one to the same move
 	if again, err := moves.Start(t.Context(), withTablet.MigrationId, SidecarActConfirmed, nil); err != nil || again.MigrationId != migration.MigrationId || len(mover.agreed) != 1 {
 		t.Fatalf("%+v, %v", again, err)
+	}
+}
+
+// What a plan or a join recorded by itself, and nobody said yes to, isn't the move that the page offers: the yes begins
+// that one, and never answers with a record that nobody goes on with.
+func TestAYesBeginsTheMoveBesideWhatWasOnlyProposed(t *testing.T) {
+	moves, mover, _ := newTestStorageMoves(t, nil)
+	thisId := NewId()
+	here := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId}
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	for _, proposed := range []*SidecarMigration{
+		{Reason: SidecarMigrationDowngrade, Whole: true, Source: hosted, Destinations: []StorageStoreRef{here}},
+		{Reason: SidecarMigrationUpgrade, Source: StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId}, Destinations: []StorageStoreRef{hosted}},
+	} {
+		proposed.MigrationId, proposed.State = NewId(), SidecarMigrationPending
+		if err := mover.engine.save(proposed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mover.set(func() { mover.look = &StorageTeamLook{} })
+	look, err := moves.Look(t.Context())
+	if err != nil || look == nil {
+		t.Fatalf("%+v, %v", look, err)
+	}
+	if _, err := moves.Resume(look.MigrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationUnknown) {
+		t.Fatalf("an offer goes on as a move: %v", err)
+	}
+	migration, err := moves.Start(t.Context(), look.MigrationId, SidecarActConfirmed, nil)
+	if err != nil || migration.MigrationId != look.MigrationId || migration.State != SidecarMigrationRunning || len(mover.agreed) != 1 {
+		t.Fatalf("%+v, %v, agreed %v", migration, err, mover.agreed)
+	}
+}
+
+// The yes to the way home takes up the record that this device made by itself as the plan ended, whatever the grace was
+// called then, and no other.
+func TestTheWayHomeTakesUpWhatThisDeviceOnlyWroteDown(t *testing.T) {
+	_, mover, _ := newTestStorageMoves(t, nil)
+	thisId := NewId()
+	genesis := sha256.Sum256([]byte("genesis"))
+	hosted := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: genesis[:]}
+	row := func(reason SidecarMigrationReason, state SidecarMigrationState, home *SidecarMigrationHome) *SidecarMigration {
+		return &SidecarMigration{
+			MigrationId: NewId(), Reason: reason, State: state, Whole: true, Home: home, Source: hosted,
+			Destinations: []StorageStoreRef{{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: genesis[:]}},
+		}
+	}
+	for _, other := range []*SidecarMigration{
+		row(SidecarMigrationStoreMoved, SidecarMigrationPending, nil), row(SidecarMigrationDowngrade, SidecarMigrationRunning, nil),
+		row(SidecarMigrationDowngrade, SidecarMigrationPending, &SidecarMigrationHome{Direction: StorageHomeFromServers}),
+	} {
+		if err := mover.engine.save(other); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found, err := storageHomeProposed(mover.engine, hosted); err != nil || found != nil {
+		t.Fatalf("%+v, %v", found, err)
+	}
+	proposed := row(SidecarMigrationLapse, SidecarMigrationPending, nil)
+	if err := mover.engine.save(proposed); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := storageHomeProposed(mover.engine, hosted); err != nil || found == nil || found.MigrationId != proposed.MigrationId {
+		t.Fatalf("%+v, %v", found, err)
+	}
+	if found, err := storageHomeProposed(mover.engine, StorageStoreRef{Mode: StorageModeHosted}); err != nil || found != nil {
+		t.Fatalf("another network's: %+v, %v", found, err)
 	}
 }
 

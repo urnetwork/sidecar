@@ -331,18 +331,11 @@ func TestPlan401RenewsOnce(t *testing.T) {
 	}
 }
 
-// Another device renews after this one read its token and before the call leaves. The call takes the newer token
-// instead of failing, and the older one never leaves.
+// Another call of the device renews the login after this one read its token and before it leaves. This one takes the newer
+// token instead of failing, and the older one never leaves.
 func TestPlanCallTakesANewerToken(t *testing.T) {
 	path := newTestPlanPath(t)
-	other := path.device(nil)
-	entry, err := path.deviceA.Plans.Get(t.Context(), sidecar.PlanIdGrok)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The other device asks for its copy of the login, and this one seals it.
-	other.Device.Sync(entry.RepoId)
-	path.deviceA.Device.Sync(entry.RepoId)
+	device := path.deviceA
 	reads := 0
 	path.router.AfterEachToken(func() {
 		reads += 1
@@ -350,17 +343,17 @@ func TestPlanCallTakesANewerToken(t *testing.T) {
 			return
 		}
 		// The router's goroutine runs this, so a failure lets the call go on to its own end.
-		shared, err := other.Renewal.PlanToken(t.Context(), sidecar.PlanIdGrok)
+		shared, err := device.Renewal.PlanToken(t.Context(), sidecar.PlanIdGrok)
 		if err != nil {
 			t.Error(err)
 			return
 		}
-		if err := other.Renewal.PlanUnauthorized(t.Context(), shared); err != nil {
+		if err := device.Renewal.PlanUnauthorized(t.Context(), shared); err != nil {
 			t.Error(err)
 			return
 		}
-		if renewed := testPlanToken(t.Context(), other); renewed.err != nil || !renewed.fresh {
-			t.Errorf("the other device's renewal: %v", renewed.err)
+		if renewed := testPlanToken(t.Context(), device); renewed.err != nil || !renewed.fresh {
+			t.Errorf("the other call's renewal: %v", renewed.err)
 		}
 	})
 	path.answer()

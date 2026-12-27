@@ -71,6 +71,8 @@ type urDelegationItem struct {
 	AgentIds       []sidecar.Id `json:"agent_ids"`
 	// For a forwarding Delegation, the sidecar it forwards for; absent for any other.
 	ForwardSidecarId *sidecar.Id `json:"forward_sidecar_id,omitempty"`
+	// It lets in what a Go app runs on, and is no auth key's.
+	GoApp bool `json:"go_app,omitempty"`
 	// The position of that sidecar's newer forwarding Delegation, which superseded this one; absent for none.
 	SupersededAt uint64 `json:"superseded_at,omitempty"`
 }
@@ -118,6 +120,7 @@ func urAdminDelegationMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						EndedAt:        state.EndedAt,
 						AdmissionsLeft: state.AdmissionsLeft,
 						AgentIds:       state.AgentIds,
+						GoApp:          state.GoApp,
 					}
 					if !state.NotAfter.IsZero() {
 						item.NotAfter = state.NotAfter.UnixMilli()
@@ -180,7 +183,11 @@ func urDelegationLine(item *urDelegationItem) string {
 	if item.EndedAt != 0 {
 		authority = fmt.Sprintf("ended at %d", item.EndedAt)
 	}
-	return fmt.Sprintf("%s  from %d  %s  %s  %d agent(s)", item.DelegationId, item.At, key, authority, len(item.AgentIds))
+	line := fmt.Sprintf("%s  from %d  %s  %s  %d agent(s)", item.DelegationId, item.At, key, authority, len(item.AgentIds))
+	if item.GoApp {
+		line += "  a Go app's"
+	}
+	return line
 }
 
 // ur admin delegations: the list, or a revoke confirmed on the terminal.

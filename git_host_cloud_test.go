@@ -355,6 +355,25 @@ func TestGitHostDeviceSigns(t *testing.T) {
 	if refusal, signature := ask(nil); refusal != "" || len(signature) == 0 {
 		t.Fatalf("the login itself: %q", refusal)
 	}
+	for name, edit := range map[string]func(request *protocol.GitHostRequest){
+		"nothing asked":              func(request *protocol.GitHostRequest) { request.Sign = nil },
+		"what is set up beside sign": func(request *protocol.GitHostRequest) { request.Read = &protocol.GitHostRead{} },
+		"a change of the list beside sign": func(request *protocol.GitHostRequest) {
+			request.Allow = &protocol.GitHostAllow{}
+		},
+	} {
+		request := proto.Clone(signs[0]).(*protocol.GitHostRequest)
+		edit(request)
+		body, err := proto.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = world.servers[world.phone.id].handle(t.Context(), &SubprotocolRequest{Peer: &SubprotocolPeerIdentity{SidecarId: world.enclaveId}, Body: body})
+		var refused *SubprotocolError
+		if !errors.As(err, &refused) || refused.Code != protocol.ErrorCode_ERR_INVALID_ARGUMENT {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	login := func(sign *protocol.GitHostSign, edit func(login *gitHostLogin)) {
 		read, err := parseGitHostLogin(sign.Data)
 		if err != nil {

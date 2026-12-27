@@ -121,7 +121,7 @@ assert D['D-BRIDGE-21'].startswith('A revocation swaps policy before'), 'BRIDGE 
 D['D-BRIDGE-21'] = "Engine order: commit, publish, close; flows register rule and policy generation before dialing and recheck before the first byte."
 # The design-defer-doc fold (2026-11-18): Q-EVS-3's prefix rules are Later (owner decision 586).
 assert Q['Q-EVS-3'][1] == "Separate repos in v0; sidecar-enforced prefix rules in v1.", 'Q-EVS-3 row moved'
-Q['Q-EVS-3'] = (Q['Q-EVS-3'][0], "Separate repos at launch; sidecar-enforced prefix rules are Later (owner decision 586).")
+Q['Q-EVS-3'] = (Q['Q-EVS-3'][0], "Sidecar-enforced prefix rules in a repo (owner decision 1593); separate repos stay the server's boundary.")
 # The dr4-late-sweep fold (2026-11-18): sockets' routes take service tokens (owner decision 588).
 assert D['D-SOCK-10'].startswith('Host the engine as server/cli/sockets with Client-class routes'), 'D-SOCK-10 row moved'
 D['D-SOCK-10'] = "Host the engine as server/cli/sockets, its routes under service tokens of audience sockets, keeping registration load off api."
@@ -747,3 +747,7 @@ D['D-EVS-83'] = ("Another Owner's device takes over a lost device's store move a
 assert 'D-CORE-29' not in D
 D['D-CORE-29'] = ("The refusal of a removed device's credential carries the one signed entry that removed it, which "
                   "the device verifies itself.")
+
+# One limit, of connected devices (the owner, 2026-12-27).
+for _q in ('Q-CORE-2', 'Q-QUOTA-4'):
+    Q[_q] = (Q[_q][0], Q[_q][1] + ' *Changed by owner decision 1515: each is a device and counts like any other.*')

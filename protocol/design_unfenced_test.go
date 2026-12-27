@@ -86,7 +86,8 @@ message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated Confi
 message ConfigNameTable { repeated ConfigName names = 1; repeated ConfigAuthKeyName auth_keys = 2; repeated ConfigRepoName repos = 3; }
 message ConfigName { bytes sidecar_id = 1; string name = 2; }
 // QD-1763's names, which §7.5 keeps under each auth key's id in the encrypted config and gives no fields.
-message ConfigAuthKeyName { bytes auth_key_id = 1; string name = 2; }
+// delegation_id names the Delegation that a pre-approved key's devices were let in by, empty for any other key.
+message ConfigAuthKeyName { bytes auth_key_id = 1; string name = 2; bytes delegation_id = 3; }
 // The repos' display names (§11.12), kept beside them and given no fields there.
 message ConfigRepoName { bytes repo_id = 1; string name = 2; }
 // plan-TEAM-config-head-format #1's tags, groups, rules, labels and resolve files, which the answers name as
@@ -152,14 +153,6 @@ message AuthKeyBundle {
 // DESIGN-COMPUTE.md §11.4's claim of tag:enclave-<id> by its first admission, which the design names without bytes, as
 // question enc-m14-01-enclave-tag-atoms' answer (QD-1531) keeps it in rows, numbered in the order written (ENC-M14-03).
 message TagClaimRow { bytes tag_id = 1; bytes member_id = 2; bool admins = 3; bytes sidecar_id = 4; uint64 at = 5; }
-// §7.5's rights of a Team's own role (owner decisions 1286, 1290, 1315), the statement and its row, whose fields the
-// design lists without numbers.
-message RoleRights {
-  StatementHeader header = 1; bytes role_id = 2; uint32 rights = 3; repeated bytes member_ids = 4; uint64 replaces_at = 5;
-}
-message RoleRightsRow {
-  bytes role_id = 1; uint32 rights = 2; repeated bytes member_ids = 3; uint64 at = 4; repeated bytes signers = 5;
-}
 // §5.5's identity binding, as plan-CORE-binding-wire #1 numbers it.
 message SidecarIdentityBinding {
   bytes network_id = 1; bytes sidecar_id = 2; bytes client_id = 3; int64 generation = 4;
@@ -185,6 +178,10 @@ message ForwardingHandOff {
   // §12.9's zones for the component's own names (owner decisions 85, 197)
   repeated string name_zones = 10;
 }
+
+// sidecar/protocol/bridge/bridge.proto
+
+// sidecar/protocol/bridge/share_statement.proto
 
 // sidecar/protocol/bridge/bridge.proto
 // §17.8's opaque BridgeState.rules as BridgeRules and its rows, numbered as BRIDGE-M4-06 first wrote them
@@ -429,8 +426,10 @@ message EvsRepoObject {
   bytes migration_id = 11; EvsStoreMode moved_to = 12;
   bytes migration_source_genesis = 13; bytes migration_witness_update = 14; uint64 moved_gkm_floor = 15;
   uint64 migration_witness_revision = 16; bytes migration_group_forms = 17; bytes migration_activation_receipt = 18;
-  bytes migration_source_cut = 19; EvsMovedFrees moved_frees = 20;
+  bytes migration_source_cut = 19; EvsMovedFrees moved_frees = 20; EvsMoveProof move_proof = 22;
 }
+// §11.13.1's move to a store of the network's own: how far the mover proved, key by key, what the destination holds
+// before the source lets the repo go, and the route that takes each run of keys. Not told in the design yet.
 message EvsRepoPlacement { string cluster_id = 1; bytes creator_sidecar_id = 2; }
 // 11.13's index row, by EVSB-M2-10's plan line: pidx/ entries and the containers they name.
 message EvsPidxEntry {
@@ -1152,11 +1151,12 @@ message ApprovalNotice {
 }
 // DESIGN-COMPUTE.md §27.6's reasons and §27.7's rules, which its fences carry as uint32s and number only clean:
 // numbered in the order the design lists them, 0 unspecified, private_data and attachment after inputs_unknown
-// (compute-plan-safe-enum-numbers, QD-1371; CO-45), then harness_run, floor and untrusted_target (QD-2129, QD-2140).
+// (compute-plan-safe-enum-numbers, QD-1371; CO-45), then harness_run, floor and untrusted_target (QD-2129, QD-2140),
+// and marked, for an act like one the person said should have been asked.
 enum AutoReason {
   AUTO_REASON_UNSPECIFIED = 0; AUTO_REASON_CLEAN = 1; AUTO_REASON_INJECTION = 2; AUTO_REASON_HIDDEN_TEXT = 3;
   AUTO_REASON_RULE = 4; AUTO_REASON_LIMIT = 5; AUTO_REASON_RUN_FLAGGED = 6; AUTO_REASON_UNAVAILABLE = 7;
-  AUTO_REASON_INPUTS_UNKNOWN = 8; AUTO_REASON_NOT_ACKNOWLEDGED = 9;
+  AUTO_REASON_INPUTS_UNKNOWN = 8; AUTO_REASON_NOT_ACKNOWLEDGED = 9; AUTO_REASON_MARKED = 10;
 }
 enum AutoRule {
   AUTO_RULE_UNSPECIFIED = 0; AUTO_RULE_OTHER_MEMBER = 1; AUTO_RULE_REACHES_PEOPLE = 2; AUTO_RULE_UNCLASSIFIED = 3;
@@ -1218,6 +1218,23 @@ message ProgramShareBody {
   uint32 audience = 13;  // 1 any URnetwork account, 2 the network's members
 }
 
+// sidecar/protocol/git_host.proto
+// DESIGN-COMPUTE.md §57: the ask of an agents' enclave to a device of its sponsor, for git on an outside host by SSH
+// (owner decisions 1146, 1147, 1593). The section does not tell of the ask yet: numbered as git_host.proto writes it.
+message GitHostRequest { string address = 1; GitHostRead read = 2; GitHostSign sign = 3; GitHostAllow allow = 4; }
+message GitHostRead { bool person_wanted = 1; }
+message GitHostSign {
+  bytes key_id = 1; bytes data = 2; string algorithm = 3; bytes host_key = 4; bytes host_signature = 5;
+  string program = 6; GitHostApproval approval = 7;
+}
+message GitHostAllow { GitHostApproval approval = 1; }
+message GitHostApproval { bytes request = 1; repeated bytes decisions = 2; }
+message GitHostResult { string refusal = 1; GitHostSetUp set_up = 2; bytes signature = 3; }
+message GitHostSetUp {
+  bytes repository = 1; bytes host = 2; bytes public_key = 3; string not_ready = 4; string person_name = 5;
+  string person_email = 6;
+}
+
 // sidecar/protocol/acl.proto
 // How far a grant to use one agent of a teammate goes (decision 1490)
 enum AclAgentLevel { ACL_AGENT_LEVEL_UNSPECIFIED = 0; ACL_AGENT_LEVEL_LOOK = 1; ACL_AGENT_LEVEL_PROMPT = 2; }
@@ -1266,7 +1283,6 @@ var testFenceAdditions = []struct {
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
 	// a Team's own roles (§7.5, §7.9)
-	{message: "ProjectionRows", field: testFenceField{name: "role_rights", number: 12, typeName: "RoleRightsRow", repeated: true}, question: "owner decision 1286"},
 	// an Owner's recovery by their code alone, and how long a report keeps it from that
 	{message: "ProposalRow", field: testFenceField{name: "alone", number: 10, typeName: "bool"}, question: "owner decision 1392"},
 	{message: "RecoveryBindingRow", field: testFenceField{name: "kept_at", number: 5, typeName: "uint64"}, question: "owner decision 1381"},
@@ -1282,9 +1298,13 @@ var testFenceAdditions = []struct {
 	{message: "DelegationRow", field: testFenceField{name: "go_app", number: 17, typeName: "bytes"}, question: "CO-200"},
 	// the privacy tiers that a network's members may use (DESIGN-COMPUTE.md §59.5)
 	{message: "AclComputeRows", field: testFenceField{name: "tiers", number: 12, typeName: "string", repeated: true}, question: "DESIGN-COMPUTE.md §59.5"},
+	// an address made ahead for Apple's AutoFill extension, which runs where no Sidecar can (15.9; Q-UI-127)
+	{message: "MailBurner", field: testFenceField{name: "spare", number: 11, typeName: "bytes"}, question: "Q-UI-127"},
 	// sharing with another network: the block its targets were chosen in, and who asked for it
 	{message: "BridgeShareGrant", field: testFenceField{name: "block", number: 10, typeName: "BridgeIpv4Prefix"}, question: "§17.9; decision 1434"},
 	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 19, typeName: "bytes"}, question: "§17.9; decision 1434"},
+	// a repository's folder rules: who writes where nothing names them, and the folders of a role
+	// whose statements of a share the other network takes
 	// what a template's last run came to, which its runner writes with the run's end
 	{message: "ProgramScheduleBody", field: testFenceField{name: "last_result_json", number: 17, typeName: "bytes"}, question: "DESIGN-COMPUTE.md §41.8 (TMPL-3, TMPL-4)"},
 	// a review's rating and a fix check's answer, which the card shows the person (DESIGN-MCP.md §51.24)
@@ -1347,8 +1367,6 @@ type testFenceValueAddition struct {
 var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
-	{enum: "MessageType", name: "STORAGE_COPY", number: 0x140D, question: "full copies of a network's storage (owner decision 1593)"},
-	{enum: "MessageType", name: "STORAGE_COPY_RESULT", number: 0x140E, question: "full copies of a network's storage (owner decision 1593)"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.

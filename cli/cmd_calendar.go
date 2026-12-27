@@ -20,6 +20,8 @@
 //	    confirmed on /dev/tty; the repo deleted, and the provider's page where the app password is revoked named
 //	ur calendar link default <label>
 //	    confirmed on /dev/tty
+//	ur calendar proposed <run> [<event> (--add | --no | --undo | --out=<file>)]
+//	    the events a session's agent proposed and no calendar took, and the person's answer (cmd_calendar_proposed.go)
 //
 // A secret is never taken from argv, the environment or stdin, which a pipe or another process could fill or read:
 // only from /dev/tty, so with no terminal nothing is asked or saved. The daemon refuses set, rm, default and the
@@ -47,11 +49,11 @@ const urCalendarUsage = "  ur calendar [--from=<date>] [--to=<date>] [--calendar
 	"  ur calendar link ls [--json] [--network=<net>]\n" +
 	"  ur calendar link rm <label> [--network=<net>]\n" +
 	"  ur calendar link default <label> [--network=<net>]\n" +
+	"  ur calendar proposed <run> [--json] [--network=<net>]\n" +
+	"  ur calendar proposed <run> <event> (--add | --no | --undo | --out=<file>) [--network=<net>]\n" +
 	"  ur calendar reconcile <approval-id> <event> (--applied | --send) [--network=<net>]"
 
 var (
-	// A daemon that answers the OAuth forms unbuilt: one older than MAILCAL-M13-12.
-	errUrCalendarFormUnbuilt = errors.New("this daemon does not save google and microsoft calendars yet: use --caldav or --ics")
 	// An egress other than auto or direct.
 	errUrCalendarEgress = errors.New("--egress takes direct, or auto, the default")
 	// Nothing typed at the terminal.
@@ -83,6 +85,8 @@ func runUrCalendar(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrCalendarLinkRm(ctx, cli, options)
 	case urOptionBool(options, "default"):
 		return runUrCalendarLinkDefault(ctx, cli, options)
+	case urOptionBool(options, "proposed"):
+		return runUrCalendarProposed(ctx, cli, options)
 	case urOptionBool(options, "reconcile"):
 		return runUrCalendarReconcile(ctx, cli, options)
 	case urOptionBool(options, "link"):
@@ -116,8 +120,6 @@ func urCalendarRefusalFix(code string) string {
 		return "no link of that label: ur calendar link ls lists them"
 	case sidecar.DaemonCalendarCodeUnconfirmed:
 		return "a link changes only by the person's own confirmation"
-	case sidecar.DaemonCalendarCodeUnbuilt:
-		return errUrCalendarFormUnbuilt.Error()
 	case sidecar.DaemonCalendarCodeNoConnection:
 		return "connect the service with its calendar feature first (ur connect), or name the connection with --connection"
 	case string(sidecar.CalendarCodeLinkRejected):

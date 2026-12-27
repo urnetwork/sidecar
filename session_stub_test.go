@@ -286,7 +286,9 @@ func TestSessionServedHashesFullRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	runId := sidecar.NewId()
-	long := func(n int) []byte { return []byte(fmt.Sprintf("%s a served text of some length %d", testSearchMarkers[0], n)) }
+	long := func(n int) []byte {
+		return []byte(fmt.Sprintf("%s a served text of some length %d", testSearchMarkers[0], n))
+	}
 	if err := served.Serve(runId, [][]byte{long(1), long(2)}, nil); err != nil {
 		t.Fatal(err)
 	}

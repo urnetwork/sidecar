@@ -16,8 +16,9 @@
 //	          reaches this file
 //	answered  only by the person's own input on this device, as their confirmed act (AnswerConnectionRequest): the app's
 //	          Connections().Answer from the card's buttons. A connected answer must name the member's connection of the
-//	          card's service holding every feature it asked, else it is refused and the card still waits. ur harness tells
-//	          the person to answer in the app; a terminal's answer is not built
+//	          card's service holding every feature it asked, else it is refused and the card still waits. Their sign-in on
+//	          this device that gives all of that is such an answer (oauth_request_signed_in.go), from the app and ur connect
+//	          alike
 //	waiting   while a person is attached the call waits up to RequestWait for the answer; with none attached, or once the
 //	          wait passes, the tool answers pending and the card stays, answerable until RunRequestDayWindow passes. An
 //	          answer emits the ui_response that closes the card in every view, whenever it comes

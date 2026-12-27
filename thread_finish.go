@@ -82,16 +82,17 @@ func (self *threadWorkHost) sessionBusy(v *ThreadVersion) string {
 	return fmt.Sprintf("The harness on %s is still finishing other work in this repository", self.holderName(v))
 }
 
-// The name of the device that holds the thread's work, as a sheet says it.
-func (self *threadWorkHost) holderName(v *ThreadVersion) string {
-	device := ""
+// The name of the device that holds the thread's work, "" for one that has none here: what an app puts in its own words.
+func (self *threadWorkHost) holderDevice(v *ThreadVersion) string {
 	if holder := threadHolder(v); holder != (Id{}) && self.drops != nil && self.drops.name != nil {
-		device = HarnessSanitizeLine(self.drops.name(holder))
+		return HarnessSanitizeLine(self.drops.name(holder))
 	}
-	if device == "" {
-		device = "the device holding " + v.Thread.Where.Repository
-	}
-	return device
+	return ""
+}
+
+// The same as a sheet of the terminal says it.
+func (self *threadWorkHost) holderName(v *ThreadVersion) string {
+	return cmp.Or(self.holderDevice(v), "the device holding "+v.Thread.Where.Repository)
 }
 
 // The container that holds v's work, nil for a folder of a device and for a workspace, which EVS holds.
@@ -244,7 +245,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			runner = host.branch(held)
 		}
 		if runner == nil {
-			if blocked(v, "", ThreadBlock{Id: ThreadBlockedOpenHarness, Text: t.Where.Repository}, host.noSession(v)) {
+			if blocked(v, "", ThreadBlock{Id: ThreadBlockedOpenHarness, Text: host.holderDevice(v)}, host.noSession(v)) {
 				continue
 			}
 			return nil
@@ -273,7 +274,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			}
 		}
 		if errors.Is(err, ErrThreadNoSession) {
-			if blocked(v, "", ThreadBlock{Id: ThreadBlockedOpenHarness, Text: t.Where.Repository}, host.noSession(v)) {
+			if blocked(v, "", ThreadBlock{Id: ThreadBlockedOpenHarness, Text: host.holderDevice(v)}, host.noSession(v)) {
 				continue
 			}
 			return nil

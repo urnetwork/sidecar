@@ -75,37 +75,15 @@ func (self *Sidecar) followStoreTakenOver(ctx context.Context, settings *Sidecar
 	if err != nil || !storageJoinStateOf(own, inUse) {
 		return false
 	}
-	readCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
-	defer cancel()
-	listing, err := self.storageJoinListed(readCtx, *networkId, identity.SidecarId)
-	if err != nil || listing == nil {
-		return false
-	}
-	for holderId, listed := range listing.entries {
-		if holderId == *inUse.HolderId || holderId == identity.SidecarId || !bytes.Equal(listed.genesis[:], inUse.GenesisSha256) {
-			continue
-		}
-		entry, err := listed.listener()
-		if err != nil || entry.AppMode != SocketStoreAppModeNetwork {
-			continue
-		}
-		verified, err := self.storageJoinRead(readCtx, *networkId, entry, settings, device)
-		if err != nil {
-			if ctx.Err() == nil {
-				self.log.Infof("[storage]a device that serves the network's storage in a silent one's place was not read: %s", err)
-			}
-			continue
-		}
-		if indexer, named := verified.state.StoreIndexer(); !named || indexer.SidecarId != holderId {
-			continue
-		}
+	began := false
+	self.visitStoresTakenOver(ctx, *networkId, identity.SidecarId, inUse, settings, device, func(holderId Id, verified *storageJoinVerified) bool {
 		if !verified.state.OnChain(own.Pin()) {
 			self.log.Warningf("[storage]the network's storage goes on at another device, whose log ends before what this device read: this device stays where it is")
-			continue
+			return true
 		}
 		candidate.HolderId = holderId
 		if !self.storageJoinJudge(candidate, verified, identity, *networkId, self.clock.Now()) || !candidate.Admitted {
-			continue
+			return true
 		}
 		if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
 			record.Part = &storageTakePart{GenesisSha256: bytes.Clone(inUse.GenesisSha256), HolderId: holderId, AtMs: self.clock.Now().UnixMilli()}
@@ -116,9 +94,10 @@ func (self *Sidecar) followStoreTakenOver(ctx context.Context, settings *Sidecar
 		}
 		self.log.Infof("[storage]the network's storage goes on at another device, which has this device's log")
 		self.storageCopies().signal()
-		return self.startStorageJoinTransition(ctx, candidate, follower, nil)
-	}
-	return false
+		began = self.startStorageJoinTransition(ctx, candidate, follower, nil)
+		return false
+	})
+	return began
 }
 
 // The holder that the store in use goes over to while its switch completes, nil for none.

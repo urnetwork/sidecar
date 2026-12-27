@@ -4,7 +4,8 @@
 // key never goes to an enclave: the device says what the person set up, and signs one connection at a time.
 // git_host_device.go holds each ask to what the person allowed.
 //
-// It rides only ciphertext between two sidecars; no server reads a field.
+// It rides only ciphertext between two sidecars; no server reads a field. No oneof, as in every file here (§6.11): one of
+// the asks is set, and a device refuses a request with none or several.
 
 syntax = "proto3";
 package urnetwork.sidecar;
@@ -14,11 +15,9 @@ option go_package = "github.com/urnetwork/sidecar/protocol";
 // One ask about one repository.
 message GitHostRequest {
   string address = 1;           // the repository, as ssh://<user>@<host>[:<port>]/<path>
-  oneof ask {
-    GitHostRead read = 2;
-    GitHostSign sign = 3;
-    GitHostAllow allow = 4;
-  }
+  GitHostRead read = 2;         // one of these three
+  GitHostSign sign = 3;
+  GitHostAllow allow = 4;
 }
 
 // What the person set up for the repository; without an address the name and email on their commits alone.

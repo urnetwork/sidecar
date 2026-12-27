@@ -954,7 +954,7 @@ func newRekeyPrefixTest(t *testing.T, engineRepo string) *rekeyPrefixTest {
 			}
 			return engineWorld.engine.AllowPrefixWrite(&asked)
 		},
-		Settings: testAclPrefixSettingsOn(),
+		Settings: DefaultAclPrefixSettings(),
 	})
 	test.readBack = ruled.readRuled
 	return ruled

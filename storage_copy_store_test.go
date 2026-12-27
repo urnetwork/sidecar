@@ -214,6 +214,11 @@ func storageCopyTestNextDay(source *storageCopyTestSource) *storageCopyTestSourc
 	return next
 }
 
+// The log of the next day deleted one repo.
+func storageCopyTestStands(repoId Id) bool {
+	return repoId != testConfigId("a copied repo two")
+}
+
 // A first pass that a kill ends at any object is no copy, and the next one asks for nothing twice.
 func TestStorageCopyFirstPassGoesOnAfterAKill(t *testing.T) {
 	killed := errors.New("killed")
@@ -228,7 +233,7 @@ func TestStorageCopyFirstPassGoesOnAfterAKill(t *testing.T) {
 			}
 			return nil
 		}
-		if _, err := copied.pass(t.Context(), source, nil); !errors.Is(err, killed) {
+		if _, err := copied.pass(t.Context(), source, storageCopyTestStands, nil); !errors.Is(err, killed) {
 			t.Fatalf("a kill at object %d: %v", kill, err)
 		}
 		if state, err := copied.state(t.Context()); err != nil || state != nil {
@@ -241,7 +246,7 @@ func TestStorageCopyFirstPassGoesOnAfterAKill(t *testing.T) {
 
 		copied = disk.open()
 		last := storageCopyProgress{}
-		if _, err := copied.pass(t.Context(), source, func(progress storageCopyProgress) { last = progress }); err != nil {
+		if _, err := copied.pass(t.Context(), source, storageCopyTestStands, func(progress storageCopyProgress) { last = progress }); err != nil {
 			t.Fatal(err)
 		}
 		disk.is(fmt.Sprintf("after a kill at object %d", kill), copied, source)
@@ -266,7 +271,7 @@ func TestStorageCopyLaterPassIsWholeOrNotThere(t *testing.T) {
 		name := fmt.Sprintf("%s %d", kill.at, kill.count)
 		disk, source := newStorageCopyTestDisk(t), newStorageCopyTestSource(storageCopyTestContents())
 		copied := disk.open()
-		if _, err := copied.pass(t.Context(), source, nil); err != nil {
+		if _, err := copied.pass(t.Context(), source, storageCopyTestStands, nil); err != nil {
 			t.Fatal(err)
 		}
 		next, count := storageCopyTestNextDay(source), 0
@@ -278,7 +283,7 @@ func TestStorageCopyLaterPassIsWholeOrNotThere(t *testing.T) {
 			}
 			return nil
 		}
-		if _, err := copied.pass(t.Context(), next, nil); !errors.Is(err, killed) {
+		if _, err := copied.pass(t.Context(), next, storageCopyTestStands, nil); !errors.Is(err, killed) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		disk.close(copied)
@@ -297,7 +302,7 @@ func TestStorageCopyLaterPassIsWholeOrNotThere(t *testing.T) {
 				t.Fatalf("%s: %+v %v", name, state, err)
 			}
 		}
-		if _, err := copied.pass(t.Context(), next, nil); err != nil {
+		if _, err := copied.pass(t.Context(), next, storageCopyTestStands, nil); err != nil {
 			t.Fatal(err)
 		}
 		disk.is(name+", at the next pass", copied, next)
@@ -317,7 +322,7 @@ func TestStorageCopyRefusesWhatIsNotItsStore(t *testing.T) {
 	disk, source := newStorageCopyTestDisk(t), newStorageCopyTestSource(storageCopyTestContents())
 	copied := disk.open()
 	defer disk.close(copied)
-	if _, err := copied.pass(t.Context(), source, nil); err != nil {
+	if _, err := copied.pass(t.Context(), source, storageCopyTestStands, nil); err != nil {
 		t.Fatal(err)
 	}
 	otherGenesis, otherChain := sha256.Sum256([]byte("another genesis")), sha256.Sum256([]byte("another tip"))
@@ -337,7 +342,7 @@ func TestStorageCopyRefusesWhatIsNotItsStore(t *testing.T) {
 		next := storageCopyTestNextDay(source)
 		test.change(next)
 		copied.settings.FreeMinByteCount = test.free
-		if _, err := copied.pass(t.Context(), next, nil); !errors.Is(err, test.err) {
+		if _, err := copied.pass(t.Context(), next, storageCopyTestStands, nil); !errors.Is(err, test.err) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		copied.settings.FreeMinByteCount = 0
@@ -353,7 +358,7 @@ func TestStorageCopyRefusesWhatIsNotItsStore(t *testing.T) {
 func TestStorageCopyFetchesWhatRotted(t *testing.T) {
 	disk, source := newStorageCopyTestDisk(t), newStorageCopyTestSource(storageCopyTestContents())
 	copied := disk.open()
-	if _, err := copied.pass(t.Context(), source, nil); err != nil {
+	if _, err := copied.pass(t.Context(), source, storageCopyTestStands, nil); err != nil {
 		t.Fatal(err)
 	}
 	if whole, err := copied.check(t.Context()); err != nil || !whole {
@@ -385,7 +390,7 @@ func TestStorageCopyFetchesWhatRotted(t *testing.T) {
 		t.Fatalf("%+v %v", state, err)
 	}
 	source.opened = nil
-	if _, err := copied.pass(t.Context(), source, nil); err != nil {
+	if _, err := copied.pass(t.Context(), source, storageCopyTestStands, nil); err != nil {
 		t.Fatal(err)
 	}
 	disk.is("after the rotted one came again", copied, source)

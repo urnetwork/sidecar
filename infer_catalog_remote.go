@@ -254,7 +254,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Remote.ServingCodeUnmeasured = provider.Label == ComputeLabelAp
 		controls = policyModel.HarnessSettings
 		frontier, measuredOn = policyModel.Frontier, policyModel.MeasuredOn
-		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier, policyModel.LegacyHarness)
+		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier)
 		amplifiers = policyModel.Amplifiers
 		family = policyModel.Family
 		measuredCache = policyModel.BenchCache
@@ -287,7 +287,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
 		controls = policyModel.HarnessSettings
 		frontier, measuredOn = policyModel.Frontier, policyModel.MeasuredOn
-		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier, policyModel.LegacyHarness)
+		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier)
 		amplifiers = policyModel.Amplifiers
 		family = policyModel.Family
 		measuredCache = policyModel.BenchCache

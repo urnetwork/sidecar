@@ -1,8 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !windows && !sidecar_http && !ios_extension
 
-// A plan's sign-in through ur daemon (DESIGN-COMPUTE §30.5): plan.replace over the daemon's own socket, on a member's
-// desktop that has the login already, since a first sign-in also reads the member's choice of exit, which the fixture has
-// none of. Both begin, show and end a page by the same calls.
+// A plan's sign-in through ur daemon (DESIGN-COMPUTE §30.5): plan.connect over the daemon's own socket, on a member's
+// desktop.
 
 package sidecar_test
 
@@ -31,7 +30,7 @@ func startTestDaemonPlan(t *testing.T, client *sidecar.DaemonClient, params *sid
 	self := &testDaemonPlan{t: t, pages: make(chan *sidecar.PlanPresentation, 4), ended: make(chan error, 1)}
 	ctx := testConnectContext(t)
 	go func() {
-		self.ended <- client.CallNotified(ctx, sidecar.DaemonMethodPlanReplace, params, true, &struct{}{}, func(method string, params json.RawMessage) {
+		self.ended <- client.CallNotified(ctx, sidecar.DaemonMethodPlanConnect, params, true, &struct{}{}, func(method string, params json.RawMessage) {
 			page := &sidecar.PlanPresentation{}
 			if method == sidecar.DaemonNotifyPlanSignin && json.Unmarshal(params, page) == nil {
 				self.pages <- page
@@ -118,14 +117,14 @@ func TestPlanSaveIsNeverHalf(t *testing.T) {
 	defer leave()
 	flow := fixture.begin(fixture.signin)
 	redirect := fixture.authorize(flow, nil)
-	fixture.world.HoldWrites(func(repoId sidecar.Id, writer sidecar.Id) { leave() })
+	fixture.deviceA.HoldLoginWrites(leave)
 	result, err := flow.Complete(ctx, redirect)
-	fixture.world.HoldWrites(nil)
+	fixture.deviceA.HoldLoginWrites(nil)
 	if err != nil || ctx.Err() == nil {
 		t.Fatalf("a login whose person left as it was written: %v", err)
 	}
-	if repos := fixture.world.Repos(); len(repos) != 1 || !repos[result.Entry.RepoId] {
-		t.Fatalf("after the save: %v", repos)
+	if count := fixture.deviceA.LoginCount(); count != 1 || fixture.deviceA.Login(result.Entry.RepoId) == nil {
+		t.Fatalf("after the save: %d logins", count)
 	}
 
 	fixture.route.person = testPlanSecondPerson
@@ -140,9 +139,8 @@ func TestPlanSaveIsNeverHalf(t *testing.T) {
 	if err != nil || ctx.Err() == nil || replaced.How != sidecar.PlanSigninReplaced {
 		t.Fatalf("a replacement whose person left as the old login was ended: %v", err)
 	}
-	repos := fixture.world.Repos()
-	if len(repos) != 1 || !repos[replaced.Entry.RepoId] {
-		t.Fatalf("after the replacement: %v", repos)
+	if count := fixture.deviceA.LoginCount(); count != 1 || fixture.deviceA.Login(replaced.Entry.RepoId) == nil {
+		t.Fatalf("after the replacement: %d logins", count)
 	}
 	if account := replaced.Entry.Connection.Account.Name; account != asks.New {
 		t.Fatalf("the login that stands is %s", account)

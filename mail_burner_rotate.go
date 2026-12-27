@@ -137,7 +137,7 @@ func (self *MailClient) RotateBurner(ctx context.Context, args *MailBurnerRotate
 		return mailBurnerRotationStanding(zone, name, current, rotated, args.StopNow)
 	}
 	// a rotation makes a burner, so it meets a new burner's limits
-	if err := self.checkBurnerLimits(ctx, binding, burners, settings); err != nil {
+	if err := self.checkBurnerLimits(ctx, binding, burners, settings, false); err != nil {
 		return nil, err
 	}
 	keep := settings.RotationKeep

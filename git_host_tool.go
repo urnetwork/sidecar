@@ -25,28 +25,6 @@ const gitHostToolDescription = " It also takes a repository on another git host 
 	"clone it and the person is asked whether you may. Commits there carry the person's name. Each push there, with " +
 	"--force, --delete and tags too, waits for the person's yes, so push once the work is ready, not after every commit."
 
-// A person's outside hosts, as one device's Harness uses them.
-type gitHostSource interface {
-	// What a session opens with, for a run: its address, program and push are the caller's to set.
-	Open(run gitHostRun) (*gitHostOpenArgs, error)
-	// Where a repository's store is on this device, nil for nowhere, as on a page, whose worktrees keep their own.
-	Place(address *GitHostAddress) gitStorePlace
-	// Whether a yes to a repository would open it: there is a key for it, and its host is known. Nobody is asked
-	// before.
-	Ready(ctx context.Context, address *GitHostAddress) error
-	// Puts a repository on the person's list, or opens it to their cloud computers: what a git_repository_use the
-	// person approved does. The same again changes nothing.
-	Allow(ctx context.Context, address *GitHostAddress, reason GitHostAskReason) error
-	// Hears that a commit waits for the person's name and email.
-	WantPerson()
-}
-
-// A gitHostSource whose list and keys are on the person's other devices.
-type gitHostWaker interface {
-	// Waits a while for one of them to answer, once the person said yes to that.
-	Wake(ctx context.Context, address *GitHostAddress)
-}
-
 // A session as the git tool acts for it on outside hosts: a run of this device's Harness, or a connected harness's
 // (git_container_host.go).
 type gitHostAgentRun interface {

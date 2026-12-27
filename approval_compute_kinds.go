@@ -107,6 +107,8 @@ const (
 	SidecarActionGitPush SidecarActionKind = 34
 	// An outside assistant's use of the private tools through one computer (owner decision 1597; assistant_use.go).
 	SidecarActionAssistantUse SidecarActionKind = 35
+	// An agent's change of a file in a folder that the person gave (§16.3; approval_given_folder.go).
+	SidecarActionGivenFolderChange SidecarActionKind = 36
 )
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.

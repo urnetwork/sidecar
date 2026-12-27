@@ -4,7 +4,7 @@ Decision 1423: a person who has only one of our apps can use all of Sidecar from
 
 **A row** is one thing that a person or their agent does. *Design* names the rows of DESIGN-UI.md that show it, *Cases* those of INTEGRATION.md. *Pages* are the sdk's Open...ViewController, *Kinds* the numbers of sidecar_gate.go's actions that a person approves, *Settings* the rows of Account and Settings.
 
-**Journeys** are the TestJourney functions in sdk/cgo/alone that prove the row, without "TestJourney". Each runs in all seven apps: iPhone and iPad, Android, the browser, Windows, Linux, Mac and `ur`, with the real sdk and core against our own server's code. An empty cell is a row that nothing proves. A journey stands here only for what it really does: a page that opens isn't yet the thing done on it, and a "no, because" isn't the thing either.
+**Journeys** are the TestJourney functions in sdk/cgo/alone that prove the row, without "TestJourney". Each runs as all nine builds that people get: iPhone and iPad, Android from our own site and from Google Play, the browser, Windows, Linux, the Mac from our own site and from the App Store, and `ur`. It has the real sdk and core, opened with that app's own settings, against our own server's code; no app's screens are in it. An empty cell is a row that nothing proves. A journey stands here only for what it really does: a page that opens isn't yet the thing done on it, and a "no, because" isn't the thing either.
 
 An app that can't do a row stays red. "Can't" needs the design's sentence or the platform's own documentation, quoted under "Why an app can't". It frees the app of the button alone: the row's journey still passes in that app, and shows there what the person has instead, the same thing on their computer or a plain word.
 
@@ -28,7 +28,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 |---|---|---|---|---|---|---|---|
 | device-in | Let a second device of one's own in, by the number that both show | TM3 | START-2 | WaitingDevices TeamWaiting Waiting Approvals OtherDevices |  | other_devices | LetsASecondDeviceIn LetsNobodyInWithoutTheComputersUnlock |
 | device-refuse | Turn a strange device away | TM3 | START-2 | WaitingDevices Approvals |  |  | TurnsAStrangeDeviceAway |
-| limit-devices | Be told how many devices the plan connects at once, and what helps, where one more is refused |  | START-2 | SidecarShell |  |  | IsToldTheLimitOfDevices |
+| limit-devices | Be told how many devices the plan connects at once, and what helps, where one more is refused |  | START-2 | SidecarShell |  |  | IsToldTheLimitOfDevices ReachesTheStorageAtTheLimitOfDevices |
 | device-remove | Remove a lost or stolen device | D2 | START-4 | OtherDevices ManageDevices |  | other_devices | RemovesADevice |
 | device-settings | Keep what a removed device had set, or confirm it afterwards: a limit that it set holds until then |  | START-4 | SettingsToConfirm OtherDevices |  | other_devices | KeepsWhatARemovedDeviceSet ConfirmsWhatARemovedDeviceSet |
 | words-back | Lose the only device, and come back with the 12 words alone |  | START-5 | SetUp Waiting |  |  | ComesBackWithTheWords |
@@ -106,7 +106,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | model-private | Use a model that nobody else can read along with | T86 T62 T24 | MODEL-4 MODEL-9 | ModelTiers ModelSettings |  | models | ReadsWhoReadsAlong |
 | model-where | Say where models may run | T49 T62 |  | ModelSettings |  | models | KeepsWhereModelsMayRun |
 | model-key | Use a key of one's own at a provider | A7 A8 A9 | MODEL-3 | ProviderKeys ProviderKeySheet |  | plans | UsesAKeyOfItsOwn LimitsAKeyOfItsOwn |
-| model-plan | Use one's own ChatGPT, Grok or Google AI plan | A6 T23 T61 | MODEL-7 MODEL-8 | PersonalPlans |  | plans | UsesItsOwnPlan SeesThatNoPlanConnects |
+| model-plan | Use one's own ChatGPT or Grok plan, on the device one signs in on | A6 T23 | MODEL-7 MODEL-8 | PersonalPlans |  | plans | UsesItsOwnPlan KeepsAPlanOnItsDevice SeesThatNoPlanConnects |
 | model-providers | Keep or stop a provider that charged more than its budget | T60 | OVR-3 OVR-4 | ModelProviders |  | model_providers | DecidesOnAProviderThatChargedMore |
 | weekly-digest | Turn on the weekly summary of open work, with its day and time | T72 | HSTR-6 | AgentSettings |  | agents | KeepsTheAgentsSettings |
 | digest-notice | Get the notice of the week's open work, and put it away (proved beside the journeys) | T72 T35 |  | LeftOpen LeftOpenNotice |  | agents |  |
@@ -213,7 +213,7 @@ Named here so that the check finds nothing unnamed.
 
 | What | Why |
 |---|---|
-| journeys SeesThatNoPlanConnects | what an app says while no ChatGPT or Grok plan can be connected: PlanSettings.SignInOn is off until the owner's check (QD-1772). The row model-plan stays unproven |
+| journeys SeesThatNoPlanConnects | what an app says of a plan that the signed list doesn't offer: Grok, until xAI gives URnetwork a way to sign a person in under its own name |
 | journeys CommunityIsRentedNoComputer ComputerWithoutMoney RefusesAComputer ComputerDoesNotCome ComputerNeverStarts QuitsWhileAComputerStarts RemovesAComputer | the noes to a cloud computer of ours, on Community, without money, after the person's no, and where the seller gives none that runs. No computer runs in the journeys, so none is used, stopped or deleted at work: the row enclave stays unproven |
 | journeys StartsAnEnclaveForTheNetworksMail OtherComputerTakesTheMailWhileTheAppIsClosed | the first gets as far as the seller, since no app program there has a tunnel. The second shows mail taken by the person's other computer, which stays awake, and not by an indexer: the row mail-indexer stays unproven. In the row mail-indexer-notice, HearsOfTheMailIndexer is told of a colleague's computer, which the journeys' server runs with no seller and no mail receiver behind it, and LetsTheMailIndexerIn ends at the seller: that the app's own is let in after the yes isn't shown |
 | journeys SeesAnAgentOnAnotherComputer SendsATaskWithNoSessionOpen | an agent that is seen and a task that finds no session. No session of the person's own harness is open in the journeys, so nothing it asks is answered: the row bot-attached stays unproven |

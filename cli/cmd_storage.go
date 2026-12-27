@@ -15,6 +15,8 @@
 //	                           (cmd_storage_conflicts.go)
 //	ur storage export|import|migrate
 //	                           the store's export, an export's check and the migration wizard (cmd_storage_migrate.go)
+//	ur storage home|move|cancel
+//	                           the storage brought to this computer or another device, and taken back (cmd_storage_home.go)
 //	ur storage restore         an export brought back with the 12 words where no other device is left
 //	                           (cmd_storage_restore.go)
 //	ur storage left            what stays here for a store that left this device, and its export (cmd_storage_left.go)
@@ -53,15 +55,20 @@ func init() {
 			"  ur storage conflicts take <id> (mine | theirs | both) [--network=<name>]",
 			"  ur storage conflicts (again | delete) <id> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
+			"  ur storage copies [--network=<name>]",
+			"  ur storage copies (add | remove | use) [<device>] [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]\n" +
-				"  ur storage import --give-up [--network=<name>]",
+				"  ur storage import (--copy | --go-on | --give-up) [--network=<name>]",
 			"  ur storage restore [<dir>] [--device] [--network=<name>]",
 			"  ur storage restore (--cancel | --give-up | --start-new) [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
+			"  ur storage home [--network=<name>]",
+			"  ur storage move [<device>] [--network=<name>]",
+			"  ur storage cancel [--network=<name>]",
 			"  ur storage kept [delete <id>]",
 			"  ur storage left [<dir>] [--network=<name>]",
 		}, "\n"),
-		summary: "show where the network's content lives, join its store, cap, export or restore the store this device holds, set this device's cache, or move the store",
+		summary: "show where the network's content lives, join its store, cap, export or restore the store this device holds, set this device's cache, or move the store to URnetwork or to a device of yours",
 		run:     runUrStorage,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStorageMethods)
@@ -117,7 +124,19 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if urOptionBool(options, "--give-up") {
 			return runUrStorageGiveUp(ctx, cli, network)
 		}
+		if urOptionBool(options, "--go-on") {
+			return runUrStorageImportGoOn(ctx, cli, network)
+		}
+		if urOptionBool(options, "--copy") {
+			return runUrStorageImportCopy(ctx, cli, network)
+		}
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "copies"):
+		return runUrStorageCopies(ctx, cli, network, options)
+	case urOptionBool(options, "home"), urOptionBool(options, "move"):
+		return runUrStorageHome(ctx, cli, network, urOptionBool(options, "home"), urOptionString(options, "<device>"))
+	case urOptionBool(options, "cancel"):
+		return runUrStorageCancel(ctx, cli, network)
 	case urOptionBool(options, "kept"):
 		return runUrStorageKept(ctx, cli, urOptionString(options, "<id>"))
 	case urOptionBool(options, "left"):
@@ -412,16 +431,12 @@ func urStorageNotOpenReplyLines(reply *sidecar.DaemonStorageReply) []string {
 	return urStorageNotOpenLines(reply.NotOpen)
 }
 
-// What a person reads while this device goes on with a storage of its own beside its network's, "" else. An export is the
-// copy that they can take of it.
+// What a person reads while this device goes on with a storage of its own beside its network's, "" else.
 func urStorageApartText(state *sidecar.DaemonStorageState) string {
-	switch state.Apart {
-	case sidecar.StorageApartKeeps:
-		return "This device keeps its own storage. Its files can't move to your network's storage yet, so your other devices don't show them."
-	case sidecar.StorageApartOutside:
-		return "This device keeps its own storage. It can't join your network's storage yet, so your other devices don't show what you save here."
+	if state.Apart == "" {
+		return ""
 	}
-	return ""
+	return "This device keeps its own storage, so your other devices don't show its files. To bring them in: ur storage join"
 }
 
 // The mode, or that it isn't known: api hasn't told the plan yet.
@@ -452,6 +467,10 @@ func urStorageQueuedText(state *sidecar.DaemonStorageState, to string) string {
 // The window after which a network's hosted copies are deleted, whatever store it writes to meanwhile (§20.7); none
 // where none runs.
 func urStorageGraceLines(state *sidecar.DaemonStorageState) []string {
+	if state.PlanEnd != nil {
+		// its own lines have the day (cmd_storage_plan_end.go)
+		return urStoragePlanEndLines(state, time.Now())
+	}
 	if state.GraceKind == "" || state.GraceEndMs == 0 {
 		return nil
 	}

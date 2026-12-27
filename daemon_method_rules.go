@@ -342,6 +342,11 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	// a paired app's own forwarding token, which its handler gives any control session of a paired network
 	"bridge.forwarding.setup":   methodSecret | methodPersonOnly,
 	"bridge.forwarding.witness": methodPlain,
+	// the statement that lets an auth key's devices in: public keys and ids, no secret (daemon_auth_key_approvals.go)
+	"admin.auth_keys.pre_approve":        methodConfirm,
+	"admin.auth_keys.pre_approve.begin":  methodConfirm,
+	"admin.auth_keys.pre_approve.check":  methodPlain,
+	"admin.auth_keys.pre_approve.finish": methodConfirm,
 	// an invite's code, once: the person asked for it at /dev/tty and hands it on
 	"bridge.invite":                     methodSecret | methodPersonOnly | methodConfirm,
 	"bridge.look_invite":                methodPersonOnly | methodConfirm,
@@ -363,6 +368,9 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"calendar.link.rm":                  methodAsksAncestry | methodConfirm,
 	"calendar.link.set":                 methodAsksAncestry | methodConfirm,
 	"calendar.list":                     methodContent | methodTaints,
+	"calendar.proposed":                 methodContent | methodTaints,
+	"calendar.proposed.answer":          methodAsksAncestry | methodConfirm,
+	"calendar.proposed.answers":         methodPlain,
 	"calendar.reconcile":                methodAsksAncestry | methodConfirm,
 	"cloud.clouds":                      methodPlain,
 	"cloud.create":                      methodConfirm,
@@ -499,6 +507,11 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"evs.export":                        methodContent | methodGuarded,
 	"evs.git.credential":                methodSecret | methodGuarded,
 	"evs.holds":                         methodPlain,
+	"evs.folders":                       methodPersonOnly, // who may change files where, by name, and who did against it
+	"evs.folders.change":                methodConfirm,
+	"evs.folders.names":                 methodPersonOnly,
+	"evs.folders.put_back":              methodConfirm,
+	"evs.folders.reset":                 methodConfirm,
 	"evs.import":                        methodContent | methodGuarded,
 	"evs.index.rebuild":                 methodConfirm,
 	"evs.index.settings":                methodConfirm,
@@ -525,6 +538,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"evs.restore":                       methodGuarded | methodConfirm,
 	"evs.retry":                         methodPlain,
 	"evs.rules.file":                    methodConfirm,
+	"evs.rules.reset":                   methodConfirm,
 	"evs.rules.show":                    methodPlain,
 	"evs.rules.subjects":                methodPlain,
 	"evs.status":                        methodPlain,
@@ -607,6 +621,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"harness.export":                          methodContent | methodTaints | methodConfirm,
 	"harness.instructions.set":                methodContent | methodAsksAncestry | methodConfirm,
 	"harness.instructions.show":               methodContent | methodAsksAncestry,
+	"harness.job_stop":                        methodAsksAncestry | methodConfirm,
+	"harness.jobs":                            methodContent | methodAsksAncestry | methodConfirm,
 	"harness.list":                            methodContent | methodAsksAncestry,
 	"harness.memory":                          methodContent | methodAsksAncestry | methodConfirm,
 	"harness.mentor":                          methodContent | methodAsksAncestry | methodConfirm,
@@ -627,6 +643,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"harness.session_part":                    methodContent | methodAsksAncestry | methodConfirm,
 	"harness.show":                            methodContent | methodTaints,
 	"harness.stop_asking_away":                methodAsksAncestry | methodConfirm,
+	"harness.take_back":                       methodContent | methodAsksAncestry | methodConfirm,
 	"harness.work.earlier":                    methodContent | methodAsksAncestry,
 	"harness.work.items":                      methodContent | methodAsksAncestry,
 	"harness.work.state":                      methodContent | methodAsksAncestry,
@@ -774,6 +791,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.secret.reveal":                      methodSecret | methodAsksAncestry | methodUnlock | methodConfirm,
 	"mail.send":                               methodPersonOnly,
 	"mail.send_result":                        methodPlain,
+	"mail.spam":                               methodContent | methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"mail.sends":                              methodContent | methodPersonOnly,
 	"mail.status":                             methodPlain,
 	"mail.store.allowed":                      methodAsksAncestry,
@@ -795,6 +813,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.vault.rm":                           methodContent | methodPersonOnly | methodConfirm,
 	"mail.vault.used_at":                      methodContent | methodPersonOnly | methodConfirm,
 	"mail.waiting_sends":                      methodContent | methodPersonOnly,
+	"mcp.enclave":                             methodPlain,                                           // its address and public keys
+	"mcp.enclave.token":                       methodSecret | methodTaintsFirst | methodPrivateFirst, // the network's private tools, for an hour
 	"member.review.auto_approvals":            methodAsksAncestry,
 	"member.review.auto_approvals.set":        methodAsksAncestry | methodConfirm,
 	"member.review.current":                   methodAsksAncestry,
@@ -942,6 +962,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"search.policy":                           methodPlain,
 	"search.status":                           methodPlain,
 	"search.sync":                             methodPlain,
+	"search.verify":                           methodContent | methodGuarded | methodTaints, // each hit it opens is a read of that file
 	"secrets.add":                             methodAsksAncestry | methodConfirm,
 	"secrets.choices":                         methodAsksAncestry,
 	"secrets.list":                            methodAsksAncestry,
@@ -994,7 +1015,6 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.copies.page":                     methodPlain,
 	"storage.designate":                       methodConfirm,
 	"storage.export":                          methodPlain,
-	"storage.format2":                         methodPersonOnly | methodConfirm, // what it deletes is gone for good
 	"storage.go_on_without":                   methodConfirm,
 	"storage.import":                          methodConfirm,
 	"storage.join":                            methodConfirm,

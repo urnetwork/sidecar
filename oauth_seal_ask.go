@@ -405,13 +405,14 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 	}
 	self.syncLock.Lock()
 	defer self.syncLock.Unlock()
-	// Enumeration grants no access to entries. A page may ask only for
-	// plans, as syncRepoOnce checks after parsing each file.
-	enumerate := planSealer(ctx, self.sealer)
+	// Enumeration grants no access to entries.
+	enumerate := self.sealer
 	me, err := enumerate.host.self()
-	if sidecarEnrolledPageLeg && errors.Is(err, ErrDeviceSealRefused) {
-		enumerate = servicePageSealer(self.sealer)
-		me, err = enumerate.host.self()
+	for _, sealer := range self.pageSealers() {
+		enumerate = sealer
+		if me, err = enumerate.host.self(); !errors.Is(err, ErrDeviceSealRefused) {
+			break
+		}
 	}
 	if err != nil {
 		return err
@@ -552,6 +553,20 @@ func (self *DeviceSealKeeper) readAsks(ctx context.Context, repoId Id) ([]*devic
 	return asks, nil
 }
 
+// The hosts that may admit ur.io's page, the connected services' first, then each kind's own; none elsewhere.
+func (self *DeviceSealKeeper) pageSealers() []*DeviceSealer {
+	if !sidecarEnrolledPageLeg {
+		return nil
+	}
+	sealers := []*DeviceSealer{servicePageSealer(self.sealer)}
+	for _, kind := range self.kinds {
+		if kind.Scope != nil {
+			sealers = append(sealers, kind.Scope(self.sealer))
+		}
+	}
+	return sealers
+}
+
 // One attempt at a repo: read the record and the asks, decide, and write it all in one push held to what it read. A
 // drop alone writes nothing: it rides on the repo's next write (§25.6), a re-seal's, an answer's or an ask's. A gkm
 // that does not answer leaves the asks for the next sync and keeps the rest of the step, its error returned after.
@@ -559,18 +574,20 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	result := &DeviceSealRepoSync{}
 	sealer := self.sealer
 	me, ownerId, err := sealer.member(repoId)
-	if sidecarEnrolledPageLeg && errors.Is(err, ErrDeviceSealRefused) {
-		sealer = servicePageSealer(self.sealer)
+	// on ur.io's page, whether the member was read by one kind's own host, which then serves that kind alone
+	scopedOnly := false
+	for index, page := range self.pageSealers() {
+		if !errors.Is(err, ErrDeviceSealRefused) {
+			break
+		}
+		sealer, scopedOnly = page, 0 < index
 		me, ownerId, err = sealer.member(repoId)
 	}
-	planOnly := errors.Is(err, ErrDeviceSealRefused)
-	if planOnly {
-		sealer = planSealer(ctx, self.sealer)
+	// an agents' enclave of a person's is a member by their provider keys' own host, and for those alone
+	keysOnly := errors.Is(err, ErrDeviceSealRefused)
+	if keysOnly {
+		sealer = providerKeySealer(self.sealer)
 		me, ownerId, err = sealer.member(repoId)
-		if errors.Is(err, ErrDeviceSealRefused) {
-			sealer = providerKeySealer(self.sealer)
-			me, ownerId, err = sealer.member(repoId)
-		}
 	}
 	if err != nil {
 		return result, err
@@ -591,11 +608,13 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	if err != nil {
 		return result, fmt.Errorf("%w: %s does not parse", errDeviceSealFormat, kind.FileName)
 	}
-	connection, isConnection := record.(*Connection)
-	plan := isConnection && connection != nil && connection.Kind == ConnectionKindPlan && connection.Plan != nil
-	// on ur.io's page a kind with its own scope has its own host, whichever other host the member was read by
-	_, providerKey := record.(*ProviderKeyRecord)
-	if planOnly && !plan && !providerKey && !(sidecarEnrolledPageLeg && kind.Scope != nil) {
+	if connection, ok := record.(*Connection); ok && connection != nil && connection.Kind == ConnectionKindPlan {
+		// a plan's login stays on the device that signed in (plan_device_store.go): one here is nobody's to share
+		result.Held = [][]byte{}
+		result.heldKnown = true
+		return result, nil
+	}
+	if _, isKey := record.(*ProviderKeyRecord); scopedOnly && kind.Scope == nil || keysOnly && !isKey {
 		result.heldKnown = true
 		return result, nil
 	}
@@ -605,24 +624,16 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	// Eligibility to enumerate a repo never authorizes an answer. Read
 	// the current admission again under the parsed record's own scope.
 	scoped := kind.Scope != nil
-	if scoped || plan || me.Platform == DeviceSealPlatformPage {
-		switch {
-		case scoped:
+	if scoped || me.Platform == DeviceSealPlatformPage {
+		if scoped {
 			sealer = kind.Scope(self.sealer)
-		case plan:
-			sealer = planSealer(ctx, self.sealer)
-		default:
+		} else {
 			sealer = servicePageSealer(self.sealer)
 		}
 		fresh, owner, err := sealer.member(repoId)
-		if (scoped || planOnly) && errors.Is(err, ErrDeviceSealRefused) {
+		if (scoped || keysOnly) && errors.Is(err, ErrDeviceSealRefused) {
 			// a device the kind leaves out holds none of its values and asks for none
 			result.Held = [][]byte{}
-			result.heldKnown = true
-			return result, nil
-		}
-		if plan && me.Platform != DeviceSealPlatformPage && errors.Is(err, ErrDeviceSealRefused) {
-			// the person has not let this enclave hold their logins, so it asks for none
 			result.heldKnown = true
 			return result, nil
 		}
@@ -892,8 +903,8 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		result.AsksRemoved += 1
 	}
 	// the record goes where it changed for itself, or rides on the asks' push with what was dropped
-	// A revoked plan copy is removed even when no device is asking, and a scoped record's with it.
-	if changed || (0 < dropped && (plan || scoped || 0 < len(writes))) {
+	// a scoped record's entry for a revoked device is removed even when no device is asking
+	if changed || (0 < dropped && (scoped || 0 < len(writes))) {
 		marshaled, err := record.Marshal()
 		if err != nil {
 			return result, err
@@ -912,7 +923,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		}
 		return result, recipientsErr
 	}
-	if plan || scoped {
+	if scoped {
 		for _, device := range result.Sealed {
 			if held, err := sealer.host.consented(device, ownerId); err != nil || !held {
 				return result, ErrDeviceSealRefused
@@ -1139,6 +1150,9 @@ func (self *deviceSealSidecarStore) listFiles(ctx context.Context, repoId Id, di
 
 // See deviceSealStore.
 func (self *deviceSealSidecarStore) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
+	if slices.ContainsFunc(writes, planDeviceOnly) {
+		return ErrPlanDeviceOnly
+	}
 	client, err := self.evs()
 	if err != nil {
 		return err

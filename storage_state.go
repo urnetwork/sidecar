@@ -1,7 +1,7 @@
 // §5.9's storage.state: the person's storage choices for one network, sealed at net/<network_id>/storage/storage.state
 // under the class "storage", which no file class takes (sidecar_component.go's reserved names). It holds the person's
-// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, whether the store this device holds takes
-// format 2 (storage.format2), and the last mode and holder api's limits gave, which an offline start reads (StorageMode).
+// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, and the last mode and holder api's limits
+// gave, which an offline start reads (StorageMode).
 // The confirmed store in use is kept separately so a tier change cannot change the store after a restart. So is the mark of
 // this device's own store's merge into the hosted store (storage_merge_home.go), which says whether the store may take
 // writes.
@@ -75,6 +75,11 @@ type StorageStateRecord struct {
 	// The store of this device's own that an open move down is bringing the network's store into, from the move's claim
 	// until its clients switch: it stays open whatever the tier names meanwhile (storage_migrate_whole_down.go).
 	StoreArriving *storageStateStoreRef `json:"store_arriving,omitempty"`
+	// The store that the person's own choice brings the network's storage into on this device, from their yes to the end
+	// of the move or its taking back (storage_home_mover.go), and whether this device holds the network's store by such a
+	// choice, which an app or a browser does by no other (owner decision 1593).
+	StoreHome *storageStateStoreRef `json:"store_home,omitempty"`
+	StoreHere bool                  `json:"store_here,omitempty"`
 	// The store an export brought back to this device, from before its first object: beside the store in use until its
 	// log admits this device, and the one in use from then on, at a directory of its own (storage_restore.go).
 	StoreRestored *storageStateRestored `json:"store_restored,omitempty"`
@@ -272,6 +277,7 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	}
 	record.StoreInUse = self.StoreInUse.clone()
 	record.StoreArriving = self.StoreArriving.clone()
+	record.StoreHome = self.StoreHome.clone()
 	record.StoreFollowed = self.StoreFollowed.clone()
 	record.StoreFollowOver = self.StoreFollowOver.clone()
 	if self.NetworkStoreUsed != nil {

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -30,8 +31,8 @@ var _ = registerUrAdminPart(&urAdminPart{
 		"  ur admin group-roles [list] [--network=<name>]",
 		"  ur admin group-roles follow <role> <group> [--network=<name>]",
 		"  ur admin group-roles unfollow <role> [--network=<name>]",
-		"  ur admin group-roles give (--all | <person>...) [--network=<name>]",
-		"  ur admin group-roles take <person>... [--network=<name>]",
+		"  ur admin group-roles give (--all | <person>...) [--lose-inboxes] [--network=<name>]",
+		"  ur admin group-roles take <person>... [--lose-inboxes] [--network=<name>]",
 	},
 	run: runUrAdminGroupRoles,
 })
@@ -125,8 +126,10 @@ func (self *urDirectoryRolesActor) PlanDirectoryRole(ctx context.Context, step *
 	return plan, nil
 }
 
-func (self *urDirectoryRolesActor) SignDirectoryRole(ctx context.Context, step *sidecar.DirectoryRolesStep, digest string) (*sidecar.DirectoryRolesStepSigned, error) {
-	return self.sign(ctx, sidecar.DaemonMethodTeamRolesChange, self.roleParams(step, digest))
+func (self *urDirectoryRolesActor) SignDirectoryRole(ctx context.Context, step *sidecar.DirectoryRolesStep, digest string, losesKeys bool) (*sidecar.DirectoryRolesStepSigned, error) {
+	params := self.roleParams(step, digest)
+	params.LoseInboxes = losesKeys
+	return self.sign(ctx, sidecar.DaemonMethodTeamRolesChange, params)
 }
 
 // The refusals of a change that need words of their own here.
@@ -316,6 +319,9 @@ func (self *urCli) printGroupRoles(read *sidecar.DirectoryRoles) {
 				}
 				text += ". Not now: " + reason
 			}
+			if person.KeysUntilMillis != 0 {
+				text += ". They lose it " + urGroupRoleKeysText(person.KeysUntilMillis)
+			}
 			line("%s", text)
 		}
 	}
@@ -383,6 +389,39 @@ func urGroupRolesChangeOf(read *sidecar.DirectoryRoles, options docopt.Opts) (*s
 	return change, nil
 }
 
+// Said before a role follows a group that no directory sync tells of.
+const urGroupBySignInLine = "The group is known from sign-ins alone. A sign-in in which the provider names no groups counts as one of somebody who is in none, so they lose the role."
+
+// Who loses a role as soon as it follows the group.
+func urGroupRolesLosingLines(losing []*sidecar.DirectoryRolePerson) []string {
+	lines := []string{}
+	for _, person := range losing {
+		if person.Reason != "" {
+			lines = append(lines, fmt.Sprintf("  %s, member %s: left the group and keeps the role until somebody takes it from them: %s", person.Email, person.MemberId, urGroupRoleReasonTexts[person.Reason]))
+			continue
+		}
+		loses := "loses the role at once"
+		if person.KeysUntilMillis != 0 {
+			loses = "loses the role " + urGroupRoleKeysText(person.KeysUntilMillis)
+		}
+		lines = append(lines, fmt.Sprintf("  - %s, member %s: left the group, and %s", person.Email, person.MemberId, loses))
+	}
+	return lines
+}
+
+// When somebody who left loses a role whose keys have to go to another device first.
+func urGroupRoleKeysText(untilMillis int64) string {
+	return "once a device that has the role's keys is on, and at the latest at " + time.UnixMilli(untilMillis).UTC().Format(time.RFC3339)
+}
+
+// Said before somebody is given, by hand, a role that follows a group.
+func urFollowedGroupLines(group string) []string {
+	if group == "" {
+		return nil
+	}
+	return []string{"The role follows the group " + group + " at the sign-in provider. Whoever has left that group loses the role again, usually within minutes. An Admin, Billing admin or Auditor may keep it for up to a day. Put them into the group first, or end the following by ur admin group-roles unfollow."}
+}
+
 // What the change does, for the person who signs it.
 func urGroupRolesPlanLines(read *sidecar.DirectoryRoles, names *urTeamNames, plan *sidecar.DirectoryRolesPlan) []string {
 	lines := []string{}
@@ -393,6 +432,10 @@ func urGroupRolesPlanLines(read *sidecar.DirectoryRoles, names *urTeamNames, pla
 		if plan.Role.Manages {
 			lines = append(lines, "People with this role manage the team, so one Owner's or Admin's device, or the directory sync's own key, may take it from somebody who left the group.")
 		}
+		if plan.BySignIn {
+			lines = append(lines, urGroupBySignInLine)
+		}
+		lines = append(lines, urGroupRolesLosingLines(plan.Losing)...)
 		if plan.LackCount != 0 {
 			lines = append(lines, urPeopleText(int64(plan.LackCount))+" of the group without the role: ur admin group-roles give, afterwards")
 		}
@@ -457,6 +500,7 @@ func runUrAdminGroupRoles(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if policy := plan.Policy; policy != nil {
 		cli.printConfigLeftOut(policy.LeftOut)
 		cli.printAclEffects(names, policy.Effects, policy.EffectCount, policy.Warnings)
+		cli.printAclAddressMoves(names, policy.AddressMoves, true)
 		if confirmed, err := cli.confirmAclWarnings(names, policy.Warnings); err != nil || !confirmed {
 			if err == nil {
 				cli.printf("nothing changed\n")
@@ -464,7 +508,17 @@ func runUrAdminGroupRoles(ctx context.Context, cli *urCli, options docopt.Opts) 
 			return err
 		}
 	}
-	confirmed, err := confirmOnTty(cli, "sign this?")
+	for _, inbox := range plan.Inboxes {
+		cli.printf("%s\n", sidecar.ApprovalPrintable(inbox.Notice))
+	}
+	question := "sign this?"
+	if plan.Held() {
+		if !urOptionBool(options, "--lose-inboxes") {
+			return errUrMemberRoleInboxHeld
+		}
+		question = "change the roles and lose what the lines above name?"
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}
@@ -472,7 +526,7 @@ func runUrAdminGroupRoles(ctx context.Context, cli *urCli, options docopt.Opts) 
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	signed, err := sidecar.SignDirectoryRoles(ctx, actor, plan)
+	signed, err := sidecar.SignDirectoryRoles(ctx, actor, plan, plan.Held())
 	if err != nil {
 		if 0 < signed.StepCount {
 			cli.printf("A part of it is made, and the rest isn't. To see what is left: ur admin group-roles\n")

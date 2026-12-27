@@ -72,6 +72,8 @@ type SidecarMigrationHome struct {
 	Committed bool `json:"committed,omitempty"`
 	// Another device does the moving, which this one named.
 	Elsewhere bool `json:"elsewhere,omitempty"`
+	// With Elsewhere, the log was read naming that device: a naming of another one since ends this move.
+	Named bool `json:"named,omitempty"`
 	// What this device fetched of each repo and what it proved, by repo.
 	Repos []*SidecarMigrationHomeRepo `json:"repos,omitempty"`
 }
@@ -84,6 +86,8 @@ type SidecarMigrationHomeRepo struct {
 	FetchedByteCount int64 `json:"fetched_byte_count,omitempty"`
 	// The source took this device's word, key by key, that it holds the repo whole (storage_home_engine.go).
 	Proven bool `json:"proven,omitempty"`
+	// The copy here isn't the same as the source's and is given up, for a new one.
+	GivenUp bool `json:"given_up,omitempty"`
 	// How often it was copied again since it wasn't the same here.
 	CopyAgainCount int `json:"copy_again_count,omitempty"`
 }
@@ -139,14 +143,26 @@ func (self *SidecarMigration) HomeCancels() bool {
 	return self.Home != nil && !self.Home.Committed && self.State != SidecarMigrationDone
 }
 
+// Whether the person can still call the move off, whichever way it goes: one to our servers only while it waits for a
+// plan with everything as it was.
+func (self *SidecarMigration) Cancels() bool {
+	return self.HomeCancels() || self.Upgrade != nil && self.Upgrade.WaitsForPlan && self.Stage == StorageMoveStageLog &&
+		self.State == SidecarMigrationRunning
+}
+
 // A device that can hold the storage.
 type StorageHomePlace struct {
-	ClientId Id
-	Name     string
-	This     bool
-	Phone    bool
-	Browser  bool
-	Enclave  bool
+	// How the network's log names it.
+	sidecarId Id
+	ClientId  Id
+	Name      string
+	This      bool
+	Phone     bool
+	Browser   bool
+	Enclave   bool
+	// The move makes it an admin of repos that only the person's other devices administer, for good. The person is told
+	// before the yes.
+	JoinsAdmins bool
 	// Why it can't be chosen now, "" for it can.
 	Blocked string
 	// The space that it is short of (Blocked room), 0 for not known.

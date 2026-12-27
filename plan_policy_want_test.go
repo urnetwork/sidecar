@@ -64,7 +64,6 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := DefaultPlanSettings()
-	settings.SignInOn = true
 	path := &planPath{settings: settings, infer: DefaultInferSettings(), clock: attest.clock, store: func() (*PlanStore, error) { return expired, nil }}
 
 	path.join(ctx, &InferCatalog{}, "")
@@ -106,7 +105,6 @@ func TestPlanSigninHasTheDeviceFetchPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := DefaultPlanSettings()
-	settings.SignInOn = true
 	signin := &PlanSignin{store: plans, settings: settings, clock: attest.clock, approvalCapable: func() (bool, error) { return true, nil }}
 	wanted := func() bool {
 		select {

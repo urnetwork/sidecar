@@ -64,6 +64,11 @@ func TestCloudOffersTheStoreOnceFilesCanFollow(t *testing.T) {
 	offered(true)
 	params := testCloudCreateParams()
 	params.Store = true
+	for _, kind := range []string{CloudKindIndexerEnclave, CloudKindAgentsEnclave} {
+		if err := world.wizard.checkStore(kind, true); CloudErrorCode(err) != CloudCodeNotOffered {
+			t.Errorf("%s holds the store: %v", kind, err)
+		}
+	}
 	world.adapter.failOnce["create"] = errors.New("a synthetic transient failure")
 	if _, err := world.wizard.Create(t.Context(), params); err == nil {
 		t.Fatal("the failure was lost")

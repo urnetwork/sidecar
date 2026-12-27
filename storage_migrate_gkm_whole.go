@@ -312,6 +312,11 @@ func VisitStorageGkmRepoObjects(ctx context.Context, snapshot StorageExportObjec
 // Copies whole-move GKM objects from a local snapshot captured after the source repo's cut-over. The destination
 // must have adopted the same Genesis and placed the repo arriving. Its GKM client holds the verified admin scope.
 func NewStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi) StorageMigrationGroupsFunction {
+	return newStorageWholeGkmGroups(snapshot, client, nil)
+}
+
+// NewStorageWholeGkmGroups for a repo that arrives under arrivalId, nil for the move's own id.
+func newStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi, arrivalId *Id) StorageMigrationGroupsFunction {
 	return func(ctx context.Context, migrationId Id, source StorageStoreRef, destination StorageStoreRef, repoId Id) error {
 		if snapshot == nil || client == nil {
 			return fmt.Errorf("%w: a whole move needs its verified source and destination clients", ErrStorageMigrationIncomplete)
@@ -324,8 +329,12 @@ func NewStorageWholeGkmGroups(snapshot StorageExportSource, client *GkmApi) Stor
 		if _, err := storageFrozenWholeRepo(ctx, snapshot, migrationId, repoId); err != nil {
 			return err
 		}
+		arrivesUnder := migrationId
+		if arrivalId != nil {
+			arrivesUnder = *arrivalId
+		}
 		return VisitStorageGkmRepoObjects(ctx, snapshot, repoId, func(object *StorageObject) error {
-			return client.uploadMigrationObject(ctx, migrationId, repoId, object.Key, object.ByteCount, object.Sha256, func() (io.ReadCloser, error) {
+			return client.uploadMigrationObject(ctx, arrivesUnder, repoId, object.Key, object.ByteCount, object.Sha256, func() (io.ReadCloser, error) {
 				return snapshot.Open(ctx, object)
 			})
 		})
@@ -371,6 +380,11 @@ func (self *EvsRepo) GiveBackWholeMigration(ctx context.Context, migrationId Id,
 // Ties the destination arrival to the exact group floor and form inventory read from
 // the verified, frozen source. An ordinary arrival can verify a zero floor for a legacy repo with no witnesses.
 func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId Id, snapshot StorageExportSource) error {
+	return self.bindWholeMigrationArrival(ctx, migrationId, migrationId, snapshot)
+}
+
+// BindWholeMigrationSource for a repo that is stopped under migrationId and arrives under arrivalId.
+func (self *EvsRepo) bindWholeMigrationArrival(ctx context.Context, migrationId Id, arrivalId Id, snapshot StorageExportSource) error {
 	if snapshot == nil {
 		return ErrStorageMigrationIncomplete
 	}
@@ -387,7 +401,7 @@ func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId I
 	if err != nil {
 		return err
 	}
-	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(migrationId) +
+	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(arrivalId) +
 		"&prior_witness=open&source_gkm_floor=" + strconv.FormatUint(source.GetMovedGkmFloor(), 10)
 	noPrior := false
 	if source.GetMovedGkmFloor() == 0 {

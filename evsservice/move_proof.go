@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"net/http"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -89,7 +88,7 @@ func (self *EvsEngine) serveMoveProof(request *EvsRequest) {
 	}
 	next := &protocol.EvsMoveProof{MigrationId: migrationId.Bytes(), Through: body.GetThrough(), Whole: body.GetThrough() == ""}
 	read, err = transitionRepo(request.Ctx, request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
-		self.p0Class(request.Cluster, sidecar.WriteP0KindLifecycle), decideMoveProof(migrationId, body.GetAfter(), next))
+		self.p0Class(request.Cluster, sidecar.WriteP0KindLifecycle), decideMoveProof(migrationId, read.Object.GetStateMs(), body.GetAfter(), next))
 	if !self.answerTransition(request, err) {
 		return
 	}
@@ -128,12 +127,16 @@ func evsMoveProofOf(object *protocol.EvsRepoObject, migrationId sidecar.Id) (*pr
 	return &protocol.EvsMoveProof{MigrationId: migrationId.Bytes()}, nil
 }
 
-// Moves the proof on from after to next; nothing where another try did already.
-func decideMoveProof(migrationId sidecar.Id, after string, next *protocol.EvsMoveProof) repoDecide {
+// Moves the proof on from after to next; nothing where another try did already. The rows were read in the cut of stateMs:
+// where the repo was opened and cut again since, under the same migration too, they prove nothing of what it holds now.
+func decideMoveProof(migrationId sidecar.Id, stateMs int64, after string, next *protocol.EvsMoveProof) repoDecide {
 	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
 		proof, err := evsMoveProofOf(read.Object, migrationId)
 		if err != nil {
 			return nil, err
+		}
+		if read.Object.GetStateMs() != stateMs {
+			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "a proof of an earlier cut")
 		}
 		if proof.GetWhole() || proof.GetThrough() != after {
 			return nil, nil
@@ -167,7 +170,7 @@ func (self *EvsEngine) foldMoveProof(
 	fold *sidecar.EvsMoveProofFold,
 ) (more bool, err error) {
 	left := uint64(sidecar.EvsMoveProofRunCount)
-	list := func(ctx context.Context, cluster sidecar.BlobCluster, prefix string, startAfter string, take func(info sidecar.BlobInfo) (ends bool, err error)) (bool, error) {
+	list := func(ctx context.Context, cluster sidecar.BlobCluster, prefix string, startAfter string, take func(info *sidecar.BlobInfo) (ends bool, err error)) (bool, error) {
 		for {
 			infos, more, err := cluster.List(ctx, prefix, startAfter, self.settings.ObjectListMaxCount)
 			if err != nil {
@@ -191,7 +194,7 @@ func (self *EvsEngine) foldMoveProof(
 		if ref, ok := strings.CutPrefix(after, sidecar.EvsMoveProofHeadPrefix); ok {
 			startAfter = prefix + ref
 		}
-		ends, err := list(ctx, cluster, prefix, startAfter, func(info sidecar.BlobInfo) (bool, error) {
+		ends, err := list(ctx, cluster, prefix, startAfter, func(info *sidecar.BlobInfo) (bool, error) {
 			refId, err := parseEvsHexId(strings.TrimPrefix(info.Key, prefix))
 			if err != nil {
 				// a key of the prefix that names no ref's head
@@ -237,7 +240,7 @@ func (self *EvsEngine) foldMoveProof(
 		if rest, ok := strings.CutPrefix(after, family.name+"/"); ok {
 			startAfter = family.stored(repoId, rest)
 		}
-		ends, err := list(ctx, familyCluster, family.storedPrefix(repoId), startAfter, func(info sidecar.BlobInfo) (bool, error) {
+		ends, err := list(ctx, familyCluster, family.storedPrefix(repoId), startAfter, func(info *sidecar.BlobInfo) (bool, error) {
 			key, ok := family.logical(repoId, info.Key)
 			if !ok || unnamed[key] {
 				return ok && past(key), nil

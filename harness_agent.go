@@ -290,6 +290,8 @@ type harnessAgent struct {
 	providerChoice *harnessProviderChoice
 	// whom it works for beside its person, whose limits its priced calls spend (harness_guest_budget.go)
 	guests []harnessGuest
+	// nobody started the work it does now (plan_work.go)
+	background bool
 	// why it does nothing more for them in this turn, a TeamAgentHeld* value (harness_guest_answer.go)
 	guestsHeld       string
 	pendingModel     string
@@ -845,6 +847,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		idle:             make(chan struct{}),
 		parent:           start.parent, step: start.step, place: start.place, paths: slices.Clone(start.paths),
 		guests:            start.parent.currentWork().guests,
+		background:        start.parent.currentWork().background,
 		restrictedProgram: start.restrictedProgram,
 		carries:           start.carries,
 		depth:             max(start.depth, 1),
@@ -1251,6 +1254,7 @@ func (self *harnessAgent) emit(event *HarnessEvent) {
 	if event.Type == HarnessEventQueueUpdate {
 		self.stateLock.Lock()
 		self.workEntryAgent().workActivity.setQueued(self.id, len(self.shownSteeringWithLock())+len(self.followUps) != 0)
+		event.SetField("queued", self.queuedRowsWithLock())
 		self.stateLock.Unlock()
 		self.workActivityChanged()
 	}
@@ -1272,6 +1276,8 @@ func (self *harnessAgent) emit(event *HarnessEvent) {
 
 // One queued steer or follow-up: its text and where it came from.
 type harnessQueued struct {
+	// of a message that was shown, by which the person takes it back (harness_run_act.go)
+	id       Id
 	calendar *calendarParkedDelivery
 	job      string
 	step     *harnessStepReceipt
@@ -2178,7 +2184,7 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 		return ErrProgramScheduleRefused
 	}
 	request := &InferRequest{Model: resolution.Name}
-	self.run.bindInferRequest(request)
+	self.bindRun(request)
 	checkErr := self.harness.router.Check(ctx, request)
 	switch InferErrorCodeOf(checkErr) {
 	case InferErrorModelRefused, InferErrorHarnessModel, InferErrorServiceModel, InferErrorTeeUnverified:
