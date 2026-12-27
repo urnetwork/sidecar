@@ -342,6 +342,17 @@ type ComputeLedgerSettings struct {
 	// until the owner publishes the terms, keeps the rule off: compute_credit_expiry lapses nothing and owes no notice,
 	// and the balance route names no date, while credits added still move the stored date.
 	CreditExpiryTermsTime *time.Time
+	// The times in which nothing could spend a network's credit, which move that date on (owner decision 1507;
+	// controller/compute_credit_closed.go): one check every CreditClosedInterval, an hour. One counts from
+	// CreditClosedLeast, a day.
+	CreditClosedInterval time.Duration
+	CreditClosedLeast    time.Duration
+	// How long after a check that found everything closed it counts as closed with no answer since: three days. Neither
+	// a check that fails nor one that comes late then shortens it, and one that never comes again doesn't keep it
+	// going.
+	CreditClosedUnseenMax time.Duration
+	// The networks asked about at once.
+	CreditClosedWorkerCount int
 
 	// D-BAL-11: at most 10 disputes a network a UTC day; disputes from at least 3 networks past 0.5% of a provider's
 	// requests in a day page (DisputePageBasisPoints 50, in hundredths of a percent).
@@ -637,6 +648,10 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		CreditExpiryInterval:        day,
 		CreditExpiryBatchCount:      500,
 		CreditExpiryTermsTime:       nil,
+		CreditClosedInterval:        time.Hour,
+		CreditClosedLeast:           day,
+		CreditClosedUnseenMax:       3 * day,
+		CreditClosedWorkerCount:     8,
 
 		StorageSuspendDeleteAfter:     30 * day,
 		StorageSuspendWarningLeadDays: []int{14, 7, 1},

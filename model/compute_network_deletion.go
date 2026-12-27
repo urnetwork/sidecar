@@ -7,6 +7,7 @@
 //	compute_auto_renew       its two modes, turned off by the closure, kept while set (compute-6)
 //	compute_other_plan       its subscriptions beside its plan, which the closure stopped (compute-6)
 //	compute_abuse_hold       an operator's suspension of its compute, for its life (compute-3)
+//	compute_credit_closed    the times in which nothing could spend its credit (compute-3)
 //	compute_overrun_question provider choices and their overrun counters (compute-6)
 //	compute_direct_mismatch  its direct calls' mismatches, which the closure deleted already, so this takes one a late
 //	                         settlement recorded since (ComputeDirectMismatchDeleteNetworkInTx; compute-1)
@@ -77,6 +78,7 @@ func ComputeDeleteNetworkTables() []*ComputeNetworkTable {
 				"network_id", "reason", "hold_staff_id", "hold_time", "resume_staff_id", "resume_time", "version",
 			},
 		},
+		{Table: "compute_credit_closed", HoldColumns: []string{"network_id", "start_time", "seen_time", "end_time", "extended_days"}},
 		{
 			Table: computeDirectMismatchTable,
 			HoldColumns: []string{

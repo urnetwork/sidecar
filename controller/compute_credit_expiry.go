@@ -20,6 +20,9 @@
 //	                      kept in the lots their charges draw first, and settled falls by as much, never as a charge;
 //	                      then the projection through the drop script's version guard, and §9.9's states at once.
 //
+// While nothing can spend a network's credit, neither happens to credit that this counts for: its end moves on once
+// something can (compute_credit_closed.go).
+//
 // What a lapse leaves is the reserves' credit alone: an enclave's reserved month and hosted storage's retention reserve
 // draw on (§48.13's "It never expires"); storage with nothing left beyond its reserve then takes the out-of-credit path
 // the balance's states give it, as a spend-down does (§48.11, Q-TIER-22).
@@ -107,7 +110,7 @@ func ComputeExpireCredits(env operator.Env, ctx context.Context, settings *model
 	}
 	var cursor *operator.Id
 	for {
-		networks, err := model.ComputeCreditExpiring(env, ctx, *floor, horizon, cursor, settings.CreditExpiryBatchCount)
+		networks, err := model.ComputeCreditExpiring(env, ctx, *floor, horizon, now.Add(-settings.CreditClosedUnseenMax), cursor, settings.CreditExpiryBatchCount)
 		if err != nil {
 			return result, err
 		}
@@ -208,12 +211,16 @@ func computeCreditLapse(env operator.Env, ctx context.Context, settings *model.C
 		if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
 			return err
 		}
+		closed, _, err := computeCreditClosedNowInTx(env, ctx, tx, settings, networkId, now)
+		if err != nil {
+			return err
+		}
 		account, err := model.ComputeAccountForUpdateInTx(env, ctx, tx, networkId, now)
 		if err != nil {
 			return err
 		}
 		expire := settings.CreditExpireTimeOf(account.CreditExpireTime)
-		if expire == nil || now.Before(*expire) || account.State == model.ComputeAccountStateClosed {
+		if expire == nil || now.Before(*expire) || account.State == model.ComputeAccountStateClosed || computeCreditClosedHolds(closed, *expire) {
 			return nil
 		}
 		// an overrun is paid first by the credit about to lapse, as the next lot credited would pay it (§9.4)

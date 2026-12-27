@@ -28,6 +28,9 @@ import (
 // No broker answered whether the network can spend credit, so it is not sold any.
 var ErrComputeSalesUnanswered = errors.New("compute sales: no broker answered whether the network can spend credit")
 
+// The same, where no broker has said for AnsweringTtl that it answers.
+var errComputeSalesNoBroker = errors.Join(ErrComputeSalesUnanswered, controller.ErrComputeSpendableNowhere)
+
 // One service as a program that sells asks for it.
 type computeSalesAsked struct {
 	name string
@@ -85,7 +88,7 @@ func (self *computeSalesSource) Spendable(env operator.Env, ctx context.Context,
 	if _, answering, err := redis.Get(ctx, ComputeSalesAnsweringRedisKey()); err != nil {
 		return nil, err
 	} else if !answering {
-		return nil, ErrComputeSalesUnanswered
+		return nil, errComputeSalesNoBroker
 	}
 	asked := clock.Now()
 	for clock.Now().Sub(asked) < self.settings.WaitTimeout {

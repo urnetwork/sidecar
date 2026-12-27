@@ -77,6 +77,7 @@ const (
 	ComputeJobPromoLapse      = "compute_promo_lapse"
 	ComputeJobStorage         = "compute_storage"
 	ComputeJobCreditExpiry    = "compute_credit_expiry"
+	ComputeJobCreditClosed    = "compute_credit_closed"
 	ComputeJobRefundSend      = "compute_refund_send"
 	computeJobTaskNamePrefix  = "compute."
 	computeJobNamePrefix      = "compute_"
@@ -255,6 +256,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobPromoLapse, computeJobOwnerBal, ComputeJobGroupLedger, ledger.PromoLapseInterval),
 		storage,
 		every(ComputeJobCreditExpiry, computeJobOwnerBal, ComputeJobGroupLedger, ledger.CreditExpiryInterval),
+		every(ComputeJobCreditClosed, computeJobOwnerBal, ComputeJobGroupLedger, ledger.CreditClosedInterval),
 		{Name: ComputeJobRefundSend, Owner: computeJobOwnerBal, Group: ComputeJobGroupLedger, Cadence: ComputeJobCadenceQueued},
 		// A retirement touches no table, so every binary can acknowledge an old request.
 		{Name: ComputeJobCanary, Owner: computeJobOwnerProv, Cadence: ComputeJobCadenceQueued},
@@ -391,5 +393,8 @@ func init() {
 	}})
 	RegisterJob(&Job{Name: ComputeJobCreditExpiry, Run: func(ctx context.Context, args []byte) ([]byte, error) {
 		return nil, ComputeCreditExpiryTask(ctx, computeJobSettings().Ledger)
+	}})
+	RegisterJob(&Job{Name: ComputeJobCreditClosed, Run: func(ctx context.Context, args []byte) ([]byte, error) {
+		return nil, ComputeCreditClosedTask(ctx, computeJobSettings().Ledger)
 	}})
 }
