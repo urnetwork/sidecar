@@ -60,6 +60,8 @@ type DirectoryRole struct {
 	HolderIds   []Id     `json:"holder_ids,omitempty"`
 	// who has the role by the policy, or has the built-in one
 	MemberIds []Id `json:"member_ids,omitempty"`
+	// Admin: whom no device takes it from, since their going would change how many signatures are asked
+	KeptIds []Id `json:"kept_ids,omitempty"`
 
 	role ConfigFollowRole
 }
@@ -71,6 +73,41 @@ func (self *DirectoryRole) Has(memberId Id) bool {
 		return slices.Contains(self.MemberIds, memberId)
 	}
 	return slices.Contains(self.MemberIds, memberId) && (len(self.Rights) == 0 || slices.Contains(self.HolderIds, memberId))
+}
+
+// Who loses the role as soon as it follows the group, since the provider took them out of it earlier, by their addresses.
+// One with a Reason keeps it until a person decides.
+func (self *DirectoryRoles) Losing(role *DirectoryRole, group string) []*DirectoryRolePerson {
+	losing := []*DirectoryRolePerson{}
+	for _, row := range self.Groups {
+		if role == nil || row.Group != group {
+			continue
+		}
+		for _, person := range row.Left {
+			if !slices.Contains(role.MemberIds, person.MemberId) && !slices.Contains(role.HolderIds, person.MemberId) {
+				continue
+			}
+			loses := &DirectoryRolePerson{MemberId: person.MemberId, Email: person.Email, Group: row.Group, GroupName: row.Name, RoleKey: role.Key, SinceMillis: person.SinceMillis}
+			if slices.Contains(role.KeptIds, person.MemberId) {
+				loses.Reason = DirectoryRoleSignatures
+			}
+			losing = append(losing, loses)
+		}
+	}
+	slices.SortFunc(losing, func(a *DirectoryRolePerson, b *DirectoryRolePerson) int {
+		return cmp.Or(cmp.Compare(a.Email, b.Email), a.MemberId.Cmp(b.MemberId))
+	})
+	return losing
+}
+
+// The role that a proposal of TeamAccess names, by its id or as a built-in one; nil for none.
+func (self *DirectoryRoles) RoleOf(roleId *Id, builtIn string) *DirectoryRole {
+	for _, role := range self.Roles {
+		if roleId != nil && role.RoleId != nil && *role.RoleId == *roleId || roleId == nil && role.RoleId == nil && role.Name == builtIn {
+			return role
+		}
+	}
+	return nil
 }
 
 // A group, and the role that follows it.
@@ -86,6 +123,8 @@ type DirectoryRoleGroup struct {
 	RoleKey      string `json:"role_key,omitempty"`
 	// its people who are in the network
 	MemberIds []Id `json:"member_ids,omitempty"`
+	// those in the network whom the provider took out of it
+	Left []*DirectoryGroupPerson `json:"left,omitempty"`
 }
 
 // Somebody whose group and role differ.
@@ -156,6 +195,9 @@ func (self *Sidecar) readDirectoryRoles(groups *DirectoryGroups) (*directoryRole
 		for _, person := range held.People {
 			if person.MemberId != nil && person.Member {
 				role.MemberIds = append(role.MemberIds, *person.MemberId)
+				if role.role.BuiltIn == bridge.MemberRole_MEMBER_ROLE_ADMIN && !read.state.thresholdKeptWithout(*person.MemberId) {
+					role.KeptIds = append(role.KeptIds, *person.MemberId)
+				}
 			}
 		}
 		read.roles = append(read.roles, role)
@@ -319,9 +361,13 @@ func (self *directoryRolesRead) answer(mayChange bool) *DirectoryRoles {
 			row.Group, row.RoleKey = role.Group, role.Key
 		}
 		for _, person := range group.People {
-			if person.In && self.state.Member(person.MemberId) != nil {
+			switch {
+			case self.state.Member(person.MemberId) == nil:
+			case person.In:
 				row.PersonCount += 1
 				row.MemberIds = append(row.MemberIds, person.MemberId)
+			default:
+				row.Left = append(row.Left, person)
 			}
 		}
 		answer.Groups = append(answer.Groups, row)

@@ -157,7 +157,7 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 		return []MemberDevice{}, nil
 	}
 	revokes, _ := authority.(SidecarRevokeAuthority)
-	names := self.deviceNames()
+	names, letIn := self.deviceNames(), self.deviceLetIns()
 	device := func(admission *AclSidecar) MemberDevice {
 		sidecarId, _ := IdFromBytes(admission.Row.GetSidecarId())
 		memberDevice := MemberDevice{
@@ -169,6 +169,7 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 			CanApprove:   revokes != nil && revokes.ApprovalCapable(sidecarId),
 			State:        memberDeviceState(admission, revokes != nil && revokes.Suspended(sidecarId)),
 			RevokeReason: memberDeviceRevokeReason(admission.Row),
+			LetIn:        letIn(admission.Row),
 		}
 		if admittedTimeMs := admission.Row.GetAdmittedTimeMs(); 0 < admittedTimeMs {
 			// the row's time stands whatever entries this device keeps, which are its newest days' alone

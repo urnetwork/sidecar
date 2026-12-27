@@ -28,6 +28,9 @@ type testDirectoryActor struct {
 	signed map[int]DirectoryRolesStepSigned
 	failed map[int]error
 	moved  func(made []string)
+	// what each change of a built-in role may lose, and the yeses to lose it
+	inboxes   []*InboxKeysAnswer
+	losesKeys int
 
 	made []string
 	// differs with each head
@@ -98,10 +101,13 @@ func (self *testDirectoryActor) SignDirectoryRights(ctx context.Context, step *D
 
 func (self *testDirectoryActor) PlanDirectoryRole(ctx context.Context, step *DirectoryRolesStep) (*SidecarRolePlan, error) {
 	return &SidecarRolePlan{MemberId: step.MemberIds[0], Needed: self.neededFor(step), Digest: fmt.Sprintf("role at %d", self.head),
-		Roles: []*TeamAccessRoleChange{{MemberId: step.MemberIds[0], After: step.Role}}}, nil
+		Roles: []*TeamAccessRoleChange{{MemberId: step.MemberIds[0], After: step.Role}}, Inboxes: self.inboxes}, nil
 }
 
-func (self *testDirectoryActor) SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error) {
+func (self *testDirectoryActor) SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string, losesKeys bool) (*DirectoryRolesStepSigned, error) {
+	if losesKeys {
+		self.losesKeys += 1
+	}
 	return self.make(self.name(step), digest)
 }
 
@@ -133,7 +139,7 @@ func testDirectoryRun(t *testing.T, actor *testDirectoryActor, change *Directory
 	if len(actor.made) != 0 {
 		t.Fatalf("the plan made %q", actor.made)
 	}
-	signed, err := SignDirectoryRoles(t.Context(), actor, plan)
+	signed, err := SignDirectoryRoles(t.Context(), actor, plan, false)
 	return plan, signed, err
 }
 
@@ -239,7 +245,7 @@ func TestDirectoryRolesStops(t *testing.T) {
 			}
 		}
 		test.change(actor)
-		signed, err := SignDirectoryRoles(t.Context(), actor, plan)
+		signed, err := SignDirectoryRoles(t.Context(), actor, plan, false)
 		if !errors.Is(err, test.err) || signed.StepCount != test.steps || signed.Pending != test.pending || len(actor.made) != test.steps {
 			t.Errorf("%s: made %q, %+v, %v", name, actor.made, signed, err)
 		}
@@ -259,5 +265,66 @@ func TestDirectoryRolesPolicySaysNo(t *testing.T) {
 		if _, err := PlanDirectoryRoles(t.Context(), actor, &DirectoryRolesChange{Act: DirectoryRolesGive, People: actor.read.Waiting[:1]}); !errors.Is(err, want) || len(actor.made) != 0 {
 			t.Errorf("%v: %v, made %q", want, err, actor.made)
 		}
+	}
+}
+
+// A role that takes keys along is held until the person says to lose them, and a yes counts for what was named alone.
+func TestDirectoryRolesLosingKeys(t *testing.T) {
+	record := &InboxKeysAnswer{RepoId: Id{8}, Inbox: InboxKindRecord, Keys: InboxKeysNobody, Holds: true}
+	actor, _, _ := newTestDirectoryActor()
+	actor.inboxes = []*InboxKeysAnswer{record, {RepoId: Id{9}, Inbox: "admin", Keys: InboxKeysOthers}}
+	plan, err := PlanDirectoryRoles(t.Context(), actor, &DirectoryRolesChange{Act: DirectoryRolesGive, People: actor.read.Waiting[2:4]})
+	if err != nil || !plan.Held() || len(plan.Inboxes) != 2 {
+		t.Fatalf("planned %+v, %v", plan, err)
+	}
+	if signed, err := SignDirectoryRoles(t.Context(), actor, plan, false); !errors.Is(err, ErrInboxKeysLost) || signed.StepCount != 0 || len(actor.made) != 0 {
+		t.Fatalf("without a yes: made %q, %+v, %v", actor.made, signed, err)
+	}
+	actor.inboxes = append(actor.inboxes, &InboxKeysAnswer{RepoId: Id{10}, Inbox: "admin", Keys: InboxKeysNobody, Holds: true})
+	if signed, err := SignDirectoryRoles(t.Context(), actor, plan, true); !errors.Is(err, ErrSidecarApprovalChanged) || signed.StepCount != 0 || len(actor.made) != 0 {
+		t.Fatalf("more was lost than was named: made %q, %+v, %v", actor.made, signed, err)
+	}
+	// what arrived meanwhile holds nothing any more
+	actor.inboxes = []*InboxKeysAnswer{record}
+	if signed, err := SignDirectoryRoles(t.Context(), actor, plan, true); err != nil || signed.StepCount != 2 || actor.losesKeys != 2 {
+		t.Fatalf("with the yes: made %q, %+v, %v", actor.made, signed, err)
+	}
+}
+
+// Whoever the provider took out of the group earlier loses the role as soon as it follows: the yes names them, and doesn't
+// count them among those who keep it.
+func TestDirectoryRolesFollowNamesWhoLoses(t *testing.T) {
+	actor, own, admin := newTestDirectoryActor()
+	own.Group, own.Signed, own.MemberIds, own.HolderIds = "", false, []Id{{1}, {2}, {7}}, []Id{{1}, {2}, {8}}
+	left := func(id byte) *DirectoryGroupPerson {
+		return &DirectoryGroupPerson{MemberId: Id{id}, Email: fmt.Sprintf("p%d@team-test.example", id), SinceMillis: 5}
+	}
+	// one left and has both parts of the role, one the policy's, one the log's, and one nothing
+	actor.read.Groups[0].RoleKey, actor.read.Groups[0].Left = "", []*DirectoryGroupPerson{left(8), left(7), left(1), left(9)}
+	actor.read.Groups[0].Source = DirectoryGroupSignIn
+	own.MemberIds = append(own.MemberIds, Id{6})
+	plan, err := PlanDirectoryRoles(t.Context(), actor, &DirectoryRolesChange{Act: DirectoryRolesFollow, RoleKey: own.Key, Group: testDirectorySales})
+	if err != nil {
+		t.Fatal(err)
+	}
+	losing := []Id{}
+	for _, person := range plan.Losing {
+		losing = append(losing, person.MemberId)
+		if person.Email == "" || person.GroupName != "Sales" || person.RoleKey != own.Key || person.Reason != "" {
+			t.Errorf("named as %+v", person)
+		}
+	}
+	if !slices.Equal(losing, []Id{{1}, {7}, {8}}) || plan.BesideCount != 1 || plan.LackCount != 1 || !plan.BySignIn {
+		t.Errorf("%v lose it, %d keep it, %d lack it, by sign-in %t", losing, plan.BesideCount, plan.LackCount, plan.BySignIn)
+	}
+	// an Admin without whom fewer signatures were asked stays until a person decides, and an admin may be the one that left
+	admin.Group, admin.Signed, admin.MemberIds, admin.KeptIds = "", false, []Id{{1}, {4}}, []Id{{1}}
+	actor.read.Groups[1].RoleKey, actor.read.Groups[1].Left = "", []*DirectoryGroupPerson{left(1)}
+	if plan, err = PlanDirectoryRoles(t.Context(), actor, &DirectoryRolesChange{Act: DirectoryRolesFollow, RoleKey: admin.Key, Group: testDirectoryIt}); err != nil ||
+		len(plan.Losing) != 1 || plan.Losing[0].Reason != DirectoryRoleSignatures || plan.BesideCount != 0 || plan.BySignIn {
+		t.Errorf("of the admins: %+v, %v", plan, err)
+	}
+	if role := actor.read.RoleOf(own.RoleId, ""); role != own || actor.read.RoleOf(nil, "admin") != admin || actor.read.RoleOf(&Id{99}, "") != nil {
+		t.Errorf("the role of a waiting change is %+v", role)
 	}
 }

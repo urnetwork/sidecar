@@ -142,9 +142,11 @@ func (self *Sidecar) TeamAddressMoves() (*TeamAddressMoves, error) {
 	return teamAddressMovesAt(state, self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented()), nil
 }
 
-// Whether the two hold the same roles, in one order, with the same people, devices' tag and range each.
+// Whether the two hold the same roles, in one order, with the same people, devices' tag and range each. Which group at the
+// company's provider one follows says nothing of where anybody stands.
 func aclRolesSame(before []AclLocalRole, after []AclLocalRole) bool {
 	return slices.EqualFunc(before, after, func(a AclLocalRole, b AclLocalRole) bool {
+		a.Directory, b.Directory = "", ""
 		return a.AclOwnRole == b.AclOwnRole && a.TagId == b.TagId && slices.Equal(a.MemberIds, b.MemberIds)
 	})
 }

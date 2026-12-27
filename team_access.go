@@ -229,6 +229,8 @@ type TeamAccessDevice struct {
 	// that others let in under somebody's name isn't theirs until one of their own confirms it.
 	LetInBy *Id  `json:"let_in_by,omitempty"`
 	Agreed  bool `json:"agreed,omitempty"`
+	// What let it in, by which name of an auth key; nil where the log can't tell.
+	LetIn *DeviceLetIn `json:"let_in,omitempty"`
 }
 
 // The network's IPv4 block (§17.4).
@@ -712,13 +714,13 @@ func (self *TeamAccessView) devices(plan *BridgeAddressPlan) []*TeamAccessDevice
 			names = resolved
 		}
 	}
-	devices := []*TeamAccessDevice{}
+	devices, letIn := []*TeamAccessDevice{}, state.deviceLetIns(self.source.Head, self.nowMs)
 	for _, sidecarId := range state.SidecarIds() {
 		row := state.sidecars[sidecarId]
 		if row.GetRevokedAt() != 0 {
 			continue
 		}
-		device := &TeamAccessDevice{SidecarId: sidecarId, Name: names[sidecarId], Ephemeral: row.GetEphemeral()}
+		device := &TeamAccessDevice{SidecarId: sidecarId, Name: names[sidecarId], Ephemeral: row.GetEphemeral(), LetIn: letIn(row)}
 		if memberId, untagged := configRowMember(row); untagged {
 			if state.Member(memberId) == nil {
 				continue

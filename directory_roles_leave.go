@@ -10,6 +10,9 @@
 //	         The scim_signer can't, so the access that a group gives ends when an Owner's or Admin's device is next on
 //	never    a gain; a role whose group the log doesn't name, or that the provider doesn't tell of; somebody whom the provider
 //	         never named in the group; an Owner's built-in role; an Admin whose going changes how many signatures are asked
+//	keys     somebody who loses Admin, Billing admin or Auditor may hold the only keys of the admin inbox or of the Team's
+//	         record (config_inbox_keys.go). A person's device that would lose them leaves the role to one that holds them, for
+//	         KeysWait from when the provider said that they left, and takes it then all the same
 //	when     at the start, at each change of the log, and every PollInterval. A device other than the scim_signer waits a
 //	         part of LeaveDelay that its id says, so that one of many signs and the rest find it done
 //
@@ -38,21 +41,24 @@ type DirectoryRolesSettings struct {
 	ScimSignerPollInterval time.Duration
 	// The longest that a person's device waits before it signs: 30 s.
 	LeaveDelay time.Duration
+	// How long somebody who left keeps a role while their devices alone may hold keys that go with it: 24 h.
+	KeysWait time.Duration
 	// The most RoleLeaves of one pass: 64, inside the network's append limits.
 	PassMaxCount int
 }
 
 func DefaultDirectoryRolesSettings() *DirectoryRolesSettings {
-	return &DirectoryRolesSettings{PollInterval: 10 * time.Minute, ScimSignerPollInterval: time.Minute, LeaveDelay: 30 * time.Second, PassMaxCount: 64}
+	return &DirectoryRolesSettings{PollInterval: 10 * time.Minute, ScimSignerPollInterval: time.Minute, LeaveDelay: 30 * time.Second, KeysWait: 24 * time.Hour, PassMaxCount: 64}
 }
 
 // What one pass did.
 type DirectoryRolesPass struct {
 	// This device may take roles.
 	Acts bool
-	// RoleLeaves signed, and people taken out of the policy's groups.
-	Left    int
-	Removed int
+	// RoleLeaves signed, those that wait for keys (KeysWait), and people taken out of the policy's groups.
+	Left       int
+	KeysWaited int
+	Removed    int
 }
 
 type directoryRolesComponent struct {
@@ -175,11 +181,11 @@ func (self *directoryRolesComponent) pass(ctx context.Context, api *SidecarApi) 
 	if err != nil {
 		return nil, err
 	}
-	return self.sidecar.leaveDirectoryRoles(ctx, groups, self.settings.PassMaxCount)
+	return self.sidecar.leaveDirectoryRoles(ctx, groups, self.settings)
 }
 
 // Takes, from everybody whom groups says left, the roles that follow those groups, as far as this device can.
-func (self *Sidecar) leaveDirectoryRoles(ctx context.Context, groups *DirectoryGroups, maxCount int) (*DirectoryRolesPass, error) {
+func (self *Sidecar) leaveDirectoryRoles(ctx context.Context, groups *DirectoryGroups, settings *DirectoryRolesSettings) (*DirectoryRolesPass, error) {
 	pass := &DirectoryRolesPass{}
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -209,7 +215,14 @@ func (self *Sidecar) leaveDirectoryRoles(ctx context.Context, groups *DirectoryG
 					edits = append(edits, &AclPolicyEdit{Act: AclPolicyEditPersonRemove, Group: role.PolicyGroup, Email: email})
 				}
 			}
-			if !read.state.followRoleHeld(role.role, person.MemberId) || max(maxCount, 1) <= pass.Left {
+			if !read.state.followRoleHeld(role.role, person.MemberId) || max(settings.PassMaxCount, 1) <= pass.Left {
+				continue
+			}
+			if err := self.holdDirectoryLeave(ctx, role.role, person, settings); err != nil {
+				if ctx.Err() != nil {
+					return pass, ctx.Err()
+				}
+				pass.KeysWaited += 1
 				continue
 			}
 			err := self.signRoleLeave(ctx, role.role, person.MemberId)
@@ -228,6 +241,16 @@ func (self *Sidecar) leaveDirectoryRoles(ctx context.Context, groups *DirectoryG
 	}
 	pass.Removed, err = self.removeFromPolicyGroups(ctx, edits)
 	return pass, err
+}
+
+// Holds what takes a built-in role from somebody who left its group while their devices alone may hold keys that go with
+// it, for KeysWait from when the provider said that they left. An own role reads no inbox.
+func (self *Sidecar) holdDirectoryLeave(ctx context.Context, role ConfigFollowRole, person *DirectoryGroupPerson, settings *DirectoryRolesSettings) error {
+	if role.BuiltIn == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
+		return nil
+	}
+	over := !self.clock.Now().Before(time.UnixMilli(person.SinceMillis).Add(settings.KeysWait))
+	return self.holdRoleChange(ctx, person.MemberId, bridge.MemberRole_MEMBER_ROLE_MEMBER, over)
 }
 
 // The addresses by which the role's group in the policy names the member.
@@ -289,6 +312,9 @@ func (self *Sidecar) removeFromPolicyGroups(ctx context.Context, edits []*AclPol
 	case plan.Unchanged || writer == nil || save == nil || plan.Digest == "" || len(plan.People) != 0:
 		return 0, nil
 	}
+	// a save that nobody confirms doesn't turn address moves on for good: a device keeps its address, which gives it nothing,
+	// until a person's next change of a role does (acl_save_address_moves.go)
+	save.settings = nil
 	if _, err := AclSave(ctx, writer, save); err != nil {
 		return 0, err
 	}
