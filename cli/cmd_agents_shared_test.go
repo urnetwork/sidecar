@@ -356,7 +356,7 @@ func TestAgentsShareAndEnd(t *testing.T) {
 	page.Copy = &sidecar.TeamAgentCopyMade{AgentId: sidecar.NewId(), FileCount: 7, LeftOutCount: 2}
 	if code, asked, printed := shared.run("y", "share", "build", "on"); code != urExitOk || shared.daemon.take(t, shown) != sidecar.DaemonMethodTeamAgentShow || shown.AgentId != page.AgentId ||
 		!strings.Contains(asked, "on a copy made now") || !strings.Contains(asked, "git tracks in /work/build") || !strings.Contains(asked, "doesn't use Claude Code") ||
-		!strings.Contains(printed, "copied files: 7") || !strings.Contains(printed, "their size: 2") {
+		!strings.Contains(printed, "copied files: 7") || !strings.Contains(printed, "a secret in them: 2") {
 		t.Errorf("exit %d, %s, %s", code, asked, printed)
 	}
 	page.Folder = ""

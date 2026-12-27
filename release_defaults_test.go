@@ -24,8 +24,8 @@ func TestTheReleaseDefaultsAreTheDecidedOnes(t *testing.T) {
 		"the signed list: sellers' keys":          {policy.ProviderKeysSignable, true},
 		"the signed list: a plan's models":        {policy.PlanModelStrengthsSignable, true},
 		"the signed list: enclaves":               {policy.EnclavesSignable, true},
-		// no endorsement of Google's own was read with it yet
-		"the signed list: launch endorsements": {policy.CloudEndorsementSignable, false},
+		// only by one of Google's own, which the list's builder is given and checks first
+		"the signed list: launch endorsements": {policy.CloudEndorsementSignable, true},
 
 		"mail received in an indexer enclave": {DefaultEnclaveSettings().IndexerMail, true},
 		"members ask each other for access":   {sidecar.Directory.AccessRequests, true},

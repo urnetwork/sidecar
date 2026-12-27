@@ -4,7 +4,7 @@
 // after the generation started, on the repost's barrier: the repost posts only what was pending at the start, so a
 // statement an act keeps once the generation runs stays its caller's to post again. Before, a repost the scheduler ran
 // late read the records when it ran and posted such a statement beside its caller's retry, which is how fault's
-// TestFs97AWorkerThatResyncsBeforeThePostOrDuringARetryIsNotRevoked once saw a stale revocation land after the retry
+// TestFs97AWorkerThatRunsBeforeThePostOrDuringARetryIsNotRevoked once saw a stale revocation land after the retry
 // had dropped it (D-TEAM-29's re-check before each post or retry). Nothing sleeps: the repost is held at its barrier
 // until the test lets it go.
 

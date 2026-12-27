@@ -283,7 +283,7 @@ func TestUrModelsPullResumesAtFirstMissingChunk(t *testing.T) {
 	}
 }
 
-// A file our api doesn't serve yet: ur says that the model isn't available yet and nothing of a resume, since asking
+// A file our api doesn't serve yet: ur says that the model isn't available and nothing of a resume, since asking
 // again at once changes nothing. No line of a pull names a source.
 func TestUrModelsPullSaysAnAbsentModel(t *testing.T) {
 	stand := &testUrModelsStand{
@@ -298,7 +298,7 @@ func TestUrModelsPullSaysAnAbsentModel(t *testing.T) {
 		t.Fatal("a pull of an absent file succeeded")
 	}
 	stderr := output.stderr.String()
-	if !strings.Contains(stderr, "the model isn't available yet") || strings.Contains(stderr, "resumes") {
+	if !strings.Contains(stderr, "the model isn't available right now") || strings.Contains(stderr, "resumes") {
 		t.Errorf("the absent model says %q", stderr)
 	}
 	if stdout := output.stdout.String(); strings.Contains(stdout, "from the") {
@@ -750,7 +750,7 @@ func TestModelsListSaysTheWaysOutWithoutAModel(t *testing.T) {
 	lines := strings.Join(urModelsListingLines(&sidecar.InferModelsListing{RemoteUnavailable: "it is unavailable", NoModel: &sidecar.InferNoModel{Why: sidecar.InferNoModelNoneYet,
 		Ways: []*sidecar.InferNoModelWay{{Way: sidecar.InferNoModelWayDownload, Model: "local-small", ByteCount: 3_000_000_000},
 			{Way: sidecar.InferNoModelWayPlans}, {Way: sidecar.InferNoModelWayComputer}}}}), "\n")
-	for _, want := range []string{"URnetwork has no models of its own to offer yet.", "ur models pull local-small\n", "ur plan connect chatgpt",
+	for _, want := range []string{"URnetwork offers no models of its own right now.", "ur models pull local-small\n", "ur plan connect chatgpt",
 		"ur provider-key add <provider>", "ur harness ls"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("the list leaves out %q:\n%s", want, lines)

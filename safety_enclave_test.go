@@ -291,14 +291,14 @@ func TestSafetyEnclaveOriginAndModel(t *testing.T) {
 	model := &SafetyManifestModel{Auto: true, Name: verdict.Model, ThresholdBasisPoints: verdict.Threshold}
 	scoring := &SafetyScoring{Set: &SafetyModelSet{Model: model, ModelSha256: verdict.ModelSha256, Release: verdict.Release}}
 	if !safetyEnclaveModel(scoring, entry.Body) {
-		t.Fatal("enabled 86M release")
+		t.Fatal("a release with base switched on")
 	}
 	model.Auto = false
 	if safetyEnclaveModel(scoring, entry.Body) {
 		t.Fatal("disabled release")
 	}
 	model.Auto = true
-	model.Name = SafetyModelPromptGuard22M
+	model.Name = SafetyModelGuardSmall
 	if safetyEnclaveModel(scoring, entry.Body) {
 		t.Fatal("wrong model")
 	}

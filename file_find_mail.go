@@ -198,7 +198,7 @@ func (self *MailClient) fileMailNames(ctx context.Context, args FileFindArgs, se
 	if end != 0 {
 		request.Since, request.Until = time.Unix(start, 0), time.Unix(end, 0)
 	}
-	found, err := self.findIn(ctx, search, request, &MailFindResult{Hits: []*MailFindHit{}, Limited: 0 < join.LeftOut()}, func(hit *MailFindHit) bool {
+	found, err := self.findIn(ctx, search, request, &MailFindResult{Hits: []*MailFindHit{}, Limited: 0 < join.LeftOut()}, self.findSettings().MaxCount, func(hit *MailFindHit) bool {
 		return hit.State != SearchNear && join.fileRow(hit) != nil
 	})
 	if err != nil {

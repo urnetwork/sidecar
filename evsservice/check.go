@@ -162,14 +162,11 @@ type PushView struct {
 
 	// EVS2-M10-05's format (§11.6's format row): the storage format the instance runs as, 1 or 2
 	// (EvsSettings.InstanceFormat); 0, a view built without one, refuses 503. Whether the push carries a format-2
-	// value (sidecar.EvsPushNeedsFormat2), and whether §19.11's format2 gate admits the repo's network, which 5c
-	// answers 409 VERSIONING, recorded, when it does not. The gate is read for such a push and for a listeners repo's
-	// (check_listeners_repo.go), and is false in any other's view.
-	InstanceFormat  uint32
-	NeedsFormat2    bool
-	Format2Admitted bool
-	// A stand-in for format 2's rules of a push inside the gate, run at 5c in place of check_versioning.go's and
-	// check_citation.go's: a test's, to hold the gate to a push those rules would refuse. nil runs EVS2-M10-06's own.
+	// value (sidecar.EvsPushNeedsFormat2).
+	InstanceFormat uint32
+	NeedsFormat2   bool
+	// A stand-in for format 2's rules, run at 5c in place of check_versioning.go's and check_citation.go's: a test's.
+	// nil runs EVS2-M10-06's own.
 	Format2Rules func(view *PushView) *EvsCheckRefusal
 
 	// EVS2-M10-09's 5h fence (check_dropped.go): for the push's own ref and each reuse source's ref, the DROPs of

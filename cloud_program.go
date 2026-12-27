@@ -45,6 +45,7 @@ type cloudProgramAsk struct {
 	MachineType string                `json:"machine_type,omitempty"`
 	DataDiskGiB int64                 `json:"data_disk_gib,omitempty"`
 	ByteCount   int64                 `json:"byte_count,omitempty"`
+	Devices     []CloudStackDevice    `json:"devices,omitempty"`
 	// an invite, a certificate's SHA-256, a disk's id, a redirect, or a sign-in's answer
 	Text string `json:"text,omitempty"`
 }
@@ -61,6 +62,7 @@ type cloudProgramAnswer struct {
 	Credential *CloudCredential     `json:"credential,omitempty"`
 	Console    []byte               `json:"console,omitempty"`
 	Present    bool                 `json:"present,omitempty"`
+	Parts      []CloudStackPart     `json:"parts,omitempty"`
 	// whose sign-in it is
 	Text string `json:"text,omitempty"`
 }
@@ -95,6 +97,8 @@ const (
 	cloudProgramStop            = "stop"
 	cloudProgramResize          = "resize"
 	cloudProgramDelete          = "delete"
+	cloudProgramErasePaid       = "erase_paid"
+	cloudProgramEraseRest       = "erase_rest"
 	cloudProgramDeleteVm        = "delete_vm"
 	cloudProgramDataDisk        = "data_disk"
 	cloudProgramDeleteDataDisk  = "delete_data_disk"

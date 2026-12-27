@@ -256,14 +256,16 @@ func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) 
 		return errors.New("storage limits: no api")
 	}
 	networkId := self.enrolledNetworkId()
-	limits, graceReason, err := api.limitsWithGraceReason(ctx)
+	answer, err := api.limitsAnswer(ctx)
 	if err != nil {
 		return err
 	}
 	if current := self.enrolledNetworkId(); networkId == nil || current == nil || *current != *networkId {
 		return errStorageStateNoNetwork
 	}
-	self.setNetworkStorageLimitsWithReason(networkId, limits, graceReason)
+	self.setNetworkStorageLimitsWithReason(networkId, &answer.QuotaLimits, answer.GraceReason)
+	// by the mode that these limits give
+	self.noteRestoredSince(answer.RestoredSinceMs)
 	return nil
 }
 

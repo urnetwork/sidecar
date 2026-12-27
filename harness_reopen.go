@@ -434,7 +434,8 @@ func (self *harnessStoreOpenRuns) List() ([]*harnessOpenRun, error) {
 // Registers agent's run as open, where a registry is wired; a registry that does not write is logged, the run going on
 // with a later reopen unable to take it.
 func (self *Harness) openRunStarted(agent *harnessAgent) {
-	if agent.spec.attemptDir != "" || agent.spec.itemDir != "" {
+	if agent.spec.attemptDir != "" || agent.spec.itemDir != "" || agent.carries != nil {
+		// what works on another device ends with its link, so there is nothing to take up again
 		return
 	}
 	if self.openRuns == nil {

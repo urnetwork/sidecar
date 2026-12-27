@@ -17,8 +17,9 @@
 //	ur tun ip [<ip> | auto] [--network=<name>]
 //	                                          shows this host's overlay address and the block, or claims an address in
 //	                                          the block's lower /17, which BridgeFiler.ClaimAddress files for a
-//	                                          person alone, never for a process under a harness; auto waits for
-//	                                          §22.9's browsers check (plan-BRIDGE-small-readings #18, QD-424)
+//	                                          person alone, never for a process under a harness; auto is
+//	                                          refused, since §22.9's browsers check fails for Chromium
+//	                                          (plan-BRIDGE-small-readings #18, QD-424)
 //	ur tun ip (<ip> | auto) --device=<device> [--network=<name>]
 //	                                          an admin's assignment of another device's address (§17.4's Assignment),
 //	                                          which BridgeFiler.AssignAddress files on a yes on /dev/tty; for a
@@ -66,9 +67,10 @@ var errUrTunIpHarness = fmt.Errorf("%w: an agent's host gets its address with it
 // ur tun ip --device from under a harness: an admin's act, which a person confirms.
 var errUrTunIpAssignHarness = fmt.Errorf("%w: another device's address is a person's to assign", sidecar.ErrSidecarActMode)
 
-// ur tun ip auto while §22.9's check has not passed.
-var errUrTunIpAuto = errors.New("ur tun ip auto waits for the check that no browser leaks an overlay address " +
-	"through WebRTC; claim one with ur tun ip <ip>")
+// ur tun ip auto, which §22.9's browsers check keeps off: run on 2026-12-27 with Chromium 149 on Linux, it found that a
+// page's WebRTC lists the address of every interface that is up, a tun's too.
+var errUrTunIpAuto = errors.New("ur tun ip auto is off, because a web page can read this address through WebRTC, at least " +
+	"in Chromium browsers; if you want one all the same, choose it with ur tun ip <ip>")
 
 func init() {
 	registerUrCommand(&urCommand{

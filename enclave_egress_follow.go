@@ -65,8 +65,10 @@ type EnclaveEgressFollower struct {
 	passLock sync.Mutex
 
 	stateLock sync.Mutex
-	// why the last pass left none in force, nil where it did not fail
+	// why the last pass left none in force, nil where it did not fail, and which half of it failed
+	// (EnclaveEgressReport.Reason)
 	failure error
+	reason  string
 }
 
 // A follower that has read and applied nothing, refusing args missing a part.
@@ -118,8 +120,10 @@ func (self *EnclaveEgressFollower) Pass(ctx context.Context) error {
 	self.passLock.Lock()
 	defer self.passLock.Unlock()
 	state, err := self.read(ctx)
+	reason := ""
 	switch {
 	case err != nil:
+		reason = EnclaveEgressReasonUnread
 		self.closeEgress(ctx)
 	case !self.args.Plan.Stands(state):
 		closed := self.args.Input.closing()
@@ -127,12 +131,15 @@ func (self *EnclaveEgressFollower) Pass(ctx context.Context) error {
 		if err = self.args.Plan.Apply(ctx, state); err != nil || state.Mode == EnclaveEgressNone {
 			closed()
 		}
+		if err != nil {
+			reason = EnclaveEgressReasonNotApplied
+		}
 	}
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		changed := (self.failure == nil) != (err == nil)
-		self.failure = err
+		self.failure, self.reason = err, reason
 		return changed
 	}()
 	if changed {
@@ -150,6 +157,22 @@ func (self *EnclaveEgressFollower) Failure() error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.failure
+}
+
+// What this incarnation says of its egress to its sponsor: the state its table and its tun hold now, and why that is none
+// where a pass failed. The zero report while it is between two.
+func (self *EnclaveEgressFollower) Report() *EnclaveEgressReport {
+	held, ok := self.args.Plan.Held()
+	if !ok {
+		return &EnclaveEgressReport{}
+	}
+	report := &EnclaveEgressReport{Mode: held.Mode, Exit: held.Exit}
+	if held.Mode == EnclaveEgressNone {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		report.Reason = self.reason
+	}
+	return report
 }
 
 // Applies none where it does not stand.

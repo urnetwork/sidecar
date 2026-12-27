@@ -369,11 +369,6 @@ func (self *EvsRepo) fileEraseReadTarget(ctx context.Context, refName []byte, pa
 			return nil, err
 		}
 	} else {
-		if admitted, err := self.fileEraseFormat2(ctx); err != nil {
-			return nil, err
-		} else if !admitted {
-			return nil, fmt.Errorf("%w: this repo keeps every version until its network's storage format is updated", ErrEvsFileEraseUnsupported)
-		}
 		walk, err := self.dropWalk(ctx, refName, path)
 		if err != nil {
 			return nil, err
@@ -471,12 +466,8 @@ func (self *EvsRepo) PreviewFileErase(ctx context.Context, args *EvsFileErasePre
 		}
 		preview.FreedBytes, preview.SealedBytes = dry.FreedBytes, dry.InlineBytes+dry.PackedBytes
 		self.client.forgetDropPreview(dry)
-	} else if admitted, err := self.fileEraseFormat2(ctx); err != nil {
+	} else if _, err := self.fileEraseChunkCount(target); err != nil {
 		return nil, err
-	} else if admitted {
-		if _, err := self.fileEraseChunkCount(target); err != nil {
-			return nil, err
-		}
 	}
 	if preview.Holders, err = self.fileEraseReaders(ctx, target.refId); err != nil {
 		return nil, err
@@ -612,12 +603,6 @@ func (self *EvsRepo) fileEraseRemove(ctx context.Context, target *evsFileEraseTa
 		return 0, err
 	}
 	return removed.Version, nil
-}
-
-// Whether the network's storage takes format 2, which an erasure waits to know: a device just back online does not yet,
-// and an erasure that took that for a closed gate would refuse the person or leave the index's copy standing.
-func (self *EvsRepo) fileEraseFormat2(ctx context.Context) (bool, error) {
-	return self.client.awaitFormat2Admitted(ctx, self.client.settings.FileEraseGateWaitTimeout)
 }
 
 // The keys route: see the file header.
@@ -790,8 +775,7 @@ func fileEraseNoteOf(target *evsFileEraseTarget, committed *evsFileEraseCommitte
 	return (&evsFileEraseNote{refId: target.refId, version: target.version.Version, path: target.path}).bytes()
 }
 
-// Has evs finish the slots of a complete erasure whose first ERASE said so already, as a format-1 network's one ERASE
-// does: nil once no key of it stands. Any other was completed after its slots, and one of which no ERASE committed is
+// Has evs finish the slots of a complete erasure whose first ERASE said so already: nil once no key of it stands. Any other was completed after its slots, and one of which no ERASE committed is
 // over once the search index's erasure set lists nothing of it (fileEraseUnlist).
 func (self *EvsRepo) fileEraseAgain(ctx context.Context, target *evsFileEraseTarget, erasureId Id) error {
 	if target.route != EvsFileEraseKeys {
@@ -867,11 +851,8 @@ type evsFileEraseIndex struct {
 	role IndexResumeRole
 }
 
-// The index's side of target's erasure, nil where the network's storage takes no format 2, whose repos hold no index.
+// The index's side of target's erasure.
 func (self *EvsRepo) fileEraseIndex(ctx context.Context, target *evsFileEraseTarget, erasureId Id) (*evsFileEraseIndex, error) {
-	if admitted, err := self.fileEraseFormat2(ctx); err != nil || !admitted {
-		return nil, err
-	}
 	chunkCount, err := self.fileEraseChunkCount(target)
 	if err != nil {
 		return nil, err

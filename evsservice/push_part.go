@@ -189,6 +189,7 @@ func (self *pushAttempt) appendPart() *pushOutcome {
 		// its replaced versions' ids whole, and its staged segments (push_staged.go, push_purge.go)
 		base := sidecar.EvsBatchRecordHeaderByteCount + len(record.Body) + 4 + len(self.staged)
 		self.purge = evsPartPurge(self.reads.view, evsPurgeListRoom(base))
+		self.engine.countReplaced(self.purge)
 		var err error
 		if tail, err = evsRecordTail(self.staged, self.purge); err != nil {
 			return self.unavailableOn(err)

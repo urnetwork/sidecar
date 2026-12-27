@@ -81,6 +81,8 @@ const (
 	SafetyReasonUnavailable     SafetyReason = 7
 	SafetyReasonInputsUnknown   SafetyReason = 8
 	SafetyReasonNotAcknowledged SafetyReason = 9
+	// the person said of such an act that it should have been asked (safety_marks.go)
+	SafetyReasonMarked SafetyReason = 10
 )
 
 // Each reason's name, §27.6's.
@@ -94,6 +96,7 @@ var safetyReasonNames = map[SafetyReason]string{
 	SafetyReasonUnavailable:     "unavailable",
 	SafetyReasonInputsUnknown:   "inputs_unknown",
 	SafetyReasonNotAcknowledged: "not_acknowledged",
+	SafetyReasonMarked:          "marked",
 }
 
 // §27.6's name, or "unknown".
@@ -179,6 +182,7 @@ type SafetyAutoSources struct {
 	// Whether this device may sign channel 4 for memberId (CACL's AclState.AutoCapable).
 	AutoCapable func(memberId Id) (bool, error)
 	Mode        SafetyModeSource
+	Marks       SafetyMarkSource
 	Policy      SafetyPolicySource
 	Inputs      *SafetyInputs
 	Known       SafetyKnownSource
@@ -319,6 +323,22 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	}
 	flagOnAsk = true
 
+	// what the person said of an act before
+	if sources.Marks == nil {
+		return ask(SafetyReasonMarked, "nothing reads what the person marked")
+	}
+	markedRun, markedPlace, err := sources.Marks.Marked(ctx, args.MemberId, args.RunId, args.Kind, SafetyPlaceOf(action))
+	if err != nil {
+		return ask(SafetyReasonUnavailable, "what the person marked does not read: %s", err)
+	}
+	if markedRun && sources.Limits != nil {
+		// so that what continues or forks the run from here asks too
+		sources.Limits.Flag(context.WithoutCancel(ctx), args.RunId)
+	}
+	if markedRun || markedPlace {
+		return ask(SafetyReasonMarked, "the person said that such an act should have been asked")
+	}
+
 	// the run's inputs, its flag
 	if sources.Inputs == nil {
 		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleInputsUnknown)
@@ -398,8 +418,8 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	if err != nil {
 		return ask(SafetyReasonUnavailable, "%s", err)
 	}
-	if enclave && (scoring == nil || scoring.Set == nil || scoring.Set.Model == nil || !scoring.Set.Model.Auto || scoring.Set.Model.Name != SafetyModelPromptGuard86M) {
-		return ask(SafetyReasonUnavailable, "the enclave has no enabled 86M model")
+	if enclave && (scoring == nil || scoring.Set == nil || scoring.Set.Model == nil || !scoring.Set.Model.Auto || scoring.Set.Model.Name != SafetyModelGuardBase) {
+		return ask(SafetyReasonUnavailable, "the enclave has no desktop classifier that is switched on")
 	}
 	verdict.Model, verdict.ModelSha256, verdict.Release = scoring.Set.Model.Name, scoring.Set.ModelSha256, scoring.Set.Release
 	verdict.Threshold = scoring.Set.Model.ThresholdBasisPoints
@@ -453,12 +473,12 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 }
 
 // Why auto may no longer decide action for memberId in runId, nil where it may: the person's setting and acknowledgment,
-// the network's switch and evidence list and the run's flag, read again as a decision is signed on a verdict made
-// before. A check may score for DecisionTimeout, and a restart may leave its verdict unsigned for as long as the device
-// is off; meanwhile the person can have set ask, which holds for every approval not yet decided (§27.10), or declined
-// another of the run's actions. Every source not there, or that does not read, asks, as at the verdict.
+// the network's switch and evidence list, the person's marks and the run's flag, read again as a decision is signed on a
+// verdict made before. A check may score for DecisionTimeout, and a restart may leave its verdict unsigned for as long as the device
+// is off; meanwhile the person can have set ask, which holds for every approval not yet decided (§27.10), marked an
+// act as one that should have been asked, or declined another of the run's actions. Every source not there, or that does not read, asks, as at the verdict.
 func safetyAutoStands(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction, sources *SafetyAutoSources) error {
-	if action == nil || sources == nil || sources.Mode == nil || sources.Policy == nil || sources.Limits == nil {
+	if action == nil || sources == nil || sources.Mode == nil || sources.Policy == nil || sources.Marks == nil || sources.Limits == nil {
 		return errors.New("nothing reads what lets auto decide")
 	}
 	kind := SidecarActionKind(action.GetKind())
@@ -475,6 +495,13 @@ func safetyAutoStands(ctx context.Context, memberId Id, runId Id, action *protoc
 	}
 	if admits, err := sources.Policy.EvidenceAdmitsAuto(action); err != nil || !admits {
 		return errors.New("the evidence list governing the action does not admit auto")
+	}
+	markedRun, markedPlace, err := sources.Marks.Marked(ctx, memberId, runId, kind, SafetyPlaceOf(action))
+	if err != nil {
+		return fmt.Errorf("what the person marked does not read: %w", err)
+	}
+	if markedRun || markedPlace {
+		return errors.New("the person said that such an act should have been asked")
 	}
 	if flagged, err := sources.Limits.Flagged(runId); err != nil || flagged {
 		return errRunAutoFlagged

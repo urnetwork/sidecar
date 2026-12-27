@@ -323,9 +323,6 @@ func TestEvsDropLineageRefusesReservedPaths(t *testing.T) {
 			t.Errorf("%s on %s: %v", c.path, c.refName, err)
 		}
 	}
-	if _, err := writer.repo.DropHistoryPreview(context.Background(), &EvsDropPreviewArgs{Paths: []string{"docs/a.md"}, Follow: true}); !errors.Is(err, ErrEvsDropPath) {
-		t.Errorf("--follow: %v", err)
-	}
 	if len(server.requests) != 0 {
 		t.Fatal("a refused drop reached evs")
 	}

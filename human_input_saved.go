@@ -256,10 +256,6 @@ func (self *humanSecretStore) Save(ctx context.Context, destination HumanDestina
 		len(value) == 0 || len(value) > store.settings.Seal.ValueMaxByteCount || !utf8.Valid(value) {
 		return ErrHumanInputUnavailable
 	}
-	// an answer still on its way is waited for: a refusal here drops all that the person typed for the call
-	if store.awaitKept(ctx) != nil {
-		return ErrHumanInputUnavailable
-	}
 	store.saveLock.Lock()
 	defer store.saveLock.Unlock()
 	entries, err := self.entries(ctx, member)
@@ -318,8 +314,7 @@ func (self *humanSecretStore) Binding(ctx context.Context, name string) (*HumanS
 func (self *humanSecretStore) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, error) {
 	store := self.store
 	_, member, err := store.member(true)
-	// its last use is written back versionless, and an answer still on its way is waited for, as in Save
-	if err != nil || store.awaitKept(ctx) != nil {
+	if err != nil {
 		return nil, ErrHumanInputUnavailable
 	}
 	entries, err := self.entries(ctx, member)

@@ -1,6 +1,6 @@
 package cli
 
-// The daemon's classifier (cmd_models.go; DESIGN-COMPUTE §27.5): a network the daemon hosts scores with the instance's
+// The daemon's classifier (local_check.go; DESIGN-COMPUTE §27.5): a network the daemon hosts scores with the instance's
 // engine helper over the instance's files, so a tainted action is decided on the device wherever the release's
 // classifier is on disk, and asks, unavailable, where it is not.
 
@@ -23,7 +23,7 @@ func TestUrDaemonSetsTheClassifierRuntime(t *testing.T) {
 		t.Fatal("the instance built no local engine")
 	}
 	defer local.close()
-	if local.safetyScorer == nil || local.safetyFiles == nil {
+	if local.check == nil || local.check.scorer == nil || local.check.store == nil {
 		t.Fatal("the instance built no classifier")
 	}
 	net := sidecartest.NewNet(t.Context(), nil)
@@ -38,10 +38,10 @@ func TestUrDaemonSetsTheClassifierRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if safety.Runtime() != sidecar.SafetyScorer(local.safetyScorer) {
+	if safety.Runtime() != sidecar.SafetyScorer(local.check.scorer) {
 		t.Fatal("the hosted network does not score with the instance's classifier")
 	}
 	if _, err := safety.Scoring(t.Context()); !errors.Is(err, sidecar.ErrSafetyUnavailable) {
-		t.Fatalf("a release that pins no classifier: %v", err)
+		t.Fatalf("a device without the release's files: %v", err)
 	}
 }

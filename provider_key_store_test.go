@@ -570,11 +570,6 @@ func TestProviderKeySaveThatFailsLeavesNothing(t *testing.T) {
 	if repos, _ := desktop.repos.secretRepos(member); len(repos) != 0 {
 		t.Errorf("%d repos left", len(repos))
 	}
-	// on a network whose evs takes no versionless files the old keys would stay in the history, so nothing is saved
-	desktop.repos.versionless = false
-	if _, err := desktop.keys.Save(t.Context(), testProviderKeySave(testProviderKeyCanary)); !errors.Is(err, errProviderKeyVersionless) {
-		t.Errorf("a save with a history: %v", err)
-	}
 }
 
 // The files are read whole or not at all: another field, another value, another purpose, or a source not in the

@@ -173,6 +173,8 @@ type SearchHit struct {
 	// A display field or the locator lost bytes to its cap (the row's cut flags, §11.14's row): a confirmation from
 	// the row may rest on a cut field, so remote search's omission is never raised over it (DESIGN-DETAILS 7.2.6).
 	Cut bool
+	// Path is only a part of the document's name: cut, or not UTF-8.
+	inexact bool
 	// The message list's entry, where a scan read a message's hit from it, which the tools judge sign-in mail by; nil
 	// elsewhere. It leaves this device in no form.
 	mailEntry *SearchScanDisplay

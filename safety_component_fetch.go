@@ -1,16 +1,18 @@
 //go:build !ios_extension && !sidecar_http
 
 // When a device fetches the classifier's files (DESIGN-COMPUTE §27.5's Shipping; SAFE-M13-10): at its first tainted
-// run in auto mode, never at install and never for a person whose mode asks. An input of a tainted run that finds no
-// classifier starts the fetch, off the turn's path, and stays unscored, so that run asks; the runs after it are scored
-// once the files verify. What a fetch wrote before it failed is kept, and the next one waits FetchRetryInterval. A look
-// that wants none asked the release host nothing, so the next waits FetchLookInterval alone: the person may turn auto on.
-// A build that pins no classifier for this device, or ships its switch off, fetches nothing.
+// run in auto mode, never at install and never for a person whose mode asks, or when the person asks for them. An input
+// of a tainted run that finds no classifier starts the fetch, off the turn's path, and stays unscored, so that run asks;
+// the runs after it are scored once the files verify. What a fetch wrote before it failed is kept, and the next one waits
+// FetchRetryInterval, the person's own not. A look that wants none asked the api nothing, so the next waits
+// FetchLookInterval alone: the person may turn auto on. A build that pins no classifier for this device, or ships its
+// switch off, fetches nothing. One the person stopped is not taken up again by itself while this process runs.
 
 package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 )
 
@@ -26,40 +28,97 @@ func (self *SafetyComponent) scoringForRun(ctx context.Context) (*SafetyScoring,
 // Starts one fetch on the Sidecar's lifetime where the files are missing and none runs, failed or was not wanted just
 // now. It returns at once.
 func (self *SafetyComponent) fetchForRun() {
+	self.startFetch(false)
+}
+
+// Starts one fetch on the person's word where the files are missing and none runs. It returns at once.
+func (self *SafetyComponent) fetchForPerson() {
+	self.startFetch(true)
+}
+
+// Ends a fetch under way, on the person's word.
+func (self *SafetyComponent) stopFetch() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.fetching && self.fetchStop != nil {
+		self.fetchStopped = true
+		self.fetchStop()
+	}
+}
+
+// See fetchForRun and fetchForPerson.
+func (self *SafetyComponent) startFetch(asked bool) {
 	now := self.clock.Now()
+	ctx, cancel := context.WithCancel(self.fetchCtx)
 	store := func() *SafetyModelStore {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || self.scorer == nil || self.store == nil || self.fetching || now.Before(self.fetchAfter) || self.store.Ready() {
+		if self.closed || self.scorer == nil || self.store == nil || self.fetching {
 			return nil
 		}
-		self.fetching = true
+		if asked {
+			// a model that didn't start is tried again
+			self.loadErr = nil
+			self.fetchStopped = false
+		} else if self.fetchStopped || now.Before(self.fetchAfter) {
+			return nil
+		}
+		if self.store.Ready() {
+			return nil
+		}
+		self.fetching, self.fetchStarted, self.fetchStop = true, asked, cancel
+		self.fetchErr, self.fetchedByteCount = nil, 0
 		self.fetches.Add(1)
 		return self.store
 	}()
 	if store == nil {
+		cancel()
 		return
 	}
 	go func() {
 		defer self.fetches.Done()
+		defer cancel()
 		wait := self.settings.FetchRetryInterval
+		var fetchErr error
 		switch {
-		case !store.pins(self.fetchCtx):
-		case !self.wantsFetch(self.fetchCtx):
+		case !store.pins(ctx):
+		case !asked && !self.wantsFetch(ctx):
 			wait = self.settings.FetchLookInterval
 		default:
-			self.log.Infof("[safety]fetching the classifier's files for the first tainted run")
-			if err := self.Fetch(self.fetchCtx, nil); err != nil {
+			self.log.Infof("[safety]fetching the classifier's files")
+			if err := self.Fetch(ctx, self.fetchProgress()); err != nil {
 				self.log.Infof("[safety]the classifier's files were not fetched: %s", err)
+				if !errors.Is(ctx.Err(), context.Canceled) {
+					fetchErr = err
+				}
 			}
 		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.fetching = false
+		self.fetching, self.fetchStarted, self.fetchStop = false, false, nil
 		if self.store == store {
+			self.fetchErr = fetchErr
 			self.fetchAfter = self.clock.Now().Add(wait)
 		}
 	}()
+}
+
+// Counts what is here of every file of a fetch, those before the one that comes being whole.
+func (self *SafetyComponent) fetchProgress() func(progress *SafetyFetchProgress) {
+	fileByteCount := map[string]int64{}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.fetchStarted = true
+	return func(progress *SafetyFetchProgress) {
+		fileByteCount[progress.File] = progress.DoneByteCount
+		byteCount := int64(0)
+		for _, done := range fileByteCount {
+			byteCount += done
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.fetchedByteCount = byteCount
+	}
 }
 
 // Whether the check may decide for this device's member, so that its files are worth fetching.

@@ -263,7 +263,7 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 	case *mailSendEffect:
 		wanted, actual := self.draft, effect.content.draft
 		if effect.client != client || action.Kind != SidecarActionMail || wanted == nil || actual == nil ||
-			wanted.From != actual.From || wanted.Subject != actual.Subject || wanted.Text != actual.Text ||
+			wanted.From != actual.From || wanted.Category != actual.Category || wanted.Subject != actual.Subject || wanted.Text != actual.Text ||
 			wanted.InReplyTo != actual.InReplyTo || wanted.ReplySubject != actual.ReplySubject || !slices.Equal(wanted.References, actual.References) || !slices.Equal(wanted.To, actual.To) ||
 			!slices.Equal(wanted.Cc, actual.Cc) || !slices.Equal(wanted.Bcc, actual.Bcc) ||
 			wanted.DraftId != actual.DraftId || !mailDraftFilesEqual(wanted.Files, actual.Files) {

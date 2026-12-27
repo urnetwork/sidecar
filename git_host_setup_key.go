@@ -137,9 +137,6 @@ func (self *GitHostSetup) SaveKey(ctx context.Context, args *GitHostKeySaveArgs)
 	if err != nil {
 		return nil, err
 	}
-	if !self.repos.versionlessAdmitted() {
-		return nil, errGitHostVersionless
-	}
 	if !gitHostKeyNameValid(args.Name, self.settings) {
 		return nil, ErrGitHostPersonInvalid
 	}

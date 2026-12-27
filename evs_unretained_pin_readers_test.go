@@ -30,14 +30,12 @@ func TestEvsFormat2VersionlessVersionWrittenBeforeTwoBasesReads(t *testing.T) {
 	retained.push(&evsTestChange{path: "big.bin", content: []byte("one"), segment: true,
 		format2: evsTestVersionless(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS, "one")})
 	device := retained.follower(t, "format 2 device")
-	device.client.EnableFormat2Reader()
 	if _, err := evsTestVerifiedPath(t, device, retained.world, nil, "big.bin", 0); err != nil {
 		t.Fatal(err)
 	}
 
 	retained.foldPast(t, written)
 	newDevice, _ := retained.started(t, "new format 2 device")
-	newDevice.client.EnableFormat2Reader()
 	for label, reader := range map[string]*evsTestClient{"the device that read it": device, "the new device": newDevice} {
 		verified, err := evsTestVerifiedPath(t, reader, retained.world, nil, "big.bin", 0)
 		if err != nil {

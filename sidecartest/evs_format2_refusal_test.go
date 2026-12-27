@@ -402,7 +402,7 @@ func newFormat2World(t *testing.T) *format2World {
 		format1Log: &format2Log{},
 	}
 	network := connect.Id(world.networkId).String()
-	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", network, network)
+	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n", network)
 	if err := host.Gates.Set(gates); err != nil {
 		t.Fatal(err)
 	}
@@ -640,8 +640,6 @@ func (self *format2World) device(signer *FakeGkmSigner) *format2Device {
 	}
 	self.t.Cleanup(client.Close)
 	if self.heldToFormat1 {
-		client.SetFormat2Source(func() bool { return true })
-		client.EnableFormat2Reader()
 	}
 	device.client = client
 	return device

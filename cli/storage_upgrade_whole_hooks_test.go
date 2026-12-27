@@ -34,7 +34,6 @@ func TestAPhonesStorageMovesWholeWithAKillAtEveryBarrier(t *testing.T) {
 	networkId := phone.networkId
 	settings := enginenet.DefaultEnginesSettings()
 	settings.FollowBeforeExchange = true
-	settings.EvsInstanceFormat = sidecar.EvsRepoFormat2
 	engines := enginenet.NewEngines(t, phone.net, settings)
 	engines.OpenNetwork(networkId)
 	limits := func(tier string, hosted bool) {

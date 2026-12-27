@@ -26,6 +26,8 @@ type testRoleWorld struct {
 	owner     *AdmissionDevice
 	hosts     map[string]*Fs98Host
 	memberIds map[string]sidecar.Id
+	// how the ones whose device has a presence key are asked for it; the others' acts ask for none
+	checks map[string]sidecar.SidecarPresenceCheck
 }
 
 // admins hold the role; people are members with a laptop of their own.
@@ -85,7 +87,8 @@ func (self *testRoleWorld) plan(signer string, name string, role bridge.MemberRo
 func (self *testRoleWorld) change(signer string, name string, role bridge.MemberRole) *sidecar.SidecarRoleResult {
 	self.t.Helper()
 	plan := self.plan(signer, name, role)
-	result, err := self.running(signer).SignRoleChange(self.admission.Context(), self.memberIds[name], role, testRoleAddress(name), plan.Digest, sidecar.SidecarActConfirmed, nil)
+	result, err := self.running(signer).SignRoleChange(self.admission.Context(), self.memberIds[name], role, testRoleAddress(name), plan.Digest, sidecar.SidecarActConfirmed,
+		self.checks[signer])
 	if err != nil {
 		self.t.Fatalf("%s gives %s to %s: %v", signer, role, name, err)
 	}

@@ -64,6 +64,10 @@ type DaemonApprovalItem struct {
 	ClaimedMemberMine  bool   `json:"claimed_member_mine,omitempty"`
 	// why this device offers no approval of it, a SidecarRefusal value
 	RefusalId string `json:"refusal_id,omitempty"`
+	// what its revoke answer does to the device's app: DeviceSignOutEnds, DeviceSignOutUnless, or empty
+	SignOut string `json:"sign_out,omitempty"`
+	// which browsers approving it signs out, which is said before the yes (identity_signs_out.go)
+	SignsOut *SidecarSignsOut `json:"signs_out,omitempty"`
 	// An invited person's first device: the invite this device made, whom approving also lets in. For a terminal or an app
 	// on the control socket alone, since it names the person.
 	Invite *DaemonMemberInvite `json:"invite,omitempty"`
@@ -197,9 +201,13 @@ func daemonApprovalChannelName(channel protocol.ApprovalChannel) string {
 }
 
 // The method that lists the authority items pending answers for the network a call names. claims says what the waiting
-// devices say of themselves, by approval id (Sidecar.AdmissionClaims); nil lists items that say nothing of theirs.
+// devices say of themselves, by approval id (Sidecar.AdmissionClaims), and signsOut which browsers letting one in signs out
+// (Sidecar.AdmissionSignsOut), and signOuts what a revoke answer does to the device's app (Sidecar.ApprovalSignOuts); nil
+// lists items that say nothing of theirs.
 func DaemonApprovalListMethod(pending func(ctx context.Context, network string) ([]*SidecarApprovalItem, error),
-	claims func(ctx context.Context, network string, items []*SidecarApprovalItem) map[Id]SidecarAdmissionClaims) *DaemonMethod {
+	claims func(ctx context.Context, network string, items []*SidecarApprovalItem) map[Id]SidecarAdmissionClaims,
+	signsOut func(ctx context.Context, network string, items []*SidecarApprovalItem) map[Id]*SidecarSignsOut,
+	signOuts func(ctx context.Context, network string, items []*SidecarApprovalItem) map[Id]string) *DaemonMethod {
 	return &DaemonMethod{
 		Name: DaemonMethodApprovalsList,
 		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -211,6 +219,14 @@ func DaemonApprovalListMethod(pending func(ctx context.Context, network string) 
 			claimed := map[Id]SidecarAdmissionClaims{}
 			if claims != nil {
 				claimed = claims(ctx, network, items)
+			}
+			signedOut := map[Id]*SidecarSignsOut{}
+			if signsOut != nil {
+				signedOut = signsOut(ctx, network, items)
+			}
+			revoked := map[Id]string{}
+			if signOuts != nil {
+				revoked = signOuts(ctx, network, items)
 			}
 			reply := &DaemonApprovalsReply{Items: []*DaemonApprovalItem{}}
 			for _, item := range items {
@@ -238,6 +254,8 @@ func DaemonApprovalListMethod(pending func(ctx context.Context, network string) 
 					ClaimedMemberEmail: claimed[item.ApprovalId].MemberEmail,
 					ClaimedMemberMine:  claimed[item.ApprovalId].MemberMine,
 					RefusalId:          SidecarAdmissionRefusalId(item.Refusal),
+					SignsOut:           signedOut[item.ApprovalId],
+					SignOut:            revoked[item.ApprovalId],
 				}
 				if !item.ActivatesAfter.IsZero() {
 					listed.ActivatesAfterMs = item.ActivatesAfter.UnixMilli()

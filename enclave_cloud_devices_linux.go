@@ -1,10 +1,12 @@
 //go:build linux && ur_enclave && !android && !sdk_mobile_bind && !sidecar_page && !sidecar_http && !ios_extension
 
 // The measured kernel's own block graph is the witness for both fixed
-// mappings. Never search a device list for a replacement disk.
+// mappings. A disk is found only by the name its cloud attached it by,
+// never by its place in a list or as a replacement.
 package sidecar
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,7 +21,10 @@ import (
 // child cannot be a dedicated blank disk on this measured boot.
 func inspectEnclaveCloudDisk(name string, unused bool) (enclaveCloudDiskIdentity, error) {
 	var zero enclaveCloudDiskIdentity
-	path, err := filepath.EvalSymlinks(name)
+	path, err := enclaveCloudDiskNode(name)
+	if errors.Is(err, errEnclaveCloudDiskAbsent) {
+		return zero, err
+	}
 	var disk, root unix.Stat_t
 	if err != nil || os.Geteuid() != 0 || filepath.Dir(path) != "/dev" || unix.Lstat(path, &disk) != nil || disk.Mode&unix.S_IFMT != unix.S_IFBLK ||
 		unix.Stat("/", &root) != nil || disk.Rdev == 0 || disk.Rdev == root.Dev {

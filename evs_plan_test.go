@@ -115,9 +115,6 @@ type evsTestPushServer struct {
 	partUploads  map[uint32]int
 	// called as each map part arrives; an error answers 503 for it
 	onMapPart func(part uint32) error
-	// checks pushes as a format-2 evs does, taking versionless versions, kind-5 uploads and staged bytes; parts carry
-	// no staged bytes here
-	format2 bool
 	// models §11.8's 5d and step 7 for the search index: a CUT, and a push other than a CLOSURE that writes an index
 	// file, must name the head's index_epoch, else 409 INDEX_EPOCH, and a CUT moves the epoch to its own version
 	indexEpochs bool
@@ -276,12 +273,7 @@ func (self *evsTestPushServer) servePush(writer http.ResponseWriter, request *ht
 		writer.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	parse := ParseEvsStatement
-	if self.format2 {
-		// a CUT and an index push's index_epoch are format 2's
-		parse = ParseEvsStatementFormat2
-	}
-	statement, err := parse(pushRequest.GetStatement())
+	statement, err := ParseEvsStatementFormat2(pushRequest.GetStatement())
 	if err != nil {
 		self.t.Errorf("a push whose statement does not parse: %v", err)
 		writer.WriteHeader(http.StatusBadRequest)
@@ -371,11 +363,8 @@ func (self *evsTestPushServer) servePush(writer http.ResponseWriter, request *ht
 			parts = append(parts, partBytes)
 		}
 		var checkedParts []*EvsCheckedPart
-		if self.format2 {
-			checked, checkedParts, err = EvsCheckSealFormat2(statement, parts, make([][]byte, len(parts)), pushRequest.GetSlotBodies())
-		} else {
-			checked, checkedParts, err = EvsCheckSeal(statement, parts, pushRequest.GetSlotBodies())
-		}
+		// parts carry no staged bytes here
+		checked, checkedParts, err = EvsCheckSealFormat2(statement, parts, make([][]byte, len(parts)), pushRequest.GetSlotBodies())
 		if err == nil {
 			partLeaves := [][][]byte{}
 			for _, checkedPart := range checkedParts {
@@ -387,11 +376,7 @@ func (self *evsTestPushServer) servePush(writer http.ResponseWriter, request *ht
 			tree, err = NewEvsPartedChangeTree(partLeaves)
 		}
 	} else {
-		if self.format2 {
-			checked, err = EvsCheckPayloadFormat2(statement, pushRequest.GetPayload(), pushRequest.GetStaged())
-		} else {
-			checked, err = EvsCheckPayload(statement, pushRequest.GetPayload())
-		}
+		checked, err = EvsCheckPayloadFormat2(statement, pushRequest.GetPayload(), pushRequest.GetStaged())
 		if err == nil && len(statement.Push.GetChangesRoot()) != 0 {
 			leaves := [][]byte{}
 			for _, change := range checked.Changes {

@@ -234,7 +234,7 @@ func (self *testMergeVouchVault) ServeHTTP(writer http.ResponseWriter, request *
 		return
 	}
 	reply, err := proto.Marshal(&protocol.EvsRepoObject{
-		RepoId: self.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: EvsRepoFormat1,
+		RepoId: self.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: EvsRepoFormat2,
 	})
 	if err != nil {
 		self.t.Error(err)

@@ -597,9 +597,11 @@ func TestDaemonSearchAllResumesAcrossHostedNetworks(t *testing.T) {
 		}
 		hosted[shell] = tools
 	}
+	agent := false
 	for _, method := range DaemonSearchMethods(&DaemonSearchBackends{
-		Tools:  func(shell *Sidecar) (*SearchTools, error) { return hosted[shell], nil },
-		Secret: func(*Sidecar) (func([]byte) bool, error) { return func([]byte) bool { return false }, nil },
+		Tools:        func(shell *Sidecar) (*SearchTools, error) { return hosted[shell], nil },
+		Secret:       func(*Sidecar) (func([]byte) bool, error) { return func([]byte) bool { return false }, nil },
+		UnderHarness: func(context.Context, *DaemonCall) bool { return agent },
 	}) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
@@ -632,6 +634,15 @@ func TestDaemonSearchAllResumesAcrossHostedNetworks(t *testing.T) {
 	if result, failure := call(restricted, request); result != nil || failure == nil || failure.Code != DaemonRpcFailedPrecondition {
 		t.Fatalf("membership-scoped session initiated a host-wide query: %+v, %+v", result, failure)
 	}
+	// an agent's shell searches one network a call: a new search of all, a page of the person's and the status
+	agent = true
+	if result, failure := call(s, request); result != nil || failure == nil || failure.Message != errDaemonSearchAllPerson.Error() {
+		t.Fatalf("an agent's shell searched every network: %+v, %+v", result, failure)
+	}
+	if reply := daemon.dispatch([]byte(`{"jsonrpc":"2.0","id":2,"method":"search.status","params":{"scope":"all"}}`), s, runUnbounded); reply.Error == nil {
+		t.Fatalf("an agent's shell read every network's status: %s", reply.Result)
+	}
+	agent = false
 	first, failure := call(s, request)
 	if failure != nil || len(first.Hits) != 1 || first.Status.Complete || first.Status.NextCursor == "" || len(first.Coverage) != 2 {
 		t.Fatalf("first host-wide page: %+v, %+v", first, failure)

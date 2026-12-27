@@ -4,9 +4,9 @@
 // Every fact is the log's, read through the installed authority, never re-derived here (C-01): a device is a sidecar
 // whose untagged admission names this sidecar's member, page Workers and quick burners, parked, stale and
 // admin-admitted ones included, revoked tombstones too; its State is revoked, parked, pending (a Suspend holds it,
-// as while its revocation awaits cosigns), or live. stale and LastChange are the device's newest leaf change in a
-// group this device is a leaf of, which KEYS-M4-01's group view supplies; until it does, no row is stale and every
-// LastChange is zero.
+// as while its revocation awaits cosigns), stale or live. LastChange and stale are a browser's alone: when it last ran,
+// and that this is stale_leaf_days ago (identity_worker_use.go). They come in after the first list, which says so with a
+// SidecarEventState; until then no row is stale and every LastChange is zero.
 //
 // On every leg: root Id, no connect type.
 
@@ -84,7 +84,7 @@ type SidecarClientNameAuthority interface {
 	ClientNames() map[Id]string
 }
 
-// The state the log gives a device's row, before any group view speaks.
+// The state the log gives a device's row, before a browser's last use speaks.
 func memberDeviceState(admission *AclSidecar, suspended bool) string {
 	switch {
 	case admission.Row.GetRevokedAt() != 0:
@@ -200,11 +200,16 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 		return slices.Compare(a.Row.GetSidecarId(), b.Row.GetSidecarId())
 	})
 	devices := []MemberDevice{device(own)}
+	pageIds := []Id{}
 	for _, admission := range admissions {
 		if memberDevice := device(admission); !memberDevice.This {
 			devices = append(devices, memberDevice)
+			if sidecarRunsInPage(admission.Row.GetCapabilities()) && admission.Row.GetRevokedAt() == 0 {
+				pageIds = append(pageIds, memberDevice.SidecarId)
+			}
 		}
 	}
+	self.setWorkerUses(devices, pageIds)
 	return devices, nil
 }
 

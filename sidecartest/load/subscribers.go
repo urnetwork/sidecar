@@ -416,7 +416,6 @@ func NewEvsSubscriberWorld(ctx context.Context, fakes *sidecartest.FakeHost, hos
 	engineSettings := settings.Engine
 	if engineSettings == nil {
 		engineSettings = evsservice.DefaultEvsSettings()
-		engineSettings.InstanceFormat = sidecar.EvsRepoFormat1
 		engineSettings.BatchFlushDelay = 0
 	}
 	engineHost := *host
@@ -444,7 +443,7 @@ func NewEvsSubscriberWorld(ctx context.Context, fakes *sidecartest.FakeHost, hos
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: world.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: world.networkId.Bytes(),
 	})
 	if err != nil {
 		return nil, err

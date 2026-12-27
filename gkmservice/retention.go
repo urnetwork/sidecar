@@ -15,7 +15,8 @@
 //	Welcomes   a group's welcome/<n> goes at 90 d (gkm-5); a pointer once its recipient's ack has passed n, or at 90 d
 //	KeyPackages a KeyPackage or claim goes at 90 d (gkm-4), a revoked sidecar's KeyPackages at once (§10.4), and a
 //	           claimed one-time KeyPackage a failed delete left beside its claim
-//	ReaderKeys a ReaderKey goes once past its not_after (gkm-4)
+//	ReaderKeys a ReaderKey goes 400 d past its not_after, a removed sidecar's at its not_after (gkm-4): a device's
+//	           newest key's age is how long it has not run
 //
 // A preservation hold covering a unit's repo, or its network for a sidecar's or member's objects, pauses every
 // deletion in it (§21.9, owner decision 133), and so does anything whose network or repo the sweep cannot tell:
@@ -661,7 +662,7 @@ func (self *GkmReconciler) sidecarHeldNow(ctx context.Context, sidecarId sidecar
 	return err != nil || held
 }
 
-// One sidecar's ReaderKey, which goes once past its not_after (gkm-4).
+// One sidecar's ReaderKey, which goes ReaderKeyRetention past its not_after, and a removed sidecar's once past it (gkm-4).
 func (self *GkmReconciler) sweepReaderKey(ctx context.Context, cluster sidecar.BlobCluster, sidecarId sidecar.Id, now time.Time) error {
 	key := GkmReaderKeyKey(sidecarId)
 	objectBytes, _, err := readGkmObject(ctx, cluster, key, self.settings.Service.readerKeySignedMaxByteCount())
@@ -677,11 +678,12 @@ func (self *GkmReconciler) sweepReaderKey(ctx context.Context, cluster sidecar.B
 		// a record gkm cannot read: kept, as every doubt is
 		return nil
 	}
-	if now.Before(time.UnixMilli(body.GetNotAfter())) {
+	lapsedAt := time.UnixMilli(body.GetNotAfter())
+	if now.Before(lapsedAt) {
 		return nil
 	}
-	held, _, err := self.sidecarHeld(ctx, sidecarId)
-	if err != nil || held {
+	held, revoked, err := self.sidecarHeld(ctx, sidecarId)
+	if err != nil || held || !revoked && now.Before(lapsedAt.Add(self.settings.ReaderKeyRetention)) {
 		return err
 	}
 	ctx = withGkmSweepHeld(ctx, func(ctx context.Context) bool { return self.sidecarHeldNow(ctx, sidecarId) })

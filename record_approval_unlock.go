@@ -477,6 +477,16 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 			return ""
 		}
 		return approvalUnlockPush(push)
+	case SidecarActionGivenFolderChange:
+		change, err := parseGivenFolderChange(action.GetDeviceAction())
+		if err != nil {
+			return ""
+		}
+		act := "replace the file "
+		if change.Deletes {
+			act = "delete the file "
+		}
+		return act + name(change.Path) + " in the folder " + name(change.folderText())
 	case SidecarActionGitRepositoryUse:
 		use, err := parseGitRepositoryUse(action.GetDeviceAction())
 		if err != nil {
@@ -487,6 +497,8 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 			return "let one session use the git repository " + name(use.Repository)
 		case GitHostAskScheduled:
 			return "let one run of a scheduled program use the git repository " + name(use.Repository)
+		case GitHostAskAway:
+			return "let a cloud computer use the git repository " + name(use.Repository) + " with your SSH key"
 		}
 	}
 	return ""

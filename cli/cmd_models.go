@@ -142,10 +142,8 @@ type urLocalInference struct {
 	engine *sidecar.InferEngineProcess
 	pull   *sidecar.InferPull
 	pulls  *sidecar.InferPulls
-	// §27.5's classifier beside the models: the release's files in the instance's engine and model directories, and the
-	// engine helper that scores with them; nil where they do not build, which leaves every tainted action to the person
-	safetyFiles  *sidecar.SafetyModelStore
-	safetyScorer *sidecar.SafetyEngineScorer
+	// the check of what a run read, over the same folders (local_check.go)
+	check *urLocalCheck
 }
 
 // What a pull reaches the api and the engine's release through: a hosted network's api transport, bound to its egress,
@@ -169,6 +167,9 @@ func (self *urDaemonApiTransport) RoundTrip(request *http.Request) (*http.Respon
 
 // The file beside the engine's and the models' folders that notes for which ur or app ur-engine's trial went well.
 const urEngineTriedName = "engine-tried"
+
+// The file beside them that keeps how fast this computer reads its memory, which says whether it is too slow for a model.
+const urEngineSpeedName = "engine-speed"
 
 // The instance's local engine and pull over its engine and model files, kept outside stateDirectory in the instance's
 // folder of <ur>/_local (InferDesktopLocalDirectory), which the daemon closes at its end; nil, logged, where they do not
@@ -205,6 +206,7 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		StateDirectory:  stateDirectory,
 		Models:          pull,
 		TriedPath:       filepath.Join(files, urEngineTriedName),
+		SpeedPath:       filepath.Join(files, urEngineSpeedName),
 		Settings:        inferSettings,
 		Clock:           settings.Clock,
 		Log:             log,
@@ -215,50 +217,8 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 	}
 	local.pull, local.engine = pull, engine
 	local.pulls = sidecar.NewInferPulls(ctx, pull.Pull, inferSettings)
-	if err := local.startSafety(stateDirectory, files, settings, inferSettings, daemon, log); err != nil {
-		log.Warningf("[ur]no automatic approvals here: %s", err)
-	}
+	local.check = startUrLocalCheck(stateDirectory, settings, inferSettings, daemon, local, log)
 	return local
-}
-
-// Builds the instance's classifier (DESIGN-COMPUTE §27.5): its store over the instance's engine and model directories,
-// which answers unavailable until it verifies the release's files there, and its scorer, which starts a confined helper
-// of its own at the first score.
-func (self *urLocalInference) startSafety(stateDirectory string, files string, settings *sidecar.SidecarSettings, inferSettings *sidecar.InferSettings,
-	daemon *sidecar.Daemon, log sidecar.Logger) error {
-	store, err := sidecar.NewSafetyModelStore(&sidecar.SafetyModelStoreArgs{
-		Device:          self.engine.Capabilities,
-		ModelDirectory:  sidecar.InferModelDirectory(files),
-		EngineDirectory: sidecar.InferEngineDirectory(files),
-		Transport:       &urDaemonApiTransport{daemon: daemon},
-		Settings:        settings.Safety,
-		Clock:           settings.Clock,
-		Log:             log,
-	})
-	if err != nil {
-		return err
-	}
-	scorer, err := sidecar.NewSafetyEngineScorer(&sidecar.SafetyEngineScorerArgs{
-		NewProcess: func() (sidecar.SafetyEngineProcess, error) {
-			return sidecar.NewInferEngineProcess(&sidecar.InferEngineProcessArgs{
-				EngineDirectory: sidecar.InferEngineDirectory(files),
-				ModelDirectory:  sidecar.InferModelDirectory(files),
-				StateDirectory:  stateDirectory,
-				Settings:        inferSettings,
-				Clock:           settings.Clock,
-				Log:             log,
-			})
-		},
-		Files:    store,
-		Settings: settings.Safety,
-		Clock:    settings.Clock,
-		Log:      log,
-	})
-	if err != nil {
-		return err
-	}
-	self.safetyFiles, self.safetyScorer = store, scorer
-	return nil
 }
 
 // Makes the instance's engine running's local engine, and its classifier the one that decides running's tainted
@@ -270,16 +230,7 @@ func (self *urLocalInference) attach(running *sidecar.Sidecar, log sidecar.Logge
 	if err := running.SetInferLocalEngine(self.engine); err != nil {
 		log.Warningf("[ur]a network runs no local model: %s", err)
 	}
-	if self.safetyScorer == nil {
-		return
-	}
-	safety, err := running.Safety()
-	if err == nil {
-		err = safety.SetRuntime(self.safetyScorer, self.safetyFiles)
-	}
-	if err != nil {
-		log.Warningf("[ur]a network asks for every tainted action: %s", err)
-	}
+	self.check.attach(running, log)
 }
 
 // Reports whether the daemon's models are still pulling.
@@ -298,9 +249,7 @@ func (self *urLocalInference) closePulls() {
 func (self *urLocalInference) close() {
 	if self != nil {
 		self.closePulls()
-		if self.safetyScorer != nil {
-			self.safetyScorer.Close()
-		}
+		self.check.close()
 		self.engine.Close()
 	}
 }
@@ -573,7 +522,7 @@ func urNoModelLines(state *sidecar.InferNoModel) []string {
 	if state == nil {
 		return nil
 	}
-	why := "URnetwork has no models of its own to offer yet."
+	why := "URnetwork offers no models of its own right now."
 	switch {
 	case state.Why == sidecar.InferNoModelRules && state.Rules == sidecar.InferNoModelRulesPerson:
 		why = "Your own settings leave none of URnetwork's models: ur models settings"
@@ -632,7 +581,7 @@ func urModelsPullLine(reply *sidecar.DaemonModelsPullReply) string {
 
 // What a pull says where the api doesn't serve the model's file. The files come from nowhere else (owner, 1278), so
 // there is nothing for the person to do but wait.
-const urModelsAbsentText = "isn't available yet, try again later"
+const urModelsAbsentText = "isn't available right now, try again later"
 
 // What a failed pull says: its code, the chunk download_corrupt names, and why.
 func urModelsPullError(pullErr *sidecar.InferPullError) error {

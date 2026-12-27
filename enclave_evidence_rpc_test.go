@@ -43,6 +43,7 @@ func TestEnclaveEvidenceRpc(t *testing.T) {
 		OfflineInput: func(peerId Id) protocol.EnclaveOfflineInput {
 			return protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_TAKEN
 		},
+		Egress:    func(peerId Id) *EnclaveEgressReport { return &EnclaveEgressReport{Mode: EnclaveEgressAuto} },
 		Authorize: func(peerId Id) bool { return allowed.Load() && peerId == callerIdentity.sidecarId },
 		Quote: func(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 			quotes.Add(1)
@@ -82,7 +83,7 @@ func TestEnclaveEvidenceRpc(t *testing.T) {
 		if !bytes.Equal(result.GetBootstrap(), bootstrapBytes) || !bytes.Equal(result.GetAnswer().GetEvidence(), quote[:]) ||
 			!proto.Equal(result.GetAnswer().GetSetupStatement(), statement) || !proto.Equal(result.GetAnswer().GetKeys(), keys) ||
 			!result.GetHarnessServing() || !result.GetCardsTakenOver() || result.GetMailReceiverUp() || result.GetSearchUp() ||
-			result.GetOfflineInput() != protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_UNSPECIFIED {
+			result.GetOfflineInput() != protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_UNSPECIFIED || result.GetEgress() != nil {
 			t.Fatal("the RPC did not return the nonce's evidence with the boot, bound keys and agents' health")
 		}
 	}

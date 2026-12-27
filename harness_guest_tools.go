@@ -78,6 +78,8 @@ var harnessGuestTools = map[string]bool{
 	CalendarToolList: false, CalendarToolAdd: false, CalendarToolUpdate: false, CalendarToolDelete: false,
 	ServiceToolConnectionsList: false, ServiceToolConnectionRequest: false, ServiceToolCall: false,
 	HarnessToolComputeBudgetRaise: false,
+	// the folders of the person's phone
+	HarnessToolFolderList: false, HarnessToolFolderRead: false, HarnessToolFolderWrite: false, HarnessToolFolderDelete: false,
 }
 
 // The tools that write where others can read it, refused for a guest with ErrHarnessGuestOut. git and jj do by a push.

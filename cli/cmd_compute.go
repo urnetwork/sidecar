@@ -226,7 +226,7 @@ func urComputeRefusalFix(code string) string {
 	case "credential_refused":
 		return "only a person can ask this: run ur at your own terminal"
 	case "not_built":
-		return "This isn't available yet."
+		return "URnetwork's servers don't take this request."
 	case "bad_request":
 		return "the server didn't understand the request: look at what you typed"
 	case "internal":
@@ -242,9 +242,9 @@ func urComputeRefusalFix(code string) string {
 	case "sales_closed":
 		return "Credit isn't on sale right now."
 	case "plans_closed":
-		return "Not available yet."
+		return "Compute plans aren't on sale right now. Try again later."
 	case "agent_sales_closed":
-		return "Agents and other programs can't buy credit yet: for now it pays only for web search, whose terms a person has to accept. A person can buy it with ur compute buy"
+		return "Agents and other programs can't buy credit right now: it pays only for web search, whose terms a person has to accept. A person can buy it with ur compute buy"
 	case sidecar.ComputeRefusalPlanMoved:
 		return "the plan changed since it was shown, and nothing changed now. See it as it is: ur compute plan"
 	case sidecar.ComputeRefusalPlanInStore:

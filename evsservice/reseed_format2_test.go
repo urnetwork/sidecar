@@ -4,7 +4,7 @@
 // replaced content for the purge; a stale mirror's upload of that content is refused at its version's call and handed
 // to the purge; a mirror whose copy ends before the replacement re-seeds the replaced version's content as newest;
 // staged heads come back as ordinary kind-5 uploads, the re-seeded record carrying no staged tail, and a replaced
-// version's staged content is not sent; and a network outside the format2 gate, or a format-1 instance, takes none.
+// version's staged content is not sent; and a format-1 instance takes none.
 
 package evsservice
 
@@ -12,13 +12,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -38,7 +35,7 @@ type reseedFormat2History struct {
 func newReseedFormat2Site(t *testing.T) (*pushFixture, *reseedFormat2History) {
 	t.Helper()
 	site := newPushFixture(t, nil)
-	site.openFormat2Checked()
+	site.checkFormat2Pushes()
 	return site, &reseedFormat2History{segments: map[[32]byte][]byte{}}
 }
 
@@ -120,7 +117,7 @@ func TestReseedReadsSlotKeyedContentNamedAfterACut(t *testing.T) {
 	source := reseedFixtureOf(site)
 	target := newReseedFixture(t)
 	for _, fixture := range []*reseedFixture{source, target} {
-		fixture.gateFormat2(true)
+		fixture.takeArrivals()
 		check := fixture.check
 		fixture.appendState(check.signingKey, []sidecar.Id{check.signerId, check.otherId}, check.signerId, check.otherId)
 	}
@@ -237,13 +234,10 @@ func TestReseedReadsSlotKeyedContentNamedAfterACut(t *testing.T) {
 	}
 }
 
-// The new site in its recovery with the format2 gate open to its network, or closed, and a recording purge sink.
-func (self *reseedFixture) gateFormat2(admitted bool) *recordingPurgeSink {
+// The new site in its recovery, with format 2's own rules and a recording purge sink.
+func (self *reseedFixture) takeArrivals() *recordingPurgeSink {
 	self.t.Helper()
 	text := "sidecar:\n  evs:\n    enabled: true\n    networks: [\"" + self.check.networkId.String() + "\"]\n  reseed: true\n"
-	if admitted {
-		text += fmt.Sprintf("  format2: {enabled: true, networks: [%q]}\n", connect.Id(self.check.networkId).String())
-	}
 	if err := self.host.Gates.Set(text); err != nil {
 		self.t.Fatal(err)
 	}
@@ -258,7 +252,6 @@ func (self *reseedFixture) format2Device(history *reseedFormat2History, through 
 	t := self.t
 	t.Helper()
 	device := self.device()
-	device.client.EnableFormat2Reader()
 	refId := self.check.refId
 	for version := uint64(1); version <= through; version += 1 {
 		statement, err := sidecar.ParseEvsStatementFormat2(history.statements[version-1])
@@ -342,7 +335,7 @@ func reseedFormat2Overwrite(t *testing.T) (*reseedFormat2History, [32]byte, [32]
 func TestReseedFormat2FromAMirrorOfNewestVersionsOnly(t *testing.T) {
 	history, firstId, secondId := reseedFormat2Overwrite(t)
 	fixture := newReseedFixture(t)
-	sink := fixture.gateFormat2(true)
+	sink := fixture.takeArrivals()
 	device := fixture.format2Device(history, 2, secondId)
 	result, ref := device.reseedFormat2()
 	if ref.Stopped != nil || ref.Version != 2 || ref.Chain != history.chains[1] {
@@ -378,7 +371,7 @@ func TestReseedFormat2FromAMirrorOfNewestVersionsOnly(t *testing.T) {
 func TestReseedFormat2RefusesAStaleMirrorsReplacedContent(t *testing.T) {
 	history, firstId, secondId := reseedFormat2Overwrite(t)
 	fixture := newReseedFixture(t)
-	sink := fixture.gateFormat2(true)
+	sink := fixture.takeArrivals()
 	if _, ref := fixture.format2Device(history, 2, secondId).reseedFormat2(); ref.Stopped != nil || ref.Version != 2 {
 		t.Fatalf("the newest mirror's walk ended at %d, stopped by %v", ref.Version, ref.Stopped)
 	}
@@ -408,7 +401,7 @@ func TestReseedFormat2RefusesAStaleMirrorsReplacedContent(t *testing.T) {
 func TestReseedFormat2MirrorEndingBeforeTheReplacement(t *testing.T) {
 	history, firstId, secondId := reseedFormat2Overwrite(t)
 	fixture := newReseedFixture(t)
-	sink := fixture.gateFormat2(true)
+	sink := fixture.takeArrivals()
 	result, ref := fixture.format2Device(history, 1, firstId).reseedFormat2()
 	if ref.Stopped != nil || ref.Version != 1 || ref.Chain != history.chains[0] {
 		t.Fatalf("the walk ended at %d, stopped by %v", ref.Version, ref.Stopped)
@@ -426,7 +419,7 @@ func TestReseedFormat2MirrorEndingBeforeTheReplacement(t *testing.T) {
 func TestReseedFormat2StopsOnANewestVersionsMissingContent(t *testing.T) {
 	history, _, _ := reseedFormat2Overwrite(t)
 	fixture := newReseedFixture(t)
-	fixture.gateFormat2(true)
+	fixture.takeArrivals()
 	result, ref := fixture.format2Device(history, 2).reseedFormat2()
 	if !errors.Is(ref.Stopped, sidecar.ErrEvsReseedMirrorPartial) || ref.Version != 1 {
 		t.Fatalf("the walk ended at %d, stopped by %v", ref.Version, ref.Stopped)
@@ -459,7 +452,7 @@ func TestReseedFormat2StagedHeadsReuploadAsSegments(t *testing.T) {
 	}
 
 	fixture := newReseedFixture(t)
-	fixture.gateFormat2(true)
+	fixture.takeArrivals()
 	result, ref := fixture.format2Device(history, 3).reseedFormat2()
 	if ref.Stopped != nil || ref.Version != 3 {
 		t.Fatalf("the walk ended at %d, stopped by %v", ref.Version, ref.Stopped)
@@ -474,18 +467,6 @@ func TestReseedFormat2StagedHeadsReuploadAsSegments(t *testing.T) {
 		if _, tail := fixture.recordFormat2At(version); tail != nil && len(tail.Staged) != 0 {
 			t.Fatalf("the re-seeded record at %d carries %d staged bytes", version, len(tail.Staged))
 		}
-	}
-}
-
-// A network outside the format2 gate re-seeds no format-2 push: 409 VERSIONING, refusing and committing nothing.
-func TestReseedFormat2OutsideTheGate(t *testing.T) {
-	history, firstId, _ := reseedFormat2Overwrite(t)
-	fixture := newReseedFixture(t)
-	fixture.gateFormat2(false)
-	body := &protocol.EvsReseedRequest{Statement: history.statements[0], Payload: reseedFormat2Payload(t, history.records[0])}
-	requireRefusal(t, fixture.reseed(body), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
-	if fixture.head().Version() != 0 || fixture.segmentStored(firstId) {
-		t.Fatal("a re-seed outside the gate committed")
 	}
 }
 
