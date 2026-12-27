@@ -92,6 +92,8 @@ type fakeRestoreRecordWriter struct {
 	stateLock sync.Mutex
 	drafts    []*sidecar.RecordDraft
 	evsDown   bool
+	// Called as an entry is appended, which is after the apply it tells of.
+	appended func()
 }
 
 func (self *fakeRestoreRecordWriter) Append(draft *sidecar.RecordDraft) ([]*sidecar.RecordEntryRef, error) {
@@ -101,6 +103,9 @@ func (self *fakeRestoreRecordWriter) Append(draft *sidecar.RecordDraft) ([]*side
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.drafts = append(self.drafts, draft)
+	if self.appended != nil {
+		self.appended()
+	}
 	if self.evsDown {
 		return []*sidecar.RecordEntryRef{{Spooled: true}}, nil
 	}
@@ -449,6 +454,57 @@ func TestWorksOffline(t *testing.T) {
 	}
 	if len(env.writer.restores()) != 1 || len(env.network.actions()) != 0 {
 		t.Errorf("entries %d, gate asked %d times", len(env.writer.restores()), len(env.network.actions()))
+	}
+}
+
+// A dry run names the files a run changed, with their hashes and sizes, and an apply repeats it. Under TEE only or a
+// Team's floor (DESIGN-COMPUTE §47.6) a session without the gateway's handle gets neither, not even whether the run has
+// a restore point, and a refused apply moves nothing. One that ran while the rule came on says only that it ran.
+func TestMcpFloorHoldsARestore(t *testing.T) {
+	const version = "2025-06-18"
+	env := newTestRestoreToolEnv(t)
+	env.work.hookedWrite("toolu_1", "committed.txt", "edited\n")
+	conn := env.conn(version)
+	harness, none := env.claude.Process().Identity, sidecar.Id{}
+	dryRun := func(runId sidecar.Id) *testMcpResponse {
+		return env.call(conn, version, map[string]any{"run_id": runId.String(), "dry_run": true})
+	}
+	refused := func(response *testMcpResponse, fragment string) {
+		t.Helper()
+		wantMcpError(t, response, McpCodeRefused, fragment)
+		if answer, err := json.Marshal(response); err != nil || bytes.Contains(answer, []byte("committed.txt")) {
+			t.Fatalf("a refused restore answered %s %v", answer, err)
+		}
+	}
+	env.network.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, none, nil)
+	refused(dryRun(env.runId), "turn TEE only off")
+	refused(dryRun(sidecar.NewId()), "turn TEE only off")
+	env.network.setReadFloor(sidecar.ComputeModelRuleFloor, harness, none, nil)
+	refused(dryRun(env.runId), "Your team")
+	env.network.setReadFloor("", harness, sidecar.NewId(), errors.New("unreadable"))
+	refused(dryRun(env.runId), "cannot verify")
+	env.network.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	preview := env.data(dryRun(env.runId))
+	if len(preview.Diff) != 1 || preview.Diff[0].Path != "committed.txt" {
+		t.Fatalf("through the gateway the dry run answers %+v", preview)
+	}
+	apply := func() *testMcpResponse {
+		return env.call(conn, version, map[string]any{"run_id": env.runId.String(), "dry_run": false, "preview_id": preview.PreviewId})
+	}
+	env.network.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, none, nil)
+	refused(apply(), "turn TEE only off")
+	if string(env.work.read("committed.txt")) != "edited\n" || len(env.writer.restores()) != 0 {
+		t.Fatal("a refused apply moved something or recorded an apply")
+	}
+	env.network.setReadFloor("", harness, none, nil)
+	env.writer.appended = func() { env.network.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, none, nil) }
+	refused(apply(), "the restore ran")
+	if string(env.work.read("committed.txt")) != "one\ntwo\nthree\n" || len(env.writer.restores()) != 1 {
+		t.Fatal("the apply that ran did not restore, or is not recorded once")
+	}
+	env.network.setReadFloor("", harness, none, nil)
+	if again := env.data(apply()); !slices.Equal(again.Restored, []string{"committed.txt"}) || len(env.writer.restores()) != 1 {
+		t.Fatalf("the same preview answers %+v with %d entries", again, len(env.writer.restores()))
 	}
 }
 
