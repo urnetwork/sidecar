@@ -16604,6 +16604,11 @@ saved     "Save to my vault" keeps it as a named secret, its name from the label
           run?", and a call to another destination asks afresh, naming the mismatch; its entry stays on the
           list as redact; a name that two devices saved at the same moment fills nothing until the person
           erases one of the two, which both lists show
+erase     erasing a saved value, or withdrawing a device's consent, ends its use at once in the runs that
+          were confirmed too: their sealed copy goes with it, on the other devices as soon as they hear of
+          it, and a call being filled just then is refused; a name saved again is another value, which each
+          run asks about anew; the 8 hours hold only for a value that still stands, and one typed for the
+          run and never saved keeps the run's rule
 manage    Settings › Privacy › Saved secrets lists each by name and destination, when saved and when last
           used, with Erase (DESIGN-UI.md T41); `ur secrets [ls]`, `ur secrets add <name>`, which reads the
           value from /dev/tty without echo, and `ur secrets rm <name>` each refuse a caller with a harness
@@ -20651,7 +20656,7 @@ failed       a phase failed, or a start did: the import's page says which and wh
 
 - An import's enclave has the settings name `pack-<enclave id>` and the role `agents`, so the broker never learns what the person got; the person's own lists, approvals and typed names, and a run's `enclave_start`, use the import's name.
 - A device offers imports only where its launch source says which image its rooms run: the signed policy's room image pin, whose optional `skills` names the featured tools the image holds. With no pin no import is offered, and Get stays closed with its reason.
-- The daemon holds the enclave to an import's scope from its boot, refusing every write, until its settings say it is an ordinary one. Setup runs in a container of its own (43.9), which has ended before the agents' container starts.
+- The daemon holds the enclave to an import's scope from its boot, refusing every write, until its settings say it is an ordinary one. Setup runs in a container of its own (43.9), which has ended before the agents' container starts: the kernel says that no process of it is left, and where it doesn't, the setup fails and nothing starts beside what is left. A daemon that began again in the middle of a setup finds the container's disk written to, and takes no step over it: that Get failed.
 - The device that got the import and the enclave talk over one data-class stream a call. Only the sponsor's own untagged person device may open one, checked again as it is used, and a failure crosses as a code, never as text of the container.
 - The device that got the import reads its month's charges as it looks after it, once a minute, and stops it at its budget, in a turn or between two, since the machine's time draws on the budget while it only runs. Credits a call under way holds stop nothing (QD-2211). Before each message it reads the month too. At the budget the message goes nowhere and the import stops. Where the month can't be read, or what is left is held by a call or closed by another limit of the device, the message goes nowhere and the import runs on, since a stop would lose what it hasn't pushed. The answer says which of these it was, and calls the month spent only where it is. Where the device or the enclave is of an older release, which knows no such reason, it says that the budget is reached. It looks at both stops, the idle one and this one, before it gives an enclave a new link: a link needs a month that still pays, and an import that spent its month while the device was away stops at the device's first look.
 - What a turn may write, whether its month allows it and where a pushed branch goes are asked of the device over a second stream, which that device keeps open. With none open no turn starts and every write is refused; the newest replaces the one before.
@@ -20731,25 +20736,29 @@ Get's approval starts setup in the new enclave. The four phases together have th
              digest, and for a featured skill each folder's digest and git tree SHA (43.14), and each folder's
              licence against the expected licence (CO-102), before anything is placed; a mismatch fails the
              import: "The files at this commit changed since you reviewed them."
-2 setup      the setup that is on (D-IMP-20): a featured skill's setup steps, each a package at a pinned
-             version from its registry with install scripts off, or from the image's distribution (43.15); or a
-             link import's own setup (43.6, row 6), if the person turned it on; it runs in the container, as
-             the container's root, with no container socket, no gateway token and no secret, so nothing it runs
-             can reach sidecar's tools or the person's data; its network is the setup hosts alone: the daemon's
-             resolver answers only names under them, and the container reaches only the addresses those answers
-             gave, on TCP 443 (Q-IMP-13), whatever the network's default egress, which the enclave has only
-             after setup; the log records each host reached and its bytes
-3 install    the container socket is mounted, and the enclave's egress becomes the network's default, `auto`
-             unless the network set another mode, as any enclave's is (Q-ENC-2; Q-IMP-4), or `none` or the
-             named hosts where the person narrowed it, a narrowing, which needs no approval (§11.8); `ur
-             install <harness> --gateway` configures the harness inside the container: the gateway's models,
-             sidecar's MCP tools, `ur hook` reports and the permission relay (§7.12), attribution off where the
-             harness has a setting for it (Claude Code's `attribution`), the harness's own auto-update off, the
-             values' `env`, and the pack placed as 43.6's table says, the items that are off left out and never
-             two skills of one name (43.19); it writes the harness's trust for the import's workspace and the
-             pack's hooks, in this container alone (below); and it seals the config hash over every file it
-             wrote and every file setup wrote into the harness's configuration, the pack's own hooks and the
-             trust entries among them (§8.7, §38's seals)
+2 setup      first the enclave's daemon downloads the harness itself, the package the review named, and
+             checks it (43.19), on its own disk, which no container sees; then the setup that is on
+             (D-IMP-20): a featured skill's setup steps, each a package at a pinned version from its registry
+             with install scripts off, or from the image's distribution (43.15); or a link import's own setup
+             (43.6, row 6), if the person turned it on; it runs in the container, as the container's root,
+             with no container socket, no gateway token and no secret, so nothing it runs can reach sidecar's
+             tools or the person's data; its network is the setup hosts alone: the daemon's resolver answers
+             only names under them, and the container reaches only the addresses those answers gave, on TCP
+             443 (Q-IMP-13), whatever the network's default egress, which the enclave has only after setup;
+             the log records each host reached and its bytes
+3 install    the harness is laid down, in place of anything the setup left at its names, the container's
+             root's, so that the harness's own user can't change it; the container socket is mounted, and the
+             enclave's egress becomes the network's default, `auto` unless the network set another mode, as
+             any enclave's is (Q-ENC-2; Q-IMP-4), or `none` or the named hosts where the person narrowed it,
+             a narrowing, which needs no approval (§11.8); `ur install <harness> --gateway` configures the
+             harness inside the container: the gateway's models, sidecar's MCP tools, `ur hook` reports and
+             the permission relay (§7.12), attribution off where the harness has a setting for it (Claude
+             Code's `attribution`), the harness's own auto-update off, the values' `env`, and the pack placed
+             as 43.6's table says, the items that are off left out and never two skills of one name (43.19);
+             it writes the harness's trust for the import's workspace and the pack's hooks, in this container
+             alone (below); and it seals the config hash over every file it wrote and every file setup wrote
+             into the harness's configuration, the pack's own hooks and the trust entries among them (§8.7,
+             §38's seals)
 4 snapshot   the container's changed files sealed in the vault (43.7); the import is ready
 ```
 
@@ -21178,12 +21187,18 @@ hooks       a link import's setup, hooks and MCP servers are off until the perso
             skill's run only where the release's review read them (D-IMP-20); those that are on run only in its
             container, are listed on the review and sealed by the config hash; a sealed file that changes after
             Get stops the harness (43.9)
-harnesses   the enclave image holds each harness at or above the versions that fixed the known trust-prompt
-            advisories: Claude Code 2.1.302 or later, past 2.1.84's fixes (CVE-2025-59536, CVE-2026-21852,
-            CVE-2026-40068) and with print mode's Manual default (43.11); each runs as the container's
-            unprivileged user, never as root; each harness's own auto-update is off, so the image's version is
-            the one that runs, and each release updates them, the daily watch covering their advisories as it
-            covers the featured repos' (43.14); its trust is written only in the import's container (43.9)
+harnesses   the enclave image holds no harness. Setup downloads the one the import runs in, from its
+            publisher's registry through the enclave's own exits, before anything of the pack runs (43.9):
+            one version, whose address, size and SHA-512 the release pins and the device that got the import
+            sends; with any other bytes, a redirect or an address that isn't public the setup fails and
+            nothing ran. The review names this download before Get, its version, host and size. The pinned
+            versions are at or above those that fixed the known trust-prompt advisories: Claude Code 2.1.302
+            or later, past 2.1.84's fixes (CVE-2025-59536, CVE-2026-21852, CVE-2026-40068) and with print
+            mode's Manual default (43.11); each runs as the container's unprivileged user, never as root, who
+            can't change it, and the seal covers its files; each harness's own auto-update is off, so the
+            pinned version is the one that runs, from the snapshot at each later start, and each release
+            updates the pins, which a next Get or update takes, the daily watch covering their advisories as
+            it covers the featured repos' (43.14); its trust is written only in the import's container (43.9)
 names       featured names are reserved, so a link import never takes one; a link import whose name is within
             two edits of a featured name says so on its review: "This isn't the featured superpowers: it comes
             from example-org/superpowers."; every review shows the full source URL (Q-IMP-22); skills share one

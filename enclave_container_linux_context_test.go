@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -261,5 +262,47 @@ func TestEnclaveContainerLinuxCallerReapsOwnedProcess(t *testing.T) {
 	stderrBytes, err := os.ReadFile(stderr.Name())
 	if err != nil || string(stderrBytes) != enclaveContainerDeadlinePartial {
 		t.Fatalf("partial stderr = %q, %v, want %q", stderrBytes, err, enclaveContainerDeadlinePartial)
+	}
+}
+
+// A scope's kill is over only once the kernel counts no process in it. The process the scope began with is dead in each
+// case, and what it left behind is what the scope's own count says.
+func TestEnclaveContainerLinuxKillWaitsForTheScope(t *testing.T) {
+	for name, sample := range map[string]struct {
+		events string
+		later  string
+		left   bool
+	}{
+		"empty": {events: "populated 0\nfrozen 0\n"}, "gone": {}, "left behind": {events: "populated 1\nfrozen 0\n", left: true},
+		"slow to die": {events: "populated 1\nfrozen 0\n", later: "populated 0\nfrozen 0\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.Command("sleep", "600")
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			scope := t.TempDir()
+			count := filepath.Join(scope, "cgroup.events")
+			if sample.events != "" {
+				if err := os.WriteFile(count, []byte(sample.events), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			process := &enclaveContainerLinuxProcess{cmd: cmd, cgroupPath: scope, emptyTimeout: 100 * time.Millisecond}
+			if sample.later != "" {
+				process.emptyTimeout = time.Minute
+				time.AfterFunc(20*time.Millisecond, func() {
+					// whole at once, as the kernel's own file is
+					os.WriteFile(count+".next", []byte(sample.later), 0o600)
+					os.Rename(count+".next", count)
+				})
+			}
+			if err := process.Kill(); (err != nil) != sample.left {
+				t.Errorf("the kill answered %v", err)
+			}
+			if _, err := process.Wait(); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }

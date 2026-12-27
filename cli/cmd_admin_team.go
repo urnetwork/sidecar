@@ -151,7 +151,7 @@ func printUrAdminTeamBilling(out io.Writer, billing *urAdminTeamBilling) {
 		}
 		ownStorage := billing.NotForSale == urAdminTeamOwnStorage
 		if ownStorage && !billing.Move {
-			fmt.Fprintln(out, "This network's settings and files are kept on your own devices. A plan needs them with URnetwork, and moving them isn't possible yet.")
+			fmt.Fprintln(out, "This network's settings and files are kept on your own devices. A plan needs them with URnetwork, which takes none at the moment. Try again later.")
 			return
 		}
 		offered := printUrAdminTeamOffer(out, billing.Offer, "")

@@ -55,8 +55,8 @@ var (
 	ErrStorageMigrationState = errors.New("storage: the migration is not in a state that takes this")
 	// The migration's run is under way in this process.
 	ErrStorageMigrationRunning = errors.New("storage: the migration is running")
-	// A part this track does not build, failing closed.
-	ErrStorageMigrationIncomplete = errors.New("storage: this migration step is not built")
+	// The step can't be made from this device or not to that store, failing closed.
+	ErrStorageMigrationIncomplete = errors.New("storage: the move can't go on from here")
 	// A clash waits for the person's answer: §18's STORAGE_CLASH_OPEN, which Start answers until every clash is
 	// answered.
 	ErrStorageClashOpen = errors.New("storage: a clash waits for an answer")
@@ -1915,7 +1915,7 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 	if err := self.carryNames(ctx); err != nil {
 		return err
 	}
-	for _, repo := range migration.Repos {
+	for _, repo := range storageMigrateMoveOrder(migration.Repos) {
 		if repo.Finished() || self.mergeAccess != nil && repo.canDeliverWithoutSource() {
 			continue
 		}
@@ -2033,6 +2033,9 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 	}
 	if !repo.Admin {
 		return &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
+	}
+	if self.mergeAccess != nil && !repo.Finished() && self.migration.agentsWait(repo) {
+		return errStorageMigrateAgentsWait
 	}
 	var copyStarted time.Time
 	for !repo.Finished() && !self.homeHolds(repo) {

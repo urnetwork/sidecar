@@ -26,7 +26,6 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/fill"

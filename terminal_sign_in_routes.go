@@ -5,7 +5,8 @@
 // that a stranger talked a person into allowing changes no way to sign in, shares no device and says nowhere that money
 // goes. A new command of `ur` names its route here; until then the server says no, and `ur`'s own tests stop at it.
 //
-// Not among them, though `ur` calls them: what answers another terminal (POST /oauth/device_consent and
+// A network's charges, spending and statement and a refund are not among them: `ur` asks for each with a token for that
+// one command (cli/cmd_compute_sign_in.go). Neither is what answers another terminal (POST /oauth/device_consent and
 // device_approve), which takes a sign-in that was typed, so one never opens the next.
 
 package sidecar
@@ -18,10 +19,7 @@ import (
 var terminalSignInRoutes = []string{
 	"GET /account/api-keys",
 	"GET /account/networks",
-	"GET /compute/charges",
 	"GET /compute/paygo",
-	"GET /compute/spend",
-	"GET /compute/statement",
 	"GET /compute/tiers",
 	"GET /network/auth-keys",
 	"GET /network/clients",
@@ -44,7 +42,6 @@ var terminalSignInRoutes = []string{
 	"POST /compute/checkout",
 	"POST /compute/credits/crypto",
 	"POST /compute/paygo",
-	"POST /compute/refund",
 	"POST /network/auth-key-revoke",
 	"POST /network/auth-keys",
 	"POST /network/dns/alias-claim",

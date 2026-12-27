@@ -9,7 +9,8 @@
 //	device    the storage that a device of the network holds, into another one. The yes names that device in the log, and
 //	          the device named pulls the storage by itself, from the one that has it: it asks nobody again (takeNamed).
 //	          A record here says how far that is (goOnElsewhere)
-//	enclave   the same, into the network's own cloud computer
+//	enclave   no place for it: an enclave of the network's own administers no folder, so it can't pull one, and a move
+//	          there would never begin. Only a network that has no holder yet names one (config_indexer.go)
 //	phone     an app's or a browser's role holds the network's store too where the person chose it: it answers the other
 //	          devices while its app is open (StorageStateRecord.StoreHere). No other way makes it a holder
 //	taken     before the change-over a move goes back with nothing lost (Cancel). The log goes on naming the device that
@@ -189,7 +190,7 @@ func (self *storageHomeMover) mayHold(standing *storageHomeStanding, sidecarId I
 }
 
 // The devices that can hold the network's store instead of the one that does, by the judge of a naming, this one first
-// and the cloud computer last. When each was last heard our servers say, and a list without that is a list still.
+// and no enclave. When each was last heard our servers say, and a list without that is a list still.
 func (self *storageHomeMover) places(ctx context.Context, standing *storageHomeStanding) []*StorageHomePlace {
 	now := self.sidecar.clock.Now()
 	heard := map[Id]*StorageServedDevice{}
@@ -217,8 +218,11 @@ func (self *storageHomeMover) places(ctx context.Context, standing *storageHomeS
 			places = append(places, self.here(standing))
 			continue
 		}
-		_, enclave := ConfigRowEnclaveAdmission(row)
-		place := &StorageHomePlace{sidecarId: sidecarId, ClientId: sidecarId, Name: names[sidecarId], Enclave: enclave}
+		if _, enclave := ConfigRowEnclaveAdmission(row); enclave {
+			// it pulls nothing, so a move there would wait for a device that never begins it
+			continue
+		}
+		place := &StorageHomePlace{sidecarId: sidecarId, ClientId: sidecarId, Name: names[sidecarId]}
 		if device := heard[sidecarId]; device != nil {
 			place.ClientId, place.Phone, place.Browser, place.HeardAt = device.ClientId, device.Phone, device.Browser, time.UnixMilli(device.HeardAtMs)
 			if place.Name == "" {

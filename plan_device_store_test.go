@@ -119,6 +119,45 @@ func TestPlanDeviceHolder(t *testing.T) {
 	}
 }
 
+// A person's other device may be making a repo at the moment of a sign-in here, or have left one half made or deleted. The
+// sign-in, the list and the renewal of a plan's login read none of them, so none of them holds one up: a login is this
+// device's own file.
+func TestPlanLoginMeetsNoRepoOfAnotherDevice(t *testing.T) {
+	unformed, unkeyed, keying, deleted := testPlanRepoErrors()
+	for name, answer := range map[string]error{
+		"no group yet": unformed, "a key on its way": unkeyed, "not activated yet": keying, "deleted": deleted, "not heard of": ErrGkmNoRepo,
+	} {
+		world, member, _, desktop := newTestPlanWorld(t)
+		half, reads := world.newRepo(member), 0
+		desktop.repos.failReads(func(repoId Id) error {
+			reads += 1
+			return answer
+		})
+		// and one that the other device files while this one writes its login
+		desktop.state.beforeWrite = func() { world.newRepo(member) }
+		entry, err := desktop.plans.Save(t.Context(), testPlanGrokSave("renewal", "access", testPlanHostIdDesktop))
+		if err != nil {
+			t.Fatalf("%s: the sign-in: %v", name, err)
+		}
+		desktop.state.beforeWrite = nil
+		entries, err := desktop.plans.List(t.Context())
+		if err != nil || len(entries) != 1 || entries[0].RepoId != entry.RepoId {
+			t.Errorf("%s: %d logins, %v", name, len(entries), err)
+		}
+		opened, err := desktop.plans.Open(t.Context(), PlanIdGrok)
+		if err != nil || string(opened.RefreshToken()) != "renewal" {
+			t.Fatalf("%s: the login: %v", name, err)
+		}
+		opened.Clear()
+		if reads != 0 || len(desktop.repos.created) != 0 || len(desktop.repos.deleted) != 0 || world.clock.waitCount.Value() != 0 {
+			t.Errorf("%s: a plan's login read %d repos, made %d, deleted %d and waited %d times", name, reads, len(desktop.repos.created), len(desktop.repos.deleted), world.clock.waitCount.Value())
+		}
+		if _, err := desktop.repos.readFile(t.Context(), half, connectionFileName, 1<<20); !errors.Is(err, answer) {
+			t.Fatalf("%s: the other device's repo reads: %v", name, err)
+		}
+	}
+}
+
 // The files of one device copied to another, as from a backup, or left there by another member, are no login there, with
 // or without the first device's key.
 func TestPlanLoginCopiedToAnotherDeviceIsNone(t *testing.T) {
@@ -158,7 +197,7 @@ func TestPlanLoginAfterARestartAndALostKey(t *testing.T) {
 	reopen := func() *PlanStore {
 		t.Helper()
 		notes := newSearchMemoryStore()
-		plans, err := newPlanStore(&planStoreArgs{Connections: newTestPlanConnections(t, desktop.testDeviceSealDevice, desktop.state, nil, nil, true),
+		plans, err := newPlanStore(&planStoreArgs{Connections: newTestPlanConnections(t, desktop.repos, desktop.state, nil, nil, true),
 			Definitions: definitions, Enclave: func() bool { return false }, Notes: func() (SidecarStore, error) { return notes, nil }})
 		if err != nil {
 			t.Fatal(err)

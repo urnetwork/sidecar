@@ -814,7 +814,7 @@ func (self *storageMigrationRun) mergeOffered(kind protocol.RepoKind) bool {
 func storageMigrateMergesAcross(kind protocol.RepoKind) bool {
 	switch kind {
 	case protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_GENERAL,
-		protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_VAULT:
+		protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_AGENTS:
 		return true
 	}
 	return false

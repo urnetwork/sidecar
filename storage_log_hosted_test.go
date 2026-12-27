@@ -413,6 +413,61 @@ func TestStorageAgainStopsTheLogPastTheHostedCopy(t *testing.T) {
 	}
 }
 
+// A log that went up under a move's id, which the hosted store said it has, comes home with what was written there, goes on
+// here under no stop, and stops for its way back past the tip that it came home at.
+func TestStorageAgainAfterItsLogWentUpAndCameHome(t *testing.T) {
+	world := newLogHostedWorld(t)
+	networkId := world.world.NetworkId()
+	if err := world.stop(world.tip(world.source)); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.adopt(world.hosted); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.appendAt(world.hosted); err != nil {
+		t.Fatal(err)
+	}
+	released := world.tip(world.hosted)
+	log := world.log(world.hosted)
+	state, err := world.hosted.State(t.Context(), networkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := sidecar.VerifyConfigHandoff(log.SignedGenesis, log.Entries, log.Rows, world.world.ConfigPushes(0, state.Base().GetConfigVersion()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if world.appends(world.source) {
+		t.Fatal("the log takes an entry here while it is at the hosted store")
+	}
+	if err := world.source.TakeRunBack(t.Context(), networkId, run, sidecar.Id{}); err != nil {
+		t.Fatalf("the log did not come home: %v", err)
+	}
+	world.source = world.reopenAsking(func() (sidecar.ConfigHostedLog, error) {
+		return sidecar.ConfigHostedLog{State: sidecar.ConfigHostedLogReleased, Tip: released}, nil
+	})
+	if err := world.appendAt(world.source); err != nil {
+		t.Fatalf("at home: %v", err)
+	}
+	// some days at home: after two bases the state no longer keeps the digest at the tip that the log came home with
+	world.fold(world.source)
+	if state, err := world.source.State(t.Context(), networkId); err != nil || state.OnChain(released) {
+		t.Fatalf("the state still keeps the tip that the log came home with: %v", err)
+	}
+	tip, moveId := world.tip(world.source), sidecar.NewId()
+	other := &bridge.AuthPin{Version: released.GetVersion(), Chain: make([]byte, len(released.GetChain()))}
+	if err := world.source.StopForHostedPast(t.Context(), networkId, world.world.OwnerSidecarId(), moveId, other); !errors.Is(err, sidecar.ErrConfigAdoptDisagrees) {
+		t.Fatalf("it stopped for a copy of another log: %v", err)
+	}
+	if err := world.source.StopForHostedPast(t.Context(), networkId, world.world.OwnerSidecarId(), moveId, released); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := world.source.HandedOff(t.Context(), networkId)
+	if err != nil || moved == nil || moved.MigrationId != moveId || moved.Hosted || !proto.Equal(moved.Tip, tip) || !proto.Equal(moved.From, released) {
+		t.Fatalf("the way back: %+v %v", moved, err)
+	}
+}
+
 // The store that still holds repos reads on where its log went, entry by entry and whole where the hosted store no
 // longer keeps the next one, over a kill at every step, and appends nothing for it.
 func TestStorageUpgradeHomeFollowsTheHostedLog(t *testing.T) {

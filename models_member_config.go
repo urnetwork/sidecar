@@ -1155,7 +1155,7 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		if len(edits) == 0 {
 			return read, nil
 		}
-		if edits, err = read.editsWithAnswers(path, edits, self.settings.ConfigPassedOverMaxCount); err != nil {
+		if edits, err = read.editsWithAnswers(path, edits, self.settings.ConfigPassedOverMaxCount, self.clock.Now().UnixMilli()); err != nil {
 			return nil, err
 		}
 		data := read.fileBytes()

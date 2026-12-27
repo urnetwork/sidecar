@@ -484,6 +484,23 @@ func (self *Sidecar) signsOutThisDevice(signedBytes []byte) bool {
 	return err == nil && revokedId == identity.SidecarId
 }
 
+// Drops the kept removal of this device's own sign-out, which the log refused: the log still admits the device, so api
+// keeps its client. One that the log holds as removed already is still due.
+func (self *Sidecar) dropOwnRemoveAtApi(pending *sidecarPendingStatement) error {
+	if !self.signsOutThisDevice(pending.signed) || self.revokedInLog(self.currentIdentity().SidecarId) {
+		return nil
+	}
+	id, err := pending.id()
+	if err != nil {
+		return err
+	}
+	secrets := self.currentCoreSecrets()
+	if secrets == nil {
+		return ErrSidecarNoIdentity
+	}
+	return secrets.Delete((&sidecarPendingRemove{id: id}).recordName())
+}
+
 // Notes that api removed this device's own client on its sign-out: api takes that client's token no more, so Logout does
 // not ask for the removal again. A device killed here learns it as its next generation is refused.
 func (self *Sidecar) noteOwnClientRemoved() {
