@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The network's grant of its indexer enclave's automatic reports is given and ended by an Owner or Admin alone.
@@ -103,16 +105,22 @@ func (self *networkSupportIndexerSource) SupportIndexerDisclosure(ctx context.Co
 
 // See SupportIndexerSource.
 func (self *networkSupportIndexerSource) SetSupportIndexerGrant(ctx context.Context, grant *SupportAutoGrant) error {
-	actor, err := self.sidecar.computeNetworkDisclosureActor(ctx)
+	var actor *computeNetworkDisclosureActor
+	_, err := self.sidecar.saveOverNewEntries(ctx, func() (_ *bridge.AuthPin, err error) {
+		if actor, err = self.sidecar.computeNetworkDisclosureActor(ctx); err != nil {
+			return nil, err
+		}
+		return nil, actor.setSupportIndexer(ctx, grant)
+	})
 	switch {
+	case actor != nil:
+		return self.sidecar.finishPolicySave(ctx, actor.writer, err)
 	case errors.Is(err, ErrConfigWriterNotWriter):
 		return fmt.Errorf("%w: %w", ErrSupportIndexerAdmin, ErrConfigWriterNotWriter)
 	case errors.Is(err, ErrNetworkDisclosureRefused):
 		return ErrSupportIndexerAdmin
-	case err != nil:
-		return err
 	}
-	return self.sidecar.finishPolicySave(ctx, actor.writer, actor.setSupportIndexer(ctx, grant))
+	return err
 }
 
 // Saves grant as the block's support.indexer, or takes it out for nil, on the actor's writer at its tip, in the
