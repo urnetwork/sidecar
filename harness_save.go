@@ -110,6 +110,8 @@ const (
 	// What opens git hosts outside URnetwork to the person's agents: an SSH key, a repository, a host's key
 	// (git_host_presence.go).
 	HarnessSaveGitHost HarnessSave = "git_host"
+	// A sign-in to a connected service on ur.io (oauth_page_sign_in.go).
+	HarnessSaveConnection HarnessSave = "connection"
 	// A readable copy of everything the person has (takeout_page.go).
 	HarnessSaveTakeout HarnessSave = "takeout"
 	// Automatic approvals turned on, whose confirmation every other device checks (safety_modes_proof.go). Turning them to
