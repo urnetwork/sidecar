@@ -282,6 +282,9 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 			return nil, err
 		}
 		if err := tlsPublishOutcomeError(action.Outcome); err != nil {
+			if unconfirmed := (*AclGrantUnconfirmedError)(nil); errors.As(err, &unconfirmed) {
+				self.remember(name, tlsPublishUnopened{grantId: unconfirmed.GrantId, ended: true})
+			}
 			return nil, err
 		}
 	}
@@ -295,6 +298,8 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 			successor = grantId
 		}
 	}
+	// until the publication has it, and where the name is closed meanwhile
+	self.remember(name, tlsPublishUnopened{grantId: successor, ended: true})
 	if len(successor) == 0 || !self.backend.refileCurrent(successor, current.GrantId, self.backend.now()) {
 		return nil, fmt.Errorf("%w: the re-file is not current in this device's engine yet: ask again", ErrTlsPublishUnavailable)
 	}
@@ -306,6 +311,7 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 			return nil, fmt.Errorf("%w: %w", ErrTlsRefileRefused, ErrTlsRefileChanged)
 		}
 		publish.result.GrantId = successor
+		self.dropWithLock(name, successor)
 		publish.result.Audience = tlsPublishAudienceWord(audience)
 		publish.result.VisitorPays = aclVisitorPaysWord(visitorPays)
 		publish.result.OpenRoutes = settings.OpenRoutes

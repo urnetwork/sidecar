@@ -20,7 +20,8 @@
 //     its own grant at the gate, which the publish's grant covers, so it carries no decision of the publish's; and the
 //     publish's use is done only once this device's engine holds the grant it activated (AclGrantFiler.awaitGrant, the
 //     one wait MCP's socket_listen and Sidecar.Listen's own tls/ and smtp/ listens take), so the listen right after it
-//     finds the grant rather than being refused or filing a request of its own.
+//     finds the grant rather than being refused or filing a request of its own. Where this step fails, the grant stays
+//     for the very same publish alone (tls_publish_unopened.go).
 //  4. The result is the URL, the expiry, the audience and "passthrough: key on this device"; for a raw link the path
 //     of the client-certificate file.
 //
@@ -229,6 +230,11 @@ type tlsPublishBackend interface {
 	// the expiry and the visitors-pay mode of grantId, this sidecar's exact live grant for name, or why it is none
 	// (tls_publish_refile.go).
 	refilePredecessor(name string, grantId []byte, now time.Time) (expiresMs int64, visitorPays protocol.AclVisitorPays, err error)
+	// Reads the network's log to its end, once what this device still had to file of a grant is filed. This device's
+	// engine holds the log then. An error where that can't be.
+	catchUp(ctx context.Context) error
+	// Whether this device's engine holds grantId in force at now.
+	grantStands(grantId []byte, now time.Time) bool
 	// Whether this device's engine holds successor active at now and predecessor no more: a re-file's verified
 	// cutover.
 	refileCurrent(successor []byte, predecessor []byte, now time.Time) bool
@@ -314,6 +320,8 @@ type tlsPublisher struct {
 	stateLock sync.Mutex
 	// by registration name; nil while a publish of the name is on its way
 	publishes map[string]*tlsPublish
+	// by registration name, the grants of this run's publishes that stand with no publication (tls_publish_unopened.go)
+	unopened map[string][]tlsPublishUnopened
 }
 
 // A publisher on backend. nil settings take the defaults.
@@ -323,7 +331,7 @@ func newTlsPublisher(backend tlsPublishBackend, settings *SidecarTlsSettings) *t
 	}
 	return &tlsPublisher{
 		backend: backend, settings: settings, kept: NewGrantActionKeeper[tlsPublishActionKey](),
-		refiles: NewGrantActionKeeper[tlsRefileActionKey](), publishes: map[string]*tlsPublish{},
+		refiles: NewGrantActionKeeper[tlsRefileActionKey](), publishes: map[string]*tlsPublish{}, unopened: map[string][]tlsPublishUnopened{},
 	}
 }
 
@@ -682,6 +690,7 @@ func (self *tlsPublisher) settle(name string, publish *tlsPublish) {
 		return
 	}
 	self.publishes[name] = publish
+	self.dropWithLock(name, publish.result.GrantId)
 }
 
 // Step 1: the plan and the names it is served by, checked at the newest verified state before anything is filed.
@@ -784,8 +793,8 @@ func (self *tlsPublisher) grant(ctx context.Context, plan *tlsPublishPlan, serve
 		}
 	}
 	// the port and the ALPN ids ride the request, so the approval is of this target and these protocols
-	detail := plan.detail()
-	stored, effect, err := self.grantAction(ctx, plan.actionKey(settings), base, request, detail, settings, now)
+	key, detail := plan.actionKey(settings), plan.detail()
+	stored, effect, err := self.grantAction(ctx, key, base, request, detail, settings, now)
 	if err != nil {
 		return nil, err
 	}
@@ -803,6 +812,9 @@ func (self *tlsPublisher) grant(ctx context.Context, plan *tlsPublishPlan, serve
 	}
 	// the gate ran the publish's effect: its grant stands where its listen reads it, or the use says why not
 	if err := tlsPublishOutcomeError(action.Outcome); err != nil {
+		if unconfirmed := (*AclGrantUnconfirmedError)(nil); errors.As(err, &unconfirmed) {
+			self.remember(plan.name, tlsPublishUnopened{key: key, grantId: unconfirmed.GrantId})
+		}
 		return nil, err
 	}
 	result := newTlsPublishResult(plan, serverNames)
@@ -817,6 +829,12 @@ func (self *tlsPublisher) grant(ctx context.Context, plan *tlsPublishPlan, serve
 			result.GrantId = grantId
 		}
 	}
+	if len(result.GrantId) == 0 {
+		// passed under what another caller's very same publish left: the end of this one ends it
+		result.GrantId = self.unopenedGrant(plan.name, key, now)
+	}
+	// until the name is open
+	self.remember(plan.name, tlsPublishUnopened{key: key, grantId: result.GrantId})
 	result.Expires = tlsPublishExpires(stored.Action.GetExpiresMillis())
 	return result, nil
 }
@@ -859,10 +877,8 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 			self.keeper.publishChanged(plan.name)
 		}
 	}()
-	if self.keeper != nil {
-		if err := self.keeper.publishStarting(ctx, plan.name); err != nil {
-			return nil, err
-		}
+	if err := self.starting(ctx, plan.name, plan.actionKey(settings)); err != nil {
+		return nil, err
 	}
 	result, err := self.grant(ctx, plan, serverNames, settings)
 	if err != nil {
@@ -992,7 +1008,8 @@ func tlsPublishOutcomeError(outcome *SidecarOutcome) error {
 }
 
 // Ends the publish of host on port: the listener and its front at once, then the grant its approval activated, and a
-// raw link's client-certificate file. ErrTlsPublishAbsent when this device publishes no such name.
+// raw link's client-certificate file. One that isn't open has the grant ended that this run left of it
+// (tls_publish_unopened.go). ErrTlsPublishAbsent when this device has neither.
 func (self *tlsPublisher) unpublish(ctx context.Context, host string, port int, origin SidecarActOrigin) error {
 	if port == 0 {
 		port = 443
@@ -1001,17 +1018,18 @@ func (self *tlsPublisher) unpublish(ctx context.Context, host string, port int, 
 	if err != nil || namespace != SocketNamespaceTls {
 		return fmt.Errorf("%w: a host is a label or @, on port 443, 8443, 8883 or 5671", ErrTlsPublishInvalid)
 	}
-	publish := func() *tlsPublish {
+	publish, others := func() (*tlsPublish, []tlsPublishUnopened) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		publish := self.publishes[name]
-		if publish != nil {
-			delete(self.publishes, name)
+		if publish == nil {
+			return nil, nil
 		}
-		return publish
+		delete(self.publishes, name)
+		return publish, self.endingWithLock(name, nil)
 	}()
 	if publish == nil {
-		return ErrTlsPublishAbsent
+		return self.unpublishUnopened(ctx, name, origin)
 	}
 	if self.keeper != nil {
 		// before all else, so that a start in between doesn't open it again
@@ -1025,12 +1043,19 @@ func (self *tlsPublisher) unpublish(ctx context.Context, host string, port int, 
 	self.kept.Forget(publish.key)
 	if len(publish.result.GrantId) == 0 {
 		// a standing grant is the config's, and stays
-		return closeErr
+		_, err := self.endUnopened(ctx, name, others, origin)
+		return errors.Join(closeErr, err)
 	}
 	revokeErr := self.backend.revokeGrant(ctx, publish.result.GrantId, origin)
 	if self.keeper != nil {
 		self.keeper.publishEnded(publish.result.GrantId, revokeErr == nil)
 	}
+	if revokeErr != nil {
+		self.remember(name, tlsPublishUnopened{key: publish.key, grantId: publish.result.GrantId, ended: true})
+		return errors.Join(closeErr, revokeErr)
+	}
+	// a change of who may open it whose answer was lost left another one
+	_, revokeErr = self.endUnopened(ctx, name, others, origin)
 	return errors.Join(closeErr, revokeErr)
 }
 
@@ -1075,10 +1100,15 @@ func (self *tlsPublisher) priorGrant(settings *TlsPublishSettings) []byte {
 	return grantId
 }
 
-// Drops the action these settings' request was filed with, so that the same publish asks afresh.
+// Drops the action these settings' request was filed with, so that the same publish asks afresh, under nothing that it
+// left.
 func (self *tlsPublisher) forget(settings *TlsPublishSettings) {
 	if plan, err := newTlsPublishPlan(settings); err == nil {
-		self.kept.Forget(plan.actionKey(settings))
+		key := plan.actionKey(settings)
+		self.kept.Forget(key)
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.endingWithLock(plan.name, func(unopened tlsPublishUnopened) bool { return unopened.key != key })
 	}
 }
 
