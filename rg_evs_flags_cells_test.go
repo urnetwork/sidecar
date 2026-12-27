@@ -111,4 +111,7 @@ var testRgFlagCells = []struct {
 	{args: []string{"--no-ignore", "--ignore-file", ".ignored", "--files"}, status: 0, want: "ROOT/a.txt\nROOT/b.txt\nROOT/latin.txt\nROOT/none.txt\nROOT/skip.log\nROOT/x.tmp\n"},
 	{args: []string{"--no-ignore-files", "--ignore-file", ".ignored", "--files"}, status: 0, want: "ROOT/a.txt\nROOT/b.txt\nROOT/bin.dat\nROOT/docs/c.txt\nROOT/docs/deeper/d.md\nROOT/latin.txt\nROOT/none.txt\nROOT/x.tmp\n"},
 	{args: []string{"-L", "-l", "foo"}, status: 0, want: "ROOT/a.txt\nROOT/b.txt\nROOT/docs/c.txt\nROOT/docs/deeper/d.md\nROOT/l.txt\nROOT/latin.txt\nROOT/ld/d.md\nROOT/x.tmp\n"},
+	{args: []string{"-L", "-T", "txt", "-l", "foo"}, status: 0, want: "ROOT/docs/deeper/d.md\nROOT/ld/d.md\nROOT/x.tmp\n"},
+	{args: []string{"-L", "-t", "txt", "-l", "foo"}, status: 0, want: "ROOT/a.txt\nROOT/b.txt\nROOT/docs/c.txt\nROOT/l.txt\nROOT/latin.txt\n"},
+	{args: []string{"-L", "-t", "md", "-l", "foo"}, status: 0, want: "ROOT/docs/deeper/d.md\nROOT/ld/d.md\n"},
 }
