@@ -37,7 +37,7 @@ func TestEvsIndexCacheKeepsAHeadsIndex(t *testing.T) {
 	get(first, 40)
 	get(first, 40)
 	check("two searches of one head", 1, 40)
-	held := func(key evsIndexCacheKey) any { return cache.held(key.content, key.policy) }
+	held := func(key evsIndexCacheKey) any { return cache.held(key.content) }
 	if held(first) != any(uint64(1)) || held(keyAt(repoId, 2)) != nil || held(keyAt(otherId, 1)) != nil {
 		t.Fatal("with the store away the index held is not the one kept")
 	}
@@ -45,8 +45,8 @@ func TestEvsIndexCacheKeepsAHeadsIndex(t *testing.T) {
 	judged.policy = "another policy"
 	get(judged, 40)
 	check("another policy", 2, 40)
-	if held(first) != nil || held(judged) != any(uint64(1)) {
-		t.Fatal("with the store away the index held is one judged under another policy")
+	if held(first) != any(uint64(1)) {
+		t.Fatal("with the store away the index of a head is lost to a policy that came since")
 	}
 	get(keyAt(repoId, 2), 50)
 	check("a newer head", 3, 50)
