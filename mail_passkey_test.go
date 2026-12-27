@@ -547,11 +547,17 @@ func TestMailPasskeyRefusesARequestOutOfShape(t *testing.T) {
 	entryId := testMailPasskeyEntry(t, device)
 	hash := sha256.Sum256([]byte("client data"))
 	for name, mutate := range map[string]func(args *MailPasskeyCreateArgs){
-		"no entry":                   func(args *MailPasskeyCreateArgs) { args.EntryId = Id{} },
-		"no rp id":                   func(args *MailPasskeyCreateArgs) { args.RpId = "" },
-		"an uppercase rp id":         func(args *MailPasskeyCreateArgs) { args.RpId = "Shop.example" },
-		"a public suffix":            func(args *MailPasskeyCreateArgs) { args.RpId = "example" },
-		"an address":                 func(args *MailPasskeyCreateArgs) { args.RpId = "192.0.2.1" },
+		"no entry":           func(args *MailPasskeyCreateArgs) { args.EntryId = Id{} },
+		"no rp id":           func(args *MailPasskeyCreateArgs) { args.RpId = "" },
+		"an uppercase rp id": func(args *MailPasskeyCreateArgs) { args.RpId = "Shop.example" },
+		"a public suffix":    func(args *MailPasskeyCreateArgs) { args.RpId = "example" },
+		"an address":         func(args *MailPasskeyCreateArgs) { args.RpId = "192.0.2.1" },
+		"an approval key": func(args *MailPasskeyCreateArgs) {
+			args.RpId, args.Client.Origin = "ur.io", "https://ur.io"
+		},
+		"an approval key of a name under it": func(args *MailPasskeyCreateArgs) {
+			args.RpId, args.Client.Origin = "sidecar.ur.io", "https://sidecar.ur.io"
+		},
 		"no user handle":             func(args *MailPasskeyCreateArgs) { args.UserHandle = nil },
 		"a long user handle":         func(args *MailPasskeyCreateArgs) { args.UserHandle = make([]byte, 65) },
 		"a user name not UTF-8":      func(args *MailPasskeyCreateArgs) { args.UserName = "\xff" },
@@ -576,6 +582,11 @@ func TestMailPasskeyRefusesARequestOutOfShape(t *testing.T) {
 		if device.store.readCount != reads || device.store.writeCount != writes {
 			t.Errorf("%s: reached the store", name)
 		}
+	}
+	approval := testMailPasskeyAssertionArgs(entryId)
+	approval.RpId, approval.Client.Origin = "ur.io", "https://ur.io"
+	if _, err := device.vault.PasskeyAssertion(ctx, approval); !errors.Is(err, ErrMailPasskeyInvalid) {
+		t.Errorf("a signature by an approval key: %v", err)
 	}
 	tooMany := testMailPasskeyAssertionArgs(entryId)
 	tooMany.AllowCredentialIds = make([][]byte, 65)
