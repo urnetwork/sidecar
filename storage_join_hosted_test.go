@@ -16,6 +16,8 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Has api serve store's log to the device, as each of its Sidecars reads it from here on.
@@ -174,6 +176,17 @@ func TestAnIslandJoinsTheHostedLogOfAnotherStore(t *testing.T) {
 	}
 
 	world.net.admitDevice(world.net.owner, joiner, 0)
+	// named as a storage still to come it has a page of its own, and the join records nothing beside that
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, world.net.hostedIndexerSet(joiner, false))
+	hosted.publish(world.net)
+	if status := device.pass(); len(status.Candidates) != 0 || status.Joined != nil {
+		t.Fatalf("a storage that is still to come: %+v", status)
+	}
+	stays("while the hosted log names it")
+	if migrations, err := engine.List(); err != nil || len(migrations) != 0 {
+		t.Fatalf("the join recorded %+v, %v", migrations, err)
+	}
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, world.net.hostedIndexerSet(joiner, true))
 	hosted.publish(world.net)
 	verified := world.net.log.Pin()
 	if status := device.pass(); status.Stage != StorageJoinJoined || status.Joined == nil || !status.Joined.Hosted {
