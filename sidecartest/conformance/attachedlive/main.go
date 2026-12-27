@@ -43,6 +43,15 @@ func main() {
 	}
 }
 
+// The logs of both daemons, for whoever looks for the cause: the test removes home.
+func keepLogs(home string, folder string) {
+	for _, name := range []string{"phone", "computer"} {
+		if log, err := os.ReadFile(filepath.Join(home, name, "daemon.log")); err == nil {
+			os.WriteFile(filepath.Join(folder, "daemon-"+name+".txt"), log, 0o600)
+		}
+	}
+}
+
 func drive() error {
 	program, err := os.Executable()
 	if err != nil {
@@ -75,6 +84,7 @@ func drive() error {
 	transcript, err := made.run(ctx, home)
 	if err != nil {
 		made.saw("FAILED: %v", err)
+		keepLogs(home, filepath.Dir(config.Report))
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(transcript)

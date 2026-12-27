@@ -138,7 +138,7 @@ say "the check begins"; checked=$SECONDS
 docker exec $name systemd-run --quiet --pipe --wait --collect -p User=ada -p PAMName=login -p LimitNOFILE=524288 -E XDG_SESSION_CLASS=user -E XDG_SESSION_TYPE=tty -E container=docker -E LANG=C.UTF-8 \
   -E PATH=/usr/local/bin:/usr/bin:/bin -E HOME=/home/ada --working-directory=/home/ada /bin/bash "$work/inside.sh" > "$out/test.txt" 2>&1 & wait $!; result=$?
 docker exec $name cat /tmp/world/report.txt > "$out/observations.txt" 2>/dev/null
-[ $result = 0 ] || { docker exec $name cat /tmp/world/log > "$out/server-log.txt" 2>/dev/null; }
+[ $result = 0 ] || for log in log daemon-phone.txt daemon-computer.txt; do docker exec $name cat /tmp/world/$log > "$out/${log/#log/server-log.txt}" 2>/dev/null; done
 grep -q '^--- PASS: TestAttachedLivePath' "$out/test.txt" || result=1
 word=PASSED; [ $result = 0 ] || word="NOT PASSED"
 
