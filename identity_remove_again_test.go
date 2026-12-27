@@ -156,14 +156,14 @@ func TestRemovalsGoAgainOnceAfterARestore(t *testing.T) {
 	if posts := removeApi.removesSoFar(); len(posts) != 3 {
 		t.Fatalf("%d removals went", len(posts))
 	}
-	if len(authority.sinceMs) != 1 || authority.sinceMs[0] != sinceMs-(5*time.Minute).Milliseconds() {
+	if len(authority.sinceMs) != 1 || authority.sinceMs[0] != sinceMs-(24*time.Hour).Milliseconds() {
 		t.Errorf("read since %v, with api's %d", authority.sinceMs, sinceMs)
 	}
 	if left, err := world.sidecar.pendingRemoves(); err != nil || len(left) != 0 {
 		t.Fatalf("%d removals pending once api answered: %v", len(left), err)
 	}
 
-	// the device that api didn't know may be back a while later
+	// api may know the devices of the two that it refused a while later
 	removeAgainRound(t, world.sidecar, sinceMs)
 	if posts := removeApi.removesSoFar(); len(posts) != 3 {
 		t.Fatalf("at once: %d removals went", len(posts))
@@ -171,18 +171,18 @@ func TestRemovalsGoAgainOnceAfterARestore(t *testing.T) {
 	world.clock.advance(sidecarRemoveAgainRetryTimeout)
 	removeAgainRound(t, world.sidecar, sinceMs)
 	posts := removeApi.removesSoFar()
-	if len(posts) != 4 || string(posts[3]) != string(authority.removes[1].signed) {
+	if len(posts) != 5 || string(posts[3]) != string(authority.removes[1].signed) || string(posts[4]) != string(authority.removes[2].signed) {
 		t.Fatalf("a while later: %d removals went", len(posts))
 	}
 	world.clock.advance(sidecarRemoveAgainRetryTimeout)
 	removeAgainRound(t, world.sidecar, sinceMs)
-	if posts := removeApi.removesSoFar(); len(posts) != 4 {
-		t.Fatalf("all are answered: %d removals went", len(posts))
+	if posts := removeApi.removesSoFar(); len(posts) != 5 {
+		t.Fatalf("api took all: %d removals went", len(posts))
 	}
 
 	// another restore
 	removeAgainRound(t, world.sidecar, sinceMs+time.Hour.Milliseconds())
-	if posts := removeApi.removesSoFar(); len(posts) != 7 {
+	if posts := removeApi.removesSoFar(); len(posts) != 8 {
 		t.Fatalf("a later restore: %d removals went", len(posts))
 	}
 }

@@ -1288,6 +1288,10 @@ message GitHostSetUp {
 }
 
 // sidecar/protocol/acl.proto
+// A role's folders in a repository's folder rules (§8.8; owner decision 1593), in the fenced PrefixRuleSet
+// (testFenceAdditions). Not told in the design yet.
+message PrefixRole { bytes role = 1; repeated bytes member_ids = 2; repeated PrefixRolePath paths = 3; }
+message PrefixRolePath { repeated bytes path = 1; }
 // How far a grant to use one agent of a teammate goes (decision 1490)
 enum AclAgentLevel { ACL_AGENT_LEVEL_UNSPECIFIED = 0; ACL_AGENT_LEVEL_LOOK = 1; ACL_AGENT_LEVEL_PROMPT = 2; }
 `
@@ -1357,6 +1361,9 @@ var testFenceAdditions = []struct {
 	// sharing with another network: the block its targets were chosen in, and who asked for it
 	{message: "BridgeShareGrant", field: testFenceField{name: "block", number: 10, typeName: "BridgeIpv4Prefix"}, question: "§17.9; decision 1434"},
 	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 19, typeName: "bytes"}, question: "§17.9; decision 1434"},
+	// a repository's folder rules: who writes where nothing names them, and the folders of a role
+	{message: "PrefixRuleSet", field: testFenceField{name: "others_write", number: 2, typeName: "bool"}, question: "§8.8; owner decision 1593"},
+	{message: "PrefixRuleSet", field: testFenceField{name: "roles", number: 3, typeName: "PrefixRole", repeated: true}, question: "§8.8; owner decision 1593"},
 	// whose statements of a share the other network takes
 	{message: "BridgeShareTargets", field: testFenceField{name: "vouchers", number: 2, typeName: "BridgeShareVoucher", repeated: true}, question: "§17.9; owner decision 1593"},
 	{message: "BridgeShareSigner", field: testFenceField{name: "vouchers", number: 5, typeName: "BridgeShareVoucher", repeated: true}, question: "§17.9; owner decision 1593"},

@@ -128,6 +128,8 @@ type Sidecar struct {
 	admissionNames sync.Map
 	// What api answered of the sign-ins that an approval's revoke ends, by sidecar id (identity_revoke_sign_out.go).
 	approvalSignOuts sync.Map
+	// The same for the lost device that a page of the storage would have removed.
+	lostSignOuts sync.Map
 	// §7.10's cleanup on admin devices: when its cap was read and the lists a person was shown (identity_cleanup.go).
 	cleanups sidecarCleanups
 	// §6.4's state Status reads witnessed_at and the UNVERIFIED pins from (sidecar_status.go).

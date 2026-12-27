@@ -465,7 +465,7 @@ func (self *programImportRoomClient) setup(ctx context.Context, request *Program
 	defer reader.Close()
 	result := &programImportSetupResult{}
 	err := self.rooms.call(ctx, self.target, programImportOpSetup, &programImportSetupArgs{
-		Script: request.Script, Hosts: request.Network.allowed, Environment: request.Environment, Tools: tools,
+		Package: request.harness, Script: request.Script, Hosts: request.Network.allowed, Environment: request.Environment, Tools: tools,
 	}, reader, nil, 0, result)
 	// the setup's own log, whether it finished or not
 	var refusal *programImportRoomRefusal

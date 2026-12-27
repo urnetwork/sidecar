@@ -34,6 +34,8 @@ type testUrMigrations struct {
 	status    *sidecar.DaemonStorageReply
 	// what looking for a move to URnetwork answers; with none the daemon is from before that move
 	team *sidecar.DaemonStorageLookForTeamReply
+	// what looking for a move to a device of the person's answers, by its direction
+	home map[string]*sidecar.DaemonStorageLookHomeReply
 	// the network's plan; with none the daemon can't say
 	plan string
 	// runs after each act is answered, under the lock
@@ -81,6 +83,12 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 		team = append(team, method(sidecar.DaemonMethodComputeTiers, false, func(*testUrStorageCall) any { return &sidecar.ComputeTiers{NetworkPlan: self.plan} }))
 	}
 	return append(team,
+		method(sidecar.DaemonMethodStorageLookHome, false, func(call *testUrStorageCall) any {
+			params := &sidecar.DaemonStorageLookHomeParams{}
+			json.Unmarshal(call.params, params)
+			return self.home[params.Direction]
+		}),
+		method(sidecar.DaemonMethodStorageCancelMove, true, act),
 		method(sidecar.DaemonMethodStorageMigrations, false, func(*testUrStorageCall) any {
 			return &sidecar.DaemonStorageMigrationsReply{Migrations: testUrNext(&self.lists)}
 		}),
@@ -111,7 +119,7 @@ func (self *testUrMigrations) actsTaken() []*testUrStorageCall {
 	acts := []*testUrStorageCall{}
 	for _, call := range self.taken() {
 		switch call.method {
-		case sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStoragePause, sidecar.DaemonMethodStorageResume,
+		case sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStoragePause, sidecar.DaemonMethodStorageResume, sidecar.DaemonMethodStorageCancelMove,
 			sidecar.DaemonMethodStorageGoOnWithout, sidecar.DaemonMethodStorageApproveSecond, sidecar.DaemonMethodStoragePauseSession, sidecar.DaemonMethodStorageAnswerRemoved:
 			acts = append(acts, call)
 		}
