@@ -90,6 +90,8 @@ func (self *DirectoryRoles) Losing(role *DirectoryRole, group string) []*Directo
 			loses := &DirectoryRolePerson{MemberId: person.MemberId, Email: person.Email, Group: row.Group, GroupName: row.Name, RoleKey: role.Key, SinceMillis: person.SinceMillis}
 			if slices.Contains(role.KeptIds, person.MemberId) {
 				loses.Reason = DirectoryRoleSignatures
+			} else {
+				loses.KeysUntilMillis = directoryRoleKeysUntil(role, person.SinceMillis, self.AtMillis)
 			}
 			losing = append(losing, loses)
 		}
@@ -98,6 +100,16 @@ func (self *DirectoryRoles) Losing(role *DirectoryRole, group string) []*Directo
 		return cmp.Or(cmp.Compare(a.Email, b.Email), a.MemberId.Cmp(b.MemberId))
 	})
 	return losing
+}
+
+// Until when at the latest somebody who left at sinceMillis keeps a role for the keys that go with it, 0 where that is over
+// or the role has none (holdDirectoryLeave).
+func directoryRoleKeysUntil(role *DirectoryRole, sinceMillis int64, nowMillis int64) int64 {
+	until := sinceMillis + DefaultDirectoryRolesSettings().KeysWait.Milliseconds()
+	if role.RoleId != nil || until <= nowMillis {
+		return 0
+	}
+	return until
 }
 
 // The role that a proposal of TeamAccess names, by its id or as a built-in one; nil for none.
@@ -136,12 +148,17 @@ type DirectoryRolePerson struct {
 	RoleKey     string `json:"role_key"`
 	SinceMillis int64  `json:"since_millis"`
 	Reason      string `json:"reason,omitempty"`
+	// they keep the role until a device that has the keys that go with it is on, at the latest until then (KeysWait); 0
+	// for one who loses it at the next pass
+	KeysUntilMillis int64 `json:"keys_until_millis,omitempty"`
 	// Leaving: the addresses by which the role's group in the policy names them
 	PolicyEmails []string `json:"policy_emails,omitempty"`
 }
 
 // All of it at one state.
 type DirectoryRoles struct {
+	// when it was read
+	AtMillis  int64                  `json:"at_millis"`
 	Connected bool                   `json:"connected"`
 	SyncOn    bool                   `json:"sync_on"`
 	Groups    []*DirectoryRoleGroup  `json:"groups"`
@@ -318,6 +335,9 @@ func (self *directoryRolesRead) differ(role *DirectoryRole, group *DirectoryGrou
 			// the devices are about to end it
 			continue
 		}
+		if row.Reason == "" && role.Signed {
+			row.KeysUntilMillis = directoryRoleKeysUntil(role, person.SinceMillis, self.nowMs)
+		}
 		row.PolicyEmails = self.policyEmails(role, person.MemberId)
 		leaving = append(leaving, row)
 	}
@@ -338,7 +358,7 @@ func (self *Sidecar) DirectoryRoles(ctx context.Context) (*DirectoryRoles, error
 }
 
 func (self *directoryRolesRead) answer(mayChange bool) *DirectoryRoles {
-	answer := &DirectoryRoles{Connected: self.groups.Connected, SyncOn: self.groups.SyncOn, More: self.groups.More, MayChange: mayChange,
+	answer := &DirectoryRoles{AtMillis: self.nowMs, Connected: self.groups.Connected, SyncOn: self.groups.SyncOn, More: self.groups.More, MayChange: mayChange,
 		Groups: []*DirectoryRoleGroup{}, Roles: self.roles, Waiting: []*DirectoryRolePerson{}, Leaving: []*DirectoryRolePerson{}}
 	followed := map[Id]*DirectoryRole{}
 	for _, role := range self.roles {
