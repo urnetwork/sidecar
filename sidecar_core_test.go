@@ -718,6 +718,34 @@ func TestLostKeychainIsUnenrolledKeystoreLost(t *testing.T) {
 	}
 }
 
+// A pass that wrote the network's name down before it found the keys lost still takes the network out: the record it began
+// with is the same one. Another device's record isn't.
+func TestLostKeysAreTheSameNetworksWithItsNameWritten(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	platform.connected.Set(true)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
+	observed, ok := sidecar.networkRecordOf(enrollment.networkId)
+	if !ok {
+		t.Fatal("no record")
+	}
+	if err := instance.setNetworkName(enrollment.networkId, enrollment.sidecarId, observed.NetworkName+" harbor"); err != nil {
+		t.Fatal(err)
+	}
+	another := observed
+	another.ClientId = NewId()
+	leave := func(record *SidecarNetworkRecord) bool {
+		return sidecar.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: sidecar.lifecycleGeneration(), lostNetworkRecord: record})
+	}
+	if leave(&another) {
+		t.Error("another device's record took the network offline")
+	}
+	if !leave(&observed) {
+		t.Error("the network's own record, without its name, was taken for another's")
+	}
+}
+
 // Every goroutine the Sidecar started has returned when CloseAndWait does: the run loop, the refresher, the watch on
 // the connection, the queues and the dispatcher, with each component closed once.
 func TestCloseAndWaitJoins(t *testing.T) {
