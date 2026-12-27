@@ -35,7 +35,8 @@ func (self *webSearchSidecarBudget) Hold(ctx context.Context, holdId Id, agentId
 	if settings == nil {
 		settings = DefaultBudgetSettings()
 	}
-	return ledger.Hold(holdId, ComputeBudgetsFor(call, settings, now), uint64(priceNanoUsd))
+	budgets := append(ComputeBudgetsFor(call, settings, now), harnessGuestBudgetsOf(ctx)...)
+	return ledger.Hold(holdId, budgets, uint64(priceNanoUsd))
 }
 
 // See WebSearchBudget.

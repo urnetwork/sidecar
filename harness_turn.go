@@ -78,6 +78,7 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
+	self.takeWork(input.origin, true)
 	if err := self.lease.wake(ctx); err != nil {
 		self.settle(ctx, nil, self.fatalEnd(ctx, err))
 		return
@@ -411,6 +412,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 // run was tainted when it was queued).
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
 	for i, item := range queued {
+		self.takeWork(item.origin, false)
 		message := self.userMessage(&harnessInput{text: item.text, images: item.images})
 		harnessStampPerson(message, item.origin)
 		harnessStampResultOf(message, item.resultOf)

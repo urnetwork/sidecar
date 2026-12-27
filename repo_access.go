@@ -145,7 +145,7 @@ type RepoAccessEndArgs struct {
 	Subject Id
 	// The person's own act in ur or an app, never an agent's.
 	Confirmed bool
-	// Their presence, where the log asks for it.
+	// Their presence, where the log asks for it, and always in a browser.
 	Check SidecarPresenceCheck
 }
 
@@ -168,9 +168,22 @@ func (self *Sidecar) EndRepoAccess(ctx context.Context, args *RepoAccessEndArgs)
 	if !slices.ContainsFunc(access.Rows, func(row *RepoAccessRow) bool { return row.Subject == args.Subject }) {
 		return ErrRepoAccessGone
 	}
-	if err := self.runOneStatement(ctx, SidecarActConfirmed, args.Check, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{
-		RepoId: args.RepoId.Bytes(), Subject: args.Subject.Bytes(),
-	}); err != nil {
+	act, err := self.newAct(SidecarActConfirmed)
+	if err != nil {
+		return err
+	}
+	if err := act.Add(bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{RepoId: args.RepoId.Bytes(), Subject: args.Subject.Bytes()}); err != nil {
+		return err
+	}
+	if self.asksInBrowser() {
+		// the log asks no key for it, and a page's word is no proof that the person ended it: they confirm the sheet that says
+		// whose access ends, or nothing does (owner decisions 1441 and 1463)
+		act.keyed = true
+		if self.signedActFacts(act.statements) == nil {
+			return fmt.Errorf("%w: what would end can't be said", ErrSidecarActPresence)
+		}
+	}
+	if _, err := act.Run(ctx, args.Check); err != nil {
 		return fmt.Errorf("access to the repository was not taken back: %w", err)
 	}
 	return nil

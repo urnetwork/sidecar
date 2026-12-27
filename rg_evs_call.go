@@ -112,7 +112,7 @@ func (self *harnessRgTool) boundAccess(ctx context.Context) (context.Context, *R
 			return ctx, nil, err
 		}
 		access.Taint = func(ctx context.Context) error { return call.Run().Taint(ctx, RunTaintUntrustedData) }
-		access.Mark = call.Run().Mark
+		access.Mark = call.mark
 		run := call.Run().Id()
 		ctx = WithEvsReadContext(ctx, &EvsReadContext{Purpose: RecordReadPurposeSearch, RunId: &run})
 	}

@@ -228,7 +228,7 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	}
 }
 
-// At Lock: ends a restore, closes the grace's source, then drains, fsyncs and closes the held store.
+// At Lock: ends a restore and a takeout, closes the grace's source, then drains, fsyncs and closes the held store.
 func (self *storageComponent) Locked() {
 	self.stateLock.Lock()
 	self.networkId = nil
@@ -236,6 +236,10 @@ func (self *storageComponent) Locked() {
 	if self.restoreRun != nil {
 		// one that went on would finish for a device that may be gone
 		self.restoreRun.locked(self.sidecar.enrolledNetworkId() == nil)
+	}
+	if self.takeout != nil {
+		// its journal is of the store that closes now
+		self.takeout.locked()
 	}
 	self.closeIslandPairings()
 	self.closeGrace()
@@ -251,6 +255,9 @@ func (self *storageComponent) Close() {
 	if self.restoreRun != nil {
 		// a restore holds the store's disk
 		self.restoreRun.close()
+	}
+	if self.takeout != nil {
+		self.takeout.close()
 	}
 	self.closeIslandPairings()
 	self.closeGrace()

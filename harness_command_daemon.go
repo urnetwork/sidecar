@@ -149,6 +149,9 @@ func (self *Harness) terminalCommand(ctx context.Context, params *HarnessCommand
 			runs.ids = append(runs.ids, file.RunId)
 		}
 	}
+	if err := self.outsideRefusal(runs.ids...); err != nil {
+		return nil, err
+	}
 	run := &HarnessRun{runs: runs, gate: self.gate, approvals: self.approvals, autoVerdicts: self.autoVerdicts}
 	name := ""
 	if len(runs.ids) > 0 {

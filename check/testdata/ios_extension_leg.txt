@@ -8,6 +8,7 @@
 #   make ios-extension-leg                                         compares it with the closure
 #   SIDECAR_REGENERATE_IOS_EXTENSION_LEG=1 make ios-extension-leg  rewrites it
 acl_access_log.go
+acl_agent_request.go
 acl_approver.go
 acl_audit.go
 acl_compile.go

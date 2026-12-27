@@ -13,7 +13,7 @@
 //	{cmpa}lease      which broker instance pulls the signer's reports (search_reports.go)
 //
 // A pending or admitted record holds the network, sidecar and agent, the request id and attempt, the operation key, the
-// hold, the admitted amount and the authorization's minute: never a payee, a nonce, a query or a transaction. A pending
+// hold, the admitted amount, the authorization's minute and the engine it pays: never a payee, a nonce, a query or a transaction. A pending
 // claim lives PendingClaimTtl; an admitted one TicketReportGrace past its authorization's window, an unreported
 // admission's whole life; an answer AnswerLife after it was given. The ticket lives only here and in the signer's own
 // memory, so a join of a search's payment to its network takes both services' memory within that time (§21.5).
@@ -45,7 +45,7 @@ const (
 	computeSearchIndexDomain   = "ur compute search admission v1"
 	// The index keeps 16 of SHA-256's bytes: a collision of two admissions would need 2^64 of them.
 	computeSearchIndexByteCount = 16
-	computeSearchRecordVersion  = 1
+	computeSearchRecordVersion  = 2
 )
 
 // A record's state.
@@ -73,6 +73,8 @@ type computeSearchTicketRecord struct {
 	hold       int64
 	amount     uint64
 	minuteUnix int64
+	// the engine it pays, by its provider's code
+	provider ComputeProviderCode
 	// answered
 	answer protocol.SearchReportAnswer
 }
@@ -103,7 +105,8 @@ func (self *computeSearchTicketRecord) bytes() []byte {
 	data = binary.BigEndian.AppendUint16(data, self.attempt)
 	data = binary.BigEndian.AppendUint64(data, uint64(self.hold))
 	data = binary.BigEndian.AppendUint64(data, self.amount)
-	return binary.BigEndian.AppendUint64(data, uint64(self.minuteUnix))
+	data = binary.BigEndian.AppendUint64(data, uint64(self.minuteUnix))
+	return binary.BigEndian.AppendUint16(data, uint16(self.provider))
 }
 
 // A record from its bytes, errComputeSearchRecord for anything else.
@@ -157,7 +160,7 @@ func parseComputeSearchTicketRecord(data []byte) (*computeSearchTicketRecord, er
 		copy(agentId[:], taken)
 		record.agentId = &agentId
 	}
-	fixed := take(2 + 8 + 8 + 8)
+	fixed := take(2 + 8 + 8 + 8 + 2)
 	if fixed == nil || len(rest) != 0 {
 		return nil, errComputeSearchRecord
 	}
@@ -165,7 +168,8 @@ func parseComputeSearchTicketRecord(data []byte) (*computeSearchTicketRecord, er
 	record.hold = int64(binary.BigEndian.Uint64(fixed[2:10]))
 	record.amount = binary.BigEndian.Uint64(fixed[10:18])
 	record.minuteUnix = int64(binary.BigEndian.Uint64(fixed[18:26]))
-	if record.hold < 0 {
+	record.provider = ComputeProviderCode(binary.BigEndian.Uint16(fixed[26:28]))
+	if record.hold < 0 || !computeProviderCodeIsSearch(record.provider) {
 		return nil, errComputeSearchRecord
 	}
 	return record, nil

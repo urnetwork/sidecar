@@ -6,13 +6,15 @@
 // held:
 //
 //  1. the request: ComputeSearchAuthorizeRequest, its sizes the shared format's (a 16-byte request id, attempts 1 to
-//     3, a 20-byte asset, a sealed payee within its bound), else invalid
+//     3, a 20-byte asset, a sealed payee within its bound, an engine's name), else invalid
 //  2. {cmpa}'s instance sure to keep nothing, else capacity (§14.4)
-//  3. the broker's newest verified policy's search line (§5.4): none, before G-SRCH-parallel, answers search_off; the
-//     asset, network and amount must be its USDC on its CAIP-2 network within its ceiling, else invalid
+//  3. the broker's newest verified policy's search line (§5.4): none answers search_off; the asset and network must be
+//     its USDC on its CAIP-2 network and the amount within the ceiling of the engine the request names, else invalid
 //  4. the catalog version the request names (computeCatalogAt): one the broker no longer takes answers catalog_stale;
-//     the amount times the markup, rounded up, may not pass the version's search price, else invalid (an honest
-//     device pays no challenge above it), and a version listing no search answers search_off
+//     the amount times the markup, rounded up, may not pass the version's price of that engine's search, else invalid
+//     (an honest device pays no challenge above it), and a version listing no search answers search_off. An engine the
+//     line doesn't name, the version doesn't sell, or whose own gate hasn't admitted it (search_engines.go) answers
+//     search_off with the reason engine, on which alone the device asks its next engine
 //  5. search_off, naming the fix, unless the network's compute block leaves search on, a compute:search query rule
 //     names the caller (§16.2, CACL's ComputeAllows over the projection's rows), and the network accepted the compute
 //     terms' web search clause (BAL-M13-03, read through ComputeSearchLedger). On Community, which has no projection,
@@ -20,7 +22,7 @@
 //  6. the request id and attempt claimed in {cmpa} for a fresh 32-byte ticket. One already admitted is a retry: the
 //     signer is asked again with its ticket, the sealed payee the retry sent and the admission's own amount and minute,
 //     and re-signs to the same bytes, so a retry neither holds nor signs anew; one in flight answers capacity. A retry
-//     names its admission's amount, device and agent, else it is none and answers invalid
+//     names its admission's engine, amount, device and agent, else it is none and answers invalid
 //  7. the hold, by the ledger's search script on {cmp_<network_id>} under D-BAL-14's key, its row committed before the
 //     answer admits: insufficient_quota for the balance (grace, suspended, below zero, promotional credit paying none,
 //     §9.9, §9.11), a budget (§16.4, §16.5) or open holds, capacity where the ledger cannot take it
@@ -28,11 +30,12 @@
 //     where the policy sets none), never above the search cap, then the payer's global rate with each active network's
 //     equal share; a refusal releases the hold, rate_limited with a retry time
 //  9. the ticket admitted in {cmpa}, and the sign request relayed to searchsigner over mTLS: the ticket, the amount,
-//     the minute and the sealed payee, unread
+//     the minute, the engine and the sealed payee, unread
 //  10. the signer's answer: the sealed authorization, relayed unread, and the request's outcome counts added at once to
 //     {cmpo}'s hour across all networks (a total past the network's searches today is dropped whole); or its refusal,
 //     which releases the hold and drops the ticket, payee_refused also keeping the returned payee as a sanctions
-//     record with the network, sidecar and time, suspending the network's search until reviewed and paging; a signer
+//     record with the network, sidecar and time, suspending the network's search until reviewed and paging; an engine
+//     closed at the signer answers search_off with the reason engine, no record against the network; a signer
 //     unreachable answers capacity, the hold released. Outcomes count only beside an authorization, since the device
 //     marks them reported only on one (websearch_client.go): a refused request's come again with its next, and a
 //     retry's were counted with the authorization it repeats
@@ -41,9 +44,9 @@
 // pass through as bytes. No line is written per authorization (the route is NoLog): urnetwork_compute_search_
 // authorizations_total{outcome} and the guard's per-route counters count them (§14.2's Logs, IC-13).
 //
-// Until their parts land, each seam fails closed: with no web search clause published (G-SRCH-parallel), no network
-// has accepted one, so every search answers search_off; with no signer client (SRCH-M13-03's signer and the block's
-// vault file) or no {cmpa} instance and its persistence reader (CSRV's host), every search answers capacity. A ledger
+// Each seam fails closed: with no web search clause published, no network has accepted one, so every search answers
+// search_off; with no signer client (the block's vault file) or no {cmpa} instance and its persistence reader (the
+// host's redis-compute-admissions.yml), every search answers capacity. A ledger
 // that cannot reach its stores answers unavailable at the clause and capacity at the hold.
 
 package computeservice
@@ -107,6 +110,8 @@ type computeSearchTestDeps struct {
 	acl func(caller *ComputeCaller) computeSearchAcl
 	// compute_search_flag, in place of the Env's.
 	flags computeSearchFlagStore
+	// The providers' statuses, in place of the registry's.
+	providers func(ctx context.Context) (map[ComputeProviderId]ComputeProviderStatus, error)
 }
 
 // One engine's web search: the admission, its stores, the suspension and the report loop. Safe for concurrent use.
@@ -293,6 +298,7 @@ type computeSearchParsed struct {
 	agentId        *sidecar.Id
 	amount         uint64
 	catalogVersion uint64
+	engine         string
 	sealedPayee    []byte
 }
 
@@ -310,7 +316,7 @@ func (self *ComputeSearchAdmission) parse(body *protocol.ComputeSearchAuthorizeR
 		return nil, invalid
 	}
 	if body.GetAmount() == 0 || body.GetCatalogVersion() == 0 || len(body.GetAsset()) != len(sidecar.WebSearchAddress{}) ||
-		body.GetNetwork() == "" || format.NetworkMaxByteCount < len(body.GetNetwork()) {
+		body.GetNetwork() == "" || format.NetworkMaxByteCount < len(body.GetNetwork()) || body.GetEngine() == "" {
 		return nil, invalid
 	}
 	parsed := &computeSearchParsed{
@@ -318,6 +324,7 @@ func (self *ComputeSearchAdmission) parse(body *protocol.ComputeSearchAuthorizeR
 		attempt:        uint16(body.GetAttempt()),
 		amount:         body.GetAmount(),
 		catalogVersion: body.GetCatalogVersion(),
+		engine:         body.GetEngine(),
 		sealedPayee:    body.GetSealedPayee(),
 	}
 	if agentId := body.GetAgentId(); len(agentId) != 0 {
@@ -346,7 +353,7 @@ func (self *ComputeSearchAdmission) policyLine() (*sidecar.WebSearchPolicyLine, 
 	return line, policy.NotAfter(), nil
 }
 
-// The policy's search line and the catalog's price, held against parsed (steps 3 and 4).
+// The policy's search line, its engine and the catalog's price of it, held against parsed (steps 3 and 4).
 func (self *ComputeSearchAdmission) checkOffer(ctx context.Context, body *protocol.ComputeSearchAuthorizeRequest, parsed *computeSearchParsed) *ComputeRefusal {
 	line, _, refusal := self.policyLine()
 	if refusal != nil {
@@ -358,22 +365,30 @@ func (self *ComputeSearchAdmission) checkOffer(ctx context.Context, body *protoc
 	if body.GetNetwork() != line.Network {
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeSearchInvalidReasonNetwork}
 	}
-	if line.CeilingAmount < parsed.amount {
+	entry := line.Engine(parsed.engine)
+	if entry == nil {
+		return computeSearchEngineClosed()
+	}
+	if entry.CeilingAmount < parsed.amount {
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeSearchInvalidReasonCeiling}
 	}
 	version, refusal := self.engine.computeCatalogAt(ctx, parsed.catalogVersion)
 	if refusal != nil {
 		return refusal
 	}
-	price, err := computeSearchCatalogPrice(version.Answer)
+	prices, err := computeSearchCatalogPrices(version.Answer)
 	if err != nil {
 		return &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicyLine}
+	}
+	price, sold := prices[parsed.engine]
+	if !sold {
+		return computeSearchEngineClosed()
 	}
 	retail, err := computeSearchRetailNanoUsd(self.engine.brokerSettings().ledger(), self.settings, parsed.amount)
 	if err != nil || price < retail {
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeSearchInvalidReasonPrice}
 	}
-	return nil
+	return self.checkEngine(ctx, parsed.engine)
 }
 
 // What the caller's state allows (step 5): search_off naming the switch that is off, or the day cap and whether the
@@ -438,6 +453,8 @@ func (self *ComputeSearchAdmission) signerRefusal(refusal protocol.SearchSignRef
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeSearchInvalidReasonCeiling}
 	case protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_SEAL_INVALID:
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: "seal"}
+	case protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_ENGINE_CLOSED:
+		return computeSearchEngineClosed()
 	case protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_LISTS_STALE:
 		return &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: "lists_stale", RetryAfter: self.settings.CapacityRetryAfter}
 	case protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED:
@@ -446,21 +463,23 @@ func (self *ComputeSearchAdmission) signerRefusal(refusal protocol.SearchSignRef
 	return self.capacity(ComputeSearchCapacityReasonSigner)
 }
 
-// The sign request for ticket: its amount, its minute and the sealed payee, unread.
+// The sign request for ticket: its amount, its minute, its engine and the sealed payee, unread.
 func computeSearchSignRequest(ticket []byte, record *computeSearchTicketRecord, sealedPayee []byte) *protocol.SearchSignRequest {
+	engine, _ := ComputeProviderIdOf(record.provider)
 	return &protocol.SearchSignRequest{
 		Ticket:      ticket,
 		Amount:      record.amount,
 		MinuteS:     record.minuteUnix,
 		SealedPayee: sealedPayee,
+		Engine:      string(engine),
 	}
 }
 
 // A retry of an admission that stands (step 6): the signer asked again with its ticket, its amount and minute and the
 // sealed payee the retry sent. Nothing is held, released or dropped: the first admission's authorization stands, and a
 // payee the signer refuses now is kept as a sanctions record, suspending the network's search, as at a first request. A
-// request naming another amount, another of the network's devices or another agent under the same request id and
-// attempt is no retry of it, and is refused before the signer is asked.
+// request naming another engine, another amount, another of the network's devices or another agent under the same request
+// id and attempt is no retry of it, and is refused before the signer is asked.
 func (self *ComputeSearchAdmission) retry(ctx context.Context, caller *ComputeCaller, claim *computeSearchClaim, parsed *computeSearchParsed, clock *computeSearchClock) (*protocol.ComputeSearchAuthorizeResponse, *ComputeRefusal) {
 	switch claim.record.state {
 	case computeSearchTicketAdmitted:
@@ -472,7 +491,8 @@ func (self *ComputeSearchAdmission) retry(ctx context.Context, caller *ComputeCa
 	}
 	sameAgent := claim.record.agentId == nil && parsed.agentId == nil ||
 		claim.record.agentId != nil && parsed.agentId != nil && *claim.record.agentId == *parsed.agentId
-	if claim.record.amount != parsed.amount || claim.record.sidecarId != caller.SidecarId || !sameAgent {
+	_, provider, _ := computeSearchProviderOf(parsed.engine)
+	if claim.record.provider != provider || claim.record.amount != parsed.amount || claim.record.sidecarId != caller.SidecarId || !sameAgent {
 		return nil, &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeSearchInvalidReasonRetry}
 	}
 	if self.signer == nil {
@@ -532,6 +552,10 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 	if err != nil {
 		return nil, self.capacity(ComputeSearchCapacityReasonLedger)
 	}
+	_, provider, known := computeSearchProviderOf(parsed.engine)
+	if !known {
+		return nil, computeSearchEngineClosed()
+	}
 	clock := self.settings.clockAt(now)
 	record := &computeSearchTicketRecord{
 		networkId:  caller.NetworkId,
@@ -543,6 +567,7 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 		hold:       retail,
 		amount:     parsed.amount,
 		minuteUnix: minute.Unix(),
+		provider:   provider,
 	}
 
 	// step 6: the claim, or the retry of the admission that holds it
@@ -595,6 +620,7 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 		Tagged:             caller.Tagged(),
 		PolicyNamesBudgets: policyBudgets,
 		CatalogVersion:     int64(parsed.catalogVersion),
+		Provider:           provider,
 		HoldNanoUsd:        retail,
 	})
 	testHookBarrier(BarrierComputeSearchHoldAfter, sidecar.EvsKeyId(opKey))

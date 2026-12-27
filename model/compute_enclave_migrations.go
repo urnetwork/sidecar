@@ -157,5 +157,14 @@ func computeEnclaveMigrations() []*operator.Migration {
     ADD COLUMN cost_per_hour_nano_usd bigint,
     ADD COLUMN chip_id text`,
 		},
+		{
+			// How an incarnation started and ended where no approval and no state shows it, and the one enrollment key
+			// made for it (computeservice/enclave_indexer.go).
+			Id: "compute_enclave_indexer",
+			Sql: `ALTER TABLE compute_enclave
+    ADD COLUMN keeper_start boolean NOT NULL DEFAULT false,
+    ADD COLUMN stop_asked boolean NOT NULL DEFAULT false,
+    ADD COLUMN auth_key_id uuid`,
+		},
 	}
 }

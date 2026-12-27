@@ -24,6 +24,7 @@ type memorySearchSignerStore struct {
 	stateLock        sync.Mutex
 	nonces           map[string]*searchSignerNonce
 	days             map[string]*searchSignerDayTotals
+	engineDays       map[string]uint64
 	cursors          map[string]*searchSignerPosition
 	facilitatorTimes map[sidecar.WebSearchAddress]time.Time
 	// the screen's lists by name (SRCH-M13-05)
@@ -38,6 +39,7 @@ func newMemorySearchSignerStore() *memorySearchSignerStore {
 	return &memorySearchSignerStore{
 		nonces:           map[string]*searchSignerNonce{},
 		days:             map[string]*searchSignerDayTotals{},
+		engineDays:       map[string]uint64{},
 		cursors:          map[string]*searchSignerPosition{},
 		facilitatorTimes: map[sidecar.WebSearchAddress]time.Time{},
 		screens:          map[string]*searchSignerScreenList{},
@@ -96,7 +98,7 @@ func (self *memorySearchSignerStore) issue(ctx context.Context, issue *searchSig
 	if err := self.callWithLock("issue"); err != nil {
 		return nil, err
 	}
-	if len(issue.nonce) != 32 || issue.value == 0 || !issue.validAfter.Before(issue.validBefore) {
+	if len(issue.nonce) != 32 || issue.value == 0 || issue.engine == "" || 32 < len(issue.engine) || !issue.validAfter.Before(issue.validBefore) {
 		return nil, errors.New("memory store: a check refuses the row")
 	}
 	key := hex.EncodeToString(issue.nonce)
@@ -110,6 +112,10 @@ func (self *memorySearchSignerStore) issue(ctx context.Context, issue *searchSig
 	if caps.dayMaxCount < int64(totals.issuedCount)+1 || caps.dayMaxValue < totals.issuedValue+issue.value {
 		return &searchSignerIssueAnswer{refusal: searchSignerIssueDayCap}, nil
 	}
+	engineDay := searchSignerDayText(issue.minute) + " " + issue.engine
+	if caps.engineDayMaxValue < self.engineDays[engineDay]+issue.value {
+		return &searchSignerIssueAnswer{refusal: searchSignerIssueEngineDayCap}, nil
+	}
 	open := self.openValueWithLock()
 	if caps.maxUnsettledValue < open+issue.value {
 		return &searchSignerIssueAnswer{refusal: searchSignerIssueUnsettledCap, unsettledValue: open}, nil
@@ -117,6 +123,8 @@ func (self *memorySearchSignerStore) issue(ctx context.Context, issue *searchSig
 	self.nonces[key] = &searchSignerNonce{
 		nonce:       bytes.Clone(issue.nonce),
 		value:       issue.value,
+		engine:      issue.engine,
+		payeeNamed:  issue.payeeNamed,
 		minute:      issue.minute.UTC(),
 		validAfter:  issue.validAfter.UTC(),
 		validBefore: issue.validBefore.UTC(),
@@ -124,6 +132,7 @@ func (self *memorySearchSignerStore) issue(ctx context.Context, issue *searchSig
 	day := self.dayWithLock(issue.minute)
 	day.issuedCount += 1
 	day.issuedValue += issue.value
+	self.engineDays[engineDay] += issue.value
 	return &searchSignerIssueAnswer{unsettledValue: open + issue.value}, nil
 }
 
@@ -185,17 +194,12 @@ func (self *memorySearchSignerStore) applyBlock(ctx context.Context, block *sear
 			continue
 		}
 		row.outcome, row.finalBlock = used.outcome, block.number
-		switch used.outcome {
-		case searchSignerOutcomeSettled:
-			applied.settled += 1
-		case searchSignerOutcomeOutOfBand:
-			applied.outOfBand += 1
-		}
+		applied.used(row.engine, used.outcome)
 	}
 	for _, row := range self.nonces {
 		if row.outcome == searchSignerOutcomeOpen && !block.time.Before(row.validBefore) {
 			row.outcome, row.finalBlock = searchSignerOutcomeLapsed, block.number
-			applied.lapsedCount += 1
+			applied.lapsed(row.engine)
 		}
 	}
 	self.cursors[searchSignerCursorFinalized] = &searchSignerPosition{blockNumber: block.number, blockHash: block.hash, blockTime: block.time.UTC()}

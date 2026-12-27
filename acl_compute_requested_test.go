@@ -32,7 +32,7 @@ func TestHarnessRequestedActionStrictVersion(t *testing.T) {
 		t.Fatal("a repeated version passed")
 	}
 	meaning := approvalRenderMeaning(stored.Action)
-	for _, want := range []string{"manage existing agents", aclTestDst(dst), "until", "budget", "cannot launch"} {
+	for _, want := range []string{"manage existing sessions", aclTestDst(dst), "until", "budget", "cannot start"} {
 		if !strings.Contains(meaning, want) {
 			t.Fatalf("missing %q in %q", want, meaning)
 		}
@@ -65,14 +65,11 @@ func TestHarnessRequestedActionStrictVersion(t *testing.T) {
 	}
 }
 
-// Build a signed-admission fixture with a synthetic explicit policy. The
-// spend fixture substitutes only for the cryptographic decision verifier.
-// Matching, quorum, grant activation, replay and row checks run normally.
-func testHarnessActivated(t *testing.T, net *testEnclaveNet, target Id, at time.Time) (*ConfigState, []byte) {
+// The rows of net with a document whose one rule lets the owner's device ask for the agents on target.
+func testHarnessRequestRows(t *testing.T, net *testEnclaveNet, target Id) (*protocol.AclRows, *protocol.AclRequestRule) {
 	t.Helper()
-	current := net.log.State()
 	src := net.owner.sidecarId
-	rows := aclRowsCopy(testConsentReplayAcl(t, current).rows)
+	rows := aclRowsCopy(testConsentReplayAcl(t, net.log.State()).rows)
 	rows.HasDocument = true
 	source := AclDerivedAtom(AclDerivedAtomSidecar, src.Bytes())
 	if !slices.ContainsFunc(rows.GetAtoms(), func(row *protocol.AclAtom) bool { return bytes.Equal(row.GetAtom(), source.Bytes()) }) {
@@ -86,6 +83,16 @@ func testHarnessActivated(t *testing.T, net *testEnclaveNet, target Id, at time.
 		Approvers: 1,
 	}
 	rows.Requests = append(rows.Requests, request)
+	return rows, request
+}
+
+// Build a signed-admission fixture with a synthetic explicit policy. The
+// spend fixture substitutes only for the cryptographic decision verifier.
+// Matching, quorum, grant activation, replay and row checks run normally.
+func testHarnessActivated(t *testing.T, net *testEnclaveNet, target Id, at time.Time) (*ConfigState, []byte) {
+	t.Helper()
+	current, src := net.log.State(), net.owner.sidecarId
+	rows, request := testHarnessRequestRows(t, net, target)
 	acl, err := NewAclState(rows, current)
 	if err != nil {
 		t.Fatal(err)

@@ -68,7 +68,10 @@ func TestEraseSaysWhatIsntSavedFirst(t *testing.T) {
 		{&sidecar.SidecarUnsavedWork{SessionCount: 3}, nil, []string{"3 sessions here have " + unsaved}},
 		{&sidecar.SidecarUnsavedWork{UnreadCount: 1}, nil, []string{"1 session here " + unread}},
 		{&sidecar.SidecarUnsavedWork{SessionCount: 2, UnreadCount: 4}, nil, []string{"2 sessions here have " + unsaved, "4 sessions here " + unread}},
-		{nil, errors.New("not read"), []string{"sessions here " + unread}},
+		{&sidecar.SidecarUnsavedWork{ChangeCount: 1}, nil, []string{"1 change made here isn't in your storage yet. It goes too."}},
+		{&sidecar.SidecarUnsavedWork{SessionCount: 1, ChangeCount: 4}, nil, []string{"1 session here has " + unsaved, "4 changes made here aren't in your storage yet. They go too."}},
+		{&sidecar.SidecarUnsavedWork{ChangesUnread: true}, nil, []string{"still wait to be saved couldn't be read. If any do, they go too."}},
+		{nil, errors.New("not read"), []string{"sessions here " + unread, "changes made here that aren't in your storage yet"}},
 	} {
 		target.work, target.workErr = vector.work, vector.err
 		cli, stdout, _ := newTestUrCli(daemon.socketPath)

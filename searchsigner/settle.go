@@ -13,7 +13,9 @@
 //  3. each AuthorizationUsed matched by nonce to search_signer_nonce, then to its Transfer in the same transaction,
 //     from the payer to the payee the signer signed (where its Redis still holds it) and the value it signed; its
 //     transaction's sender read from every source and checked against search_signer_facilitator: settled, or
-//     out_of_band with its transaction kept for the broker's sanctions record. A used nonce the signer did not issue,
+//     out_of_band with its transaction kept for the broker's sanctions record. One that pays a search engine at an
+//     address the policy named when it was signed is settled whoever sent it: that engine settles its own payments
+//     from addresses it doesn't publish, and nothing else can be paid by it. A used nonce the signer did not issue,
 //     a transfer to another payee or value, or a transfer from the payer that settles no authorization the signer
 //     issued, is charged to no one and stops signing and refills until an operator restarts the signer (stop.go)
 //  4. every open authorization whose window the block's time has passed is final, lapsed, since FiatToken refuses an
@@ -201,9 +203,10 @@ func (self *SearchSigner) judge(ctx context.Context, transactions []*searchSigne
 	return judgment, nil
 }
 
-// Records a facilitator's settlement address (§21.5's Submitted around the facilitator): what G-SRCH-parallel's load
-// test records, and a review extends when Coinbase adds one, through the operator's command, which CSRV-M13-01's
-// sidecarctl hosts. A settlement whose sender is no recorded address is out of band; with none recorded, every one is.
+// Records a facilitator's settlement address (§21.5's Submitted around the facilitator), through the operator's command
+// (`sidecarctl searchsigner facilitator <env> add <address>`), which a review extends when the facilitator adds one. A
+// settlement whose sender is no recorded address is out of band, and with none recorded no search is signed on an engine
+// that makes an address for each (sign.go).
 func (self *SearchSigner) AddFacilitator(ctx context.Context, address sidecar.WebSearchAddress) error {
 	return self.store.addFacilitator(ctx, address, self.clock.Now())
 }
@@ -300,6 +303,10 @@ func (self *SearchSigner) Settle(ctx context.Context) (*SearchSettleResult, erro
 				// final before: a block read again changes nothing
 				continue
 			}
+			if used.row.payeeNamed {
+				apply.used = append(apply.used, &searchSignerUsed{nonce: used.nonce, outcome: searchSignerOutcomeSettled})
+				continue
+			}
 			transaction := searchSignerTransactionOf(transactions, used.nonce)
 			sender, err := self.base.AgreedSender(ctx, transaction)
 			if errors.Is(err, ErrSearchBaseDisagree) {
@@ -332,9 +339,9 @@ func (self *SearchSigner) Settle(ctx context.Context) (*SearchSettleResult, erro
 			// another pass moved the cursor: it reads on from there
 			break
 		}
-		self.finals.Add(float64(applied.settled), searchSignerFinalSettled)
-		self.finals.Add(float64(applied.outOfBand), searchSignerFinalOutOfBand)
-		self.finals.Add(float64(applied.lapsedCount), searchSignerFinalLapsed)
+		for final, count := range applied.engines {
+			self.finals.Add(float64(count), final.kind, final.engine)
+		}
 		result.SettledCount += applied.settled
 		result.OutOfBandCount += applied.outOfBand
 		result.LapsedCount += applied.lapsedCount

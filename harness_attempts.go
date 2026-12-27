@@ -124,7 +124,7 @@ func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudge
 	if self.parent != nil || self.spec.SingleAttempt || self.profile != HarnessProfileEnclave || self.enclaveDir != harnessAttemptSource || self.memory.task.id == "" || self.spec.Test == "" && self.repositoryTest == "" {
 		return 0, nil
 	}
-	if _, _, ok := self.toolSet.tool(HarnessToolAgentLaunch); !ok {
+	if _, _, ok := self.toolSet.tool(HarnessToolAgentLaunch); !ok || self.worksForGuest() {
 		return 0, nil
 	}
 	worker, err := self.harness.modelEntry(ctx, self.currentModel())
@@ -270,7 +270,7 @@ git rev-parse --verify HEAD`
 		item.agent = agent
 		item.receipt.Run = agent.run.Id()
 	}
-	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
+	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted()).workOf(self)
 	for _, item := range tries {
 		if idle, err := item.agent.promptWithIdle(ctx, origin, "Work only in the current isolated checkout. Do not publish or commit. The harness will test the result.\n"+task, nil); err == nil {
 			item.idle = idle

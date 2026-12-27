@@ -261,7 +261,9 @@ type harnessParkedCall struct {
 	enclaveLaunch  *EnclaveToolPending
 	timer          *harnessTimedAction
 	background     bool
-	file           *fileHoldWait
+	// whom the agent worked for as the call was parked, for its result; nil after a restart (harness_guest_budget.go)
+	work *harnessWork
+	file *fileHoldWait
 	// Drop cancels only this watch. The registry lock protects thread and execution ownership.
 	pending   context.Context
 	cancel    context.CancelFunc
@@ -410,6 +412,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		enclaveLaunch: call.enclaveLaunch,
 		file:          parked.File,
 		background:    call.job != nil && call.job.background,
+		work:          call.forWork(),
 		repositoryUse: parked.Kind == SidecarActionGitRepositoryUse,
 		pending:       pending, cancel: cancel,
 		view: HarnessParkedCall{Later: call.timer != nil, Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
@@ -683,6 +686,9 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	call.enclaveLaunch = entry.enclaveLaunch
 	call.mailOrigin, call.mailPending = entry.mailOrigin, entry.mailPending
 	call.reviewUntil = entry.view.Expires
+	if entry.work != nil {
+		call.work = entry.work
+	}
 	call.reviewRequired = entry.reviewRequired
 	call.review = entry.review
 	call.human = entry.human
@@ -899,7 +905,10 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 	if !agent.sessionHears(ctx) {
 		return
 	}
-	origin := HarnessRunOrigin(agent.run.Id(), agent.id, agent.run.Tainted())
+	origin := HarnessRunOrigin(agent.run.Id(), agent.id, agent.run.Tainted()).workOf(agent)
+	if entry.work != nil {
+		origin.work = entry.work
+	}
 	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, origin: origin, text: text, calendar: calendar, resultOf: resultOf}); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 		self.harness.log.Warningf("[harness]a parked call's result did not reach its agent: %v", err)
 	}
@@ -976,7 +985,7 @@ func renderHarnessParked(event *HarnessEvent) ([]string, error) {
 // A late approval or answer uses the same wake as jobs and children.
 // The idle transition claims a queued result exactly once.
 func (self *harnessAgent) deliverLater(ctx context.Context, text string) error {
-	return self.deliverRunMessage(ctx, HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted()), text)
+	return self.deliverRunMessage(ctx, HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted()).workOf(self), text)
 }
 
 // A confirmation belongs to exactly one call, for the request the broker showed.

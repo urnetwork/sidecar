@@ -86,7 +86,7 @@ func harnessPrivateSession(ctx context.Context, call *HarnessCall) func(RecordKi
 		if call == nil || call.Run() == nil {
 			return errHarnessDesignNoRun
 		}
-		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+		if err := call.mark(ctx, HarnessMarkPrivate); err != nil {
 			return err
 		}
 		marked = true

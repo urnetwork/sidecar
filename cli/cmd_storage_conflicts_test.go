@@ -144,15 +144,20 @@ func TestUrStorageConflicts(t *testing.T) {
 	}
 }
 
-// A refused change says why, is saved or deleted, and is never taken: delete asks with what is lost, and a file with two
-// versions isn't deleted by it.
+// A refused change says why, is sent again, saved or deleted, and is never taken: delete asks with what is lost, again only
+// where it may arrive twice, and a file with two versions isn't deleted or sent again by them.
 func TestUrStorageConflictsOfARefusedChange(t *testing.T) {
-	refusedId, changedId := sidecar.NewId(), sidecar.NewId()
+	refusedId, changedId, leftId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	refused := &sidecar.DaemonStorageConflict{
 		QueueId: refusedId, RepoId: sidecar.NewId(), Path: "shared/plan.md", Reason: sidecar.EvsUnsettledReasonNotAllowed, Code: "SCOPE",
-		Choices: []string{sidecar.EvsConflictDelete}, MadeMs: 1767312000000, ByteCount: 2048,
+		Kind:    sidecar.EvsUnsettledKindFile,
+		Choices: []string{sidecar.EvsConflictAgain, sidecar.EvsConflictDelete}, MadeMs: 1767312000000, ByteCount: 2048,
 	}
-	storage := &testUrStorageConflicts{conflicts: []*sidecar.DaemonStorageConflict{refused, {
+	left := &sidecar.DaemonStorageConflict{
+		QueueId: leftId, RepoId: sidecar.NewId(), Kind: sidecar.EvsUnsettledKindDeposit, Reason: sidecar.EvsUnsettledReasonUncertain,
+		Choices: []string{sidecar.EvsConflictAgain, sidecar.EvsConflictDelete}, MadeMs: 1767312000000, ByteCount: 5,
+	}
+	storage := &testUrStorageConflicts{conflicts: []*sidecar.DaemonStorageConflict{refused, left, {
 		QueueId: changedId, RepoId: sidecar.NewId(), Path: "own.md", Reason: sidecar.EvsUnsettledReasonChanged, MadeMs: 1767312000000,
 		Theirs: &sidecar.DaemonStorageConflictTheirs{Version: 3},
 	}}}
@@ -171,6 +176,7 @@ func TestUrStorageConflictsOfARefusedChange(t *testing.T) {
 		return code, stdout.String(), stderr.String(), tty.written.String()
 	}
 	if code, out, _, _ := ur(""); code != urExitOk || !strings.Contains(out, "refused: you may not write there any more") ||
+		!strings.Contains(out, "something left for somebody else") || !strings.Contains(out, "ur storage conflicts again <id>") ||
 		!strings.Contains(out, "ur storage conflicts delete <id>") || !strings.Contains(out, "ur storage conflicts take <id>") {
 		t.Fatalf("the list: exit %d, %q", code, out)
 	}
@@ -183,7 +189,7 @@ func TestUrStorageConflictsOfARefusedChange(t *testing.T) {
 			t.Errorf("%s: %q", reason, line)
 		}
 	}
-	for _, args := range [][]string{{"take", refusedId.String(), "mine"}, {"take", refusedId.String(), "theirs"}, {"take", refusedId.String(), "both"}, {"delete", changedId.String()}} {
+	for _, args := range [][]string{{"take", refusedId.String(), "mine"}, {"take", refusedId.String(), "theirs"}, {"take", refusedId.String(), "both"}, {"delete", changedId.String()}, {"again", changedId.String()}} {
 		if code, _, _, asked := ur("y", args...); code == urExitOk || asked != "" {
 			t.Fatalf("%v: exit %d, asked %q", args, code, asked)
 		}
@@ -201,6 +207,17 @@ func TestUrStorageConflictsOfARefusedChange(t *testing.T) {
 	if sent := storage.paramsOf(t, sidecar.DaemonMethodStorageConflictsTake); len(sent) != 1 || sent[0].Take != sidecar.EvsConflictDelete ||
 		sent[0].QueueId != refusedId || sent[0].Version != nil {
 		t.Fatalf("delete sent %+v", sent)
+	}
+	if code, _, stderr, asked := ur("n", "again", refusedId.String()); code != urExitOk || asked != "" {
+		t.Fatalf("again: exit %d, %q, asked %q", code, stderr, asked)
+	}
+	if code, out, _, asked := ur("n", "again", leftId.String()); code != urExitOk || !strings.Contains(out, "nothing changed") ||
+		!strings.Contains(asked, "It may arrive twice.") {
+		t.Fatalf("again for what may have arrived: exit %d, %q, asked %q", code, out, asked)
+	}
+	if sent := storage.paramsOf(t, sidecar.DaemonMethodStorageConflictsTake); len(sent) != 2 || sent[1].Take != sidecar.EvsConflictAgain ||
+		sent[1].QueueId != refusedId || sent[1].Version != nil {
+		t.Fatalf("again sent %+v", sent)
 	}
 }
 

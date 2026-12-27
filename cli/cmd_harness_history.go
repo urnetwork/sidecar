@@ -271,10 +271,10 @@ func runUrHarnessContinue(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return err
 	}
 	if params.Enclave != "" {
-		cli.printf("agent %q (%s) runs %s in enclave %q, continuing run %s\n", continued.Name, continued.AgentId, continued.NewRunId, params.Enclave, plan.RunId)
+		cli.printf("session %q (%s) runs %s in enclave %q, continuing run %s\n", continued.Name, continued.AgentId, continued.NewRunId, params.Enclave, plan.RunId)
 		return nil
 	}
-	cli.printf("agent %s (%s) runs %s, continuing run %s; ur harness --agent=%s talks to it\n", continued.Name, continued.AgentId,
+	cli.printf("session %s (%s) runs %s, continuing run %s; ur harness --agent=%s talks to it\n", continued.Name, continued.AgentId,
 		continued.NewRunId, plan.RunId, continued.Name)
 	return nil
 }

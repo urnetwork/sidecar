@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// How many sessions of a network have work on this device that stands nowhere else, for the page that erases the network
-// here and for ur erase (owner decisions 1177, 1181): both say it before the person confirms, since it goes too.
+// What of a network stands on this device and nowhere else, for the page that erases the network here and for ur erase
+// (owner decisions 1177, 1181, 1458): both say it before the person confirms, since it goes too. How many sessions have
+// such work, and how many changes the store doesn't have.
 //
 //	which    the folders such an erase takes: those of this installation in the network, open sessions' among them, also
 //	         where an earlier device of it left one. A folder whose lock file doesn't read, or names another installation,
@@ -10,6 +11,10 @@
 //	unread   a folder that can't be read to the end is counted apart, and a place that can't be listed is an error:
 //	         neither is ever told as nothing unsaved
 //	no lock  it only reads, and takes no folder's lock, so no session and no sweep waits for it
+//	changes  the write queue's: those that wait for the store and those the store didn't take, which wait for the person
+//	         (evs_queue_conflict.go). Where no queue runs, as while the device is locked or for a network that a phone was
+//	         signed out of, the names of its files alone tell, with no key: each waiting change has one, and an ended
+//	         change's may hold one that waits for the person, so with any of those the count is unread
 
 package sidecar
 
@@ -30,13 +35,18 @@ var errHarnessFolderUnread = errors.New("a repository in the workspace folder do
 // An app that runs agents and hasn't said where their folders are.
 var errHarnessFoldersUnknown = errors.New("where the sessions' folders are isn't known")
 
-// What isn't saved of a network's sessions on this device. A session and the subagents that work in its folder count
+// What isn't saved of a network on this device. A session and the subagents that work in its folder count
 // once, and a subagent with a folder of its own counts for itself.
 type SidecarUnsavedWork struct {
 	// The sessions with work that stands nowhere else.
 	SessionCount int `json:"session_count"`
 	// The sessions whose folder couldn't be read to the end, so they may have such work. None is in SessionCount.
 	UnreadCount int `json:"unread_count"`
+	// Changes made here that the store doesn't have: those that wait for it, and those it didn't take, kept until the
+	// person decides. They go with this device's data.
+	ChangeCount int `json:"change_count,omitempty"`
+	// There may be more of them than ChangeCount: they couldn't be read, or not all.
+	ChangesUnread bool `json:"changes_unread,omitempty"`
 }
 
 // The unsaved work of this Sidecar's network on this device. An error says that it couldn't be told.
@@ -56,7 +66,12 @@ func (self *Sidecar) UnsavedWork(ctx context.Context) (*SidecarUnsavedWork, erro
 	} else if reading.parent == "" && harnessLegHosted() {
 		return nil, errHarnessFoldersUnknown
 	}
-	return reading.read(ctx, self.instance, *networkId)
+	work, err := reading.read(ctx, self.instance, *networkId)
+	if err != nil {
+		return nil, err
+	}
+	work.ChangeCount, work.ChangesUnread = self.UnsavedChangeCount()
+	return work, nil
 }
 
 // Sidecar.UnsavedWork of the state behind args, where no Sidecar of networkId runs: a phone's, once the deletion signed
@@ -68,7 +83,12 @@ func SidecarStateUnsavedWork(ctx context.Context, args *SidecarInstanceArgs, wor
 		return nil, err
 	}
 	defer instance.Close()
-	return (&harnessUnsavedReading{parent: cmp.Or(instance.workspaceDirectory(), workspaceDirectory)}).read(ctx, instance, networkId)
+	work, err := (&harnessUnsavedReading{parent: cmp.Or(instance.workspaceDirectory(), workspaceDirectory)}).read(ctx, instance, networkId)
+	if err != nil {
+		return nil, err
+	}
+	work.ChangeCount, work.ChangesUnread = instance.changesUnopened(networkId)
+	return work, nil
 }
 
 // The folders this process holds the locks of, by name: those its open runs work in, and kept ones it is saving.

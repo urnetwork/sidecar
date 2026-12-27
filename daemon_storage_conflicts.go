@@ -3,13 +3,14 @@
 // The daemon's methods for what a person wrote here while the store's holder was away and that didn't land
 // (storage_conflicts.go), what `ur storage conflicts` sends and what an app linked to the daemon sends:
 //
-//	storage.conflicts       the person's: {network} answers each such file with why, its version here, the store's where the
-//	                        file changed there too, and the choices there are
+//	storage.conflicts       the person's: {network} answers each such change, a file, a message to send or a deposit, with why,
+//	                        its version here, the store's where the file changed there too, and the choices there are
 //	storage.conflicts.save  the person's: {queue_id, dir}, an absolute directory. What there is of the two versions as files
 //	                        there; answers their paths, the version here first. Nothing changes in the network
 //	storage.conflicts.take  the person's, confirmed: {queue_id, take, version}. take is one of the row's choices: mine, theirs or
-//	                        both for a changed file, delete for a refused one. version is the store's version the person was
-//	                        shown, left out for delete, and for theirs where it couldn't be read. Gives up what isn't taken
+//	                        both for a changed file, again or delete for a refused change. version is the store's version the
+//	                        person was shown, left out for the last two, and for theirs where it couldn't be read. Gives up what
+//	                        isn't taken
 //
 // An agent's shell gets none of them (daemon_method_rules.go): the first two carry what files say and are called, and the
 // third gives up a version of a person's file. A refusal is an answer.
@@ -33,24 +34,27 @@ type DaemonStorageConflictParams struct {
 	QueueId Id     `json:"queue_id"`
 	// save: an absolute directory of this host's, which stands already
 	Dir string `json:"dir,omitempty"`
-	// take: mine, theirs, both or delete
+	// take: mine, theirs, both, again or delete
 	Take    string  `json:"take,omitempty"`
 	Version *uint64 `json:"version,omitempty"`
 }
 
 // One change that didn't land, its times in unix milliseconds.
 type DaemonStorageConflict struct {
-	QueueId Id     `json:"queue_id"`
-	RepoId  Id     `json:"repo_id"`
-	Ref     string `json:"ref,omitempty"`
-	Path    string `json:"path"`
-	// why: changed, not_allowed, repository_gone, no_room, not_storable, failed or refused (EvsUnsettledReason), and the
-	// store's or the queue's own code, for support
+	QueueId Id `json:"queue_id"`
+	// file, mail or deposit (EvsUnsettledKind), the last two without a path
+	Kind   string `json:"kind"`
+	RepoId Id     `json:"repo_id"`
+	Ref    string `json:"ref,omitempty"`
+	Path   string `json:"path"`
+	// why: changed, not_allowed, repository_gone, no_room, not_storable, failed, uncertain, content_lost or refused
+	// (EvsUnsettledReason), and the store's or the queue's own code, for support
 	Reason string `json:"reason"`
 	Code   string `json:"code,omitempty"`
 	// what storage.conflicts.take takes for it now, in the order to show them
 	Choices []string `json:"choices"`
-	// the version here, and the agent it was made for
+	// the version here, whether it can be read and saved as a file, and the agent it was made for
+	Readable  bool  `json:"readable,omitempty"`
 	MadeMs    int64 `json:"made_ms"`
 	ByteCount int64 `json:"byte_count,omitempty"`
 	Removed   bool  `json:"removed,omitempty"`
@@ -87,7 +91,7 @@ type DaemonStorageConflictsReply struct {
 // conflict as storage.conflicts carries it.
 func newDaemonStorageConflict(conflict *SidecarStorageConflict) *DaemonStorageConflict {
 	wire := &DaemonStorageConflict{
-		QueueId: conflict.QueueId, RepoId: conflict.RepoId, Ref: string(conflict.RefName), Path: conflict.Path,
+		QueueId: conflict.QueueId, Kind: conflict.Kind, Readable: conflict.Readable, RepoId: conflict.RepoId, Ref: string(conflict.RefName), Path: conflict.Path,
 		Reason: conflict.Reason, Code: conflict.Code, Choices: conflict.Choices,
 		MadeMs: conflict.Made.UnixMilli(), ByteCount: conflict.Size, Removed: conflict.Removed, AgentId: conflict.AgentId,
 	}

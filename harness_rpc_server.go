@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Checks the current grant to list agents on target for the verified peer on this exact link.
@@ -191,6 +192,10 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	}
 	if sshRequestedManagement(codec.link) {
 		harnessRequestedList(&listing)
+		listing.Agents = slices.DeleteFunc(listing.Agents, func(row HarnessManageAgent) bool {
+			_, ok := sshRequestedAgent(codec.link, row.Id, false)
+			return !ok
+		})
 	} else if harnessSponsorPerson(codec.link) {
 		harnessRemoteSummaries(ctx, codec.link, listing.Agents)
 	}

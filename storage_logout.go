@@ -145,7 +145,7 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		}
 		held = held.with(one)
 	}
-	if 0 < len(names) {
+	if slices.ContainsFunc(names, func(name string) bool { return !isStoreRoomName(name, networkId) }) {
 		// a second store of no device here: what an earlier sign-out left, or a move's
 		unknown.Moving = !left
 		return unknown, nil

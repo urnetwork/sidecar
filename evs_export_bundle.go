@@ -231,47 +231,89 @@ func evsGitBundleInputs(ctx context.Context, files *evsGitScratchFiles, writer *
 	return inputs, nil
 }
 
-// The shared branches and tags of the repo that stand, main first, the others by name, without the search index's and
-// the large files' own. unread counts those whose name doesn't open on this device.
-func (self *EvsRepo) standingRefNames(ctx context.Context) (refNames [][]byte, unread int, err error) {
+// The refs of a repo as a whole copy of it takes them.
+type evsStandingRefs struct {
+	// The shared branches and tags that stand, main first, the others by name, without the search index's and the large
+	// files' own.
+	Refs []*evsStandingRef
+	// The large files' own ref, nil where nothing was stored there.
+	Lfs *protocol.EvsHeadSummary
+	// Those whose name doesn't open on this device.
+	UnreadCount int
+	// Single devices' own refs, whose work may not be on a shared one.
+	OwnedCount int
+	// How many erasures the repo has had.
+	ErasureVersion uint64
+}
+
+// One ref, by its name bytes.
+type evsStandingRef struct {
+	Name []byte
+	Head *protocol.EvsHeadSummary
+}
+
+// The names alone, as ExportBundle takes them.
+func (self *evsStandingRefs) names() [][]byte {
+	names := [][]byte{}
+	for _, ref := range self.Refs {
+		names = append(names, ref.Name)
+	}
+	return names
+}
+
+// The refs that stand now.
+func (self *EvsRepo) standingRefs(ctx context.Context) (*evsStandingRefs, error) {
 	listing, err := self.ListRefs(ctx, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	mainId, err := self.resolveRefId(ctx, EvsMainRefName, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	hasMain := false
+	standing := &evsStandingRefs{}
+	var main *evsStandingRef
 	keys := newEvsReadKeys(self)
 	for _, head := range listing.Refs {
+		if head.GetRefKind() == protocol.EvsRefKind_EVS_REF_ERASURE {
+			standing.ErasureVersion = max(standing.ErasureVersion, head.GetVersion())
+			continue
+		}
 		refId, err := IdFromBytes(head.GetRefId())
-		if err != nil || head.GetDeleted() || head.GetRefKind() != protocol.EvsRefKind_EVS_REF_SHARED {
+		if err != nil || head.GetDeleted() {
+			continue
+		}
+		if head.GetRefKind() == protocol.EvsRefKind_EVS_REF_OWNED {
+			standing.OwnedCount += 1
+			continue
+		}
+		if head.GetRefKind() != protocol.EvsRefKind_EVS_REF_SHARED {
 			continue
 		}
 		if refId == mainId {
-			hasMain = true
+			main = &evsStandingRef{Name: EvsMainRefName, Head: head}
 			continue
 		}
 		manifest, err := keys.manifest(ctx, head.GetGeneration())
 		if ctx.Err() != nil {
-			return nil, 0, ctx.Err()
+			return nil, ctx.Err()
 		}
 		refName := []byte(nil)
 		if err == nil {
 			refName, err = EvsOpenRefName(manifest, refId, head.GetSealedRefName())
 		}
-		if err != nil {
-			unread += 1
-			continue
-		}
-		if !slices.ContainsFunc(evsExportSkippedRefNames, func(skip []byte) bool { return bytes.Equal(refName, skip) }) {
-			refNames = append(refNames, refName)
+		switch {
+		case err != nil:
+			standing.UnreadCount += 1
+		case bytes.Equal(refName, EvsLfsRefName):
+			standing.Lfs = head
+		case !slices.ContainsFunc(evsExportSkippedRefNames, func(skip []byte) bool { return bytes.Equal(refName, skip) }):
+			standing.Refs = append(standing.Refs, &evsStandingRef{Name: refName, Head: head})
 		}
 	}
-	slices.SortFunc(refNames, bytes.Compare)
-	if hasMain {
-		refNames = append([][]byte{EvsMainRefName}, refNames...)
+	slices.SortFunc(standing.Refs, func(a *evsStandingRef, b *evsStandingRef) int { return bytes.Compare(a.Name, b.Name) })
+	if main != nil {
+		standing.Refs = append([]*evsStandingRef{main}, standing.Refs...)
 	}
-	return refNames, unread, nil
+	return standing, nil
 }

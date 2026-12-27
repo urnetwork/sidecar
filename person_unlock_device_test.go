@@ -1,8 +1,8 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 // The computer's own unlock before another device is let in (person_unlock_device.go; owner decision 1489): a confirmed
-// call alone lets nobody in where the computer can ask, by whichever call it comes; a no asks nothing, a presence key
-// answers for itself, and a computer that asked once never goes on without its prompt.
+// call alone lets nobody in where the computer can ask, by whichever call it comes, nor adds this device's first key; a no
+// asks nothing, a presence key answers for itself, and a computer that asked once never goes on without its prompt.
 
 package sidecar
 
@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -76,6 +78,59 @@ func (self *deviceUnlockWorld) decide(t *testing.T, approvalId Id, decision stri
 		finish.Evidence = self.appSign(t, begin.Countersigned)
 	}
 	if rpcErr := self.appCall(t, DaemonMethodApprovalsDecideFinish, finish, reply); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	signed := len(self.deltaApi.postsSoFar()) != before
+	if reply.Refusal != nil {
+		return signed, reply.Refusal.Code
+	}
+	return signed, ""
+}
+
+// A program's calls that add a key it made itself: whether something was signed, else the refusal's code. lost, nil for
+// none, runs once the first call answered.
+func (self *deviceUnlockWorld) addKey(t *testing.T, lost func()) (bool, string) {
+	t.Helper()
+	before := len(self.deltaApi.postsSoFar())
+	key := newTestPresenceProvider(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	handle, err := key.Register(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := &DaemonKeysPresenceBeginReply{}
+	if rpcErr := self.appCall(t, DaemonMethodKeysPresenceBegin, &DaemonKeysPresenceBeginParams{
+		KeyId: handle.KeyId, Alg: testPresenceProfileName(bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256), PublicKey: handle.PublicKey}, begin); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if begin.Refusal != nil {
+		if begin.ActId != nil || len(begin.Proof) != 0 || self.heldCount() != 0 || len(self.deltaApi.postsSoFar()) != before {
+			t.Fatalf("a refused key left something: %+v", begin)
+		}
+		return false, begin.Refusal.Code
+	}
+	if lost != nil {
+		lost()
+	}
+	proof, err := key.Assert(t.Context(), handle.KeyId, begin.Proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := proto.Marshal(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proved := &DaemonPresenceBeginReply{}
+	if rpcErr := self.appCall(t, DaemonMethodKeysPresenceProve, &DaemonPresenceFinishParams{ActId: *begin.ActId, Evidence: encoded}, proved); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if proved.Refusal != nil {
+		return len(self.deltaApi.postsSoFar()) != before, proved.Refusal.Code
+	}
+	finish, reply := &DaemonPresenceFinishParams{ActId: *begin.ActId}, &DaemonKeysPresenceReply{}
+	if len(proved.Countersigned) != 0 {
+		finish.Evidence = self.appSign(t, proved.Countersigned)
+	}
+	if rpcErr := self.appCall(t, DaemonMethodKeysPresenceFinish, finish, reply); rpcErr != nil {
 		t.Fatal(rpcErr)
 	}
 	signed := len(self.deltaApi.postsSoFar()) != before
@@ -158,8 +213,12 @@ func TestAYesIsJudgedAgainAfterThePrompt(t *testing.T) {
 	world.unlock.setAnswer(func(ctx context.Context) error {
 		return world.sidecar.DecideApproval(ctx, approvalId, SidecarDecisionDeny, SidecarActConfirmed, nil)
 	})
-	if signed, code := world.decide(t, approvalId, SidecarDecisionApprove); signed || code == "" {
-		t.Errorf("signed %t, %q", signed, code)
+	// the person did unlock: what they read is that the request is no longer open, and not that they refused
+	begin := &DaemonPresenceBeginReply{}
+	rpcErr := world.appCall(t, DaemonMethodApprovalsDecideBegin, &DaemonApprovalsDecideParams{ApprovalId: approvalId, Decision: SidecarDecisionApprove}, begin)
+	if rpcErr == nil || !strings.Contains(rpcErr.Message, ErrSidecarApprovalUnknown.Error()) || strings.Contains(rpcErr.Message, ErrSidecarActPresence.Error()) ||
+		len(world.unlock.shown()) != 1 || len(world.deltaApi.postsSoFar()) != 0 || world.heldCount() != 0 {
+		t.Errorf("%v after %d prompts, with %d statements and %d acts held", rpcErr, len(world.unlock.shown()), len(world.deltaApi.postsSoFar()), world.heldCount())
 	}
 }
 
@@ -194,6 +253,59 @@ func TestAComputerThatAskedOnceNeverGoesOnWithoutItsPrompt(t *testing.T) {
 		if signed, code := world.decide(t, world.waiting(t), SidecarDecisionApprove); signed || code != DaemonRecoveryUnlockPrefix+string(PersonUnlockUnsupported) {
 			t.Errorf("%s: without an unlock: signed %t, %q", reason, signed, code)
 		}
+	}
+}
+
+// A key that a program brings could let in devices from then on: this device's first one takes the unlock, and each later
+// one the answer of a key before it.
+func TestAProgramsFirstKeyTakesTheComputersUnlock(t *testing.T) {
+	world := newDeviceUnlockWorld(t)
+	world.authority.edit(func() { world.authority.covered[bridge.SignedType_SIGNED_KEY_REGISTER] = true })
+	for _, reason := range []PersonUnlockReason{PersonUnlockDeclined, PersonUnlockFailed, PersonUnlockEnded} {
+		world.answer(reason)
+		if signed, code := world.addKey(t, nil); signed || code != DaemonRecoveryUnlockPrefix+string(reason) {
+			t.Errorf("%s: signed %t, refused with %q", reason, signed, code)
+		}
+	}
+	world.answer("")
+	before := len(world.unlock.shown())
+	if signed, code := world.addKey(t, nil); !signed || code != "" {
+		t.Fatalf("an unlock adds no key: signed %t, %q", signed, code)
+	}
+	if prompts := world.unlock.shown()[before:]; len(prompts) != 1 || prompts[0].Purpose != PersonUnlockKeyAdd || prompts[0].Network == "" {
+		t.Errorf("the key's prompt: %+v", prompts)
+	}
+	world.addAppKey(t)
+	world.answer(PersonUnlockDeclined)
+	before = len(world.unlock.shown())
+	if signed, code := world.addKey(t, nil); !signed || code != "" || len(world.unlock.shown()) != before {
+		t.Errorf("a key beside a live one: signed %t, %q, after %d prompts", signed, code, len(world.unlock.shown())-before)
+	}
+	// the key that would have answered for it goes while the new one proves itself
+	noKey := func() { world.authority.edit(func() { world.authority.liveKeys = nil }) }
+	if signed, code := world.addKey(t, noKey); signed || !strings.HasPrefix(code, DaemonRecoveryUnlockPrefix) {
+		t.Errorf("a key whose elder went: signed %t, %q", signed, code)
+	}
+	if signed, code := world.addKey(t, nil); signed || code != DaemonRecoveryUnlockPrefix+string(PersonUnlockDeclined) {
+		t.Errorf("a first key once more: signed %t, %q", signed, code)
+	}
+}
+
+// As for a device, a computer that has nothing to ask with goes on with the person's yes, until it asked once.
+func TestAFirstKeyOnAComputerThatCantAsk(t *testing.T) {
+	world := newDeviceUnlockWorld(t)
+	world.authority.edit(func() { world.authority.covered[bridge.SignedType_SIGNED_KEY_REGISTER] = true })
+	world.answer(PersonUnlockNoDisplay)
+	if signed, code := world.addKey(t, nil); !signed || code != "" {
+		t.Fatalf("a computer that never asked: signed %t, %q", signed, code)
+	}
+	world.answer(PersonUnlockDeclined)
+	if err := world.daemon.askPerson(t.Context(), &PersonUnlockPrompt{Purpose: PersonUnlockFirstPass}); err == nil {
+		t.Fatal("the prompt was not turned down")
+	}
+	world.answer(PersonUnlockNoDisplay)
+	if signed, code := world.addKey(t, nil); signed || code != DaemonRecoveryUnlockPrefix+string(PersonUnlockNoDisplay) {
+		t.Errorf("a computer that asked: signed %t, %q", signed, code)
 	}
 }
 

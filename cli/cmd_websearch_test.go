@@ -66,7 +66,7 @@ func (self *testUrWebSearchStand) method() *sidecar.DaemonMethod {
 			}
 			if strings.Contains(strings.Join(params.Queries, " "), "@") && !(params.PersonalConfirmed && call.Confirmed) {
 				return &sidecar.DaemonWebSearchReply{Ask: &sidecar.DaemonWebSearchAsk{Code: sidecar.DaemonWebSearchAskPersonalData,
-					Kinds: []string{"an email address"}}}, nil
+					Kinds: []string{"an email address"}, Engines: []string{"Brave", "Parallel"}}}, nil
 			}
 			return &sidecar.DaemonWebSearchReply{Output: self.output, Results: 2, PriceNanoUsd: 12_000_000}, nil
 		},
@@ -113,7 +113,7 @@ func TestUrWebSearchAcknowledgesOnTty(t *testing.T) {
 	tty := &testTty{lines: []string{"I understand"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	code := cli.main(t.Context(), []string{"ur", "web-search", "synthetic keyword query", "second query", "--objective=synthetic objective",
-		"--mode=advanced", "--network=acme"})
+		"--mode=advanced", "--engine=parallel", "--network=acme"})
 	if code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
@@ -131,9 +131,9 @@ func TestUrWebSearchAcknowledgesOnTty(t *testing.T) {
 	if len(params) != 2 || searchConfirmed[0] || searchConfirmed[1] {
 		t.Fatalf("the searches %+v %v", params, searchConfirmed)
 	}
-	want := &sidecar.DaemonWebSearchParams{Network: "acme", Objective: "synthetic objective", Queries: []string{"synthetic keyword query", "second query"}, Mode: "advanced"}
+	want := &sidecar.DaemonWebSearchParams{Network: "acme", Objective: "synthetic objective", Queries: []string{"synthetic keyword query", "second query"}, Mode: "advanced", Engine: "parallel"}
 	for _, sent := range params {
-		if sent.Network != want.Network || sent.Objective != want.Objective || !slices.Equal(sent.Queries, want.Queries) || sent.Mode != want.Mode ||
+		if sent.Network != want.Network || sent.Objective != want.Objective || !slices.Equal(sent.Queries, want.Queries) || sent.Mode != want.Mode || sent.Engine != want.Engine ||
 			sent.Format != "" || sent.PersonalConfirmed {
 			t.Errorf("the params %+v", sent)
 		}
@@ -246,7 +246,7 @@ func TestUrWebSearchPersonalOnTty(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "web-search", "builder@example.com newsletter"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
-	if stdout.String() != web.output || !strings.Contains(tty.written.String(), "an email address") ||
+	if stdout.String() != web.output || !strings.Contains(tty.written.String(), "an email address, and leaves for Brave or Parallel in plaintext") ||
 		!strings.Contains(tty.written.String(), "builder@example.com newsletter") {
 		t.Fatalf("stdout %q, the terminal %q", stdout.String(), tty.written.String())
 	}

@@ -275,6 +275,9 @@ func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec 
 // The connection is pinned to the local harness, current component,
 // caller and target. The grant still needs rechecking after the reply.
 func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, spec *HarnessLaunchSpec) (*HarnessRemoteChild, error) {
+	if len(parent.currentWork().guests) != 0 {
+		return nil, errHarnessGuestElsewhere
+	}
 	network, ok := self.network.(*harnessSidecarNetwork)
 	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.currentScope() ||
 		target.writer == (Id{}) || target.CallerId == (Id{}) || target.writer == target.CallerId || target.Name == "" ||

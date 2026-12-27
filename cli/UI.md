@@ -327,6 +327,23 @@ ur keychain recovery-rotate     makes them later, or replaces them
   again: the storage said no for good.
 - Only the person gets these: an agent's shell is refused all of them.
 
+## ur takeout (owner decisions 1497 and 1500)
+
+```text
+ur takeout <folder>                copies everything a person has into files that open with ordinary programs
+ur takeout <folder> --with-logins  saved logins too, as plain text
+ur takeout --status                how far it is, or how the last one ended
+ur takeout --cancel                stops it; the same command goes on with it
+```
+
+- It counts first, and says what goes in, what stays out and why, what room it takes and that the copy isn't encrypted. Then
+  it asks on /dev/tty, and the daemon asks for this computer's unlock.
+- A computer that can't ask for its unlock takes the word `takeout`, typed, and gives no saved logins.
+- The copy gets a folder of its own in <folder>. The daemon does the work: it goes on when the command ends, and the same
+  command finds it again, or goes on with one that stopped.
+- It works for every network, wherever its storage is, and also after its plan ended.
+- Only the person starts it: a script has no terminal to be asked on, and an agent is refused.
+
 ## ur storage restore (§11.13; owner decision 1271)
 
 ```text

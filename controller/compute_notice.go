@@ -87,6 +87,8 @@ type ComputeNotice struct {
 	AmountNanoUsd int64
 	FailureCount  int
 	RetryTime     *time.Time
+	// A failed monthly plan's: Stripe's page of the unpaid invoice, where the payer confirms or pays it; "" for none.
+	PayUrl string
 	// A state's: the balance it read, holds left out; from low on, the enclaves a suspension would stop and the days
 	// the network's indexer enclave's reserve and grace leave, nil where it has none (§9.9).
 	BalanceNanoUsd   int64
@@ -161,6 +163,33 @@ func computeNoticeInTx(env operator.Env, ctx context.Context, tx operator.DbTx, 
 		return nil
 	}
 	return notifier.NoticeInTx(env, ctx, tx, notice)
+}
+
+// A start of the network's indexer enclave that no person asked for: its keeper's (computeservice/enclave_indexer.go).
+type ComputeIndexerRestart struct {
+	NetworkId   operator.Id
+	EnclaveId   operator.Id
+	Incarnation int64
+	// The device that started it.
+	SidecarId operator.Id
+	Time      time.Time
+}
+
+// What a host's notifier also is where it tells a network's Owners and Admins of such a start. That is no billing
+// notice: it goes to other people, and no server can tell the chosen keeper from another device of theirs, so an error
+// ends the start with its transaction.
+type ComputeIndexerRestartNotifier interface {
+	IndexerRestartedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, restart *ComputeIndexerRestart) error
+}
+
+// Tells of restart in tx through the registered notifier; with none that does, the unowed alarm counts it.
+func ComputeIndexerRestartedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, restart *ComputeIndexerRestart) error {
+	notifier, ok := ComputeRegisteredNotifier().(ComputeIndexerRestartNotifier)
+	if !ok {
+		computeAlarm(env)(ComputeAlarmNoticeUnowed)
+		return nil
+	}
+	return notifier.IndexerRestartedInTx(env, ctx, tx, restart)
 }
 
 // Hints networkId's devices through the registered notifier after a state change committed; lossy, so a failure or no

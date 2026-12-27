@@ -157,7 +157,7 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 				}
 				now := time.UnixMilli(at)
 				if acl.HasDocument() && !self.enclave.permits(candidate, acl, now) &&
-					acl.requestedHarnessGrant(candidate.source, AclSidecarSubject(candidate.target), now, nil) == nil {
+					acl.requestedManagement(candidate.source, AclSidecarSubject(candidate.target), now, nil) == nil {
 					candidate.login = "agent"
 				}
 				if err := self.checkFlow(ctx, conn, candidate); err != nil || state != sshKeyConfigState(self.local.registry.client) {

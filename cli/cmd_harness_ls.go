@@ -21,7 +21,7 @@ const urHarnessListMethod = "harness.list"
 
 // What keeps the member's devices apart, for a terminal.
 var urHarnessDeniedWords = map[string]string{
-	sidecar.RemoteHarnessDeniedByFeature: "this network has not turned on enclaves, which its devices need to reach each other's agents",
+	sidecar.RemoteHarnessDeniedByFeature: "this network has not turned on enclaves, which its devices need to reach each other's sessions",
 	sidecar.RemoteHarnessDeniedByPolicy:  "this network's access rules keep your devices apart",
 	sidecar.RemoteHarnessDeniedByDevice:  "one of the devices is suspended, removed or not let in yet",
 }

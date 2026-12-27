@@ -90,7 +90,7 @@ func NewComputeReconcileRun(args *ComputeReconcileRunArgs) (*ComputeReconcileRun
 	billing := map[ComputeProviderCode]ComputeProviderBilling{}
 	if args.Config != nil {
 		for _, id := range args.Config.Providers() {
-			if code, known := ComputeProviderCodeOf(id); known && code != ComputeProviderCodeParallel {
+			if code, known := ComputeProviderCodeOf(id); known && !computeProviderCodeIsSearch(code) {
 				billing[code] = nil
 			}
 		}

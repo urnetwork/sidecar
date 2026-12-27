@@ -637,10 +637,13 @@ type SidecarDirectorySettings struct {
 	// Whether a device announces to its team what nobody chose to show there: each agent run as it starts (§16.11's start
 	// row, `claims` auto) and each repo made before the directory (its default row). False, the default until the owner
 	// turns it on: a run stays off, whatever its session's claims value, and a repo is announced by a person's act alone.
+	// No release may have it on that doesn't read the notes of git_repository_unshown.go: it would announce, from one of
+	// the person's devices, what they kept from the team on another. None has had it on.
 	AnnounceUnasked bool
 	// Whether members ask each other for access through the directory (§16.11's requests). It is the one switch over
 	// asking, answering and the unattended filing of a team's first directory. False, the default until the owner turns
 	// it on: no full core starts the directory, no request is bound, and a new repo is offered to no team that has none.
+	// A repo is made all the same, and that the team isn't shown it is noted (git_repository_unshown.go).
 	AccessRequests bool
 }
 

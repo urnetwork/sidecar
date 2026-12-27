@@ -268,6 +268,78 @@ func TestSidecarModelsKeyBeforeAFollower(t *testing.T) {
 	}
 }
 
+// The engine the person's searches may ask (decision 1498): absent or auto is the signed list's order; written, changed
+// and taken out alone, and of two versions of the vault the one that names an engine holds.
+func TestModelsKeySearchEngine(t *testing.T) {
+	settings, infer := DefaultModelsKeySettings(), DefaultInferSettings()
+	for _, c := range []struct {
+		raw, engine      string
+		strict, readable bool
+	}{
+		{raw: `{}`, strict: true, readable: true},
+		{raw: `{"search_engine": "auto"}`, strict: true, readable: true},
+		{raw: `{"search_engine": "brave"}`, engine: "brave", strict: true, readable: true},
+		{raw: `{"search_engine": "parallel"}`, engine: "parallel", strict: true, readable: true},
+		// a later build's engine holds here too, and is no choice to write
+		{raw: `{"search_engine": "other"}`, engine: "other", readable: true},
+		{raw: `{"search_engine": "other"}`, strict: true},
+		{raw: `{"search_engine": "Brave!"}`}, {raw: `{"search_engine": null}`}, {raw: `{"search_engine": 1}`},
+	} {
+		key, _, err := ParseHarnessModelsKey(json.RawMessage(c.raw), c.strict, settings, infer)
+		if (err == nil) != c.readable || err != nil && !errors.Is(err, ErrModelsKeyInvalid) {
+			t.Errorf("%s, strict %v: %v", c.raw, c.strict, err)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		again, _, err := ParseHarnessModelsKey(harnessModelsKeyJson(key), c.strict, settings, infer)
+		if err != nil || key.SearchEngine != c.engine || again.SearchEngine != c.engine {
+			t.Errorf("%s reads %q, written and read %+v, %v", c.raw, key.SearchEngine, again, err)
+		}
+	}
+
+	// a change writes its one key, and auto takes it out
+	brave, auto, other := WebSearchEngineBrave, WebSearchEngineAuto, "other"
+	was := &HarnessModelsKey{TeeOnly: true}
+	now := was.Clone()
+	if err := (&InferModelsChange{SearchEngine: &brave}).Apply(now); err != nil {
+		t.Fatal(err)
+	}
+	if edits := harnessModelsKeyEdits(was, now); len(edits) != 1 || strings.Join(edits[0].Path, ".") != "models.search_engine" || string(edits[0].Value) != `"brave"` {
+		t.Fatalf("choosing Brave edits %+v", edits)
+	}
+	back := now.Clone()
+	if err := (&InferModelsChange{SearchEngine: &auto}).Apply(back); err != nil {
+		t.Fatal(err)
+	}
+	if edits := harnessModelsKeyEdits(now, back); len(edits) != 1 || edits[0].Value != nil {
+		t.Fatalf("back to auto edits %+v", edits)
+	}
+	if err := (&InferModelsChange{SearchEngine: &other}).Apply(now); !errors.Is(err, ErrModelsKeyInvalid) || now.SearchEngine != brave {
+		t.Fatalf("an engine this build doesn't know: %v", err)
+	}
+	if (&InferModelsChange{SearchEngine: &auto}).Empty() {
+		t.Fatal("a change naming search_engine reads empty")
+	}
+
+	// of two versions of the vault, the one that names an engine is the stricter; two engines are a question
+	for _, c := range []struct {
+		held, wanted, want string
+		comparable         bool
+	}{
+		{held: ``, wanted: `"brave"`, want: `"brave"`, comparable: true},
+		{held: `"brave"`, wanted: `"auto"`, want: `"brave"`, comparable: true},
+		{held: `"brave"`, wanted: `"brave"`, want: `"brave"`, comparable: true},
+		{held: `"brave"`, wanted: `"parallel"`},
+	} {
+		stricter, comparable, err := stricterSearchEngine(json.RawMessage(c.held), json.RawMessage(c.wanted))
+		if err != nil || comparable != c.comparable || string(stricter) != c.want {
+			t.Errorf("%s against %s: %s, %v, %v", c.held, c.wanted, stricter, comparable, err)
+		}
+	}
+}
+
 // mcp_mail (QD-1658): absent reads on, the default; true and false read as written and round trip through the written
 // form; a value of another type is refused, and a write changes it alone; a change from ur models set or an app's
 // SetSettings takes it, and the settings show it as the daemon acts on it, off where the key does not read.

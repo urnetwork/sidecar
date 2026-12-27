@@ -15,6 +15,14 @@ func (self *HarnessRpcServer) manageExisting(ctx context.Context, link HarnessAt
 		!self.mayListAgents(ctx, link, peer) {
 		return nil, ErrHarnessRpcRefused
 	}
+	// the one agent of a grant for it, at that grant's level; asked again before the answer goes out
+	granted := func() bool {
+		_, ok := sshRequestedAgent(link, id, cmd.Type != HarnessRpcGetState)
+		return ok
+	}
+	if !granted() {
+		return nil, ErrHarnessRpcRefused
+	}
 	selected, ok := self.harness.agentOf(id)
 	if !ok || selected == nil || selected.harness != self.harness {
 		return nil, ErrHarnessRpcRefused
@@ -48,7 +56,7 @@ func (self *HarnessRpcServer) manageExisting(ctx context.Context, link HarnessAt
 		}
 		response, err = NewHarnessRpcSuccess(cmd.Id, cmd.Type, nil)
 	}
-	if err != nil || response == nil || !self.mayListAgents(ctx, link, peer) {
+	if err != nil || response == nil || !granted() || !self.mayListAgents(ctx, link, peer) {
 		return nil, ErrHarnessRpcRefused
 	}
 	return response, nil
