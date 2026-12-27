@@ -37,6 +37,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"time"
 
@@ -174,18 +175,35 @@ func (self *Sidecar) newTeamRepoFiler(client *EvsClient) *teamRepoFiler {
 			filed.FileStatement = self.fileTeamRepoCreate
 			return client.CreateRepo(ctx, &filed)
 		},
-		stands: client.repoPastCreation,
-		lock:   client.lockTeamRepos,
+		stands: func(ctx context.Context, repoId Id) (bool, error) {
+			_, created, err := client.repoCreation(ctx, repoId)
+			return created, err
+		},
+		lock: client.lockTeamRepos,
 	}
 }
 
-// Whether evs holds the repo past its creation, by its refs: false for one unplaced or keying.
-func (self *EvsClient) repoPastCreation(ctx context.Context, repoId Id) (bool, error) {
-	_, err := self.Repo(repoId).ListRefs(ctx, nil)
-	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
-		return false, nil
+// Whether evs holds the repo placed, and past its creation, by its repo/: neither for one unplaced, placed alone for one
+// keying. A repo that is keying answers its refs as an active one does, with none.
+func (self *EvsClient) repoCreation(ctx context.Context, repoId Id) (placed bool, created bool, err error) {
+	repo := &protocol.EvsRepoObject{}
+	err = self.http.callMessage(ctx, &evsCall{
+		route:  "GET /evs/v1/repos/{repo_id}",
+		method: http.MethodGet,
+		path:   "/evs/v1/repos/" + evsUrlId(repoId),
+		repoId: repoId,
+		role:   evsScopeRead,
+		retry:  true,
+	}, repo)
+	switch {
+	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND):
+		return false, false, nil
+	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING):
+		return true, false, nil
+	case err != nil:
+		return false, false, err
 	}
-	return err == nil, err
+	return true, repo.GetState() != protocol.EvsRepoState_EVS_REPO_KEYING, nil
 }
 
 var (

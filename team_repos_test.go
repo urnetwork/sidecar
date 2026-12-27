@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -278,6 +279,47 @@ func TestALookThatFailsFinishesNothing(t *testing.T) {
 	admin.standsErr = nil
 	admin.clock.Advance(10 * time.Second)
 	admin.requirePass(t, "an answer", quotaTierTeam, 0, nil, nil)
+}
+
+// An enrolled device that holds no repo's key.
+func newTestTeamRepoSidecar(t *testing.T) *Sidecar {
+	instance, _, _ := enrolledInstance(t)
+	return newTestStorageSidecar(t, instance, NewId())
+}
+
+// The filer of a device whose evs answers each request by answer, as its evs component builds it, for a look at another's
+// repo.
+func newTestTeamRepoLook(t *testing.T, core *Sidecar, team *testConfigNet, answer http.HandlerFunc) *teamRepoFiler {
+	filer := core.newTeamRepoFiler(newEvsTestClient(t, answer, newEvsTestStore(t)).client)
+	filer.state = team.log.State
+	return filer
+}
+
+// evs lists the refs of a repo its creator left keying as it lists an active one's, so a look goes by repo/, which says
+// that nobody finished the repo.
+func TestARepoLeftKeyingIsNotTakenForFinished(t *testing.T) {
+	team := newTestConfigTeam(t)
+	repoId := NewId()
+	for state, want := range map[protocol.EvsRepoState]bool{
+		protocol.EvsRepoState_EVS_REPO_KEYING: false,
+		protocol.EvsRepoState_EVS_REPO_ACTIVE: true,
+		protocol.EvsRepoState_EVS_REPO_MOVING: true,
+	} {
+		filer := newTestTeamRepoLook(t, newTestTeamRepoSidecar(t), team.testConfigNet, func(writer http.ResponseWriter, request *http.Request) {
+			var reply proto.Message = &protocol.EvsRefsReply{}
+			if request.URL.Path == "/evs/v1/repos/"+evsUrlId(repoId) {
+				reply = &protocol.EvsRepoObject{RepoId: repoId.Bytes(), State: state}
+			}
+			body, err := proto.Marshal(reply)
+			if err != nil {
+				t.Error(err)
+			}
+			writer.Write(body)
+		})
+		if stands, err := filer.stands(t.Context(), repoId); err != nil || stands != want {
+			t.Errorf("a repo that is %s stands %t, want %t: %v", state, stands, want, err)
+		}
+	}
 }
 
 // A person's own new team record: none beside a live one, none from a device whose member is no Owner or Admin, one
