@@ -188,6 +188,12 @@ func TestRecordEraseNodeErasesItsBlobsAndListsSameAs(t *testing.T) {
 	continuer := sidecar.NewId()
 	testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceObserved, RunId: &continuer,
 		Body: &protocol.ContextBody{Stage: 2, Harness: sidecar.HarnessRunHarnessName, ContinuesRunId: run.RunId.Bytes(), ContinuesEntryId: journaled[4].Entry.EntryId.Bytes()}})
+	// a helper of the run, and a helper of that one: both stay, and are named
+	helper, below := sidecar.NewId(), sidecar.NewId()
+	for _, started := range [][2]sidecar.Id{{below, helper}, {helper, run.RunId}} {
+		testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceObserved, RunId: &started[0],
+			Body: &protocol.ContextBody{Stage: 1, Harness: sidecar.HarnessRunHarnessName, HelperOfRunId: started[1].Bytes()}})
+	}
 	if err := world.record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +219,9 @@ func TestRecordEraseNodeErasesItsBlobsAndListsSameAs(t *testing.T) {
 	}
 	if !slices.Equal(plan.Impact.Calls, []sidecar.Id{callRef.EntryId}) || !slices.Equal(plan.Impact.Runs, []sidecar.Id{continuer}) {
 		t.Fatalf("the plan's calls %v and runs %v", plan.Impact.Calls, plan.Impact.Runs)
+	}
+	if !slices.Equal(plan.Impact.Helpers, []sidecar.Id{helper, below}) {
+		t.Fatalf("the plan's helpers %v, not %s and %s", plan.Impact.Helpers, helper, below)
 	}
 	if gone, _ := testRecordEraseKinds(t, world, run.RunId); len(gone) != 0 {
 		t.Fatal("a plan erased something")

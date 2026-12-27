@@ -9240,7 +9240,8 @@ retain    ur record retention set --log vault --class bulk --keep <days>: blobs 
           (Q-CTXH-7); expiry keeps a node while a live run's path needs it, which the storage view shows
 after     a pruned part reads as [pruned: <size>, sha256 <8 hex>] in a rebuild and in a continued run's context,
           and a rebuild counts it unverifiable, not a fault (24.6); an erased node reads as erased; erase lists
-          the continued and forked runs whose paths it cuts
+          the continued and forked runs whose paths it cuts, and the runs of its
+          helpers, which stay
 ```
 
 **Moving stores** ([owner decision 816](DESIGN.md#od-816)). History moves with its vault in a migration (RECORD.md's D-RECORD-16), and its caps then take the destination's size: after a move to a compute plan or Team, the hosted store's, which has no plan limit (24.10). The migration wizard's inventory shows each vault's history apart, and where it would carry the destination past that storage it offers the one tap above before the move, the oldest blobs expired, class bulk, every node kept, so runs stay readable and continuable (after).
