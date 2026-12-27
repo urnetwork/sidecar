@@ -25,6 +25,8 @@ type testUrTakeout struct {
 	// a caller under an agent
 	personOnly bool
 	calls      []*testUrStorageCall
+	// an app's copy begins while ur counts
+	appBegins bool
 }
 
 func (self *testUrTakeout) methods() []*sidecar.DaemonMethod {
@@ -76,6 +78,10 @@ func (self *testUrTakeout) methods() []*sidecar.DaemonMethod {
 		}),
 		method(sidecar.DaemonMethodTakeoutMeasure, false, func(params *sidecar.DaemonTakeoutStartParams, reply *sidecar.DaemonTakeoutReply) {
 			self.standing.State = sidecar.TakeoutReady
+			if self.appBegins {
+				self.standing.State = sidecar.TakeoutRunning
+				self.standing.Copy = &sidecar.TakeoutCopy{PlaceName: "/elsewhere"}
+			}
 		}),
 		method(sidecar.DaemonMethodTakeoutRoom, true, func(params *sidecar.DaemonTakeoutStartParams, reply *sidecar.DaemonTakeoutReply) {
 			reply.Room = self.room
@@ -338,6 +344,39 @@ func TestUrTakeoutGoesOn(t *testing.T) {
 	}
 }
 
+// A copy that couldn't read everything never says that it is ready, and names what it goes without.
+func TestUrTakeoutIsNotWhole(t *testing.T) {
+	missing := []*sidecar.TakeoutMissing{
+		{PartKind: sidecar.TakeoutPartMail, Count: 40, ByteCount: 4 << 20}, {PartKind: sidecar.TakeoutPartLogins}, {PartKind: sidecar.TakeoutPartFiles, Name: "Kit\x1bchen"},
+	}
+	before := strings.Join(urTakeoutLines(&sidecar.TakeoutStanding{Missing: missing}, false), "\n")
+	testUrTakeoutHas(t, "before", before, "can't be read right now", "  Mail, about 40 missing, 4 MiB", "  Files: Kit")
+	if strings.Contains(before, "logins") || strings.Contains(before, "\x1b") {
+		t.Errorf("before it says %q", before)
+	}
+	testUrTakeoutHas(t, "with logins", strings.Join(urTakeoutLines(&sidecar.TakeoutStanding{Missing: missing}, true), "\n"), "  Saved logins\n")
+	if whole := strings.Join(urTakeoutLines(&sidecar.TakeoutStanding{Missing: missing[1:2]}, false), "\n"); strings.Contains(whole, "right now") {
+		t.Errorf("logins that nobody asked for are missed: %q", whole)
+	}
+
+	done := urTakeoutDoneLines(&sidecar.TakeoutFinished{Path: "/disk/ur-takeout", FileCount: 12, Missing: missing[:1], MissingCount: 3})
+	testUrTakeoutHas(t, "first", done[0], "This copy isn't complete")
+	testUrTakeoutHas(t, "done", strings.Join(done, "\n"), "  Mail, about 40 missing, 4 MiB", "  and 2 more", "/disk/ur-takeout", "12 files")
+	if strings.Contains(strings.Join(done, "\n"), "ready") {
+		t.Errorf("it says that it is ready: %q", done)
+	}
+}
+
+// An app's copy that begins while ur counts is the one that is made.
+func TestUrTakeoutWhileAnAppsRuns(t *testing.T) {
+	takeout := newTestUrTakeout()
+	takeout.appBegins = true
+	code, out, stderr, _ := takeout.ur(t, []string{"y"}, t.TempDir())
+	if code == urExitOk || !strings.Contains(stderr, urTakeoutProblemWords[sidecar.TakeoutProblemBusy]) {
+		t.Errorf("exit %d, %q, %q", code, out, stderr)
+	}
+}
+
 // Every part, every line of what stays out and every reason of the core has its words.
 func TestUrTakeoutWords(t *testing.T) {
 	for _, kind := range []sidecar.TakeoutPartKind{sidecar.TakeoutPartFiles, sidecar.TakeoutPartRepositories, sidecar.TakeoutPartMail, sidecar.TakeoutPartLogins,
@@ -347,7 +386,8 @@ func TestUrTakeoutWords(t *testing.T) {
 		}
 	}
 	for _, kind := range []sidecar.TakeoutLeftKind{sidecar.TakeoutLeftOldVersions, sidecar.TakeoutLeftElsewhere, sidecar.TakeoutLeftMailElsewhere, sidecar.TakeoutLeftCalendars,
-		sidecar.TakeoutLeftPasskeys, sidecar.TakeoutLeftLogins, sidecar.TakeoutLeftLoginsHere, sidecar.TakeoutLeftTeam, sidecar.TakeoutLeftUnread} {
+		sidecar.TakeoutLeftPasskeys, sidecar.TakeoutLeftLogins, sidecar.TakeoutLeftLoginsHere, sidecar.TakeoutLeftTeam, sidecar.TakeoutLeftTeamClosed,
+		sidecar.TakeoutLeftGroups, sidecar.TakeoutLeftMembers, sidecar.TakeoutLeftDrafts, sidecar.TakeoutLeftUnread} {
 		if urTakeoutLeftWords[kind] == "" {
 			t.Errorf("no words for what stays out, %q", kind)
 		}

@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -60,6 +61,8 @@ var urTakeoutLeftWords = map[sidecar.TakeoutLeftKind]string{
 	sidecar.TakeoutLeftLogins:        "Saved logins, unless you add --with-logins",
 	sidecar.TakeoutLeftLoginsHere:    "Saved logins. This computer can't ask for your password, so take them out on one that can.",
 	sidecar.TakeoutLeftTeam:          "%d folders of your Team. Its Owner can take them out.",
+	sidecar.TakeoutLeftTeamClosed:    "%d folders and repositories of your Team that its Owner can't open. Whoever made them has them in their copy.",
+	sidecar.TakeoutLeftGroups:        "Mail of %d groups in your Team that you aren't in. It goes into their members' copies.",
 	sidecar.TakeoutLeftUnread:        "%d things that couldn't be read",
 	sidecar.TakeoutLeftMembers:       "%d folders and repositories that other members keep to themselves",
 	sidecar.TakeoutLeftDrafts:        "%d branches that only one device keeps",
@@ -224,7 +227,12 @@ func (self *urTakeout) measure(ctx context.Context) (*sidecar.TakeoutStanding, e
 	if err != nil {
 		return nil, err
 	}
-	if standing.State != sidecar.TakeoutReady {
+	switch standing.State {
+	case sidecar.TakeoutReady:
+	case sidecar.TakeoutRunning, sidecar.TakeoutWaiting:
+		// begun in an app meanwhile
+		return nil, urTakeoutProblemError(sidecar.TakeoutProblemBusy, "")
+	default:
 		return nil, urTakeoutProblemError(standing.Problem, "")
 	}
 	return standing, nil
@@ -425,6 +433,28 @@ func urTakeoutLeftLine(left *sidecar.TakeoutLeft) string {
 	return words
 }
 
+// What a copy goes without though it belongs in it. count is of all, and missing has the first ones.
+func urTakeoutMissingLines(missing []*sidecar.TakeoutMissing, count int64) []string {
+	lines := []string{}
+	for _, one := range missing {
+		line := "  " + urTakeoutPartText(one.PartKind)
+		if one.Name != "" {
+			line += ": " + sidecar.ApprovalPrintable(one.Name)
+		}
+		if 0 < one.Count {
+			line += fmt.Sprintf(", about %d missing", one.Count)
+		}
+		if 0 < one.ByteCount {
+			line += ", " + urStorageSizeText(one.ByteCount)
+		}
+		lines = append(lines, line)
+	}
+	if more := count - int64(len(missing)); 0 < more {
+		lines = append(lines, fmt.Sprintf("  and %d more, which the file index.csv names", more))
+	}
+	return lines
+}
+
 // What goes into the copy and what doesn't, before the question.
 func urTakeoutLines(standing *sidecar.TakeoutStanding, logins bool) []string {
 	lines := []string{"Copies what is below into files that open with ordinary programs. Nothing here is changed or deleted."}
@@ -453,6 +483,12 @@ func urTakeoutLines(standing *sidecar.TakeoutStanding, logins bool) []string {
 	if 0 < len(out) {
 		lines = append(append(lines, "Not in the copy:"), out...)
 	}
+	missing := slices.DeleteFunc(slices.Clone(standing.Missing), func(one *sidecar.TakeoutMissing) bool {
+		return one.PartKind == sidecar.TakeoutPartLogins && !logins
+	})
+	if 0 < len(missing) {
+		lines = append(append(lines, "Some things can't be read right now. A copy you make now goes without some or all of:"), urTakeoutMissingLines(missing, 0)...)
+	}
 	lines = append(lines, "The copy isn't encrypted. Anyone who has it can read all of it.")
 	if logins {
 		lines = append(lines, "Your passwords are written as plain text. Anyone who has the file can sign in as you. Delete it once you've moved them.")
@@ -468,10 +504,13 @@ func urTakeoutDoneLines(finished *sidecar.TakeoutFinished) []string {
 	if place == "" {
 		place = finished.PlaceName
 	}
-	lines := []string{
-		"Your copy is ready: " + sidecar.ApprovalPrintable(place),
-		fmt.Sprintf("%s in %d files. Start with the file README.txt.", urStorageSizeText(finished.ByteCount), finished.FileCount),
+	lines := []string{"Your copy is ready: " + sidecar.ApprovalPrintable(place)}
+	if 0 < len(finished.Missing) || 0 < finished.MissingCount {
+		lines = append([]string{"This copy isn't complete. Try again later, or on another device of yours. It goes without some or all of:"},
+			urTakeoutMissingLines(finished.Missing, finished.MissingCount)...)
+		lines = append(lines, "What could be read is in "+sidecar.ApprovalPrintable(place))
 	}
+	lines = append(lines, fmt.Sprintf("%s in %d files. Start with the file README.txt.", urStorageSizeText(finished.ByteCount), finished.FileCount))
 	if 0 < finished.UnreadCount {
 		lines = append(lines, urTakeoutLeftLine(&sidecar.TakeoutLeft{Kind: sidecar.TakeoutLeftUnread, Count: finished.UnreadCount})+". The file index.csv names them.")
 	}
