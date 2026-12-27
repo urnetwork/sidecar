@@ -23,9 +23,9 @@ SearchOutcomes.ok: {number: 1, type: uint32, row: compute-11, sees: "its outcome
 SearchOutcomes.provider_error: {number: 2, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
 SearchOutcomes.timeout: {number: 3, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
 SearchOutcomes.refused: {number: 4, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
-SearchOutcomes.engines: {number: 5, type: repeated SearchEngineOutcomes, row: compute-11, sees: "per class and per engine"}
+SearchOutcomes.engines: {number: 5, type: repeated SearchEngineOutcomes, row: compute-11, sees: "by engine, with how often it was passed over and why"}
 
-SearchEngineOutcomes.engine: {number: 1, type: string, row: compute-11, sees: "per class and per engine"}
+SearchEngineOutcomes.engine: {number: 1, type: string, row: compute-11, sees: "by engine, with how often it was passed over and why"}
 SearchEngineOutcomes.ok: {number: 2, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
 SearchEngineOutcomes.provider_error: {number: 3, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
 SearchEngineOutcomes.timeout: {number: 4, type: uint32, row: compute-11, sees: "its outcome class (ok, provider_error, timeout, refused)"}
