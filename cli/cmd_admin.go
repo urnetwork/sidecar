@@ -197,6 +197,8 @@ var (
 const (
 	urMethodAdminMemberPlan = "admin.members.plan"
 	urMethodAdminMemberAct  = "admin.members.act"
+	// an app's alone: whose removal nobody signed yet, of the server's list that it read
+	urMethodAdminMemberOwed = "admin.members.owed"
 )
 
 func init() {
@@ -413,6 +415,15 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 type urAdminMembersTarget interface {
 	planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
 	signMemberRevoke(ctx context.Context, memberId sidecar.Id, planId string) (*sidecar.MemberRevocation, error)
+	unsignedMemberRemovals(serverMemberIds []sidecar.Id) ([]sidecar.Id, error)
+}
+
+func (self *urDaemonNetwork) unsignedMemberRemovals(serverMemberIds []sidecar.Id) ([]sidecar.Id, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	return running.UnsignedMemberRemovals(serverMemberIds)
 }
 
 func (self *urDaemonNetwork) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
@@ -438,6 +449,12 @@ type urMemberRevokeParams struct {
 	MemberId sidecar.Id `json:"member_id"`
 	// the act's alone: the plan that the person confirmed
 	PlanId string `json:"plan_id,omitempty"`
+}
+
+// admin.members.owed's params, the Team's whole list as the server answers it, and its reply, those of the signed config whom
+// that list lacks.
+type urMemberRemovalsOwed struct {
+	MemberIds []sidecar.Id `json:"member_ids"`
 }
 
 // A plan as the methods answer it: ids and counts, never a secret.
@@ -489,6 +506,20 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					AgentIds:      plan.AgentIds,
 					ReposRotating: plan.ReposRotating,
 				}, nil
+			},
+		},
+		{
+			Name: urMethodAdminMemberOwed,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMemberRemovalsOwed{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				owed, err := members.unsignedMemberRemovals(params.MemberIds)
+				if err != nil {
+					return nil, err
+				}
+				return &urMemberRemovalsOwed{MemberIds: owed}, nil
 			},
 		},
 		{

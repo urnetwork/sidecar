@@ -175,6 +175,7 @@ type testUrAdminMembersTarget struct {
 	testUrDaemonTarget
 	plan    *sidecar.MemberRevokePlan
 	signs   []sidecar.Id
+	signed  []sidecar.Id
 	pending bool
 	// how long the person takes at the signature's presence prompt
 	promptTime time.Duration
@@ -207,6 +208,30 @@ func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memb
 		return &sidecar.MemberRevocation{Pending: true}, sidecar.ErrSidecarActPending
 	}
 	return &sidecar.MemberRevocation{Entry: &bridge.AuthPin{Version: 42}}, nil
+}
+
+func (self *testUrAdminMembersTarget) unsignedMemberRemovals(serverMemberIds []sidecar.Id) ([]sidecar.Id, error) {
+	owed := []sidecar.Id{}
+	for _, memberId := range self.signed {
+		if !slices.Contains(serverMemberIds, memberId) {
+			owed = append(owed, memberId)
+		}
+	}
+	return owed, nil
+}
+
+// An app hands the daemon the server's list, and hears whose removal nobody signed.
+func TestAdminMembersOwedAnswersWhomTheServersListLacks(t *testing.T) {
+	left, stays := sidecar.NewId(), sidecar.NewId()
+	daemon := startTestControlDaemon(t, &testUrAdminMembersTarget{signed: []sidecar.Id{left, stays}}, nil)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	for _, listed := range []struct{ server, owed []sidecar.Id }{{[]sidecar.Id{stays}, []sidecar.Id{left}}, {[]sidecar.Id{stays, left}, []sidecar.Id{}}} {
+		reply := &urMemberRemovalsOwed{}
+		if err := cli.callDaemon(t.Context(), urMethodAdminMemberOwed, &urMemberRemovalsOwed{MemberIds: listed.server}, false, reply); err != nil ||
+			!slices.Equal(reply.MemberIds, listed.owed) {
+			t.Errorf("owed %v, not %v: %v", reply.MemberIds, listed.owed, err)
+		}
+	}
 }
 
 // The presence prompt may stand longer than a call takes: a removal whose person takes their time at it lands, and ur
@@ -317,7 +342,7 @@ func TestAdminMemberMethodsAreConfirmOnly(t *testing.T) {
 	for _, method := range methods {
 		confirmed[method.Name] = method.Confirm
 	}
-	if !confirmed[urMethodAdminMemberAct] || confirmed[urMethodAdminMemberPlan] {
+	if !confirmed[urMethodAdminMemberAct] || confirmed[urMethodAdminMemberPlan] || confirmed[urMethodAdminMemberOwed] {
 		t.Errorf("the methods' confirmations: %v", confirmed)
 	}
 	if methods := urAdminMemberMethods(&testUrDaemonTarget{}); len(methods) != 0 {
