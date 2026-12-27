@@ -230,24 +230,17 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current, err := store.Open(name); !errors.Is(err, sidecar.ErrSidecarStoreAbsent) {
-		if current != nil {
-			current.Close()
-		}
-		t.Fatalf("the clean fixture restart did not remove its open-run marker: %v", err)
-	}
-	// Preserve the original open-run entry to model an unclean shutdown over
-	// the persisted state. The harness and writer themselves restarted above.
-	output, err := store.Create(name)
+	// a clean stop leaves the open run registered as it was, for the restart to take up (DESIGN-COMPUTE 20.7)
+	marker, err = store.Open(name)
 	if err != nil {
+		t.Fatalf("the restarted writer no longer holds its open run: %v", err)
+	}
+	kept, err := io.ReadAll(marker)
+	if err := errors.Join(err, marker.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := output.Write(saved); err != nil {
-		output.Close()
-		t.Fatal(err)
-	}
-	if err := errors.Join(output.Commit(), output.Close()); err != nil {
-		t.Fatal(err)
+	if !bytes.Equal(kept, saved) {
+		t.Fatalf("the restart changed the open run's entry: %d bytes, %d before", len(kept), len(saved))
 	}
 
 	harness, err = restarted.Harness()
