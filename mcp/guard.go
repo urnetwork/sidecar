@@ -303,6 +303,12 @@ var mcpGuardRows = []mcpGuardRow{
 		},
 	},
 	{
+		refusal: NewMcpError(McpCodeRefused, "what ended on the person's devices is written by those devices alone", false),
+		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && (target.Path == "ends" || strings.HasPrefix(target.Path, "ends/"))
+		},
+	},
+	{
 		refusal: NewMcpError(McpCodeRefused, "only the device daemon writes session offers", false),
 		refuses: func(target *McpTarget) bool {
 			return target.Kind == McpTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&

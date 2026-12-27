@@ -14,6 +14,7 @@
 //	writes          evs_write and evs_delete on repos of kind config, mailcfg, secret and directory
 //	harness config  evs_write and evs_delete on a vault's harness/ path (QD-104)
 //	editor draft    every access to the person’s drafts in their vault
+//	ends            every access to what ended on the person's devices, in their vault (sidecar_wake_ends.go)
 //	session leases  vault claims, including the attached session directory, are private to the daemon (QD-2094, QD-2166)
 //	go apps         every access to what the person allowed their Go apps and how those run, in their vault
 //	                (DESIGN-COMPUTE §58.6): an agent that wrote there would allow its own
@@ -148,6 +149,7 @@ const (
 	harnessGuardRowHarnessConfig   = "harness config"
 	harnessGuardRowEditorDraft     = "editor draft"
 	harnessGuardRowHostStatus      = "host status"
+	harnessGuardRowEnds            = "ends"
 	harnessGuardRowOffers          = "session offers"
 	harnessGuardRowLeases          = "session leases"
 	harnessGuardRowGoApps          = "go apps"
@@ -295,6 +297,13 @@ var harnessGuardRows = []harnessGuardRow{
 		refusal: newHarnessGuardRefusal(harnessGuardRowHostStatus, "host reports are private to the person"),
 		refuses: func(target *harnessGuardTarget) bool {
 			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && harnessGuardFamily(target.Path, "hosts")
+		},
+	},
+	{
+		// an agent that wrote there would wake the person's phones, and say what ended
+		refusal: newHarnessGuardRefusal(harnessGuardRowEnds, "what ended on the person's devices is written by those devices alone"),
+		refuses: func(target *harnessGuardTarget) bool {
+			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && harnessGuardFamily(target.Path, wakeEndsDirectory)
 		},
 	},
 	{
