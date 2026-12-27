@@ -168,6 +168,9 @@ func (self *urDaemonApiTransport) RoundTrip(request *http.Request) (*http.Respon
 // The file beside the engine's and the models' folders that notes for which ur or app ur-engine's trial went well.
 const urEngineTriedName = "engine-tried"
 
+// The file beside them that keeps how fast this computer reads its memory, which says whether it is too slow for a model.
+const urEngineSpeedName = "engine-speed"
+
 // The instance's local engine and pull over its engine and model files, kept outside stateDirectory in the instance's
 // folder of <ur>/_local (InferDesktopLocalDirectory), which the daemon closes at its end; nil, logged, where they do not
 // build, which leaves every network with no local engine.
@@ -203,6 +206,7 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		StateDirectory:  stateDirectory,
 		Models:          pull,
 		TriedPath:       filepath.Join(files, urEngineTriedName),
+		SpeedPath:       filepath.Join(files, urEngineSpeedName),
 		Settings:        inferSettings,
 		Clock:           settings.Clock,
 		Log:             log,

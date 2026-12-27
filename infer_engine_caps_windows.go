@@ -1,8 +1,8 @@
 //go:build windows && !ios_extension && !sidecar_http
 
 // What a Windows desktop can run a local model on (DESIGN-COMPUTE §6.5): its memory from GlobalMemoryStatusEx, and a
-// GPU where Direct3D 12 is present, d3d12.dll in the system directory, which the engine's GPU backend runs on. Windows
-// on arm64 has no engine build and gets remote models only, which the catalog says from its platform.
+// GPU where Direct3D 12 is present, d3d12.dll in the system directory, which the engine's GPU backend runs on. The same
+// on x86-64 and arm64.
 
 package sidecar
 

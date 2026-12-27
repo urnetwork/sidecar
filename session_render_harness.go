@@ -51,9 +51,6 @@ type sessionHarnessCallParams struct {
 	UntrustedToolResults []Id `json:"untrusted_tool_results,omitempty"`
 }
 
-// The same logical request shape with support for the packed work entry envelope.
-const sessionRendererHarnessWorkParts = SessionRendererHarness3
-
 // The Pi entry member a node's trust rides in, and its sender's.
 const (
 	sessionHarnessUntrustedMember = "untrusted"
@@ -465,26 +462,11 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	return nil, nil
 }
 
-// The entry a node's place in a context is read from.
-func sessionHarnessContextEntry(node *SessionRenderNode) (*HarnessPiEntry, error) {
-	item := node.Item
-	if sessionHasPackedWorkArguments(item) {
-		// This copy is only for structural selection. The input keeps the
-		// original item and part pointers for hash, send and display.
-		restored, err := SessionItemRestore(item, node.Parts, nil)
-		if err != nil {
-			return nil, err
-		}
-		item = restored
-	}
-	return sessionHarnessEntryOf(item)
-}
-
 // Selects system entries and context after the last compaction while preserving the original journal nodes.
 func sessionHarnessContext(path []*SessionRenderNode, systemNodeId *Id) (*SessionRenderInput, error) {
 	entries := make([]*HarnessPiEntry, 0, len(path))
 	for _, node := range path {
-		entry, err := sessionHarnessContextEntry(node)
+		entry, err := sessionHarnessEntryOf(node.Item)
 		if err != nil {
 			return nil, err
 		}

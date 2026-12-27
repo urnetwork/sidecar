@@ -142,6 +142,17 @@ func (self *mcpAgentsSessions) name(session *McpSession) sidecar.AgentName {
 	return self.names[weak.Make(session)]
 }
 
+// The name of the agent that calls: the one its session was started for, else the one it registered; "" for neither.
+func (self *mcpAgentsSessions) agentName(call *McpCall) string {
+	if call == nil || call.Session == nil {
+		return ""
+	}
+	if agent := call.Session.Agent(); agent != nil {
+		return agent.Label
+	}
+	return string(self.name(call.Session))
+}
+
 // Keeps name as session's agent for its later calls.
 func (self *mcpAgentsSessions) set(session *McpSession, name sidecar.AgentName) {
 	if session == nil {

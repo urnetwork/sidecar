@@ -165,7 +165,7 @@ func cloudAwsQuickCreateLink(settings *cloudAwsConfig, values *cloudAwsLinkValue
 
 	var fragment strings.Builder
 	fragment.WriteString(settings.QuickCreateRoute)
-	fragment.WriteString("?templateURL=" + url.QueryEscape(settings.TemplateUrl))
+	fragment.WriteString("?templateURL=" + url.QueryEscape(cloudAwsTemplateOf(settings.TemplateUrl, values.bootstrap)))
 	fragment.WriteString("&stackName=" + cloudAwsStackName(values.stackId))
 	for _, name := range linkNames {
 		fragment.WriteString("&param_" + name + "=" + url.QueryEscape(parameterValues[name]))

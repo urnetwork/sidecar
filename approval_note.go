@@ -214,6 +214,8 @@ const (
 	ApprovalValueCount = "count"
 	// Number, unix milliseconds.
 	ApprovalValueTime = "time"
+	// Number, unix milliseconds of which only the day counts; Text says it in English.
+	ApprovalValueDay = "day"
 	// Number, in billionths of the currency Text names by its ISO 4217 code: USD.
 	ApprovalValueAmount = "amount"
 	// Number, bytes.

@@ -173,6 +173,24 @@ type urcliAdminGrant struct {
 	header http.Header
 }
 
+// Has a device sign for the consented command, which goes out with what sign answers; nil for a command that takes none.
+func (self *urcliAdminGrant) sign(ctx context.Context, sign urAdminSign) error {
+	if sign == nil {
+		return nil
+	}
+	statement, err := sign(ctx)
+	if err != nil {
+		return err
+	}
+	// the token still names it, since the statement is no part of the command's digest
+	signed, err := self.command.WithStatement(statement)
+	if err != nil {
+		return err
+	}
+	self.command = signed
+	return nil
+}
+
 // Drops the token and erases the DPoP key, so neither outlives the command.
 func (self *urcliAdminGrant) erase() {
 	self.accessToken = ""

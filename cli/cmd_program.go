@@ -528,13 +528,9 @@ func urProgramPrintUnavailable(cli *urCli, unavailable []sidecar.ProgramListUnav
 	}
 	missing := []string{}
 	for _, source := range unavailable {
-		reason := "unavailable"
-		if source.Reason == "not_built" {
-			reason = "not built yet"
-		}
-		missing = append(missing, source.Source+" ("+reason+")")
+		missing = append(missing, source.Source)
 	}
-	cli.printf("Not shown: %s\n", sidecar.HarnessSanitizeLine(strings.Join(missing, ", ")))
+	cli.printf("Not shown: %s couldn't be read just now.\n", sidecar.HarnessSanitizeLine(strings.Join(missing, ", ")))
 }
 
 // A program's id as the person typed it.

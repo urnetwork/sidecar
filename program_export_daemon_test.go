@@ -53,7 +53,7 @@ func TestProgramExportDaemonMethodsServeTheSheet(t *testing.T) {
 	if _, err := call(DaemonMethodProgramExportReview, map[string]any{"program": program.Id.String(), "goal": "x"}, true); !errors.Is(err, ErrProgramInvalid) {
 		t.Fatalf("a review with a field the method does not take: %v", err)
 	}
-	if _, err := call(DaemonMethodProgramExportReview, &DaemonProgramExportReviewParams{Program: program.Id.String(), History: true}, true); !errors.Is(err, ErrProgramExportHistoryUnbuilt) {
+	if _, err := call(DaemonMethodProgramExportReview, &DaemonProgramExportReviewParams{Program: program.Id.String(), History: true}, true); !errors.Is(err, ErrProgramExportHistoryUnavailable) {
 		t.Fatalf("a history review: %v", err)
 	}
 	answer, err := call(DaemonMethodProgramExportReview, reviewParams, true)

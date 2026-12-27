@@ -1749,10 +1749,17 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		<-networkWatchDone
 	})
 	defer closeNetworkWatch()
+	endNativeHost := func() {}
+	if !ephemeral {
+		// URnetwork's extension reaches this daemon through its own program (native_host_keep.go)
+		endNativeHost = cli.startNativeHost(ctx, log)
+	}
+	defer endNativeHost()
 	// all of it under the instance's lock too, in the order the daemon's return has it: what writes the state, holds a
 	// port or a route is gone before the next daemon starts
 	hosted.closeHosted = func() {
 		closeGateway()
+		endNativeHost()
 		closeNetworkWatch()
 		closeBridges()
 		closeLocalInference()

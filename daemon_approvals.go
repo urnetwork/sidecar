@@ -142,6 +142,9 @@ type DaemonApprovalsDecideParams struct {
 	ApprovalId Id     `json:"approval_id"`
 	// approve, deny or revoke.
 	Decision string `json:"decision"`
+	// The browsers that the person was shown as signed out by it (WithSignsOutShown), empty for none; absent, it signs out
+	// nobody.
+	SignsOut *[]Id `json:"signs_out,omitempty"`
 }
 
 // approvals.decide.finish's reply.
@@ -815,6 +818,9 @@ func DaemonApprovalsMethods(daemon *Daemon) []*DaemonMethod {
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindApprovalsDecide, "approval/"+params.ApprovalId.String(),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
 						// Confirm let only a confirmed control call here; the origin says so to the act, which checks it again
+						if params.SignsOut != nil {
+							ctx = WithSignsOutShown(ctx, *params.SignsOut)
+						}
 						return running.DecideApprovalCleanup(call.WithDeviceUnlock(ctx, callCtx), params.ApprovalId, params.Decision, SidecarActConfirmed, act.check())
 					})
 				if err != nil {

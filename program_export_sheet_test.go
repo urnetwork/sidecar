@@ -124,14 +124,14 @@ func TestProgramExportSheetExpires(t *testing.T) {
 	}
 }
 
-// History is not built, so asking for it refuses rather than writing the manifest alone; an unknown program and a
-// missing id refuse too.
-func TestProgramExportHistoryRefusedUnbuilt(t *testing.T) {
+// Where nothing reads the program's runs, asking for their history refuses rather than writing the manifest alone; an
+// unknown program and a missing id refuse too.
+func TestProgramExportHistoryRefusedUnread(t *testing.T) {
 	fixture := newTestProgramExport(t, true, nil)
 	program := testProgramDefinition()
 	exporter := fixture.exporter(t, program)
 	if sheet, err := exporter.Review(t.Context(), &ProgramExportArgs{ProgramId: program.Id, History: true}, true); sheet != nil ||
-		!errors.Is(err, ErrProgramExportHistoryUnbuilt) {
+		!errors.Is(err, ErrProgramExportHistoryUnavailable) {
 		t.Fatalf("a history review: %v, %v", sheet, err)
 	}
 	if _, err := exporter.Review(t.Context(), &ProgramExportArgs{ProgramId: Id{7}}, true); !errors.Is(err, ErrProgramNotFound) {

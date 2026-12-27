@@ -49,14 +49,17 @@ func TestCloudGcpPlanPrice(t *testing.T) {
 		kind  string
 		shape string
 		vm    int64
+		// the machine's own disks, in GiB
+		own int64
 	}{
 		// 2 vCPUs and 8 GiB, then 8 and 32
-		{kind: sidecar.CloudKindIndexer, shape: "cpu-2", vm: 2*20_000_000 + 8*3_000_000},
-		{kind: sidecar.CloudKindIndexerEnclave, shape: "cpu-2", vm: 2*24_000_000 + 8*3_500_000},
-		{kind: sidecar.CloudKindAgentsEnclave, shape: "cpu-8", vm: 8*24_000_000 + 32*3_500_000},
+		{kind: sidecar.CloudKindIndexer, shape: "cpu-2", vm: 2*20_000_000 + 8*3_000_000, own: 20},
+		{kind: sidecar.CloudKindIndexerEnclave, shape: "cpu-2", vm: 2*24_000_000 + 8*3_500_000, own: 20 + 32},
+		{kind: sidecar.CloudKindAgentsEnclave, shape: "cpu-8", vm: 8*24_000_000 + 32*3_500_000, own: 20 + 32},
 	} {
 		plan := device.plan(t, want.kind, want.shape)
 		if plan.Price == nil || plan.Price.VmNanoUsdPerHour != want.vm || plan.Price.DiskNanoUsdPerHour != 10*200_000 ||
+			plan.Price.BootDiskNanoUsdPerHour != want.own*200_000 || plan.Price.AddressNanoUsdPerHour != 5_000_000 ||
 			plan.Price.Source != sidecar.CloudPriceSourceCatalog || plan.Price.TableDate != "" {
 			t.Fatalf("%s on %s: %+v, want %d", want.kind, want.shape, plan.Price, want.vm)
 		}

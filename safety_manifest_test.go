@@ -53,7 +53,7 @@ func TestSafetyManifestParses(t *testing.T) {
 	if runtime := manifest.RuntimeFor("darwin/arm64"); runtime == nil || runtime.ApiVersion != 22 || runtime.Version != "1.22.0" {
 		t.Errorf("darwin's runtime %+v", runtime)
 	}
-	for _, platform := range []string{"ios/arm64", "android/arm64", "darwin/amd64", "windows/arm64"} {
+	for _, platform := range []string{"ios/arm64", "android/arm64", "freebsd/amd64", "windows/arm64"} {
 		if manifest.RuntimeFor(platform) != nil {
 			t.Errorf("a runtime for %s", platform)
 		}

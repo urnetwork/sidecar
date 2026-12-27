@@ -296,6 +296,12 @@ func (self *MailSearchJoin) LeftOut() int {
 	return self.leftOut
 }
 
+// Whether the hit's message was erased, which an index may still name. From memory alone: nothing is read for a hit.
+func (self *MailSearchJoin) erased(hit *MailFindHit) bool {
+	ref, err := ParseMailMessageRef(hit.Id)
+	return err == nil && self.reader.knownErased(hit.RepoId, ref.Id)
+}
+
 // See SearchJoinSource: the table's answer, from memory alone. A message of another repo than the one the table
 // holds it in is not this one.
 func (self *MailSearchJoin) MailFlags(ctx context.Context, repoId Id, month MailYearMonth, messageId Id) (*SearchMailFlags, bool, error) {
@@ -421,7 +427,7 @@ type MailFindSettings struct {
 	TextMaxByteCount int
 	// The most repos named: 256.
 	RepoMaxCount int
-	// The most of one kept message's text that is looked through: 256 KiB.
+	// The most of one kept message's text that is looked through, from its start: 4 MiB.
 	KeptTextMaxByteCount int
 	// The most bytes of a kept message's text around a match that a hit shows: 160.
 	SnippetByteCount int
@@ -430,7 +436,7 @@ type MailFindSettings struct {
 // The search settings used when none are set.
 func DefaultMailFindSettings() *MailFindSettings {
 	return &MailFindSettings{
-		MaxCount: 200, Timeout: 15 * time.Second, TextMaxByteCount: 512, RepoMaxCount: 256, KeptTextMaxByteCount: 256 * 1024, SnippetByteCount: 160,
+		MaxCount: 200, Timeout: 15 * time.Second, TextMaxByteCount: 512, RepoMaxCount: 256, KeptTextMaxByteCount: 4 * 1024 * 1024, SnippetByteCount: 160,
 	}
 }
 

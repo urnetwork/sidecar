@@ -289,10 +289,9 @@ func TestCleanupListsAllButNewest(t *testing.T) {
 		_, _, workersO, _ = world.memberWithWorkers("o", 1)
 	})
 	// a group of this device shows one of m's Workers' leaves
-	view := newTestStaleGroupView()
-	groupId := NewId()
-	view.set(groupId, workersM[0].sidecarId, SidecarStaleLeafLive, true)
-	t.Cleanup(world.sidecar.InstallStaleGroupView(view))
+	view := newTestWorkerUseView()
+	view.set(workersM[0].sidecarId, false)
+	t.Cleanup(world.sidecar.InstallWorkerUseView(view))
 	world.refreshCap()
 	if count := world.net.log.State().AdmissionCount(); count != 10 || 0 < len(world.cleanupItems()) {
 		t.Fatalf("count %d before n's second Worker", count)

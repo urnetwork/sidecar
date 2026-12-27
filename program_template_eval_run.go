@@ -66,13 +66,20 @@ type ProgramTemplateEvalRef struct {
 	Commit string        `json:"commit"`
 	File   string        `json:"file"`
 	Sha256 ProgramSha256 `json:"sha256"`
+	// Of a library's first skill alone: the library, its source as it was read, and how far the skill came. One that
+	// wasn't measured has no text and no verdict.
+	Library       string        `json:"library,omitempty"`
+	LibrarySha256 ProgramSha256 `json:"library_sha256,omitzero"`
+	Teach         string        `json:"teach,omitempty"`
 }
 
 // A change a report speaks for.
 type templateEvalProposal struct {
 	rule *templateEvalRule
-	// ProgramTemplateChangeRemove, or ProgramTemplateChangeDraft with the draft's scope.
+	// ProgramTemplateChangeRemove, ProgramTemplateChangeDraft with the draft's scope, or ProgramTemplateChangeAdd with the
+	// new skill's files, each of which is the rule's text.
 	change string
+	paths  []string
 	scope  string
 	// The text in the rule's place, "" for its removal.
 	text  string
@@ -100,6 +107,8 @@ type templateEvaluation struct {
 	// One run's expected price, never zero.
 	perRun uint64
 	drafts *ProgramTemplateDraftQuote
+	// The library whose first skill is written, "" for an evaluation of the repository's own rules.
+	library string
 	// What the schedule's record has of earlier reports.
 	reports []ProgramTemplateEvalRef
 	// Keeps on the runner what the run came to so far, nil for nowhere. Where the runner stops before the run's end, its
@@ -182,7 +191,7 @@ func (self *templateEvaluation) EvalSuites(ctx context.Context, modes templateEv
 // checkout's home before a room takes a copy of it. Mining ran them already; this only says so.
 func (self *templateEvaluation) ready(task ProgramEvalTask) bool {
 	held := self.tasks[task.Name]
-	return held != nil && len(held.expected) != 0
+	return held != nil && (len(held.expected) != 0 || held.check != "")
 }
 
 // The rules whose last report no longer speaks for them.
@@ -215,7 +224,7 @@ func (self *templateEvaluation) pilot(rule *templateEvalRule) *templateEvalPilot
 
 // How far the tasks' differences between the rule and no rule lie apart, in millionths.
 func (self *ProgramTemplateEvalReport) spreadPpm() int {
-	if len(self.Tasks) < 2 {
+	if len(self.Tasks) < 2 || len(self.Arms) < 2 {
 		return 0
 	}
 	sum := 0.0
@@ -236,6 +245,9 @@ func (self *ProgramTemplateEvalReport) Words() string {
 	}
 	switch self.Verdict {
 	case "helps":
+		if len(self.Arms) < 3 {
+			return "helps: " + interval
+		}
 		spread := "its rewording's"
 		if 3 < len(self.Arms) {
 			spread = "its rewordings'"
@@ -243,6 +255,12 @@ func (self *ProgramTemplateEvalReport) Words() string {
 		return fmt.Sprintf("helps: %s, more than %s spread of %d", interval, spread, int(math.Round(100*self.WordingSpread)))
 	case "hurts":
 		return "hurts: " + interval
+	case templateVerdictRare:
+		opened, known := 0, 0
+		if openings := self.Arms[1].Openings; openings != nil {
+			opened, known = openings.Opened, openings.Known
+		}
+		return fmt.Sprintf("rarely opened: in %d of the %d runs where that is known, too few to judge its text", opened, known)
 	case "costs more for nothing":
 		before, after := self.Arms[0].Metrics.NanoUsdPerPass, self.Arms[1].Metrics.NanoUsdPerPass
 		return fmt.Sprintf("%s, and it costs %d%% more per solved task", none, int(math.Round(100*(after/before-1))))
@@ -281,6 +299,8 @@ func (self *ProgramTemplateEvalReport) public(rule string) string {
 	for i := range self.Arms {
 		name := "no rule"
 		switch {
+		case self.Preview.Library != "":
+			name = []string{"no skill", "the new skill"}[min(i, 1)]
 		case i == 1:
 			name = "the rule as written"
 		case i > 1:
@@ -688,6 +708,13 @@ func (self *templateEvaluation) evaluate(ctx context.Context) (*ProgramTemplateR
 	outcome := &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Reports: slices.Clone(self.reports)}
 	say := func(words string) { outcome.Words = self.name + ": " + words }
 	choice := templateEvalRules(self.files, self.settings)
+	if self.library != "" {
+		skill := templateLibrarySkill(self.library)
+		if paths, reason := templateTeachPaths(self.files, skill); reason == "" {
+			return self.teach(ctx, paths)
+		}
+		choice.onlySkill(self.files, skill, self.settings.EvalDraftByteCount)
+	}
 	note := func(lines []string) {
 		for _, line := range lines {
 			outcome.Notes = append(outcome.Notes, ProgramTemplateRunNote{Kind: ProgramTemplateNoteUnmeasured, Text: line})

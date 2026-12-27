@@ -1713,7 +1713,8 @@ type ProjectionSettings struct {
 	AuthFeatures uint32                 `protobuf:"varint,3,opt,name=auth_features,json=authFeatures,proto3" json:"auth_features,omitempty"` // ServiceSettings.auth_features, the authorization features the head turns
 	// on (DESIGN-COMPUTE §16.6; owner decision 775), which every reader holds
 	// at its base: a bit its release lacks holds it there
-	GoApps        uint32 `protobuf:"varint,4,opt,name=go_apps,json=goApps,proto3" json:"go_apps,omitempty"` // GoAppsMode's value: 0 unset (on), 1 on, 2 off (CO-201)
+	GoApps        uint32 `protobuf:"varint,4,opt,name=go_apps,json=goApps,proto3" json:"go_apps,omitempty"`                // GoAppsMode's value: 0 unset (on), 1 on, 2 off (CO-201)
+	DirectLinks   uint32 `protobuf:"varint,5,opt,name=direct_links,json=directLinks,proto3" json:"direct_links,omitempty"` // DirectLinksMode's value: 0 unset (on), 1 on, 2 off (D-PROTO-10)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1772,6 +1773,13 @@ func (x *ProjectionSettings) GetAuthFeatures() uint32 {
 func (x *ProjectionSettings) GetGoApps() uint32 {
 	if x != nil {
 		return x.GoApps
+	}
+	return 0
+}
+
+func (x *ProjectionSettings) GetDirectLinks() uint32 {
+	if x != nil {
+		return x.DirectLinks
 	}
 	return 0
 }
@@ -3794,14 +3802,15 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	" \x01(\bR\x05alone\"8\n" +
 	"\x0eProposalSigner\x12\x16\n" +
 	"\x06signer\x18\x01 \x01(\fR\x06signer\x12\x0e\n" +
-	"\x02at\x18\x02 \x01(\x04R\x02at\"\x92\x01\n" +
+	"\x02at\x18\x02 \x01(\x04R\x02at\"\xb5\x01\n" +
 	"\x12ProjectionSettings\x12\x1d\n" +
 	"\n" +
 	"self_admit\x18\x01 \x01(\rR\tselfAdmit\x12\x1f\n" +
 	"\vscim_signer\x18\x02 \x01(\fR\n" +
 	"scimSigner\x12#\n" +
 	"\rauth_features\x18\x03 \x01(\rR\fauthFeatures\x12\x17\n" +
-	"\ago_apps\x18\x04 \x01(\rR\x06goApps\":\n" +
+	"\ago_apps\x18\x04 \x01(\rR\x06goApps\x12!\n" +
+	"\fdirect_links\x18\x05 \x01(\rR\vdirectLinks\":\n" +
 	"\aRingRow\x12!\n" +
 	"\fstatement_id\x18\x01 \x01(\fR\vstatementId\x12\f\n" +
 	"\x01n\x18\x02 \x01(\x04R\x01n\"n\n" +

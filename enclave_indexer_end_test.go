@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"net/http"
@@ -134,8 +135,16 @@ func TestRemovingTheMailComputerLetsAnotherBeSetUp(t *testing.T) {
 		t.Fatal("a stop ended the designation, or the removal has nothing left to end")
 	}
 
-	// it starts again under the same designation, and is then removed
-	second := test.letIn("the second mail incarnation", enclaveId)
+	// it starts again under the same designation: what a start revokes first leaves it too. Then it is removed.
+	test.letIn("the second mail incarnation", enclaveId)
+	test.read()
+	if err := test.host.sweep(t.Context(), target, effectKey[:]); err != nil {
+		t.Fatal("a start's revocation", err)
+	}
+	if types := test.take(1); !slices.Equal(types, []bridge.SignedType{revokeType}) || !test.log.State().enclaveIndexerNamed(enclaveId) {
+		t.Fatalf("a start's revocation signed %v, or ended the designation", types)
+	}
+	second := test.letIn("the third mail incarnation", enclaveId)
 	test.read()
 	target.SidecarId, target.Incarnation = second.sidecarId, 2
 	if status := test.status(target); !status.Known || status.Revoked || !status.CardsRetired {
@@ -219,5 +228,29 @@ func TestOnlyTheFirstMailComputerLetInIsNamed(t *testing.T) {
 				t.Fatalf("got %v, want %v", err, each.want)
 			}
 		})
+	}
+}
+
+// A provisioner starts the next machine with the revocation that leaves the designation, where the lifecycle has one.
+func TestAStartsRevocationIsNotTheRemovals(t *testing.T) {
+	called := ""
+	revocation := func(name string) func(context.Context, EnclaveLifecycleTarget, []byte) error {
+		return func(context.Context, EnclaveLifecycleTarget, []byte) error {
+			called = name
+			return nil
+		}
+	}
+	for _, test := range []struct {
+		sweep func(context.Context, EnclaveLifecycleTarget, []byte) error
+		want  string
+	}{
+		{sweep: revocation("the start's"), want: "the start's"},
+		{want: "the removal's"},
+	} {
+		provisioner := &EnclaveProvisioner{lifecycle: &EnclaveLifecycle{Keeper: &EnclaveKeeper{}, Revoke: revocation("the removal's"), sweep: test.sweep}}
+		provisioner.bindLifecycle()
+		if err := provisioner.revoke(t.Context(), EnclaveLifecycleTarget{}, nil); err != nil || called != test.want {
+			t.Errorf("a start revokes by %s, not by %s: %v", called, test.want, err)
+		}
 	}
 }
