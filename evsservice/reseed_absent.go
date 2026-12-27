@@ -273,6 +273,8 @@ type ReseedLoss struct {
 	TokenPath   sidecar.EvsTokenPath
 	PathVersion uint64
 	Reason      protocol.EvsLossReason
+	// the absent segments, none for an entry that came as zeros
+	segmentIds [][sha256.Size]byte
 }
 
 // What ReadReseedLosses reads a ref with, each safe for concurrent use.
@@ -291,8 +293,6 @@ type openLoss struct {
 	loss *ReseedLoss
 	// versionless content, which a later version of the path replaces
 	versionless bool
-	// the absent segments, none for an entry that came as zeros
-	segmentIds [][sha256.Size]byte
 	// a DROP came as its proof
 	proven bool
 }
@@ -372,27 +372,35 @@ func ReadReseedLosses(ctx context.Context, reads *ReseedLossReads, repoId sideca
 		}
 	}
 
-	// and last what a device sent since
-	healed := make([]bool, len(open))
-	if err := inParallel(len(open), reseedLossReadConcurrency, func(i int) error {
-		for _, segmentId := range open[i].segmentIds {
-			held, err := reads.Held(ctx, segmentId)
+	losses := []*ReseedLoss{}
+	for _, loss := range open {
+		losses = append(losses, loss.loss)
+	}
+	return stillLost(ctx, reads.Held, losses)
+}
+
+// The losses but those whose every segment a device has sent since, which leaves the head as it was.
+func stillLost(ctx context.Context, segmentHeld func(ctx context.Context, segmentId [sha256.Size]byte) (bool, error), losses []*ReseedLoss) ([]*ReseedLoss, error) {
+	healed := make([]bool, len(losses))
+	if err := inParallel(len(losses), reseedLossReadConcurrency, func(i int) error {
+		for _, segmentId := range losses[i].segmentIds {
+			held, err := segmentHeld(ctx, segmentId)
 			if err != nil || !held {
 				return err
 			}
 		}
-		healed[i] = 0 < len(open[i].segmentIds)
+		healed[i] = 0 < len(losses[i].segmentIds)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	losses := []*ReseedLoss{}
-	for i, loss := range open {
+	lost := []*ReseedLoss{}
+	for i, loss := range losses {
 		if !healed[i] {
-			losses = append(losses, loss.loss)
+			lost = append(lost, loss)
 		}
 	}
-	return losses, nil
+	return lost, nil
 }
 
 // The ref's versions from absent_from to its head, each with its window entry.
@@ -531,10 +539,10 @@ func (self *lossVersion) lacks() ([]*openLoss, error) {
 				(!self.absent.GetUnlisted() && !absent[string(locator.GetId())]) {
 				continue
 			}
-			loss.segmentIds = append(loss.segmentIds, [sha256.Size]byte(locator.GetId()))
+			loss.loss.segmentIds = append(loss.loss.segmentIds, [sha256.Size]byte(locator.GetId()))
 			loss.proven = loss.proven || proven[string(locator.GetId())]
 		}
-		if 0 < len(loss.segmentIds) {
+		if 0 < len(loss.loss.segmentIds) {
 			losses = append(losses, loss)
 		}
 	}
@@ -553,7 +561,7 @@ func (self *lossVersion) replaces(loss *openLoss) bool {
 		return true
 	}
 	for _, candidate := range self.purge.GetCandidates() {
-		for _, segmentId := range loss.segmentIds {
+		for _, segmentId := range loss.loss.segmentIds {
 			names := func(named []byte) bool { return bytes.Equal(named, segmentId[:]) }
 			if slices.ContainsFunc(candidate.GetSegmentIds(), names) || slices.ContainsFunc(candidate.GetStagedSegmentIds(), names) {
 				return true
@@ -629,7 +637,7 @@ type reseedLossLooks struct {
 }
 
 // The losses of the ref at head, from the look that runs for it or a new one: see the file header. ctx bounds the wait,
-// never the look. A look that failed is not kept.
+// never the look. A look that failed is not kept, and one already begun is held to what seg/ holds now.
 func (self *EvsEngine) reseedLosses(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, head *protocol.EvsHead) ([]*ReseedLoss, error) {
 	if head.GetAbsentFrom() == 0 {
 		return nil, nil
@@ -680,10 +688,20 @@ func (self *EvsEngine) reseedLosses(ctx context.Context, cluster sidecar.BlobClu
 	}
 	select {
 	case <-look.done:
-		return look.losses, look.err
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	if started || look.err != nil || len(look.losses) == 0 {
+		return look.losses, look.err
+	}
+	segmentCluster, err := self.blobs.SegmentCluster()
+	if err != nil {
+		return nil, err
+	}
+	return stillLost(ctx, func(ctx context.Context, segmentId [sha256.Size]byte) (bool, error) {
+		held, err := segmentsHeld(ctx, segmentCluster, repoId, [][sha256.Size]byte{segmentId})
+		return held[0], err
+	}, look.losses)
 }
 
 // ReadReseedLosses over the engine's own reads, the drop table read from the cluster.

@@ -199,7 +199,7 @@ func (self *EvsEngine) serveReseed(request *EvsRequest) {
 	partCall, sealCall := reseedCallForm(body)
 	switch {
 	case body.GetEnd() != nil:
-		if len(body.GetStatement()) != 0 || len(body.GetPayload()) != 0 || len(body.GetSlotId()) != 0 || len(body.GetSlot()) != 0 || partCall || sealCall {
+		if len(body.GetStatement()) != 0 || len(body.GetPayload()) != 0 || len(body.GetSlotId()) != 0 || len(body.GetSlot()) != 0 || len(body.GetDrops()) != 0 || partCall || sealCall {
 			request.Refuse(newEvsCheckRefusal(EvsCheckReasonInvalid, "the end of a re-seed beside another call").Reply(sidecar.Id{}))
 			return
 		}

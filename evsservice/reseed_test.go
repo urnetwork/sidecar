@@ -1145,6 +1145,7 @@ func TestReseedRefusesACallOutOfItsForm(t *testing.T) {
 	body := fixture.reseedBody(plan)
 	place := &protocol.EvsPlace{Minute: 1, Seq: 1}
 	slotId := testId("mixed slot").Bytes()
+	end := &protocol.EvsReseedEnd{RefId: fixture.check.refId.Bytes(), Version: 1, Chain: bytes.Repeat([]byte{1}, 32)}
 	reseedStatement, err := sidecar.SignEvsReseed(checkTestSign(fixture.check.otherKey, fixture.adminId), fixture.check.repoId, fixture.check.refId, 1,
 		[32]byte(bytes.Repeat([]byte{1}, 32)), []byte("incident"))
 	if err != nil {
@@ -1163,6 +1164,10 @@ func TestReseedRefusesACallOutOfItsForm(t *testing.T) {
 		{"an EvsReseed with a part", &protocol.EvsReseedRequest{Statement: reseedStatement, Parts: [][]byte{[]byte("part")}, PartNumber: 1}},
 		{"an EvsReseed with places", &protocol.EvsReseedRequest{Statement: reseedStatement, PartPlaces: []*protocol.EvsPlace{place}}},
 		{"no statement", &protocol.EvsReseedRequest{Statement: []byte("no statement")}},
+		{"an end beside a push", &protocol.EvsReseedRequest{Statement: body.GetStatement(), Payload: body.GetPayload(), End: end}},
+		{"an end beside a DROP", &protocol.EvsReseedRequest{Drops: []*protocol.EvsReseedDrop{{Statement: body.GetStatement()}}, End: end}},
+		{"an end of no head", &protocol.EvsReseedRequest{End: &protocol.EvsReseedEnd{RefId: end.GetRefId(), Chain: end.GetChain()}}},
+		{"an end with half a chain", &protocol.EvsReseedRequest{End: &protocol.EvsReseedEnd{RefId: end.GetRefId(), Version: 1, Chain: end.GetChain()[:16]}}},
 	} {
 		recorder := fixture.reseed(call.body)
 		if recorder.Code != http.StatusBadRequest || refusalOf(t, recorder).GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_INVALID {

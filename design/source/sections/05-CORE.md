@@ -1254,13 +1254,13 @@ delete    at once, on an ERASE or CLOSURE hint (§11.12, §16.8): every cached v
           Locked drops the decoded state and open cursors
 dropped   applying an executed drop (its window passed with no cancel, and evs reports it done; §11.11)
           deletes what only listed versions name wherever this device holds it: segments and slot copies in its
-          sealed mirror (a full mirror keeps them until a re-seed can do without them, §11.13, and keeps the
-          small content in its push records, §11.11), any copy in this cache, and every
+          sealed mirror (a full mirror's push records lose the small content too, and a re-seed goes without it,
+          §11.13), any copy in this cache, and every
           decrypted local copy of a listed version, §16.7's restore points (file class restore) of the same file of the same repo and ref included,
           keeping statements, served entry versions and every id named by a version no executed drop lists (the
           kept head's re-cited chunk set, renames, copies on other refs, reverts), as §11.11's Drops paragraph and §11.13's job do; a device
-          offline at the drop deletes when it syncs (owner decisions 173, 183; D-CORE-19). Not wired yet
-          (2026-12-23; §11.11)
+          offline at the drop deletes when it syncs (owner decisions 173, 183; D-CORE-19). Restore
+          points keep every copy still (§11.11)
 bounds    Search.CacheByteCount (4 GiB; 16 GiB on a daemon designated for search, which evicts no all of a repo
           it serves while under it, §11.14; 0 on ephemeral sidecars, whose cache stays in memory inside
           MemoryBudgetByteCount), the version table's pages included: all partitions go first, least recently

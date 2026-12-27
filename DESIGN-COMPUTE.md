@@ -23921,7 +23921,7 @@ redact     a redaction (§37) leaves it alone too: it never rewrites git history
            say so (§37.10)
 ```
 
-**Not wired yet (2026-12-25).** An executed drop deletes nothing yet from a device's mirror or read cache either, which is older than the store (52.10). Whatever happens there, git history stays as it is ([owner decision 1373](DESIGN.md#od-1373)).
+**The device's other copies (2026-12-27).** An executed drop takes its content from a device's mirror and read cache (DESIGN.md §11.11). Git history stays as it is ([owner decision 1373](DESIGN.md#od-1373)).
 
 **What the store does not hold back.** A program with a shell on the device, as the same OS user, can open the store with stock git and read any object by its oid with no taint. Before the store it could read another worktree's `.git` the same way. The Harness's own agents have no shell and a container has its own store, so this is an attached agent's reach. A mount's git server answers any object of its bare repository by oid, which now takes in what `ur git` worktrees fetched. Appendix I lists both.
 
@@ -24070,9 +24070,7 @@ The owner decided every one, Q-JJ-3 to Q-JJ-10 on 2026-12-24 (CO-213), three of 
 
 Parts A and B were built on 2026-12-22 and 2026-12-23. These are not done:
 
-- An executed drop on the person's own devices (as of 2026-12-25). The code that deletes what a drop lists is there, and `ur daemon`, the phone apps and ur.io's page each bind it to their device. But only a mirror hands drops to it, and no program makes a mirror. The part that follows drops on an ordinary device is written and not joined. So today a drop deletes nothing on a computer, on a phone or in the browser. A device that has seen the drop no longer opens the old version from its cache, whose sealed copy stays.
-- The same on the servers and on an own indexer. Their job that deletes is wired, and ships in a mode that checks a drop and deletes nothing. Drops need evs's format 2, which ships off. Before either is turned on, `ur` and the console have to say of such a drop that it was checked and nothing was deleted yet; today they would call it done. The part that follows drops is read, tested and joined first too. While format 2 is off this holds no release, and a test has to show that a drop is refused then ([owner decision 1385](DESIGN.md#od-1385), the lead's).
-- What stays once deleting is on: content that a kept version names too, files of up to about 16 KB, which travel in the record, the signed statements and version entries, git history, and what a device that is off holds until it syncs. A full mirror keeps the content until a re-seed can take such a version back (DESIGN §11.13), and no program keeps a full mirror yet.
+- What stays after a drop: content that a kept version names too, files of up to about 16 KB, which travel in the record, the signed statements and version entries, git history, and what a device that is off holds until it syncs. A full mirror deletes it too, at its next sync (DESIGN §11.13).
 - Restore points under a drop. A drop takes none, since no restore point records which evs file it is a copy of. It needs the evs repo, the ref and the directory its worktree is a copy of. The drop needs the path and the content hash of each version it lists, which a mirror doesn't know. A copy then goes only if its repo, ref, path and content all match and no version still kept has the same content.
 - Clones by `ur mount add` that borrow the store (Q-JJ-6) and the trimmed mirror (Q-JJ-9), both being built, 2026-12-25, and a store in the page Worker (GIT-M13-08).
 - The enclave image with jj in it: the pin is in the repository, and no image has been built with it. The release pipeline has to supply the archive.

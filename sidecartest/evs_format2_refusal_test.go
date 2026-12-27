@@ -1747,7 +1747,7 @@ func format2ReadWindowBits(world *format2World) *format2ReaderCase {
 		world.t.Fatalf("the window after a format-1 commit: %v, %v", window, err)
 	}
 	return &format2ReaderCase{path: "kept.txt", content: format2KeptContent, sibling: "after.txt", siblingContent: []byte("after"), twin: func() {
-		world.rewriteHead(func(head *protocol.EvsHead) { setWindowFlags(head, 64) })
+		world.rewriteHead(func(head *protocol.EvsHead) { setWindowFlags(head, 128) })
 	}}
 
 }

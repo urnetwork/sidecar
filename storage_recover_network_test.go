@@ -88,6 +88,7 @@ func TestReseedNetworkSendsADevicesPart(t *testing.T) {
 	for range device.MirrorVersion {
 		want = append(want, "reseed")
 	}
+	want = append(want, "reseed end")
 	if steps := device.Steps(); !slices.Equal(steps, want) {
 		t.Fatalf("the re-seed asked %v, want %v", steps, want)
 	}

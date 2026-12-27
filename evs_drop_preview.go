@@ -22,8 +22,8 @@
 //	           cost rests. It reports versions, freed, shared, inline, packed and young bytes
 //	stays      what the drop does not take, said before the person agrees (Stays): content held inline lies in its
 //	           push's record, which a drop leaves in the store, sealed and unserved, no clean-up being scheduled (owner
-//	           decision 247); a full mirror keeps dropped content until a re-seed can carry the drop
-//	           (evs_mirror_cache_drop.go), said where a designation this device reads names one for the repo, and in
+//	           decision 247); a device that keeps full copies has it until its next sync after the drop is done
+//	           (evs_mirror_format2.go), said where a designation this device reads names one for the repo, and in
 //	           general words where it cannot read them (FullCopies); and a device away from the store has not met the
 //	           drop, so it opens what its cache holds
 //	quota      a preview is an admin's act but no drop, so MCP may call it (D-MCP-32), within the network's
@@ -122,7 +122,7 @@ type EvsDropPreview struct {
 	InlineBytes  uint64
 	PackedBytes  uint64
 	YoungBytes   uint64
-	// What a device that keeps full copies of the network's repos does with the content, for a person before they agree:
+	// Until when a device that keeps full copies of the network's repos has the content, for a person before they agree:
 	// one of EvsDropFullCopies and EvsDropFullCopiesUnread, or "" where no designation names such a device for the repo.
 	FullCopies string
 	// How many changes that this device made to the deleted files among them, and never stored, go too once the drop is
@@ -144,9 +144,9 @@ const (
 	// (mcp/restore_drop.go).
 	EvsDropRestorePoints = "Copies this device made for undoing an agent's changes stay on it too."
 	// a designation names a device for the repo
-	EvsDropFullCopies = "A device set to keep full copies keeps this content for now."
+	EvsDropFullCopies = "Your full copies still have this content until they catch up."
 	// this device cannot read which devices are set to
-	EvsDropFullCopiesUnread = "If one of your devices keeps full copies, it keeps this content for now."
+	EvsDropFullCopiesUnread = "If one of your devices keeps full copies, it still has this content until it catches up."
 )
 
 // What the drop leaves, a sentence each, for a person before they agree.

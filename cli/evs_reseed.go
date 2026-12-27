@@ -171,7 +171,7 @@ func urEvsReseedLostLines(ref *sidecar.EvsReseedRef) []string {
 		lines = append(lines, fmt.Sprintf("    lost: version %d of %s: %s", lost.PathVersion, name, lost.Words()))
 	}
 	if uint64(len(ref.Lost)) < ref.LostCount {
-		lines = append(lines, fmt.Sprintf("    lost: %d more versions", ref.LostCount-uint64(len(ref.Lost))))
+		lines = append(lines, fmt.Sprintf("    lost: %d more", ref.LostCount-uint64(len(ref.Lost))))
 	}
 	return lines
 }
