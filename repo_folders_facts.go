@@ -92,7 +92,7 @@ func (self *Sidecar) addFolderRulesFacts(facts *harnessSaveFacts, view *TeamAcce
 		switch {
 		case !named:
 			// what holds for whoever nothing names
-			facts.word(HarnessSaveFactMayWrite, HarnessSaveFactMayWrite, "folder_rule_ends", "their own rule ends")
+			facts.word(HarnessSaveFactMayWrite, HarnessSaveFactMayWrite, "folder_rule_ends", "no rule of their own any more: unless another rule names them, what holds for whoever has access and no rule")
 		case everywhereAfter:
 			facts.word(HarnessSaveFactMayWrite, HarnessSaveFactMayWrite, "folder_everywhere", "in every folder")
 		default:
