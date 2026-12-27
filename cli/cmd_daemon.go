@@ -1882,12 +1882,13 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// each PreToolUse's paths
 	home, _ := os.UserHomeDir()
 	ingest := mcp.NewIngest(&mcp.IngestArgs{
-		Server:  mcpServer,
-		Restore: restorePoints,
-		Home:    home,
-		Record:  settings.Record,
-		// §16.18's file events, which Ingest.FileEvents turns on (M6's, off by default): fsnotify on each run's worktree
+		Server:    mcpServer,
+		Restore:   restorePoints,
+		Home:      home,
+		Record:    settings.Record,
 		FileWatch: urFsnotifyWatch,
+		// §16.18's file events, each run's worktree watched while it works there
+		WorktreeWatch: newUrWorktreeWatches().watch,
 		// §16.7's Run announcement row: a run's start, activity and end to its network's team directory, under the
 		// claims value its session starts under (mcp's ingest_directory.go); a network with no directory hears nothing
 		Lifecycle: mcp.NewDirectoryLifecycle(&mcp.DirectoryLifecycleArgs{
@@ -1911,8 +1912,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		}),
 	})
 	// §16.18's harness OpenTelemetry (QD-822; status_telemetry.go): the telemetry listener on 127.0.0.1 at the port ur
-	// install sealed, taking its token for model calls alone, while Ingest.ModelCalls is on (M6's, off by
-	// default); it ends before the ingest it captures into
+	// install sealed, taking its token for model calls alone; it ends before the ingest it captures into
 	telemetry := mcp.NewIngestTelemetryListener(&mcp.IngestTelemetryListenerArgs{Ingest: ingest, StateDirectory: stateDirectory})
 	hosted.sealRuns = func() {
 		telemetry.Close()
