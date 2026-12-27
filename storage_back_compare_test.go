@@ -102,6 +102,32 @@ func TestNobodyShutOutInALostEntryReadsWhatComesBack(t *testing.T) {
 			t.Errorf("%s: it would be read by %v, %v", name, got, err)
 		}
 	}
+	// the page's line, as a comparison gets there: it opens the source after it was made
+	line := func(own *ConfigState, source *ConfigState, isCopy bool) *storageBackPart {
+		t.Helper()
+		compare := &storageBackCompare{
+			sidecar: &Sidecar{clock: newTestAttestClock(now)}, own: own, sidecarId: storage.owner.sidecarId, canName: true, names: map[Id]string{},
+			record: &storageBackRecord{SourceKind: StorageBringBackExport, SourceId: NewId(), MadeAtMs: 1795162500000, Own: true, Copy: isCopy},
+		}
+		compare.setSource(&storageBackSource{state: source})
+		readerIds, err := compare.readers(compare.source.state, repoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		part := &storageBackPart{
+			StorageBringBackPart: StorageBringBackPart{Key: repoId.String(), Kind: StorageBroughtRepositories, Name: "notes"},
+			SourceId:             &repoId, Way: storageBackWayFiles,
+		}
+		return compare.countedParts(part, &storageBackCount{all: 1, missing: 1}, false, len(readerIds) != 0)[0]
+	}
+	for _, own := range []*ConfigState{wentOn, last} {
+		if closed := line(own, shutOut, true); closed.CanChoose || closed.Chosen || closed.Stayed != StorageStaysReaders {
+			t.Errorf("the page offers what somebody shut out would read: %+v", closed)
+		}
+	}
+	if open := line(wentOn, wentOn, true); !open.CanChoose || !open.Chosen {
+		t.Errorf("the page doesn't offer what nobody new would read: %+v", open)
+	}
 	// the other way round today's log is the stricter one, and it was before
 	if got, err := storageBackReaders(last, repoId, shutOut, storageBackLogsApart(last, shutOut, true), copied.owner.sidecarId, now); err != nil || len(got) != 0 {
 		t.Errorf("one who is out today is named: %v, %v", got, err)

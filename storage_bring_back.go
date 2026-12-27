@@ -655,7 +655,7 @@ func (self *Sidecar) compareStorageBackOnce(ctx context.Context) error {
 			return err
 		}
 		defer source.close()
-		compare.source = source
+		compare.setSource(source)
 		acl, err := source.state.Acl()
 		if err != nil {
 			return err

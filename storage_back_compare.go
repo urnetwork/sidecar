@@ -59,11 +59,22 @@ func (self *Sidecar) newStorageBackCompare(ctx context.Context, record *storageB
 	if client == nil || identity == nil || !ok {
 		return nil, errStorageBackAway
 	}
-	return &storageBackCompare{
-		sidecar: self, record: record, source: source, client: client, own: own, names: names, sidecarId: identity.SidecarId,
+	compare := &storageBackCompare{
+		sidecar: self, record: record, client: client, own: own, names: names, sidecarId: identity.SidecarId,
 		canName: configServiceSettingsSigner(own, identity.SidecarId) == nil,
-		apart:   source != nil && storageBackLogsApart(source.state, own, record.Copy),
-	}, nil
+	}
+	compare.setSource(source)
+	return compare, nil
+}
+
+// Compares with source from here on, nil for none. Nothing else sets it: how its log stands to today's goes with it.
+func (self *storageBackCompare) setSource(source *storageBackSource) {
+	self.source, self.apart = source, source != nil && storageBackLogsApart(source.state, self.own, self.record.Copy)
+}
+
+// Who else could read what comes from fromId in from into a repo of its own (storageBackReaders).
+func (self *storageBackCompare) readers(from *ConfigState, fromId Id) ([]Id, error) {
+	return storageBackReaders(from, fromId, self.own, self.apart, self.sidecarId, self.sidecar.clock.Now())
 }
 
 // A line for an export's repo, nothing said of it yet.
@@ -189,7 +200,7 @@ func (self *storageBackCompare) repo(ctx context.Context, repoId Id) ([]*storage
 	case storageBackRefsGit(refs):
 		return self.gitPart(ctx, part, refs, present, held)
 	}
-	readerIds, err := storageBackReaders(self.source.state, repoId, self.own, self.apart, self.sidecarId, self.sidecar.clock.Now())
+	readerIds, err := self.readers(self.source.state, repoId)
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +340,7 @@ func (self *storageBackCompare) gitPart(ctx context.Context, part *storageBackPa
 	if repoId, held := self.record.Made[self.record.madeKey(part)]; held && self.names[repoId] != "" {
 		part.As = self.names[repoId]
 	}
-	readerIds, err := storageBackReaders(self.source.state, *part.SourceId, self.own, self.apart, self.sidecarId, self.sidecar.clock.Now())
+	readerIds, err := self.readers(self.source.state, *part.SourceId)
 	if err != nil {
 		return nil, err
 	}
@@ -433,7 +444,7 @@ func (self *storageBackCompare) takeoutAgainst(part *storageBackPart) (*storageB
 			}
 		}
 	}
-	readerIds, err := storageBackReaders(from, presentId, self.own, self.apart, self.sidecarId, self.sidecar.clock.Now())
+	readerIds, err := self.readers(from, presentId)
 	return against, len(readerIds) != 0, err
 }
 
