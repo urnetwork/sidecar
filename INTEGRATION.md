@@ -3401,7 +3401,7 @@ December.
 | 34, 40 | May a phone alone approve an act that reaches out? | Taken: no, but for mail's private calls (3). So Get of an import, and a listen on or a send to another network's name, need a second device. **Owner**: allow more or keep it | QD-2025; [IMP-1](#imp-1), [WEB-3](#web-3) |
 | 35 | Does a phone keep the rows of its newest configuration bases? | Taken: yes, within the 1 MiB its entries are held to, on every kind of network | DESIGN §7.9's retain row; [DAY-3](#day-3) |
 | 37 | Where does a mail draft live? | Taken: in the app's memory alone, until AN-74 names a store | DESIGN §18.5, DESIGN-UI's AN-74; [NOTICE-12](#notice-12) |
-| 38 | Does ur.io show its two rows for personal readers? | Hidden. **Owner**: approve their words | [FL-10](#fl-10) |
+| 38 | Does ur.io show its two rows for personal readers? | Yes, with the words as they stand (owner, 2026-12-26), since tests show that TEE only and a Team's floor close both routes. Putting the page online stays the owner's own act | [FL-4](#fl-4), [FL-10](#fl-10); mmm's `5ef310226` |
 | 39 | May a provider's first return packets be readable to the relay? | As on main today: a provider in opportunistic mode sends a few before it seals. **Owner**: decide whether providers hold them back, since it changes how every provider sends | connect's `OpportunisticEstablishHold` |
 | 41 | How does a redaction's flag reach a Team's admins? | Taken: as an `ApprovalDelivery`, the statement a member's device seals to another member's (DESIGN-COMPUTE §37.21) | QD-2051; [SCRUB-14](#scrub-14) |
 | 42 | Who pays from the terminal on Community, and on Pro with its store at home? | Taken: the owner's own browser sign-in, with one consent for each act. Other devices read the balance and the plans | DESIGN-COMPUTE §14.3 |
@@ -3414,7 +3414,7 @@ December.
 | 50 | Can a repo that the moving device doesn't administer come home after the plan ended? | Taken: no. The move names it and says why, and it stays readable | DESIGN §11.13.1; [HOME-4](#home-4) |
 | 51 | Who finishes a store's move when the device that drives it is lost? | Another Owner's device, after a waiting time, 72 h as the design proposes it, and that Owner's own confirmation (owner, 194). **Not built**: until it is, nobody can finish the move, the old store takes no more changes, and a repo that had already arrived can be read only on the lost device and from other devices' copies (198) | DESIGN §11.13.1, D-EVS-83; [HOME-4](#home-4), [HOME-7](#home-7) |
 | 53 | What of the tests that no plan named? | Taken: each was planned, folded into a planned test or kept as a live leg. None was removed because it fails | section 11 |
-| 54 | What does the daily `git lfs prune` keep? (replaces 43) | Taken: more than decision 162 says, also what a branch or tag needed when the 30 days began. **Owner**: confirm | DESIGN §11.11, D-EVS-41 |
+| 54 | What does the daily `git lfs prune` keep? (replaces 43) | Taken: more than decision 162 says, also what a branch or tag needed when the 30 days began. Confirmed by the owner, 2026-12-26 | DESIGN §11.11, D-EVS-41 |
 | 55 | Who tells the other devices how a store's move goes on? | Taken: the old holder, whom they go on asking until it says that the move is done | DESIGN §11.13.1; [HOME-4](#home-4) |
 | 56 | Who administers a Team's record? | An Owner's or Admin's device, by its role. The first answer, only its creator and those named one by one, was replaced when that was built | DESIGN §8.8, RECORD.md |
 | 57 | How soon does a device try a holder again after a long sleep? | Taken: after 1 s and then at steps up to 30 s while a person waits, else on the long schedule | DESIGN §9.9, §5.4 |
@@ -3437,7 +3437,7 @@ December.
 | 75 | Can a relay drop a sealed message and write its receipt itself? (replaces 71) | Not between two devices of this branch, whose receipts of sealed messages go sealed. With any older device, yes, as on main. Today's apps get the repair in a release of its own first (owner, 195). **Owner**: read it before connect is pushed (192) | DESIGN §6.3; connect's `transfer_sealed_receipts.go`, on its `sidecar` branch alone |
 | 76 | How soon do devices talk again after an outage? | Taken: the daemon dials when the system says that the network changed, and a device with a just verified session with the holder dials it at once | DESIGN §5.4, §9.9 |
 | 77 | Does a removed device go on keeping an enclave? | Taken: no. Every device reads its card so at once, and the next write of the settings clears the name | DESIGN-COMPUTE §11.7, QD-1990 |
-| 78 | May a Team have two directories, and who files the next one once it is deleted? | Taken: one at a time, and only a person files the next, with `ur admin directory new`. Who made it has no right of its own by that. **Owner**: confirm, since it narrows owner decision 171 | DESIGN §7.5, D-TEAM-28 |
+| 78 | May a Team have two directories, and who files the next one once it is deleted? | Taken: one at a time, and only a person files the next, with `ur admin directory new`. Who made it has no right of its own by that. Confirmed by the owner, 2026-12-26, which narrows owner decision 171 | DESIGN §7.5, D-TEAM-28 |
 | 79 | What ends with a person whose identity provider ends their access? | Taken: every invitation made before that they could still accept, an Owner's too; one made after stands. A SCIM group replaced with null members is emptied | DESIGN §7.6 |
 | 80 | What does a payment do whose plan has ended by the time its word comes? | Taken: it credits its money and records no plan. A Team's month from a store, given back after its refund, is whole where its grant was already deleted | DESIGN-COMPUTE §48.6, DESIGN §20.9 |
 | 81 | When does an enclave's create whose answer was lost count as lost? | Taken: 10 minutes after it failed, once the provider's list shows no such machine | DESIGN-COMPUTE §11.6 |
@@ -3519,7 +3519,7 @@ December.
 | 160 | May a file change in the state folder while a dry run of the uninstall is watched? | Taken: only one that a running daemon is writing, in `tmp/`. Where the daemon is stopped a new one still fails the case | the server's `20ce7feb1`; [UPD-12](#upd-12), [INST-17](#inst-17) |
 | 161 | What of a write by a person, an approval or an agent's tool that the vault's other writers overtook at every plan? | Taken: it starts over up to 8 times (`EvsSettings.PushOvertakenCount`), held to the versions its first plan found, so it never replaces another writer's version. A read whose failure would end its caller is made again too, at most 4 times | `31f357083`, `2ce766677`, `8b246702a`; [PROG-3](#prog-3) |
 | 162 | What does an import do that is typed again right after Ctrl-C stopped it? | Taken: it waits until the stopped one has ended and goes on with it. Beside one that still runs it is refused, as before | `b32e567fe`; [STORE-3](#store-3) |
-| 163 | What does an overtaken read or renewal change in a session's claim? | Taken: nothing for another device that waits, whose 90 s go on through a read that others overtook. A run whose store's holder came back, but whose renewals others overtook, gets one new term from the first such renewal and ends with it. **Owner**: confirm, since it adds a case to 2 | `6597a6cf5`, `455cb6a04`; QD-2094 |
+| 163 | What does an overtaken read or renewal change in a session's claim? | Taken: nothing for another device that waits, whose 90 s go on through a read that others overtook. A run whose store's holder came back, but whose renewals others overtook, gets one new term from the first such renewal and ends with it. Confirmed by the owner, 2026-12-26; it adds a case to 2 | `6597a6cf5`, `455cb6a04`; QD-2094 |
 | 164 | How soon does a device form the group of its enclave's new agent repo again? | Taken: after 200 ms, then twice as long each time up to 3 s (`AgentRepoFormMaxWait`), over the same 12 s as before. A 404 that gkm still holds from the first look no longer ends a try | `5ccd34b37`; DESIGN-COMPUTE §16.6, [HIMP-7](#himp-7) |
 | 165 | Which three allowances did the tests' own harness get? | Taken: the schedule driver counts a wait for an answer over HTTP, from Postgres or from Redis as work, not as a block. STORE-2's folder case expects the one log line of a handshake that its own restart cut, once at most. A template case's Harness has as many work slots as its batch has agents | `6b0906898`, the server's `21c258d29` and `b1aed5c1b`; [STORE-2](#store-2), [HIMP-7](#himp-7), [TMPL-15](#tmpl-15) |
 | 166 | What of a queued change that evs refused only because others had moved an index file or a directory above it? | Taken: it waits and is planned again, however often, and no such round counts against it. A conflict on its own path still ends it and is told, and a path it was to create is held absent meanwhile. The agents merge makes such a copy again and never counts it as kept | `d4777faf3`, `cbc2a2b4a`, `7d12f5351`; DESIGN §11.11 |
@@ -3558,6 +3558,12 @@ December.
 | 199 | What does the rule of 187 leave open? | Two rare orders, in which two hosts of evs answer differently and two devices run one session until the holder's next renewal is answered. In one the holder's renewals went unanswered for most of its term, and then one host refuses while another still takes writes. In the other a host cannot read the list of unpaid networks for more than 30 s and goes by its old one, so a second device can take the session from 2 min after the payment. Taken: the second stays open for this release candidate too, since the only repair found would end the running agents of an unpaid network about 2 min into an outage of api, against the rule that a run goes on in a read-only store | `3db82b8e5`; QD-2094, DESIGN §11.9 |
 | 200 | Can a person see a message twice because the receiving app restarted? | Taken: yes, in one rare order, for this release candidate. The receiver had said "not delivered" of a message, its app restarts, and the new process delivers the message after all. The sender still hears "not delivered", and may send it again. To close it the two ends would have to name the receiving process as they connect, which changes what they tell each other and touches older apps, so it is a design decision of its own. **Not built** | connect's `transfer_sealed_receipts.go`; 75 |
 | 201 | How long does an app wait for the approval of an enclave's launch, start, stop or removal? | Taken: as long as the approval stands, 24 h (`ApprovalRequestTimeout`), or until the app is closed, as `ur` does. It gave up after 15 min and said that nothing had changed, though an approval given later still made the enclave, and a second plan could make a second one. This came after the build on which the full pass runs, so that pass does not judge it | the sdk's `0086592e3`; [ENC-1](#enc-1), [TIER-1](#tier-1) |
+| 208 | How long does the app or `ur` wait for the summary of a long conversation? | To its end (owner, 2026-12-26). It shows that the work goes on, and the person can stop it. It gave up after 30 s while the summary went on and was paid for | `harness.compact`; DESIGN-COMPUTE §34 |
+| 210 | When do the repos' main branches come into the sidecar branches? | After this work, as one piece of work by itself, and the four long passes of `tests/RUN-ALL.md` then run on the merged state (owner, 2026-12-26) | `tests/RUN-ALL.md` |
+| 213 | What do our payment logs keep of a refused card? | The kind of refusal and an identifier, never the payer's details (owner, 2026-12-26) | server's Stripe paths in `controller` |
+| 214 | May an Auditor get a role that takes a seat while no paid seat is free? | No, the change is refused (owner, 2026-12-26) | server's `model/team_seat_model.go`; DESIGN §20.4 |
+| 215 | Do a mail's words keep its sender off Block Wizard's cards? | Only where that mail passed the sender checks (owner, 2026-12-26) | `36f6e017d`; DESIGN §15.9.2, [BW-13](#bw-13) |
+| 216 | Who answers the points that were still open on 26 December 2026? | The recommended answer of each holds, nothing new is built for them now, and the owner may change any of them later (owner, 2026-12-26). The final report lists them | the owner's word, in no commit |
 
 ### 10.10 The tests
 
@@ -18605,7 +18611,9 @@ domain; a store's receipts; a sign-in code sender; a colleague she replied to, w
 opens; a categories' list.
 
 1. Block Wizard's batches over 60 days never show any of them, however much they send and however little she opens.
-2. A spammer imitating the bank from another domain does show, keyed by its own address.
+2. A spammer imitating the bank from another domain does show, keyed by its own address, also where the mail speaks of
+   an invoice or a security alert, since it fails the sender checks. Forged mail under the bank's own address makes no
+   card.
 
 **Holds**
 
@@ -18816,7 +18824,8 @@ Under TEE only, Claude Code on Dana's own Claude plan gets `model_refused` from 
 EVS); recorded harnesses; a fake of Anthropic's API that records each request; FakeInferenceProvider's TEE half.
 
 1. Dana turns on TEE only. In a Claude Code session started as `claude`, on her own plan, the session calls
-   `evs_read`, `mail_read` and `search`: each answers `model_refused`, naming TEE only and "Start it with ur claude".
+   `evs_read`, `mail_read` and `search`: each answers `model_refused`, naming TEE only and "Start it with ur claude". So
+   do the file and the message where the session attaches them as resources.
 2. `ur status` names the session, with the same fix.
 3. She starts Claude Code with `ur claude`. The same calls return the file, the message and the hits, and each of the
    session's model calls goes through the gateway to a TEE model.
@@ -19003,7 +19012,7 @@ outside: recorded harnesses, fakes of the labs' pages.
 
 *P2 · second pass, on M13a · stack (Node, headless) · from CO-112, UI-1, CO-52, CO-54*
 
-The Bot page's table and the security page's carry two more rows, each naming who reads and that TEE only stops it;
+The Bot page's table and the security page's carry two more rows, each naming who reads and that TEE only blocks it;
 the security page's ends with Create a team.
 
 **Who:** a headless browser on ur.io's Bot page and security page, built from the release's strings.
@@ -19011,7 +19020,7 @@ the security page's ends with Create a team.
 1. The Bot page's Where your words go lists On your device, In a TEE, Direct, Your own plans, Your own harnesses, Web
    search and URnetwork, in that order.
 2. Your own plans names OpenAI, xAI and Google, and Your own harnesses Anthropic, OpenAI, SpaceXSI, Google and GitHub;
-   each says TEE only stops it.
+   each says TEE only blocks it.
 3. The security page shows the same table, then Create a team.
 
 **Holds**
@@ -19022,7 +19031,8 @@ the security page's ends with Create a team.
 
 *Uses* services: api; outside: a headless browser.
 
-*In* `user_fl_test.go`, `TestE2eUserFl10`. *Builds on* DESIGN-COMPUTE §47.9 (D-FL-5, Q-FL-3), §47.10; DESIGN-UI.md the
+*In* `user_fl_test.go`, `TestE2eUserFl10`, and `user_fl_plan_test.go`, `TestE2eUserFl10Plans`, where TEE only blocks
+ChatGPT and Grok. *Builds on* DESIGN-COMPUTE §47.9 (D-FL-5, Q-FL-3), §47.10; DESIGN-UI.md the
 Bot page.
 
 #### TEE. Where TEE work runs: who holds the machine, and which seller and instance (second pass)
