@@ -270,7 +270,10 @@ func (self *evsPrefixWriterTest) journal(judge *evsPrefixJudge, kind EvsPrefixIg
 	// the event's own version of the path, as a mirror and a read both have it: one change is one unit
 	version, state := uint64(0), world.paths[path]
 	if kind == EvsPrefixIgnoredRemove {
-		version = state.removal.GetPathVersion()
+		// the path's last one, which stays known once the file was made again
+		for n := range state.removals {
+			version = max(version, n)
+		}
 	} else {
 		for n, each := range state.versions {
 			if each.commitVersion == commitVersion {
