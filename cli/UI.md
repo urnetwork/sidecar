@@ -274,8 +274,9 @@ ur devices refuse <sidecar_id>      takes one that waits, and that the person do
 - The computer that waits shows its own number: `ur login` prints it once the daemon has read the network's log, and `ur
   status` under the network until a device lets it in, each with who can do that. `ur login` waits at most 15 s for it.
   `ur connect --token` prints it on a terminal; with its output elsewhere it goes on at once.
-- Nothing tells a browser's page from a computer here, so it also names `ur approve browser <sidecar_id>`, which asks
-  with the page's own access.
+- A browser says in its own signed binding that it is one, and `ur approve` and `ur approve device` then say before the
+  yes what the code that the site sends to it can do. One that doesn't say so can't be told from a computer, so `ur
+  approve device` always names `ur approve browser <sidecar_id>` too, which asks with the page's own access.
 
 ## ur login --invite and ur admin members invite (§7.5)
 

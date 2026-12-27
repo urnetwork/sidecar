@@ -7,7 +7,9 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"slices"
 	"testing"
 	"time"
 
@@ -195,8 +197,9 @@ func TestPageChecksTakeTheBrowserBitAlone(t *testing.T) {
 	}
 }
 
-// Another device lets a browser in from the list of waiting devices: the browser's own binding says what it is, and the
-// admission carries it. A proposal that leaves the bit out is not taken for this device's.
+// Another device lets a browser in from the list of waiting devices, as an app and ur approve device do: the browser's own
+// binding says what it is, the item says so before the yes, the computer's unlock is asked as for any device, and the
+// admission carries the browser's bit and no other.
 func TestAWaitingBrowserIsAdmittedAsOne(t *testing.T) {
 	for _, browser := range []bool{true, false} {
 		world := newTestCleanupWorld(t, 100, nil)
@@ -207,8 +210,20 @@ func TestAWaitingBrowserIsAdmittedAsOne(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := running.DecideApproval(t.Context(), item, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
+		items, err := running.PendingApprovals()
+		if err != nil || !slices.ContainsFunc(items, func(each *SidecarApprovalItem) bool { return each.ApprovalId == item && each.Browser == browser }) {
+			t.Errorf("a browser %v: the items %+v %v", browser, items, err)
+		}
+		asked := []Id{}
+		ctx := withDeviceUnlock(t.Context(), func(ctx context.Context, running *Sidecar, device sidecarLetIn) error {
+			asked = append(asked, device.deviceId)
+			return nil
+		})
+		if err := running.DecideApproval(ctx, item, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
 			t.Fatal(err)
+		}
+		if !slices.Equal(asked, []Id{target}) {
+			t.Errorf("a browser %v: the unlock was asked for %v", browser, asked)
 		}
 		want := uint32(0)
 		if browser {
