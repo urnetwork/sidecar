@@ -661,6 +661,7 @@ func (self *mailRemoteReadResult) result(text string) (*MailReadResult, error) {
 type mailRemoteAliasCreateRequest struct {
 	LocalPart string `json:"local_part"`
 	Group     string `json:"group,omitempty"`
+	Agent     bool   `json:"agent,omitempty"`
 	EffectKey []byte `json:"effect_key"`
 }
 

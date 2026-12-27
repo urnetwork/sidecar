@@ -347,7 +347,7 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, ErrMailClientInvalid
 		}
 		act := &mailRemoteAct{kind: SidecarActionAliasCreate, effectKey: request.EffectKey}
-		lookup, err := self.CreateAlias(withMailRemoteAct(ctx, act), &MailAliasCreateArgs{LocalPart: request.LocalPart, Group: request.Group})
+		lookup, err := self.CreateAlias(withMailRemoteAct(ctx, act), &MailAliasCreateArgs{LocalPart: request.LocalPart, Group: request.Group, Agent: request.Agent})
 		self.noteRemoteServed()
 		if err != nil {
 			return nil, nil, err

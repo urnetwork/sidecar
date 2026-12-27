@@ -894,7 +894,7 @@ func (self *mailRemoteCall) createAlias(ctx context.Context, args *MailAliasCrea
 	}
 	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.LocalPart, AliasGroup: args.Group}
 	effect := &mailRemoteAliasEffect{call: self, name: MailRemoteCallAliasCreate, request: func(effectKey []byte) any {
-		return &mailRemoteAliasCreateRequest{LocalPart: args.LocalPart, Group: args.Group, EffectKey: effectKey}
+		return &mailRemoteAliasCreateRequest{LocalPart: args.LocalPart, Group: args.Group, Agent: args.Agent, EffectKey: effectKey}
 	}, made: func(ctx context.Context, effectKey []byte) error {
 		return self.madeAlias(ctx, canonical, effectKey)
 	}}
@@ -902,7 +902,8 @@ func (self *mailRemoteCall) createAlias(ctx context.Context, args *MailAliasCrea
 	if err != nil {
 		return nil, err
 	}
-	if effect.created == nil {
+	created := effect.created
+	if created == nil {
 		// a recorded outcome, its effect not run again: the receiver says whether what the use made still stands
 		if err := self.madeAlias(ctx, canonical, outcome.effectKey); err != nil {
 			return nil, err
@@ -911,14 +912,16 @@ func (self *mailRemoteCall) createAlias(ctx context.Context, args *MailAliasCrea
 		if err != nil {
 			return nil, err
 		}
-		for _, lookup := range lookups {
-			if strings.HasPrefix(lookup.Address, args.LocalPart+"@") {
-				return lookup, nil
-			}
+		at := slices.IndexFunc(lookups, func(lookup *MailAddressLookup) bool { return strings.HasPrefix(lookup.Address, args.LocalPart+"@") })
+		if at < 0 {
+			return nil, ErrMailConfigUncertain
 		}
-		return nil, ErrMailConfigUncertain
+		created = lookups[at]
 	}
-	return effect.created, nil
+	if args.Agent {
+		return mailAgentAddressOf(created)
+	}
+	return created, nil
 }
 
 // Whether the address a recorded use of canonical made still stands at the receiver: ErrMailConfigNotMade where it

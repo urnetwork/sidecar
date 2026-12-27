@@ -1485,6 +1485,8 @@ type MailAliasCreateArgs struct {
 	// A group address this mailcfg holds, whose repo the alias delivers to, for mail_alias_create's group; empty
 	// delivers to this device's member's mailbox.
 	Group string
+	// The address is an agent's own, LocalPart its name (CreateAgentAddress): never beside Group.
+	Agent bool
 	// What the outward action carries to the gate (I-8).
 	Action MailConfigActionArgs
 }
@@ -1495,6 +1497,9 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 	if args == nil {
 		return nil, fmt.Errorf("%w: no alias", ErrMailClientInvalid)
 	}
+	if args.Agent && args.Group != "" {
+		return nil, fmt.Errorf("%w: an agent's address in a group", ErrMailClientInvalid)
+	}
 	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
 		return nil, err
 	}
@@ -1503,6 +1508,9 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 			return nil, err
 		}
 		return remote.createAlias(ctx, args)
+	}
+	if args.Agent {
+		return self.CreateAgentAddress(ctx, &MailAgentAddressArgs{Agent: args.LocalPart, Action: args.Action})
 	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
@@ -1563,27 +1571,25 @@ func (self *MailClient) deleteAlias(ctx context.Context, localPart string, expec
 type MailAgentAddressArgs struct {
 	// The agent's name, the address's local part: <agent>@<net>.<root>.
 	Agent string
-	// The member who sponsors the agent, whose mailbox the address delivers to (§15.8's agent row).
+	// The member who sponsors the agent, whose mailbox the address delivers to (§15.8's agent row); zero for this
+	// device's own.
 	SponsorMemberId Id
 	Action          MailConfigActionArgs
 }
 
-// An agent's address, made at its registration in its sponsor's mailbox ([R:product] §2.2 N2): an outward action as
-// an alias is.
+// An agent's address, made in its sponsor's mailbox once a person decides on it (§15.8's agent row; 1593): an outward
+// action as an alias is, and removed as one (DeleteAlias). The agent's mail is the sponsor's to read, and is untrusted
+// input to the agent as any mail is. ErrMailConfigAddressTaken where the name is another address of the network.
 func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentAddressArgs) (*MailAddressLookup, error) {
-	if args == nil || args.SponsorMemberId == (Id{}) {
-		return nil, fmt.Errorf("%w: no agent or sponsor", ErrMailClientInvalid)
+	if args == nil {
+		return nil, fmt.Errorf("%w: no agent", ErrMailClientInvalid)
 	}
 	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
 		return nil, err
 	}
-	repos, _, err := self.mailRepos()
+	mailboxId, err := self.sponsorMailboxId(args.SponsorMemberId)
 	if err != nil {
 		return nil, err
-	}
-	mailboxId, ok := repos.Mailbox(args.SponsorMemberId)
-	if !ok {
-		return nil, ErrMailNoMailbox
 	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
@@ -1595,7 +1601,35 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 		MailboxRepoId: mailboxId,
 		Action:        args.Action,
 	})
-	return lookup, self.rulesRefusal(err)
+	if err != nil {
+		return nil, self.rulesRefusal(err)
+	}
+	return mailAgentAddressOf(lookup)
+}
+
+// The mailbox of memberId, a zero one this device's own member.
+func (self *MailClient) sponsorMailboxId(memberId Id) (Id, error) {
+	if memberId == (Id{}) {
+		return self.mailboxId()
+	}
+	repos, _, err := self.mailRepos()
+	if err != nil {
+		return Id{}, err
+	}
+	mailboxId, ok := repos.Mailbox(memberId)
+	if !ok {
+		return Id{}, ErrMailNoMailbox
+	}
+	return mailboxId, nil
+}
+
+// lookup as an agent's address: ErrMailConfigAddressTaken where the use that a decision let run before made the person's
+// own address of that name, since the action names the address and not whose it is.
+func mailAgentAddressOf(lookup *MailAddressLookup) (*MailAddressLookup, error) {
+	if lookup.Kind != protocol.MailAddressKind_MAIL_ADDRESS_AGENT {
+		return nil, ErrMailConfigAddressTaken
+	}
+	return lookup, nil
 }
 
 // A group's creation on a device paired with the Community receiver (the file header's remote row), which a paired
