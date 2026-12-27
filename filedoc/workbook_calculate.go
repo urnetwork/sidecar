@@ -30,7 +30,14 @@ type formulaGraph struct {
 	// by a sheet and a column, what reads a range that has it. A range over many columns is in wide
 	columns map[cellKey][]*areaReaders
 	wide    []*areaReaders
+	// how many places columns has. Past wideLinkCount every range is in wide
+	linkCount int
 }
+
+const wideLinkCount = 4000000
+
+// How many pieces a formula's tree has where every formula that a file may have is there. A piece takes some 150 bytes.
+const formulaPieceCount = 12
 
 type areaReaders struct {
 	area    gridArea
@@ -115,17 +122,27 @@ func (self *Workbook) tree(formula *sheetFormula) *formulaNode {
 	if formula.isRead {
 		return formula.node
 	}
-	formula.isRead = true
 	if formula.isArray {
+		formula.isRead = true
 		return nil
 	}
-	depth := 0
+	if self.pieceCount > formulaPieceCount*self.limits.FormulaCount {
+		self.isCut, self.isLost = true, true
+		return nil
+	}
+	formula.isRead = true
+	depth, nameByteCount := 0, 0
 	var names func(name string) *formulaNode
 	names = func(name string) *formulaNode {
 		text, ok := self.names[name]
 		if !ok {
 			return nil
 		}
+		// names that each have the next many times would grow without an end
+		if nameByteCount+len(text) > 2*formulaByteCount {
+			return &formulaNode{kind: nodeKept}
+		}
+		nameByteCount += len(text) + 1
 		if depth += 1; depth > 8 {
 			depth -= 1
 			return &formulaNode{kind: nodeKept}
@@ -150,13 +167,16 @@ func (self *Workbook) tree(formula *sheetFormula) *formulaNode {
 	}
 	if node, ok := parseFormula(formula.text, names); ok {
 		formula.node = node
+		formula.pieceCount = node.count()
 	}
+	formula.pieceCount += nameByteCount / 4
 	return formula.node
 }
 
 func (self *formulaGraph) add(book *Workbook, key cellKey, formula *sheetFormula) {
 	reader := formulaReader{key: key, formula: formula}
 	node := book.tree(formula)
+	book.pieceCount += formula.pieceCount
 	if node == nil {
 		// what it reads is still known where its pieces are
 		if formula.isArray {
@@ -192,9 +212,10 @@ func (self *formulaGraph) add(book *Workbook, key cellKey, formula *sheetFormula
 		if readers == nil {
 			readers = &areaReaders{area: area}
 			self.areas[area] = readers
-			if area.columnCount() > 64 {
+			if area.columnCount() > 64 || self.linkCount > wideLinkCount {
 				self.wide = append(self.wide, readers)
 			} else {
+				self.linkCount += area.columnCount()
 				for column := area.column; column <= area.lastColumn; column += 1 {
 					key := keyOf(sheet, 0, column)
 					self.columns[key] = append(self.columns[key], readers)
@@ -237,6 +258,7 @@ func (self *Workbook) graphOf() *formulaGraph {
 	if self.graph != nil {
 		return self.graph
 	}
+	self.pieceCount = 0
 	self.graph = &formulaGraph{cells: map[cellKey][]formulaReader{}, areas: map[gridArea]*areaReaders{}, columns: map[cellKey][]*areaReaders{}}
 	for _, one := range self.sheets {
 		one.eachCell(func(row *sheetRow, cell *sheetCell) {

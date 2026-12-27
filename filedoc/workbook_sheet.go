@@ -107,9 +107,10 @@ type sheetFormula struct {
 	isArray bool
 	// the element in the sheet's data, for a cell whose result alone changed
 	rawStart, rawEnd int
-	// the tree, once it was read
-	isRead bool
-	node   *formulaNode
+	// the tree, once it was read, and how much it is, names that weren't read too
+	isRead     bool
+	node       *formulaNode
+	pieceCount int
 }
 
 const xmlHead = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\r\n"
@@ -300,6 +301,14 @@ func (self *sheet) readRows(scanner *xmlScanner, book *Workbook) (xmlToken, erro
 			cell, err := self.readCell(scanner, token, index, nextColumn, book, shared)
 			if err != nil {
 				return token, err
+			}
+			// one text or formula of the file can stand in all of its cells
+			book.cellByteCount += int64(len(cell.value.text))
+			if cell.formula != nil {
+				book.cellByteCount += int64(len(cell.formula.text))
+			}
+			if book.cellByteCount > book.limits.TotalByteCount {
+				return token, openError(ReadOnlyTooLarge)
 			}
 			nextColumn = int(cell.column) + 1
 			row.cells = append(row.cells, cell)

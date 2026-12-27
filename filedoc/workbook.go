@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // One sheet, for a list of them.
@@ -42,6 +41,12 @@ type Workbook struct {
 	graph *formulaGraph
 	// the work of a calculation ran out: no result is known to be the current one
 	isLost bool
+	// how many pieces the trees of the graph have. Past formulaPieceCount for each formula that a file may have, the rest
+	// isn't read, and isCut says so for good
+	pieceCount int
+	isCut      bool
+	// the bytes of all cells' texts and formulas, each as often as cells have it
+	cellByteCount int64
 	// a calculation read a result that is from before a change
 	isOldRead bool
 	kept      []string
@@ -212,6 +217,9 @@ func (self *Workbook) readNames() error {
 			continue
 		}
 		end := bytes.IndexByte(data[token.end:], '<')
+		if end < 0 {
+			return errXml
+		}
 		tag := data[token.start:token.end]
 		name := strings.ToUpper(xmlAttribute(tag, "name"))
 		if xmlAttribute(tag, "localSheetId") == "" {
@@ -335,7 +343,9 @@ func (self *workbookStyles) read(pack *officePackage) error {
 		}
 		switch {
 		case inside == "numFmts" && name == "numFmt":
-			self.formats[xmlNumber(tag, "numFmtId", 0)] = xmlAttribute(tag, "formatCode")
+			if format := xmlAttribute(tag, "formatCode"); len(format) <= formatByteCount {
+				self.formats[xmlNumber(tag, "numFmtId", 0)] = format
+			}
 		case inside == "fonts" && name == "font":
 			self.fonts = append(self.fonts, workbookFont{})
 		case inside == "fonts" && len(self.fonts) > 0 && (name == "b" || name == "i"):
@@ -477,7 +487,8 @@ func (self *Workbook) sheet(id int) *sheet {
 // Whether sheets can be added, named and taken out.
 func (self *Workbook) CanChangeSheets() bool { return !self.isLocked }
 
-func (self *Workbook) Do(step *Step) error {
+func (self *Workbook) Do(step *Step) (err error) {
+	defer mend(&err)
 	if !textFits(step.Text) || step.Row < 0 || step.Column < 0 || step.Row >= gridRowMost || step.Column >= gridColumnMost {
 		return refused(RefusedValue)
 	}
@@ -487,7 +498,6 @@ func (self *Workbook) Do(step *Step) error {
 	undos := []func(){}
 	lost, graph := self.isLost, self.graph
 	byteCount := 0
-	var err error
 	switch step.Op {
 	case OpAddSheet:
 		err = self.addSheet(step, &undos)
@@ -516,7 +526,7 @@ func (self *Workbook) Do(step *Step) error {
 	}
 	undo := func() {
 		undoAll(undos)
-		self.isLost = lost
+		self.isLost = lost || self.isCut
 		self.graph = graph
 	}
 	if err != nil {
@@ -564,7 +574,7 @@ func (self *Workbook) typed(one *sheet, row int, column int, typed string, undos
 	if held := one.cell(row, column); held != nil {
 		cell.style = held.style
 	}
-	if utf8.RuneCountInString(typed) > 32767 {
+	if !fitsCell(typed) {
 		return cell, refused(RefusedTooLarge)
 	}
 	format := self.styles.format(int(cell.style))
@@ -907,7 +917,8 @@ func (self *Workbook) Search(words string, most int) []GridPlace {
 	return places
 }
 
-func (self *Workbook) Content() ([]byte, error) {
+func (self *Workbook) Content() (content []byte, err error) {
+	defer mend(&err)
 	if !self.IsChanged() {
 		return self.original, nil
 	}
