@@ -204,6 +204,9 @@ type evsWriteWorkingSetEvs struct {
 	refusals    [][]*evsTestRefusal
 	inFlight    int
 	maxInFlight int
+	// closed as the first segment PUT reaches the handler
+	came     chan struct{}
+	cameOnce sync.Once
 }
 
 func (self *evsWriteWorkingSetEvs) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -211,6 +214,7 @@ func (self *evsWriteWorkingSetEvs) ServeHTTP(writer http.ResponseWriter, request
 		self.server.ServeHTTP(writer, request)
 		return
 	}
+	self.cameOnce.Do(func() { close(self.came) })
 	self.stateLock.Lock()
 	self.inFlight += 1
 	self.maxInFlight = max(self.maxInFlight, self.inFlight)
@@ -286,7 +290,7 @@ func newEvsWriteWorkingSetWriter(t *testing.T) (*evsTestWriter, *evsWriteWorking
 	t.Helper()
 	world := newEvsTestWorld(t)
 	server := newEvsTestPushServer(t, world)
-	evs := &evsWriteWorkingSetEvs{t: t, server: server}
+	evs := &evsWriteWorkingSetEvs{t: t, server: server, came: make(chan struct{})}
 	gkm := newEvsTestWriteGkm()
 	store := newEvsWriteWorkingSetStore(t)
 	test := newEvsTestClient(t, evs, store.store)
@@ -499,7 +503,14 @@ func TestEvsSegmentUploadEndsOnALocalReadFailure(t *testing.T) {
 			}
 			segmentId, err := c.upload(t, writer, store)
 			if server != nil {
-				// the handler of a request cut short finishes on its own
+				// where the socket holds the whole body (linux), the call can end before the server has read the
+				// request, and Close drops a connection that has sent it none. The handler of a request cut short
+				// finishes on its own
+				select {
+				case <-evs.came:
+				case <-time.After(testScaled(30 * time.Second)):
+					t.Fatalf("%s: the PUT never came", name)
+				}
 				server.Close()
 			}
 			if !errors.Is(err, errEvsRawBodyUnread) || (c.want != nil && !errors.Is(err, c.want)) || !strings.Contains(fmt.Sprint(err), c.words) {
