@@ -67,6 +67,14 @@ type testComputeFencePlacement struct {
 var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	// §5.8, ATTEST-M11-01
 	"AttestationResult": {path: "protocol/attest.proto"},
+	// §57.9, an agents' enclave's ask about git on an outside host
+	"GitHostRequest":  {path: "protocol/git_host.proto"},
+	"GitHostRead":     {path: "protocol/git_host.proto"},
+	"GitHostSign":     {path: "protocol/git_host.proto"},
+	"GitHostAllow":    {path: "protocol/git_host.proto"},
+	"GitHostApproval": {path: "protocol/git_host.proto"},
+	"GitHostResult":   {path: "protocol/git_host.proto"},
+	"GitHostSetUp":    {path: "protocol/git_host.proto"},
 	// §6.6's header, INFER's (C-36)
 	"ComputeInferHeader": {path: "protocol/infer.proto"},
 	// §6.6.1, the catalog and its published tiers (QD-2125).
