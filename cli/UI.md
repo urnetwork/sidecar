@@ -298,7 +298,13 @@ ur approve login <code> [--network=<name>]      on another terminal of the perso
 ur devices                          the member's devices that are in, this one first, then the ones that wait
 ur approve device <sidecar_id>      lets in a phone or a computer of the same member that waits
 ur devices refuse <sidecar_id>      takes one that waits, and that the person doesn't know, off the list
+ur devices list [--search=<text>] [--connected] [--all]
+                                    every device of the network, as the apps' Manage devices lists them
 ```
+
+- `ur devices list` asks for the person's own sign-in on the terminal. The connected devices come first, then the last
+  signed in, 100 of them, below how many there are. `--all` goes on to the end. `--search` finds a text in a name, a
+  description or the system and model, whatever its case, or a whole client id.
 
 - A device that was set up and that no device let in yet is listed as `waits to be let in, set up <time>`, under the
   name it says it has. The server lists these for the member's own devices alone. Without the server the rest is listed
