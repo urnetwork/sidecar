@@ -3944,8 +3944,7 @@ A person adds their second device, checks the same number on both screens, and b
 
 - Before approval the laptop reads no config, accepts no inbound stream and is in no group. After one signature it
   reads the config and every repo its member holds.
-- A server-forged admission, KeyPackage or ReaderKey is refused, and so is a ReaderKey past its end or valid for over
-  7 days.
+- A server-forged admission or ReaderKey is refused, and so is a ReaderKey past its end or valid for over 7 days.
 - The login token is in no MCP result, environment or log.
 
 **Also:** The numbers differ: refusing leaves the laptop with nothing. A second machine uses the same login: it waits
@@ -4777,13 +4776,13 @@ A repo's owner gives a teammate access, they read the history and work in it, an
 
 **Holds**
 
-- Only Cleo's admitted devices get keys, each checked against the signed admission, and the tablet joins through the
-  next online writer.
+- Only Cleo's admitted devices get keys, each checked against the signed admission, and the tablet reads as soon
+  as any of the repo's devices is online.
 - After removal no new write is readable by any of Cleo's devices or agents. Writers hold until a new generation
   stands, and the first write to each file is a full checkpoint.
 - Cleo keeps what was already decrypted, and the app says so.
 
-**Also:** The server withholds a Welcome, replays an old KeyPackage or splits the group: refused or alarmed. Cleo's
+**Also:** The server withholds a delivery, replays an old ReaderKey or shows two generations: refused or alarmed. Cleo's
 agents sponsored by the team stay, reassigned.
 
 *Uses* sdk: `GetEvs`, `GetApprovals`, `GetDirectory`; CLI: `ur evs rekey`, `ur devices revoke`; MCP: `team_members`,

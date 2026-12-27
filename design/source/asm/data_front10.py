@@ -4328,6 +4328,55 @@ INDEX += [
 for _n, _note in ((345, ' In force again by @@OD:1593@@, with at most 1,024 sets.'), (415, ' In force again by @@OD:1593@@.'), (416, ' In force again by @@OD:1593@@.'), (559, ' In force again by @@OD:1593@@; a role may name an empty group.'), (586, ' Replaced by @@OD:1593@@: the rules are in the first launch.'), (4, ' *(Changed by @@OD:1515@@: a top-level sidecar is a device and counts in `concurrent_clients` like any other; `sidecar_clients` limits nothing.)*'), (786, ' *(Changed by @@OD:1515@@: the count stays for URnetwork’s own numbers and refuses nobody.)*'), (1151, ' What lasts passes too where the person started it (@@OD:1472@@).'), (1230, ' The network’s first recovery code needs none (@@OD:1475@@).'), (253, ' Changed by @@OD:1214@@: smtp-7 goes with the key sets.'), (266, ' Ended by @@OD:1214@@: the new proof has no key set.'), (433, ' Changed by @@OD:1214@@: the commitments become SHA-256’s.'), (435, ' Ended by @@OD:1214@@: the new proof has no ceremony.'), (821, ' Its answer on mail’s proofs is replaced by @@OD:1214@@.'), (53, ' Changed by @@OD:1593@@: the member’s own addresses can go on whole too.'), (280, ' Changed by @@OD:1593@@: a yes to one report to a sender’s provider approves the address for no other mail.'), (816, ' Its limit of what may hold the store is ended by @@OD:1593@@: any device of the network’s that runs `ur` or the desktop app can hold it, it can move between devices, and full copies take a lost holder’s place.'), (1188, ' The move home is built (@@OD:1593@@).'), (1203, ' The move home is built (@@OD:1593@@).'), (1265, ' Replaced by @@OD:1593@@: the compiler comes as a checked download.'), (1294, ' Changed by @@OD:1593@@: a third act, the start on another device.'), (1331, ' Changed by @@OD:1593@@: the Linux app has the page for using a passkey.'), (1385, ' Ended by @@OD:1585@@.'), (1443, ' Changed by @@OD:1593@@: a device of the person’s signs for a cloud computer.'), (1448, ' Changed by @@OD:1593@@: an enclave in the person’s own AWS account is named too, and the list signs Google’s endorsement once it is given and checked.'), (1473, ' Replaced by @@OD:1593@@: a storage takes in what another one holds.'), (1251, ' Changed by @@OD:1593@@: Windows on arm64 and Macs with Intel have an engine too.')):
     _i = [r[0] for r in INDEX].index(_n)
     INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+# Key deliveries alone (owner decision 1598): what earlier rows say of MLS ends there.
+_MOOT = {
+    1: (' Reversed by @@OD:610@@: v0 distributes keys by wraps alone, and MLS is Later.', ' Ended by @@OD:1598@@: every group key goes by deliveries, and there is no MLS.'),
+    43: ('', ' Ended by @@OD:1598@@.'),
+    44: ('', ' X-Wing stays, for every delivery; the suite’s number ended with MLS (@@OD:1598@@).'),
+    60: (' Reversed by @@OD:610@@ for v0: every reader holds wraps until MLS returns.', ' Ended by @@OD:1598@@ as far as it speaks of MLS: a repo has one group, and every reader holds deliveries.'),
+    113: ('', ' Since @@OD:1598@@ any holder delivers what a signed statement requires, and any writer rotates for it.'),
+    114: ('', ' Since @@OD:1598@@ member devices read the same way.'),
+    128: ('', ' Since @@OD:1598@@ that device delivers or rotates, and a recovery-admitted one reads by its recovery wrap.'),
+    144: (' Moot in v0 by @@OD:610@@: every member device reads by wraps.', ' Its “no cap” holds for every reader (@@OD:1598@@).'),
+    182: (' Moot in v0 by @@OD:610@@: the directory is read by wraps.', ' It is a group of its own, read by deliveries (@@OD:1598@@).'),
+    263: ('', ' Ended by @@OD:1598@@: the files left with MLS.'),
+    359: ('', ' It holds for the deliveries’ evidence (@@OD:1598@@).'),
+    361: (' Moot by @@OD:610@@ until MLS returns.', ' Ended by @@OD:1598@@.'),
+    362: ('', ' Ended by @@OD:1598@@: there are no epochs.'),
+    363: (' Moot by @@OD:610@@ until MLS returns.', ' Ended by @@OD:1598@@.'),
+    366: (' Moot by @@OD:610@@ until MLS returns.', ' Ended by @@OD:1598@@.'),
+    369: ('', ' It holds for a poisoned generation (@@OD:1598@@).'),
+    372: ('', ' Ended by @@OD:1598@@.'),
+    375: ('', ' Ended by @@OD:1598@@: there are no commits; a lost claim is drawn again.'),
+    542: ('', ' Ended by @@OD:1598@@.'),
+    610: ('', ' Made final by @@OD:1598@@: MLS does not come back.'),
+    627: ('', ' The rework is done: the four run on deliveries.'),
+}
+for _n, (_old, _note) in _MOOT.items():
+    _i = [r[0] for r in INDEX].index(_n)
+    _t = INDEX[_i][2]
+    assert _t.count(_old) == 1 or not _old, _n
+    INDEX[_i] = (_n, INDEX[_i][1], (_t.replace(_old, '') if _old else _t) + _note)
+for _a, _b in [('gkm sees only encrypted MLS handshake data plus small headers', 'gkm sees only wrapped keys plus small headers')]:
+    assert DIRECTIVE.count(_a) == 1
+    DIRECTIVE = DIRECTIVE.replace(_a, _b)
+assert RULES.count('New pieces, the MLS implementation included, live') == 1
+RULES = RULES.replace('New pieces, the MLS implementation included, live', 'New pieces live')
+assert DECISIONS_INTRO.count('and MLS set aside for Later, every group key going by wraps in v0 (610), ') == 1
+DECISIONS_INTRO = DECISIONS_INTRO.replace('and MLS set aside for Later, every group key going by wraps in v0 (610), ',
+    'and MLS set aside, every group key going by wraps (610, final since 1598), ')
+assert HOW.count('KF1-KF7 (MLS flows, §10.7)') == 1
+HOW = HOW.replace('KF1-KF7 (MLS flows, §10.7)', 'KF1-KF7 (key flows, §10.7)')
+_ix = [r[0] for r in X_ROWS].index('X12')
+_x = X_ROWS[_ix]
+X_ROWS[_ix] = ('X12', 'How do a repo’s keys reach its readers, does v0 ship MLS, what do "GKM" and "one session key stored in GKM" mean, and what does gkm see?',
+               'Every group key goes by §10.5’s deliveries, and there is no MLS (@@OD:1598@@, after @@OD:610@@ and @@OD:1@@): one group per '
+               'evs repo, each generation’s key wrapped with X-Wing (@@OD:44@@) to every reader, member device or agent (@@OD:114@@), '
+               'by statements that carry both signatures (@@OD:821@@), unaudited and disclosed (@@OD:99@@, @@OD:119@@). GKM is the store '
+               'of wrapped, laddered generations in the file cluster (@@OD:59@@), and gkm sees 10.6’s rows: ciphertext, group id, '
+               'generation, sizes and sidecar ids, never a key (@@OD:115@@).') + tuple(_x[3:])
+_ix = [r[0] for r in PEER].index('Q-KEYS-11')
+PEER[_ix] = ('Q-KEYS-11', PEER[_ix][1], '(a): 30 days, then until every device had read them; since @@OD:1598@@ there are none') + tuple(PEER[_ix][3:])
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
 _i = [r[0] for r in INDEX].index(816)

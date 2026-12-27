@@ -60,10 +60,8 @@ free:                                   # pro: and team: carry the same sidecar:
                                         # freeing their admissions (§7.10, §18.8), and from 90% of the cap
                                         # admins' devices list members' older page Workers to revoke
                                         # (§7.10's cleanup row); ~2,000 members at ~2.5
-                                        # each fill a Team's 5,000 (§16.11); the first 1,000 live member
-                                        # devices by §7.9's rank are the MLS leaves of the config group and
-                                        # the team directory's, later ones and agents read both by wraps
-                                        # (D-KEYS-2, D-KEYS-23; owner decisions 114, 144, 182)
+                                        # each fill a Team's 5,000 (§16.11); every one reads the
+                                        # config and the directory by wraps (D-KEYS-2, D-KEYS-23)
     config_statements_per_min: 60       # §7.9's authorization log appends, counted in {acl_<networkId>}q:
     config_statements_burst: 600        # 60 statements a minute in bursts to 600, every tier
     config_statements_per_day: 2000     # 2,000 / 2,000 / 20,000
