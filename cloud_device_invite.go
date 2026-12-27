@@ -1,8 +1,10 @@
 //go:build !ios_extension && !sidecar_http
 
 // The default cloud minter uses the enrolled sidecar's own API and proof signer (QD-1539, QD-2030).
-// It cannot select an owner, use count, tag or admission. A network indexer enclave's key has a route of its own, which the
-// server gives only for an enclave that it finds approved and let in (MintIndexerKey).
+// It cannot select an owner, use count, tag or admission. For the network's indexer enclave in the person's own cloud
+// account it names the enclave alone, whose two tags the server puts on the key for an Owner's or Admin's device (owner
+// decision 1628). A rented one's key has a route of its own, which the server gives only for an enclave that it finds
+// approved and let in (MintIndexerKey).
 
 package sidecar
 
@@ -22,6 +24,19 @@ func (self *cloudDeviceInviteMinter) MintCloudInvite(ctx context.Context, lifeti
 	args := struct {
 		DurationSeconds int64 `json:"duration_seconds"`
 	}{DurationSeconds: int64(lifetime / time.Second)}
+	return self.mint(ctx, "/sidecar/cloud-invite", "cloud_invite", lifetime, args)
+}
+
+// The one key of the network's indexer enclave in the person's own cloud account (CloudIndexerInviteMinter). It lets the
+// enclave in nowhere: the admission in the log does, or the opening of the storage on its disk, which a device signs.
+func (self *cloudDeviceInviteMinter) MintCloudIndexerInvite(ctx context.Context, lifetime time.Duration, enclaveId Id) (*AuthKey, error) {
+	if enclaveId == (Id{}) {
+		return nil, cloudRefusal(CloudCodeInvalid, "the indexer needs its enclave id")
+	}
+	args := struct {
+		DurationSeconds int64 `json:"duration_seconds"`
+		EnclaveId       Id    `json:"enclave_id"`
+	}{DurationSeconds: int64(lifetime / time.Second), EnclaveId: enclaveId}
 	return self.mint(ctx, "/sidecar/cloud-invite", "cloud_invite", lifetime, args)
 }
 

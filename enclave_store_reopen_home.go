@@ -39,8 +39,8 @@ var (
 	// this never stands for: CloudWizard.EnclaveStore says when it waits for it. One that the storage leaves starts in the
 	// ordinary way, let in by the log at the new holder.
 	ReopenEnclaveStore func(ctx context.Context, sidecar *Sidecar, stackId Id) error
-	// The stack of the enclave whose every start is admitted with tagId (EnclaveIdTagAtom), which is all that a log says of
-	// it. False where this device can't see one of the person's.
+	// The stack of the enclave that the log names by tagId (EnclaveIdTagAtom), false where this device can't see one of the
+	// person's.
 	enclaveHolderStackOf func(ctx context.Context, sidecar *Sidecar, tagId Id) (Id, bool, error)
 )
 

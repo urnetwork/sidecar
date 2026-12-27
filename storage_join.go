@@ -1006,6 +1006,9 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 	self.bringOwnPart(ctx)
 	self.storageJoinObserve()
 	self.storageJoinKeep()
+	if enclaveHolderPass != nil {
+		enclaveHolderPass(ctx, self)
+	}
 	if wait, waits := self.storageJoinServe(ctx, settings, device); waits {
 		// what waited for this device's own store needs no listener
 		self.takeLeftNamed(ctx)

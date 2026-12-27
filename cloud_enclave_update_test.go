@@ -144,9 +144,9 @@ type testCloudStillAdapter struct {
 	CloudVmRestarter
 }
 
-// No update of a stack that never finished, of the store's holder, on a cloud whose adapter cannot move a VM, or on a
-// Google SEV-SNP machine with no signed release to check it by; and
-// while one is under way the stack's other acts wait for it.
+// No update of a stack that never finished, of the store's holder from a device that may not open the store, on a cloud
+// whose adapter cannot move a VM, or on a Google SEV-SNP machine with no signed release to check it by; and while one is
+// under way the stack's other acts wait for it.
 func TestCloudEnclaveUpdateRefusals(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
 	wizard := world.currentWizard()
@@ -163,10 +163,12 @@ func TestCloudEnclaveUpdateRefusals(t *testing.T) {
 	newest := world.releaseImage()
 	network := wizard.network
 	wizard.network = &testCloudStoreKeeper{cloudWizardNetwork: network, holderId: *first.SidecarId}
-	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeHoldsStore {
-		t.Fatalf("the store's holder was updated: %v", err)
+	device := wizard.args.Sidecar
+	wizard.args.Sidecar = nil
+	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeNotOffered {
+		t.Fatalf("a device that follows no network updated the store's holder: %v", err)
 	}
-	wizard.network = network
+	wizard.args.Sidecar, wizard.network = device, network
 	wizard.args.Adapters[CloudGcp] = &testCloudStillAdapter{CloudAdapter: world.adapter, CloudVmDeleter: world.adapter, CloudVmRestarter: world.adapter}
 	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeNotOffered {
 		t.Fatalf("a cloud that moves no VM updated: %v", err)
@@ -382,7 +384,7 @@ func TestCloudEnclaveUpdateFindsAStoreThatCameMeanwhile(t *testing.T) {
 	world.adapter.signIn()
 	wizard := world.currentWizard()
 	network := wizard.network
-	wizard.network = &testCloudStoreArrives{cloudWizardNetwork: network, holderId: *first.SidecarId, clearCount: 1}
+	wizard.network = world.storeArrives(t, network, first)
 	refused, err := wizard.Update(t.Context(), first.StackId)
 	if CloudErrorCode(err) != CloudCodeHoldsStore || refused == nil || !cloudStackRecordsEqual(refused.Record, first) || world.adapter.count("make_next") != 0 {
 		t.Fatalf("the update of the store's new holder: %+v, %v", refused, err)

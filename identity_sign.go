@@ -135,6 +135,10 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 // The local domain for one authorization under verified presence.
 const humanInputPurpose = "human-input"
 
+// What an Owner's device signs, inside the person's confirmed act alone, so that a restarted enclave opens the disk that
+// holds the network's storage (enclave_store_reopen.go).
+const enclaveStoreReopenPurpose = "enclave-store-reopen"
+
 // §6.9's Signed over body, as signedType under purpose, by this sidecar's identity key, signer_id its sidecar_id and
 // key_id empty: the double signature, Ed25519 and ML-DSA-65, 3,373 bytes, its ML-DSA half hedged, so two signings of
 // one body differ and each verifies (owner decision 821). Refuses, before reading any key, a pair the identity key
@@ -155,6 +159,9 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 	expectedPurpose, ok := sidecarIdentitySignedPurpose(signedType)
 	if presenceVerified && signedType == bridge.SignedType_SIGNED_HUMAN_INPUT {
 		expectedPurpose, ok = humanInputPurpose, true
+	}
+	if presenceVerified && signedType == bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN {
+		expectedPurpose, ok = enclaveStoreReopenPurpose, true
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: the identity key signs no type %#x", ErrSidecarSignRefused, int32(signedType))

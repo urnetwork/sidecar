@@ -213,6 +213,8 @@ type CloudEnclaveVerified struct {
 	ClientId Id
 	// The matched profile's expires, ms since the epoch: the admission's not_after.
 	ProfileExpiresMs int64
+	// SHA-256 of the answer's one encoding, as the incarnation wrote it on its console.
+	EvidenceSha256 [sha256.Size]byte
 }
 
 // What NewCloudEnclaveProvider builds on.
@@ -377,7 +379,12 @@ func (self *CloudEnclaveProvider) check(ctx context.Context, args *CloudEnclaveV
 	if err != nil {
 		return nil, err
 	}
+	answerBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(answer)
+	if err != nil {
+		return nil, err
+	}
 	return &CloudEnclaveVerified{
+		EvidenceSha256:    sha256.Sum256(answerBytes),
 		Enclave:           enclave,
 		Bootstrap:         bytes.Clone(args.Bootstrap),
 		SidecarId:         args.Enrolled.SidecarId,
@@ -757,6 +764,8 @@ type CloudEnclaveBootstrapArgs struct {
 	// For a VM that starts again from its own boot disk, the B it last booted with, whose image B names again; nil names
 	// the newest.
 	Current []byte
+	// The start of an indexer enclave whose disk holds the network's storage already (enclave_store_reopen.go).
+	ReopensStore bool
 }
 
 // B for an incarnation in the person's own cloud and the nonce its evidence binds (§11.7's step 2 there): B names
@@ -776,7 +785,7 @@ func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) 
 	}
 	bootstrap, err := NewEnclaveBootstrap(&EnclaveBootstrapArgs{
 		EnclaveId: args.EnclaveId, Incarnation: max(args.Incarnation, 1), NetworkId: identity.NetworkId, Role: args.Role, ImageVersion: image.Version,
-		PayloadRootSha256: image.PayloadRootSha256, SidecarId: identity.SidecarId, Cloud: args.Cloud,
+		PayloadRootSha256: image.PayloadRootSha256, SidecarId: identity.SidecarId, Cloud: args.Cloud, ReopensStore: args.ReopensStore,
 	}, self.settings.Formats)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrCloudEnclaveInvalid, err)

@@ -65,17 +65,23 @@ func newTestEnclaveAdmitWorld(t *testing.T, owner bool, capabilities uint32) *te
 		world.device = testConfigDevice{sidecarId: identity.SidecarId, memberId: net.member, key: testConfigDeviceKey("admitting sponsor device")}
 		net.admitDevice(net.sponsorDevice, world.device, capabilities)
 	}
-	world.commands = &testEnclaveAdminCommands{answer: []byte(`{"auth_key_id":"x","auth_key":"` + testAuthKeyBearer() + `"}`)}
+	return world.withAdmitter(t)
+}
+
+// The world with its sidecar's admitter over the net's state at each read.
+func (self *testEnclaveAdmitWorld) withAdmitter(t *testing.T) *testEnclaveAdmitWorld {
+	t.Helper()
+	self.commands = &testEnclaveAdminCommands{answer: []byte(`{"auth_key_id":"x","auth_key":"` + testAuthKeyBearer() + `"}`)}
 	admitter, err := NewEnclaveAdmitter(&EnclaveAdmitterArgs{
-		Sidecar:       sidecar,
-		State:         func() (*ConfigState, error) { return net.log.State(), nil },
-		AdminCommands: world.commands,
+		Sidecar:       self.sidecar,
+		State:         func() (*ConfigState, error) { return self.net.log.State(), nil },
+		AdminCommands: self.commands,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.admitter = admitter
-	return world
+	self.admitter = admitter
+	return self
 }
 
 // B for the world's sidecar's network, made by it.
