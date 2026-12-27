@@ -96,7 +96,7 @@ func (self *programTemplateNative) place(ctx context.Context, repository string)
 		return programTemplatePlace{repoId: id}, nil
 	}
 	if !templateHostedName(repository) {
-		return programTemplatePlace{}, templateRefusal(nil, "Name a repository of yours by its id, or one on your git host by its owner and name, as in acme/api.")
+		return programTemplatePlace{}, templateRepositoryRefusal(nil, ProgramTemplateRefusedName, nil, "Name a repository of yours by its id, or one on your git host by its owner and name, as in acme/api.")
 	}
 	host, err := self.hosted(ctx, repository)
 	if err != nil {

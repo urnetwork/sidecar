@@ -257,7 +257,7 @@ func (self *programTemplateNative) TemplateOffer(ctx context.Context, owner Prog
 		return nil, err
 	}
 	if len(files) == 0 {
-		return nil, templateRefusal(nil, "The repository has no files yet.")
+		return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedEmpty, nil, "The repository has no files yet.")
 	}
 	offer := &ProgramTemplateOffer{Owner: owner, Repository: repository, Task: task, Base: tree.base, Files: files, Zone: cmp.Or(ProgramLocalZone(), "UTC"),
 		RunnerId: approved.RunnerId, Runner: approved.Runner, Model: approved.Model, ToolPins: templateToolPins(releaseTemplateTools(self.settings.TemplateToolPlatform)),
@@ -269,7 +269,7 @@ func (self *programTemplateNative) TemplateOffer(ctx context.Context, owner Prog
 	}
 	// as above; one on a git host is the connection's to write, which the enclave has from the person (CO-43)
 	if place.host == nil && offer.RunnerId != (Id{}) && !self.writes(place.repoId, offer.RunnerId) {
-		return nil, templateRefusal(nil, "%s can't write to this repository. Give it access as a writer first.", offer.Runner)
+		return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedEnclave, []string{offer.Runner}, "%s can't write to this repository. Give it access as a writer first.", offer.Runner)
 	}
 	if offer.Model == "" {
 		if offer.Model, err = self.model(ctx, task); err != nil {
@@ -453,7 +453,9 @@ func (self *programTemplateNativeGuest) Tool(ctx context.Context, name, version 
 		return nil, ProgramSha256{}, err
 	}
 	if !slices.Contains(self.used, tool) {
-		self.used, self.laid = append(self.used, tool), false
+		self.used = append(self.used, tool)
+		// one of the enclave's own is laid beside what stands
+		self.laid = self.laid && tool.image != nil
 	}
 	return artifact, digest, nil
 }
@@ -499,12 +501,17 @@ func (self *programTemplateNativeGuest) lay(ctx context.Context, check ProgramTe
 			return err
 		}
 	}
+	if tool.image != nil {
+		return self.native.tools.layImaged(ctx, self.sandbox, tool)
+	}
 	if !self.laid {
-		if err := self.native.tools.lay(ctx, self.sandbox, self.used); err != nil {
+		archived := slices.DeleteFunc(slices.Clone(self.used), func(used *ProgramTemplateTool) bool { return used.image != nil })
+		if err := self.native.tools.lay(ctx, self.sandbox, archived); err != nil {
 			return err
 		}
 		self.laid = true
 	}
+	self.sandbox.checked = nil
 	return nil
 }
 
