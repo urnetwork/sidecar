@@ -53,6 +53,8 @@ const (
 	smtpPreambleReasonDialer = "dialer_unknown"
 	// The network is out of sidecar.yml's smtpedge gate (D-OPS-10, R-SMTP-13).
 	smtpPreambleReasonDark = "dark"
+	// A message of the operator's own test network waits for the sending address it is to prove (test_sending_address.go).
+	smtpPreambleReasonTestAddress = "test_address"
 )
 
 // What the stream's listener knows of its dialer, from the ticket (§14.5): never from the sidecar.
@@ -105,6 +107,8 @@ type smtpPreambleHandler struct {
 	verifier sidecar.SmtpProofVerifier
 	issuer   *smtpIssuer
 	metrics  *smtpMetrics
+	// the operator's delivery test, nil where the store names no address (test_sending_address.go)
+	testAddresses SmtpTestSendingAddresses
 }
 
 // The preamble's version and field bounds, the first row (§14.5). A preamble that passes is returned
@@ -221,6 +225,10 @@ func (self *smtpPreambleHandler) decide(ctx context.Context, stream *smtpPreambl
 	if self.verifier == nil || !self.verifier.HoldsKeySet(preamble.GetProofKeySet()) {
 		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_KEYS, 0, smtpPreambleReasonKeys)
 	}
+	dialCtx, ready := self.testSendingContext(ctx, preamble.GetHeaderFromDomain(), preamble.GetMessageId())
+	if !ready {
+		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER, self.settings.GateRetryTimeout, smtpPreambleReasonTestAddress)
+	}
 
 	quota, err := self.quota.Reserve(ctx, &SmtpQuotaRequest{
 		NetworkId:        stream.NetworkId,
@@ -249,7 +257,7 @@ func (self *smtpPreambleHandler) decide(ctx context.Context, stream *smtpPreambl
 		self.quota.Release(ctx, reservation)
 	}
 
-	mx, code, retryAfter, reason := self.mx.connect(ctx, preamble.GetRecipientDomain(), gate.Limits)
+	mx, code, retryAfter, reason := self.mx.connect(dialCtx, preamble.GetRecipientDomain(), gate.Limits)
 	if code != protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK {
 		release()
 		return self.refuse(code, retryAfter, reason)
