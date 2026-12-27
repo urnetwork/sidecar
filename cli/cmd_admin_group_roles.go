@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -318,6 +319,9 @@ func (self *urCli) printGroupRoles(read *sidecar.DirectoryRoles) {
 				}
 				text += ". Not now: " + reason
 			}
+			if person.KeysUntilMillis != 0 {
+				text += ". They lose it " + urGroupRoleKeysText(person.KeysUntilMillis)
+			}
 			line("%s", text)
 		}
 	}
@@ -396,9 +400,18 @@ func urGroupRolesLosingLines(losing []*sidecar.DirectoryRolePerson) []string {
 			lines = append(lines, fmt.Sprintf("  %s, member %s: left the group and keeps the role until somebody takes it from them: %s", person.Email, person.MemberId, urGroupRoleReasonTexts[person.Reason]))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("  - %s, member %s: left the group, and loses the role at once", person.Email, person.MemberId))
+		loses := "loses the role at once"
+		if person.KeysUntilMillis != 0 {
+			loses = "loses the role " + urGroupRoleKeysText(person.KeysUntilMillis)
+		}
+		lines = append(lines, fmt.Sprintf("  - %s, member %s: left the group, and %s", person.Email, person.MemberId, loses))
 	}
 	return lines
+}
+
+// When somebody who left loses a role whose keys have to go to another device first.
+func urGroupRoleKeysText(untilMillis int64) string {
+	return "once a device that has the role's keys is on, and at the latest at " + time.UnixMilli(untilMillis).UTC().Format(time.RFC3339)
 }
 
 // Said before somebody is given, by hand, a role that follows a group.
@@ -406,7 +419,7 @@ func urFollowedGroupLines(group string) []string {
 	if group == "" {
 		return nil
 	}
-	return []string{"The role follows the group " + group + " at the sign-in provider. Whoever has left that group loses the role again within minutes: put them into the group first, or end the following by ur admin group-roles unfollow."}
+	return []string{"The role follows the group " + group + " at the sign-in provider. Whoever has left that group loses the role again, usually within minutes. An Admin, Billing admin or Auditor may keep it for up to a day. Put them into the group first, or end the following by ur admin group-roles unfollow."}
 }
 
 // What the change does, for the person who signs it.
