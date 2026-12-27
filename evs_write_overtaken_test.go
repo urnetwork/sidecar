@@ -277,12 +277,7 @@ func TestAnOvertakenWriteThatNamesNoVersionIsNotMadeOverAnothers(t *testing.T) {
 // would keep what a removal made again took away: the answer is a conflict naming the file, and its content stands.
 func TestADirectorysRemovalIsNotMadeOverAnothersVersionlessFile(t *testing.T) {
 	writer := newEvsTestWriter(t)
-	writer.server.format2 = true
 	other := writer.otherWriter(t, "racing writer")
-	for _, each := range []*evsTestWriter{writer, other} {
-		each.test.client.SetFormat2Source(func() bool { return true })
-		each.test.client.EnableFormat2Reader()
-	}
 	writer.seed(t)
 	put := func(each *evsTestWriter, content string) error {
 		_, err := each.repo.Write(t.Context(), &EvsWriteArgs{

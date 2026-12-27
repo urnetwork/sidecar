@@ -10,10 +10,11 @@
 //	order      a device takes its address by the first role it holds that has a range, so it is a list
 //	own        an id, which stays when the role is renamed, a name, and at least one of the group whose people hold it
 //	           and the tag whose devices do, each the document's own and in one role only
-//	built in   one of DESIGN §7.5's roles, once, with a range and nothing else
+//	built in   one of DESIGN §7.5's roles, once, with a range, a directory's group, or both
 //	range      <c>.<d>/<n>, the host bits of the network's /16, so that it stays when an admin renumbers: 18 to 28 bits,
 //	           aligned, in the lower /17 beside the services' 0.0/24, no two overlapping
-//	directory  the provider's group that the page compares the role's group with. Nothing follows it by itself
+//	directory  the group at the company's sign-in provider that the role follows. Nobody gets the role by it, and
+//	           somebody who leaves it loses the role where the log says so too (config_role_follow.go). Never Owner's
 //	rights     none: what a role lets its people manage is a signed statement of the Owners and Admins (config_rights.go)
 //
 // Two readers that disagree on whether a document is valid split the log, so nothing here depends on a Unicode table of
@@ -66,7 +67,7 @@ type AclOwnRole struct {
 	Tag       string `json:"tag,omitempty"`
 	Range     string `json:"range,omitempty"`
 	Directory string `json:"directory,omitempty"`
-	// A built-in role's name in place of the rest but Range.
+	// A built-in role's name in place of the rest but Range and Directory.
 	BuiltIn string `json:"built_in,omitempty"`
 }
 
@@ -360,14 +361,16 @@ func (self *aclPolicyReader) readRoles() ([]*AclOwnRole, error) {
 			return err
 		}
 		// no field reads as empty, so an empty one was left out
-		switch rest := (AclOwnRole{BuiltIn: role.BuiltIn, Range: role.Range}); {
-		case role.BuiltIn != "" && (*role != rest || role.Range == ""):
-			return self.refuse(aclPolicyRefusal("a built-in role takes a range and nothing else"))
+		switch rest := (AclOwnRole{BuiltIn: role.BuiltIn, Range: role.Range, Directory: role.Directory}); {
+		case role.BuiltIn != "" && (*role != rest || role.Range == "" && role.Directory == ""):
+			return self.refuse(aclPolicyRefusal("a built-in role takes a range, a directory's group, and nothing else"))
+		case role.BuiltIn != "" && role.Directory != "" && !ConfigRoleCanFollow(aclRoleBuiltIns[role.BuiltIn]):
+			return self.refuse(aclPolicyRefusal("a built-in role that follows no directory's group"))
 		case role.BuiltIn == "" && (role.Id == (Id{}) || role.Name == ""):
 			return self.refuse(aclPolicyRefusal("a role with no id or no name"))
 		case role.BuiltIn == "" && role.Group == "" && role.Tag == "":
 			return self.refuse(aclPolicyRefusal("a role of no group and no tag"))
-		case role.Directory != "" && role.Group == "":
+		case role.BuiltIn == "" && role.Directory != "" && role.Group == "":
 			return self.refuse(aclPolicyRefusal("a role with a directory's group and none of its own"))
 		}
 		roles = append(roles, role)

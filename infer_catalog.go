@@ -14,10 +14,10 @@
 // default. A name no entry answers is unknown; the parse alone never makes a name exist.
 //
 // The catalog shows only what this device may use, and says why not of the rest: a local entry the device lacks the
-// memory, a build or an accelerator for is listed unavailable with the reason, which Resolve answers with, and so is
-// an entry the person's or the network's limits refuse (Limit, Refuse); a platform with no engine build lists no
-// local entry at all, saying so (macOS on Intel, Windows on arm64; §6.5). A filter or floor that leaves no remote
-// entry usable keeps the local ones and says why no remote one is offered.
+// memory, the speed, a build or an accelerator for is listed unavailable with the reason, which Resolve answers with, and
+// so is an entry the person's or the network's limits refuse (Limit, Refuse); a platform with no engine build lists no
+// local entry at all, saying so (§6.5). A filter or floor that leaves no remote entry usable keeps the local ones and
+// says why no remote one is offered.
 //
 // Traps it keeps: no catalog holds two entries of one name, or one model twice, so a catalog that would is refused
 // whole; no remote entry calls itself local; and nothing here reads a disclosure's text, which CTRUST renders from the
@@ -112,38 +112,9 @@ const (
 	HarnessStrengthWeak   HarnessStrength = "weak"
 )
 
-// The two old spellings are confined to old signed rows and journal entries.
-type legacyHarnessStrength string
-
-// Refuse an empty or unknown value even when the legacy field is present only once.
-func (self *legacyHarnessStrength) UnmarshalJSON(data []byte) error {
-	var text string
-	if err := json.Unmarshal(data, &text); err != nil {
-		return err
-	}
-	if text != "guided" && text != "lean" {
-		return errors.New("unknown legacy harness strength")
-	}
-	*self = legacyHarnessStrength(text)
-	return nil
-}
-
-// A legacy row always named a measurement. New rows can omit the default, but cannot claim a different
-// strength without a measurement. A local release has no frontier mark.
-func inferHarnessStrength(strength HarnessStrength, measured bool, measuredOn string, frontier bool, legacy legacyHarnessStrength) (HarnessStrength, bool, bool) {
-	if legacy != "" {
-		if strength != "" || measured || measuredOn != "" || frontier {
-			return "", false, false
-		}
-		switch legacy {
-		case "lean":
-			return HarnessStrengthWeak, true, true
-		case "guided":
-			return HarnessStrengthStrong, true, true
-		default:
-			return "", false, false
-		}
-	}
+// A row can omit the default, but can't claim a different strength without a measurement. A local release has no frontier
+// mark.
+func inferHarnessStrength(strength HarnessStrength, measured bool, measuredOn string, frontier bool) (HarnessStrength, bool, bool) {
 	if measured {
 		if measuredOn != "" {
 			if _, err := time.Parse(time.DateOnly, measuredOn); err != nil {
@@ -227,6 +198,11 @@ type InferDeviceCapabilities struct {
 	MemoryByteCount int64 `json:"memory_byte_count"`
 	// Whether the memory is unified, shared by CPU and GPU, as on Apple silicon (§6.5's largest default).
 	UnifiedMemory bool `json:"unified_memory"`
+	// How fast its processor reads its memory, in bytes a second, as measured on it (infer_engine_speed.go); 0 when not
+	// measured, which finds no model too slow for it.
+	MemoryBytesPerSecond int64 `json:"memory_bytes_per_second,omitempty"`
+	// Whether it is an x86-64 processor without AVX, as some of 2020 still are; false where it wasn't looked for.
+	LacksAvx bool `json:"lacks_avx,omitempty"`
 	// What it can run a model on beyond its CPU, which every device has.
 	Accelerators []InferAccelerator `json:"accelerators"`
 }
@@ -396,7 +372,7 @@ type InferCatalogEntry struct {
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
-	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	// A signed measurement overrides the frontier default. A measurement may leave its day out.
 	Measured   bool   `json:"measured,omitempty"`
 	MeasuredOn string `json:"measured_on,omitempty"`
 	// Only the signed policy can mark a closed, top-tier model.
@@ -800,10 +776,10 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 }
 
 // The local view (§6.3, §6.5): manifest's models as this device sees them, each listed unavailable, with the reason,
-// where the device lacks the memory, a build for its platform or an accelerator the model runs on. A platform with no
-// engine build, one the manifest pins no engine for, a device whose platform is unknown, or a manifest with no model
-// lists no local entry, and LocalUnavailable says which. A manifest that is not whole is refused, however it was
-// made, with ErrInferManifestInvalid. A browser tab lists each model as one the person's computers run.
+// where the device lacks the memory, is too slow (infer_engine_speed.go), or has no build for its platform or no
+// accelerator the model runs on. A platform the manifest pins no engine for, a device whose platform is unknown, or a
+// manifest with no model lists no local entry, and LocalUnavailable says which. A manifest that is not whole is refused,
+// however it was made, with ErrInferManifestInvalid. A browser tab lists each model as one the person's computers run.
 func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabilities, settings *InferSettings) (*InferCatalog, error) {
 	if manifest == nil {
 		return nil, fmt.Errorf("%w: no manifest", ErrInferCatalogInvalid)
@@ -817,10 +793,8 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		localUnavailable = "this build's release manifest lists no local model"
 	case device == nil || device.Platform == "":
 		localUnavailable = "this device's platform is unknown"
-	case slices.Contains(inferUnbuiltPlatforms, device.Platform):
-		localUnavailable = "no local engine is built for " + device.Platform + ", which gets remote models only"
 	case device.Platform != inferBrowserPlatform && manifest.Engine(device.Platform) == nil:
-		localUnavailable = "this build pins no local engine for this device's platform"
+		localUnavailable = "no local engine is built for " + device.Platform + ", which gets remote models only"
 	}
 	if localUnavailable != "" {
 		catalog, err := newInferCatalog(nil, device, localUnavailable, settings)
@@ -863,6 +837,10 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		case !device.holdsMemory(model.MinMemoryByteCount, settings):
 			unavailable = fmt.Sprintf("it needs %.1f GiB of memory, and this device has %.1f GiB",
 				float64(model.MinMemoryByteCount)/inferGibByteCount, float64(device.MemoryByteCount)/inferGibByteCount)
+		case device.LacksAvx && manifest.Engine(device.Platform).NeedsAvx:
+			unavailable = "it needs a processor with AVX, which this device's lacks"
+		case device.tooSlowFor(model.DecodeByteCount, settings):
+			unavailable = device.tooSlowReason(model.DecodeByteCount)
 		case len(files) == 0:
 			unavailable = "no build of it serves this device's platform"
 		case !runnable:
@@ -875,7 +853,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 				decodeRates = append(decodeRates, rate)
 			}
 		}
-		strength, measured, _ := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, false, model.LegacyHarness)
+		strength, measured, _ := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, false)
 		// newInferCatalog copies each entry, so the catalog shares none of the manifest's slices
 		entries = append(entries, &InferCatalogEntry{
 			Family:          model.Family,

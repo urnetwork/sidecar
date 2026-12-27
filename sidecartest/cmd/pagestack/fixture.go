@@ -407,7 +407,7 @@ func (self *pagestackFixture) placeVault(view *sidecartest.FakeGkmAuthView) erro
 	}
 	if err := put(gkmservice.GkmEvsRepoKey(self.vaultRepoId), &protocol.EvsRepoObject{
 		RepoId: self.vaultRepoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: self.memberId.Bytes(),
-		State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat1, NetworkId: self.networkId.Bytes(),
+		State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2, NetworkId: self.networkId.Bytes(),
 	}); err != nil {
 		return err
 	}
@@ -784,7 +784,6 @@ func newPagestackEvsHost(ctx context.Context, host *sidecar.ServiceHost, fixture
 	evsHost.closers = append(evsHost.closers, hdd.Close)
 	uploads.Hdd = hdd
 	settings := evsservice.DefaultEvsSettings()
-	settings.InstanceFormat = sidecar.EvsRepoFormat1
 	// a push's batch flushes at once: a browser's writes arrive one at a time, and nothing here waits on a batch timer
 	settings.BatchFlushDelay = 0
 	evsHost.engine, err = evsservice.NewEvsEngine(ctx, host, settings, &evsservice.EvsEngineDeps{

@@ -351,9 +351,17 @@ func TestAgentsShareAndEnd(t *testing.T) {
 		t.Error("nobody of that name has access")
 	}
 
-	page.NotShown = sidecar.TeamAgentNotShownHarness
-	if code, _, _ := shared.run("y", "share", "build", "on"); code == urExitOk || shared.daemon.take(t, nil) != "" {
-		t.Error("one that can't be shared was shown")
+	// of another maker's harness a copy is shown, and the question says of what
+	page.HarnessName, page.Copied, page.Folder = "claude", true, "/work/build"
+	page.Copy = &sidecar.TeamAgentCopyMade{AgentId: sidecar.NewId(), FileCount: 7, LeftOutCount: 2}
+	if code, asked, printed := shared.run("y", "share", "build", "on"); code != urExitOk || shared.daemon.take(t, shown) != sidecar.DaemonMethodTeamAgentShow || shown.AgentId != page.AgentId ||
+		!strings.Contains(asked, "on a copy made now") || !strings.Contains(asked, "git tracks in /work/build") || !strings.Contains(asked, "doesn't use Claude Code") ||
+		!strings.Contains(printed, "copied files: 7") || !strings.Contains(printed, "a secret in them: 2") {
+		t.Errorf("exit %d, %s, %s", code, asked, printed)
+	}
+	page.Folder = ""
+	if _, asked, _ := shared.run("n", "share", "build", "on"); !strings.Contains(asked, "No files are copied") || shared.daemon.take(t, nil) != "" {
+		t.Errorf("a session with no folder: %s", asked)
 	}
 	page.NotShown = sidecar.TeamAgentNotShownClosed
 	if code, _, printed := shared.run("y", "share", "build", "on"); code == urExitOk || !strings.Contains(printed, "isn't open now") || shared.daemon.take(t, nil) != "" {

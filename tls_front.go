@@ -409,9 +409,9 @@ func newTlsFrontTarget(target *TlsFrontTarget) (*TlsFrontTarget, error) {
 		return nil, fmt.Errorf("%w: an ALPN id", errTlsFrontTarget)
 	case copied.MaxStreams < 1:
 		return nil, fmt.Errorf("%w: max_streams", errTlsFrontTarget)
-	case copied.SystemPublish != (copied.Name == tlsSystemPublishName || socketProgramShareName(copied.Name)):
+	case copied.SystemPublish != (copied.Name == tlsSystemPublishName || socketComponentHostName(copied.Name)):
 		// no other name takes the system publish's path (§13.9; DESIGN-COMPUTE §29.11)
-		return nil, fmt.Errorf("%w: the system publish is tls/443/mta-sts or a share host alone", errTlsFrontTarget)
+		return nil, fmt.Errorf("%w: the system publish is tls/443/mta-sts, a share host or an assistants' address alone", errTlsFrontTarget)
 	case copied.SystemPublish != (copied.Handler != nil):
 		return nil, fmt.Errorf("%w: a component handler serves the system publish alone", errTlsFrontTarget)
 	case copied.SystemPublish && (copied.AppMode != socketListenDefaultTlsAppMode || copied.LocalAddress != "" ||

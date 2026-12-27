@@ -10,7 +10,7 @@
 //	         before left, which this writer's own coverage row in the index says; and at Flush, before the device exits
 //	who      this device, for the streams it writes: its vault's, and a team record's or other ledger's where it writes
 //	         one. Another device's stream is its own writer's, and a backfill's where that one skips it
-//	not      outside §19.11's format2 gate; with the index off; a log whose payloads a private generation holds; and a
+//	not      with the index off; a log whose payloads a private generation holds; and a
 //	         vault some of whose history the person redacted, or whose redactions this device cannot read: a search
 //	         reads such a vault from this device's own copy alone (search_member_history.go), so an index would hold
 //	         words no search may show
@@ -332,7 +332,7 @@ func (self *recordIndexHost) buildStream(ctx context.Context, logId Id) (done bo
 	if auth := self.args.auth(); auth.Pin() == nil || !auth.Writes(logId, record.writer.sidecarId) || !auth.Reads(logId, record.writer.sidecarId) {
 		return false, false, nil
 	}
-	if !client.Format2Admitted() || record.reader.readLog(logId).payloadReserved {
+	if record.reader.readLog(logId).payloadReserved {
 		return false, false, nil
 	}
 	repo := client.Repo(logId)

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -74,6 +75,66 @@ func TestARoleIsChangedInABrowserOnlyWithThePersonsKey(t *testing.T) {
 	world.standing(world.running, world.network)
 	if role := client.State().Member(world.sam).GetRole(); role != bridge.MemberRole_MEMBER_ROLE_AUDITOR {
 		t.Errorf("the role is %s", role)
+	}
+}
+
+// A browser's removal of the only person who reads a group's mail, held as an app's is before the person's key, the server
+// or the log is asked, and done once they said yes to what is lost too (config_member_remove_browser.go).
+func TestABrowsersRemovalIsHeldForAnInboxsKeys(t *testing.T) {
+	world := newTestTeamAccessWorld(t)
+	inboxId := sidecar.NewId()
+	world.network.MustLand(world.network.Sign(world.samDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: world.network.Header(), RepoId: inboxId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP,
+	}))
+	client := world.standing(world.running, world.network)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	shown, err := world.running.PlanMemberRemoval(ctx, world.sam, "sam@team.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inboxes := shown.Plan.Inboxes; len(inboxes) != 1 || inboxes[0].RepoId != inboxId || !inboxes[0].Holds() {
+		t.Fatalf("the question names %d inboxes: %+v", len(inboxes), inboxes)
+	}
+	unsaid, plan := *shown, *shown.Plan
+	plan.Inboxes, unsaid.Plan = nil, &plan
+	if unsaid.Digest() == shown.Digest() {
+		t.Error("a removal that loses an inbox's keys has the digest of one that loses none")
+	}
+	asked, denied, said := 0, 0, ""
+	world.running.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck {
+		asked, said = asked+1, testSaveFactsText(step.Facts)
+		return nil
+	})
+	deny := func(ctx context.Context, statement []byte) error {
+		denied += 1
+		return nil
+	}
+	held := &sidecar.InboxKeysError{}
+	if _, err := world.running.RemoveMember(ctx, shown, nil, deny); !errors.As(err, &held) || len(held.Inboxes) != 1 || held.Inboxes[0].RepoId != inboxId {
+		t.Fatalf("the removal of an inbox's only reader: %v", err)
+	}
+	agreed := *shown
+	agreed.LoseInboxes = true
+	if asked != 0 || denied != 0 || agreed.Digest() != shown.Digest() {
+		t.Fatalf("a held removal asked for the key %d times and had the server deny %d times", asked, denied)
+	}
+	// the loss is agreed to, and the person's key is still asked for
+	if _, err := world.running.RemoveMember(ctx, &agreed, nil, deny); !errors.Is(err, sidecar.ErrSidecarActPresence) || asked != 1 || denied != 0 {
+		t.Fatalf("without the person's key, asked for %d times, the server denied %d times: %v", asked, denied, err)
+	}
+	// the page's word on the loss counts for nothing: the sheet names the inbox and what becomes of it
+	if !strings.Contains(said, "member="+world.sam.String()) || !strings.Contains(said, "inbox_keys="+sidecar.HarnessSaveWordInboxGroup+"\ninbox_keys="+inboxId.String()+"\ninbox_keys=") {
+		t.Errorf("the sheet says %q", said)
+	}
+	world.running.SetHarnessSavePresence(nil)
+	if _, err := world.running.RemoveMember(ctx, &agreed, nil, deny); err != nil || denied != 1 {
+		t.Fatalf("a removal by a person who read what is lost, the server denied %d times: %v", denied, err)
+	}
+	world.network.Sync()
+	world.standing(world.running, world.network)
+	if client.State().Member(world.sam) != nil {
+		t.Error("the person is still a member")
 	}
 }
 

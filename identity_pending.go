@@ -86,6 +86,8 @@ type sidecarPendingStatement struct {
 	// read back from the pending records, so an earlier post of it may have landed; false for an act's own statement
 	// on its first post
 	stored bool
+	// its act waits for the storage's device (withSidecarActWaits). In memory alone: one read back waits anyway
+	waits bool
 }
 
 // How many of its own landed statements the sidecar keeps in memory: far more than land between two reads of the log.
@@ -242,6 +244,11 @@ func (self *sidecarPendingStatement) endsAtLimit(apiErr *SidecarApiError) bool {
 	if apiErr.QuotaRefusal == nil || apiErr.QuotaRefusal.LimitKey != AclTlsEndpointsLimitKey {
 		return false
 	}
+	return self.activatesGrant()
+}
+
+// Whether the statement activates a grant.
+func (self *sidecarPendingStatement) activatesGrant() bool {
 	signed := &bridge.Signed{}
 	return proto.Unmarshal(self.signed, signed) == nil && bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_GRANT_ACTIVATE
 }
@@ -593,6 +600,10 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 			if dropErr := self.dropRefusedStatement(pending); dropErr != nil {
 				return nil, dropErr
 			}
+			if ownBundleAdmission(pending, self.currentIdentity()) {
+				// repostAdmission tells it
+				self.authKeyRefused.Store(true)
+			}
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActRefused, err)
 		}
 		if offline, ok := EvsHolderOfflineOf(err); ok {
@@ -726,9 +737,10 @@ func (self *Sidecar) dropStoreNamings(subjectId []byte) error {
 }
 
 // Whether a post that met the holder away keeps pending (the file header's holder rows): a revocation and every
-// statement of an act that signed one, a statement read back from the records, and one after the first of its act.
+// statement of an act that signed one, a statement read back from the records, one after the first of its act, and every
+// statement of an act that waits.
 func (self *Sidecar) keepsWhileAway(pending *sidecarPendingStatement) (bool, error) {
-	if pending.stored || (pending.act != nil && pending.act.index != 0) || pending.revokes() {
+	if pending.stored || pending.waits || (pending.act != nil && pending.act.index != 0) || pending.revokes() {
 		return true, nil
 	}
 	if pending.act == nil {
@@ -898,6 +910,27 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 			return fmt.Errorf("%w: a revocation is still pending: %w", ErrSidecarActPending, postErr)
 		}
 		return fmt.Errorf("%w: a revocation is still pending", ErrSidecarActPending)
+	}
+	return nil
+}
+
+// Where a grant's activation that this device signed is still pending, posts what is pending again, then answers an error
+// while one still is. After nil a grant of this device's that its log doesn't have won't come any more.
+func (self *Sidecar) postPendingGrants(ctx context.Context) error {
+	activates := func() (bool, error) {
+		pendings, err := self.pendingStatements()
+		return slices.ContainsFunc(pendings, (*sidecarPendingStatement).activatesGrant), err
+	}
+	if pending, err := activates(); err != nil || !pending {
+		return err
+	}
+	postErr := self.PostPendingStatements(ctx)
+	pending, err := activates()
+	if err != nil {
+		return err
+	}
+	if pending {
+		return errors.Join(fmt.Errorf("%w: a grant's activation is still pending", ErrSidecarActPending), postErr)
 	}
 	return nil
 }

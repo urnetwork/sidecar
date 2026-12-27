@@ -46,7 +46,7 @@ func (self *pushFixture) publishReadHold(heldIds ...DropScanId) sidecar.Id {
 // removes the tail from a public record. Path-qualified ranges can still serve its other staged object.
 func TestReadRecordWithholdsAStagedTailContainingAHeldSegment(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	availablePath, heldPath := checkTestPath("available"), checkTestPath("held")
 	fixture.commitStaged(availablePath, 0, 1, "previous", 1)
 	plan := fixture.plan()
@@ -231,7 +231,7 @@ func TestReadStreamRecordsElideOnlyTheListedEntry(t *testing.T) {
 func TestReadStreamsWithholdsStoredSegmentsAndSlots(t *testing.T) {
 	fixture := newPushFixture(t, nil)
 	fixture.putRepo(protocol.RepoKind_REPO_KIND_RECORD, protocol.EvsRepoState_EVS_REPO_ACTIVE)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	segments, err := fixture.host.Blobs.SegmentCluster()
 	if err != nil {
 		t.Fatal(err)

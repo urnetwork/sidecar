@@ -29,7 +29,7 @@
 // fail-open while a Team requires otherwise. Nothing here or in MCP sets record_required: an Owner or Admin does, with
 // ur admin settings.
 //
-// While Ingest.ModelCalls is on (§16.18; M6's, off by default), a user install of Claude Code also writes the
+// While Ingest.ModelCalls is on (§16.18; the default), a user install of Claude Code also writes the
 // exporter's settings for the daemon's telemetry listener (QD-822; mcp's harness_telemetry.go): the instance's
 // telemetry pair, Ingest.TelemetryTokenByteCount random bytes and a port the loopback interface has free, drawn here
 // at the first such install and sealed under <state>/harness/ by the write, then read back by every later one, so a
@@ -120,6 +120,17 @@ var urHarnessTelemetryPort = func() (int, error) {
 	}
 	defer listener.Close()
 	return listener.Addr().(*net.TCPAddr).Port, nil
+}
+
+// The environment a harness started from this terminal takes. A test replaces it.
+var urExporterEnvironment = func() map[string]string {
+	environment := map[string]string{}
+	for _, variable := range os.Environ() {
+		if name, value, ok := strings.Cut(variable, "="); ok {
+			environment[name] = value
+		}
+	}
+	return environment
 }
 
 // The instance's telemetry pair for an install: the one sealed under stateDirectory, else a fresh one, which the
@@ -362,7 +373,9 @@ func urPlanInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare
 	// the exporter's settings (QD-822): a user install's, of a harness that exports, while model calls are captured
 	exporterNote := ""
 	if !cli.container && cli.ingest.ModelCalls && !project && slices.Contains(mcp.HarnessNamesReleased(cli.ingest), harness) {
-		if mcp.HarnessExportsTelemetry(harness) {
+		if mcp.HarnessExportsTelemetry(harness) && mcp.HarnessExporterOwn(urExporterEnvironment()) {
+			exporterNote = mcp.HarnessTelemetryOwnNote + "\n"
+		} else if mcp.HarnessExportsTelemetry(harness) {
 			args.Telemetry, err = urHarnessTelemetry(cli.ingest, stateDirectory)
 			if err != nil {
 				return nil, err
@@ -383,6 +396,10 @@ func urPlanInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare
 	if err != nil {
 		gatewayInstall.undo(ctx, cli)
 		return nil, err
+	}
+
+	if plan.ExporterOwn {
+		exporterNote = mcp.HarnessTelemetryOwnNote + "\n"
 	}
 
 	changed, err := plan.Changed()

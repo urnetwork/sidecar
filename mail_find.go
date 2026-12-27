@@ -3,13 +3,14 @@
 // Search of the mail as Burner's page asks it (DESIGN-UI.md B5; §15.7, §16.10; D-MAIL-19, Q-UI-82), where the mail may
 // be another device's:
 //
-//	here      one search of this device's own engine over the mailbox and the member's groups, spam and trash left out,
-//	          its best hits in one answer. No other device is asked: what is typed here goes no further. Mail without an
+//	here      one search of this device's own engine over the mailbox and the member's groups, spam and trash left out
+//	          unless asked, its best hits in one answer. No other device is asked: what is typed here goes no further. Mail without an
 //	          index is found by its senders, subjects and first words, and the answer says what was left out (LeftOut)
 //	paired    the receiver runs that search and answers over the pairing, as it does for a list: bound to its own
 //	          member, whatever repos the request names. Neither end keeps what was typed, or logs it
 //	away      while the receiver is away, over what this device kept of its lists and messages (mail_remote_cache.go):
-//	          each word typed, as part of a word, in the sender, the subject or the text. Kept says that it was so
+//	          each word typed, as part of a word, in the sender, the subject, the address it came to or the text. Kept
+//	          says that it was so
 //
 // Safe for concurrent use.
 
@@ -20,6 +21,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -33,8 +36,14 @@ type MailFindArgs struct {
 	RepoIds []Id `json:"repo_ids,omitempty"`
 	// Unix ms, 0 for any time.
 	SinceMillis int64 `json:"since_ms,omitempty"`
+	UntilMillis int64 `json:"until_ms,omitempty"`
 	// The whole mailbox, and not the recent part alone.
 	Older bool `json:"older,omitempty"`
+	// Spam and Trash, which a search leaves out unless asked.
+	Spam  bool `json:"spam,omitempty"`
+	Trash bool `json:"trash,omitempty"`
+	// The most hits, 0 for as many as the settings allow, which more never passes.
+	Limit int `json:"limit,omitempty"`
 }
 
 // One message that matches.
@@ -67,14 +76,22 @@ type MailFindResult struct {
 // Whether a search has text to look for and is within the settings' bounds.
 func (self *MailFindSettings) argsValid(args *MailFindArgs) bool {
 	return args != nil && strings.TrimSpace(args.Text) != "" && len(args.Text) <= self.TextMaxByteCount && utf8.ValidString(args.Text) &&
-		len(args.RepoIds) <= self.RepoMaxCount && 0 <= args.SinceMillis
+		len(args.RepoIds) <= self.RepoMaxCount && 0 <= args.SinceMillis && 0 <= args.UntilMillis && 0 <= args.Limit
+}
+
+// The most hits that args' search answers.
+func (self *MailFindSettings) hitCount(args *MailFindArgs) int {
+	if 0 < args.Limit {
+		return min(args.Limit, self.MaxCount)
+	}
+	return self.MaxCount
 }
 
 // One search of the member's mail, wherever it is. ErrMailSearchInvalid for no text or too much, and
 // ErrMailSearchUnavailable where the device that has the mail has no engine.
 func (self *MailClient) Find(ctx context.Context, args *MailFindArgs) (*MailFindResult, error) {
 	if !self.findSettings().argsValid(args) {
-		return nil, ErrMailSearchInvalid
+		return nil, fmt.Errorf("%w: %w", ErrMailClientInvalid, ErrMailSearchInvalid)
 	}
 	remote, err := self.remoteFor(ctx)
 	if err != nil {
@@ -107,20 +124,23 @@ func (self *MailClient) findHere(ctx context.Context, args *MailFindArgs) (*Mail
 		result.Limited = result.Limited || len(args.RepoIds) != 0
 		return result, nil
 	}
-	request := &SearchRequest{Text: args.Text, Repos: repoIds, Scope: SearchLatest, Fuzzy: true, Remote: SearchRemoteOff, PageSize: min(settings.MaxCount, 50)}
+	request := &SearchRequest{Text: args.Text, Repos: repoIds, Scope: SearchLatest, Fuzzy: true, Remote: SearchRemoteOff, PageSize: min(settings.hitCount(args), 50),
+		IncludeSpam: args.Spam, IncludeTrash: args.Trash}
 	if args.Older {
 		request.Scope = SearchAll
 	}
 	if args.SinceMillis != 0 {
 		request.Since = time.UnixMilli(args.SinceMillis)
 	}
-	return self.findIn(ctx, search, request, result, func(hit *MailFindHit) bool { return true })
+	if args.UntilMillis != 0 {
+		request.Until = time.UnixMilli(args.UntilMillis)
+	}
+	return self.findIn(ctx, search, request, result, settings.hitCount(args), func(hit *MailFindHit) bool { return !join.erased(hit) })
 }
 
-// One search's mail hits of the request's repos that keep takes, into result and up to the settings' count.
+// One search's mail hits of the request's repos that keep takes, into result and at most maxCount.
 func (self *MailClient) findIn(ctx context.Context, search func(ctx context.Context, request *SearchRequest) (*SearchStream, error), request *SearchRequest,
-	result *MailFindResult, keep func(hit *MailFindHit) bool) (*MailFindResult, error) {
-	settings := self.findSettings()
+	result *MailFindResult, maxCount int, keep func(hit *MailFindHit) bool) (*MailFindResult, error) {
 	stream, err := search(ctx, request)
 	if errors.Is(err, ErrSidecarSearchUnavailable) {
 		return nil, ErrMailSearchUnavailable
@@ -155,7 +175,7 @@ func (self *MailClient) findIn(ctx context.Context, search func(ctx context.Cont
 				result.Hits[at] = hit
 				continue
 			}
-			if settings.MaxCount <= len(result.Hits) {
+			if maxCount <= len(result.Hits) {
 				result.Limited = true
 				return mailFindMatches(result), nil
 			}
@@ -168,6 +188,12 @@ func (self *MailClient) findIn(ctx context.Context, search func(ctx context.Cont
 			return mailFindMatches(result), nil
 		}
 	}
+}
+
+// Whether the hit's message was erased, which an index may still name. From memory alone: nothing is read for a hit.
+func (self *MailSearchJoin) erased(hit *MailFindHit) bool {
+	ref, err := ParseMailMessageRef(hit.Id)
+	return err == nil && self.reader.knownErased(hit.RepoId, ref.Id)
 }
 
 // Without the hits that turned out to be none.
@@ -222,88 +248,99 @@ func (self *mailRemoteCall) find(ctx context.Context, args *MailFindArgs) (*Mail
 		return nil, err
 	}
 	if slices.Contains(result.Hits, nil) {
-		return nil, ErrMailRemoteRefused
+		return nil, fmt.Errorf("%w: an empty message", ErrMailRemoteRefused)
+	}
+	if result.Hits == nil {
+		result.Hits = []*MailFindHit{}
 	}
 	return result, nil
 }
 
-// The kept messages that have every word of the text, each once and the newest first.
+// One message this device kept: its row, and which of the words were found in it.
+type mailFindKept struct {
+	message MailInboxMessage
+	// a list's row, which a flag's change replaces, beside a read's, which stays as it was read
+	listed bool
+	found  []bool
+	// its text around the first word found there, "" for none
+	snippet string
+}
+
+// The kept messages that have every word of the text, each once and the newest first. What is kept is far larger than a
+// phone's memory should hold: one reply is open at a time, and its row and the words found in it are what stays.
 func (self *MailRemoteCache) find(ctx context.Context, settings *MailFindSettings, args *MailFindArgs) (*MailFindResult, error) {
 	words := strings.Fields(strings.ToLower(args.Text))
-	found := map[string]*MailFindHit{}
-	take := func(message *MailInboxMessage, text string) {
-		if message == nil || message.Spam || message.Trash || int64(message.TimeMillis) < args.SinceMillis ||
-			len(args.RepoIds) != 0 && !slices.Contains(args.RepoIds, message.RepoId) {
+	kept := map[string]*mailFindKept{}
+	take := func(message *MailInboxMessage, listed bool, text string) {
+		if message == nil {
 			return
 		}
 		if _, err := ParseMailMessageRef(message.Id); err != nil {
 			return
 		}
 		key := message.RepoId.String() + " " + message.Id
-		if found[key] != nil {
-			return
+		held := kept[key]
+		if held == nil {
+			held = &mailFindKept{message: *message, listed: listed, found: make([]bool, len(words))}
+			kept[key] = held
+		} else if listed && !held.listed {
+			held.message, held.listed = *message, true
 		}
+		row := strings.ToLower(strings.Join([]string{message.From, message.Subject, message.Address, message.Snippet}, "\n"))
 		lower := strings.ToLower(text)
-		place := -1
-		for _, word := range words {
+		for index, word := range words {
 			at := strings.Index(lower, word)
-			if at < 0 && !strings.Contains(strings.ToLower(message.From), word) && !strings.Contains(strings.ToLower(message.Subject), word) &&
-				!strings.Contains(strings.ToLower(message.Snippet), word) {
-				return
-			}
-			if place < 0 {
-				place = at
+			held.found[index] = held.found[index] || 0 <= at || strings.Contains(row, word)
+			// lower case can be of another length, and then the message's own start is shown
+			if 0 <= at && held.snippet == "" && len(lower) == len(text) {
+				held.snippet = mailFindSnippet(text, at, settings.SnippetByteCount)
 			}
 		}
-		hit := &MailFindHit{
-			RepoId: message.RepoId, Id: message.Id, TimeMillis: int64(message.TimeMillis), From: message.From, Subject: message.Subject,
-			Snippet: message.Snippet, State: SearchVerified,
-		}
-		// lower case can be of another length, and then the message's own start is shown
-		if 0 <= place && len(lower) == len(text) {
-			hit.Snippet = mailFindSnippet(text, place, settings.SnippetByteCount)
-		}
-		found[key] = hit
 	}
-	// messages first: they have their whole text
-	for _, call := range []string{MailRemoteCallReadMessage, MailRemoteCallListSelected} {
-		for _, key := range self.keysOf(call) {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			reply, err := self.open(key)
-			if err != nil {
-				continue
-			}
-			if call == MailRemoteCallListSelected {
-				page := &MailInboxPage{}
-				if json.Unmarshal(reply.Json, page) == nil {
-					for _, message := range page.Messages {
-						take(message, "")
-					}
+	err := self.Each(ctx, []string{MailRemoteCallReadMessage, MailRemoteCallListSelected}, func(call string, reply *MailRemoteReply) error {
+		if call == MailRemoteCallListSelected {
+			page := &MailInboxPage{}
+			if json.Unmarshal(reply.Json, page) == nil {
+				for _, message := range page.Messages {
+					take(message, true, "")
 				}
-				reply.Close()
-				continue
 			}
-			read := &MailInboxRead{}
-			err = json.Unmarshal(reply.Json, read)
-			text, _ := mailRemoteBodyText(reply, settings.KeptTextMaxByteCount)
-			reply.Close()
-			if err == nil {
-				// one past the bound is searched by its first lines alone
-				take(&read.MailInboxMessage, strings.ToValidUTF8(text, ""))
-			}
+			return nil
 		}
+		read := &MailInboxRead{}
+		if json.Unmarshal(reply.Json, read) != nil {
+			return nil
+		}
+		text := ""
+		if reply.Body != nil {
+			// what doesn't read whole is searched as far as it reads
+			content, _ := io.ReadAll(io.LimitReader(reply.Body, int64(settings.KeptTextMaxByteCount)))
+			text = strings.ToValidUTF8(string(content), "")
+		}
+		take(&read.MailInboxMessage, false, text)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	// never all of the mail
 	result := &MailFindResult{Hits: []*MailFindHit{}, Limited: true, Kept: true}
-	for _, hit := range found {
-		result.Hits = append(result.Hits, hit)
+	for _, held := range kept {
+		message := &held.message
+		at := int64(message.TimeMillis)
+		if message.Spam && !args.Spam || message.Trash && !args.Trash || at < args.SinceMillis || args.UntilMillis != 0 && args.UntilMillis < at ||
+			len(args.RepoIds) != 0 && !slices.Contains(args.RepoIds, message.RepoId) || slices.Contains(held.found, false) {
+			continue
+		}
+		result.Hits = append(result.Hits, &MailFindHit{
+			RepoId: message.RepoId, Id: message.Id, TimeMillis: at, From: message.From, Subject: message.Subject,
+			Snippet: cmp.Or(held.snippet, message.Snippet), State: SearchVerified,
+		})
 	}
 	slices.SortFunc(result.Hits, func(a *MailFindHit, b *MailFindHit) int {
 		return cmp.Or(-cmp.Compare(a.TimeMillis, b.TimeMillis), cmp.Compare(a.Id, b.Id), cmp.Compare(a.RepoId.String(), b.RepoId.String()))
 	})
-	result.Hits = result.Hits[:min(len(result.Hits), settings.MaxCount)]
+	result.Hits = result.Hits[:min(len(result.Hits), settings.hitCount(args))]
 	return result, nil
 }
 
@@ -318,25 +355,4 @@ func mailFindSnippet(text string, place int, byteCount int) string {
 		}
 	}
 	return strings.Join(strings.Fields(mailCutUtf8(text[start:], byteCount)), " ")
-}
-
-// The keys of the entries that call's answers are, the last used first.
-func (self *MailRemoteCache) keysOf(call string) []string {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.loadWithLock()
-	entries := []*mailRemoteCacheEntry{}
-	for _, entry := range self.entries {
-		if entry.Call == call {
-			entries = append(entries, entry)
-		}
-	}
-	slices.SortFunc(entries, func(a *mailRemoteCacheEntry, b *mailRemoteCacheEntry) int {
-		return cmp.Or(-cmp.Compare(a.AccessMillis, b.AccessMillis), cmp.Compare(a.Key, b.Key))
-	})
-	keys := []string{}
-	for _, entry := range entries {
-		keys = append(keys, entry.Key)
-	}
-	return keys
 }

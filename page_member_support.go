@@ -19,7 +19,7 @@ func (self *Sidecar) logMemberPageAdmission(err error, canceled bool) {
 		supportLog.Event(SupportLogCodeConfigMemberPageAdmissionPostPending)
 	case canceled && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
 		return
-	case errors.Is(err, ErrBrowserAdmissionConfirmation), errors.Is(err, ErrSidecarApprovalAuthority),
+	case errors.Is(err, ErrBrowserAdmissionConfirmation), errors.Is(err, ErrSidecarSignsOutChanged), errors.Is(err, ErrSidecarApprovalAuthority),
 		errors.Is(err, ErrSidecarApprovalUnknown), errors.Is(err, ErrSidecarApprovalNotEligible),
 		errors.Is(err, ErrSidecarActNoAuthority), errors.Is(err, ErrSidecarActRefused),
 		errors.Is(err, ErrSidecarActPresence), errors.Is(err, ErrSidecarApiArgs),
@@ -44,7 +44,7 @@ func (self *Sidecar) logPageApprovalDecision(err error, canceled bool) {
 	case errors.Is(err, ErrSidecarApprovalUnknown), errors.Is(err, ErrSidecarApprovalDecision),
 		errors.Is(err, ErrSidecarApprovalNotEligible), errors.Is(err, ErrSidecarApprovalAuthority),
 		errors.Is(err, ErrSidecarActNoAuthority), errors.Is(err, ErrSidecarActRefused), errors.Is(err, ErrSidecarActPresence),
-		errors.Is(err, ErrBrowserAdmissionConfirmation), errors.Is(err, ErrApprovalSelected),
+		errors.Is(err, ErrBrowserAdmissionConfirmation), errors.Is(err, ErrSidecarSignsOutChanged), errors.Is(err, ErrApprovalSelected),
 		errors.Is(err, ErrApprovalOwnRequest), errors.Is(err, ErrApprovalUnshown), errors.Is(err, ErrApprovalNotShown), errors.Is(err, ErrApprovalRetired),
 		errors.Is(err, ErrApprovalDetailSealed), errors.Is(err, ErrApprovalListenName), errors.Is(err, ErrRecordApprovalUnknown):
 		supportLog.Event(SupportLogCodeAppPageApprovalRefused)

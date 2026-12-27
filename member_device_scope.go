@@ -315,6 +315,7 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
 	names := source.client.clientNames(state)
+	letIn := state.deviceLetIns(source.client.heldHead(state), source.client.clock.Now().UnixMilli())
 	authority := &memberDevicePreviewAuthority{ConfigAuthority: source.authority, log: source.log}
 	for _, id := range state.SidecarIds() {
 		row := state.SidecarRow(id)
@@ -335,6 +336,7 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 			CanApprove:   acl.ApprovalCapable(id),
 			State:        memberDeviceState(&AclSidecar{Row: row}, state.Suspended(id)),
 			RevokeReason: memberDeviceRevokeReason(row),
+			LetIn:        letIn(row),
 
 			KeepsFilesFrom: deviceKeepsFromTime(authority, id),
 		}
@@ -391,6 +393,16 @@ type MemberDeviceReview struct {
 // A preview of one of the exact offered devices at the current verified state. A preview refusal is bound to the same
 // source as a successful preview.
 func (self *MemberDeviceInventory) PreviewRevoke(ctx context.Context, targetId Id, reason string, lostAt time.Time, sinceN uint64) (*MemberDeviceReview, error) {
+	review, err := self.previewRevoke(ctx, targetId, reason, lostAt, sinceN)
+	if err == nil && review.derivation != nil && review.derivation.signsRevoke {
+		// past the follower's lock, which no request to api holds; Current judges the review as it is published
+		review.derivation.plan.SignOut = self.scope.opening.host.deviceSignOut(ctx, review.source.state, targetId, reason)
+	}
+	return review, err
+}
+
+// PreviewRevoke's review as the log gives it.
+func (self *MemberDeviceInventory) previewRevoke(ctx context.Context, targetId Id, reason string, lostAt time.Time, sinceN uint64) (*MemberDeviceReview, error) {
 	if self == nil || self.scope == nil {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}

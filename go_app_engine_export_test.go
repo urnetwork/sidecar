@@ -61,7 +61,9 @@ func (self *GoAppTestScene) KeepOnNasAndClosePhone() {
 		t.Fatal(err)
 	}
 	moved := make(chan error, 1)
-	go func() { moved <- self.phone.apps.RunOn(t.Context(), self.world.key, self.nas.id, places.Digest, nil) }()
+	go func() {
+		moved <- self.phone.apps.RunOn(t.Context(), self.world.key, self.nas.id, places.Digest, nil, nil)
+	}()
 	if err := goAppTestAwaited(self.world, "the nas to run it", moved); err != nil {
 		t.Fatal(err)
 	}

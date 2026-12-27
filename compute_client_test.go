@@ -946,17 +946,6 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 		!autoRenew.Monthly.On || autoRenew.Monthly.Credits != 25 || autoRenew.Monthly.Market != ComputeMarketAppStore {
 		t.Errorf("the balance's renewal status: %+v, %v", autoRenew, err)
 	}
-	for _, mode := range []ComputeAutoRenewMode{ComputeAutoRenewThreshold, ComputeAutoRenewMonthly} {
-		for _, on := range []bool{true, false} {
-			change := &ComputeAutoRenewChange{Mode: mode, On: on}
-			if answer, err := client.SetAutoRenew(ctx, change); answer != nil || !errors.Is(err, ErrSidecarApiArgs) {
-				t.Errorf("the client did not refuse a renewal change: %+v, %v", answer, err)
-			}
-			if answer, err := host.computeApi().ComputeSetAutoRenew(ctx, change); answer != nil || !errors.Is(err, ErrSidecarApiArgs) {
-				t.Errorf("the API did not refuse a renewal change: %+v, %v", answer, err)
-			}
-		}
-	}
 	charges, err := client.Charges(ctx, "")
 	if err != nil || len(charges.Charges) != 1 || charges.NextCursor != "page-2" {
 		t.Fatalf("charges %+v, %v", charges, err)
@@ -1062,12 +1051,6 @@ func TestComputeClientRefusesArgumentsUnsent(t *testing.T) {
 	for _, code := range []string{"", "SHORT", "has space in it", strings.Repeat("A", 33), "PROMO-2026-X"} {
 		if _, err := client.Redeem(ctx, code); !errors.Is(err, ErrSidecarApiArgs) {
 			t.Errorf("code %q: %v", code, err)
-		}
-	}
-	for _, change := range []*ComputeAutoRenewChange{nil, {Mode: "weekly"}, {Mode: ComputeAutoRenewThreshold, Credits: 50},
-		{Mode: ComputeAutoRenewMonthly, Credits: 30}, {Mode: ComputeAutoRenewMonthly, PackCredits: 20}, {Mode: ComputeAutoRenewThreshold, BelowNanoUsd: -1}} {
-		if _, err := client.SetAutoRenew(ctx, change); !errors.Is(err, ErrSidecarApiArgs) {
-			t.Errorf("change %+v: %v", change, err)
 		}
 	}
 	for _, month := range []string{"", "2026-13", "2026-1", "November"} {

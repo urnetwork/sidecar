@@ -85,7 +85,6 @@ func newEvsTestDropReadWorldWithEarlierWrite(t *testing.T, now bool, before func
 	reader.client.args.Gkm = writer.gkm
 	reader.client.args.Transport = &evsTestTransport{handler: writer.server}
 	reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
-	reader.client.EnableFormat2Reader()
 	world.reader = reader
 	tokens := writer.world.tokens("notes/plan.md")
 	writer.world.stateLock.Lock()

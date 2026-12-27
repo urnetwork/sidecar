@@ -1044,7 +1044,11 @@ func newSidecarCalendarTransport(sidecar *Sidecar) (*CalendarTransport, error) {
 				return false
 			}
 			zone, err := client.Zone(ctx)
-			return err == nil && sidecar.bridgeNameZones(zone).privateDevice(host, sidecar.deviceNames())
+			if err != nil {
+				return false
+			}
+			_, _, ok := sidecar.bridgeNameZones(zone).deviceOf(host, sidecar.deviceNames())
+			return ok
 		},
 		Exits: func() (CalendarExitKeeper, error) {
 			return sidecar.CalendarLinkStore()
@@ -1065,17 +1069,24 @@ func (self *Sidecar) CalendarTransport() (*CalendarTransport, error) {
 	return sidecarComputeComponent[CalendarTransport](self, calendarTransportComponentName)
 }
 
-// Whether the name the person typed is a private one of their network that this device reaches over the overlay. Refused
-// as CalendarCodePrivateName where it is a device's and no host gave this device a way there, as an app with a core of its
-// own has none: another address is judged by the egress.
+// Whether the name the person typed is a private one of their network, which goes over the overlay alone: another address
+// is judged by the egress. A device's private name that the overlay doesn't answer now, as before the network's rules are
+// read, is refused as one that didn't answer, so it is never looked up in public.
 func (self *CalendarTransport) typedPrivateName(ctx context.Context, egress *ServiceEgress, name string) (bool, error) {
-	if egress.overlay != nil && egress.overlay.PrivateName(name) {
+	private := func() bool {
+		return egress.overlay != nil && egress.overlay.PrivateName(name)
+	}
+	if private() {
 		return true, nil
 	}
-	if self.privateDevice != nil && !egress.hasOverlay() && self.privateDevice(ctx, name) {
-		return false, calendarRefusal(CalendarCodePrivateName, nil)
+	if self.privateDevice == nil || !self.privateDevice(ctx, name) {
+		return false, nil
 	}
-	return false, nil
+	// the network's zone may be read just now for the first time
+	if private() {
+		return true, nil
+	}
+	return false, calendarRefusal(CalendarCodeUnreachable, nil)
 }
 
 // The host part of an address the person typed, for messages that may name a host the person typed themselves (the

@@ -70,6 +70,7 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_RECOVERY_VETO, number: 0x1214},
 		{signedType: SignedType_SIGNED_PROJECTION_HEADER, number: 0x1215},
 		{signedType: SignedType_SIGNED_ROLE_RIGHTS, number: 0x1216},
+		{signedType: SignedType_SIGNED_MEMBER_ACT, number: 0x1219},
 
 		{signedType: SignedType_SIGNED_GEN_ROTATE, number: 0x1301},
 		{signedType: SignedType_SIGNED_READER_KEY, number: 0x1302},
@@ -116,6 +117,7 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_BRIDGE_WITHDRAW, number: 0x1907},
 		{signedType: SignedType_SIGNED_WINDOW_DELEGATION, number: 0x1908},
 		{signedType: SignedType_SIGNED_SHARE_CERT, number: 0x1909},
+		{signedType: SignedType_SIGNED_SHARE_STATEMENT, number: 0x190A},
 
 		{signedType: SignedType_SIGNED_SIDECAR_BINDING, number: 0x1A01},
 		{signedType: SignedType_SIGNED_SESSION_PROOF, number: 0x1A03},

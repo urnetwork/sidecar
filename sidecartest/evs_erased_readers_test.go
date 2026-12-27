@@ -28,8 +28,8 @@ func TestEvsFileExportRendersCommittedErasures(t *testing.T) {
 		var writer, reader *epochDevice
 		versioning := ""
 		if format2 {
-			world = newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
-			writer, reader = world.format2Device("w"), world.format2Device("r")
+			world = newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+			writer, reader = world.device("w", nil), world.device("r", nil)
 			versioning = sidecar.EvsVersioningOff
 		} else {
 			world = newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)

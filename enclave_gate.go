@@ -1,6 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// The approval gate of an enclave's own daemon, which both of its roles act through (DESIGN-COMPUTE IC-22).
+// The approval gate of an agents' enclave's own daemon (DESIGN-COMPUTE IC-22). A mail enclave has one of its own
+// (enclave_indexer_listen_gate.go).
 package sidecar
 
 import (
@@ -9,8 +10,8 @@ import (
 )
 
 // Installs the gate an enclave's outward acts go through (I-8), which refuses every one where no gate stands, so that no
-// person could be asked either. The network's standing grants pass it, auto decides what a classifier may, nil for a role
-// with none, and the rest waits for the person on a device of theirs. A gate the host installed stays. The caller
+// person could be asked either. The network's standing grants pass it, auto decides what a classifier may, nil where none
+// runs, and the rest waits for the person on a device of theirs. A gate the host installed stays. The caller
 // cancels ctx before it calls the answered removal, which waits for the inbox's poll.
 func (self *Sidecar) installEnclaveGate(ctx context.Context, auto ApprovalAutoEvidence) (func(), error) {
 	follower := self.ConfigFollower()

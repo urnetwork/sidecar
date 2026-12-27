@@ -203,6 +203,8 @@ type mailComponentRun struct {
 	indexWake chan struct{}
 	// one pending look of the rules' goroutine (mail_list_rule_run.go)
 	listRulesWake chan struct{}
+	// one pending look of the spam model's goroutine (mail_spam_choice_run.go)
+	spamModelWake chan struct{}
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -538,6 +540,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.startIndexBuild(run)()
 	defer self.watchMailBlocks(run)()
 	defer self.startListRules(run)()
+	defer self.startSpamModel(run)()
 	// The push callback never touches storage and coalesces overlapping requests.
 	recordsWake := run.recordsWake
 	if self.settings.Profile.MayIndex() && run.env != nil && run.env.Subprotocol != nil {
@@ -611,6 +614,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 			run.wakeTrash()
 			run.wakeIndexBuild()
 			run.wakeListRules()
+			run.wakeSpamModel()
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
 				wait = retry
 			}
@@ -934,6 +938,9 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 	if env != nil && env.SidecarApi != nil {
 		binding.Api = env.SidecarApi
 		binding.ServerTime = env.SidecarApi.serverTime
+		if self.settings.serverTime != nil {
+			binding.ServerTime = self.settings.serverTime
+		}
 		// internet mail's send gate reads the standing before anything is queued (D-SMTP-14)
 		binding.Standing = env.SidecarApi.AbuseStatus
 	}

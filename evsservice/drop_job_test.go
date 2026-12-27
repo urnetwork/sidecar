@@ -231,9 +231,8 @@ type fakeDropFormat2 struct {
 	mode sidecar.Format2Mode
 }
 
-func (self *fakeDropFormat2) Admits(networkId sidecar.Id) bool { return true }
-func (self *fakeDropFormat2) PurgeMode() sidecar.Format2Mode   { return sidecar.Format2Observe }
-func (self *fakeDropFormat2) DropMode() sidecar.Format2Mode    { return self.mode }
+func (self *fakeDropFormat2) PurgeMode() sidecar.Format2Mode { return sidecar.Format2Observe }
+func (self *fakeDropFormat2) DropMode() sidecar.Format2Mode  { return self.mode }
 
 // The horizon a test sets, each read an event.
 type fakeDropHorizon struct {

@@ -106,9 +106,6 @@ type HarnessJournalNode struct {
 	Sender    string
 	// A tool result's tool, for the form the record keeps it in (§24.9); nil for any other node.
 	Tool *HarnessJournalTool
-	// The signed representation of a reopened packed work entry, whose part
-	// references must survive its now-decoded live Pi entry.
-	recordedWork *SessionJournaled
 	// The run's program, on the run's root alone (§24.4, §29.5): a root agent's system message, a child's link back
 	// to its parent, or a continuation's first node. Nil on every other node and for a run of no program.
 	ProgramId *Id
@@ -597,6 +594,7 @@ type Harness struct {
 	kept harnessKept
 	// closed when the app first sets its host
 	hostSet  chan struct{}
+	atWork   harnessAtWork
 	hostOnce sync.Once
 	// the check before every model call (DESIGN-COMPUTE §37.8; harness_scrub.go)
 	liveCheck *ScrubLiveCheck

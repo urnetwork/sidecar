@@ -410,6 +410,78 @@ func TestDenyOnThePageRefusesAWaitingDevice(t *testing.T) {
 	}
 }
 
+// A page's card says which browsers letting one in signs out, and its confirmation is for these: once they are others, the
+// yes signs nothing, and the card is another. The same on the way that starts at the browser's id.
+func TestACardSaysWhichBrowsersItSignsOut(t *testing.T) {
+	closed := []testConfigDevice{}
+	world := newTestCleanupWorld(t, 100, func(world *testCleanupWorld) {
+		for _, name := range []string{"first closed browser", "second closed browser"} {
+			worker, _ := world.net.admitWorker(world.net.owner, name, world.device.memberId)
+			closed = append(closed, worker)
+		}
+	})
+	view := newTestWorkerUseView()
+	t.Cleanup(world.sidecar.InstallWorkerUseView(view))
+	t.Cleanup(world.sidecar.InstallApproverLog(&testApproverLog{}))
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	identity := pageMemberTestBinding(t, world)
+	view.set(closed[0].sidecarId, true)
+	view.set(closed[1].sidecarId, false)
+
+	admission, err := channel.PreviewBrowserAdmission(t.Context(), identity.SidecarId, true)
+	if err != nil || !slices.Equal(admission.SignsOut.ids(), []Id{closed[0].sidecarId}) || admission.SignsOut.Note.Id != ApprovalNoteSignsOutBrowser {
+		t.Fatalf("preview: %+v %v", admission, err)
+	}
+	view.set(closed[1].sidecarId, true)
+	before := world.api.postCount()
+	if err := channel.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, true, admission.SafetyNumber, admission.Confirmation); !errors.Is(err, ErrSidecarSignsOutChanged) {
+		t.Fatalf("others than were shown: %v", err)
+	}
+
+	// the first yes opened its item, whose card says those of now
+	card := func() PageApprovalItem {
+		t.Helper()
+		pending, err := channel.Pending(t.Context(), "")
+		if err != nil || len(pending.Items) != 1 || pending.Items[0].Kind != SidecarApprovalAdmission {
+			t.Fatalf("pending: %+v %v", pending, err)
+		}
+		return pending.Items[0]
+	}
+	two := card()
+	if len(two.SignsOut.ids()) != 2 || two.SignsOut.Note.Id != ApprovalNoteSignsOutBrowsers {
+		t.Fatalf("the card: %+v", two.SignsOut)
+	}
+	view.set(closed[0].sidecarId, false)
+	again, err := channel.PreviewBrowserAdmission(t.Context(), identity.SidecarId, true)
+	if err != nil || len(again.SignsOut.ids()) != 2 || again.Confirmation == admission.Confirmation {
+		t.Fatalf("shown again: %+v %v", again, err)
+	}
+	if err := channel.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, true, again.SafetyNumber, again.Confirmation); !errors.Is(err, ErrSidecarSignsOutChanged) {
+		t.Fatalf("one ran again: %v", err)
+	}
+	if one := card(); !slices.Equal(one.SignsOut.ids(), []Id{closed[1].sidecarId}) || one.Confirmation == two.Confirmation {
+		t.Fatalf("the card after it: %+v", one.SignsOut)
+	}
+	if world.api.postCount() != before {
+		t.Fatal("something was signed")
+	}
+	last, err := channel.PreviewBrowserAdmission(t.Context(), identity.SidecarId, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := channel.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, true, last.SafetyNumber, last.Confirmation); err != nil {
+		t.Fatal(err)
+	}
+	world.catchUp()
+	if !world.admitted(closed[0]) || world.admitted(closed[1]) {
+		t.Errorf("still in: %v and %v", world.admitted(closed[0]), world.admitted(closed[1]))
+	}
+}
+
 // The key origin's sheet names the device that is refused by the Worker's own card (decision 1476). A name that came after the
 // person read the card changes nothing of what they decide.
 func TestACardNamesTheDeviceThatWaits(t *testing.T) {
@@ -443,6 +515,37 @@ func TestACardNamesTheDeviceThatWaits(t *testing.T) {
 	}
 	if named.Recovery != nil || named.SidecarId != request.SidecarId.String() {
 		t.Errorf("the card is %+v", named)
+	}
+}
+
+// Approving an invited person's first device lets the person in too, so whom and as what is part of what the page confirms:
+// a yes to a card that said something else is of another card.
+func TestACardIsConfirmedWithWhomItLetsIn(t *testing.T) {
+	channel := &PageApprovalChannel{sessionId: NewId()}
+	item := func(email string, role bridge.MemberRole, stands bool) *SidecarApprovalItem {
+		return &SidecarApprovalItem{Kind: SidecarApprovalAdmission, Invite: &SidecarApprovalInvite{MemberStands: stands,
+			SidecarMemberInvite: SidecarMemberInvite{Email: email, Role: bridge.MemberRole_MEMBER_ROLE_ADMIN, AdmitRole: role}}}
+	}
+	confirmation := func(item *SidecarApprovalItem) string {
+		return channel.confirmation(PageApprovalItem{Kind: item.Kind, Invited: pageApprovalInvitedOf(item)})
+	}
+	member := bridge.MemberRole_MEMBER_ROLE_MEMBER
+	if invited := pageApprovalInvitedOf(item("priya@team-test.example", member, false)); invited == nil || *invited != (PageApprovalInvited{Email: "priya@team-test.example", Role: "member"}) {
+		t.Fatalf("the invited person is %+v", invited)
+	}
+	if invited := pageApprovalInvitedOf(&SidecarApprovalItem{Kind: SidecarApprovalAdmission}); invited != nil {
+		t.Fatalf("a device that nobody here invited lets in %+v", invited)
+	}
+	read := confirmation(item("priya@team-test.example", member, false))
+	for name, changed := range map[string]*SidecarApprovalItem{
+		"another person":  item("other@team-test.example", member, false),
+		"another role":    item("priya@team-test.example", bridge.MemberRole_MEMBER_ROLE_IT_ADMIN, false),
+		"in the Team now": item("priya@team-test.example", member, true),
+		"no invite":       {Kind: SidecarApprovalAdmission},
+	} {
+		if confirmation(changed) == read {
+			t.Errorf("%s: the yes to the first card counts", name)
+		}
 	}
 }
 

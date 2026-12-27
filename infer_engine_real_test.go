@@ -7,7 +7,7 @@ package sidecar
 // GB that no checkout holds; a machine with neither proves the rest of the path over stand-ins (infer_engine_*_test.go).
 //
 //	UR_TEST_LOCAL_ENGINE  the built ur-engine (cli, tag ur_engine)
-//	UR_TEST_LOCAL_FILES   a folder with engine/<the manifest's library> and models/<the model file's SHA-256>
+//	UR_TEST_LOCAL_FILES   a folder with engine/<the manifest's library> and models/<the model file's SHA-256>.litertlm
 
 import (
 	"context"
@@ -55,7 +55,7 @@ func newTestInferRealRouter(t *testing.T) *inferRouter {
 		EngineDirectory: filepath.Join(files, "engine"),
 		ModelDirectory:  modelDirectory,
 		StateDirectory:  t.TempDir(),
-		Models:          &testInferModelFiles{paths: map[string]string{modelFile.Sha256: filepath.Join(modelDirectory, modelFile.Sha256)}},
+		Models:          &testInferModelFiles{paths: map[string]string{modelFile.Sha256: newInferModelFilePaths(modelDirectory, modelFile.Sha256).whole}},
 		Manifest:        manifest,
 		Capabilities:    testInferDevice(runtime.GOOS+"/"+runtime.GOARCH, InferDeviceClassDesktop, 8, false, InferAcceleratorCpu),
 		Settings:        settings,

@@ -16,13 +16,14 @@
 //	ur agents <task>                  search_agents through the daemon's control method search.agents, its groups by
 //	                                  (network, sidecar, agent label) with their runs and claims, active groups first,
 //	                                  in ur search's formats (search_format.go); a subcommand's word is never
-//	                                  a task
+//	                                  a task. --scope all asks every network this device is in, each group naming its
+//	                                  own, from a person's terminal alone; --more also reads the older index, fetching
+//	                                  what this device lacks of it, back to the start or to --since
 //
 // The search: --since and --until take what ur search's do; the daemon's search_agents looks back 30 d where no
 // --since is given. Untrusted text is withheld off a terminal unless --untrusted include is given, and asking for it
 // taints first each run whose harness process is an ancestor of this ur process, as ur search's does. The exit codes
-// are ur search's. --scope takes network or repo, which names its --repo; --scope all, --network's fan-out and --more
-// are refused as not built yet, since the daemon's search_agents takes neither.
+// are ur search's. --scope takes network, repo, which names its --repo, or all.
 
 package cli
 
@@ -108,12 +109,12 @@ func runUrAgents(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	return runUrAgentsSearch(ctx, cli, options)
 }
 
-var errUrAgentsMore = errors.New("ur agents --more is not built yet: the daemon's search_agents takes no all set")
-
 // search.agents' control params.
 type urAgentsParams struct {
 	sidecar.SearchAgentsToolArgs
 	Network string `json:"network,omitempty"`
+	// all, or empty for one network.
+	Scope string `json:"scope,omitempty"`
 }
 
 // Runs ur agents <task>: search_agents.
@@ -186,7 +187,9 @@ func runUrAgentsSearch(ctx context.Context, cli *urCli, options docopt.Opts) err
 			}
 		}
 		state := "complete"
-		if partial := urSearchPartialReasons(result); 0 < len(partial) {
+		if partial := urSearchPartialReasons(result); params.More && !reply.Complete {
+			state = urAgentsPartial(params.More)
+		} else if 0 < len(partial) {
 			state = "partial: " + strings.Join(partial, ", ")
 		}
 		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d groups; %d untrusted withheld; %s", len(reply.Groups), reply.Counts.UntrustedWithheld, state)))
@@ -209,15 +212,16 @@ func urAgentsParamsOf(cli *urCli, options docopt.Opts) (*urAgentsParams, string,
 		return nil, "", err
 	}
 	args.Repos = urOptionStrings(options, "--repo")
+	if err := urSearchScopeAll(scope, params.Network, args.Repos, ""); err != nil {
+		return nil, "", err
+	}
 	switch {
 	case scope == "all":
-		return nil, "", sidecar.ErrSearchToolUnbuilt
+		params.Scope = scope
 	case scope == "repo" && len(args.Repos) == 0:
 		return nil, "", errors.New("--scope repo names a --repo")
 	}
-	if urOptionBool(options, "--more") {
-		return nil, "", errUrAgentsMore
-	}
+	args.More = urOptionBool(options, "--more")
 	if args.Since, err = urSearchTime("--since", urOptionString(options, "--since"), now); err != nil {
 		return nil, "", err
 	}
@@ -232,7 +236,7 @@ func urAgentsParamsOf(cli *urCli, options docopt.Opts) (*urAgentsParams, string,
 			return nil, "", errors.New("--limit takes a positive count")
 		}
 	}
-	if args.WaitMs, err = urSearchWaitMs(cli, urOptionString(options, "--wait")); err != nil {
+	if args.WaitMs, err = urAgentsWaitMs(cli, urOptionString(options, "--wait"), args.More); err != nil {
 		return nil, "", err
 	}
 	format, err := urSearchChoice("--format", urOptionString(options, "--format"), urSearchFormatText, urSearchFormatJson, urSearchFormatJsonl, urSearchFormatIds)

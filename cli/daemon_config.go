@@ -73,6 +73,13 @@ func startUrScimSigner(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.Si
 	return scimSigner
 }
 
+// Starts what takes a role from somebody who left the group that it follows, on a device that may (directory_roles_leave.go).
+func startUrDirectoryRoles(running *sidecar.Sidecar, log sidecar.Logger) {
+	if _, err := running.AddComponent(running.NewDirectoryRolesComponent(nil)); err != nil && !errors.Is(err, sidecar.ErrSidecarClosed) {
+		log.Warningf("[ur]a network takes no role from people who left its group: %s", err)
+	}
+}
+
 // The daemon builds each store's follower over that store's head reader, keys, and file client. followed hears the
 // follower that takes this one's place when the device joins another store.
 func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger, followed ...func(follower *sidecar.SidecarConfigFollower)) *sidecar.SidecarConfigFollowerArgs {
@@ -159,6 +166,7 @@ func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger, followe
 		go installSockets()
 	}
 	startUrScimSigner(running, log)
+	startUrDirectoryRoles(running, log)
 	startUrConfigMounts(running, follower, log)
 	for _, call := range followed {
 		call(follower)

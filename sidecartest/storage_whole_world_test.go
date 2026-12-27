@@ -55,7 +55,7 @@ var _ sidecar.StorageExportSource = (*wholeWorldSnapshot)(nil)
 
 func (self *wholeWorldSnapshot) NetworkId() sidecar.Id { return self.world.networkId }
 
-func (self *wholeWorldSnapshot) GenesisSha256() []byte { return fakeGkmAuthGenesisChain() }
+func (self *wholeWorldSnapshot) GenesisSha256() []byte { return self.world.log.GenesisSha256() }
 
 func (self *wholeWorldSnapshot) Tip() *bridge.AuthPin { return self.world.currentView().Pin() }
 
@@ -198,8 +198,8 @@ func (self *wholeWorld) proposeWhole(engine *sidecar.StorageMigrationEngine) {
 	self.t.Helper()
 	holderId := self.holderId
 	reason := sidecar.SidecarMigrationUpgrade
-	source := sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: fakeGkmAuthGenesisChain()}
-	destination := sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: fakeGkmAuthGenesisChain()}
+	source := sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: self.log.GenesisSha256()}
+	destination := sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: self.log.GenesisSha256()}
 	if self.down {
 		reason, source, destination = sidecar.SidecarMigrationLapse, destination, source
 	}
@@ -873,7 +873,7 @@ func TestStorageWholeMoveBetweenHeldStoresIsRefused(t *testing.T) {
 	if _, err := engine.ProposeWhole(world.ctx, &sidecar.StorageMigrationProposal{
 		MigrationId:  world.migrationId,
 		Reason:       sidecar.SidecarMigrationDesignated,
-		Source:       sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: fakeGkmAuthGenesisChain()},
+		Source:       sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: world.log.GenesisSha256()},
 		Destinations: []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeNetwork, HolderId: &otherId}},
 		Repos:        []*sidecar.SidecarMigrationRepo{{RepoId: world.repoId, Admin: true}},
 	}); err != nil {

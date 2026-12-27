@@ -40,7 +40,6 @@ const (
 	GoAppRefusedNotAllowed    = "not_allowed"
 	GoAppRefusedNewerApp      = "newer_app"
 	// a page in a browser can't publish, and nothing is kept running there
-	GoAppRefusedPage   = "page"
 	GoAppRefusedFailed = "failed"
 
 	// a new Go app: no folder can have the name, or one has it
@@ -81,8 +80,6 @@ var (
 	ErrGoAppUnknown = errors.New("go app: there is no such Go app")
 	// this app has nothing that runs or builds Go apps
 	ErrGoAppNoEngine = errors.New("go app: this app can't run Go apps")
-	// the log is on the device where the Go app runs
-	ErrGoAppLogElsewhere = errors.New("go app: the log is on the other device")
 )
 
 // One file of a Go app's source.
@@ -283,8 +280,9 @@ type goAppsParts struct {
 	storageHere func() bool
 	// makes the repo of new Go apps
 	repos gitRepositoryNetwork
-	// calls changed as the vault's Go apps change, until the answer runs
-	watch func(ctx context.Context, changed func()) func()
+	// calls changed as the vault's Go apps change, with whether only questions and answers about logs did, until the
+	// answer runs
+	watch func(ctx context.Context, changed func(logOnly bool)) func()
 }
 
 // The Go apps of the person whose device this is. Safe for concurrent use.
@@ -309,6 +307,8 @@ type GoApps struct {
 	keyStatus      map[string]*goAppStatusWrite
 	lastListenerId int
 	idListeners    map[int]func(key string, logOnly bool)
+
+	logsElsewhere *goAppLogsElsewhere
 }
 
 // Registers the Go apps as a component that a Sidecar makes at its first use.
@@ -329,6 +329,7 @@ func newGoApps(ctx context.Context, parts *goAppsParts) *GoApps {
 	return &GoApps{
 		parts: parts, ctx: ctx, cancel: cancel, changeCounts: newGoAppChanges(), host: &GoAppsHost{}, keyRuns: map[string]*goAppLive{}, keyBuilds: map[string]*goAppBuilding{},
 		keyLogs: map[string]*goAppLog{}, keyStatus: map[string]*goAppStatusWrite{}, idListeners: map[int]func(key string, logOnly bool){},
+		logsElsewhere: newGoAppLogsElsewhere(),
 	}
 }
 
@@ -798,24 +799,13 @@ func (self *GoApps) shownPermissions(ctx context.Context, grants *GoAppGrants) [
 }
 
 // The lines of a Go app's log on one device, nil for this one: at most limit of those that hold search, before the
-// line beforeSeq, 0 for the newest, the oldest first, and whether there are more. ErrGoAppLogElsewhere for another
-// device's.
+// line beforeSeq, 0 for the newest, the oldest first, and whether there are more (LogPage).
 func (self *GoApps) Log(ctx context.Context, key string, deviceId *Id, search string, beforeSeq uint64, limit int) ([]*GoAppLogLine, bool, error) {
-	if err := goAppPersonCalls(ctx); err != nil {
-		return nil, false, err
-	}
-	if _, _, err := parseGoAppKey(key); err != nil {
-		return nil, false, err
-	}
-	if thisId, _, err := self.parts.thisDevice(); err != nil || deviceId != nil && *deviceId != thisId {
-		return nil, false, errors.Join(ErrGoAppLogElsewhere, err)
-	}
-	log, err := self.logOf(key)
+	page, err := self.LogPage(ctx, &GoAppLogArgs{Key: key, DeviceId: deviceId, Search: search, BeforeSeq: beforeSeq, Limit: limit})
 	if err != nil {
 		return nil, false, err
 	}
-	lines, more := log.page(search, beforeSeq, limit)
-	return lines, more, nil
+	return page.Lines, page.More, nil
 }
 
 // The log of a Go app's last run here, for an agent. Another run's holds what that one read, so it taints the agent's
@@ -845,7 +835,10 @@ func (self *GoApps) logOf(key string) (*goAppLog, error) {
 	if log := self.keyLogs[key]; log != nil {
 		return log, nil
 	}
-	log, err := newGoAppLog(self.parts.localStore(), self.parts.clock, key, self.parts.settings.LogByteCount, func() { self.notify(key, true) })
+	log, err := newGoAppLog(self.parts.localStore(), self.parts.clock, key, self.parts.settings.LogByteCount, func() {
+		self.notify(key, true)
+		self.wakeLogAnswers(key)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -945,15 +938,21 @@ func (self *Sidecar) newGoAppHarnessRun(ctx context.Context, agentId Id) (*Harne
 	return NewHarnessRun(ctx, &HarnessRunArgs{RunId: runId, AgentId: agentId, Runs: runs, Gate: self, Approvals: approvals})
 }
 
-// Hears of changes to the vault's Go apps: a subscription to their directory.
-func (self *goAppVault) watch(ctx context.Context, changed func()) func() {
+// What the vault keeps of the Go apps besides the logs on their way.
+var goAppVaultWatchedPaths = []string{goAppVaultFileDirectory, goAppVaultAppDirectory, goAppVaultDeviceDirectory, goAppVaultBuiltDirectory,
+	goAppVaultWriterDirectory, goAppVaultHomePath}
+
+// Hears of changes to the vault's Go apps: a subscription to what lies in their directory.
+func (self *goAppVault) watch(ctx context.Context, changed func(logOnly bool)) func() {
 	repo, err := self.repo()
 	if err != nil {
 		return func() {}
 	}
-	subscription, err := repo.Subscribe(ctx, &EvsSubscribeArgs{Paths: []string{goAppVaultDirectory}, Changes: func(change *EvsRepoChange) {
+	subscription, err := repo.Subscribe(ctx, &EvsSubscribeArgs{Paths: slices.Concat(goAppVaultWatchedPaths, goAppVaultLogDirectories), Changes: func(change *EvsRepoChange) {
+		logOnly := !change.WholeRef && !change.Gap && 0 < len(change.Paths) &&
+			!slices.ContainsFunc(change.Paths, func(path string) bool { return !slices.Contains(goAppVaultLogDirectories, path) })
 		// on the subscriber's goroutine, which must not block
-		go changed()
+		go changed(logOnly)
 	}})
 	if err != nil {
 		return func() {}

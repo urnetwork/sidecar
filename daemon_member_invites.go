@@ -189,6 +189,7 @@ type DaemonMembersJoinStateReply struct {
 	LetIn        bool   `json:"let_in"`
 	Waits        bool   `json:"waits"`
 	SafetyNumber string `json:"safety_number,omitempty"`
+	KeyRefused   bool   `json:"key_refused,omitempty"`
 }
 
 // Whether call is the person's app or terminal, not an agent's.
@@ -361,7 +362,7 @@ func daemonMembersMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return &DaemonMembersJoinStateReply{LetIn: state.LetIn, Waits: state.Waits, SafetyNumber: state.SafetyNumber}, nil
+				return &DaemonMembersJoinStateReply{LetIn: state.LetIn, Waits: state.Waits, SafetyNumber: state.SafetyNumber, KeyRefused: state.KeyRefused}, nil
 			},
 		},
 	}

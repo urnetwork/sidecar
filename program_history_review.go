@@ -67,7 +67,7 @@ func (self *ProgramExport) reviewArchive(ctx context.Context, args *ProgramExpor
 		return nil
 	}
 	if args.History && self.history == nil {
-		return ErrProgramExportHistoryUnbuilt
+		return ErrProgramExportHistoryUnavailable
 	}
 	if source.version == (Id{}) || review.definition.Id != args.ProgramId || !review.current(ctx) {
 		return errProgramExportUnavailable

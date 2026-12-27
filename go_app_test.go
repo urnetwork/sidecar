@@ -330,7 +330,7 @@ func TestGoAppConfirmsNothing(t *testing.T) {
 		"Needed":       func() error { return apps.Needed(ctx, world.key, nil) },
 		"SetDayBudget": func() error { return apps.SetDayBudget(ctx, world.key, 1) },
 		"Places":       func() error { _, err := apps.Places(ctx, world.key); return err },
-		"RunOn":        func() error { return apps.RunOn(ctx, world.key, device.id, "", nil) },
+		"RunOn":        func() error { return apps.RunOn(ctx, world.key, device.id, "", nil, nil) },
 	} {
 		if err := call(); !errors.Is(err, ErrSidecarActMode) {
 			t.Errorf("%s as a program: %v", name, err)
@@ -783,11 +783,11 @@ func TestGoAppGoesOnWhereThePersonKeepsIt(t *testing.T) {
 	if err != nil || len(places.Places) != 1 || places.Places[0].DeviceName != "nas" || len(places.Names) != 1 {
 		t.Fatalf("it could run on %+v, %v", places, err)
 	}
-	if err := phone.apps.RunOn(t.Context(), world.key, nas.id, "another digest", nil); !isGoAppRefusal(err, GoAppRefusedChanged) {
+	if err := phone.apps.RunOn(t.Context(), world.key, nas.id, "another digest", nil, nil); !isGoAppRefusal(err, GoAppRefusedChanged) {
 		t.Fatalf("a yes to something else: %v", err)
 	}
 	moved := make(chan error, 1)
-	go func() { moved <- phone.apps.RunOn(t.Context(), world.key, nas.id, places.Digest, nil) }()
+	go func() { moved <- phone.apps.RunOn(t.Context(), world.key, nas.id, places.Digest, nil, nil) }()
 	var movedErr error
 	world.await("nas to run it", func() bool {
 		select {
@@ -1242,7 +1242,7 @@ func TestGoAppEndsAsItIs(t *testing.T) {
 	if err != nil || more || len(lines) != 2 || lines[len(lines)-2].Text != "panic: no notes" || lines[len(lines)-2].App {
 		t.Errorf("the log has %+v, %v", lines, err)
 	}
-	if _, _, err := device.apps.Log(t.Context(), world.key, &world.repoId, "", 0, 10); !errors.Is(err, ErrGoAppLogElsewhere) {
+	if _, _, err := device.apps.Log(t.Context(), world.key, &world.repoId, "", 0, 10); !errors.Is(err, ErrGoAppLogAway) {
 		t.Errorf("another device's log: %v", err)
 	}
 }

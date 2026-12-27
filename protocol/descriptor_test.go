@@ -256,8 +256,10 @@ func TestEnumNumbersStable(t *testing.T) {
 				"EVS_HEAD_CHANGED": 0x1401, "SEARCH": 0x1404, "SEARCH_RESULT": 0x1405,
 				"EVIDENCE": 0x1406, "EVIDENCE_RESULT": 0x1407, // DESIGN-COMPUTE §11.6 (CARCH-M11-05)
 				"ENCLAVE_SETTINGS": 0x1408, "ENCLAVE_SETTINGS_RESULT": 0x1409, // DESIGN-COMPUTE §11.7 (QD-1543)
-				"ENCLAVE_MODEL_OPEN": 0x140A, // DESIGN-COMPUTE §30.8 (QD-2023)
-				"TLS_EDGE_OPEN":      0x1501, "TLS_HINT": 0x1502,
+				"ENCLAVE_MODEL_OPEN": 0x140A,                            // DESIGN-COMPUTE §30.8 (QD-2023)
+				"GIT_HOST":           0x140B, "GIT_HOST_RESULT": 0x140C, // DESIGN-COMPUTE §57.4 (owner decision 1593)
+				"STORAGE_COPY": 0x140D, "STORAGE_COPY_RESULT": 0x140E, // §11.13 (owner decision 1593)
+				"TLS_EDGE_OPEN": 0x1501, "TLS_HINT": 0x1502,
 				"TLS_CHARGE_BIND": 0x1503, "TLS_CHARGE_BIND_RESULT": 0x1504, // §13.7 (owner decision 812)
 				"SMTP_PREAMBLE": 0x1601, "SMTP_PREAMBLE_RESULT": 0x1602, "SMTP_OUTCOME": 0x1603, "SMTP_STATUS": 0x1604,
 				"SMTP_PROOF": 0x1605, "SMTP_PROOF_RESULT": 0x1606, "SMTP_HANDSHAKE": 0x1607, "SMTP_HANDSHAKE_RESULT": 0x1608,
@@ -877,6 +879,8 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 			"implicit_tag_inventory_sha256": 12,
 			// whether the members' Go apps join the network (CO-201)
 			"go_apps": 14,
+			// whether the network's own devices reach each other directly (owner decision 296)
+			"direct_links": 15,
 		},
 		"ServiceDirectorySettings": {"runs": 1, "workers": 2},
 		"VersioningRules":          {"rules": 1},

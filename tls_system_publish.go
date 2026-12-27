@@ -178,8 +178,8 @@ func (self *TlsComponent) serveSystemPublish(ctx context.Context, handler http.H
 // for any other.
 func (self *TlsComponent) serveSystemPublishAs(ctx context.Context, host string, handler http.Handler, settings *TlsSystemPublishSettings, parts *tlsListenParts) (*TlsSystemPublish, error) {
 	name := "tls/443/" + host
-	if name != tlsSystemPublishName && !socketProgramShareName(name) {
-		return nil, fmt.Errorf("%w: the system publish is tls/443/mta-sts or a share host alone", ErrTlsListenInvalid)
+	if name != tlsSystemPublishName && !socketComponentHostName(name) {
+		return nil, fmt.Errorf("%w: the system publish is tls/443/mta-sts, a share host or an assistants' address alone", ErrTlsListenInvalid)
 	}
 	if handler == nil {
 		return nil, fmt.Errorf("%w: the system publish needs its component's handler", ErrTlsListenInvalid)

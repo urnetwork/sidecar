@@ -414,7 +414,7 @@ func TestPageMemberRefetchesRolloutWithoutGrantingMembership(t *testing.T) {
 		for {
 			_, changed := clock.armed.Get()
 			core := generation.currentCore()
-			if core != nil && core.Version == version && EvsFormat2AdmittedBy(core) == want {
+			if core != nil && core.Version == version && slices.Contains(core.Gates, "format2") == want {
 				return
 			}
 			select {
@@ -425,7 +425,7 @@ func TestPageMemberRefetchesRolloutWithoutGrantingMembership(t *testing.T) {
 		}
 	}
 	waitCore(33, true)
-	if on, known := replica.evs.Format2Gate(); known || on || replica.Evs() != nil {
+	if replica.Evs() != nil {
 		t.Fatal("an authenticated rollout standing alone admitted the browser")
 	}
 	api.coreReply.Set(`{"version":"34","gates":[],"min_secure_version":0,"revoked":false}`)

@@ -49,6 +49,15 @@ func testFactTexts(facts []*ApprovalLine) []string {
 	return texts
 }
 
+// The texts of every sheet that a saver was shown, one entry for each.
+func testSheetTexts(sheets [][]*ApprovalLine) [][]string {
+	texts := make([][]string, 0, len(sheets))
+	for _, facts := range sheets {
+		texts = append(texts, testFactTexts(facts))
+	}
+	return texts
+}
+
 // No kind of save, one of a later version neither, is asked for without a line that says what it does.
 func TestHarnessSaveWithoutFactsAsksNobody(t *testing.T) {
 	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
@@ -100,7 +109,7 @@ func TestHarnessSaveFactsAreWhatIsWritten(t *testing.T) {
 			continue
 		}
 		if len(saver.facts) != 1 || !slices.Equal(testFactTexts(saver.facts[0]), current.want) {
-			t.Errorf("%s: the sheet says %q, not %q", name, saver.facts, current.want)
+			t.Errorf("%s: the sheet says %q, not %q", name, testSheetTexts(saver.facts), current.want)
 		}
 	}
 	if got := testFactTexts(inferModelsFacts(&InferModelsChange{Default: &model, Alternates: map[string][]string{model: {}}})); !slices.Equal(got,
@@ -151,7 +160,7 @@ func TestHarnessSaveFactsAreOfTheirOwnQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(saver.facts) != 2 || !slices.Equal(testFactTexts(saver.facts[0]), []string{"instructions: first"}) || !slices.Equal(testFactTexts(saver.facts[1]), []string{"instructions: second"}) {
-		t.Errorf("the sheets said %q", saver.facts)
+		t.Errorf("the sheets said %q", testSheetTexts(saver.facts))
 	}
 }
 
@@ -324,6 +333,41 @@ func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {
 	if facts.statement(nil, nil, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REVOKE, testMarshal(t, &protocol.KeyRevoke{KeyId: []byte{9}})) ||
 		!slices.Equal(testFactTexts(facts.made()), []string{"act: key_revoke", "details: not_read"}) {
 		t.Errorf("a key that nobody knows says %q", testFactTexts(facts.made()))
+	}
+}
+
+// What the server is asked for by a statement of its own says whom it is about and what they lose, and beside the log's
+// statement about the same nothing twice.
+func TestAMemberActIsSaidWithTheLogsStatement(t *testing.T) {
+	memberId := NewId()
+	facts := func(act *protocol.MemberAct) ([]string, bool) {
+		facts := &harnessSaveFacts{state: &ConfigState{members: map[Id]*bridge.MemberRow{memberId: {Role: bridge.MemberRole_MEMBER_ROLE_ADMIN}}}}
+		ok := facts.statement(nil, nil, MemberActPurpose, bridge.SignedType_SIGNED_MEMBER_ACT, testMarshal(t, act))
+		return testFactTexts(facts.made()), ok
+	}
+	who := []string{"address: not_read", "member: " + memberId.String()}
+	for kind, want := range map[protocol.MemberActKind][]string{
+		protocol.MemberActKind_MEMBER_ACT_KIND_REMOVE:  slices.Concat([]string{"act: member_removed"}, who),
+		protocol.MemberActKind_MEMBER_ACT_KIND_SUSPEND: slices.Concat([]string{"act: member_suspended"}, who, []string{"role: role_admin", "details: access_ends"}),
+		protocol.MemberActKind_MEMBER_ACT_KIND_RESTORE: slices.Concat([]string{"act: member_restored"}, who, []string{"role: role_admin"}),
+	} {
+		if said, ok := facts(&protocol.MemberAct{Kind: kind, MemberId: memberId.Bytes()}); !ok || !slices.Equal(said, want) {
+			t.Errorf("%s says %q, not %q", kind, said, want)
+		}
+	}
+	if said, ok := facts(&protocol.MemberAct{Kind: protocol.MemberActKind_MEMBER_ACT_KIND_REMOVE_CLIENTS, ClientCount: 3}); !ok || !slices.Equal(said, []string{"act: clients_removed", "clients: 3"}) {
+		t.Errorf("clients say %q", said)
+	}
+	if said, ok := facts(&protocol.MemberAct{MemberId: memberId.Bytes()}); ok || !slices.Contains(said, "details: not_read") {
+		t.Errorf("an act that nobody knows says %q", said)
+	}
+
+	revoke := &sidecarActStatement{signedType: bridge.SignedType_SIGNED_SUSPEND, purpose: bridge.SignedPurposeAuthority, body: testMarshal(t, &bridge.Suspend{Subject: memberId.Bytes()})}
+	beside := &sidecarActStatement{signedType: bridge.SignedType_SIGNED_MEMBER_ACT, purpose: MemberActPurpose, forApi: true,
+		body: testMarshal(t, &protocol.MemberAct{Kind: protocol.MemberActKind_MEMBER_ACT_KIND_REMOVE, MemberId: memberId.Bytes()})}
+	device, _, _ := newActTestSidecar(t)
+	if alone, both := testFactTexts(device.signedActFacts([]*sidecarActStatement{revoke})), testFactTexts(device.signedActFacts([]*sidecarActStatement{revoke, beside})); !slices.Equal(alone, both) {
+		t.Errorf("one act says %q, and %q with the server's statement", alone, both)
 	}
 }
 

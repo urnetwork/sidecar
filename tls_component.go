@@ -391,6 +391,9 @@ func NewTlsComponent(ctx context.Context, args *TlsComponentArgs) (*TlsComponent
 	}
 	if args.sidecar != nil {
 		self.publisher = newTlsPublisher(&sidecarTlsPublishBackend{sidecar: args.sidecar, args: args.Publish, settings: args.Manager.Settings}, args.Manager.Settings)
+		if args.Publish != nil {
+			self.publisher.container = args.Publish.Container
+		}
 		self.given = newTlsNames(ctx, self.publisher, self.manager, args)
 	}
 	if args.CtWatch != nil {
@@ -432,6 +435,13 @@ func NewTlsComponent(ctx context.Context, args *TlsComponentArgs) (*TlsComponent
 // "tls".
 func (self *TlsComponent) Name() string {
 	return tlsComponentName
+}
+
+var _ SidecarActiveComponent = (*TlsComponent)(nil)
+
+// Whether a public name waits to come back: only a daemon that stays up opens it. An open one keeps the sockets active.
+func (self *TlsComponent) Active() bool {
+	return self.given.waits()
 }
 
 // Follows one generation: the manager calls the certificate routes on its api until env.Ctx ends, an order or a status

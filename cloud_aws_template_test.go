@@ -752,7 +752,7 @@ func TestCloudAwsTemplateNoIngress(t *testing.T) {
 	}
 	// the data disk outlives the VM and the stack (EPC-10)
 	data := template["Resources"].(map[string]any)["Data"].(map[string]any)
-	if data["DeletionPolicy"] != "Retain" || data["UpdateReplacePolicy"] != "Retain" {
+	if data["DeletionPolicy"] != "RetainExceptOnCreate" || data["UpdateReplacePolicy"] != "Retain" {
 		t.Errorf("the data disk's policies %v and %v", data["DeletionPolicy"], data["UpdateReplacePolicy"])
 	}
 }
@@ -833,9 +833,8 @@ func TestCloudAwsTemplateScopeMatchesDesign(t *testing.T) {
 				cloudAwsTestStatement{actions: []string{"ec2:ModifyVolume", "ec2:DeleteVolume"}, resource: volumes,
 					condition: tagged},
 				cloudAwsTestStatement{actions: []string{"ec2:Describe*"}, resource: "*"},
-				cloudAwsTestStatement{actions: []string{"cloudformation:DescribeStacks"}, resource: map[string]any{
-					"Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"}},
 			)
+			want = append(want, cloudAwsTestEraseStatements(tagged)...)
 			anchorActions := []string{"rolesanywhere:GetTrustAnchor", "rolesanywhere:UpdateTrustAnchor",
 				"rolesanywhere:DisableTrustAnchor", "rolesanywhere:DeleteTrustAnchor"}
 			if anchorsByTag {

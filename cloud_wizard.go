@@ -73,6 +73,8 @@ type cloudWizardNetwork interface {
 	cloudStoreHolder() (Id, bool, error)
 	// Whether the network's store is on the sidecar's disk, its device revoked or not.
 	cloudKeepsStore(sidecarId Id) (bool, error)
+	// Ends the designation of a deleted indexer enclave (cloud_indexer_end.go).
+	cloudEndIndexer(ctx context.Context, record *CloudStackRecord) error
 	// Whether a computer in the person's own cloud may become the network's store (owner decision 1481).
 	cloudTakesStore() bool
 	// Whether this device asks the person itself before an act in their cloud, as a browser does, and the question: nil
@@ -238,7 +240,7 @@ func (self *CloudWizard) canMake(adapter CloudAdapter, kind string) error {
 		return cloudBootstrapRefusal(ErrComputePolicyNotCurrent)
 	}
 	if missing != "" {
-		return cloudRefusal(CloudCodeNotReleased, "this version can't make that computer yet: "+missing)
+		return cloudRefusal(CloudCodeNotReleased, "this version can't make that computer: "+missing)
 	}
 	return nil
 }
@@ -403,7 +405,7 @@ var cloudIndexerServices = map[string]protocol.IndexerService{
 // Nil unless store asks for what the network can't have yet, before a computer that nobody can use so is made and paid for.
 func (self *CloudWizard) checkStore(store bool) error {
 	if store && !self.network.cloudTakesStore() {
-		return cloudRefusal(CloudCodeNotOffered, "what this network's devices have saved can't move to a computer in your cloud yet, so it can't hold the network's storage")
+		return cloudRefusal(CloudCodeNotOffered, "what this network's devices have saved can't move to a computer in your cloud, so it can't hold the network's storage")
 	}
 	return nil
 }
@@ -1059,7 +1061,11 @@ type CloudStackStatus struct {
 	Label  ComputeLabel `json:"label,omitempty"`
 	Holder string       `json:"holder,omitempty"`
 	// Whether the person may move the enclave to a newer image from this device (cloud.update).
-	Update  bool   `json:"update,omitempty"`
+	Update bool `json:"update,omitempty"`
+	// What the stack consists of in the person's cloud (cloud_parts.go).
+	Parts []CloudStackPart `json:"parts,omitempty"`
+	// A delete took away everything that costs money, and the rest waits: a delete run again goes on with it.
+	Emptied bool   `json:"emptied,omitempty"`
 	Running bool   `json:"running,omitempty"`
 	Pending string `json:"pending,omitempty"`
 	Deleted bool   `json:"deleted,omitempty"`
@@ -1229,7 +1235,8 @@ func (self *CloudWizard) Resize(ctx context.Context, stackId Id, shape string, d
 // disk already gone in the cloud counts as deleted. Refused while a create, restart or image update of the stack runs
 // here, and none begins meanwhile (claimAct).
 func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore bool) error {
-	return self.deleteStack(ctx, stackId, deleteStore, false)
+	_, err := self.deleteStack(ctx, stackId, deleteStore, false)
+	return err
 }
 
 // Deletes the stack as Delete does, for a person who says they removed it in the cloud's own console: where the cloud
@@ -1237,7 +1244,8 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 // credential and the stack's record go all the same. While the cloud still lets it in, the stack is deleted there. A
 // stack whose making was cut off goes so too where this device isn't signed in to look at it (CLOUD_SIGN_IN).
 func (self *CloudWizard) DeleteRemoved(ctx context.Context, stackId Id, deleteStore bool) error {
-	return self.deleteStack(ctx, stackId, deleteStore, true)
+	_, err := self.deleteStack(ctx, stackId, deleteStore, true)
+	return err
 }
 
 // The stack as it may be deleted now, and whether its machine holds the network's store.
@@ -1272,15 +1280,15 @@ func (self *CloudWizard) deletable(ctx context.Context, stackId Id, deleteStore 
 }
 
 // Delete and DeleteRemoved.
-func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStore bool, removed bool) error {
+func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStore bool, removed bool) (*CloudErased, error) {
 	end, err := self.claimAct(stackId, cloudStackActDelete)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer end()
 	read, adapter, isStoreHolder, err := self.deletable(ctx, stackId, deleteStore)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	record := read.Record
 	key := hex.EncodeToString(stackId[:])
@@ -1297,46 +1305,60 @@ func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStor
 		act = &cloudAct{word: HarnessSaveWordCloudDropped, record: record, isPress: true}
 	}
 	if err := self.confirm(ctx, act); err != nil {
-		return err
+		return nil, err
 	}
 	if self.network.cloudConfirms() {
 		// the question may have stood for minutes: what it said holds still, or nothing goes
 		again, _, isStoreHolderNow, err := self.deletable(ctx, stackId, deleteStore)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if isStoreHolderNow != isStoreHolder || !reflect.DeepEqual(again.Record, record) {
-			return cloudRefusal(CloudCodeFactsChanged, "the server isn't the one that was shown")
+			return nil, cloudRefusal(CloudCodeFactsChanged, "the server isn't the one that was shown")
 		}
 	}
-	if stands, err := self.stillStands(record); err != nil {
-		return err
-	} else if stands {
+	stands, err := self.stillStands(record)
+	if err != nil {
+		return nil, err
+	}
+	if stands {
 		if !self.endsWithDelete(record, isStoreHolder) {
-			return cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
+			return nil, cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
 		}
 		if err := self.end(ctx, record); err != nil {
-			return err
+			return nil, err
 		}
+	}
+	indexerStands, err := self.endIndexer(ctx, record, false)
+	if stands && CloudErrorCode(err) == CloudCodeRevokeFirst {
+		// the revocation is signed and on its way: the designation ends after it, and nothing goes before both
+		return nil, cloudRefusal(CloudCodeConflict, "the server's device is being signed out: delete it again in a moment")
+	}
+	if err != nil {
+		return nil, err
 	}
 	testHookBarrier("cloud.delete.vm", key)
-	if record.updating() && !isShutOut {
-		// both VMs of an image update, before the disk one of them has
-		if err := deleteCloudVm(ctx, adapter, record.Prior.Resources); err != nil && (!removed || !cloudShutsOut(record, err)) {
-			return err
-		}
+	erased := &CloudErased{}
+	if isShutOut {
+		erased.Left = cloudMaybeLeft(record)
 	}
 	if resources != nil && !isShutOut {
-		if err := adapter.Delete(ctx, resources); err != nil {
-			if !removed || !cloudShutsOut(record, err) {
-				if record.Planned != nil {
-					return cloudCutOffError(record.Planned, err)
-				}
-				return err
-			}
+		result, after, err := self.eraseStack(ctx, read, adapter, resources)
+		read = after
+		switch {
+		case err == nil:
+			erased = result
+		case removed && (cloudShutsOut(record, err) || read.Record.isErasedOfPaid()):
+			// by the person's word, with a cloud that lets nobody look or with nothing left that costs money
+			erased.Left = cloudMaybeLeft(read.Record)
+		case read.Record.Planned != nil && !read.Record.isErasedOfPaid():
+			return nil, cloudCutOffError(record.Planned, err)
+		default:
+			return nil, err
 		}
 	}
-	return self.dropStack(ctx, read)
+	erased.IndexerStands = indexerStands
+	return erased, self.dropStack(ctx, read)
 }
 
 // Whether a delete ends the record's enclave itself, holds saying that it has the network's store: Stop refuses such a one

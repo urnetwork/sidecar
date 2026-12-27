@@ -33,7 +33,7 @@ type testGitHostSetupDevice struct {
 func newTestGitHostSetupDevice(t *testing.T, world *testDeviceSealWorld, args *testDeviceSealDeviceArgs) *testGitHostSetupDevice {
 	t.Helper()
 	device := &testGitHostSetupDevice{testDeviceSealDevice: world.device(args)}
-	device.repos = &testConnectionRepos{testDeviceSealDevice: device.testDeviceSealDevice, versionless: true}
+	device.repos = &testConnectionRepos{testDeviceSealDevice: device.testDeviceSealDevice}
 	at := slices.IndexFunc(deviceSealRecordKinds, func(kind *DeviceSealRecordKind) bool { return kind.FileName == gitHostKeyFileName })
 	if at < 0 {
 		t.Fatal("no keeper shares an SSH key with the person's other devices")
@@ -524,10 +524,6 @@ func TestGitHostSetupUnconfirmed(t *testing.T) {
 	}
 	if world.writes() != writes {
 		t.Error("a refused change was written")
-	}
-	phone.repos.versionless = false
-	if _, err := phone.setup.SaveKey(ctx, &GitHostKeySaveArgs{Confirmed: true}); !errors.Is(err, errGitHostVersionless) {
-		t.Errorf("a key where every version stays: %v", err)
 	}
 }
 

@@ -284,10 +284,13 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 				// the release's harnesses (QD-1589): gemini joins with its live conformance run
 				InstallHarnesses: []string{"claude", "codex", "grok"},
-				// §16.18's v1 capture (MCP-M6-03), off by default
-				FileEvents:              false,
+				// §16.18's v1 capture (MCP-M6-03)
+				FileEvents:              true,
 				FileEventDirectoryCount: 4096,
-				ModelCalls:              false,
+				FileEventQuiet:          300 * time.Millisecond,
+				FileEventInterval:       5 * time.Second,
+				FileEventEntryCount:     16,
+				ModelCalls:              true,
 				TelemetryByteCount:      4 * 1024 * 1024,
 				ModelCallFieldByteCount: 128,
 				// the telemetry listener and its token (QD-822): the token's 32 bytes are the owner's, the rest are
@@ -515,8 +518,8 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		StreamMetadataMaxByteCount: 1024,
 		StreamTicketMaxByteCount:   512,
 		StreamOpenMaxByteCount:     3800,
-		// D-PROTO-10: relay-only until the owner's call on FS-126
-		EnablePeerP2p: false,
+		// D-PROTO-10, FS-126: a verified peer of this network directly where the two reach each other
+		EnablePeerP2p: true,
 
 		// QD-1864's hold of a stream's frames at an epoch no Hello has proved yet, not yet rows of §6.6's
 		StreamSessionHoldTimeout:           30 * time.Second,

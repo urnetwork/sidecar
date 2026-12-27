@@ -103,9 +103,6 @@ func newEvsTestLfsPush(t *testing.T) *evsTestLfsPush {
 	t.Helper()
 	publisher := newEvsTestPublisher(t)
 	writer := publisher.writer
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	writer.world.otherRef(EvsLfsRefName).mode = protocol.EvsRefMode_EVS_REF_FILE
 	receiver := newEvsTestReceiver(t, publisher)
 	self := &evsTestLfsPush{
@@ -248,7 +245,7 @@ func TestEvsLocalReceiveRefusesARebuiltPushWhoseObjectWent(t *testing.T) {
 // A foreign history of two pushes whose newest commit alone needs the git-lfs object, which its repository holds.
 func newEvsTestLongLfsImport(t *testing.T) *evsTestLfsImport {
 	t.Helper()
-	importing := newEvsTestLfsImport(t, 0)
+	importing := newEvsTestLfsImport(t)
 	pointer, _ := evsTestLfsPointerOf(importing.content)
 	importing.tip = importing.publisher.foreignMerge(map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer},
 		importing.publisher.foreignLine(20, "lib.c", nil))

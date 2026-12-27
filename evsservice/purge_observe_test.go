@@ -3,10 +3,12 @@ package evsservice
 // EVS2-M10-33's observe check (D-TEST-12), on T2: on an honest history every candidate of a committed record's list is
 // clean; a seeded bug, a candidate a later version of the ref names, is retained, paged and counted; a candidate a
 // version on another ref names, as a cross-ref copy's would be, is retained too; a marked list is counted unchecked;
-// and the sweep under purge: observe runs the check and keeps every candidate, deleting nothing.
+// and the sweep under purge: observe runs the check and keeps every candidate, deleting nothing. Under purge: on, the
+// sample before the sweep's DELETEs keeps a list that names what a version that stays names (owner decision 1586).
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -69,7 +71,7 @@ func (self *pushFixture) versionlessTwice() ([32]byte, [32]byte) {
 
 func TestPurgeObserveCleanOnAnHonestHistory(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	firstId, _ := fixture.versionlessTwice()
 	target := fixture.sweepTargetAt(2, nil)
 	if target.List == nil || len(target.List.GetCandidates()) != 1 || [32]byte(target.List.GetCandidates()[0].GetSegmentIds()[0]) != firstId {
@@ -91,7 +93,7 @@ func TestPurgeObserveCleanOnAnHonestHistory(t *testing.T) {
 // A seeded bug: the first record's list naming the second version's segment, which the retained newest version names.
 func TestPurgeObserveCatchesACandidateALaterVersionNames(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	_, secondId := fixture.versionlessTwice()
 	seeded := &protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{{
 		TokenPath: checkTestPath("x").Components(), ReplacedVersion: 1, SegmentIds: [][]byte{secondId[:]},
@@ -112,7 +114,7 @@ func TestPurgeObserveCatchesACandidateALaterVersionNames(t *testing.T) {
 // A marked list names no ids: unchecked, its content kept.
 func TestPurgeObserveCountsAMarkedListUnchecked(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.versionlessTwice()
 	check, _ := fixture.observeCheck()
 	result := check.Check(fixture.ctx, fixture.cluster, fixture.sweepTargetAt(2, &protocol.EvsPurgeList{Marked: true}))
@@ -124,7 +126,7 @@ func TestPurgeObserveCountsAMarkedListUnchecked(t *testing.T) {
 // The sweep under purge: observe hands the list to the check and keeps every candidate: nothing is deleted.
 func TestSweepUnderObserveRunsTheCheckAndKeepsEverything(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.versionlessTwice()
 	check, _ := fixture.observeCheck()
 	sweep, err := NewSweep(fixture.host.ServiceHost(), &SweepDeps{
@@ -145,5 +147,61 @@ func TestSweepUnderObserveRunsTheCheckAndKeepsEverything(t *testing.T) {
 	}
 	if got := fixture.host.Blobs.RequestCount("seg-1", sidecartest.FaultOpDelete); got != 0 {
 		t.Fatalf("observe's sweep issued %d DELETEs", got)
+	}
+}
+
+// The sweep under purge: on: a list naming live content under another path, which the newest-version reread of that path
+// cannot see, is kept whole by the sample and pages; the honest list of the same repo is swept, and later ones of a repo
+// that passed are not sampled again.
+func TestSweepUnderOnKeepsAListTheSampleFindsRetained(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	fixture.checkFormat2Pushes()
+	firstId, secondId := fixture.versionlessTwice()
+	check, lines := fixture.observeCheck()
+	sweep, err := NewSweep(fixture.host.ServiceHost(), &SweepDeps{
+		Format2: &testFormat2Gate{purge: sidecar.Format2On}, EvsSettings: fixture.settings, Observe: check,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(list *protocol.EvsPurgeList, version uint64) *SweepResult {
+		t.Helper()
+		result, err := sweep.SweepList(context.WithoutCancel(fixture.ctx), fixture.cluster, fixture.sweepTargetAt(version, list), sidecar.WriteP2RankGc, true, fixture.clock.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	stored := func(id [32]byte) bool {
+		t.Helper()
+		cluster, err := fixture.host.ServiceHost().Blobs.SegmentCluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = cluster.Head(fixture.ctx, SegmentKey(fixture.check.repoId, id))
+		if err != nil && !errors.Is(err, sidecar.ErrBlobNotFound) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+	// a seeded bug: x's newest content and its replaced one, listed under y
+	seeded := &protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{{
+		TokenPath: checkTestPath("y").Components(), ReplacedVersion: 1, SegmentIds: [][]byte{firstId[:], secondId[:]},
+	}}}
+	if result := run(seeded, 1); result.DeletedCount != 0 || result.KeptCount != 2 {
+		t.Fatalf("a list naming live content: %+v", result)
+	}
+	if !stored(firstId) || !stored(secondId) || lines.count("purge_observe_retained") != 1 {
+		t.Fatalf("first stored %t, second stored %t, %d pages", stored(firstId), stored(secondId), lines.count("purge_observe_retained"))
+	}
+	if result := run(nil, 2); result.DeletedCount != 1 || stored(firstId) || !stored(secondId) {
+		t.Fatalf("the honest list: %+v, first stored %t, second stored %t", result, stored(firstId), stored(secondId))
+	}
+	clean := fixture.host.Metrics.Value(purgeObserveMetricName, purgeObserveClean)
+	if result := run(nil, 2); result.AbsentCount != 1 {
+		t.Fatalf("the honest list again: %+v", result)
+	}
+	if got := fixture.host.Metrics.Value(purgeObserveMetricName, purgeObserveClean); got != clean {
+		t.Fatalf("a repo that passed was sampled again: %v clean, was %v", got, clean)
 	}
 }

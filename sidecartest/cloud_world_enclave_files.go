@@ -13,17 +13,19 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The vault's directory of enclave settings.
 const cloudWorldEnclaveDirectory = "enclaves"
 
-// The store on a new vault that writerId of memberId writes.
-func newCloudWorldEnclaveFiles(writerId sidecar.Id, memberId sidecar.Id) (*sidecar.EnclaveSettingsStore, error) {
-	vault := &cloudWorldVault{writerId: writerId, memberId: memberId, vaultId: sidecar.NewId(), versions: map[string][][]byte{}}
+// The store on a new vault that writerId of networkId's memberId writes.
+func newCloudWorldEnclaveFiles(networkId sidecar.Id, writerId sidecar.Id, memberId sidecar.Id) (*sidecar.EnclaveSettingsStore, error) {
+	vault := &cloudWorldVault{networkId: networkId, writerId: writerId, memberId: memberId, vaultId: sidecar.NewId(), versions: map[string][][]byte{}}
 	return sidecar.NewEnclaveSettingsStore(&sidecar.EnclaveSettingsStoreArgs{
 		Self:      func() (sidecar.Id, error) { return writerId, nil },
 		Authority: func() (sidecar.MemberHarnessConfigAuthority, error) { return vault, nil },
@@ -39,9 +41,10 @@ func newCloudWorldEnclaveFiles(writerId sidecar.Id, memberId sidecar.Id) (*sidec
 // One member's vault and the judgments over it: each path's versions oldest first, nil for a removal, every one the
 // device's.
 type cloudWorldVault struct {
-	writerId sidecar.Id
-	memberId sidecar.Id
-	vaultId  sidecar.Id
+	networkId sidecar.Id
+	writerId  sidecar.Id
+	memberId  sidecar.Id
+	vaultId   sidecar.Id
 
 	stateLock sync.Mutex
 	versions  map[string][][]byte
@@ -81,6 +84,21 @@ func (self *cloudWorldVault) ApprovalCapable(sidecarId sidecar.Id) bool {
 // See MemberHarnessConfigAuthority: this world's member confirmed each of their devices.
 func (self *cloudWorldVault) Unconsented(sidecarId sidecar.Id, memberId sidecar.Id) bool {
 	return false
+}
+
+// See MemberHarnessConfigAuthority: the world's device is no browser.
+func (self *cloudWorldVault) Browser(sidecarId sidecar.Id) bool {
+	return false
+}
+
+// See MemberHarnessConfigAuthority: this world's member registered no key.
+func (self *cloudWorldVault) PresenceKey(keyId []byte, sidecarId sidecar.Id, memberId sidecar.Id, at time.Time) *bridge.KeyRow {
+	return nil
+}
+
+// See MemberHarnessConfigAuthority.
+func (self *cloudWorldVault) NetworkId() sidecar.Id {
+	return self.networkId
 }
 
 // The path's versions, newest first.

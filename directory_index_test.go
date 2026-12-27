@@ -443,7 +443,6 @@ func TestDirectoryIndexRidesTheCardsPush(t *testing.T) {
 	// a first card: its item's entry at the Announcement's version
 	fresh := newEvsTestWriter(t)
 	fresh.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_DIRECTORY
-	fresh.test.client.SetFormat2Source(func() bool { return true })
 	testIndexWriterOn(t, fresh, testNewIndexRef())
 	freshId := fresh.world.signer.sidecarId
 	plan := fresh.plan(t, false, &EvsPathWrite{
@@ -461,7 +460,6 @@ func TestDirectoryIndexRidesTheCardsPush(t *testing.T) {
 	if _, err := writer.write(t, path, card(sidecarId, 1, start, testDirectoryIndexRun(sidecarId, "limiter-fix", 4, start, "rework the rate limiter"))); err != nil {
 		t.Fatal(err)
 	}
-	writer.test.client.SetFormat2Source(func() bool { return true })
 	testIndexWriterOn(t, writer, testNewIndexRef())
 	plan = writer.plan(t, false, &EvsPathWrite{Path: path, Content: bytes.NewReader(card(sidecarId, 2, start+hour, testDirectoryIndexRun(sidecarId, "limiter-fix", 5, start+hour, "round two")))})
 	key := docKey(writer, plan, sidecarId)

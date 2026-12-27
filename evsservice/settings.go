@@ -33,8 +33,7 @@ type EvsSettings struct {
 	Drop *DropSettings
 
 	// The storage format this instance runs as (§11.6's format row, EVS-FORMAT.md; format1_guard.go): 2, which
-	// takes format-2 values from networks in §19.11's format2 gate and raises their repos, refusing them 409
-	// VERSIONING outside it; or 1, a format-1 instance as a rolled-back binary is (FS-72), which refuses every
+	// places every repo at format 2; or 1, a format-1 instance as a rolled-back binary is (FS-72), which refuses every
 	// format-2 construct 409 FORMAT_UNSUPPORTED {needs_format: 2}, answers a format-2 repo's pushes 503 and writes
 	// nothing to it. Validate holds it to 1 or 2; it is a fact of the binary a test stands in for, not a knob.
 	InstanceFormat uint32

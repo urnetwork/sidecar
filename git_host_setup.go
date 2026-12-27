@@ -66,8 +66,6 @@ var (
 	ErrGitHostMaxCount = errors.New("git: there is no room for another one")
 	// A name or an email that git or a page can't hold.
 	ErrGitHostPersonInvalid = errors.New("git: a commit needs a name and an email address, each in one line")
-	// A network whose evs takes no versionless file yet, where a replaced key would stay readable.
-	errGitHostVersionless = errors.New("git: this network can't keep SSH keys yet")
 )
 
 // git-hosts.json.

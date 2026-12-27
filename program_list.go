@@ -17,8 +17,7 @@
 //	          word: the signed run's root entry establishes membership (QD-1647), which this list does not check yet
 //	spend     today's charges by agent, the spend view's last UTC day (§9.13, Q-BAL-8), summed per program; nil where
 //	          the spend view could not be read, never a zero that looks known
-//	unbuilt   a source that is nil or failed is named in Unavailable, not_built or unavailable, so the parts it feeds
-//	          are not taken as complete
+//	unread    a source that is nil or failed is named in Unavailable, so the parts it feeds are not taken as complete
 //	favorite  a new version with Favorite flipped, the person's act: confirmed by the caller, refused on a tagged
 //	          sidecar (tagged_sidecar, §29.12), and refused while this device's journal holds an unpublished version
 //	          of the program, so a star cannot drop a change still on its way
@@ -28,7 +27,7 @@
 //	          program's page, with its shown run's plan and each run's busy state and progress
 //	support   the programs component's codes (DESIGN-COMPUTE §28.7; QD-1644): favorite_written naming the version by
 //	          token, stopped with its count, and list_partial, degraded, with the count of sources that failed (not
-//	          those unbuilt); never a program's name, an agent's or a device's
+//	          those this device has none of); never a program's name, an agent's or a device's
 //
 // No Harness or MCP tool reaches any of this (D-PROG-2): the daemon's program.* methods, ur program and the sdk's
 // Programs() are its callers. Text a card's writer chose is carried as data; each surface escapes it.
@@ -117,16 +116,13 @@ const (
 )
 
 // Why a source is unavailable.
-const (
-	programListNotBuilt    = "not_built"
-	programListUnavailable = "unavailable"
-)
+const programListUnavailable = "unavailable"
 
 // A source the answer could not read, so the parts it feeds are incomplete.
 type ProgramListUnavailable struct {
 	// agents, local_agents, spend, schedules, shares, threads or refinement.
 	Source string `json:"source"`
-	// not_built where its task has not landed, unavailable where it failed.
+	// unavailable: it failed, or this device has none.
 	Reason string `json:"reason"`
 }
 
@@ -423,8 +419,10 @@ type ProgramPage struct {
 	Problems    []*HarnessThreadView `json:"problems,omitempty"`
 	Program     *ProgramListRow      `json:"program"`
 	Description string               `json:"description"`
-	Entry       string               `json:"entry"`
-	Nodes       []*ProgramPageNode   `json:"nodes"`
+	// The name a skill's import is opened and talked to by, "" for every other program: it has no ordinary run (§43.11).
+	Import string             `json:"import,omitempty"`
+	Entry  string             `json:"entry"`
+	Nodes  []*ProgramPageNode `json:"nodes"`
 	// The manifest's edges, then the launches its runs' cards show.
 	Edges  []ProgramEdge  `json:"edges"`
 	Inputs []ProgramInput `json:"inputs"`
@@ -508,15 +506,16 @@ type programListRead struct {
 	schedules     map[Id]*ProgramListSchedule
 	shares        []*ProgramListShare
 	unavailable   []ProgramListUnavailable
+	// How many of them failed.
+	failedCount int
 }
 
-// Notes a source that is unbuilt, with no error, or that failed.
+// Notes a source that this device has none of, with no error, or that failed.
 func (self *programListRead) missing(source string, err error) {
-	reason := programListUnavailable
-	if err == nil {
-		reason = programListNotBuilt
+	if err != nil {
+		self.failedCount += 1
 	}
-	self.unavailable = append(self.unavailable, ProgramListUnavailable{Source: source, Reason: reason})
+	self.unavailable = append(self.unavailable, ProgramListUnavailable{Source: source, Reason: programListUnavailable})
 }
 
 // The time the list counts to: its source's, else real time.
@@ -606,14 +605,8 @@ func (self *ProgramList) read(ctx context.Context, withShares bool) (*programLis
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	failed := 0
-	for _, missing := range read.unavailable {
-		if missing.Reason == programListUnavailable {
-			failed += 1
-		}
-	}
-	if 0 < failed {
-		self.log.Event(SupportLogCodeProgramsListPartial, SupportLogFieldCount(int64(failed)))
+	if 0 < read.failedCount {
+		self.log.Event(SupportLogCodeProgramsListPartial, SupportLogFieldCount(int64(read.failedCount)))
 	}
 	return read, nil
 }
@@ -961,6 +954,9 @@ func programVersionIn(versions []*ProgramVersion, id Id) *ProgramVersion {
 
 // What a program's trust allows on this sidecar (§29.9: an untrusted program cannot be scheduled; §29.12).
 func programActions(program *Program, tagged bool) []string {
+	if program.Kind == ProgramKindImport {
+		return programImportActions(tagged)
+	}
 	if tagged {
 		return []string{"run", "stop"}
 	}
@@ -1017,6 +1013,7 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,
 	}
 	page.Schedule = page.Program.Schedule
+	page.Import = programImportName(program)
 	page.RunsSchedules = !self.tagged() && self.app != nil && self.app.RunsProgramSchedules()
 	if unchecked != nil {
 		page.Actions = []string{"stop"}
@@ -1026,8 +1023,7 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 		}
 	} else if !self.tagged() {
 		page.TemplateUpdate = program.templateUpdate(version.EntryId)
-		if schedule := page.Schedule; schedule != nil && schedule.ProgramId == program.Id && !schedule.Paused && schedule.WaitsOn == "" && templateDraftIdle(schedule.LastOutcome) && program.canChangeTemplateDrafts() &&
-			(self.settings.EvalDrafts || program.Template.Selection.DraftModel != "") {
+		if schedule := page.Schedule; schedule != nil && schedule.ProgramId == program.Id && !schedule.Paused && schedule.WaitsOn == "" && templateDraftIdle(schedule.LastOutcome) && program.canChangeTemplateDrafts() {
 			page.TemplateDrafts = &ProgramTemplateDraftSettings{ProgramId: program.Id, EntryId: version.EntryId, Repository: program.Template.Selection.Repository, Version: program.Template.Version, DraftModel: program.Template.Selection.DraftModel, Library: program.Template.Selection.Library}
 		}
 	}

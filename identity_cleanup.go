@@ -17,8 +17,7 @@
 //	         below 90%, since the list is then gone
 //	list     PreviewCleanup: TEAM-M4-01's CleanupList at the newest verified state, the same on every admin device at
 //	         one pin, each Worker with its admission position and time from its row (QD-646), never a clock of this
-//	         device's, its leaf's last change where a group this device is a leaf of shows one (KEYS-M4-01's group
-//	         view, identity_act_stale.go), and the counted signatures its revocation needs; a ListId over what a
+//	         device's, when it last ran where that can be read (identity_worker_use.go), and the counted signatures its revocation needs; a ListId over what a
 //	         revoke signs
 //	revoke   a person's confirmation alone, on /dev/tty or in an app (D-CORE-13), on an admin's approval-capable device:
 //	         the list derived again at the tip and refused with nothing signed unless its ListId is the one this
@@ -76,8 +75,7 @@ type SidecarCleanupWorker struct {
 	// clock of this device's. AdmittedTime is zero for a row that carries none.
 	AdmittedAt   uint64
 	AdmittedTime time.Time
-	// Its leaf's last change, the newest a group this device is a leaf of shows; zero where none does or no group view
-	// is installed.
+	// When its newest ReaderKey was made, as SidecarWorkerUse says it; zero where that cannot be read.
 	LastChange time.Time
 	// The counted signatures its revocation needs: 1, or k for an AdminSet member's Worker, whose revocation then goes
 	// as a proposal other AdminSet devices cosign (§7.9's several row).
@@ -326,7 +324,7 @@ func sidecarCleanupListId(members []SidecarCleanupMember) Id {
 }
 
 // The list at the authority's newest verified state for admissionCap, as identity's device shows it: CleanupList's
-// members and Workers, each Worker's leaf's last change from the group view where it answers, its signatures from the
+// members and Workers, when each Worker last ran where that can be read, its signatures from the
 // log, and Presence from the log's rule over the statements a revoke signs.
 func (self *Sidecar) deriveCleanup(ctx context.Context, authority SidecarAuthority, identity *SidecarIdentity, admissionCap int) *SidecarCleanupList {
 	list := &SidecarCleanupList{AdmissionCap: admissionCap, Members: []SidecarCleanupMember{}}
@@ -354,27 +352,16 @@ func (self *Sidecar) deriveCleanup(ctx context.Context, authority SidecarAuthori
 		list.Members = append(list.Members, listed)
 	}
 
-	// each Worker's leaf's last change, where a group this device is a leaf of shows one; what the view cannot answer
-	// shows none, since the list and what a revoke signs rest on the log alone
+	// when each Worker last ran; what cannot be read shows none, since the list and what a revoke signs rest on the log
+	// alone
 	if workerIds := list.workerIds(); 0 < len(workerIds) {
-		if view := self.staleGroupView(); view != nil {
-			leaves, err := view.StaleLeaves(ctx, workerIds)
-			var byWorker map[Id][]*SidecarStaleLeaf
-			if err == nil {
-				byWorker, err = sidecarStaleLeavesByWorker(leaves, workerIds)
-			}
-			if err != nil {
-				self.log.Infof("[identity]the cleanup list shows no leaf's last change: %s", err)
-			}
-			for i := range list.Members {
-				for j := range list.Members[i].Workers {
-					worker := &list.Members[i].Workers[j]
-					for _, leaf := range byWorker[worker.SidecarId] {
-						if worker.LastChange.Before(leaf.LastChange) {
-							worker.LastChange = leaf.LastChange
-						}
-					}
-				}
+		uses, err := self.readWorkerUses(ctx, workerIds)
+		if err != nil {
+			self.log.Infof("[identity]the cleanup list shows no Worker's last use: %s", err)
+		}
+		for _, member := range list.Members {
+			for index := range member.Workers {
+				member.Workers[index].LastChange = uses[member.Workers[index].SidecarId].LastChange
 			}
 		}
 	}

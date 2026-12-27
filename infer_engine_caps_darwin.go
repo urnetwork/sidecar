@@ -1,8 +1,8 @@
 //go:build darwin && !ios && !ios_extension && !sidecar_http
 
 // What a Mac can run a local model on (DESIGN-COMPUTE §6.5): its memory from sysctl's hw.memsize, unified on Apple
-// silicon, whose GPU the engine reaches through Metal; an Intel Mac has no engine build and gets remote models only,
-// which the catalog says from its platform. A Mac is a desktop to §6.5's defaults: macOS tells a laptop from a desktop
+// silicon, whose GPU the engine reaches through Metal; an Intel Mac computes on its processor, with the instructions it
+// has, which the engine picks at run time. A Mac is a desktop to §6.5's defaults: macOS tells a laptop from a desktop
 // by no identifier the engine can read without cgo, and each default serves the larger classes, so a laptop with the
 // memory of a desktop is offered what a desktop is.
 

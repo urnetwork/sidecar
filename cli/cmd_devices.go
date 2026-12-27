@@ -2,6 +2,7 @@
 //
 //	ur devices                         this member's devices, this one first (5.4's Devices), then the ones that were
 //	                                   set up and wait to be let in, each for ur approve device
+//	ur devices list                    every device of the network, a page at a time (cmd_devices_list.go)
 //	ur devices name <name|sidecar_id> (<new_name>|--clear)
 //	                                   names one of the network's devices, or takes its name back, for everyone who reads
 //	                                   the network's config (§7.7); an Owner's or Admin's device alone
@@ -24,6 +25,10 @@
 // device unless --keep-key names them, and only under Presence: a device with no presence key revokes none. At
 // k > 1 the call signs the proposal and the device's Suspend and prints the proposal's id, which another admin's
 // device approves with `ur approve <proposal_id>`.
+//
+// The removal signs the device's app out of URnetwork too, which the plan says before the question. On a network that keeps
+// its own storage our servers take that from no computer that came by an auth key, and refuse it then: ur says that the
+// device is still signed in, and where to remove it.
 //
 // A compromise revocation with no --since asks the loss time on the terminal, since nothing else says where P starts.
 
@@ -51,11 +56,12 @@ func init() {
 		name: "devices",
 		usage: strings.Join([]string{
 			"  ur devices [--network=<name>]",
+			"  ur devices list [--search=<text>] [--connected] [--all] [--network=<name>]",
 			"  ur devices name <device> (<new_name>|--clear) [--network=<name>]",
 			"  ur devices refuse <sidecar_id> [--network=<name>]",
 			"  ur devices revoke <device> [--still-have] [--compromise] [--since=<since>] [--keep-key=<key_id>]... [--network=<name>]",
 		}, "\n"),
-		summary: "list this member's devices and those that wait to be let in, name one, refuse one that waits, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
+		summary: "list this member's devices and those that wait to be let in, or with list every device of the network, name one, refuse one that waits, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
 		run:     runUrDevices,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDevicesMethods)
@@ -115,6 +121,11 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrDevicesRevoke(ctx, cli, options)
 	case urOptionBool(options, "name"):
 		return runUrDevicesName(ctx, cli, options)
+	case urOptionBool(options, "list"):
+		return runUrDevicesList(ctx, cli, options)
+	}
+	if urOptionBool(options, "list") {
+		return runUrDevicesList(ctx, cli, options)
 	}
 	if urOptionBool(options, "refuse") {
 		return runUrDevicesRefuse(ctx, cli, options)
@@ -137,6 +148,9 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		if device.AdmittedAtMs != 0 {
 			notes = append(notes, "admitted "+time.UnixMilli(device.AdmittedAtMs).UTC().Format(time.RFC3339))
+		}
+		if letIn := urDeviceLetIn(device.LetIn); letIn != "" {
+			notes = append(notes, letIn)
 		}
 		if device.LastChangeMs != 0 {
 			notes = append(notes, "last change "+time.UnixMilli(device.LastChangeMs).UTC().Format(time.RFC3339))
@@ -350,6 +364,17 @@ func urPrintRevokeLoses(tty io.Writer, loses *sidecar.DaemonDeviceRevokeLoses, h
 	fmt.Fprintf(tty, "  %s\n", strings.ReplaceAll(hint, "{since}", since))
 }
 
+// What a removal ends beside the device's Sidecar, in the words every app has for it (owner decision 1592), where the
+// plan says so.
+func urPrintRevokeSignOut(tty io.Writer, plan *sidecar.DaemonDeviceRevokePlan) {
+	switch plan.SignOut {
+	case sidecar.DeviceSignOutEnds:
+		fmt.Fprintln(tty, "  It's also signed out of URnetwork. Its VPN and providing stop until you sign in there again.")
+	case sidecar.DeviceSignOutUnless:
+		fmt.Fprintln(tty, "  It's also signed out of URnetwork, unless you've set up Sidecar there again. Its VPN and providing then stop until you sign in there again.")
+	}
+}
+
 // What a plan's rows of moved repos mean, after them: the revocation is not held for them, since each minute a lost device
 // stands is its finder's. Nothing for a plan with none.
 func urPrintMovedRepoNote(tty io.Writer, items []*sidecar.DaemonDeviceRevokeItem) {
@@ -528,6 +553,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	urPrintVoidedBindingNote(tty, plan.Items)
 	urPrintRevokeLoses(tty, plan.Loses, urRevokeLosesOwn)
+	urPrintRevokeSignOut(tty, plan)
 	urPrintInboxNote(tty, plan.Items)
 	urPrintMovedRepoNote(tty, plan.Items)
 	// D-SDK-30's words: a revocation ends what comes next, and takes nothing back
@@ -594,6 +620,9 @@ func urPrintDeviceRevoked(ctx context.Context, cli *urCli, network string, plan 
 		cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 	default:
 		cli.printf("device %s revoked at entry %d\n", plan.SidecarId, reply.Position)
+	}
+	if reply.StillSignedIn {
+		cli.printf("it is still signed in to URnetwork, which this computer may not end: remove it in a URnetwork app or at ur.io too\n")
 	}
 	return nil
 }

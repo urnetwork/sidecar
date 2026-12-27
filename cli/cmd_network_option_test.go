@@ -70,6 +70,18 @@ func (self *testUrNamedTarget) planMemberRevoke(ctx context.Context, network str
 	return &sidecar.MemberRevokePlan{MemberId: memberId, Signatures: 2}, nil
 }
 
+func (self *testUrNamedTarget) holdMemberRemoval(ctx context.Context, network string, params *urMemberRevokeParams) (*urMemberHold, error) {
+	self.named("member hold", network)
+	return &urMemberHold{statement: []byte("removes"), notAfter: time.Now().Add(time.Minute), file: func(ctx context.Context) (*sidecar.MemberRevocation, error) {
+		return self.signMemberRevoke(ctx, network, params)
+	}}, nil
+}
+
+func (self *testUrNamedTarget) signMemberAct(ctx context.Context, network string, subject *sidecar.MemberActSubject) ([]byte, error) {
+	self.named("member statement", network)
+	return []byte("signed"), nil
+}
+
 func (self *testUrNamedTarget) signMemberRevoke(ctx context.Context, network string, params *urMemberRevokeParams) (*sidecar.MemberRevocation, error) {
 	self.named("member act", network)
 	return &sidecar.MemberRevocation{ProposalId: self.proposalId}, nil
@@ -399,7 +411,9 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			asks string
 		}{
 			{line: "admin members invite person@example.com", want: []string{"invite keep"}, asks: "inviter"},
-			{line: "admin members remove " + id, want: []string{"member plan", "member act", "approvals"}, asks: "network"},
+			{line: "admin members remove " + id, want: []string{"member plan", "member hold", "member act", "approvals"}, asks: "network"},
+			{line: "admin members suspend " + id, want: []string{"member statement"}, asks: "network"},
+			{line: "admin members restore " + id, want: []string{"member statement"}, asks: "network"},
 			{line: "admin members role " + id + " member", want: []string{"team access", "role plan", "role act"}},
 			{line: "admin agents suspend " + id, want: []string{"agent", "agent plan", "agent", "agent act"}},
 			{line: "admin delegations", want: []string{"delegations"}},

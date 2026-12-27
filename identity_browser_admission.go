@@ -15,12 +15,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-const (
-	BrowserAdmissionPage       = "page"
-	BrowserAdmissionMemberPage = "member_page"
-	BrowserAdmissionBurner     = "burner"
-)
-
 var ErrBrowserAdmissionConfirmation = errors.New("compare the browser safety number and confirm the displayed admission on the consented device")
 
 // The terms and safety number shown on the consenting device, scoped to its network and member.
@@ -29,6 +23,9 @@ type BrowserAdmissionPreview struct {
 	SafetyNumber string                `json:"safety_number"`
 	NetworkId    Id                    `json:"network_id"`
 	MemberId     Id                    `json:"member_id"`
+	// The member's closed browsers that this also signs out, nil for none: the person reads them before the yes, and
+	// ConfirmBrowserAdmission signs out exactly these (identity_signs_out.go).
+	SignsOut *SidecarSignsOut `json:"signs_out,omitempty"`
 }
 
 // Encodes the mode, mailbox and expiry in the order used to derive the approval item's id.
@@ -187,7 +184,8 @@ func (self *Sidecar) PreviewBrowserAdmission(ctx context.Context, target Id, ter
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
-	return &BrowserAdmissionPreview{Terms: *request.browser, SafetyNumber: number, NetworkId: identity.NetworkId, MemberId: request.MemberId}, nil
+	return &BrowserAdmissionPreview{Terms: *request.browser, SafetyNumber: number, NetworkId: identity.NetworkId, MemberId: request.MemberId,
+		SignsOut: self.browserSignsOut(ctx, target, request.MemberId, request.browser)}, nil
 }
 
 // Rechecks the displayed network, member, safety number and terms before completing the admission.
@@ -214,7 +212,7 @@ func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, pre
 	if authority == nil {
 		return ErrSidecarActNoAuthority
 	}
-	ctx = self.letsInDevice(ctx, sidecarLetIn{deviceId: target, number: actual}, nil)
+	ctx = self.letsInDevice(WithSignsOutShown(ctx, preview.SignsOut.Ids()), sidecarLetIn{deviceId: target, number: actual}, nil)
 	existing := authority.Admission(target)
 	wasAdmitted := existing != nil
 	if existing == nil {

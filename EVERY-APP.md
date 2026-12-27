@@ -4,7 +4,7 @@ Decision 1423: a person who has only one of our apps can use all of Sidecar from
 
 **A row** is one thing that a person or their agent does. *Design* names the rows of DESIGN-UI.md that show it, *Cases* those of INTEGRATION.md. *Pages* are the sdk's Open...ViewController, *Kinds* the numbers of sidecar_gate.go's actions that a person approves, *Settings* the rows of Account and Settings.
 
-**Journeys** are the TestJourney functions in sdk/cgo/alone that prove the row, without "TestJourney". Each runs in all seven apps: iPhone and iPad, Android, the browser, Windows, Linux, Mac and `ur`, with the real sdk and core against our own server's code. An empty cell is a row that nothing proves. A journey stands here only for what it really does: a page that opens isn't yet the thing done on it, and a "no, because" isn't the thing either.
+**Journeys** are the TestJourney functions in sdk/cgo/alone that prove the row, without "TestJourney". Each runs as all nine builds that people get: iPhone and iPad, Android from our own site and from Google Play, the browser, Windows, Linux, the Mac from our own site and from the App Store, and `ur`. It has the real sdk and core, opened with that app's own settings, against our own server's code; no app's screens are in it. An empty cell is a row that nothing proves. A journey stands here only for what it really does: a page that opens isn't yet the thing done on it, and a "no, because" isn't the thing either.
 
 An app that can't do a row stays red. "Can't" needs the design's sentence or the platform's own documentation, quoted under "Why an app can't". It frees the app of the button alone: the row's journey still passes in that app, and shows there what the person has instead, the same thing on their computer or a plain word.
 
@@ -28,7 +28,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 |---|---|---|---|---|---|---|---|
 | device-in | Let a second device of one's own in, by the number that both show | TM3 | START-2 | WaitingDevices TeamWaiting Waiting Approvals OtherDevices |  | other_devices | LetsASecondDeviceIn LetsNobodyInWithoutTheComputersUnlock |
 | device-refuse | Turn a strange device away | TM3 | START-2 | WaitingDevices Approvals |  |  | TurnsAStrangeDeviceAway |
-| limit-devices | Be told how many devices the plan connects at once, and what helps, where one more is refused |  | START-2 | SidecarShell |  |  | IsToldTheLimitOfDevices |
+| limit-devices | Be told how many devices the plan connects at once, and what helps, where one more is refused |  | START-2 | SidecarShell |  |  | IsToldTheLimitOfDevices ReachesTheStorageAtTheLimitOfDevices |
 | device-remove | Remove a lost or stolen device | D2 | START-4 | OtherDevices ManageDevices |  | other_devices | RemovesADevice |
 | device-settings | Keep what a removed device had set, or confirm it afterwards: a limit that it set holds until then |  | START-4 | SettingsToConfirm OtherDevices |  | other_devices | KeepsWhatARemovedDeviceSet ConfirmsWhatARemovedDeviceSet |
 | words-back | Lose the only device, and come back with the 12 words alone |  | START-5 | SetUp Waiting |  |  | ComesBackWithTheWords |
@@ -67,7 +67,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | mail-domain | Mail at a domain of one's own | TM9 TM10 TM11 | TEAM-7 MAILDNS-13 | TeamDomains MailRecords SidecarNetworkMail |  |  | MailToTheirOwnDomain |
 | own-domain | Add, check and remove a domain of one's own without a Team, on every plan (decision 1527) | TM9 TM10 TM11 | TEAM-7 | TeamDomains SidecarTeamDomains |  | domains | AddsADomainWithoutATeam |
 | page-own-domain | Put a web page at a domain of one's own (decision 1532) | BR2 BR6 |  | PublishName | 1 | bridge | ServesAPageAtTheirOwnDomain |
-| mail-indexer | Have the mail received while every device sleeps: an indexer | B10 B11 | ENC-3 ENC-4 | MailIndexer | 3 19 |  | LetsTheMailIndexerIn |
+| mail-indexer | Have the mail received while every device sleeps: an indexer | B10 B11 | ENC-3 ENC-4 | MailIndexer | 3 19 |  | LetsTheMailIndexerIn StartsAnEnclaveForTheNetworksMail OtherComputerTakesTheMailWhileTheAppIsClosed |
 | mail-indexer-notice | Be told that the network's mail indexer receives the mail, whoever set it up; it gets in by the yes of an Owner or Admin (decisions 1491 and 1499) | B1 B10 B11 | ENC-3 ENC-4 | BurnerHome MailIndexer | 3 19 |  | HearsOfTheMailIndexer LetsTheMailIndexerIn |
 | calendar | Link a calendar, and read it | B18 | TOOL-3 | MailTools Calendars |  | calendars | LinksACalendar |
 | calendar-agent | An agent changes the calendar, each time after the person's yes | B18 | TOOL-3 | Approvals | 25 | calendars | AnAgentChangesTheCalendar |
@@ -87,14 +87,14 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | harness-sessions | See each harness with its sessions and how many there are; helpers count with their session (decision 1525) | D2 T5 BR1 | BOT-2 BOT-3 | Harnesses AgentsFeed Bridge Sessions |  |  | CountsTheSessionsOfAHarness |
 | bot-left-open | See what is left open; finish it, drop it, bring it back | T35 T36 T37 T85 | THR-9 THR-10 THR-12 | LeftOpen | 32 |  | FinishesWhatIsLeftOpen FinishesABranchThatWasLeft |
 | bot-page | Let the bot read a page, and open an address of its own making with a yes | T12 | TOOL-2 | BotRun Approvals | 23 |  | ReadsAPageAndOpensAnAddress RefusesAnAddress ARefusedAddressStaysRefused |
-| bot-search | Let the bot search the web | T12 | TOOL-1 | BotRun |  |  | SearchesTheWeb SearchesWhereBraveRefuses SearchesWhereBraveIsGone PaysNoStrangerForASearch SearchesNothingWithNotPrivateOff |
-| search-engine | Choose who searches the web, Brave or Parallel, once a person has read and taken its terms (decisions 1484 and 1498) | T49 T12 | TOOL-1 | ModelSettings Compute SidecarCompute |  | models | ChoosesASearchEngine TakesTheTermsOfASearch |
+| bot-search | Let the bot search the web | T12 | TOOL-1 | BotRun |  |  | SearchesTheWeb SearchesWhereBraveRefuses SearchesWhereBraveIsGone PaysNoStrangerForASearch SearchesWithBraveAloneWithNotPrivateOff |
+| search-engine | Choose who searches the web, Brave or Parallel, once a person has read and taken its terms (decisions 1484 and 1498) | T49 T12 | TOOL-1 | ModelSettings Compute SidecarCompute |  | models | ChoosesASearchEngine TakesTheTermsOfASearch SearchesNothingWhereTheChosenCompanysTierIsOff |
 | bot-secret | Give a value that no agent sees | T42 | HUMAN-1 | HumanInput SidecarHumanInput |  |  | GivesAValueNoAgentSees |
 | bot-redact | Take a secret out of all history, or keep it as it is | T38 T39 T40 | SCRUB-3 SCRUB-4 | Privacy SidecarPrivacy |  | privacy | RedactsAToken KeepsAToken RedactsWords |
 | secret-saved | Keep a value saved by its name for one destination, and erase it | T41 |  | Privacy SidecarPrivacy |  | privacy | SavesAValueByNameAndErasesIt |
 | bot-review | See a result checked, and a review that didn't pass | T29 T69 T70 T71 | BOT-10 | Deliveries Reviewer AgentReviewer ProgramReviewer | 31 |  | HasADeliveryReviewed TriesAReviewedDeliveryAgain DecidesAHeldDelivery |
 | bot-memory | See, erase and switch off what the bot remembers | T30 | BOT-12 | Memory |  | memory | KeepsMemoryOff |
-| bot-attached | Run in a harness of one's own computer, answer what it asks (our code proved with a stand-in list; a released app offers it only after the live check) | T2 T19 T20 T21 T22 | BOT-5 BOT-6 | Harnesses AttachedRuns |  |  | AnswersItsOwnHarness |
+| bot-attached | Run in a harness of one's own computer, answer what it asks (our code proved with a stand-in list; a released app offers it only after the live check) | T2 T19 T20 T21 T22 | BOT-5 BOT-6 | Harnesses AttachedRuns |  |  | AnswersItsOwnHarness SeesAnAgentOnAnotherComputer SendsATaskWithNoSessionOpen |
 
 ## Models, limits and pay
 
@@ -106,7 +106,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | model-private | Use a model that nobody else can read along with | T86 T62 T24 | MODEL-4 MODEL-9 | ModelTiers ModelSettings |  | models | ReadsWhoReadsAlong |
 | model-where | Say where models may run | T49 T62 |  | ModelSettings |  | models | KeepsWhereModelsMayRun |
 | model-key | Use a key of one's own at a provider | A7 A8 A9 | MODEL-3 | ProviderKeys ProviderKeySheet |  | plans | UsesAKeyOfItsOwn LimitsAKeyOfItsOwn |
-| model-plan | Use one's own ChatGPT, Grok or Google AI plan | A6 T23 T61 | MODEL-7 MODEL-8 | PersonalPlans |  | plans | UsesItsOwnPlan |
+| model-plan | Use one's own ChatGPT, Grok or Google AI plan | A6 T23 T61 | MODEL-7 MODEL-8 | PersonalPlans |  | plans | UsesItsOwnPlan SeesThatNoPlanConnects |
 | model-providers | Keep or stop a provider that charged more than its budget | T60 | OVR-3 OVR-4 | ModelProviders |  | model_providers | DecidesOnAProviderThatChargedMore |
 | weekly-digest | Turn on the weekly summary of open work, with its day and time | T72 | HSTR-6 | AgentSettings |  | agents | KeepsTheAgentsSettings |
 | digest-notice | Get the notice of the week's open work, and put it away (proved beside the journeys) | T72 T35 |  | LeftOpen LeftOpenNotice |  | agents |  |
@@ -139,9 +139,9 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | skill-open | Open and read the skills that come with the app | T54 T55 | IMP-1 | Skills SkillGet SkillFile |  |  | OpensASkill |
 | skill-get | Get a skill from the list or a link, update and remove it | T56 T57 T58 T59 | IMP-1 IMP-12 | SkillGet SkillImport SkillCopy SkillLink |  |  | GetsASkill UpdatesAndRemovesASkill |
 | goapp | Write, build and run a Go app; publish it; keep it running | T73 T74 T75 T76 T77 |  | GoApps GoApp GoAppLog GoCompiler | 1 |  | MakesAGoApp |
-| enclave | Start a computer in the cloud at a provider, use it, stop and delete it | T2 T3 T67 B11 | ENC-1 ENC-2 | Harnesses ComputePlans EnclaveLaunch | 19 20 22 |  | UsesAComputerInTheCloud |
-| cloud-own | Make a computer in one's own Google Cloud or AWS | CL1 CL2 CL3 CL4 CL5 CL6 CL7 CL8 CL9 CL10 | ENC-5 ENC-6 | CloudSetup CloudMachines CloudUnfinished CloudSignIn |  |  | MakesAComputerInItsOwnCloud |
-| service | Connect an account once (Google and others), and let an agent use it |  | TOOL-4 | Connections | 26 | connected_services | ConnectsAServiceOnce |
+| enclave | Start a computer in the cloud at a provider, use it, stop and delete it | T2 T3 T67 B11 | ENC-1 ENC-2 | Harnesses ComputePlans EnclaveLaunch | 19 20 22 |  | UsesAComputerInTheCloud RefusesAComputer ComputerDoesNotCome ComputerNeverStarts RemovesAComputer QuitsWhileAComputerStarts ComputerWithoutMoney CommunityIsRentedNoComputer |
+| cloud-own | Make a computer in one's own Google Cloud or AWS | CL1 CL2 CL3 CL4 CL5 CL6 CL7 CL8 CL9 CL10 | ENC-5 ENC-6 | CloudSetup CloudMachines CloudUnfinished CloudSignIn |  |  | OwnCloudAtGoogle OwnCloudAtAws |
+| service | Connect an account once (Google and others), and let an agent use it (our code proved with a made-up service; a released app connects none until a signed policy names one) |  | TOOL-4 | Connections | 26 | connected_services | ConnectsAServiceOnce |
 | auto-approve | Let the classifier approve the ordinary; see and take back what lasts |  | SAFE-1 | AutoApprovals StandingApprovals AutoApprovalsSheet |  | automatic_approvals lasting_approvals | KeepsAutomaticApprovals TakesBackALink |
 
 ## Network, Bridge and storage

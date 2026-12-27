@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
 package sidecar
 
 // STORAGE-814 T16: a Community revocation removes the subject's client at api in the same act (§7.10's Community
@@ -17,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,9 +36,12 @@ type removeTestApi struct {
 	delta     *testDeltaApi
 	stateLock sync.Mutex
 	removes   [][]byte
+	// the devices each post named as admitted
+	admitted [][]Id
 	// "remove" or "delta", each post in turn
 	order []string
-	// "ok", "lost", "refused" (in the 200), "unauthorized" (a 401) or "unavailable" (a 503); ok when it runs out
+	// "ok", "lost", "refused" (in the 200), "auth_key" and "no_subject" (refused with that code), "unauthorized" (a 401)
+	// or "unavailable" (a 503); ok when it runs out
 	answers []string
 }
 
@@ -57,6 +63,7 @@ func (self *removeTestApi) RoundTrip(request *http.Request) (*http.Response, err
 	}
 	self.stateLock.Lock()
 	self.removes = append(self.removes, wire.Signed)
+	self.admitted = append(self.admitted, wire.Admitted)
 	self.order = append(self.order, "remove")
 	answer := "ok"
 	if 0 < len(self.answers) {
@@ -71,6 +78,8 @@ func (self *removeTestApi) RoundTrip(request *http.Request) (*http.Response, err
 		return nil, errors.New("the answer was lost")
 	case "refused":
 		reply["error"] = map[string]string{"message": "Invalid client."}
+	case "auth_key", "no_subject":
+		reply["error"] = map[string]string{"message": "Refused.", "code": map[string]string{"auth_key": "caller_auth_key", "no_subject": "no_subject"}[answer]}
 	case "unauthorized":
 		status = http.StatusUnauthorized
 	case "unavailable":
@@ -346,6 +355,131 @@ func TestPendingRemoveRefusedIsDropped(t *testing.T) {
 	}
 }
 
+// Our servers' refusal to sign the device's app out is told with the removal, and one that leaves nothing signed in isn't.
+func TestRemoveAtApiTellsThatTheAppIsStillSignedIn(t *testing.T) {
+	for answer, still := range map[string]bool{"ok": false, "auth_key": true, "refused": true, "no_subject": false, "lost": false} {
+		world, removeApi := newRemoveTestWorld(t, true)
+		removeApi.answers = []string{answer}
+		plan, err := world.sidecar.PreviewDeviceRevoke(context.Background(), world.otherId, DeviceRevokeLost, time.Time{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.SignOut != DeviceSignOutUnless {
+			t.Errorf("%s: with no log at hand the plan of a person's device says %q", answer, plan.SignOut)
+		}
+		revocation, err := world.sidecar.RevokeDevicePlan(context.Background(), plan.PlanId, nil, SidecarActConfirmed, nil)
+		if !errors.Is(err, ErrSidecarActPending) || revocation == nil || revocation.StillSignedIn != still {
+			t.Errorf("%s: %+v, %v", answer, revocation, err)
+		}
+		if reply, err := NewDaemonDevicesRevokeReply(revocation, err); err != nil || reply.StillSignedIn != still {
+			t.Errorf("%s: the reply %+v, %v", answer, reply, err)
+		}
+	}
+}
+
+// The revoke world's authority over a verified state, as a config follower's is.
+type removeTestStateAuthority struct {
+	*revokeTestAuthority
+	state *ConfigState
+}
+
+func (self *removeTestStateAuthority) configVerifiedState() *ConfigState {
+	return self.state
+}
+
+// A removal as lost names the member's own devices that stand in the log without the removed one, itself or as what a
+// proposal carries: the device that took its place, and never one that nobody let in, that is out or held back, an
+// ephemeral or tagged one, another member's or the removed one itself. No other removal names any, nor one with no log.
+func TestRemoveAtApiNamesTheDevicesThatStay(t *testing.T) {
+	world, removeApi := newRemoveTestWorld(t, true)
+	next := NewId()
+	row := func(change func(row *bridge.SidecarRow)) *bridge.SidecarRow {
+		row := &bridge.SidecarRow{AdmittedAt: 2, MemberId: world.memberId.Bytes()}
+		if change != nil {
+			change(row)
+		}
+		return row
+	}
+	state := &ConfigState{sidecars: map[Id]*bridge.SidecarRow{
+		world.selfId: row(nil), world.otherId: row(nil), next: row(nil),
+		NewId(): row(func(row *bridge.SidecarRow) { row.RevokedAt = 5 }),
+		NewId(): row(func(row *bridge.SidecarRow) { row.ParkedAt = 5 }),
+		NewId(): row(func(row *bridge.SidecarRow) { row.Ephemeral = true }),
+		NewId(): row(func(row *bridge.SidecarRow) { row.TagIds = [][]byte{{1}} }),
+		NewId(): row(func(row *bridge.SidecarRow) { row.MemberId = NewId().Bytes() }),
+	}}
+	stay := []Id{world.selfId, next}
+	slices.SortFunc(stay, Id.Cmp)
+
+	revoke := func(reason bridge.SidecarRevokeReason) proto.Message {
+		return &bridge.SidecarRevoke{SidecarId: world.otherId.Bytes(), Reason: reason}
+	}
+	post := func(signedType bridge.SignedType, body []byte) []Id {
+		t.Helper()
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(signedType), Body: body, SignerId: world.selfId.Bytes()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := world.sidecar.postPendingRemove(context.Background(), &sidecarPendingRemove{id: "synthetic", signed: signed}); err != nil {
+			t.Fatal(err)
+		}
+		removeApi.stateLock.Lock()
+		defer removeApi.stateLock.Unlock()
+		admitted := slices.Clone(removeApi.admitted[len(removeApi.admitted)-1])
+		slices.SortFunc(admitted, Id.Cmp)
+		return admitted
+	}
+	marshalled := func(message proto.Message) []byte {
+		t.Helper()
+		body, err := proto.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	lost := marshalled(revoke(bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+
+	if admitted := post(bridge.SignedType_SIGNED_SIDECAR_REVOKE, lost); len(admitted) != 0 {
+		t.Errorf("with no verified log: %v", admitted)
+	}
+	world.sidecar.setAuthority(&removeTestStateAuthority{revokeTestAuthority: world.authority, state: state})
+	if admitted := post(bridge.SignedType_SIGNED_SIDECAR_REVOKE, lost); !slices.Equal(admitted, stay) {
+		t.Errorf("a lost device: %v, want %v", admitted, stay)
+	}
+	if admitted := post(bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, marshalled(&protocol.AuthorityProposal{
+		StatementType: uint32(bridge.SignedType_SIGNED_SIDECAR_REVOKE), Statement: lost,
+	})); !slices.Equal(admitted, stay) {
+		t.Errorf("a proposal of it: %v, want %v", admitted, stay)
+	}
+	for _, reason := range []bridge.SidecarRevokeReason{bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED} {
+		if admitted := post(bridge.SignedType_SIGNED_SIDECAR_REVOKE, marshalled(revoke(reason))); len(admitted) != 0 {
+			t.Errorf("%s: %v", reason, admitted)
+		}
+	}
+	if admitted := post(bridge.SignedType_SIGNED_MEMBER_REVOKE, marshalled(&bridge.MemberRevoke{MemberId: world.memberId.Bytes()})); len(admitted) != 0 {
+		t.Errorf("a member's removal: %v", admitted)
+	}
+}
+
+// Only a person's own device lives on a sign-in that its removal ends.
+func TestConfigRowSignsOut(t *testing.T) {
+	memberId := NewId().Bytes()
+	for name, one := range map[string]struct {
+		row      *bridge.SidecarRow
+		signsOut bool
+	}{
+		"a person's device":           {&bridge.SidecarRow{MemberId: memberId}, true},
+		"a server":                    {&bridge.SidecarRow{TagIds: [][]byte{{1}}}, false},
+		"a quick burner":              {&bridge.SidecarRow{MemberId: memberId, Ephemeral: true}, false},
+		"one that an auth key let in": {&bridge.SidecarRow{MemberId: memberId, DelegationId: []byte{1}}, false},
+		"no row":                      {nil, false},
+	} {
+		if signsOut := configRowSignsOut(one.row); signsOut != one.signsOut {
+			t.Errorf("%s: %v", name, signsOut)
+		}
+	}
+}
+
 // An unpairing leaves the device a client (D-ACL-29): it keeps no record and never posts to remove-client.
 func TestRemoveAtApiUnpairedNeverPosts(t *testing.T) {
 	world, removeApi := newRemoveTestWorld(t, true)
@@ -530,18 +664,18 @@ func TestPendingRemoveRetriesUntilApiAnswers(t *testing.T) {
 }
 
 // §7.10's stale revocation on Community keeps its removal too, re-checked before the removal goes as before its config
-// post (D-TEAM-29): a Worker still stale is removed at api at once, the holder away; one holding a leaf again by then
+// post (D-TEAM-29): a Worker still stale is removed at api at once, the holder away; one that ran again by then
 // has neither its removal nor its revocation posted, and no removal stays.
 func TestRemoveAtApiStaleRevocationIsRechecked(t *testing.T) {
 	for _, back := range []bool{false, true} {
 		world := newTestStaleWorld(t, true)
 		removeApi := newRemoveTestApi(t, world.sidecar, world.deltaApi, true)
 		worker := world.admitWorker()
-		world.view.set(world.groupId, worker, SidecarStaleLeafRemoved, true)
+		world.view.set(worker, true)
 		if back {
 			// the removal's re-check, the view's second answer, finds the Worker resynced (KF5)
 			world.view.changeAt[2] = func() {
-				world.view.set(world.groupId, worker, SidecarStaleLeafLive, true)
+				world.view.set(worker, false)
 			}
 		}
 		act, revocations := world.admissionAct(t)
@@ -554,7 +688,7 @@ func TestRemoveAtApiStaleRevocationIsRechecked(t *testing.T) {
 		removes := removeApi.removesSoFar()
 		if back {
 			if len(removes) != 0 {
-				t.Fatalf("a Worker holding a leaf again was removed at api: %d removals", len(removes))
+				t.Fatalf("a Worker that ran again was removed at api: %d removals", len(removes))
 			}
 		} else {
 			if len(removes) != 1 {

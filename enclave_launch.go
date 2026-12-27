@@ -185,7 +185,8 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		egressFiler = filer
 		launch.egress = &EnclaveEgressChoices{launch: launch, egress: egress, host: controls, installed: self.EnclaveLauncher,
 			// kind 5's lookup, which a bridge's own filer over the same store may hold instead
-			lookup: func() func() { return self.registerEffectLookup(SidecarActionEgressChange, filer.LookupEgress, true) }}
+			lookup:        func() func() { return self.registerEffectLookup(SidecarActionEgressChange, filer.LookupEgress, true) },
+			awaitApproval: self.awaitApproval, withdraw: self.withdrawEnclaveRequest}
 	}
 	client.launchLock.Lock()
 	defer client.launchLock.Unlock()
@@ -385,16 +386,21 @@ func (self *EnclaveLauncher) mailRole(role string) error {
 }
 
 // nil where a start of the mail indexer can end in one that receives, asked before a price: the network's mail is on,
-// without which no receiver is registered and the start would only run into its time limit, and for a new one the network
-// takes the designation that lets it receive (else an *AuthFeatureRequiredError).
+// without which no receiver is registered and the start would only run into its time limit, and its designation stands or
+// the network takes one (else an *AuthFeatureRequiredError). One whose designation was taken back, and any beside another
+// enclave's, could only fail once its computer is up (enclaveAttempt.designate).
 func (self *EnclaveLauncher) mailReady(ctx context.Context, review *EnclaveLaunchReview) error {
 	if review.Role != "indexer" {
 		return nil
 	}
-	if review.Incarnation <= 1 {
-		state, err := self.state()
-		if err != nil {
-			return err
+	state, err := self.state()
+	if err != nil {
+		return err
+	}
+	if !state.enclaveIndexerNamed(review.EnclaveId) {
+		_, named := state.EnclaveIndexer(self.device.clock.Now().UnixMilli(), 0, nil)
+		if named || state.enclaveEverLetIn(review.EnclaveId, Id{}) {
+			return ErrEnclaveIndexerUnavailable
 		}
 		if err := authFeatureRequired(state, self.device.authFeatureCore(), review.DeviceId, AuthFeaturesImplemented(), AuthFeatureEnclaveMail); err != nil {
 			return err
@@ -402,7 +408,6 @@ func (self *EnclaveLauncher) mailReady(ctx context.Context, review *EnclaveLaunc
 	}
 	on := false
 	if self.mailOn != nil {
-		var err error
 		if on, err = self.mailOn(ctx); err != nil {
 			return err
 		}

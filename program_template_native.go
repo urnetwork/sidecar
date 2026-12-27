@@ -71,6 +71,8 @@ type programTemplateNative struct {
 	publisher func(args templatePullHostArgs) templatePublishHost
 	// The install's ends in the member's signed history.
 	installs programTemplateInstalls
+	// What was read of a library that is to be taught.
+	libraries programTemplateLibraryReads
 }
 
 var _ ProgramTemplateProvider = (*programTemplateNative)(nil)

@@ -293,6 +293,39 @@ func TestPlanConnectRefusedToAgentMcpEnclaveAndTagged(t *testing.T) {
 	}
 }
 
+// A sign-in whose person's vault gives no answer ends before the company is asked: a login it gave would be lost with the
+// save. The person is told to try again, and one they ended themselves says so.
+func TestPlanConnectAsksTheVaultBeforeTheCompany(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	fixture.connect()
+	sent := len(fixture.issuer.Requests()) + len(fixture.browser.Requests())
+	device := fixture.deviceA.Device
+	device.FailVaultForTest(errors.New("no client runs"))
+	for name, begin := range map[string]func(ctx context.Context) error{
+		"browser": func(ctx context.Context) error {
+			_, err := fixture.signin.BeginBrowser(ctx, testPlanBrowserArgs())
+			return err
+		},
+		"code": func(ctx context.Context) error {
+			_, err := fixture.signin.BeginDeviceCode(ctx, testPlanCodeArgs())
+			return err
+		},
+	} {
+		if err := begin(t.Context()); sidecar.PlanControlError(err) != sidecar.ErrPlanVaultUnanswered {
+			t.Errorf("a %s sign-in with a vault that does not answer: %v", name, err)
+		}
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := begin(ended); !errors.Is(err, context.Canceled) || errors.Is(err, sidecar.ErrPlanVaultUnanswered) {
+			t.Errorf("a %s sign-in the person ended: %v", name, err)
+		}
+	}
+	if now := len(fixture.issuer.Requests()) + len(fixture.browser.Requests()); now != sent {
+		t.Error("the company was asked for a login the vault may not keep")
+	}
+	device.FailVaultForTest(nil)
+}
+
 // Disclosure acknowledgment precedes discovery, registration and any code.
 func TestPlanConnectDisclosureFirst(t *testing.T) {
 	fixture := newTestSigninWorld(t)
@@ -308,66 +341,6 @@ func TestPlanConnectDisclosureFirst(t *testing.T) {
 	}
 	fixture.world.Disclosures().Acknowledge("plan:chatgpt", 1)
 	fixture.begin(fixture.signin)
-}
-
-// A network that cannot keep the login yet says so before the person is sent to either company.
-func TestPlanConnectAsksWhetherTheLoginCanBeKept(t *testing.T) {
-	fixture := newTestSigninWorld(t)
-	fixture.deviceA.Device.AdmitVersionlessForTest(false)
-	if _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); !errors.Is(err, sidecar.ErrPlanSigninUnkept) {
-		t.Fatal(err)
-	}
-	if _, err := fixture.signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); !errors.Is(err, sidecar.ErrPlanSigninUnkept) {
-		t.Fatal(err)
-	}
-	if len(fixture.issuer.Requests())+len(fixture.browser.Requests()) != 0 {
-		t.Fatal("the company was asked for a login the network cannot keep")
-	}
-	fixture.deviceA.Device.AdmitVersionlessForTest(true)
-	fixture.begin(fixture.signin)
-}
-
-// A device asks core again after each change to the network and knows no answer until it comes. A sign-in waits for it
-// before it asks the company and before it saves what the company gave, so no login is lost to another device's change.
-func TestPlanSigninWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
-	fixture := newTestSigninWorld(t)
-	device, waitMax := fixture.deviceA.Device, sidecar.DefaultPlanSettings().SignInGateWaitMax
-	// what asking once answers meanwhile
-	device.AdmitVersionlessForTest(false)
-	waits := 0
-	device.AwaitVersionlessForTest(func(_ context.Context, timeout time.Duration) (bool, error) {
-		waits++
-		if timeout != waitMax || timeout <= 0 {
-			t.Errorf("a sign-in waits %v for the answer, want %v", timeout, waitMax)
-		}
-		return true, nil
-	})
-	fixture.connect()
-	if waits != 2 {
-		t.Errorf("the sign-in waited for the answer %d times, want once before the company and once before the save", waits)
-	}
-
-	sent := len(fixture.issuer.Requests()) + len(fixture.browser.Requests())
-	// the gate is not known yet, or no client of the network's store runs that would ask for it
-	for _, unheard := range []error{sidecar.ErrEvsFormat2GateUnknown, errors.New("no client runs")} {
-		device.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) { return false, unheard })
-		for name, begin := range map[string]func() error{
-			"browser": func() error { _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); return err },
-			"code":    func() error { _, err := fixture.signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); return err },
-		} {
-			// no answer is not a no: the person is told to try again, not that their network cannot
-			if err := begin(); sidecar.PlanControlError(err) != sidecar.ErrPlanSigninUnheard || errors.Is(err, sidecar.ErrPlanSigninUnkept) {
-				t.Errorf("a %s sign-in with no answer from core, %v: %v", name, unheard, err)
-			}
-		}
-	}
-	device.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) { return false, context.Canceled })
-	if _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); !errors.Is(err, context.Canceled) || errors.Is(err, sidecar.ErrPlanSigninUnheard) {
-		t.Errorf("a sign-in the person ended while it waited: %v", err)
-	}
-	if now := len(fixture.issuer.Requests()) + len(fixture.browser.Requests()); now != sent {
-		t.Error("the company was asked for a login the network may not keep")
-	}
 }
 
 // The company has answered while another device of the person's is making a repo for a login of its own: this device waits

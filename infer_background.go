@@ -344,6 +344,21 @@ func (self *Sidecar) inferForeground(on bool) {
 	}
 }
 
+// Lets this device's own models run while the app works on after its person left it, until the answer is called: where the OS
+// gives such an app what they run on.
+func (self *Sidecar) InferLocalWorksOn() (end func()) {
+	infer, err := sidecarComputeComponent[sidecarInfer](self, computeInferComponentName)
+	if err != nil {
+		return func() {}
+	}
+	infer.router.background.returnLocal()
+	return func() {
+		if !self.appInFront() {
+			infer.router.background.leaveLocal()
+		}
+	}
+}
+
 // The device is short of memory: this device's own models that no call holds are freed now. The next call loads its
 // model again.
 func (self *Sidecar) InferLocalFree() error {

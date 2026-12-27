@@ -36,6 +36,11 @@ func (self *MailClient) cancelSend(ctx context.Context, sendId Id) (*SmtpSendRes
 	return nil, fmt.Errorf("%w: a page Worker sends no mail", ErrMailSendUnavailable)
 }
 
+// Nothing waits on this leg, so nothing was taken back.
+func (self *MailClient) sendTakenBackAt(ctx context.Context, plan *mailSendPlan, draft *MailSendArgs) (bool, time.Time) {
+	return false, time.Time{}
+}
+
 // Nothing receives on this leg, and nothing asks to.
 func (self *MailClient) stopComponentReceiver() {
 }

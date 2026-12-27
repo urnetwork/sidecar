@@ -173,15 +173,6 @@ func TestMailBlockChoiceWaitsForItsReceivers(t *testing.T) {
 		if _, took, err := publish(func(call int) error { return mailBlockRepoCreated(refused) }); !errors.Is(err, ErrSidecarActRefused) || took != settings.ReceiverTimeout {
 			t.Errorf("a repo the network never takes: %v after %s", err, took)
 		}
-		// this device asks core for its network's storage format again after each change, and hears at the third look
-		evs := &EvsClient{settings: DefaultEvsSettings()}
-		calls, _, err = publish(func(call int) error {
-			evs.format2Source = func() (bool, bool) { return true, 3 <= call }
-			return mailBlockStoreTakes(evs)
-		})
-		if err != nil || calls != 3 {
-			t.Errorf("a store whose format is heard at the third look: %v after %d looks", err, calls)
-		}
 		if calls, _, err := publish(func(call int) error { return ErrMailUnbound }); err != ErrMailUnbound || calls != 1 {
 			t.Errorf("a store that takes no block set: %v after %d looks", err, calls)
 		}

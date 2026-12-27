@@ -111,7 +111,7 @@ func harnessMailDraft(args []byte) (*MailSendArgs, error) {
 // Check decoded values, including escapes, immediately before either
 // reviewer admission or delivery. Loss of the credential matcher blocks.
 func harnessMailPublicDraft(draft *MailSendArgs, matches func([]byte) bool) bool {
-	if draft == nil || matches == nil || len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.ReplySubject != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses != 0 ||
+	if draft == nil || matches == nil || draft.Category || len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.ReplySubject != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses != 0 ||
 		matches([]byte(draft.From)) || matches([]byte(draft.Subject)) || matches([]byte(draft.Text)) {
 		return false
 	}
@@ -219,7 +219,7 @@ func harnessMailWriteAllowed(ctx context.Context, call *HarnessCall, client *Mai
 		}
 	}
 	outside := plan.outsideRecipients()
-	if len(outside) > 0 && !client.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) {
+	if len(outside) > 0 && (!client.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) || client.sendTakenBack(ctx, plan, draft)) {
 		return false
 	}
 	return ctx.Err() == nil && !run.Tainted() && !plan.binding.RunTainted(run.Id())
@@ -279,6 +279,7 @@ func (self *harnessSendDraft) authorizeMail(ctx context.Context, call *HarnessCa
 	if err != nil {
 		return nil, err
 	}
+	effect.plan = plan
 	var outcome *SidecarOutcome
 	if harnessMailWriteAllowed(ctx, call, effect.client, effect.content.draft, plan) {
 		call.tier = HarnessToolTierWrite

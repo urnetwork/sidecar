@@ -4,8 +4,8 @@
 // server/cli/filecluster-bench's index mode runs as its IndexLoad (EVSB-M10-08's index.go), in this process over the
 // store it is handed, so every write a leg's load causes reaches that store and the mode's count.
 //
-// A leg is a world of its own over the store: evsservice's engine at format 2, as server/cli/evs builds it, with the
-// network in §19.11's format2 gate; a notes vault, every writer a device of its own committing through sidecar.EvsClient
+// A leg is a world of its own over the store: evsservice's engine, as server/cli/evs builds it, with the
+// purge observing; a notes vault, every writer a device of its own committing through sidecar.EvsClient
 // as built to a file-mode ref of its own; and, with the indexed class on, each writer's in-ref index writer
 // (SEARCH-M10-13's IndexWriter on the push builder, through the root's sidecar_testhooks seam), so one head CAS commits
 // a push's content and its writer's index head. The writers' pushes are paced open loop at PushRate for the leg's
@@ -28,7 +28,7 @@
 //	           but no load here drives erasures beside the writers yet
 //	migration  a format-1 repo's migration (EVS2-M10-18), not composed here
 //
-// Purges are not driven either: the format2 gate's purge observes in these legs, so a replaced version's segment stays
+// Purges are not driven either: §19.11's purge observes in these legs, so a replaced version's segment stays
 // for the sweep, which the leg does not run; the mode's file says what drained.
 //
 // Safe for one leg at a time, as IndexLoad is.
@@ -235,8 +235,7 @@ func newIndexLoadWorld(ctx context.Context, settings *IndexLoadSettings, store s
 	host.Blobs = store
 	world.host = host
 	network := connect.Id(world.networkId).String()
-	if err := fakes.Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q], percent: 0, purge: %q, drop: %q}\n",
-		network, network, "observe", "observe")); err != nil {
+	if err := fakes.Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {purge: observe, drop: observe}\n", network)); err != nil {
 		return nil, err
 	}
 	fakes.Quota.SetBalance(connect.Id(world.networkId), settings.NetworkBalance)
@@ -279,7 +278,6 @@ func newIndexLoadWorld(ctx context.Context, settings *IndexLoadSettings, store s
 		return nil, err
 	}
 	engineSettings := evsservice.DefaultEvsSettings()
-	engineSettings.InstanceFormat = sidecar.EvsRepoFormat2
 	world.engine, err = evsservice.NewEvsEngine(worldCtx, host, engineSettings, &evsservice.EvsEngineDeps{
 		AuthState: &indexLoadAuthState{networkId: world.networkId, repoId: world.repoId},
 		Uploads:   &evsservice.EvsUploadDeps{Keys: receiptKeys, Quota: quota, Usage: usage},
@@ -303,7 +301,7 @@ func newIndexLoadWorld(ctx context.Context, settings *IndexLoadSettings, store s
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: world.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: world.networkId.Bytes(),
 	})
 	if err != nil {
 		return nil, err
@@ -355,9 +353,6 @@ func newIndexLoadWorld(ctx context.Context, settings *IndexLoadSettings, store s
 			return nil, err
 		}
 		world.closers = append(world.closers, device.Close)
-		// format 2 as the gate admits the network, its reader installed, as a composition sets a device up
-		device.SetFormat2Source(func() bool { return true })
-		device.EnableFormat2Reader()
 		writer := &indexLoadWriter{
 			device: device, refName: []byte(fmt.Sprintf("notes/%d", index)),
 			random: rand.New(rand.NewPCG(uint64(settings.Seed), uint64(index))),

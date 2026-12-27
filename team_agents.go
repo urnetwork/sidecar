@@ -147,7 +147,8 @@ func (self *Sidecar) shownTeamAgents() map[TeamAgentRef]*DirectoryItem {
 	for _, item := range items {
 		who := item.Announcement.GetWho()
 		agentId, err := IdFromBytes(who.GetAgentId())
-		if err != nil || agentId == (Id{}) || who.GetHarness() != HarnessRunHarnessName || !item.MemberDevice {
+		// what a harness announces of a run by itself names no agent, and one that its person shows names no model
+		if err != nil || agentId == (Id{}) || who.GetHarness() == "" || who.GetModel() != "" || !item.MemberDevice {
 			continue
 		}
 		// whose it is comes from who signed it, never from what it says of itself
@@ -201,6 +202,7 @@ func (self *Sidecar) TeamAgents(ctx context.Context) (*TeamAgents, error) {
 	}
 	list := &TeamAgents{Agents: []*TeamAgent{}, Closed: !state.asks(), CanChangeRules: state.config.IsConfigWriter(state.own)}
 	for _, agent := range agents {
+		agent.Copied = teamAgentCopied(agent.HarnessName)
 		list.Agents = append(list.Agents, agent)
 	}
 	slices.SortFunc(list.Agents, func(a, b *TeamAgent) int {
@@ -233,7 +235,7 @@ func (self *Sidecar) addGivenTeamAgents(ctx context.Context, state *teamAgentsSt
 	for _, each := range read.Agents {
 		if card := each.Card.Card; card != nil && card.SidecarId == state.own && missing[card.AgentId] {
 			agent := row(TeamAgentRef{DeviceId: state.own, AgentId: card.AgentId})
-			agent.Name, agent.HarnessName = string(card.Name), teamAgentHarnessOf(card)
+			agent.Name, agent.HarnessName = self.teamAgentShownAs(card.AgentId, string(card.Name))
 		}
 	}
 	return nil
@@ -303,7 +305,7 @@ func (self *Sidecar) TeamAgentPage(ctx context.Context, name string) (*TeamAgent
 	if agent := self.namedHarnessAgent(name); agent != nil {
 		// a browser opens links to others and takes none, so its sessions can't be used from elsewhere
 		page.AgentId, page.HarnessName, page.Here, page.Offered = agent.id, HarnessRunHarnessName, true, runtime.GOOS != "js"
-		err = self.fillTeamAgentPage(ctx, state, page, agent)
+		err = self.fillTeamAgentPage(ctx, state, page, []Id{agent.id})
 	} else {
 		err = self.teamAgentElsewhere(ctx, state, page)
 	}
@@ -314,19 +316,21 @@ func (self *Sidecar) TeamAgentPage(ctx context.Context, name string) (*TeamAgent
 }
 
 // Fills whether the page's session, which is on this device, is shown, who was given it and which of its answers wait.
-// agent is nil for one that isn't open: what was given stands then too, and an answer goes on waiting.
-func (self *Sidecar) fillTeamAgentPage(ctx context.Context, state *teamAgentsState, page *TeamAgentPage, agent *harnessAgent) error {
+// worksIn are the agents whom that was given to: the session's own, or its copies'. What was given to one that isn't open
+// stands too, and an answer goes on waiting.
+func (self *Sidecar) fillTeamAgentPage(ctx context.Context, state *teamAgentsState, page *TeamAgentPage, worksIn []Id) error {
 	if client := self.Directory(); client != nil && client.Runs() != nil {
 		runs, err := client.Runs().ShownRuns()
 		if err != nil {
 			return err
 		}
-		page.Shown = slices.ContainsFunc(runs, func(run *DirectoryShownRun) bool { return run.AgentId == page.AgentId })
+		page.Shown = slices.ContainsFunc(runs, func(run *DirectoryShownRun) bool { return slices.Contains(worksIn, run.AgentId) })
 	}
 	for _, access := range state.accesses(func(source, device Id) bool { return device == state.own }) {
-		if access.agentId != page.AgentId {
+		if !slices.Contains(worksIn, access.agentId) {
 			continue
 		}
+		agent := self.sharedHarnessAgent(access.agentId)
 		memberId := state.config.memberIdOf(access.source)
 		guest := harnessGuestWork(access.aclAgentGrant, access.source).guests[0]
 		page.Access = append(page.Access, &TeamAgentAccess{TeamAgentGiven: *teamAgentGivenOf(access.aclAgentGrant), MemberId: memberId,
@@ -339,7 +343,7 @@ func (self *Sidecar) fillTeamAgentPage(ctx context.Context, state *teamAgentsSta
 	}
 	// an answer of an earlier session of this name has no other page
 	page.Answers = slices.DeleteFunc(answers, func(answer *TeamAgentWaitingAnswer) bool {
-		return answer.AgentId != page.AgentId && answer.AgentName != page.Name
+		return !slices.Contains(worksIn, answer.AgentId) && answer.AgentName != page.Name
 	})
 	return nil
 }
@@ -383,9 +387,15 @@ func (self *Sidecar) teamAgentElsewhere(ctx context.Context, state *teamAgentsSt
 		}
 	}
 	at := slices.IndexFunc(answers, func(answer *TeamAgentWaitingAnswer) bool { return answer.AgentName == page.Name })
+	copies := self.sharedSessionCopies(func(copied *sharedSessionCopy) bool {
+		return copied.Name == page.Name && self.sharedCopyStands(state, copied.Agent)
+	})
 	switch {
 	case card != nil && card.SidecarId == state.own:
 		page.AgentId, page.HarnessName = card.AgentId, teamAgentHarnessOf(card)
+	case len(copies) != 0:
+		// the session's own card is gone, and its copy goes on
+		card, page.AgentId, page.HarnessName = nil, copies[0].Of, copies[0].Harness
 	case 0 <= at:
 		card, page.AgentId, page.HarnessName = nil, answers[at].AgentId, HarnessRunHarnessName
 	case card == nil || card.IsRetired():
@@ -396,22 +406,68 @@ func (self *Sidecar) teamAgentElsewhere(ctx context.Context, state *teamAgentsSt
 		return nil
 	}
 	page.Here, page.Offered, page.NotShown = true, runtime.GOOS != "js", TeamAgentNotShownClosed
-	if page.HarnessName != HarnessRunHarnessName {
-		page.NotShown = TeamAgentNotShownHarness
+	worksIn := []Id{page.AgentId}
+	if page.Copied = teamAgentCopied(page.HarnessName); page.Copied {
+		worksIn = self.fillTeamAgentCopy(page, card)
 	}
-	if err := self.fillTeamAgentPage(ctx, state, page, nil); err != nil {
+	if err := self.fillTeamAgentPage(ctx, state, page, worksIn); err != nil {
 		return err
 	}
-	if card != nil && card.IsRetired() && len(page.Access) == 0 && len(page.Answers) == 0 {
+	if card != nil && card.IsRetired() && !page.Shown && len(page.Access) == 0 && len(page.Answers) == 0 {
 		return ErrTeamAgentGone
 	}
 	return nil
 }
 
+// Whether this device's session of an earlier copy is open, or somebody has access to it.
+func (self *Sidecar) sharedCopyStands(state *teamAgentsState, agentId Id) bool {
+	return self.sharedHarnessAgent(agentId) != nil ||
+		slices.ContainsFunc(state.accesses(func(source, device Id) bool { return device == state.own }), func(access *teamAgentAccessGrant) bool {
+			return access.agentId == agentId
+		})
+}
+
+// Fills what the page of a session in another maker's harness says of its newest copy, and answers every copy's agent. card
+// is nil where the session's own is gone.
+func (self *Sidecar) fillTeamAgentCopy(page *TeamAgentPage, card *AgentCard) []Id {
+	agentIds := []Id{}
+	for _, copied := range self.sharedSessionCopies(func(copied *sharedSessionCopy) bool { return copied.Of == page.AgentId }) {
+		if page.Copy == nil {
+			page.Copy = &TeamAgentCopyMade{AgentId: copied.Agent, AtMillis: copied.AtMillis, FileCount: copied.FileCount, LeftOutCount: copied.LeftOutCount}
+		}
+		agentIds = append(agentIds, copied.Agent)
+	}
+	if card != nil && !card.IsRetired() {
+		folder, known := self.sharedSessionFrom(page.AgentId)
+		if page.Folder = folder; known {
+			page.NotShown = ""
+		}
+	}
+	return agentIds
+}
+
+// Whether what others ask of a session is worked on in a copy of it: one in another maker's harness.
+func teamAgentCopied(harness string) bool {
+	return harness != "" && !IsNativeHarnessRunName(harness)
+}
+
+// The name and the harness that the team reads of one of this Harness's sessions: a copy's are those of what it copies.
+func (self *Sidecar) teamAgentShownAs(agentId Id, name string) (string, string) {
+	for _, copied := range self.sharedSessionCopies(func(copied *sharedSessionCopy) bool { return copied.Agent == agentId }) {
+		return copied.Name, copied.Harness
+	}
+	return name, HarnessRunHarnessName
+}
+
 // The harness a card names, this Sidecar's own without its version (agentsHarnessName).
 func teamAgentHarnessOf(card *AgentCard) string {
-	if name, _, _ := strings.Cut(card.Harness, " "); IsNativeHarnessRunName(name) {
+	name, _, _ := strings.Cut(card.Harness, " ")
+	switch {
+	case IsNativeHarnessRunName(name):
 		return HarnessRunHarnessName
+	case name == "":
+		// our own always says its name
+		return SharedSessionHarnessOther
 	}
 	return card.Harness
 }
@@ -444,7 +500,8 @@ func (self *Sidecar) TeamAgentAnswers(ctx context.Context) ([]*TeamAgentWaitingA
 	}
 	answers := []*TeamAgentWaitingAnswer{}
 	for _, task := range tasks {
-		answer := &TeamAgentWaitingAnswer{AnswerId: task.Id, AgentId: task.Guest.Agent, AgentName: task.Session,
+		session, _ := self.teamAgentShownAs(task.Guest.Agent, task.Session)
+		answer := &TeamAgentWaitingAnswer{AnswerId: task.Id, AgentId: task.Guest.Agent, AgentName: session,
 			MemberName: state.names.members[state.config.memberIdOf(task.Guest.Device)], DeviceName: state.names.devices[task.Guest.Device],
 			Task: task.Task, Text: task.Text, Digest: task.digest(), UntilMillis: task.Guest.EndsMs}
 		if harnessGuestAnswerByteCount < len(task.Text) {
@@ -497,10 +554,17 @@ func (self *Sidecar) ShowTeamAgent(ctx context.Context, args *TeamAgentShowArgs)
 		if client == nil || client.Runs() == nil {
 			return nil
 		}
-		return client.Runs().Hide(args.AgentId)
+		errs := []error{client.Runs().Hide(args.AgentId)}
+		for _, copied := range self.sharedSessionCopies(func(copied *sharedSessionCopy) bool { return copied.Of == args.AgentId }) {
+			errs = append(errs, client.Runs().Hide(copied.Agent))
+		}
+		return errors.Join(errs...)
 	}
+	// a copy is shown as the session that it is of, which may take a new one
+	isCopy := len(self.sharedSessionCopies(func(copied *sharedSessionCopy) bool { return copied.Agent == args.AgentId })) != 0
 	start := self.teamAgentRunStart(args.AgentId)
-	if start == nil || runtime.GOOS == "js" {
+	_, known := self.sharedSessionFrom(args.AgentId)
+	if start == nil && !known && !isCopy || runtime.GOOS == "js" {
 		return ErrTeamAgentElsewhere
 	}
 	if self.Directory() == nil {
@@ -512,6 +576,15 @@ func (self *Sidecar) ShowTeamAgent(ctx context.Context, args *TeamAgentShowArgs)
 	client := self.Directory()
 	if client == nil || client.Runs() == nil {
 		return ErrTeamAgentsNone
+	}
+	if start == nil || isCopy {
+		copied, err := self.copySharedSession(ctx, args.AgentId)
+		if err != nil {
+			return err
+		}
+		if start = self.teamAgentRunStart(copied); start == nil {
+			return ErrTeamAgentElsewhere
+		}
 	}
 	if err := client.Runs().Show(start); err != nil {
 		return err

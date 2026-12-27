@@ -482,6 +482,9 @@ func (self *RunBinder) readyCall(ctx context.Context, call *McpCall) error {
 	if err != nil {
 		return err
 	}
+	if call.Session.outside != nil {
+		return self.outsideCall(ctx, runs, call)
+	}
 	index, err := self.indexFor(ctx, runs)
 	if err != nil {
 		return err
@@ -937,6 +940,7 @@ func (self *RunBinder) addSpooledGap(ctx context.Context, runs *sidecar.RunStore
 
 // Ends a session's bindings: a placeholder that holds a file starts its retention, so the sweep removes it in time.
 func (self *McpSession) close() {
+	self.runEnds()
 	self.server.attached.closeSession(context.Background(), self)
 	self.stateLock.Lock()
 	humanRuns := self.humanRuns
