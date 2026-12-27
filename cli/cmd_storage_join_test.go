@@ -31,6 +31,10 @@ func (self *testUrStorageJoin) start(t *testing.T) *urCli {
 		return &reply
 	}
 	methods := []*sidecar.DaemonMethod{
+		// this device holds nothing of its own (cmd_storage_pages_test.go has one that does)
+		{Name: sidecar.DaemonMethodStorageJoinPage, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return &sidecar.StorageJoinPage{}, nil
+		}},
 		{Name: urMethodStorageJoinStatus, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			params := &urStorageJoinParams{}
 			if err := decodeUrParams(call, params); err != nil {
@@ -118,7 +122,7 @@ func TestUrStorageJoinComparesThenWaitsForTheAdmission(t *testing.T) {
 	}
 }
 
-// The network's hosted storage is joined the same way, named as that, and the device is told what it kept itself waits.
+// The network's hosted storage is joined the same way, named as that.
 func TestUrStorageJoinNamesTheHostedStorage(t *testing.T) {
 	founder := sidecar.NewId()
 	join := &testUrStorageJoin{reply: urStorageJoinReply{SidecarId: sidecar.NewId(), Candidates: []*urStorageJoinCandidate{
@@ -130,7 +134,7 @@ func TestUrStorageJoinNamesTheHostedStorage(t *testing.T) {
 	}
 	exit, screen, output := runTestUrStorageJoin(t, join.start(t), "yes", "storage", "join")
 	if exit != urExitOk || !strings.Contains(screen, "the network's hosted storage, which device "+founder.String()) ||
-		!strings.Contains(output, "uses the network's hosted storage") || !strings.Contains(output, "ur storage migrate") {
+		!strings.Contains(output, "uses the network's hosted storage") {
 		t.Fatalf("exit %d: %q %q", exit, screen, output)
 	}
 }
