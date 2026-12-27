@@ -119,7 +119,7 @@ func directoryGroupMarkOf(selector string) string {
 }
 
 // The name that a person reads for a group that the provider no longer tells of: the policy's own.
-func directoryGroupShown(selector string) string {
+func DirectoryGroupShown(selector string) string {
 	name, _, _ := strings.Cut(strings.TrimPrefix(selector, "group:"), "@")
 	return strings.TrimSuffix(name, "-"+directoryGroupMarkOf(selector))
 }

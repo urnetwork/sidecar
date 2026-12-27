@@ -124,8 +124,8 @@ type directoryRolesRead struct {
 	nowMs  int64
 }
 
-// The groups that this device's api tells of. A test gives its own.
-func (self *Sidecar) directoryGroups(ctx context.Context) (*DirectoryGroups, error) {
+// The groups that the api of this device tells of.
+func (self *Sidecar) DirectoryGroups(ctx context.Context) (*DirectoryGroups, error) {
 	if self.sidecarApi == nil {
 		return nil, ErrSidecarClosed
 	}
@@ -284,7 +284,7 @@ func (self *directoryRolesRead) differ(role *DirectoryRole, group *DirectoryGrou
 
 // The groups and roles now, whom they differ for, the longest first.
 func (self *Sidecar) DirectoryRoles(ctx context.Context) (*DirectoryRoles, error) {
-	groups, err := self.directoryGroups(ctx)
+	groups, err := self.DirectoryGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +305,7 @@ func (self *directoryRolesRead) answer(mayChange bool) *DirectoryRoles {
 		}
 		group := self.groups.Named(role.Group)
 		if group == nil {
-			answer.Groups = append(answer.Groups, &DirectoryRoleGroup{Group: role.Group, Name: directoryGroupShown(role.Group), Gone: true, RoleKey: role.Key})
+			answer.Groups = append(answer.Groups, &DirectoryRoleGroup{Group: role.Group, Name: DirectoryGroupShown(role.Group), Gone: true, RoleKey: role.Key})
 			continue
 		}
 		followed[group.GroupId] = role

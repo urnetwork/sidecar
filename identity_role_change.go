@@ -476,7 +476,7 @@ func (self *Sidecar) confirmTeamAct(ctx context.Context, countersigned []byte, f
 }
 
 // The changes of people that wait for signatures, as TeamAccess lists them: roles, admissions, removals, the rights of
-// the network's own roles, a person's recovery code, and the admission of a member's enclave.
+// the network's own roles and the group that a role follows, a person's recovery code, and the admission of a member's enclave.
 func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error) {
 	access, err := self.TeamAccess()
 	if err != nil {
@@ -487,8 +487,8 @@ func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error
 			continue
 		}
 		switch proposal.Change {
-		case TeamAccessChangeRoles, TeamAccessChangeMemberAdmit, TeamAccessChangeMemberRemove, TeamAccessChangeRoleRights, TeamAccessChangeRecoveryCode,
-			TeamAccessChangeEnclaveAdmit:
+		case TeamAccessChangeRoles, TeamAccessChangeMemberAdmit, TeamAccessChangeMemberRemove, TeamAccessChangeRoleRights, TeamAccessChangeRoleFollow,
+			TeamAccessChangeRecoveryCode, TeamAccessChangeEnclaveAdmit:
 			return proposal, nil
 		}
 	}
