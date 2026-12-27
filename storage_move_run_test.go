@@ -345,6 +345,36 @@ func TestAYesIsToTheDevicesThatWereShown(t *testing.T) {
 	}
 }
 
+// What a plan or a join recorded by itself, and nobody said yes to, isn't the move that the page offers: the yes begins
+// that one, and never answers with a record that nobody goes on with.
+func TestAYesBeginsTheMoveBesideWhatWasOnlyProposed(t *testing.T) {
+	moves, mover, _ := newTestStorageMoves(t, nil)
+	thisId := NewId()
+	here := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId}
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	for _, proposed := range []*SidecarMigration{
+		{Reason: SidecarMigrationDowngrade, Whole: true, Source: hosted, Destinations: []StorageStoreRef{here}},
+		{Reason: SidecarMigrationUpgrade, Source: StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId}, Destinations: []StorageStoreRef{hosted}},
+	} {
+		proposed.MigrationId, proposed.State = NewId(), SidecarMigrationPending
+		if err := mover.engine.save(proposed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mover.set(func() { mover.look = &StorageTeamLook{} })
+	look, err := moves.Look(t.Context())
+	if err != nil || look == nil {
+		t.Fatalf("%+v, %v", look, err)
+	}
+	if _, err := moves.Resume(look.MigrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationUnknown) {
+		t.Fatalf("an offer goes on as a move: %v", err)
+	}
+	migration, err := moves.Start(t.Context(), look.MigrationId, SidecarActConfirmed, nil)
+	if err != nil || migration.MigrationId != look.MigrationId || migration.State != SidecarMigrationRunning || len(mover.agreed) != 1 {
+		t.Fatalf("%+v, %v, agreed %v", migration, err, mover.agreed)
+	}
+}
+
 // Whether the files wait for the payment is our servers' to say: before their answer the page goes on saying that the
 // settings move, and for a plan that is paid already it never says "unpaid". Once said, an answer that stays away
 // doesn't take it back.
