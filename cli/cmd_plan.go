@@ -274,7 +274,7 @@ func urPlanPastedReturn(ctx context.Context, tty urTty, typed <-chan string, red
 			continue
 		}
 		// straight to this computer, past any proxy
-		client := &http.Client{Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		response, err := client.Do(request)
 		if err != nil && ctx.Err() != nil {
 			return

@@ -1,10 +1,14 @@
 // One plan API fixture for both issuer modes (CTEST-M12-08, DESIGN-COMPUTE §18
-// and §30.7–§30.9). Model visibility, stream events and refusal shapes are
-// synthetic contract inputs pending the provider live check.
+// and §30.7–§30.9). The browser plan's answers as OpenAI documents its API for a
+// person's plan: its own list of models, by slug and visibility alone, functions
+// in a namespace, no output limit or sampling, system text as instructions, and a
+// limit that names no reset and can end an answer it had begun. The device plan's
+// takes the Responses API's usual form.
 
 package computetest
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -27,10 +31,13 @@ type FakePlanToolCall struct {
 	Id        string
 	Name      string
 	Arguments string
+	// Empty takes the one the request named.
+	Namespace string
 }
 
 // One accepted Responses request, keyed by its requested model. A nonzero
-// status scripts a refusal instead of a stream.
+// status scripts a refusal instead of a stream; Failure ends the stream with a
+// refusal after what the turn wrote.
 type FakePlanTurn struct {
 	Model              string
 	TextDeltas         []string
@@ -39,8 +46,22 @@ type FakePlanTurn struct {
 	ToolCalls          []FakePlanToolCall
 	Usage              FakeInferenceUsage
 	Status             int
-	ResetAt            time.Time
+	// Zero names no reset, as the browser plan's company never does.
+	ResetAt time.Time
+	Failure string
 }
+
+// The API's path on its host, before its endpoints'.
+const fakePlanApiBase = "/v1"
+
+// The API's host of a plan of kind.
+func fakePlanApiHost(kind FakePlanKind) string {
+	return "api." + string(kind) + ".plan.example"
+}
+
+// What the browser plan's Responses take: OpenAI's list of members that other calls have and a plan's do not is refused
+// with every one not named here.
+var fakePlanResponseMembers = []string{"model", "input", "instructions", "tools", "tool_choice", "reasoning", "include", "store", "stream"}
 
 // FakePlanApiArgs attaches an API host to the issuer's existing test listener.
 // A nil catalog starts with an unscripted models endpoint.
@@ -72,7 +93,7 @@ func NewFakePlanApi(args *FakePlanApiArgs) (*FakePlanApi, error) {
 	if recorder == nil {
 		recorder = &ExitRecorder{}
 	}
-	self := &FakePlanApi{issuer: args.Issuer, host: "api." + string(args.Issuer.kind) + ".plan.example", recorder: recorder}
+	self := &FakePlanApi{issuer: args.Issuer, host: fakePlanApiHost(args.Issuer.kind), recorder: recorder}
 	if args.Models != nil {
 		if err := self.SetModels(args.Models); err != nil {
 			return nil, err
@@ -90,7 +111,7 @@ func NewFakePlanApi(args *FakePlanApiArgs) (*FakePlanApi, error) {
 
 // Url is the base URL of the fixture's models and Responses endpoints.
 func (self *FakePlanApi) Url() string {
-	return "https://" + self.host + "/v1"
+	return "https://" + self.host + fakePlanApiBase
 }
 
 // SetModels publishes a copied catalog. An empty catalog still has a valid models response.
@@ -118,8 +139,8 @@ func (self *FakePlanApi) Script(turns ...FakePlanTurn) error {
 		switch turn.Status {
 		case 0, http.StatusUnauthorized, http.StatusForbidden:
 		case http.StatusTooManyRequests:
-			if turn.ResetAt.IsZero() {
-				return fmt.Errorf("%w: a limit needs a reset time", ErrFakePlanArgs)
+			if turn.ResetAt.IsZero() != (self.issuer.kind == FakePlanChatGpt) {
+				return fmt.Errorf("%w: the device plan's limit names its reset, and the browser plan's none", ErrFakePlanArgs)
 			}
 		default:
 			return fmt.Errorf("%w: unsupported Responses status %d", ErrFakePlanArgs, turn.Status)
@@ -184,7 +205,71 @@ func (self *FakePlanApi) serveModels(w http.ResponseWriter) {
 		fakePlanApiError(w, http.StatusInternalServerError, "unscripted", ErrFakePlanUnscripted.Error())
 		return
 	}
+	if self.issuer.kind == FakePlanChatGpt {
+		listed := []map[string]string{}
+		for _, model := range models {
+			visibility := "list"
+			if !model.Visible {
+				visibility = "hide"
+			}
+			listed = append(listed, map[string]string{"slug": model.Id, "display_name": model.Id, "visibility": visibility})
+		}
+		fakeOauthWriteJson(w, http.StatusOK, map[string]any{"models": listed})
+		return
+	}
 	fakeOauthWriteJson(w, http.StatusOK, map[string]any{"object": "list", "data": models})
+}
+
+// What the browser plan does not take of a Responses request, and the one namespace its functions stand in; both empty
+// for a request with no function that it takes.
+func fakePlanResponseFault(raw []byte) (string, string) {
+	members := map[string]json.RawMessage{}
+	if json.Unmarshal(raw, &members) != nil {
+		return "", "a request is an object"
+	}
+	for name := range members {
+		if !slices.Contains(fakePlanResponseMembers, name) {
+			return "", "a plan's call takes no " + name
+		}
+	}
+	request := struct {
+		Input []struct {
+			Type      string `json:"type"`
+			Role      string `json:"role"`
+			Namespace string `json:"namespace"`
+		} `json:"input"`
+		Tools []struct {
+			Type  string `json:"type"`
+			Name  string `json:"name"`
+			Tools []struct {
+				Type string `json:"type"`
+			} `json:"tools"`
+		} `json:"tools"`
+	}{}
+	if json.Unmarshal(raw, &request) != nil {
+		return "", "an input is a list of items"
+	}
+	for _, item := range request.Input {
+		if item.Role == "system" {
+			return "", "system text goes in instructions"
+		}
+		if item.Type == "function_call" && item.Namespace == "" {
+			return "", "a function's call names its namespace"
+		}
+	}
+	namespace := ""
+	for _, tool := range request.Tools {
+		if tool.Type != "namespace" || tool.Name == "" || namespace != "" || len(tool.Tools) == 0 {
+			return "", "functions stand in one namespace"
+		}
+		namespace = tool.Name
+		for _, function := range tool.Tools {
+			if function.Type != "function" {
+				return "", "a namespace holds functions"
+			}
+		}
+	}
+	return namespace, ""
 }
 
 func (self *FakePlanApi) serveResponses(w http.ResponseWriter, raw []byte, now time.Time) {
@@ -200,10 +285,19 @@ func (self *FakePlanApi) serveResponses(w http.ResponseWriter, raw []byte, now t
 		fakePlanApiError(w, http.StatusBadRequest, FakeOauthInvalidRequest, "computetest: Responses requires a model, store=false and stream=true")
 		return
 	}
-	for _, tool := range request.Tools {
-		if tool.Type != "function" {
-			fakePlanApiError(w, http.StatusBadRequest, FakeOauthInvalidRequest, "computetest: plan tools must be functions")
+	namespace := ""
+	if self.issuer.kind == FakePlanChatGpt {
+		fault := ""
+		if namespace, fault = fakePlanResponseFault(raw); fault != "" {
+			fakePlanApiError(w, http.StatusBadRequest, FakeOauthInvalidRequest, "computetest: "+fault)
 			return
+		}
+	} else {
+		for _, tool := range request.Tools {
+			if tool.Type != "function" {
+				fakePlanApiError(w, http.StatusBadRequest, FakeOauthInvalidRequest, "computetest: plan tools must be functions")
+				return
+			}
 		}
 	}
 	turn, sequence, ok := self.take(request.Model)
@@ -217,6 +311,10 @@ func (self *FakePlanApi) serveResponses(w http.ResponseWriter, raw []byte, now t
 	case http.StatusForbidden:
 		fakePlanApiError(w, turn.Status, FakePlanNotAllowed, "computetest: provider refused the plan tier")
 	case http.StatusTooManyRequests:
+		if turn.ResetAt.IsZero() {
+			fakePlanApiError(w, turn.Status, FakePlanLimit, "computetest: plan limit reached")
+			return
+		}
 		wait := max(0, turn.ResetAt.Sub(now))
 		seconds := int64(wait / time.Second)
 		if wait%time.Second != 0 {
@@ -229,7 +327,7 @@ func (self *FakePlanApi) serveResponses(w http.ResponseWriter, raw []byte, now t
 	default:
 		stream := &fakePlanResponseStream{
 			writer: w, id: "resp_fixture_" + strconv.FormatUint(sequence, 10), created: now,
-			output: []map[string]any{},
+			output: []map[string]any{}, namespace: namespace,
 		}
 		stream.write(turn)
 	}
@@ -259,7 +357,9 @@ type fakePlanResponseStream struct {
 	created  time.Time
 	sequence int
 	output   []map[string]any
-	err      error
+	// what a function's call names it in; empty for none
+	namespace string
+	err       error
 }
 
 func (self *fakePlanResponseStream) frame(kind string, data map[string]any) {
@@ -295,6 +395,12 @@ func (self *fakePlanResponseStream) write(turn FakePlanTurn) {
 	}
 	for _, call := range turn.ToolCalls {
 		self.tool(call)
+	}
+	if turn.Failure != "" {
+		response["status"] = "failed"
+		response["error"] = map[string]string{"code": turn.Failure, "message": "computetest: the answer ended"}
+		self.frame("response.failed", map[string]any{"response": response})
+		return
 	}
 	response["status"], response["output"] = "completed", self.output
 	usage := turn.Usage
@@ -374,6 +480,9 @@ func (self *fakePlanResponseStream) tool(call FakePlanToolCall) {
 	id := "fc_" + self.id + "_" + strconv.Itoa(len(self.output))
 	item := map[string]any{
 		"id": id, "type": "function_call", "call_id": call.Id, "name": call.Name, "arguments": "",
+	}
+	if namespace := cmp.Or(call.Namespace, self.namespace); namespace != "" {
+		item["namespace"] = namespace
 	}
 	self.startItem(item)
 	self.frame("response.function_call_arguments.delta", map[string]any{

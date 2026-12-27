@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// Browser custody uses the ordinary ReaderKey and secret repository tests'
-// real seals. No company network or browser storage participates.
+// The enrolled page as a device that signs in for itself, with the real seals of the plan tests. No company
+// network or browser storage participates.
 package sidecar
 
 import (
@@ -30,70 +30,48 @@ func TestPlanPageLegNoDeviceExit(t *testing.T) {
 	}
 }
 
-// The Worker asks with its own key. The other device checks the signature
-// and writes both access and refresh seals before going away.
-func testPlanPageCopy(t *testing.T) (*testPlanDevice, *testPlanDevice, Id) {
-	t.Helper()
+// The person's enrolled page signs in for itself and keeps its login where the page keeps its own state: no other device
+// of theirs gets it, and none has to be on.
+func TestPlanPageKeepsItsOwnLogin(t *testing.T) {
 	world, member, definitions, desktop := newTestPlanWorld(t)
-	entry, err := desktop.plans.Save(t.Context(), testPlanChatGptSave("example-refresh", "example-access", testPlanHostIdDesktop))
-	if err != nil {
+	if _, err := desktop.plans.Save(t.Context(), testPlanGrokSave("desktop-renewal", "desktop-access", testPlanHostIdDesktop)); err != nil {
 		t.Fatal(err)
 	}
 	page := newTestPlanDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformPage}, definitions, nil, false)
 	if DeviceSealPlatformOfGoos("js") != "" || DeviceSealPlatformAny.Serves(DeviceSealPlatformPage) {
 		t.Fatal("generic JavaScript was granted access")
 	}
-	if _, _, err := page.sealer.member(entry.RepoId); !errors.Is(err, ErrDeviceSealRefused) {
-		t.Fatal("an unscoped sealer could ask")
+	if _, err := page.plans.Open(t.Context(), PlanIdGrok); !errors.Is(err, ErrPlanNotConnected) {
+		t.Fatalf("the page before its own sign-in: %v", err)
 	}
-	page.sealer.pagePurpose = planPagePurpose
-	if !page.syncConnection(t, entry.RepoId).Asked {
-		t.Fatal("missing Worker request")
+	if _, err := page.plans.Save(t.Context(), testPlanGrokSave("page-renewal", "page-access", testPlanHostIdLaptop)); err != nil {
+		t.Fatal(err)
 	}
-	desktop.syncConnection(t, entry.RepoId)
-	return desktop, page, entry.RepoId
-}
-
-// After the copy, neither a token lookup nor another seal is needed from
-// the other device. Removing its keys cannot affect the Worker's own key.
-func TestPlanPageWorksWithOtherDevicesOff(t *testing.T) {
-	desktop, page, _ := testPlanPageCopy(t)
-	for _, key := range desktop.keys {
-		desktop.erase(key)
-	}
-	opened, err := page.plans.Open(t.Context(), PlanIdChatGpt)
+	opened, err := page.plans.Open(t.Context(), PlanIdGrok)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer opened.Clear()
-	if string(opened.AccessToken()) != "example-access" || string(opened.RefreshToken()) != "example-refresh" {
-		t.Fatal("the Worker's copy could not renew independently")
+	if string(opened.AccessToken()) != "page-access" || string(opened.RefreshToken()) != "page-renewal" {
+		t.Fatal("the page did not open its own login")
 	}
-	if page.sealer.serves(&DeviceSealedSecret{Purpose: "connection/client_secret/client", Platform: DeviceSealPlatformAny}, DeviceSealPlatformPage) {
-		t.Fatal("the plan sealer accepted a client secret")
+	sealer := page.plans.connections.sealer
+	if sealer.serves(&DeviceSealedSecret{Purpose: "connection/client_secret/client", Platform: DeviceSealPlatformAny}, DeviceSealPlatformPage) {
+		t.Fatal("the page's plan seal took a client secret")
 	}
-}
+	page.requireSealed(t, "page-renewal", "page-access", "desktop-renewal", "desktop-access")
 
-// Forget removes the local key even while the record still exists. The
-// next holder also drops the removed device's entries without another ask.
-func TestPlanPageForgetRemovesCopy(t *testing.T) {
-	desktop, page, repo := testPlanPageCopy(t)
-	for _, key := range page.keys {
-		page.erase(key)
-	}
-	if opened, err := page.plans.Open(t.Context(), PlanIdChatGpt); opened != nil || err == nil {
-		t.Fatal("an erased Worker opened a local copy")
-	}
-	page.world.withdraw(*page.member, page.id)
-	desktop.syncConnection(t, repo)
-	entry, err := desktop.plans.Get(t.Context(), PlanIdChatGpt)
-	if err != nil {
+	// signing out of the page forgets its key, and with it the login
+	if err := page.state.secrets.Delete(planDeviceSealKeyName); err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range entry.Connection.SealedSecrets() {
-		if secret != nil && secret.Entry(page.id) != nil {
-			t.Fatal("a revoked Worker kept a seal")
-		}
+	if opened, err := page.plans.Open(t.Context(), PlanIdGrok); opened != nil || err == nil {
+		t.Fatal("a page that forgot its key opened its login")
+	}
+	if opened, err := desktop.plans.Open(t.Context(), PlanIdGrok); err != nil {
+		t.Fatalf("the desktop's own login: %v", err)
+	} else {
+		opened.Clear()
 	}
 }
 
@@ -105,7 +83,7 @@ func TestPlanPageNoScriptReadsAToken(t *testing.T) {
 	})
 	defer host.Close()
 	host.list = func(context.Context) ([]*PlanView, error) {
-		return []*PlanView{{Id: PlanIdChatGpt, Account: canary, Waiting: canary, Exit: ModelEgressDevice, Harnesses: []string{canary}}}, nil
+		return []*PlanView{{Id: PlanIdChatGpt, Account: canary, KnownAccount: canary, Exit: ModelEgressDevice, Harnesses: []string{canary}}}, nil
 	}
 	requests := []planPageRequest{
 		{Id: "one", Op: "plan_list"},
@@ -131,7 +109,7 @@ func TestPlanPageNoScriptReadsAToken(t *testing.T) {
 }
 
 // A redirect, an unconfirmed code and a confirmed ChatGPT request all fail
-// before consulting a provider. Already sealed ChatGPT logins still work.
+// before consulting a provider.
 func TestPlanPageChatgptSigninRefused(t *testing.T) {
 	host := PlanPageForTest(t.Context(), func(context.Context) (*PlanSigninDeviceCode, error) {
 		t.Fatal("unexpected sign-in")

@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -13,15 +14,21 @@ import (
 
 // The UI and event sink of a test run about to reach its limit.
 type testPlanLimitRun struct {
-	t      *testing.T
-	router *harnessScriptedRouter
-	world  *harnessTestWorld
-	agent  HarnessAgent
-	log    *harnessEventLog
+	t       *testing.T
+	failure *InferError
+	router  *harnessScriptedRouter
+	world   *harnessTestWorld
+	agent   HarnessAgent
+	log     *harnessEventLog
 }
 
 // Hold the run's next call until a choice or its standing wait releases it.
 func newTestPlanLimitRun(t *testing.T, attached, wait bool) *testPlanLimitRun {
+	return newTestPlanLimitRunAt(t, attached, wait, true)
+}
+
+// The same, the company naming when the limit ends or, where named is false, no time.
+func newTestPlanLimitRunAt(t *testing.T, attached, wait, named bool) *testPlanLimitRun {
 	t.Helper()
 	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh)
 	entry.Remote.InputNanoUsdPerMillion = 1000000000
@@ -34,11 +41,15 @@ func newTestPlanLimitRun(t *testing.T, attached, wait bool) *testPlanLimitRun {
 		t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
 	}
 	log := harnessCollect(t, agent)
-	failure := (&PlanLimit{Plan: PlanIdGrok, ResetAtMs: world.clock.Now().Add(time.Minute).UnixMilli(), Wait: wait}).failure()
+	limit := &PlanLimit{Plan: PlanIdGrok, RetryAtMs: world.clock.Now().Add(time.Minute).UnixMilli(), Wait: wait}
+	if named {
+		limit.ResetAtMs = limit.RetryAtMs
+	}
+	failure := limit.failure(nil, Id{})
 	failure.Model = "grok-plain-off"
 	router.script(&harnessScriptedCall{refuse: failure}, harnessTextCall("resumed"))
 	agent.Prompt(t.Context(), "go", nil)
-	return &testPlanLimitRun{t: t, router: router, world: world, agent: agent, log: log}
+	return &testPlanLimitRun{t: t, failure: failure, router: router, world: world, agent: agent, log: log}
 }
 
 // The next question shown by the run.
@@ -71,7 +82,7 @@ func TestPlanLimitStopsAndAsks(t *testing.T) {
 	event.Decode("plan", &plan)
 	event.Decode("resetAtMs", &reset)
 	question := run.ask()
-	if plan != PlanIdGrok || reset <= 0 || !slices.Equal(question.Options, []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid}) {
+	if plan != PlanIdGrok || reset <= 0 || !slices.Equal(question.Options, []string{PlanLimitWait, PlanLimitRetry, PlanLimitLocal, PlanLimitPaid}) {
 		t.Fatalf("limit options: %+v", question)
 	}
 	if question.Purpose != HarnessUiPurposePlanLimit || question.Facts == nil || question.Facts.Plan != plan || question.Facts.ResetAtMs != reset {
@@ -154,5 +165,22 @@ func TestPlanLimitUnattachedStopsAndTells(t *testing.T) {
 	member, _, _ := native.workEntryAgent().workActivity.member(native.id, run.world.clock.Now())
 	if harnessStopReason(events[len(events)-1]) != string(InferErrorPlanLimit) || member.Busy != AgentStateWaiting || !strings.Contains(member.Activity, "grok") || len(run.router.made()) != 1 {
 		t.Fatalf("unattended limit: %+v", member)
+	}
+}
+
+// A company that names no time is quoted with none: the question says so, tells when this device asks again by itself,
+// and the person can ask at once.
+func TestPlanLimitWithoutAResetTime(t *testing.T) {
+	run := newTestPlanLimitRunAt(t, true, false, false)
+	question := run.ask()
+	if question.Facts == nil || question.Facts.ResetAtMs != 0 || question.Facts.RetryAtMs != run.failure.RetryAtMs || !strings.Contains(question.Message, "gives no reset time") {
+		t.Fatalf("the question: %+v", question)
+	}
+	asked := 0
+	run.failure.planLimit.retry = func(context.Context) error { asked += 1; return nil }
+	run.choose(question, PlanLimitRetry)
+	events := run.log.until(t, HarnessEventAgentSettled)
+	if asked != 1 || len(run.router.made()) != 2 || run.router.made()[1].Model != run.router.made()[0].Model || harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
+		t.Fatalf("asking again now: %d times, %d calls", asked, len(run.router.made()))
 	}
 }

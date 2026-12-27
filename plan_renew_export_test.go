@@ -2,9 +2,9 @@
 
 // The bridge the plan renewal tests of package sidecar_test reach a person's devices through (PLAN-M12-04): they need
 // computetest's fake plan issuers, and computetest imports this package, so they cannot be this package's own tests.
-// A plan device is a connect world's device (oauth_flow_export_test.go: the seal's world, its watch, its notes that
-// outlive a Restart) with its plan store over the plans line the test gives, and its renewal leaving by the client the
-// test gives.
+// A plan device is a connect world's device (oauth_flow_export_test.go: the seal's world, its notes that outlive a
+// Restart) with its plan store in the device's own state (plan_device_export_test.go) over the plans line the test gives,
+// and its renewal leaving by the client the test gives.
 
 package sidecar
 
@@ -12,6 +12,7 @@ import (
 	"context"
 	"net/http"
 	"sync"
+	"testing"
 )
 
 // A plans line a test may change. Safe for concurrent use.
@@ -48,38 +49,50 @@ func (self *PlanDefinitionsForTest) PlanDefinitions() (*PlanDefinitions, error) 
 	return self.definitions, nil
 }
 
-// One device's plans: its store, and its renewal over the device's notes and the world's watch.
+// One device's plans: its store, and its renewal over the device's notes.
 type PlanDeviceForTest struct {
-	Device  *ConnectDeviceForTest
-	Plans   *PlanStore
-	Renewal *PlanRenewer
-	client  func() (*http.Client, error)
+	Device      *ConnectDeviceForTest
+	Plans       *PlanStore
+	Renewal     *PlanRenewer
+	t           testing.TB
+	state       *testPlanState
+	definitions PlanDefinitionSource
+	client      func() (*http.Client, error)
 }
 
 // The plans of the device over definitions, its renewals leaving by the client client gives.
 func (self *ConnectDeviceForTest) PlanDevice(definitions PlanDefinitionSource, client func() (*http.Client, error)) *PlanDeviceForTest {
-	plans, err := newPlanStore(&planStoreArgs{Connections: self.Store, Definitions: definitions})
-	if err != nil {
-		self.world.t.Fatal(err)
-	}
-	device := &PlanDeviceForTest{Device: self, Plans: plans, client: client}
+	device := &PlanDeviceForTest{Device: self, t: self.world.t, state: newTestPlanState(), definitions: definitions, client: client}
 	device.Restart()
 	return device
 }
 
-// A process's restart: a new renewal over the same store and notes, holding nothing in memory.
+// A process's restart: a new store and renewal over the same state, keychain and notes, holding nothing in memory.
 func (self *PlanDeviceForTest) Restart() {
+	device := self.Device
+	enclave := func() bool { return false }
+	if self.Plans != nil {
+		enclave = self.Plans.enclave
+	}
+	notes := func() (SidecarStore, error) { return device.Notes, nil }
+	plans, err := newPlanStore(&planStoreArgs{
+		Connections: newTestPlanConnections(self.t, device.device, self.state, device.args.Settings, device.args.Log, !device.args.NotApprovalCapable),
+		Definitions: self.definitions, Enclave: enclave, Notes: notes,
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.Plans = plans
 	renewal, err := newPlanRenewer(&planRenewerArgs{
 		Store: self.Plans,
-		Notes: func() (SidecarStore, error) { return self.Device.Notes, nil },
-		Watch: self.Device.world.watch,
+		Notes: notes,
 		Http: func(ctx context.Context, planId string, egress ModelEgress) (*http.Client, error) {
 			return self.client()
 		},
-		Clock: self.Device.world.world.clock,
+		Clock: device.world.world.clock,
 	})
 	if err != nil {
-		self.Device.world.t.Fatal(err)
+		self.t.Fatal(err)
 	}
 	self.Renewal = renewal
 }
@@ -108,13 +121,6 @@ func (self *PlanDeviceForTest) SignInAgainForTest(ctx context.Context, repoId Id
 		return connection, nil
 	})
 	return err
-}
-
-// How many watches of repoId's writes stand: a device's renewal waiting on another's attempt holds one.
-func (self *ConnectWorldForTest) WatchCount(repoId Id) int {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return len(self.watchers[repoId])
 }
 
 // A steady selection on this device, installed before it asks for a token.

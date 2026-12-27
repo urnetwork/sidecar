@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// Keep fixture clients and the only opt-in to sign-in in the test binary.
+// Sign-ins and ends of a test's device, over fixture clients alone.
 package sidecar
 
 import (
@@ -20,7 +20,6 @@ func (self *PlanDeviceForTest) TestSignin(settings *PlanSettings, clock Clock, e
 	signin, err := newPlanSignin(&planSigninArgs{
 		Store: self.Plans, Settings: settings, Http: self.Renewal.http, Clock: clock,
 		ApprovalCapable: device.Connector.approvalCapable,
-		Notes:           func() (SidecarStore, error) { return device.Notes, nil },
 		Disclosures:     func() (PlanConnectDisclosure, error) { return device.world.disclosures, nil },
 	})
 	if err != nil {

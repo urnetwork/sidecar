@@ -52,8 +52,8 @@ func (self *PlanLimit) failure(store *PlanStore, repoId Id) *InferError {
 	if 0 < self.ResetAtMs {
 		message = fmt.Sprintf("Your %s plan reached its limit. It resets at %s.", planCompanyPlanName(self.Plan), time.UnixMilli(self.ResetAtMs).UTC().Format(time.RFC3339))
 	}
-	return &InferError{Code: InferErrorPlanLimit, Reason: self.Plan, RetryAtMs: self.RetryAtMs, planWait: self.Wait, planResetAtMs: self.ResetAtMs, Message: message,
-		planRetry: func(ctx context.Context) error {
+	return &InferError{Code: InferErrorPlanLimit, Reason: self.Plan, RetryAtMs: self.RetryAtMs, planWait: self.Wait, Message: message,
+		planLimit: &inferPlanLimit{resetAtMs: self.ResetAtMs, retry: func(ctx context.Context) error {
 			_, err := store.Update(ctx, repoId, func(connection *Connection) (*Connection, error) {
 				if connection.State != ConnectionStateLimited {
 					return nil, nil
@@ -62,7 +62,7 @@ func (self *PlanLimit) failure(store *PlanStore, repoId Id) *InferError {
 				return connection, nil
 			})
 			return err
-		}}
+		}}}
 }
 
 // Check and clear only a reset whose time has come. A second company's
@@ -207,7 +207,10 @@ func planCompanyPlanName(id string) string {
 // A standing wait observes the real deadline. A detached run stops with a
 // waiting status visible to the person's other devices.
 func (self *harnessAgent) planLimitChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
-	limit := &PlanLimit{Plan: failure.Reason, ResetAtMs: failure.planResetAtMs, RetryAtMs: failure.RetryAtMs, Wait: failure.planWait}
+	limit := &PlanLimit{Plan: failure.Reason, RetryAtMs: failure.RetryAtMs, Wait: failure.planWait}
+	if failure.planLimit != nil {
+		limit.ResetAtMs = failure.planLimit.resetAtMs
+	}
 	self.emit(NewHarnessPlanLimitEvent(limit))
 	stop := &harnessRunEnd{stopReason: string(InferErrorPlanLimit), errorMessage: failure.Message}
 	if !self.harness.ui.Attached(self.run.Id()) {
@@ -240,7 +243,7 @@ func (self *harnessAgent) planLimitChoice(ctx context.Context, failure *InferErr
 		}
 	case PlanLimitRetry:
 		// the person's answer to this question, on their own device
-		if failure.planRetry != nil && failure.planRetry(ctx) == nil {
+		if failure.planLimit != nil && failure.planLimit.retry(ctx) == nil {
 			return true, nil
 		}
 	case PlanLimitLocal:

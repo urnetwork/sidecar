@@ -5,8 +5,8 @@ package sidecar_test
 
 import (
 	"errors"
-	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -16,7 +16,7 @@ func testPlanEndArgs() *sidecar.PlanEndArgs {
 	return &sidecar.PlanEndArgs{Origin: sidecar.SidecarActConfirmed, PlanId: sidecar.PlanIdChatGpt}
 }
 
-// A disconnected login stops serving every device before revocation. Delete only after the answer.
+// A disconnected login stops serving before revocation. Delete only after the answer.
 func TestPlanDisconnectRevokesThenDeletes(t *testing.T) {
 	fixture := newTestSigninWorld(t)
 	id := fixture.connect().Entry.RepoId
@@ -28,42 +28,39 @@ func TestPlanDisconnectRevokesThenDeletes(t *testing.T) {
 	saw := false
 	fixture.route.beforeRevoke = func() {
 		saw = true
-		if fixture.world.Deleted(id) || fixture.world.Connection(id).State != sidecar.ConnectionStateRemoved {
+		if fixture.deviceA.Login(id) == nil || fixture.deviceA.Login(id).State != sidecar.ConnectionStateRemoved {
 			t.Error("wrong revocation order")
 		}
 	}
 	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
-	if err != nil || !saw || !result.Revoked || !result.Deleted || !fixture.world.Deleted(id) || fixture.browser.CheckAccessToken(string(held.AccessToken())) {
+	if err != nil || !saw || !result.Revoked || !result.Deleted || fixture.deviceA.Login(id) != nil || fixture.browser.CheckAccessToken(string(held.AccessToken())) {
 		t.Fatal("login still active", err)
 	}
 }
 
-// The old token no longer works and the new grant is shared under the same repo.
-func TestPlanReplaceEndsEveryDevice(t *testing.T) {
+// Ending the login on one device leaves the person's other devices signed in, each with its own login at the company.
+func TestPlanDisconnectEndsThisDeviceAlone(t *testing.T) {
 	fixture := newTestSigninWorld(t)
 	other := fixture.device(nil)
-	id := fixture.connect().Entry.RepoId
-	other.Device.Sync(id)
-	fixture.deviceA.Device.Sync(id)
-	held, err := other.Plans.Open(t.Context(), sidecar.PlanIdChatGpt)
+	signin, _ := other.TestSignin(fixture.settings, fixture.clock, false)
+	flow := fixture.begin(signin)
+	if _, err := flow.Complete(t.Context(), fixture.authorize(flow, nil)); err != nil {
+		t.Fatal(err)
+	}
+	fixture.connect()
+	if _, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs()); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.deviceA.LoginCount() != 0 {
+		t.Fatal("the login stayed")
+	}
+	access, err := other.Renewal.PlanToken(t.Context(), sidecar.PlanIdChatGpt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer held.Clear()
-	replacing, err := fixture.end.Replace(t.Context(), &sidecar.PlanReplaceArgs{Origin: sidecar.SidecarActConfirmed, PlanId: sidecar.PlanIdChatGpt})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer replacing.Browser.Close()
-	if !replacing.Ended.Revoked || fixture.browser.CheckAccessToken(string(held.AccessToken())) || fixture.world.Connection(id).State != sidecar.ConnectionStateRejected {
-		t.Fatal("old account still active")
-	}
-	if _, err := other.Renewal.PlanToken(t.Context(), sidecar.PlanIdChatGpt); err == nil {
-		t.Fatal("other device used rejected login")
-	}
-	fresh, err := replacing.Browser.Complete(t.Context(), fixture.authorize(replacing.Browser, nil))
-	if err != nil || fresh.Entry.RepoId != id || fresh.Entry.Connection.Plan.AccessGeneration != 2 {
-		t.Fatal(err)
+	defer access.Clear()
+	if !fixture.browser.CheckAccessToken(string(access.AccessToken())) {
+		t.Fatal("the other device's login ended with it")
 	}
 }
 
@@ -84,7 +81,7 @@ func TestPlanLeaveDisconnectsEachPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, result := range ended.Plans {
-		if !fixture.world.Deleted(result.RepoId) {
+		if fixture.deviceA.Login(result.RepoId) != nil {
 			t.Fatal("login remained after leave")
 		}
 	}
@@ -98,7 +95,7 @@ func TestPlanRemovedEndsNothing(t *testing.T) {
 	lifecycle := fixture.deviceA.Device.Lifecycle()
 	lifecycle.RemoveMember()
 	lifecycle.Step(t.Context())
-	if fixture.world.Deleted(id) || count != len(fixture.browser.Requests()) {
+	if fixture.deviceA.Login(id) == nil || count != len(fixture.browser.Requests()) {
 		t.Fatal("ended the login on removal")
 	}
 }
@@ -120,13 +117,13 @@ func TestPlanGrokOpensRemovalPage(t *testing.T) {
 	}
 }
 
-// A new device without a sealed copy names a holder and leaves the login untouched.
-func TestPlanEndWithNoCopyRefuses(t *testing.T) {
+// A device that never signed in has nothing to end, and ends nothing of another's.
+func TestPlanEndWithNoLoginRefuses(t *testing.T) {
 	fixture := newTestSigninWorld(t)
 	id := fixture.connect().Entry.RepoId
+	count := len(fixture.browser.Requests())
 	_, other := fixture.device(nil).TestSignin(fixture.settings, fixture.clock, false)
-	var refusal *sidecar.PlanEndNoCopyError
-	if _, err := other.Disconnect(t.Context(), testPlanEndArgs()); !errors.As(err, &refusal) || !slices.Contains(refusal.Devices, fixture.deviceA.Device.Id) || fixture.world.Deleted(id) {
+	if _, err := other.Disconnect(t.Context(), testPlanEndArgs()); !errors.Is(err, sidecar.ErrPlanNotConnected) || fixture.deviceA.Login(id) == nil || len(fixture.browser.Requests()) != count {
 		t.Fatal(err)
 	}
 }
@@ -137,7 +134,7 @@ func TestPlanRevocationFailsKeepsRecord(t *testing.T) {
 	id := fixture.connect().Entry.RepoId
 	fixture.route.refuseRevocation = true
 	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
-	if !errors.Is(err, sidecar.ErrPlanNotRevoked) || result.Revoked || fixture.world.Deleted(id) || fixture.world.Connection(id).State != sidecar.ConnectionStateRemoved {
+	if !errors.Is(err, sidecar.ErrPlanNotRevoked) || result.Revoked || fixture.deviceA.Login(id) == nil || fixture.deviceA.Login(id).State != sidecar.ConnectionStateRemoved {
 		t.Fatal(err)
 	}
 	fixture.route.refuseRevocation = false
@@ -147,15 +144,32 @@ func TestPlanRevocationFailsKeepsRecord(t *testing.T) {
 	}
 }
 
-// Revocation of another device offers replacement without revoking at the company.
-func TestPlanLostDeviceOffersReplace(t *testing.T) {
+// A person who goes on though the company could not be told has the login gone from here, said so.
+func TestPlanDisconnectAnyway(t *testing.T) {
 	fixture := newTestSigninWorld(t)
-	other := fixture.device(nil)
 	id := fixture.connect().Entry.RepoId
-	lifecycle := fixture.deviceA.Device.Lifecycle()
-	fixture.world.Revoke(other.Device, &sidecar.ConnectRevokeArgsForTest{})
-	lifecycle.Step(t.Context())
-	if !slices.Contains(lifecycle.Events(), "plan_replace "+id.String()) || fixture.world.Deleted(id) {
-		t.Fatal(lifecycle.Events())
+	fixture.route.refuseRevocation = true
+	args := testPlanEndArgs()
+	args.Anyway = true
+	if result, err := fixture.end.Disconnect(t.Context(), args); result == nil || result.Revoked || !result.Deleted || fixture.deviceA.Login(id) != nil {
+		t.Fatalf("going on without the company: %+v %v", result, err)
 	}
+}
+
+// A renewal whose answer was lost leaves its attempt with the login: the person can still end the login, and sign in anew.
+func TestPlanDisconnectAfterALostRenewal(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	fixture.world.Advance(time.Hour)
+	fixture.transport.LoseNext()
+	if _, err := fixture.deviceA.Renewal.PlanToken(t.Context(), sidecar.PlanIdChatGpt); testPlanRefusalCode(err) != sidecar.PlanCodeSignInRequired {
+		t.Fatalf("a lost renewal: %v", err)
+	}
+	if login := fixture.deviceA.Login(id); login.Refresh == nil || login.State != sidecar.ConnectionStateRejected {
+		t.Fatalf("the login after it: %s", login.State)
+	}
+	if result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs()); err != nil || !result.Deleted || fixture.deviceA.Login(id) != nil {
+		t.Fatalf("ending it: %+v %v", result, err)
+	}
+	fixture.connect()
 }

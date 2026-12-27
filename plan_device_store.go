@@ -430,10 +430,39 @@ func (self *Sidecar) planDeviceSelf(host *deviceSealSidecarHost) (*deviceSealSel
 	if err != nil {
 		return nil, err
 	}
-	if !capable || me.MemberId == nil || self.webFetchEnclave() {
+	return planDeviceHolder(me, capable, self.webFetchEnclave())
+}
+
+// me where it may hold a plan's login: a member's approval-capable device, so none that is tagged, rented, temporary or
+// read_only (AclState.ApprovalCapable), and never an enclave's.
+func planDeviceHolder(me *deviceSealSelf, capable bool, enclave bool) (*deviceSealSelf, error) {
+	if !capable || enclave || me == nil || me.MemberId == nil {
 		return nil, ErrConnectionRefused
 	}
 	return me, nil
+}
+
+// What a plan's connections on this device stand on, each read at use.
+type planDeviceArgs struct {
+	// This device; an error where it may hold no plan's login.
+	Self func() (*deviceSealSelf, error)
+	// The logins' directory in this device's sealed state, and its keychain's namespace.
+	Files   func() (SidecarStore, error)
+	Secrets func() (SidecarSecrets, error)
+	// Told after a login was written or deleted here.
+	Changed func()
+}
+
+// store, made anew, with its repos and its seal this device's own: see the file header.
+func planConnectionStoreOf(store *ConnectionStore, args *planDeviceArgs) *ConnectionStore {
+	repos := &planDeviceRepos{self: args.Self, store: args.Files, changed: args.Changed,
+		maxByteCount: 2 * store.settings.Seal.RecordMaxByteCount, made: map[Id]Id{}}
+	sealer := &DeviceSealer{host: &planDeviceHost{repos: repos, secrets: args.Secrets}, settings: store.sealer.settings, clock: store.sealer.clock}
+	if sidecarEnrolledPageLeg {
+		sealer.pagePurpose = planPagePurpose
+	}
+	store.sealer, store.repos, store.poke = sealer, repos, func() {}
+	return store
 }
 
 // This device's plan logins as a connection store, registered with the secret matcher as the shared one is.
@@ -446,20 +475,12 @@ func newPlanConnectionStore(sidecar *Sidecar) (*ConnectionStore, error) {
 	if !ok {
 		return nil, errors.New("plans: no device to keep a login on")
 	}
-	repos := &planDeviceRepos{
-		self: func() (*deviceSealSelf, error) { return sidecar.planDeviceSelf(shared) },
-		store: func() (SidecarStore, error) {
+	return planConnectionStoreOf(store, &planDeviceArgs{
+		Self: func() (*deviceSealSelf, error) { return sidecar.planDeviceSelf(shared) },
+		Files: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(planDeviceDirectory, planDeviceClass)
 		},
-		changed:      func() { sidecar.emitEvent(SidecarEvent{Kind: SidecarEventPlanChanged}) },
-		maxByteCount: 2 * store.settings.Seal.RecordMaxByteCount,
-		made:         map[Id]Id{},
-	}
-	host := &planDeviceHost{repos: repos, secrets: func() (SidecarSecrets, error) { return shared.keychainNamespace(planDeviceDirectory) }}
-	sealer := &DeviceSealer{host: host, settings: store.sealer.settings, clock: store.sealer.clock}
-	if sidecarEnrolledPageLeg {
-		sealer.pagePurpose = planPagePurpose
-	}
-	store.sealer, store.repos, store.poke = sealer, repos, func() {}
-	return store, nil
+		Secrets: func() (SidecarSecrets, error) { return shared.keychainNamespace(planDeviceDirectory) },
+		Changed: func() { sidecar.emitEvent(SidecarEvent{Kind: SidecarEventPlanChanged}) },
+	}), nil
 }

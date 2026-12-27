@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // How a login ends at its company, as a plan or a result shows it: identifiers.
@@ -143,7 +144,7 @@ func (self *planEnder) end(ctx context.Context, entry *ConnectionEntry, me *devi
 	}
 	// nothing uses it from here on, before anything ends at the company
 	if _, err := self.store.Update(ctx, entry.RepoId, func(connection *Connection) (*Connection, error) {
-		if connection.Tokens[0].Generation != entry.Connection.Tokens[0].Generation || connection.Refresh != nil {
+		if connection.Tokens[0].Generation != entry.Connection.Tokens[0].Generation || self.renewing(connection) {
 			return nil, ErrConnectionDisconnectChanged
 		}
 		if connection.State == ConnectionStateRemoved {
@@ -180,6 +181,14 @@ func (self *planEnder) end(ctx context.Context, entry *ConnectionEntry, me *devi
 		return result, fmt.Errorf("%w: this device can't open the login any more", ErrPlanNotRevoked)
 	}
 	return result, nil
+}
+
+// Whether a renewal may still bring connection tokens that this act would not end. One that was lost, or stopped with the
+// app, brings none, and does not keep a person from ending the login.
+func (self *planEnder) renewing(connection *Connection) bool {
+	refresh := connection.Refresh
+	return refresh != nil && (connection.State == ConnectionStateActive || connection.State == ConnectionStateLimited) &&
+		self.clock.Now().Before(time.UnixMilli(refresh.AtMs).Add(self.store.connections.settings.TokenRequestTimeout))
 }
 
 // Reports a failed revocation or the deletion of a login.
