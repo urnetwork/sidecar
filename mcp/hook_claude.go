@@ -69,18 +69,25 @@ type claudeHookPayload struct {
 // payloads, testdata/harness/claude/): the fields every event carries, then each event's own, by the event's
 // name. InstructionsLoaded is read for the context alone (ingest_context.go), so it reads other but is no unknown
 // event.
-var claudeHookCommonFields = []string{"session_id", "transcript_path", "cwd", "hook_event_name", "permission_mode", "agent_id", "agent_type"}
+//
+// Claude Code 2.1.334 sends more on almost every event, seen from the release itself on 2026-12-27 (sidecartest/
+// conformance/ATTACHED.md) and documented by its publisher: prompt_id, effort and scratchpad_dir on any event, a tool's
+// mcp_server and duration_ms, and at a turn's end last_assistant_message, background_tasks and session_crons. This
+// version reads none of them, and none changes what the fields beside it mean. The fields that its own schema calls
+// internal, and those that only later releases send, stay drift.
+var claudeHookCommonFields = []string{"session_id", "transcript_path", "cwd", "hook_event_name", "permission_mode", "agent_id", "agent_type",
+	"prompt_id", "effort", "scratchpad_dir"}
 
 var claudeHookEventFields = map[string][]string{
 	"SessionStart":       {"source", "model", "session_title"},
 	"SessionEnd":         {"reason"},
 	"UserPromptSubmit":   {"prompt", "session_title"},
-	"PreToolUse":         {"tool_name", "tool_input", "tool_use_id"},
-	"PostToolUse":        {"tool_name", "tool_input", "tool_response", "tool_use_id"},
-	"PermissionRequest":  {"tool_name", "tool_input", "tool_use_id", "permission_suggestions"},
+	"PreToolUse":         {"tool_name", "tool_input", "tool_use_id", "mcp_server"},
+	"PostToolUse":        {"tool_name", "tool_input", "tool_response", "tool_use_id", "mcp_server", "duration_ms"},
+	"PermissionRequest":  {"tool_name", "tool_input", "tool_use_id", "permission_suggestions", "mcp_server"},
 	"Notification":       {"message", "title", "notification_type"},
-	"Stop":               {"stop_hook_active"},
-	"SubagentStop":       {"stop_hook_active", "agent_transcript_path"},
+	"Stop":               {"stop_hook_active", "last_assistant_message", "background_tasks", "session_crons"},
+	"SubagentStop":       {"stop_hook_active", "agent_transcript_path", "last_assistant_message", "background_tasks", "session_crons"},
 	"PreCompact":         {"trigger", "custom_instructions"},
 	"InstructionsLoaded": {"file_path", "memory_type", "load_reason", "trigger_file_path", "parent_file_path", "globs"},
 }
