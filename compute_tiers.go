@@ -55,6 +55,9 @@ type ComputePeriod struct {
 	Market  string `json:"market"`
 	StartMs int64  `json:"start_ms"`
 	EndMs   int64  `json:"end_ms"`
+	// The plan that the next renewal is for where it is another one (compute_tier_renewal.go), and from when it holds.
+	NextTier    string `json:"next_tier,omitempty"`
+	NextStartMs int64  `json:"next_start_ms,omitempty"`
 }
 
 // What becomes of another plan's renewal: it bills again unless its holder turns it off, URnetwork is turning it off, or
@@ -225,6 +228,8 @@ type ComputeTierReview struct {
 	Tier         ComputeTier   `json:"tier"`
 	MonthNanoUsd int64         `json:"month_nano_usd"`
 	Current      ComputePeriod `json:"current"`
+	// It holds from the next renewal (ReviewAtRenewal), and not at once.
+	AtRenewal bool `json:"at_renewal,omitempty"`
 }
 
 // The exact change the control app or CLI presents to the person.

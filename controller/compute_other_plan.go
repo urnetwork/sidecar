@@ -421,6 +421,7 @@ func computePlanPromoteInTx(env operator.Env, ctx context.Context, tx operator.D
 		monthly.MonthlyCredits = &credits
 	}
 	marketRef := next.MarketRef
+	monthly.MonthlyStartTime = nil
 	monthly.Enabled = next.Renews
 	monthly.Market = next.Market
 	monthly.PayerMemberId, monthly.StripeCustomerId, monthly.StripePaymentMethodId = nil, nil, nil
@@ -504,6 +505,7 @@ func computePlanPeriodInTx(env operator.Env, ctx context.Context, tx operator.Db
 		monthly.Enabled, monthly.Market, monthly.MonthlyCredits = true, model.ComputeMarketStripe, &credits
 		monthly.PayerMemberId, monthly.StripeCustomerId, monthly.StripePaymentMethodId = nil, nil, nil
 		monthly.StripeSubscriptionId, monthly.StoreRef, monthly.OffReason = &subscriptionId, nil, nil
+		monthly.MonthlyStartTime = nil
 		if err := model.ComputeAutoRenewPutInTx(env, ctx, tx, monthly, now); err != nil {
 			return err
 		}

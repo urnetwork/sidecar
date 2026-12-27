@@ -93,10 +93,10 @@ func (self *ComputePersonClient) Checkout(ctx context.Context, args *ComputeChec
 		if err != nil {
 			return nil, false, err
 		}
-		if err := tiers.PlanRefusal(); err != nil {
+		if err := tiers.refusalOf(purchase); err != nil {
 			return nil, false, err
 		}
-		if current := tiers.Review(purchase.Tier); current == nil || *current != *reviewed {
+		if current := tiers.ReviewOf(purchase); current == nil || *current != *reviewed || !current.covers(purchase) {
 			return nil, false, ErrComputeReviewMoved
 		}
 	}
