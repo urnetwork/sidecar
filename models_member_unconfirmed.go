@@ -22,6 +22,9 @@
 //
 // What a browser wrote of automatic approvals with nobody behind it waits in the same way (safety_modes_proof.go).
 //
+// What the person said should have been asked (safety_marks.go) counts from every version alike, and asks nothing: each
+// only narrows, and has its own way to end.
+//
 // The standing instructions limit nothing this file could compare: the newest text that counts is used, and another one
 // of a device passed over is only shown beside it until the person says which they want. A choice that limits nothing,
 // the default model, a pick or a tier's, is passed over with the version that holds it, and the page names it as not used
@@ -173,6 +176,8 @@ type memberSetting struct {
 	isAsked bool
 	// whether it is a text, of which the counting one is used whatever a version passed over says
 	isText bool
+	// whether what every version says counts with nothing to answer: things the person said once each, which only narrow
+	isKept bool
 }
 
 // The setting's path joined with dots.
@@ -183,6 +188,7 @@ func (self *memberSetting) name() string {
 // The settings that limit what runs, what leaves the device or what passes unasked, by name.
 var memberSettings = func() []*memberSetting {
 	settings := []*memberSetting{
+		{path: []string{harnessAutoMarksKey}, stricter: bothSafetyMarks, isKept: true},
 		{path: []string{harnessApprovalsKey}, floor: harnessModelsJson(map[string]string{"mode": safetyApprovalModeAsk}), stricter: stricterApprovals},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldAllow}, stricter: stricterAllow, isAsked: true},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldTiers}, stricter: stricterTiers, isAsked: true},
@@ -365,7 +371,7 @@ func (self *MemberHarnessConfigRead) limit(fold *memberSettingsFold, isUnread bo
 		self.namePassedOver(passedOver)
 	}
 	held := self.Unconfirmed
-	self.Unconfirmed = nil
+	self.Unconfirmed, self.kept = nil, nil
 	for _, setting := range memberSettings {
 		name := setting.name()
 		own, _ := self.Key(setting.path...)
@@ -392,6 +398,12 @@ func (self *MemberHarnessConfigRead) limit(fold *memberSettingsFold, isUnread bo
 			continue
 		}
 		isOwn := harnessJsonSame(own, value)
+		if setting.isKept {
+			if !isOwn {
+				self.kept = append(self.kept, &MemberHarnessConfigEdit{Path: setting.path, Value: value})
+			}
+			continue
+		}
 		entry := &MemberHarnessConfigUnconfirmed{Name: name, Value: value, Ask: folded.ask || !comparable || isUnread && setting.isAsked}
 		if !isOwn {
 			entry.SidecarId, entry.TimeMillis = folded.sidecarId, folded.timeMillis
@@ -516,7 +528,10 @@ func (self *MemberHarnessConfigRead) loadUnconfirmed() {
 		if entry == nil || entry.Name == "" {
 			continue
 		}
-		if setting := memberSettingOf(entry.Name); setting != nil && setting.isText {
+		if setting := memberSettingOf(entry.Name); setting != nil && setting.isKept {
+			// never one to answer
+			continue
+		} else if setting != nil && setting.isText {
 			entry.Value, _ = self.Key(setting.path...)
 			entry.Theirs, entry.Ask = nil, false
 		} else if setting != nil {
@@ -550,6 +565,11 @@ func (self *MemberHarnessConfigRead) show() {
 			data = edited
 		}
 		// where a parent is no object the key it would stand in doesn't read, which refuses by itself
+	}
+	for _, edit := range self.kept {
+		if edited, err := applyHarnessConfigEdit(data, edit); err == nil {
+			data = edited
+		}
 	}
 	object, err := parseHarnessJsonObject(data, 0, len(data))
 	if err != nil {
@@ -610,6 +630,8 @@ func (self *MemberHarnessConfigRead) editsWithAnswers(path string, edits []*Memb
 			first = append(first, &MemberHarnessConfigEdit{Path: path, Value: entry.Value})
 		}
 	}
+	// what is kept is written into the person's own version, before an edit that starts from it
+	first = append(first, self.kept...)
 	all := append(first, edits...)
 	if len(self.PassedOverDevices) == 0 && len(self.Unconfirmed) == 0 {
 		return all, nil
@@ -730,7 +752,7 @@ func memberSettingsAnswerChange(answers []MemberSettingAnswer) (MemberHarnessCon
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			value = nil
 		}
-		if setting == nil {
+		if setting == nil || setting.isKept {
 			return nil, fmt.Errorf("%w: %s", ErrMemberSettingAnswer, answer.Name)
 		}
 		if _, _, err := setting.stricter(setting.floor, value); err != nil {
