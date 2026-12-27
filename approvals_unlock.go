@@ -74,6 +74,12 @@ func (self *Sidecar) approveWithUnlock(ctx context.Context, approver DaemonAppro
 	params *DaemonApprovalsUnlockParams) (*DaemonApprovalsUnlockReply, error) {
 	ctx, end := personUnlockWhileOpen(ctx, self, nil)
 	defer end()
+	defer func() {
+		// a daemon's desk does so itself, an app's knows no Sidecar
+		if desk.hasAsked() {
+			self.keepUnlockAsked()
+		}
+	}()
 	asking := &approvalsUnlockAsking{
 		approver:  approver,
 		desk:      desk,

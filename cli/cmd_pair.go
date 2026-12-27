@@ -197,10 +197,13 @@ func urIslandPairDevice(pairings *sidecar.IslandPairings, text string) (sidecar.
 // storage.pair, confirmed, a refusal as its error.
 func urIslandPairCall(ctx context.Context, cli *urCli, params *sidecar.DaemonStoragePairParams) (*sidecar.DaemonStoragePairReply, error) {
 	reply := &sidecar.DaemonStoragePairReply{}
-	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodStoragePair, params, reply); err != nil {
+	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodStoragePair, params, reply); err != nil {
 		return nil, err
 	}
 	if reply.Refusal != nil {
+		if reason, ok := strings.CutPrefix(reply.Refusal.Code, sidecar.DaemonRecoveryUnlockPrefix); ok {
+			return nil, &urExitError{code: urExitFailed, err: &urDeviceUnlockError{reason: sidecar.PersonUnlockReason(reason)}}
+		}
 		return nil, urStorageRefusalError(reply.Refusal)
 	}
 	if reply.Pairings == nil {

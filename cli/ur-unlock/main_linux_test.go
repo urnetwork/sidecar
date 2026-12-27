@@ -107,6 +107,21 @@ func TestAskOnePromptAUser(t *testing.T) {
 	}
 }
 
+// A computer without polkit has nothing that asks, which is no prompt that failed.
+func TestAskWithoutPolkitHasNothingToAskWith(t *testing.T) {
+	for name, answer := range map[string]string{"org.freedesktop.DBus.Error.ServiceUnknown": answerNoAgent, "org.freedesktop.DBus.Error.AccessDenied": answerFailed} {
+		self, _ := newTestUnlocker(nil, nil)
+		checks := 0
+		self.check = func(ctx context.Context, caller string, action string, details map[string]string, flags uint32) (*polkitResult, error) {
+			checks += 1
+			return nil, dbus.Error{Name: name}
+		}
+		if answered, _ := self.Ask("device_admit", "acme", "018f3a7c", ":1.9"); answered != answer || checks != 1 {
+			t.Errorf("%s: %q after %d checks, want %q", name, answered, checks, answer)
+		}
+	}
+}
+
 // A polkit that answers nothing does not hold an ask past its end, or its user's turn with it.
 func TestAskEndsWithAPolkitThatHangs(t *testing.T) {
 	own, polkit := net.Pipe()
@@ -244,6 +259,13 @@ func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 		{purpose: "recovery_code", answer: answerFailed},
 		{purpose: "recovery_code", name: " \t", answer: answerFailed},
 		{purpose: "recovery_code", name: "acme", detail: "ada", answer: answerFailed},
+		{purpose: "device_admit", name: `acme" now`, detail: "01234 56789", answer: answerYes, details: map[string]string{"network": `"acme? now"`, "mark": "number begins 01234 56789"}},
+		{purpose: "device_admit", name: "acme", detail: "018f3a7c", answer: answerYes, details: map[string]string{"network": `"acme"`, "mark": "ID begins 018f3a7c"}},
+		{purpose: "device_admit", detail: "01234 56789", answer: answerFailed},
+		{purpose: "device_admit", name: "acme", answer: answerFailed},
+		{purpose: "device_admit", name: "acme", detail: "your phone", answer: answerFailed},
+		{purpose: "device_admit", name: "acme", detail: "01234 5678\u0661", answer: answerFailed},
+		{purpose: "device_admit", name: "acme", detail: "0123456789", answer: answerFailed},
 		{purpose: "network_start", name: `acme" now`, answer: answerYes, details: map[string]string{"network": `"acme? now"`}},
 		{purpose: "network_start", answer: answerFailed},
 		{purpose: "network_start", name: "acme", detail: "ada", answer: answerFailed},
@@ -283,7 +305,7 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 	}
 	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
 		strings.Count(policy, "$(login). ") != 7 || strings.Count(policy, " the device $(device), remove it from your network and $(folders). ") != 1 || strings.Count(policy, "$(device). ") != 1 ||
-		strings.Count(policy, " the network $(network)") != 3 ||
+		strings.Count(policy, " the network $(network)") != 4 || strings.Count(policy, " another device into the network $(network), the one whose $(mark). ") != 1 ||
 		strings.Count(policy, " $(act), $(asker) (request $(code)). ") != len(requestPurposes) ||
 		strings.Count(policy, " Your key approves this, and it lasts until you take it back in the app. ") != 2 ||
 		strings.Count(policy, " Your key approves this: your network takes no approval by this computer's unlock alone. ") != 2 ||

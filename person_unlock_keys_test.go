@@ -106,6 +106,28 @@ func testFirstPassRefusal(t *testing.T, answered chan error) PersonUnlockReason 
 	}
 }
 
+// The prompt for another device names the network, and the device by how the number begins that the person compared, or by
+// its short id. One that says neither, or something else in their place, is not shown.
+func TestADevicesPromptNamesItsNumber(t *testing.T) {
+	prompt := &PersonUnlockPrompt{Purpose: PersonUnlockDeviceAdmit, Network: "acme\" now", DeviceNumber: "01234 56789"}
+	if want := `let another device into the network "acme? now", the one whose number begins 01234 56789. Whoever has that device can then act there`; prompt.Words() != want || !prompt.whole() {
+		t.Errorf("%q, whole %t", prompt.Words(), prompt.whole())
+	}
+	prompt.DeviceNumber, prompt.DeviceShortId = "", "018f3a7c"
+	if want := `let another device into the network "acme? now", the one whose ID begins 018f3a7c. Whoever has that device can then act there`; prompt.Words() != want || !prompt.whole() {
+		t.Errorf("%q, whole %t", prompt.Words(), prompt.whole())
+	}
+	for _, unsaid := range []*PersonUnlockPrompt{
+		{Network: "acme"}, {DeviceNumber: "01234 56789"}, {Network: "acme", DeviceNumber: "0123456789"}, {Network: "acme", DeviceNumber: "your phone", DeviceShortId: "018f3a7c"},
+		{Network: "acme", DeviceNumber: "01234 5678x"}, {Network: "acme", DeviceShortId: "your phone"},
+	} {
+		unsaid.Purpose = PersonUnlockDeviceAdmit
+		if unsaid.whole() {
+			t.Errorf("a prompt with %q, %q and %q is one to answer", unsaid.Network, unsaid.DeviceNumber, unsaid.DeviceShortId)
+		}
+	}
+}
+
 // A recovery code's prompt names the network, in quotes that its name cannot close, and one that names none is not shown.
 func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	prompt := &PersonUnlockPrompt{Purpose: PersonUnlockRecoveryCode, Network: "acme\" now"}
