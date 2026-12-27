@@ -22,6 +22,10 @@
 // k > 1 the call signs the proposal and the device's Suspend and prints the proposal's id, which another admin's
 // device approves with `ur approve <proposal_id>`.
 //
+// The removal signs the device's app out of URnetwork too, which the plan says before the question. On a network that keeps
+// its own storage our servers take that from no computer that came by an auth key, and refuse it then: ur says that the
+// device is still signed in, and where to remove it.
+//
 // A compromise revocation with no --since asks the loss time on the terminal, since nothing else says where P starts.
 
 package cli
@@ -310,6 +314,14 @@ func urPrintRevokeLoses(tty io.Writer, loses *sidecar.DaemonDeviceRevokeLoses, h
 	fmt.Fprintf(tty, "  %s\n", strings.ReplaceAll(hint, "{since}", since))
 }
 
+// What a removal ends beside the device's Sidecar, in the words every app has for it (owner decision 1592). Nothing for a
+// device that lives on no person's sign-in.
+func urPrintRevokeSignsOut(tty io.Writer, plan *sidecar.DaemonDeviceRevokePlan) {
+	if plan.SignsOut {
+		fmt.Fprintln(tty, "  It's also signed out of URnetwork. Its VPN and providing stop until you sign in there again.")
+	}
+}
+
 // One row of a plan as the terminal shows it.
 func urDeviceRevokeItemLine(item *sidecar.DaemonDeviceRevokeItem) string {
 	effect := map[string]string{
@@ -438,6 +450,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	urPrintVoidedBindingNote(tty, plan.Items)
 	urPrintRevokeLoses(tty, plan.Loses, urRevokeLosesOwn)
+	urPrintRevokeSignsOut(tty, plan)
 	if 0 < len(planKeyIds) && !plan.Presence {
 		fmt.Fprintln(tty, "  no key is revoked: this device holds no presence key to revoke one under")
 	}
@@ -499,6 +512,9 @@ func urPrintDeviceRevoked(cli *urCli, plan *sidecar.DaemonDeviceRevokePlan, repl
 		cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 	default:
 		cli.printf("device %s revoked at entry %d\n", plan.SidecarId, reply.Position)
+	}
+	if reply.StillSignedIn {
+		cli.printf("it is still signed in to URnetwork, which this computer may not end: remove it in a URnetwork app or at ur.io too\n")
 	}
 	return nil
 }

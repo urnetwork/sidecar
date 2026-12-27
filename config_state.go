@@ -637,6 +637,14 @@ func configRowMemberDevice(row *bridge.SidecarRow) bool {
 	return untagged && !row.GetEphemeral() && !configRowPaired(row)
 }
 
+// Whether the removal of the row's device as lost or as used by somebody else signs its app out of URnetwork too (owner
+// decision 1592): a person's device, which lives on their own sign-in. A server's, a quick burner's and one that an auth
+// key let in live on none.
+func configRowSignsOut(row *bridge.SidecarRow) bool {
+	_, untagged := configRowMember(row)
+	return untagged && !row.GetEphemeral() && len(row.GetDelegationId()) == 0
+}
+
 // Whether the row carries the read_only capability (D-TEAM-24).
 func configRowReadOnly(row *bridge.SidecarRow) bool {
 	return row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) != 0

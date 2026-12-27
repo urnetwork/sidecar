@@ -332,6 +332,7 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 			This:         id == actingSidecarId,
 			ReadOnly:     configRowReadOnly(row),
 			Ephemeral:    row.GetEphemeral(),
+			SignsOut:     configRowSignsOut(row),
 			CanApprove:   acl.ApprovalCapable(id),
 			State:        memberDeviceState(&AclSidecar{Row: row}, state.Suspended(id)),
 			RevokeReason: memberDeviceRevokeReason(row),

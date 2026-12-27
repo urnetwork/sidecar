@@ -110,6 +110,9 @@ type DeviceRevocation struct {
 	RevokedKeyIds [][]byte
 	// The statements are signed and kept, and a post's answer was lost: they go again with the same bytes.
 	Pending bool
+	// On a network that keeps its own storage: our servers refused to sign the device's app out, as they do for a signer
+	// that came by an auth key. The log takes the device out all the same.
+	StillSignedIn bool
 	// This device read the member's vault to its end first, so it judged what the target wrote there. False where the
 	// removal did not wait for it.
 	VaultRead bool
@@ -711,6 +714,7 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, choice *De
 	}
 	testHookBarrier("identity.revoke.sign.before", plan.SidecarId.String())
 	pins, runErr := act.Run(ctx, check)
+	revocation.StillSignedIn = act.stillSignedIn
 	testHookBarrier("identity.revoke.sign.after", plan.SidecarId.String())
 	// the entry of the revocation or of its proposal
 	pins = pins[min(revokeAt, len(pins)):]

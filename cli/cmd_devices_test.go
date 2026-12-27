@@ -321,6 +321,32 @@ func TestRevokeNeedsTty(t *testing.T) {
 	}
 }
 
+// The plan says before the question that the device's app is signed out too, only where it is; and once our servers refused
+// that, ur says that the device is still signed in and where to remove it.
+func TestRevokeSaysWhetherTheAppIsSignedOut(t *testing.T) {
+	phoneId := sidecar.NewId()
+	for _, one := range []struct{ signsOut, stillSignedIn bool }{{true, false}, {true, true}, {false, false}} {
+		plan := testDevicesPlan(phoneId)
+		plan.SignsOut = one.signsOut
+		daemon := startTestDevicesDaemon(t, &testUrDevices{
+			preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan},
+			revoke:  &sidecar.DaemonDevicesRevokeReply{Position: 41, VaultRead: true, StillSignedIn: one.stillSignedIn},
+		})
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String(), "--still-have"}); code != urExitOk {
+			t.Fatalf("%+v: exit %d: %q", one, code, stderr.String())
+		}
+		if said := strings.Contains(tty.written.String(), "It's also signed out of URnetwork."); said != one.signsOut {
+			t.Errorf("%+v: the terminal showed %q", one, tty.written.String())
+		}
+		if said := strings.Contains(stdout.String(), "still signed in to URnetwork"); said != one.stillSignedIn {
+			t.Errorf("%+v: the result: %q", one, stdout.String())
+		}
+	}
+}
+
 // ur never picks how a device goes: with neither flag the terminal asks whether the person still has it, only a yes or a
 // no counts, a no asks since when, and with no terminal the command names both flags. The daemon hears nothing before
 // the answer.

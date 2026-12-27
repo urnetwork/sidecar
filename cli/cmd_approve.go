@@ -200,6 +200,8 @@ type urApprovalItem struct {
 	RaisedMs     int64    `json:"raised_ms,omitempty"`
 	SafetyNumber string   `json:"safety_number,omitempty"`
 	Decisions    []string `json:"decisions"`
+	// its revoke answer signs the device's app out of URnetwork too
+	SignsOut bool `json:"signs_out,omitempty"`
 	// an admission's: the signatures that count so far, and how many it needs
 	SignatureCount   int `json:"signature_count,omitempty"`
 	SignaturesNeeded int `json:"signatures_needed,omitempty"`
@@ -340,6 +342,7 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						RaisedMs:     max(item.RaisedAt.UnixMilli(), 0),
 						SafetyNumber: item.SafetyNumber,
 						Decisions:    item.Decisions,
+						SignsOut:     item.SignsOut,
 
 						SignatureCount:   item.SignatureCount,
 						SignaturesNeeded: item.SignaturesNeeded,
@@ -642,6 +645,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		}
 		urPrintVoidedBindingNote(tty, revokePlan.Items)
 		urPrintRevokeLoses(tty, revokePlan.Loses, urRevokeLosesAlarm)
+		urPrintRevokeSignsOut(tty, revokePlan)
 		if 1 < revokePlan.Signatures {
 			fmt.Fprintf(tty, "  it takes %d admins: this signs the proposal and suspends the device at once\n", revokePlan.Signatures)
 		}

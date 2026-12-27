@@ -90,6 +90,8 @@ type DaemonDevice struct {
 	This      bool   `json:"this,omitempty"`
 	ReadOnly  bool   `json:"read_only,omitempty"`
 	Ephemeral bool   `json:"ephemeral,omitempty"`
+	// MemberDevice.SignsOut.
+	SignsOut bool `json:"signs_out,omitempty"`
 	// It can answer this member's approvals. An older daemon leaves it out.
 	CanApprove bool   `json:"can_approve,omitempty"`
 	State      string `json:"state"`
@@ -170,6 +172,8 @@ type DaemonDeviceRevokePlan struct {
 	Signatures  int                       `json:"signatures"`
 	Presence    bool                      `json:"presence,omitempty"`
 	Loses       *DaemonDeviceRevokeLoses  `json:"loses,omitempty"`
+	// DeviceRevokePlan.SignsOut.
+	SignsOut bool `json:"signs_out,omitempty"`
 }
 
 // What no device could open any more after a removal: see DeviceRevokeLoses.
@@ -236,6 +240,8 @@ type DaemonDevicesRevokeReply struct {
 	RevokedKeyIds []string `json:"revoked_key_ids,omitempty"`
 	// The statements are signed and kept, and a post's answer was lost: they go again with the same bytes.
 	Pending bool `json:"pending,omitempty"`
+	// See DeviceRevocation.StillSignedIn.
+	StillSignedIn bool `json:"still_signed_in,omitempty"`
 	// The vault was read to its end before the removal: see DeviceRevocation.VaultRead.
 	VaultRead bool `json:"vault_read,omitempty"`
 	// What was kept of the device's notes and settings where the call said Keep: see DeviceRevokeKept.
@@ -322,6 +328,7 @@ func daemonDevicesOf(devices []MemberDevice) []*DaemonDevice {
 			This:         device.This,
 			ReadOnly:     device.ReadOnly,
 			Ephemeral:    device.Ephemeral,
+			SignsOut:     device.SignsOut,
 			CanApprove:   device.CanApprove,
 			State:        device.State,
 			RevokeReason: device.RevokeReason,
@@ -363,6 +370,7 @@ func NewDaemonDeviceRevokePlan(plan *DeviceRevokePlan) *DaemonDeviceRevokePlan {
 		Signatures:  plan.Signatures,
 		Presence:    plan.Presence,
 		Loses:       daemonDeviceRevokeLoses(plan.Loses),
+		SignsOut:    plan.SignsOut,
 	}
 }
 
@@ -463,7 +471,7 @@ func NewDaemonDevicesRevokeReply(revocation *DeviceRevocation, err error) (*Daem
 		for _, keyId := range revocation.RevokedKeyIds {
 			reply.RevokedKeyIds = append(reply.RevokedKeyIds, hex.EncodeToString(keyId))
 		}
-		reply.Pending = revocation.Pending
+		reply.Pending, reply.StillSignedIn = revocation.Pending, revocation.StillSignedIn
 		reply.VaultRead = revocation.VaultRead
 		if kept := revocation.Kept; kept != nil {
 			reply.Kept = &DaemonDeviceRevokeKept{Memory: kept.Memory, Config: kept.Config, Saving: kept.Saving, SetAgain: slices.Clone(kept.SetAgain)}

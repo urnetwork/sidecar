@@ -784,7 +784,10 @@ ROUTES = _replace(ROUTES, '`POST /network/remove-client`',
     (_RC[0][0], _RC[0][1],
      _RC[0][2].replace('kept only as the admin event (D-TEAM-38; owner decision 816)',
                        "kept only as the admin event, and refused for an unpairing's statement (reason `unpaired`), "
-                       "whose device stays a client (D-TEAM-38, D-TEAM-42; owner decision 816)"),
+                       "whose device stays a client, and to a caller that came by an auth key, itself apart "
+                       "(`caller_auth_key`); a person's removal of a device also ends that device's sign-in, but where "
+                       "one of the `admitted` devices beside the statement lives on it (D-TEAM-38, D-TEAM-42; owner "
+                       "decision 816; decision 1592)"),
      _RC[0][3]))
 _AD = [r for r in ROUTES if r[0] == '`POST /network/config/adopt`']
 assert len(_AD) == 1 and _AD[0][2].count('refusing a second adoption (§7.9') == 1, 'adopt row moved'

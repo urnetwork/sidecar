@@ -312,7 +312,7 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 	}
 	tip := pin.GetVersion()
 
-	plan := &DeviceRevokePlan{SidecarId: sidecarId, Reason: reason, Items: []DeviceRevokeItem{}}
+	plan := &DeviceRevokePlan{SidecarId: sidecarId, Reason: reason, Items: []DeviceRevokeItem{}, SignsOut: configRowSignsOut(target.Row)}
 	derivation := &deviceRevokeDerivation{
 		plan:           plan,
 		reason:         revokeReason,

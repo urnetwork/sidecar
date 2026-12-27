@@ -1036,6 +1036,8 @@ type MemberDevice struct {
 	ReadOnly bool
 	// A quick burner.
 	Ephemeral bool
+	// Its removal, as lost or as used by somebody else, signs its app out of URnetwork too: configRowSignsOut.
+	SignsOut bool
 	// It can answer this member's approvals (§16.6's approval-capable device): consented, neither ReadOnly nor
 	// Ephemeral, and standing. False while this sidecar can't tell.
 	CanApprove bool
@@ -1088,6 +1090,8 @@ type DeviceRevokePlan struct {
 	Presence bool
 	// What no device could open any more after it, nil for nothing (identity_revoke_loses.go).
 	Loses *DeviceRevokeLoses
+	// The device's app is signed out of URnetwork as well: configRowSignsOut.
+	SignsOut bool
 }
 
 // Every refusal of PreviewDeviceRevoke and RevokeDevice.

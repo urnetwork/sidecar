@@ -942,8 +942,9 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 // naming the caller's network and its subject a sidecar of that network, and never reason unpaired, which leaves the
 // device a client (D-ACL-29). It turns the subject's identity revoked and removes every client bound to it, and their
 // children, at once. Server's rule that the subject is of the caller's member or the caller an Owner, Admin or IT admin
-// by api's rows is server's (question storage-plan-remove-client-signed); this api holds no member rows. Answers the
-// refusal's message, "" when it removed.
+// by api's rows is server's (question storage-plan-remove-client-signed); this api holds no member rows. So are its rule
+// on a caller that came by an auth key, and what else a removal ends of the subject's sign-in (owner decision 1592): this
+// api holds no sign-ins. Answers the refusal's message, "" when it removed.
 func (self *FakeApi) removeSigned(client *fakeApiClient, signedBytes []byte) string {
 	if !self.LocalStore(client.networkId) {
 		return "A signed removal is taken only for a network whose log is in a local store."
