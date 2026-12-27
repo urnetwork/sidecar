@@ -551,6 +551,8 @@ type EvsMountArgs struct {
 	// The person mounts it themselves, so git's http and ssh listeners serve it too (evs_local_daemon_networks.go). False
 	// for a mount that an agent's program asked for, or that is made on the way to something else.
 	Person bool
+	// Told each other repo that lost the directory to this mount, nil for nobody.
+	Released func(repoId Id)
 }
 
 // A mount's place on this device.

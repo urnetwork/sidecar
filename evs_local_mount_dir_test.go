@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -61,8 +62,33 @@ func TestEvsMountDirIsThePersons(t *testing.T) {
 		t.Errorf("a directory that nobody mounted has %+v", mount)
 	}
 
-	if mount, err := mounts.Add(t.Context(), second, &EvsMountArgs{Dir: dir, Person: true}); err != nil || mount.Dir != dir || !mount.Served() {
-		t.Fatalf("the person's own mount of another repo: %+v %v", mount, err)
+	released := []Id{}
+	take := func(repoId Id, dir string) {
+		released = released[:0]
+		mount, err := mounts.Add(t.Context(), repoId, &EvsMountArgs{Dir: dir, Person: true, Released: func(repoId Id) { released = append(released, repoId) }})
+		if err != nil || mount.Dir != dir || !mount.Served() {
+			t.Fatalf("the person's own mount at %s: %+v %v", dir, mount, err)
+		}
+	}
+	// a directory of its own that then becomes a link to the first repo's: mounted again, it says who lost theirs
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Mkdir(moved, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if take(second, moved); len(released) != 0 {
+		t.Errorf("a directory of its own released %v", released)
+	}
+	if err := errors.Join(os.Remove(moved), os.Symlink(dir, moved)); err != nil {
+		t.Fatal(err)
+	}
+	if take(second, moved); !slices.Equal(released, []Id{first}) {
+		t.Errorf("the link released %v", released)
+	}
+	if take(first, dir); !slices.Equal(released, []Id{second}) {
+		t.Errorf("the first repo's own mount released %v", released)
+	}
+	if take(second, dir); !slices.Equal(released, []Id{first}) {
+		t.Errorf("the other repo's mount released %v", released)
 	}
 	for _, mounts := range []*EvsMounts{mounts, open()} {
 		if mount, ok := mounts.Get(first); !ok || mount.Dir != "" || mount.Served() || mount.HttpPassword() == "" {

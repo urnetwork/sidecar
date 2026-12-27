@@ -442,8 +442,8 @@ type urMountAddReply struct {
 	Ssh      *urMountSshReply  `json:"ssh,omitempty"`
 	// Only an agent mounted it, so neither listener serves it.
 	Unserved bool `json:"unserved,omitempty"`
-	// The repo that the directory was mounted for until now, where that is another one.
-	Replaced string `json:"replaced,omitempty"`
+	// The other repos that the directory was mounted for until now.
+	Replaced []string `json:"replaced,omitempty"`
 }
 
 // evs.mount.find's and evs.mount.create's params and reply: the directory's repo, none for a directory no mount names.
@@ -513,8 +513,11 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				before := mounts.MountOf(params.Dir)
-				mount, err := mounts.Add(ctx, repoId, &sidecar.EvsMountArgs{Dir: params.Dir, AgentLabel: params.Agent, Person: urMountIsPersons(ctx, call)})
+				released := []string{}
+				mount, err := mounts.Add(ctx, repoId, &sidecar.EvsMountArgs{
+					Dir: params.Dir, AgentLabel: params.Agent, Person: urMountIsPersons(ctx, call),
+					Released: func(repoId sidecar.Id) { released = append(released, repoId.String()) },
+				})
 				if err != nil {
 					return nil, err
 				}
@@ -530,10 +533,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						return nil, err
 					}
 				}
-				reply := &urMountAddReply{RepoId: repoId.String(), BareDir: mount.BareDir, Address: urMountAddress(client, repoId)}
-				if before != nil && before.RepoId != repoId {
-					reply.Replaced = before.RepoId.String()
-				}
+				reply := &urMountAddReply{RepoId: repoId.String(), BareDir: mount.BareDir, Address: urMountAddress(client, repoId), Replaced: released}
 				// after the sync, so the store holds what the clone would keep
 				if lending, err := mount.LendStore(ctx, params.Dir); err == nil {
 					reply.Borrows, reply.KeepsOwn = lending.Lent, lending.KeepsOwn
@@ -814,8 +814,8 @@ func (self *urCli) mountAddJj(ctx context.Context, jj *sidecar.EvsJj, params *ur
 
 // Where the clone's history is, for a person.
 func (self *urCli) printMountHistory(reply *urMountAddReply) {
-	if reply.Replaced != "" {
-		self.printf("  repo %s, which this directory was mounted for, isn't mounted here any more. It stays in your network\n", reply.Replaced)
+	for _, repoId := range reply.Replaced {
+		self.printf("  repo %s, which this directory was mounted for, isn't mounted here any more. It stays in your network\n", repoId)
 	}
 	switch {
 	case reply.Borrows:

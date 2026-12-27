@@ -700,6 +700,9 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 		if err := self.releaseDirWithLock(other); err != nil {
 			return nil, err
 		}
+		if args.Released != nil {
+			args.Released(other.RepoId)
+		}
 	}
 	if err := self.keepRecord(repoId, record); err != nil {
 		return nil, err
