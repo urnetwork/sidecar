@@ -45,6 +45,8 @@ type testUrMailTerminalClient struct {
 	place *sidecar.MailPlace
 	// the person's rule (cmd_mail_rule_test.go), nil for a mailbox that keeps none
 	rules *testUrMailRules
+	// where their mail goes on to (cmd_mail_forwarding_test.go), nil for a mailbox that is not asked
+	forwarding *testUrMailForwarding
 }
 
 func (self *testUrMailTerminalClient) Place(ctx context.Context) (*sidecar.MailPlace, error) {
@@ -770,7 +772,8 @@ func TestUrMailSendWaitsForItsApproval(t *testing.T) {
 }
 
 // An answer goes to the Reply-To from the address the message arrived at, with its text quoted and no control in it. Mail
-// to a category, to no address of the person's, and from a sender whose address would not show is not answered.
+// to a category is answered from the category's address alone. Mail to no address of the person's, and from a sender whose
+// address would not show, is not answered.
 func TestUrMailReplyStartsAsTheAppsStartOne(t *testing.T) {
 	sends := &testUrMailSends{outcomes: []string{"queued"}}
 	client := newTestUrMailTerminalClient()
@@ -806,7 +809,6 @@ func TestUrMailReplyStartsAsTheAppsStartOne(t *testing.T) {
 		change func(read *sidecar.MailInboxRead)
 		err    error
 	}{
-		{change: func(read *sidecar.MailInboxRead) { read.BurnerLabel = "otter-4821" }, err: errUrMailCategory},
 		{change: func(read *sidecar.MailInboxRead) { read.ReplyFrom = "" }, err: errUrMailNoReplyFrom},
 		{change: func(read *sidecar.MailInboxRead) { read.Headers, read.From = nil, "nobody" }, err: errUrMailNoSender},
 		{change: func(read *sidecar.MailInboxRead) {
@@ -820,8 +822,18 @@ func TestUrMailReplyStartsAsTheAppsStartOne(t *testing.T) {
 		}
 		*client.inbox.read = before
 	}
-	if len(sends.sent()) != 2 {
-		t.Errorf("%d answers went out", len(sends.sent()))
+	client.inbox.read.BurnerLabel, client.inbox.read.ReplyFrom = "otter-4821", "shop@otter-4821.acme.root.example"
+	if code, stderr := reply("--from=desk@acme.root.example"); code != urExitFailed || !strings.Contains(stderr, errUrMailCategory.Error()) {
+		t.Errorf("a category's from another address: exit %d, %q", code, stderr)
+	}
+	if code, stderr := reply(); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if len(sends.sent()) != 3 {
+		t.Fatalf("%d answers went out", len(sends.sent()))
+	}
+	if sent := sends.sent()[2]; !sent.Category || sent.From != "shop@otter-4821.acme.root.example" || sends.sent()[0].Category {
+		t.Errorf("a category's answer is %+v", sent)
 	}
 }
 

@@ -126,9 +126,6 @@ var (
 	// pairing with a phone receiver; QD-1683): it fails closed
 	errMcpMailRemoteInternet = NewMcpError(McpCodeFailedPrecondition, "this device sends mail through another of "+
 		"your devices, and neither can send internet mail: send it from a desktop paired with that device: nothing was sent", false)
-	// A paired device's send asking a template's uses: not built for remote mail, so it fails closed
-	errMcpMailRemoteGated = NewMcpError(McpCodeRefused, "this device sends mail through another of your devices, "+
-		"and a send asking an approval for several mails cannot go that way yet: send each alone: nothing was sent", false)
 )
 
 // errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
@@ -192,9 +189,6 @@ func mcpWireError(err error) error {
 	}
 	if errors.Is(err, sidecar.ErrMailRemoteSendInternet) {
 		return errMcpMailRemoteInternet.wire()
-	}
-	if errors.Is(err, sidecar.ErrMailRemoteSendGated) {
-		return errMcpMailRemoteGated.wire()
 	}
 	switch {
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):

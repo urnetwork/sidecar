@@ -1082,7 +1082,14 @@ enum VaultTotpAlgorithm {
 }
 message VaultUsedAt { string registrable_domain = 1; uint64 first = 2; uint64 last = 3; }
 // §15.7's forward and ra/ rows.
-message MailForward { string address = 1; repeated string burners = 2; uint64 verified_time_ms = 3; }
+message MailForward {
+  string address = 1; repeated string burners = 2; uint64 verified_time_ms = 3; repeated string addresses = 4;
+  uint32 day = 5; uint32 day_count = 6; uint32 day_left_count = 7; repeated bytes recent = 8; MailForwardPause pause = 9;
+  uint64 pause_time_ms = 10;
+}
+enum MailForwardPause {
+  MAIL_FORWARD_PAUSE_UNSPECIFIED = 0; MAIL_FORWARD_PAUSE_REFUSED = 1; MAIL_FORWARD_PAUSE_STOPPED = 2;
+}
 message MailReverseAlias { string original_sender = 1; string burner_address = 2; }
 // The reverse aliases' key in vault/ and rcpt/'s record, which the answers to mail-m9-04-reverse-alias-key (QD-1095)
 // and mail-m9-01-recipient-approval-bytes (QD-1094) give with their numbers.

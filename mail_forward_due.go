@@ -5,8 +5,8 @@
 // lost answer to the push or a restart would leave a message the member had asked to have forwarded in the mailbox alone,
 // with no word to anybody. So the reader keeps it due in its sealed store:
 //
-//	noted     before the push that writes it, each new message to a burner or a reverse alias of this network, by its id
-//	          and month
+//	noted     before the push that writes it, each new message to an address, a burner or a reverse alias of this
+//	          network, by its id and month
 //	judged    at a retry by the row the mailbox holds, never by what this reader sealed: the push may have lost to
 //	          another reader's, whose spam score and DMARC verdict are the message's (D-MAIL-14), and which may have
 //	          filed it blocked, and then it goes nowhere, as it goes nowhere there
@@ -47,17 +47,18 @@ func (self *mailForwardDue) name() string {
 	return mailForwardDuePrefix + self.Id.String()
 }
 
-// Whether message is to an address whose mail may be forwarded or relayed: a burner or a reverse alias of this network.
+// Whether message is to an address whose mail may be forwarded or relayed: one of this network's, a burner or a reverse
+// alias, in the member's own mailbox, since a group's has no forwarding.
 func (self *MailClient) mayForward(message *MailMessage) bool {
 	if message == nil || message.Entry == nil || message.Merged {
 		return false
 	}
-	row := self.networkRow()
-	if binding, _, err := self.bound(); err == nil && binding.Network != nil {
-		row = binding.Network()
+	recipient, ok := mailForwardRecipient(self.forwardRow(), message.Entry.GetAddress())
+	if !ok || recipient.BurnerLabel != "" {
+		return ok
 	}
-	recipient, err := ParseMailRecipient(row.Root, message.Entry.GetAddress())
-	return err == nil && recipient.Zone.OfNetwork(row) && (recipient.Kind == MailAddressKindBurner || recipient.Kind == MailAddressKindReverseAlias)
+	mailboxId, err := self.mailboxId()
+	return err == nil && mailboxId == message.RepoId
 }
 
 // Keeps message due before the push that writes it. A store that does not take the file is logged and holds no mail back:
