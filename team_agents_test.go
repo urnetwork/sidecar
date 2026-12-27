@@ -26,6 +26,9 @@ type testTeamAgents struct {
 	gate  *testGrantGate
 	ref   TeamAgentRef
 	shown map[TeamAgentRef]*DirectoryItem
+	// what the session's own device keeps of its answers, and the cards of its person's sessions
+	answers *testGuestAnswers
+	cards   *testAgentCardsWorld
 }
 
 // The filing world's authority, whose newest state every page reads.
@@ -75,12 +78,25 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 	settings.Directory = &directory
 	sidecar.settings = &settings
 	sidecar.storage.limits.limits = &QuotaLimits{Tier: quotaTierTeam}
-	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[Id]*teamAgentLink{}}
+	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	store := storeOf(t, instance, testNetworkId, teamAgentsName)
+	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[Id]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
+		store: func() (SidecarStore, error) { return store, nil }}
 	keeper.ctx, keeper.cancel = context.WithCancel(ctx)
-	answers := newTestGuestAnswers(t)
+	world.answers = newTestGuestAnswers(t)
+	world.answers.harnessGuestAnswers.clock = world.clock
+	cards := newTestAgentCardsWorld(t)
+	world.cards = cards
+	cards.members[net.owner.sidecarId], cards.consented[net.owner.sidecarId] = cards.member, true
+	client := cards.client(net.owner.sidecarId)
+	registration, err := client.Register(t.Context(), &AgentRegisterArgs{Name: "notes", Harness: agentsHarnessName("1.2.3"), Model: "local-gemma"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	sidecar.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
 		{registration: &sidecarComputeRegistration{name: teamAgentsName}, component: keeper},
-		{registration: &sidecarComputeRegistration{name: harnessGuestAnswersName}, component: answers.harnessGuestAnswers},
+		{registration: &sidecarComputeRegistration{name: harnessGuestAnswersName}, component: world.answers.harnessGuestAnswers},
+		{registration: &sidecarComputeRegistration{name: agentsComponentName}, component: client},
 	}})
 	world.gate = installTestGrantGate(t, world.testBridgeFileWorld)
 	world.gate.inbox.args.SignCancel = func(approvalId Id) ([]byte, error) {
@@ -90,7 +106,7 @@ func newTestTeamAgents(t *testing.T) *testTeamAgents {
 		}
 		return proto.Marshal(&bridge.Signed{Body: body, SignerId: world.hostId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL)})
 	}
-	world.ref = TeamAgentRef{DeviceId: net.owner.sidecarId, AgentId: testConfigId("a teammate's session")}
+	world.ref = TeamAgentRef{DeviceId: net.owner.sidecarId, AgentId: registration.AgentId}
 	world.shown = map[TeamAgentRef]*DirectoryItem{world.ref: {SignerSidecarId: net.owner.sidecarId}}
 	return world
 }
@@ -135,7 +151,7 @@ func (self *testTeamAgents) asked(t *testing.T, level TeamAgentLevel) *StoredApp
 func (self *testTeamAgents) given(t *testing.T, level TeamAgentLevel) *aclAgentGrant {
 	t.Helper()
 	self.gate.approve(t, self.asked(t, level), self.net.owner, self.net.ownerMemberId)
-	if err := self.keeper(t).presentGranted(t.Context()); err != nil {
+	if _, err := self.keeper(t).presentGranted(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	self.install()
@@ -166,7 +182,7 @@ func TestTeamAgentAskedGivenAndEnded(t *testing.T) {
 		t.Errorf("the reason reads %q", summary)
 	}
 	keeper := world.keeper(t)
-	if err := keeper.presentGranted(t.Context()); err != nil {
+	if _, err := keeper.presentGranted(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	world.install()
@@ -179,7 +195,7 @@ func TestTeamAgentAskedGivenAndEnded(t *testing.T) {
 	}
 	for range 2 {
 		// a second pass presents nothing again
-		if err := keeper.presentGranted(t.Context()); err != nil {
+		if _, err := keeper.presentGranted(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		world.install()
@@ -228,7 +244,7 @@ func TestTeamAgentAskedGivenAndEnded(t *testing.T) {
 	if world.state(t).given(world.ref) != nil || world.request(t) != nil {
 		t.Fatal("something of the access is left after its end")
 	}
-	if err := keeper.presentGranted(t.Context()); err != nil {
+	if _, err := keeper.presentGranted(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	world.install()
@@ -250,7 +266,7 @@ func TestTeamAgentAnsweredNo(t *testing.T) {
 	nothing := func(name string) {
 		t.Helper()
 		// what comes of a request that isn't answered yes is no error of the pass
-		if err := keeper.presentGranted(t.Context()); err != nil {
+		if _, err := keeper.presentGranted(t.Context()); err != nil {
 			t.Logf("%s: %v", name, err)
 		}
 		world.install()
@@ -446,15 +462,168 @@ func TestTeamAgentEndInABrowserTakesThePersonsKey(t *testing.T) {
 	}
 }
 
-// A request for a session that this device can't name can only be answered no.
+// While api doesn't answer, an approved request is presented again only after a wait that grows, however often the ledger's
+// own rows wake the keeper. It gives access once api answers, and one that api refuses for good isn't tried again.
+func TestTeamAgentGrantIsTriedWithPauses(t *testing.T) {
+	world := newTestTeamAgents(t)
+	keeper := world.keeper(t)
+	wakes := func() (posts int, again time.Duration) {
+		t.Helper()
+		before := len(world.api.posts)
+		for range 5 {
+			// that it gives no access yet is said in the log
+			again, _ = keeper.presentGranted(t.Context())
+			world.install()
+		}
+		return len(world.api.posts) - before, again
+	}
+	for range 100 {
+		world.api.answers = append(world.api.answers, "dropped")
+	}
+	world.gate.approve(t, world.asked(t, TeamAgentLevelPrompt), world.net.owner, world.net.ownerMemberId)
+	first, again := wakes()
+	if first == 0 || again != teamAgentTryWait {
+		t.Fatalf("%d posts, the next in %s", first, again)
+	}
+	if request := world.request(t); request == nil || request.State != DirectoryRequestApproved || !request.Landing {
+		t.Errorf("while nobody knows, the request reads %+v", request)
+	}
+	world.clock.advance(teamAgentTryWait - time.Second)
+	if posts, _ := wakes(); posts != 0 {
+		t.Errorf("%d posts before the wait was over", posts)
+	}
+	world.clock.advance(time.Second)
+	if posts, again := wakes(); posts == 0 || posts > first || again != 2*teamAgentTryWait {
+		t.Errorf("after the first wait %d posts, the first try made %d, the next in %s", posts, first, again)
+	}
+	world.clock.advance(teamAgentTryWait)
+	if posts, _ := wakes(); posts != 0 {
+		t.Errorf("%d posts though the second wait is longer", posts)
+	}
+	world.api.answers = nil
+	world.clock.advance(teamAgentTryWait)
+	if _, again := wakes(); again != 0 || world.state(t).given(world.ref) == nil {
+		t.Errorf("once api answers there is no access, the next in %s", again)
+	}
+	if wait := teamAgentTryWaitOf(1000); wait != teamAgentTryWaitMax {
+		t.Errorf("the wait grows to %s", wait)
+	}
+}
+
+// One whose outcome nobody learns isn't tried for ever: some minutes after its approval has ended that is over, and the
+// person can ask again.
+func TestTeamAgentGrantIsGivenUp(t *testing.T) {
+	world := newTestTeamAgents(t)
+	keeper := world.keeper(t)
+	for range 100 {
+		world.api.answers = append(world.api.answers, "dropped")
+	}
+	world.gate.approve(t, world.asked(t, TeamAgentLevelPrompt), world.net.owner, world.net.ownerMemberId)
+	if again, _ := keeper.presentGranted(t.Context()); again != teamAgentTryWait || len(world.api.posts) == 0 {
+		t.Fatalf("%d posts, the next in %s", len(world.api.posts), again)
+	}
+	world.clock.advance(48 * time.Hour)
+	posts := len(world.api.posts)
+	if again, err := keeper.presentGranted(t.Context()); again != 0 || err != nil || len(world.api.posts) != posts {
+		t.Errorf("long after: %d more posts, the next in %s, %v", len(world.api.posts)-posts, again, err)
+	}
+	if request := world.request(t); request != nil {
+		t.Errorf("long after, the request reads %+v", request)
+	}
+}
+
+// A session that isn't open on its device: its person still finds who has it and sends the answer that waits, and one
+// that nobody was given is no page once its card is gone.
+func TestTeamAgentPageOfAClosedSession(t *testing.T) {
+	world := newTestTeamAgents(t)
+	grant := world.given(t, TeamAgentLevelPrompt)
+	guest := harnessGuestWork(grant, world.hostId).guests[0]
+	world.answers.begun(t, guest, "say hello")
+	if err := world.answers.ended(guest, "hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	// as the session's own device has it
+	world.sidecar.identity.SidecarId = world.net.owner.sidecarId
+	page, err := world.sidecar.TeamAgentPage(t.Context(), "notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.AgentId != world.ref.AgentId || !page.Here || !page.Offered || page.NotShown != TeamAgentNotShownClosed ||
+		len(page.Access) != 1 || page.Access[0].Works || page.Access[0].MemberId != world.member || page.Access[0].LimitNanoUsd != 2_500_000_000 || len(page.Answers) != 1 {
+		t.Fatalf("the closed session's page is %+v", page)
+	}
+	list, err := world.sidecar.TeamAgents(t.Context())
+	if err != nil || len(list.Agents) != 1 || !list.Agents[0].Own || list.Agents[0].Name != "notes" {
+		t.Errorf("the person's own given session isn't in the list: %+v, %v", list, err)
+	}
+	// the session is closed for good, and one on another device gets its name: the answer that waits still has its page
+	if _, err := world.cards.client(world.net.owner.sidecarId).Retire(t.Context(), "notes"); err != nil {
+		t.Fatal(err)
+	}
+	if page, err = world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || len(page.Access) != 1 || len(page.Answers) != 1 {
+		t.Fatalf("the retired session's page is %+v, %v", page, err)
+	}
+	if _, err := world.cards.client(world.cards.phone).Register(t.Context(), &AgentRegisterArgs{Name: "notes", Harness: agentsHarnessName("1.2.3"), Model: "local-gemma"}); err != nil {
+		t.Fatal(err)
+	}
+	if page, err = world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || !page.Here || page.AgentId != world.ref.AgentId || len(page.Answers) != 1 {
+		t.Fatalf("the page of the answer whose session's name another has is %+v, %v", page, err)
+	}
+	answer := page.Answers[0]
+	if err := world.sidecar.DecideTeamAgentAnswer(t.Context(), &TeamAgentAnswerArgs{AnswerId: answer.AnswerId, Digest: answer.Digest, Send: true}); !errors.Is(err, ErrTeamAgentPerson) {
+		t.Errorf("sent though nobody confirmed: %v", err)
+	}
+	if err := world.sidecar.DecideTeamAgentAnswer(t.Context(), &TeamAgentAnswerArgs{AnswerId: answer.AnswerId, Digest: answer.Digest, Send: true, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if told := world.answers.toldOf(t, guest); told.State != TeamAgentAnswerSent || told.Text != "hello" {
+		t.Errorf("the guest is told %+v", told)
+	}
+	if page, err := world.sidecar.TeamAgentPage(t.Context(), "notes"); err != nil || page.Here {
+		t.Errorf("with no answer left, the page of the other device's session is %+v, %v", page, err)
+	}
+	if _, err := world.sidecar.TeamAgentPage(t.Context(), "drafts"); !errors.Is(err, ErrTeamAgentGone) {
+		t.Errorf("the page of no session: %v", err)
+	}
+}
+
+// One task's name is sent once: a second call says that it was taken, or that nobody can tell.
+func TestTeamAgentTaskIsGivenOnce(t *testing.T) {
+	world := newTestTeamAgents(t)
+	world.given(t, TeamAgentLevelPrompt)
+	taken, unsure := NewId(), NewId()
+	if err := world.keeper(t).keep(world.ref, func(used *teamAgentUsed) bool {
+		used.Tasks[taken.String()] = teamAgentTask{AtMillis: world.clock.Now().UnixMilli(), Taken: true}
+		used.Tasks[unsure.String()] = teamAgentTask{AtMillis: world.clock.Now().UnixMilli()}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for taskId, want := range map[Id]error{taken: nil, unsure: ErrTeamAgentTaskUnsure} {
+		if err := world.sidecar.SendTeamAgentTask(t.Context(), &TeamAgentTaskArgs{Ref: world.ref, TaskId: taskId, Text: "go on", Confirmed: true}); !errors.Is(err, want) {
+			t.Errorf("a second call: %v, wanted %v", err, want)
+		}
+	}
+}
+
+// A request for a session that this device can't name can only be answered no, whoever hands the yes in.
 func TestAgentRequestWithoutItsNameIsOnlyRefused(t *testing.T) {
 	world := newTestApproverWorld(t)
 	stored, err := NewCanonicalAction(testAgentRequestAction(world.requesterId, world.sidecar.currentIdentity().SidecarId, NewId(), testAgentLevels[1]))
 	if err != nil {
 		t.Fatal(err)
 	}
-	item := world.item(world.put(world.requesterId, stored, "").ApprovalId())
-	if !slices.Equal(item.Decisions, []string{"deny"}) {
+	request := world.put(world.requesterId, stored, "")
+	if item := world.item(request.ApprovalId()); !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
 		t.Errorf("it can be answered %q", item.Decisions)
+	}
+	decide := func(decision string) error {
+		return world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: decision, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil)
+	}
+	if err := decide(SidecarDecisionApprove); !errors.Is(err, ErrApprovalUnshown) || world.decisionCount() != 0 {
+		t.Errorf("a yes to it: %v, %d decisions", err, world.decisionCount())
+	}
+	if err := decide(SidecarDecisionDeny); err != nil || world.decisionCount() != 1 {
+		t.Errorf("a no to it: %v, %d decisions", err, world.decisionCount())
 	}
 }

@@ -1,6 +1,10 @@
 // Whether a network can spend credit on an enclave now (C§11.5; DESIGN-COMPUTE §9.5, Q-BAL-13), by the checks a create
 // passes before it takes a hold (enclave_install.go, enclave_authority.go): the signed policy's host, chip and image, the
 // seller's gate, shape and stored price, and a device of the network whose person may create it. One shape is enough.
+//
+// The Compute plans are sold by the same checks but for the last (owner decision 1533): what the network's own rules
+// allow is its people's to change, and a network that keeps its own storage, for which no enclave runs, gets one with the
+// plan.
 
 package computeservice
 
@@ -15,7 +19,7 @@ import (
 const ComputeSalesEnclaves = "enclaves"
 
 func init() {
-	registerComputeSales(ComputeSalesEnclaves, computeEnclaveSales)
+	registerComputePlanSales(ComputeSalesEnclaves, computeEnclaveSales, computeEnclavePlanSales)
 }
 
 // Whether one of the network's devices may create the room check names, as its own create would be judged.
@@ -33,8 +37,20 @@ func computeEnclavePermitted(question *computeSalesQuestion, installation *encla
 	return false
 }
 
-// See the file header.
+// Whether the network can spend credit on an enclave.
 func computeEnclaveSales(question *computeSalesQuestion) computeSalesVerdict {
+	return computeEnclaveRuns(question, computeEnclavePermitted)
+}
+
+// Whether an enclave could run for the network with a Compute plan.
+func computeEnclavePlanSales(question *computeSalesQuestion) computeSalesVerdict {
+	return computeEnclaveRuns(question, func(*computeSalesQuestion, *enclaveBrokerInstallation, *enclavePolicyAuthority, EnclaveBrokerCheck) bool {
+		return true
+	})
+}
+
+// See the file header. permitted is whether the network's rules let a device of its create the room.
+func computeEnclaveRuns(question *computeSalesQuestion, permitted func(*computeSalesQuestion, *enclaveBrokerInstallation, *enclavePolicyAuthority, EnclaveBrokerCheck) bool) computeSalesVerdict {
 	engine := question.engine
 	broker := engine.deps.enclaves
 	if broker == nil || broker.rooms == nil || broker.rooms.installation == nil {
@@ -74,7 +90,7 @@ func computeEnclaveSales(question *computeSalesQuestion) computeSalesVerdict {
 		}
 		launch := &protocol.EnclaveCreateRequest{Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, Shape: shape.ShapeId, StartAuthority: sidecar.EnclaveStartApproved}
 		check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: launch}
-		if !computeEnclavePermitted(question, installation, authority, check) {
+		if !permitted(question, installation, authority, check) {
 			verdict = computeSalesClosed("network_rules")
 			continue
 		}

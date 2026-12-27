@@ -134,12 +134,6 @@ func newTestEnclaveAuthority(t *testing.T) *testEnclaveAuthorityFixture {
 }
 
 // Cathedral's gate recorded.
-type testEnclaveGatedStatuses struct{}
-
-func (self *testEnclaveGatedStatuses) Statuses(context.Context) (map[ComputeProviderId]ComputeProviderStatus, error) {
-	return map[ComputeProviderId]ComputeProviderStatus{ComputeProviderIdCathedral: ComputeProviderStatusGated}, nil
-}
-
 func (self *testEnclaveAuthorityFixture) launch(t *testing.T, start uint32, incarnation uint64, enclaveId sidecar.Id) *protocol.EnclaveCreateRequest {
 	t.Helper()
 	root, err := hex.DecodeString(testEnclaveImageDigest)

@@ -1544,7 +1544,8 @@ server     a CanonicalAction bound for a GrantActivate or a gate sets only kind,
            that path's gate sees: a grant 8, 10, 11, 28 and 29, version 4's also 38, sealed, and a share's
            40, a publish's also 5, 6, 7, 33 and 35; a version-3 access_request 8, 10, 11, 14, 26, 29 and 38;
            a version-8 access_request only fields 8, 10, 11, 28 and 29 for one requested Harness attachment
-           (QD-2083, QD-2084), scope false, one use, one source and one destination under a live requests rule;
+           (QD-2083, QD-2084), scope false, one use, one source and one destination under a live requests rule,
+           and once agent_requests is on the destination is an enclave: a person's device is asked for one agent;
            a version-10 access_request the same and 126 to 128, for one agent there: at level 1 the requester sees
            its id and whether it works, at level 2 they also prompt, steer and stop it, under a spending limit on
            paid calls for the whole time of the grant. Only a person's device files it, never a run or an agent.
@@ -2780,7 +2781,9 @@ phones        keep cards only while the directory view is open, up to PhoneMeter
               178), and fetches buckets and all only for its fallback (§11.14's failover row; §18.4): no
               designated search indexer answering, remote search off, or a notice not yet answered; they lease
               notices for this member's targets and each own pending request's notice path, so requests and
-              decisions, denials included, wake them (M8)
+              decisions, denials included, wake them (M8). A phone that keeps the directory whole while its app is
+              open holds those same paths for its closed app beside its approvals' lease (HoldWakeLeases, §18.7), and
+              none once it is suspended or removed; a wake alone lets it read the directory, never write there
 console       the page Worker shows read-only views and files no request or decision (read_only, until
               M13a makes ur.io's page Worker a full member device; owner decision 794)
 sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List, Get, SetRuns, SetWorker,

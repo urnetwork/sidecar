@@ -17,7 +17,7 @@
 //	                    visitors-pay mode (QD-1867): Confirm; the approval its request waits on, or the publication
 //	                    under its successor, and whether the endpoint's charges are to end at api (QD-1868)
 //	tls.charges_ended   TlsChargesEnded: Confirm; the caller ended the endpoint's charges at api under that grant
-//	tls.names, tls.name_choices, tls.name_publish, tls.name_stop, tls.name_link, tls.name_forget
+//	tls.names, tls.name_choices, tls.name_publish, tls.name_stop, tls.name_link, tls.name_check, tls.name_forget
 //	                    the public names a person gives from an app (tls_names_answer.go)
 //
 // tls.publish answers the publish, or the approval its request waits on: `ur approve <id>` on an approval-capable

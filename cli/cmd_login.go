@@ -4,7 +4,9 @@
 // (C-14). --device gets the same key by RFC 8628's device grant, for a host with no browser (cmd_login_device.go).
 // --recover is CORE-M2-06's code-only recovery (cmd_login_recover.go). Into a further network, the daemon enrolls one
 // more Sidecar beside the others (CORE-M6-01); --network re-enrolls a network it holds by name. On a paired daemon
-// (CORE-M8-02) ur login unpairs: the top-level client it enrolls is the next generation, and the child goes. On a
+// (CORE-M8-02) ur login unpairs: the top-level client it enrolls is the next generation, and the child goes. It asks
+// first, and offers the app of a computer that isn't set up yet, since the two then count as one device
+// (cmd_login_app.go). On a
 // Community island's first device ur login first offers to bind the member's existing recovery code (D-CORE-25). A
 // further device is told how it gets in, with the safety number to compare (cmd_status_standing.go). With --invite the
 // person joins a Team by its link, and the device asks to be let in (cmd_login_invite.go).
@@ -22,7 +24,7 @@ import (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "login",
-		usage:   "  ur login [--invite=<link>] [--replace] [--network=<name>] [--device]\n  ur login --recover",
+		usage:   "  ur login [--invite=<link>] [--replace] [--separate] [--network=<name>] [--device]\n  ur login --recover",
 		summary: "log in with URnetwork and enroll this device's sidecar",
 		run:     runUrLogin,
 	})
@@ -47,6 +49,9 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		defer parsed.erase()
 		invite = parsed
+	}
+	if done, err := urLoginThroughApp(ctx, cli, options, invite); done || err != nil {
+		return err
 	}
 	replace, _ := options.Bool("--replace")
 	network, _ := options.String("--network")

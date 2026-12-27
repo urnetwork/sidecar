@@ -219,7 +219,7 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 		// the page's own lines are of no field
 		if !used[id] && !slices.Contains([]string{ApprovalLineAgentReason, ApprovalLinePreview, ApprovalLineAnswerBy, ApprovalLineRunId, ApprovalLineAgentId,
 			ApprovalLineSubject, ApprovalLineConversation, ApprovalLineFiles, ApprovalLineFileNames, ApprovalLineFilesUnnamed,
-			ApprovalLineAnswersTo, ApprovalLineUnshown, ApprovalLinePublicName, ApprovalLinePortProgram, ApprovalLineStrangers}, id) {
+			ApprovalLineAnswersTo, ApprovalLineUnshown, ApprovalLinePublicName, ApprovalLinePublicNameAlso, ApprovalLinePortProgram, ApprovalLineStrangers}, id) {
 			t.Errorf("no field stands under %s", id)
 		}
 	}
@@ -877,7 +877,7 @@ func TestApprovalMeanings(t *testing.T) {
 	said[ApprovalNoteDoesManageAgents] = true
 	// a request for one agent is acl_agent_request.go's test
 	said[ApprovalNoteDoesSeeAgent], said[ApprovalNoteDoesPromptAgent] = true, true
-	said[ApprovalAdmissionMeaning().Id] = true
+	said[ApprovalAdmissionMeaning().Id], said[ApprovalBrowserMeaning().Id] = true, true
 	// a recovery's are TestApprovalRecoveryMeanings'
 	for _, stopBy := range []string{SidecarStopByOwner, SidecarStopByAdmin} {
 		for i := range 4 {

@@ -30,22 +30,28 @@ func (self *takeoutSettingsSection) partKind() TakeoutPartKind {
 
 func (self *takeoutSettingsSection) walk(ctx context.Context, walk takeoutWalk) error {
 	texts := []*takeoutText{}
-	// each one that can't be read costs itself alone
-	read := func(name string, read func() ([]*takeoutText, error)) error {
+	// each one that can't be read costs itself alone. order is what the keys of its files begin with
+	read := func(order string, name string, read func() ([]*takeoutText, error)) error {
 		found, err := read()
 		switch {
 		case ctx.Err() != nil || takeoutAway(err):
 			return err
-		case errors.Is(err, ErrComputeComponentUnavailable), errors.Is(err, ErrHarnessConfigNoVault):
+		case errors.Is(err, ErrSidecarClosed), errors.Is(err, ErrSidecarStoreLocked):
+			return fmt.Errorf("%w: %w", errTakeoutAway, err)
+		case errors.Is(err, ErrHarnessConfigNoVault):
 			return nil
 		case err != nil:
-			walk.unread(takeoutPartFolder(TakeoutPartSettings)+"/"+name, err)
+			walk.unread("", takeoutPartFolder(TakeoutPartSettings)+"/"+name, err)
+			walk.unknown(takeoutKey(TakeoutPartSettings, order))
 			return nil
+		}
+		for _, text := range found {
+			text.order = order
 		}
 		texts = append(texts, found...)
 		return nil
 	}
-	if err := read("instructions.txt", func() ([]*takeoutText, error) {
+	if err := read("1", "instructions.txt", func() ([]*takeoutText, error) {
 		instructions, err := self.sidecar.HarnessInstructions(ctx)
 		if err != nil || instructions.Text == "" {
 			return nil, err
@@ -54,7 +60,7 @@ func (self *takeoutSettingsSection) walk(ctx context.Context, walk takeoutWalk) 
 	}); err != nil {
 		return err
 	}
-	if err := read("notes.txt", func() ([]*takeoutText, error) {
+	if err := read("2", "notes.txt", func() ([]*takeoutText, error) {
 		memory, err := self.sidecar.HarnessMemory(ctx)
 		if err != nil || memory == nil || len(memory.Entries) == 0 {
 			return nil, err
@@ -77,7 +83,7 @@ func (self *takeoutSettingsSection) walk(ctx context.Context, walk takeoutWalk) 
 	}); err != nil {
 		return err
 	}
-	if err := read("settings.json", func() ([]*takeoutText, error) {
+	if err := read("3", "settings.json", func() ([]*takeoutText, error) {
 		store, err := self.sidecar.MemberHarnessConfig()
 		if err != nil {
 			return nil, err
@@ -111,11 +117,11 @@ func (self *takeoutSettingsSection) walk(ctx context.Context, walk takeoutWalk) 
 	if err := walk.visit(takeoutPartReadme(TakeoutPartSettings)); err != nil {
 		return err
 	}
-	for index, text := range texts {
+	for _, text := range texts {
 		sum := sha256.Sum256([]byte(text.text))
 		if err := walk.visit(&takeoutItem{
-			key: takeoutKey(TakeoutPartSettings, fmt.Sprintf("%d%s", index, text.name)), name: takeoutPartFolder(TakeoutPartSettings) + "/" + text.name,
-			stamp: fmt.Sprintf("%x", sum[:16]), byteCount: int64(len(text.text)), time: text.time, aside: text.aside, holds: text.holds,
+			key: takeoutKey(TakeoutPartSettings, text.order+text.name), name: takeoutPartFolder(TakeoutPartSettings) + "/" + text.name,
+			stamp: fmt.Sprintf("%x", sum[:16]), byteCount: int64(len(text.text)), time: text.time, aside: text.aside, holds: text.holds, table: true,
 			write: func(ctx context.Context, out io.Writer) error {
 				_, err := io.WriteString(out, text.text)
 				return err
@@ -129,6 +135,7 @@ func (self *takeoutSettingsSection) walk(ctx context.Context, walk takeoutWalk) 
 
 // A small file of this part, as it was read at the walk.
 type takeoutText struct {
+	order string
 	name  string
 	text  string
 	time  time.Time

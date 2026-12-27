@@ -7,7 +7,9 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"slices"
 	"testing"
 	"time"
 
@@ -195,20 +197,33 @@ func TestPageChecksTakeTheBrowserBitAlone(t *testing.T) {
 	}
 }
 
-// Another device lets a browser in from the list of waiting devices: the browser's own binding says what it is, and the
-// admission carries it. A proposal that leaves the bit out is not taken for this device's.
+// Another device lets a browser in from the list of waiting devices, as an app and ur approve device do: the browser's own
+// binding says what it is, the item says so before the yes, the computer's unlock is asked as for any device, and the
+// admission carries the browser's bit and no other.
 func TestAWaitingBrowserIsAdmittedAsOne(t *testing.T) {
 	for _, browser := range []bool{true, false} {
 		world := newTestCleanupWorld(t, 100, nil)
 		running, target := world.sidecar, NewId()
 		signed := testBrowserBinding(t, world, target, browser)
-		answerIdentityForTest(t, world, target, signed)
+		answerIdentityForTest(t, world, target, signed, true)
 		item, err := running.OpenDeviceAdmission(t.Context(), target, world.net.ownerMemberId)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := running.DecideApproval(t.Context(), item, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
+		items, err := running.PendingApprovals()
+		if err != nil || !slices.ContainsFunc(items, func(each *SidecarApprovalItem) bool { return each.ApprovalId == item && each.Browser == browser }) {
+			t.Errorf("a browser %v: the items %+v %v", browser, items, err)
+		}
+		asked := []Id{}
+		ctx := withDeviceUnlock(t.Context(), func(ctx context.Context, running *Sidecar, device sidecarLetIn) error {
+			asked = append(asked, device.deviceId)
+			return nil
+		})
+		if err := running.DecideApproval(ctx, item, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
 			t.Fatal(err)
+		}
+		if !slices.Equal(asked, []Id{target}) {
+			t.Errorf("a browser %v: the unlock was asked for %v", browser, asked)
 		}
 		want := uint32(0)
 		if browser {
@@ -217,6 +232,21 @@ func TestAWaitingBrowserIsAdmittedAsOne(t *testing.T) {
 		if row := world.catchUp().SidecarRow(target); row == nil || row.GetCapabilities() != want {
 			t.Errorf("a browser %v: the row %v", browser, row)
 		}
+	}
+}
+
+// A quick burner is a browser that asks for one mailbox for a while. api names it as no browser that stays, so the way for
+// waiting devices, which would give it all that its person's devices have, opens nothing for it.
+func TestAWaitingBurnerIsNoDeviceThatStays(t *testing.T) {
+	world := newTestCleanupWorld(t, 100, nil)
+	target := NewId()
+	answerIdentityForTest(t, world, target, testBrowserBinding(t, world, target, true), false)
+	if _, err := world.sidecar.OpenDeviceAdmission(t.Context(), target, world.net.ownerMemberId); err == nil {
+		t.Fatal("a burner's admission opened as a lasting device's")
+	}
+	items, err := world.sidecar.PendingApprovals()
+	if err != nil || slices.ContainsFunc(items, func(item *SidecarApprovalItem) bool { return item.SidecarId != nil && *item.SidecarId == target }) {
+		t.Fatalf("a burner waits for a yes: %+v %v", items, err)
 	}
 }
 
@@ -229,7 +259,7 @@ func TestAnInvitedBrowserIsAdmittedAsOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	signed := testBrowserBinding(t, world, target, true)
-	answerIdentityForTest(t, world, target, signed)
+	answerIdentityForTest(t, world, target, signed, true)
 	binding, err := VerifySidecarIdentityBinding(signed)
 	if err != nil {
 		t.Fatal(err)
@@ -331,13 +361,21 @@ func testBrowserBinding(t *testing.T, world *testCleanupWorld, target Id, browse
 	return signed
 }
 
-// api answers signed for target where a device asks who it is.
-func answerIdentityForTest(t *testing.T, world *testCleanupWorld, target Id, signed []byte) {
+// api answers signed for target where a device asks who it is, and, where it stays, that it is a browser which isn't a
+// quick burner.
+func answerIdentityForTest(t *testing.T, world *testCleanupWorld, target Id, signed []byte, stays bool) {
 	t.Helper()
 	binding, err := VerifySidecarIdentityBinding(signed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.sidecar.sidecarApi.setTransport(&testBrowserLookup{fallback: world.api, reply: &sidecarIdentityReply{SidecarId: &target, Status: "active",
-		IdentityAlg: configIdentityAlgDouble, IdentityPublicKey: binding.IdentityPublicKey, Binding: signed}})
+	reply := sidecarIdentityReply{SidecarId: &target, Status: "active", IdentityAlg: configIdentityAlgDouble,
+		IdentityPublicKey: binding.IdentityPublicKey, Binding: signed}
+	lookup := &testBrowserLookup{fallback: world.api, reply: &reply}
+	if stays {
+		page := reply
+		page.BrowserAdmission = BrowserAdmissionPage
+		lookup = &testBrowserLookup{mode: BrowserAdmissionPage, fallback: lookup, reply: &page}
+	}
+	world.sidecar.sidecarApi.setTransport(lookup)
 }

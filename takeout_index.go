@@ -29,11 +29,13 @@ var takeoutPartReadmes = map[TakeoutPartKind]string{
 		"Large files that git LFS keeps are in NAME.lfs: copy what is in it into the clone's .git/lfs folder, then run git lfs checkout there.\r\n",
 	TakeoutPartMail: "Your mail, a folder for each address and in it one for each mail folder. Each message is an .eml file, attachments and all, " +
 		"which every mail program opens or imports.\r\n" +
-		"messages.csv has your labels, stars and what was read. addresses.csv has your addresses.\r\n",
+		"messages.csv has your labels, stars and what was read. addresses.csv has your addresses.\r\n" +
+		"Drafts are the ones on the device that made this copy.\r\n",
 	TakeoutPartLogins: "Your saved logins. PASSWORDS ARE PLAIN TEXT HERE: whoever has this file can sign in as you.\r\n" +
 		"logins.csv can be imported by password managers. Delete it once you've moved them.\r\n",
 	TakeoutPartSessions: "Your sessions, two files each: one to read (.md) and one for programs (.jsonl), with what you, the agents and their tools said and did.\r\n",
-	TakeoutPartPrograms: "Your programs, one .agentx file each. It is a ZIP file: rename it to .zip to look inside, or import it into Sidecar again.\r\n",
+	TakeoutPartPrograms: "Your programs, one .agentx file each. It is a ZIP file: rename it to .zip to look inside, or import it into Sidecar again.\r\n" +
+		"Keys and passwords in them were taken out. index.csv says from which.\r\n",
 	TakeoutPartSettings: "What your agents remember about you (notes.txt), the instructions you gave them (instructions.txt) and the settings you made (settings.json).\r\n",
 }
 
@@ -42,6 +44,8 @@ func takeoutPartReadme(kind TakeoutPartKind) *takeoutItem {
 	text := takeoutPartReadmes[kind]
 	return &takeoutItem{
 		key: takeoutKey(kind, ""), name: takeoutPartFolder(kind) + "/" + takeoutReadmeName, stamp: "1", byteCount: int64(len(text)), aside: true,
+		// with the tables of a part that has nothing else
+		table: kind == TakeoutPartLogins || kind == TakeoutPartSettings,
 		write: func(ctx context.Context, out io.Writer) error {
 			_, err := io.WriteString(out, text)
 			return err
@@ -72,13 +76,23 @@ var takeoutLeftTexts = []struct {
 	{TakeoutLeftOldVersions, "Older versions of files: about %d. The copy has each file as it is now."},
 	{TakeoutLeftDrafts, "Branches that single devices keep to themselves: %d. Publish them there first if you need their work."},
 	{TakeoutLeftElsewhere, "Folders that this device can't open: %d."},
-	{TakeoutLeftMailElsewhere, "Your mail. Another device of yours keeps it: take it out there too."},
+	{TakeoutLeftMailElsewhere, "Your mail and saved logins. Another device of yours keeps them: take them out there too."},
 	{TakeoutLeftCalendars, "Your calendars. Sidecar only has links to them, so export them where you keep them."},
 	{TakeoutLeftPasskeys, "Passkeys: %d. They can't be copied. Add another way to sign in at those sites before you delete anything."},
 	{TakeoutLeftLogins, "Saved logins: %d. You didn't ask for them."},
-	{TakeoutLeftLoginsHere, "Saved logins: %d. This device couldn't ask for your unlock."},
+	{TakeoutLeftLoginsHere, "Saved logins: %d. Take them out on a device that can ask for your unlock. A browser can't."},
 	{TakeoutLeftTeam, "Folders and repositories of your Team that you can open: %d. They go into the copy of its Owner."},
+	{TakeoutLeftTeamClosed, "Folders and repositories of your Team that its Owner can't open: %d. They are in the copy of whoever made them, " +
+		"who can also let the Owner open them."},
+	{TakeoutLeftGroups, "Mail of groups in your Team that you aren't in: %d. It goes into the copies of those who are."},
 	{TakeoutLeftMembers, "Folders and repositories that other members keep to themselves: %d."},
+}
+
+// What no copy has, in README.txt after the rest.
+var takeoutNeverTexts = []string{
+	"Keys, sign-ins to other services, and what you allowed agents, devices and other people.",
+	"What agents keep for themselves in their own storage. What you and they said is in Sessions.",
+	"Drafts of mail on your other devices. Each device keeps its own.",
 }
 
 // A size as a person reads it.
@@ -102,8 +116,8 @@ func (self *takeoutCopying) finish(ctx context.Context) error {
 		return err
 	}
 	fileCount, byteCount, unreadCount := int64(0), int64(0), int64(0)
-	parts := map[TakeoutPartKind]*TakeoutPart{}
-	unreads := append([]*takeoutUnread{}, self.unreads...)
+	parts, notedCounts := map[TakeoutPartKind]*TakeoutPart{}, map[TakeoutPartKind]int64{}
+	unreads := []*takeoutUnread{}
 	// each thing of the journal, and the part it is in
 	each := func(visit func(kind TakeoutPartKind, entry *takeoutEntry) error) error {
 		held, err := self.journal.read(0)
@@ -131,8 +145,9 @@ func (self *takeoutCopying) finish(ctx context.Context) error {
 	written, err := takeoutWriteFile(ctx, self.folder, takeoutIndexName, time.Time{}, nil, func(ctx context.Context, out io.Writer) error {
 		fileCount, byteCount, unreadCount = 0, 0, 0
 		clear(parts)
-		unreads = append(unreads[:0], self.unreads...)
-		table := newTakeoutTable(out, "part", "file", "name in Sidecar", "bytes", "time", "ZIP file", "why it isn't in the copy")
+		clear(notedCounts)
+		unreads = unreads[:0]
+		table := newTakeoutTable(out, "part", "file", "name in Sidecar", "bytes", "time", "ZIP file", "what isn't in the copy, and why")
 		if err := each(func(kind TakeoutPartKind, entry *takeoutEntry) error {
 			if entry.Unread != "" {
 				unreadCount += 1
@@ -144,7 +159,13 @@ func (self *takeoutCopying) finish(ctx context.Context) error {
 				part = &TakeoutPart{Kind: kind}
 				parts[kind] = part
 			}
-			part.Count, part.ByteCount = part.Count+1, part.ByteCount+entry.ByteCount
+			if !entry.Aside {
+				part.Count += max(1, entry.Holds)
+			}
+			if entry.Note != "" {
+				notedCounts[kind] += 1
+			}
+			part.ByteCount += entry.ByteCount
 			fileCount, byteCount = fileCount+1, byteCount+entry.ByteCount
 			modified, archive := "", ""
 			if entry.TimeMillis != 0 {
@@ -153,7 +174,7 @@ func (self *takeoutCopying) finish(ctx context.Context) error {
 			if 0 < entry.Archive {
 				archive = takeoutArchiveName(state.Copy.FolderName, entry.Archive)
 			}
-			return table.write(string(kind), takeoutTableText(entry.Name), takeoutTableText(entry.Original), strconv.FormatInt(entry.ByteCount, 10), modified, archive, "")
+			return table.write(string(kind), takeoutTableText(entry.Name), takeoutTableText(entry.Original), strconv.FormatInt(entry.ByteCount, 10), modified, archive, takeoutTableText(entry.Note))
 		}); err != nil {
 			return err
 		}
@@ -162,9 +183,15 @@ func (self *takeoutCopying) finish(ctx context.Context) error {
 				return err
 			}
 		}
-		for _, unread := range self.unreads {
-			unreadCount += 1
-			if err := table.write(string(unread.kind), "", takeoutTableText(unread.name), "", "", "", unread.reason); err != nil {
+		for _, unread := range self.counted.unreads {
+			reason := unread.reason
+			if unread.many {
+				reason = "not all of it is here: " + reason
+			} else {
+				unreadCount += 1
+				unreads = append(unreads, unread)
+			}
+			if err := table.write(string(unread.kind), "", takeoutTableText(cmp.Or(unread.name, takeoutPartFolder(unread.kind))), "", "", "", takeoutTableText(reason)); err != nil {
 				return err
 			}
 		}
@@ -174,7 +201,8 @@ func (self *takeoutCopying) finish(ctx context.Context) error {
 		return err
 	}
 	byteCount += written
-	text := self.readmeText(state, parts, unreads)
+	missing := takeoutMissing(self.counted.unreads, state.Known, parts)
+	text := self.readmeText(state, parts, notedCounts, missing, unreads)
 	if written, err = takeoutWriteFile(ctx, self.folder, takeoutReadmeName, time.Time{}, nil, func(ctx context.Context, out io.Writer) error {
 		_, err := io.WriteString(out, text)
 		return err
@@ -189,7 +217,7 @@ func (self *takeoutCopying) finish(ctx context.Context) error {
 	}
 	finished := &TakeoutFinished{
 		CopyId: state.Copy.CopyId, PlaceName: state.Copy.PlaceName, ByteCount: byteCount, FileCount: fileCount, UnreadCount: unreadCount,
-		EndedMillis: takeout.sidecar.clock.Now().UnixMilli(),
+		EndedMillis: takeout.sidecar.clock.Now().UnixMilli(), Missing: missing[:min(len(missing), takeoutReadmeListCount)], MissingCount: int64(len(missing)),
 	}
 	if state.Path != "" {
 		finished.Path = filepath.Join(state.Path, state.Copy.FolderName)
@@ -200,13 +228,22 @@ func (self *takeoutCopying) finish(ctx context.Context) error {
 	return takeoutStoreError(self.journal.remove(func(run int) bool { return true }))
 }
 
-// How many things of a list README.txt names. index.csv has them all.
+// How many things of a list README.txt and TakeoutFinished name. index.csv has them all.
 const takeoutReadmeListCount = 50
 
 // README.txt: see the file header.
-func (self *takeoutCopying) readmeText(state *takeoutState, parts map[TakeoutPartKind]*TakeoutPart, unreads []*takeoutUnread) string {
+func (self *takeoutCopying) readmeText(state *takeoutState, parts map[TakeoutPartKind]*TakeoutPart, notedCounts map[TakeoutPartKind]int64, missing []*TakeoutMissing, unreads []*takeoutUnread) string {
 	text := strings.Builder{}
 	line := func(format string, args ...any) { fmt.Fprintf(&text, format+"\r\n", args...) }
+	// the first of a list, each by name
+	list := func(names []string) {
+		for _, name := range names[:min(len(names), takeoutReadmeListCount)] {
+			line("    %s", promptLine(name))
+		}
+		if takeoutReadmeListCount < len(names) {
+			line("    And more: see index.csv.")
+		}
+	}
 	line("A copy of what you have in Sidecar")
 	line("")
 	if network := promptLine(self.takeout.networkName()); network != "" {
@@ -221,45 +258,74 @@ func (self *takeoutCopying) readmeText(state *takeoutState, parts map[TakeoutPar
 	}
 	line("index.csv has a line for each file, with its name in Sidecar where that is another one.")
 	line("")
+	if 0 < len(missing) {
+		line("THIS COPY ISN'T COMPLETE. Try again later, or on another device of yours. It couldn't read all of:")
+		names := []string{}
+		for _, one := range missing {
+			name := takeoutPartFolder(one.PartKind)
+			if one.Name != "" {
+				name += ": " + one.Name
+			}
+			if 0 < one.Count {
+				name += fmt.Sprintf(" (about %d missing", one.Count)
+				if 0 < one.ByteCount {
+					name += ", " + takeoutSizeText(one.ByteCount)
+				}
+				name += ")"
+			}
+			names = append(names, name)
+		}
+		list(names)
+		line("")
+	}
 	line("WHAT IS HERE")
-	unreadCounts := map[TakeoutPartKind]int64{}
-	for _, unread := range unreads {
-		unreadCounts[unread.kind] += 1
-	}
-	for _, unread := range self.unreads {
-		// these were never counted
-		unreadCounts[unread.kind] -= 1
-	}
 	for _, known := range takeoutParts {
-		if part, counted := parts[known.kind], self.counted.parts[known.kind]; part != nil && counted != nil {
-			line("  %s: %d, %s", known.folder, max(0, counted.Count-unreadCounts[known.kind]), takeoutSizeText(part.ByteCount))
+		if part := parts[known.kind]; part != nil {
+			line("  %s: %d, %s", known.folder, part.Count, takeoutSizeText(part.ByteCount))
 		}
 	}
 	line("")
 	line("WHAT ISN'T HERE")
-	said := false
 	for _, left := range takeoutLeftTexts {
 		if count := self.counted.left[left.kind]; 0 < count {
-			said = true
 			if strings.Contains(left.text, "%d") {
 				line("  "+left.text, count)
 			} else {
 				line("  " + left.text)
 			}
+			names := []string{}
+			for _, named := range self.counted.names {
+				if named.left == left.kind {
+					names = append(names, named.name)
+				}
+			}
+			list(names)
 		}
+	}
+	if count := notedCounts[TakeoutPartPrograms]; 0 < count {
+		line("  Keys, passwords or the history of %d programs. index.csv says what of each.", count)
+	}
+	if count := notedCounts[TakeoutPartMail]; 0 < count {
+		line("  Files of %d drafts of mail that aren't on this device. index.csv names them.", count)
 	}
 	if 0 < len(unreads) {
-		said = true
 		line("  What couldn't be read: %d.", len(unreads))
-		for _, unread := range unreads[:min(len(unreads), takeoutReadmeListCount)] {
-			line("    %s: %s", promptLine(unread.name), promptLine(unread.reason))
+		names := []string{}
+		for _, unread := range unreads {
+			names = append(names, promptLine(unread.name)+": "+promptLine(unread.reason))
 		}
-		if takeoutReadmeListCount < len(unreads) {
-			line("    And more: see index.csv.")
-		}
+		list(names)
 	}
-	if !said {
-		line("  Nothing was left out.")
+	if 0 < self.counted.keptCount {
+		line("  %d things were copied before that and couldn't be compared again, so what was removed since may still be there.", self.counted.keptCount)
+	}
+	if 0 < state.Handed {
+		line("  %d things were removed or changed after their ZIP file was saved, which may still have them. index.csv lists what counts.", state.Handed)
+	}
+	line("")
+	line("WHAT NO COPY HAS")
+	for _, never := range takeoutNeverTexts {
+		line("  " + never)
 	}
 	return text.String()
 }

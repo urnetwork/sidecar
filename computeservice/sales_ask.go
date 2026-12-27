@@ -49,6 +49,19 @@ func (self *computeSalesAsked) Source() (controller.ComputeSpendableSource, stri
 	return computeSalesAnswers, self.name
 }
 
+// The service that the Compute plans promise, as a program that sells asks for it.
+type computePlanSalesAsked struct {
+	*computeSalesAsked
+}
+
+var _ controller.ComputePlanService = (*computePlanSalesAsked)(nil)
+
+// See controller.ComputePlanService: the brokers' answer about the plans, from the one read of the network's.
+func (self *computePlanSalesAsked) RunsWithPlan(env operator.Env, ctx context.Context, networkId operator.Id, use controller.ComputeSalesUse) (bool, error) {
+	spendable, err := computeSalesAnswers.Spendable(env, ctx, networkId, use)
+	return spendable[ComputeSalesPlans], err
+}
+
 // The brokers' answers, which every service of this package is read from.
 var computeSalesAnswers = &computeSalesSource{settings: DefaultComputeSalesSettings()}
 

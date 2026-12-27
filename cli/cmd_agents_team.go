@@ -528,6 +528,9 @@ func urAgentsUseLines(use *sidecar.TeamAgentUse, person string) []string {
 		lines = append(lines, "it uses an AI model on a plan that may serve only the person it belongs to; ask them to choose another model")
 	case sidecar.TeamAgentHeldTool:
 		lines = append(lines, "it needed something that it can't do for you, for example a shell command")
+	case "":
+	default:
+		lines = append(lines, "it stopped and does no more for you now")
 	}
 	if use.Answer == nil {
 		return lines
@@ -549,14 +552,15 @@ func urAgentsUseLines(use *sidecar.TeamAgentUse, person string) []string {
 func urAgentsTeamLines(text string) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
-		lines[i] = "    " + urSearchSafe(line)
+		lines[i] = "    " + urSearchSafe(strings.ReplaceAll(line, "\t", "    "))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// Whether urAgentsTeamLines shows text to the letter.
+// Whether urAgentsTeamLines shows all of text: to the letter, but a tab as the spaces that a terminal makes of it.
 func urAgentsTeamShowsAll(text string) bool {
-	return !slices.ContainsFunc(strings.Split(text, "\n"), func(line string) bool { return urSearchSafe(line) != line })
+	seen := strings.NewReplacer("\n", "", "\t", "").Replace(text)
+	return urSearchSafe(seen) == seen
 }
 
 // ur agents answers [<answer>].

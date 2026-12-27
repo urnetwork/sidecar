@@ -29,7 +29,7 @@ func newTestGuestAnswers(t *testing.T) *testGuestAnswers {
 	world := &testGuestAnswers{clock: newHarnessTestClock()}
 	world.harnessGuestAnswers = &harnessGuestAnswers{store: func() (SidecarStore, error) { return store, nil },
 		redact: func(text string) (string, error) {
-			return strings.ReplaceAll(text, "fixture-secret", "[redacted]"), world.redaction
+			return strings.NewReplacer("fixture-secret", "[redacted]", "fixture\u2764\ufe0fword", "[redacted]").Replace(text), world.redaction
 		}, grants: func(guest harnessGuest, now time.Time) (bool, bool) {
 			return !world.unknown && !slices.Contains(world.over, guest.Grant), !world.unknown
 		}, clock: world.clock, log: NewNoopLogger()}
@@ -261,5 +261,40 @@ func TestGuestAnswerNone(t *testing.T) {
 	}
 	if err := world.decide(task.Id, false, ""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Nothing goes out that the person didn't see: what hides behind a harmless sentence isn't in the text they read, nor in
+// the one that is sent, nor in the task they read.
+func TestGuestAnswerHidesNothing(t *testing.T) {
+	world := newTestGuestAnswers(t)
+	guest := world.guest()
+	hidden := "\u200b\u200c\u200d\u2060\ufeff\U000e0041\U000e007f\ufe0f\U000e0101\u202e\u3164\u2028\x07"
+	world.begun(t, guest, "say"+hidden+" hello \t\nnow"+hidden)
+	if err := world.ended(guest, hidden+"All is"+hidden+"\u00a0\u2003fine.\t \u2009\t\n\n\tone"+hidden+"  \n", ""); err != nil {
+		t.Fatal(err)
+	}
+	task := world.one(t)
+	if task.Text != "All is  fine.\n\n\tone" || task.Task != "say hello\nnow" {
+		t.Fatalf("the person reads %q for the task %q", task.Text, task.Task)
+	}
+	if ApprovalUntrustedHidden(strings.NewReplacer("\n", "", "\t", "").Replace(task.Text + task.Task)) {
+		t.Error("something in it is hidden")
+	}
+	if err := world.decide(task.Id, true, task.digest()); err != nil {
+		t.Fatal(err)
+	}
+	if told := world.toldOf(t, guest); told.Text != task.Text {
+		t.Errorf("the guest gets %q", told.Text)
+	}
+
+	// a secret with something hidden between its letters is still found, and so is one that holds such a character itself.
+	// Nothing is pushed far below
+	world.begun(t, guest, "and again")
+	if err := world.ended(guest, "it is fix\u200bture-\u2060secret or fixture\u2764\ufe0fword"+strings.Repeat("\n \u200b", 200)+"\nthe end", ""); err != nil {
+		t.Fatal(err)
+	}
+	if task := world.one(t); task.Text != "it is [redacted] or [redacted]\n\n\nthe end" {
+		t.Errorf("the person reads %q", task.Text)
 	}
 }

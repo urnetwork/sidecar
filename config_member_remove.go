@@ -179,6 +179,18 @@ func (self *ConfigState) UnsignedMemberRemovals(serverMemberIds []Id) []Id {
 	return owed
 }
 
+// UnsignedMemberRemovals at the newest verified state. A list that names nobody is no Team's, and says nothing.
+func (self *Sidecar) UnsignedMemberRemovals(serverMemberIds []Id) ([]Id, error) {
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil, err
+	}
+	if len(serverMemberIds) == 0 {
+		return []Id{}, nil
+	}
+	return state.UnsignedMemberRemovals(serverMemberIds), nil
+}
+
 // What SignMemberRevoke did.
 type MemberRevocation struct {
 	// The plan as signed, re-read at the newest state.

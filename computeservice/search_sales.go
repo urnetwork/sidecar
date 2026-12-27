@@ -2,8 +2,8 @@
 // authorization passes before its claim (search_admit.go): the admissions' store, the signer, the signed policy's search
 // line, the catalog's price, and what the network's rules and one of its devices' allow. That the network hasn't accepted
 // the web search clause closes nothing while the clause is published: an Owner or Admin accepts it with the first search,
-// and on a day when web search alone is open no network could buy the credit for that search otherwise. A network that
-// isn't made yet has never accepted one.
+// and on a day when web search alone is open no network could buy the credit for that search otherwise. An agent can't accept
+// it, so credit that is paid for by x402 isn't sold on this answer (controller.ComputeX402SalesRefusal).
 
 package computeservice
 

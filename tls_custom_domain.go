@@ -196,6 +196,13 @@ type TlsCustomResolver interface {
 	LookupTxt(ctx context.Context, name string) ([]string, error)
 }
 
+// A TlsCustomResolver that reads public DNS from outside as well. With it a TLS-ALPN-01 order waits until its host leads to
+// this network: the CA would find nobody there before, and each order that fails makes the next wait longer.
+type TlsCustomRecords interface {
+	// One public resolver's answer for name, canonical, and qType, a DnsWatchType value.
+	LookupRecords(ctx context.Context, name string, qType uint16) (*DnsWatchAnswer, error)
+}
+
 // The custom routes as the desktop calls them, its certs token naming it. A refusal is a *TlsCustomError.
 type TlsCustomApi interface {
 	Work(ctx context.Context) (*TlsCertsResult, error)
@@ -447,6 +454,9 @@ type TlsCustomDomainOrderer struct {
 	settings *TlsCustomSettings
 	clock    Clock
 
+	// raised by Wake
+	wake chan struct{}
+
 	passLock sync.Mutex
 	// Each domain's rollover_due as sent, at its row's key sequence plus one, so a standing due change is reported
 	// once a key sequence. Under passLock.
@@ -469,7 +479,15 @@ func NewTlsCustomDomainOrderer(deps *TlsCustomDomainOrdererDeps, settings *TlsCu
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &TlsCustomDomainOrderer{deps: deps, settings: settings, clock: clock, rolloverDueSent: map[string]uint64{}}, nil
+	return &TlsCustomDomainOrderer{deps: deps, settings: settings, clock: clock, wake: make(chan struct{}, 1), rolloverDueSent: map[string]uint64{}}, nil
+}
+
+// Lets Run look for work now rather than at its next time.
+func (self *TlsCustomDomainOrderer) Wake() {
+	select {
+	case self.wake <- struct{}{}:
+	default:
+	}
 }
 
 // Raises a local alarm (17.2.14), when the host takes them.
@@ -1487,39 +1505,9 @@ type TlsCustomKeyRepos interface {
 // it before the row, and the row last. A file with no URI from a run that crashed after newAccount is resumed with
 // onlyReturnExisting. 409 exists answers ErrTlsCustomAccountExists after this account is deactivated.
 func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain string, repoId Id, shrunkAt uint64) (*TlsCustomAccount, error) {
-	var file *TlsCustomKeyFile
-	if data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain); err == nil {
-		if existing, err := ParseTlsCustomKeyFile(data, domain); err == nil && existing.KeySeq == 1 && existing.Next == nil {
-			file = existing
-		}
-	}
-	if file == nil {
-		key, err := NewTlsCustomAccountKey()
-		if err != nil {
-			return nil, err
-		}
-		file = &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: domain, Ca: "letsencrypt", KeySeq: 1, Key: key, ShrunkAt: shrunkAt}
-		if err := self.writeKeyFile(ctx, repoId, file); err != nil {
-			return nil, err
-		}
-	}
-	key, err := tlsCustomParseKey(file.Key)
+	file, key, err := self.prepareAccount(ctx, domain, repoId, shrunkAt)
 	if err != nil {
 		return nil, err
-	}
-	if file.AccountUri == "" {
-		// a crash after newAccount left the file with no URI: the key's own account answers
-		accountUri, err := self.deps.Acme.NewAccount(ctx, key, false)
-		if err != nil {
-			accountUri, err = self.deps.Acme.NewAccount(ctx, key, true)
-			if err != nil {
-				return nil, err
-			}
-		}
-		file.AccountUri = accountUri
-		if err := self.writeKeyFile(ctx, repoId, file); err != nil {
-			return nil, err
-		}
 	}
 	account, err := self.deps.Api.Account(ctx, &TlsCustomAccountArgs{
 		Domain:        domain,
@@ -1539,6 +1527,65 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 	}
 	self.deps.Keys.SetLocalKeyFile(domain, mustMarshalTlsCustomKeyFile(file))
 	return account, nil
+}
+
+// The first half of CreateAccount, for a strong-mode host, whose CAA record names the account before the server adds the
+// host and so before it takes the account: the key file and the CA's account, whose URI it answers. CreateAccount goes
+// on from the file.
+func (self *TlsCustomDomainOrderer) PrepareAccount(ctx context.Context, domain string, repoId Id, shrunkAt uint64) (string, error) {
+	file, _, err := self.prepareAccount(ctx, domain, repoId, shrunkAt)
+	if err != nil {
+		return "", err
+	}
+	return file.AccountUri, nil
+}
+
+// The URI of the account that this desktop's own copy of the key file has for domain, empty for none.
+func (self *TlsCustomDomainOrderer) LocalAccountUri(domain string) string {
+	file, err := ParseTlsCustomKeyFile(self.deps.Keys.LocalKeyFile(domain), domain)
+	if err != nil {
+		return ""
+	}
+	return file.AccountUri
+}
+
+// The key file with its account at the CA, made or taken up again.
+func (self *TlsCustomDomainOrderer) prepareAccount(ctx context.Context, domain string, repoId Id, shrunkAt uint64) (*TlsCustomKeyFile, *ecdsa.PrivateKey, error) {
+	var file *TlsCustomKeyFile
+	if data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain); err == nil {
+		if existing, err := ParseTlsCustomKeyFile(data, domain); err == nil && existing.KeySeq == 1 && existing.Next == nil {
+			file = existing
+		}
+	}
+	if file == nil {
+		key, err := NewTlsCustomAccountKey()
+		if err != nil {
+			return nil, nil, err
+		}
+		file = &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: domain, Ca: "letsencrypt", KeySeq: 1, Key: key, ShrunkAt: shrunkAt}
+		if err := self.writeKeyFile(ctx, repoId, file); err != nil {
+			return nil, nil, err
+		}
+	}
+	key, err := tlsCustomParseKey(file.Key)
+	if err != nil {
+		return nil, nil, err
+	}
+	if file.AccountUri == "" {
+		// a crash after newAccount left the file with no URI: the key's own account answers
+		accountUri, err := self.deps.Acme.NewAccount(ctx, key, false)
+		if err != nil {
+			accountUri, err = self.deps.Acme.NewAccount(ctx, key, true)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		file.AccountUri = accountUri
+		if err := self.writeKeyFile(ctx, repoId, file); err != nil {
+			return nil, nil, err
+		}
+	}
+	return file, key, nil
 }
 
 // Another admin made the domain's account first.
@@ -1732,8 +1779,15 @@ func (self *TlsCustomDomainOrderer) Run(ctx context.Context, report func(passRep
 				wait += time.Duration(mathrand.Int64N(int64(2*spread)+1)) - spread
 			}
 		}
-		if self.wait(ctx, wait) != nil {
+		select {
+		case <-ctx.Done():
 			return
+		case <-self.wake:
+			// several at once are one pass
+			if self.wait(ctx, self.settings.OrderPollInterval) != nil {
+				return
+			}
+		case <-self.clock.After(wait):
 		}
 	}
 }
@@ -2106,6 +2160,7 @@ func (self *sidecarTlsCustomDevices) secretRepo() *TlsCustomSecretRepo {
 	if state == nil || secret.MemberId == (Id{}) {
 		return &TlsCustomSecretRepo{}
 	}
+	secret.Admin = state.memberAdmin(secret.MemberId)
 	for _, repoId := range state.RepoIds() {
 		repo := state.Repo(repoId)
 		deletion := repo.GetDeletion()
@@ -2147,11 +2202,15 @@ func (self *Sidecar) TlsCustomOrdererDeps(ctx context.Context, acme TlsAcmeClien
 		return nil, nil, err
 	}
 	devices := &sidecarTlsCustomDevices{sidecar: self, networkId: *networkId, sidecarId: identity.SidecarId}
+	var records tlsOwnLookup
+	if reads, ok := resolver.(TlsCustomRecords); ok {
+		records = reads.LookupRecords
+	}
 	deps := &TlsCustomDomainOrdererDeps{
 		Api:      self.tlsCustomApi(resource),
 		Acme:     acme,
 		Resolver: resolver,
-		Alpn:     &sidecarTlsCustomAlpn{sidecar: self, claims: map[string]*tlsDesktopChallenge{}},
+		Alpn:     &sidecarTlsCustomAlpn{sidecar: self, claims: map[string]*tlsDesktopChallenge{}, records: records},
 		Devices:  devices,
 		Keys:     &sidecarTlsCustomKeyStore{files: files, secrets: self.instance.secrets(*networkId, tlsSecretsNamespace)},
 		Roots:    []string{names.Root},
@@ -2172,6 +2231,8 @@ type TlsCustomSecretRepo struct {
 	// The repo, zero when the member has none yet, which the host creates; and its holders_shrunk_at.
 	RepoId   Id
 	ShrunkAt uint64
+	// The member is an Owner or Admin, whose devices alone may make a domain's account.
+	Admin bool
 }
 
 // This sidecar's member's own secret repo in its verified view (17.2.13's creation step 1).

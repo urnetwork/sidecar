@@ -68,6 +68,8 @@ const (
 	ComputeRefusalBalance = "compute_balance"
 	// Credits are not sold yet: nothing the network may use can spend them (Q-BAL-13).
 	ComputeRefusalSalesClosed = "sales_closed"
+	// No Compute plan is sold yet: the enclave it promises can't run for the network.
+	ComputeRefusalPlansClosed = "plans_closed"
 	// The network's own devices hold its settings and files, and a plan needs them with URnetwork. ComputeTiers says it
 	// ahead (NotForSale).
 	ComputeRefusalOwnStorage = "own_storage"

@@ -46,7 +46,8 @@ func DaemonMethodNeedsNoYes(method string) string {
 var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesReads: {
 		"acl.log", "acl.test", "admin.agents.plan", "admin.delegations.list",
-		"admin.directory.show", "admin.mail.disable_plan", "admin.members.plan", "admin.scopes.show", "admin.settings.show",
+		"admin.directory.show", "admin.mail.disable_plan", "admin.members.owed", "admin.members.plan", "admin.scopes.show",
+		"admin.settings.show",
 		"admin.versioning.get", "agents.graph", "agents.inbox", "agents.list", "agents.watch",
 		"agents.working",
 		"approvals.app.requests", "approvals.browser_preview", "approvals.cleanup_list", "approvals.history",
@@ -73,7 +74,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"id.groups", "id.ls", "import.changes", "import.control", "import.detect", "import.featured", "import.get",
 		"import.list", "import.warning", "indexer.designations", "indexer.list", "keychain.recovery_anchor", "keychain.start_over.admission",
 		"keys.list", "listeners.list", "listeners.plan_rule", "listeners.status", "listeners.view",
-		"listeners.watch", "logout.storage", "mail.check_send", "mail.coverage", "mail.indexer_notice",
+		"listeners.watch", "login.app", "logout.storage", "mail.check_send", "mail.coverage", "mail.indexer_notice",
 		"mail.on_approval.wait", "mail.other_receivers", "mail.outside_sender", "mail.people", "mail.place",
 		"mail.records", "mail.send_result", "mail.status", "mail.store.allowed",
 		"mail.store.receiver", "mail.unread", "member.review.auto_approvals", "member.review.current",
@@ -128,7 +129,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"team.access.check", "team.access.edit.plan", "team.access.sessions.plan", "team.agents", "team.agents.answers",
 		"team.agents.page", "team.agents.use", "team.own", "team.rights.plan", "team.roles.on.plan", "team.roles.plan",
 		"tls.name_choices",
-		"tls.name_forget", "tls.name_link", "tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
+		"tls.name_check", "tls.name_forget", "tls.name_link", "tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
 		// plans of the person's own acts
 		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
 		"enclave.launch_plan", "mail.indexer_plan",

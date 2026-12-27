@@ -41,19 +41,34 @@ func (self *takeoutFilesSection) walk(ctx context.Context, walk takeoutWalk) err
 	if err != nil {
 		return err
 	}
-	walk.leave(TakeoutLeftElsewhere, list.closed)
 	walk.leave(TakeoutLeftMembers, list.members)
-	for _, name := range list.team {
-		walk.leaveNamed(TakeoutLeftTeam, name)
+	for _, left := range []struct {
+		kind  TakeoutLeftKind
+		names []string
+	}{{TakeoutLeftElsewhere, list.closed}, {TakeoutLeftTeam, list.team}, {TakeoutLeftTeamClosed, list.teamClosed}} {
+		for _, name := range left.names {
+			walk.leaveNamed(left.kind, name)
+		}
+	}
+	if 0 < len(list.unsure) {
+		walk.missing("", "what others in your Team made", int64(len(list.unsure)), list.unsureErr)
+		for _, repoId := range list.unsure {
+			walk.unknown((&takeoutRepo{repoId: repoId}).key(TakeoutPartFiles))
+		}
 	}
 	names := newTakeoutNames()
 	begun := false
 	for _, repo := range list.repos {
-		standing, ok, err := repo.refs(ctx, walk)
+		standing, ok, err := repo.refs(ctx, walk, TakeoutPartFiles)
 		if err != nil {
 			return err
 		}
-		if !ok || standing.isGit() || len(standing.Refs) == 0 {
+		if !ok || standing.isGit() {
+			continue
+		}
+		// one with no branch that stands says it here too, since nobody knows then what it is of
+		repo.leaveRefs(walk, standing)
+		if len(standing.Refs) == 0 {
 			continue
 		}
 		if !begun {
@@ -62,10 +77,6 @@ func (self *takeoutFilesSection) walk(ctx context.Context, walk takeoutWalk) err
 				return err
 			}
 		}
-		walk.leave(TakeoutLeftDrafts, int64(standing.OwnedCount))
-		for index := range standing.UnreadCount {
-			walk.unread(fmt.Sprintf("%s (%d)", repo.title, index+1), errors.New("its name doesn't open on this device"))
-		}
 		for index, ref := range standing.Refs {
 			folder := takeoutPartFolder(TakeoutPartFiles) + "/" + strings.ReplaceAll(repo.title, "/", "_")
 			if string(ref.Name) != string(EvsMainRefName) {
@@ -73,7 +84,7 @@ func (self *takeoutFilesSection) walk(ctx context.Context, walk takeoutWalk) err
 			}
 			files := &takeoutRefFiles{
 				repo: repo.repo, refName: ref.Name, erased: standing.erased(), walk: walk, names: names, folder: folder,
-				key: takeoutKey(TakeoutPartFiles, fmt.Sprintf("%x/%04d/", repo.repoId[:], index)),
+				key: repo.key(TakeoutPartFiles) + fmt.Sprintf("%04d/", index),
 			}
 			if err := files.directory(ctx, ""); err != nil {
 				return err
@@ -140,7 +151,11 @@ func (self *takeoutRefFiles) directory(ctx context.Context, path string) error {
 		if ctx.Err() != nil || takeoutAway(err) {
 			return err
 		}
-		self.walk.unread(self.folder+"/"+path, err)
+		name, key := self.folder, self.key
+		if path != "" {
+			name, key = name+"/"+path, key+takeoutPathKey(path+"/")
+		}
+		self.walk.missing(key, name, 0, err)
 		return nil
 	}
 	below := func(name []byte) string {
@@ -173,7 +188,7 @@ func (self *takeoutRefFiles) directory(ctx context.Context, path string) error {
 				return err
 			}
 			for _, path := range paths {
-				self.walk.unread(self.folder+"/"+path, err)
+				self.walk.unread(self.key+takeoutPathKey(path), self.folder+"/"+path, err)
 			}
 			continue
 		}
@@ -213,7 +228,9 @@ type takeoutVersion struct {
 	time      time.Time
 }
 
-// The newest version of each of paths, nil for one that doesn't stand. Nothing of their content is read.
+// The newest version of each of paths, nil for one that doesn't stand. Nothing of their content is read. One that evs has
+// something else of, as a removal that this device's rules pass over, is the read's to judge: its version is a number that
+// changes with it, and its size isn't known.
 func (self *EvsRepo) takeoutVersions(ctx context.Context, refName []byte, paths []string) ([]*takeoutVersion, error) {
 	refId, err := self.resolveRefId(ctx, refName, nil)
 	if err != nil {
@@ -224,9 +241,29 @@ func (self *EvsRepo) takeoutVersions(ctx context.Context, refName []byte, paths 
 		return nil, err
 	}
 	defer result.objects.close()
+	ruled, err := self.prefixRuled()
+	if err != nil {
+		return nil, err
+	}
 	versions := make([]*takeoutVersion, len(paths))
 	for index, verified := range result.replies {
-		if verified.Entry == nil || verified.Removal != nil || verified.Absent || verified.Statement == nil {
+		if verified.Absent {
+			continue
+		}
+		if verified.Removal != nil {
+			ignored := false
+			if ruled != nil {
+				if ignored, err = ruled.ignored(ctx, self, result, index); err != nil {
+					return nil, err
+				}
+			}
+			if ignored {
+				versions[index] = &takeoutVersion{version: verified.Removal.GetPathVersion()}
+			}
+			continue
+		}
+		if verified.Base != nil || verified.Entry == nil || verified.Statement == nil {
+			versions[index] = &takeoutVersion{version: result.head.Version}
 			continue
 		}
 		push := verified.Statement.Push

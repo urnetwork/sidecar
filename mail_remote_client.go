@@ -433,7 +433,7 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 	if err != nil {
 		return nil, err
 	}
-	effect.outside = plan.outsideRecipients()
+	effect.recipients, effect.outside = plan.recipients, plan.outsideRecipients()
 	self.client.registerRemoteLookups(binding.Gate)
 	action := &SidecarAction{
 		Kind:      SidecarActionMail,
@@ -486,8 +486,9 @@ type mailRemoteSendEffect struct {
 	call    *mailRemoteCall
 	name    string
 	request *mailRemoteSendRequest
-	// The approved internet recipients, in envelope order.
-	outside []string
+	// The approved recipients, and those of them outside the network, in envelope order.
+	recipients []string
+	outside    []string
 	// file_sent's, nil for send
 	prove mailRemoteProve
 

@@ -75,7 +75,7 @@ func (self *takeoutLoginsSection) walk(ctx context.Context, walk takeoutWalk) er
 		}
 		if err := walk.visit(&takeoutItem{
 			key: takeoutKey(TakeoutPartLogins, fmt.Sprint(index+1)), name: takeoutPartFolder(TakeoutPartLogins) + "/" + table.name,
-			stamp: fmt.Sprintf("%x", sum.Sum(nil)[:16]), byteCount: int64(200 * len(table.entries)), holds: int64(len(table.entries)),
+			stamp: fmt.Sprintf("%x", sum.Sum(nil)[:16]), byteCount: int64(200 * len(table.entries)), holds: int64(len(table.entries)), table: true,
 			write: func(ctx context.Context, out io.Writer) error {
 				entries, err := mail.VaultEntries(ctx)
 				if err != nil {

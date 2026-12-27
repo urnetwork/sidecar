@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -32,6 +33,9 @@ const (
 	teamAgentAskTimeout = 15 * time.Second
 	// How long a used task's name is kept, so that the same task is never given twice.
 	teamAgentTaskKept = 7 * 24 * time.Hour
+	// How long an approved request that gave no access waits before it is presented again: each time twice as long.
+	teamAgentTryWait    = 1 * time.Minute
+	teamAgentTryWaitMax = 1 * time.Hour
 )
 
 // One Sidecar's: see the file header.
@@ -41,16 +45,28 @@ type teamAgents struct {
 	cancel  context.CancelFunc
 	workers sync.WaitGroup
 	wake    chan struct{}
+	// The directory of the used sessions' files, read at each use: a locked network has none.
+	store func() (SidecarStore, error)
 
 	// held across each read and write of the used sessions' files
 	fileLock sync.Mutex
 
 	stateLock sync.Mutex
 	links     map[Id]*teamAgentLink
+	// the approved requests whose access isn't there yet, by request
+	tries map[Id]*teamAgentTry
 	// the gate whose decisions are listened to, and the end of that
 	gate    *ApprovalGate
 	unwatch func()
 	closed  bool
+}
+
+// How often an approved request was presented, and when it is again.
+type teamAgentTry struct {
+	count int
+	next  time.Time
+	// its access stood already at the last one
+	held bool
 }
 
 // The link to one device, held while it is opened.
@@ -72,7 +88,8 @@ func init() {
 }
 
 func newTeamAgents(sidecar *Sidecar) (*teamAgents, error) {
-	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[Id]*teamAgentLink{}}
+	keeper := &teamAgents{sidecar: sidecar, wake: make(chan struct{}, 1), links: map[Id]*teamAgentLink{}, tries: map[Id]*teamAgentTry{},
+		store: func() (SidecarStore, error) { return sidecar.LocalStore().Directory(teamAgentsName, teamAgentsName) }}
 	keeper.ctx, keeper.cancel = context.WithCancel(sidecar.ctx)
 	keeper.workers.Add(1)
 	go func() {
@@ -157,7 +174,8 @@ func (self *teamAgents) pass(ctx context.Context) time.Duration {
 		return 0
 	}
 	self.watchGate()
-	if err := self.presentGranted(ctx); err != nil && ctx.Err() == nil {
+	present, err := self.presentGranted(ctx)
+	if err != nil && ctx.Err() == nil {
 		self.sidecar.log.Warningf("[team]an approved request for a session gives no access yet: %v", err)
 	}
 	if answers, err := self.sidecar.guestAnswers(); err == nil {
@@ -168,6 +186,9 @@ func (self *teamAgents) pass(ctx context.Context) time.Duration {
 	again, err := self.renewShown()
 	if err != nil {
 		self.sidecar.log.Warningf("[team]a shown session wasn't announced again: %v", err)
+	}
+	if again == 0 || 0 < present && present < again {
+		again = present
 	}
 	return again
 }
@@ -301,15 +322,18 @@ type teamAgentUsed struct {
 	Version int              `json:"version"`
 	Ref     TeamAgentRef     `json:"ref"`
 	Answer  *TeamAgentAnswer `json:"answer,omitempty"`
-	// Each task's name, and when it was given.
-	Tasks map[string]int64 `json:"tasks,omitempty"`
+	// Each task that was given, by its name.
+	Tasks map[string]teamAgentTask `json:"tasks,omitempty"`
+}
+
+// One task that this device gave.
+type teamAgentTask struct {
+	AtMillis int64 `json:"at_millis"`
+	// The session took it. False while it is sent, and for good where nobody can tell.
+	Taken bool `json:"taken,omitempty"`
 }
 
 const teamAgentUsedVersion = 1
-
-func (self *teamAgents) store() (SidecarStore, error) {
-	return self.sidecar.LocalStore().Directory(teamAgentsName, teamAgentsName)
-}
 
 func teamAgentUsedName(ref TeamAgentRef) string {
 	return hex.EncodeToString(ref.DeviceId[:]) + "-" + hex.EncodeToString(ref.AgentId[:]) + ".json"
@@ -323,7 +347,7 @@ func (self *teamAgents) used(ref TeamAgentRef) (*teamAgentUsed, error) {
 }
 
 func (self *teamAgents) usedWithLock(ref TeamAgentRef) (*teamAgentUsed, error) {
-	used := &teamAgentUsed{Version: teamAgentUsedVersion, Ref: ref, Tasks: map[string]int64{}}
+	used := &teamAgentUsed{Version: teamAgentUsedVersion, Ref: ref, Tasks: map[string]teamAgentTask{}}
 	store, err := self.store()
 	if err != nil {
 		return nil, err
@@ -345,7 +369,7 @@ func (self *teamAgents) usedWithLock(ref TeamAgentRef) (*teamAgentUsed, error) {
 		return nil, ErrSidecarStoreFailed
 	}
 	if read.Tasks == nil {
-		read.Tasks = map[string]int64{}
+		read.Tasks = map[string]teamAgentTask{}
 	}
 	return read, nil
 }
@@ -393,26 +417,87 @@ func (self *teamAgents) filed() (*ApprovalInbox, []*StoredApprovalRequest, error
 	return gate.Inbox(), requests, err
 }
 
-// Presents each approved request again, which files its grant.
-func (self *teamAgents) presentGranted(ctx context.Context) error {
+// Presents each approved request again, which files its grant, and answers when the next one is due, 0 for never. The
+// ledger's own rows wake the keeper, so one that gave no access waits, each time longer, however often this is called.
+func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, error) {
 	inbox, requests, err := self.filed()
 	if err != nil {
 		// no gate stands yet: its installation asks for the next pass
-		return nil
+		return 0, nil
 	}
-	errs := []error{}
+	filer, err := self.sidecar.agentGrantFiler()
+	if err != nil {
+		// nor a policy: its first entry does
+		return 0, nil
+	}
+	again, errs := time.Duration(0), []error{}
 	for _, request := range slices.Backward(requests) {
-		status, err := inbox.Status(request.ApprovalId())
-		if err != nil {
+		approvalId, now := request.ApprovalId(), clockOrReal(self.sidecar.clock).Now()
+		grantId := AclGrantId(approvalId, request.Action.PayloadSha256())
+		try, held := self.tryOf(approvalId), filer.held(grantId[:])
+		if waits, err := teamAgentGrantWaits(inbox, request, held, now); err != nil {
 			errs = append(errs, err)
 			continue
-		}
-		if status.State != ApprovalStatusApproved && status.State != ApprovalStatusUncertain {
+		} else if !waits {
+			self.tried(approvalId, nil)
 			continue
 		}
-		if err := self.sidecar.authorizeAgentRequest(ctx, request.Action, request.Request.GetSummary()); err != nil {
-			errs = append(errs, err)
+		if try == nil || !now.Before(try.next) || held && !try.held {
+			next := &teamAgentTry{count: 1, held: held}
+			if try != nil {
+				next.count = try.count + 1
+			}
+			next.next = now.Add(teamAgentTryWaitOf(next.count))
+			// kept first: what this files wakes the keeper before it returns
+			self.tried(approvalId, next)
+			err := self.sidecar.authorizeAgentRequest(ctx, request.Action, request.Request.GetSummary())
+			if waits, statusErr := teamAgentGrantWaits(inbox, request, held, now); statusErr != nil {
+				err = errors.Join(err, statusErr)
+			} else if !waits {
+				self.tried(approvalId, nil)
+				errs = append(errs, err)
+				continue
+			}
+			if err == nil {
+				err = errors.New("the network's log hasn't confirmed it")
+			}
+			errs = append(errs, fmt.Errorf("try %d, the next in %s: %w", next.count, teamAgentTryWaitOf(next.count), err))
+			try = next
+		}
+		if left := max(try.next.Sub(now), time.Second); again == 0 || left < again {
+			again = left
 		}
 	}
-	return errors.Join(errs...)
+	return again, errors.Join(errs...)
+}
+
+// Whether an approved request has still to be presented: nobody knows yet that its grant was filed, and the grant stands
+// in the log already (held) or may still come.
+func teamAgentGrantWaits(inbox *ApprovalInbox, request *StoredApprovalRequest, held bool, now time.Time) (bool, error) {
+	status, err := inbox.Status(request.ApprovalId())
+	if err != nil || status.State != ApprovalStatusApproved && status.State != ApprovalStatusUncertain {
+		return false, err
+	}
+	return held || teamAgentGrantLands(inbox, status, request.Action.Action.GetExpiresMillis(), now), nil
+}
+
+func teamAgentTryWaitOf(count int) time.Duration {
+	return min(teamAgentTryWait<<min(count-1, 10), teamAgentTryWaitMax)
+}
+
+func (self *teamAgents) tryOf(approvalId Id) *teamAgentTry {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.tries[approvalId]
+}
+
+// Keeps try for the request, nil to forget it.
+func (self *teamAgents) tried(approvalId Id, try *teamAgentTry) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if try == nil {
+		delete(self.tries, approvalId)
+	} else {
+		self.tries[approvalId] = try
+	}
 }

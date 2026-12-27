@@ -79,8 +79,9 @@ var clientPatterns = []string{".", "./protocol", "./protocol/bridge", "./device"
 // What a desktop's sdk links beside those: an app there builds and runs Go apps itself (DESIGN-COMPUTE §58.2, §58.3).
 var desktopPatterns = slices.Concat(clientPatterns, []string{"./goappbuilder", "./goappengine"})
 
-// What a Mac's sdk links beside those: its apps hear there what changed in the person's folders (owner decision 1227).
-var macPatterns = slices.Concat(desktopPatterns, []string{"./macfolders"})
+// What a Mac's sdk links beside those: its apps hear there what changed in the person's folders (owner decision 1227), and
+// get certificates for a page on a domain of the person's own (owner decision 1546).
+var macPatterns = slices.Concat(desktopPatterns, []string{"./macfolders", "./tlsacme"})
 
 // The packages Apple's network extensions link (D-SDK-20; DESIGN-DETAILS 4.2.3): device and protocol/bridge whole, and
 // the root and protocol as the forwarding leg's list leaves them, every other file of theirs carrying !ios_extension.
