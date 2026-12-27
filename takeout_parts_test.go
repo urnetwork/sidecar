@@ -43,9 +43,12 @@ func newTestTakeoutWalk() *testTakeoutWalk {
 // each with its version and its time, and what a file is called where its name can't be a file's.
 func TestTakeoutFilesOfAFolder(t *testing.T) {
 	world := newEvsTestWorld(t)
-	world.push(&evsTestChange{path: "notes/a.txt", content: []byte("one")}, &evsTestChange{path: "notes.txt", content: []byte("beside")})
-	world.push(&evsTestChange{path: "notes/a.txt", content: []byte("two")}, &evsTestChange{path: "gone.txt", content: []byte("gone")})
-	world.push(&evsTestChange{path: "gone.txt"}, &evsTestChange{path: "notes/what: when?", content: []byte("three")})
+	world.push(&evsTestChange{path: "", children: []string{"notes/", "notes.txt"}}, &evsTestChange{path: "notes", children: []string{"a.txt"}},
+		&evsTestChange{path: "notes/a.txt", content: []byte("one")}, &evsTestChange{path: "notes.txt", content: []byte("beside")})
+	world.push(&evsTestChange{path: "", children: []string{"gone.txt"}},
+		&evsTestChange{path: "notes/a.txt", content: []byte("two")}, &evsTestChange{path: "gone.txt", content: []byte("gone")})
+	world.push(&evsTestChange{path: "notes", children: []string{"what: when?"}},
+		&evsTestChange{path: "gone.txt"}, &evsTestChange{path: "notes/what: when?", content: []byte("three")})
 	repo := world.reader(t, evsTestId("takeout")).client.Repo(world.repoId)
 	walk := newTestTakeoutWalk()
 	files := &takeoutRefFiles{
@@ -169,7 +172,7 @@ func TestTakeoutMailNames(t *testing.T) {
 
 // A run that was cut covers what it came to, and the one before it stands behind that.
 func TestTakeoutJournalReadsTwoRunsAsOne(t *testing.T) {
-	journal, err := newTakeoutJournal(newTestPagePresenceStore(t))
+	journal, err := newTakeoutJournal(newTestTakeoutStore(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,8 +357,13 @@ func TestTakeoutMailHasNothingErased(t *testing.T) {
 		t.Fatalf("%d things", len(items))
 	}
 	out := &bytes.Buffer{}
-	if err := items[0].write(ctx, out); err != nil || !bytes.Equal(out.Bytes(), testMailFileMessage()) {
-		t.Errorf("the message isn't as it was received: %v", err)
+	if err := items[0].write(ctx, out); err != nil {
+		t.Fatal(err)
+	}
+	// every byte of it, below the lines that the intake puts above a message, as any mail server does
+	above, whole := bytes.CutSuffix(out.Bytes(), testMailFileMessage())
+	if !whole || !bytes.HasPrefix(above, []byte("Authentication-Results: ")) || !bytes.HasSuffix(above, []byte("\r\n")) || bytes.Contains(above, []byte("\r\n\r\n")) {
+		t.Errorf("the message isn't as it was received: %q", out.Bytes())
 	}
 	for _, item := range items[1:] {
 		if !strings.Contains(item.name, "/bo@acme.root.example/Drafts/") {

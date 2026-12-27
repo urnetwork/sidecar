@@ -165,7 +165,8 @@ type evsTestChange struct {
 	segment bool
 	// that segment stands among the push's new objects, as a writer lists what it uploaded, so a mirror asks for it
 	introduced bool
-	// a directory whose delta names these children, which the same push creates
+	// a directory whose delta names these children, which the same push creates. "name/" is a directory's row, any other a
+	// file's
 	children []string
 	// format 2: changes the file's entry version before it is signed, which then builds as a format-2 push
 	format2 func(entry *protocol.EvsEntryVersion)
@@ -788,6 +789,10 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 			table := &protocol.EvsNameTable{}
 			parent := self.tokensAt(change.path, current).Last()
 			for _, child := range change.children {
+				kind := protocol.EvsEntryKind_EVS_ENTRY_FILE
+				if name, ok := strings.CutSuffix(child, "/"); ok {
+					child, kind = name, protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY
+				}
 				childPath := child
 				if change.path != "" {
 					childPath = change.path + "/" + child
@@ -797,7 +802,7 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 				if err != nil {
 					self.t.Fatal(err)
 				}
-				row := &protocol.EvsName{Token: childToken.Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: sealed}
+				row := &protocol.EvsName{Token: childToken.Bytes(), Kind: uint32(kind), SealedName: sealed}
 				table.Names = append(table.Names, row)
 				p.rows = append(p.rows, evsTestStoredRow(row, current))
 			}
