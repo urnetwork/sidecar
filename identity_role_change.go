@@ -417,8 +417,12 @@ func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridg
 	}
 	act.lifetime = self.settings.RoleChangeTimeout
 	if loseInboxes && self.asksInBrowser() {
-		// the page said that the person takes the loss, so the key origin's sheet says it to them
-		act.losses = inboxKeysSaid(self.roleKeysLost(ctx, memberId, role))
+		// a page's word is no proof that they take the loss, so the key origin's sheet names it, or nothing is signed
+		inboxes, err := self.roleKeysLost(ctx, memberId, role)
+		if err != nil {
+			return nil, err
+		}
+		act.losses = inboxKeysHeld(inboxes)
 	}
 	act.ready = func() error {
 		_, err := shown()
@@ -432,6 +436,9 @@ func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridg
 	if err != nil {
 		return nil, err
 	}
+	if !act.saysLosses() {
+		return nil, fmt.Errorf("%w: the sheet can't say which", inboxKeysHold(act.losses))
+	}
 	return self.runRoleAct(ctx, act, check)
 }
 
@@ -440,15 +447,7 @@ func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridg
 // asks nothing, it confirms the act's own countersigned bytes before anything is signed, and a browser without a key
 // signs nothing.
 func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check SidecarPresenceCheck) (*SidecarRoleResult, error) {
-	countersigned, covered, err := act.CountersignedBytes()
-	if err != nil {
-		return nil, err
-	}
-	if covered {
-		if check == nil {
-			return nil, ErrSidecarActPresence
-		}
-	} else if err := self.confirmTeamAct(ctx, countersigned, act.facts); err != nil {
+	if err := act.confirmTeam(ctx, check); err != nil {
 		return nil, err
 	}
 	result := &SidecarRoleResult{ProposalId: hex.EncodeToString(act.proposalId(0))}
@@ -464,6 +463,21 @@ func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check Side
 		result.Entry = pins[0]
 	}
 	return result, nil
+}
+
+// Whether the act may run with check: ErrSidecarActPresence where the log asks for a presence check and there is none. In
+// a browser an act that the log asks none for is confirmed here, by the lines of what it does.
+func (self *sidecarAct) confirmTeam(ctx context.Context, check SidecarPresenceCheck) error {
+	countersigned, covered, err := self.CountersignedBytes()
+	switch {
+	case err != nil:
+		return err
+	case !covered:
+		return self.sidecar.confirmTeamAct(ctx, countersigned, self.facts)
+	case check == nil:
+		return ErrSidecarActPresence
+	}
+	return nil
 }
 
 // Has the person's presence key confirm an act's countersigned bytes where a browser runs this. ErrSidecarActPresence for

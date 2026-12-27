@@ -30,9 +30,6 @@ func newListenersRepoEvsWriter(t *testing.T) (*evsTestWriter, Id) {
 		writerId: {SidecarId: writerId.Bytes(), AdmittedAt: 1},
 		readerId: {SidecarId: readerId.Bytes(), AdmittedAt: 1, Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)},
 	}
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	return writer, readerId
 }
 
@@ -64,7 +61,6 @@ func TestListenersRepoOwnSlotWritesVersionlessAndReadsSigned(t *testing.T) {
 		}
 	}
 	reader := writer.world.reader(t, readerId)
-	reader.client.EnableFormat2Reader()
 	var out bytes.Buffer
 	info, err := reader.client.Repo(writer.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: path, Fresh: true}, &out)
 	if err != nil {
@@ -113,20 +109,17 @@ func TestListenersRepoOrdinaryWriterRefusesOutsideOwnSlot(t *testing.T) {
 			t.Errorf("%s: %v, %v", test.name, result, err)
 		}
 	}
-	// outside the format gate (owner decision 1551's kept lists) the slots are held alike, and a caller's versioning is
-	// refused on either side
-	for _, admitted := range []bool{true, false} {
-		writer.test.client.SetFormat2Source(func() bool { return admitted })
-		if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
-			{Path: other, Content: bytes.NewReader([]byte("another's slot"))},
-		}}); result != nil || !errors.Is(err, ErrEvsWriteInvalid) {
-			t.Errorf("another slot, format 2 admitted %t: %v, %v", admitted, result, err)
-		}
-		if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
-			{Path: own, Content: bytes.NewReader([]byte("kept")), Options: &EvsWriteOptions{Versioning: EvsVersioningOn}},
-		}}); result != nil || !errors.Is(err, ErrEvsWriteInvalid) {
-			t.Errorf("versioning on, format 2 admitted %t: %v, %v", admitted, result, err)
-		}
+	// a caller's versioning is refused, since only the newest list is to exist
+	if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: own, Content: bytes.NewReader([]byte("kept")), Options: &EvsWriteOptions{Versioning: EvsVersioningOn}},
+	}}); result != nil || !errors.Is(err, ErrEvsWriteInvalid) {
+		t.Errorf("versioning on: %v, %v", result, err)
+	}
+	writer.test.client.settings.MaxFormat = EvsRepoFormat1
+	if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: own, Content: bytes.NewReader([]byte("versionless control"))},
+	}}); result != nil || !errors.Is(err, ErrEvsFormatUnsupported) {
+		t.Errorf("a build that writes format 1: %v, %v", result, err)
 	}
 	if posts, uploads := writer.server.sentCounts(); posts != 0 || uploads != 0 {
 		t.Fatalf("a refused write reached the service: %d posts, %d uploads", posts, uploads)
@@ -159,7 +152,6 @@ func TestListenersRepoReadIgnoresPastInventoryOfRevokedPublisher(t *testing.T) {
 	config.stateLock.Unlock()
 
 	reader := writer.world.reader(t, readerId)
-	reader.client.EnableFormat2Reader()
 	var out bytes.Buffer
 	if info, err := reader.client.Repo(writer.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: path, Fresh: true}, &out); info != nil ||
 		!errors.Is(err, ErrEvsVersionIgnored) || out.Len() != 0 {
@@ -290,8 +282,6 @@ func TestListenersRepoOrdinaryRevokedSlotCleanupUsesAdminScope(t *testing.T) {
 	publisherId := publisher.world.signer.sidecarId
 	admin := publisher.otherWriter(t, "listeners config writer")
 	adminId := admin.test.client.args.Identity().SidecarId
-	admin.test.client.SetFormat2Source(func() bool { return true })
-	admin.test.client.EnableFormat2Reader()
 	config := publisher.world.config
 	config.stateLock.Lock()
 	config.rows[adminId] = &bridge.SidecarRow{
@@ -341,7 +331,6 @@ func TestListenersRepoOrdinaryRevokedSlotCleanupUsesAdminScope(t *testing.T) {
 
 	reader := publisher.world.reader(t, readerId)
 	reader.client.args.Config = func() GkmAuthView { return view }
-	reader.client.EnableFormat2Reader()
 	var out bytes.Buffer
 	info, err := reader.client.Repo(publisher.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: path, Fresh: true}, &out)
 	if info != nil || !errors.Is(err, ErrEvsPathAbsent) || out.Len() != 0 ||

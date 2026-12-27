@@ -940,6 +940,7 @@ func (self *RunBinder) addSpooledGap(ctx context.Context, runs *sidecar.RunStore
 
 // Ends a session's bindings: a placeholder that holds a file starts its retention, so the sweep removes it in time.
 func (self *McpSession) close() {
+	self.runEnds()
 	self.server.attached.closeSession(context.Background(), self)
 	self.stateLock.Lock()
 	humanRuns := self.humanRuns

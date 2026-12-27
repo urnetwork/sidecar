@@ -8,15 +8,13 @@
 //     runtime library its platform pins; an app's runtime is in its bundle. The model, vocabulary and table go to
 //     <models>/safety, beside the local models, and the runtime to <engine>/safety, the two directories the ur-engine
 //     helper may read (§6.5); an app keeps <state>/models/safety.
-//   - When: Fetch, which the component calls at the device's first tainted run in auto mode
-//     (safety_component_fetch.go), never at install. It goes from the device itself with no credential, so URnetwork's release
-//     host sees a download as it sees an update's.
-//   - How: each file whole from the manifest's https url, through the host's egress-bound transport, redirects held to
-//     https and the url's host or the settings' release hosts. A file in place on its pin is kept; one off it is
-//     deleted first. The bytes go to a part beside it, resumed by a Range request where a part is there, so a cut
-//     costs only what was not yet written; the part is held to the manifest's size, then hashed whole, and moved into
-//     place only on its SHA-256: a part off its pin is deleted and refused, never loaded, and the next fetch starts it
-//     over.
+//   - When: Fetch, which the page's button calls and the component at the device's first tainted run in auto mode
+//     (safety_component_fetch.go), never at install.
+//   - How: as the local models come (InferModelDownload): from the api by the file's SHA-256, in checked chunks, with no
+//     credential, a cut or a restart costing only the chunks in flight, into <models>/safety/parts. A file in place on
+//     its pin is kept; one off it is deleted first. The whole file is hashed once more against the manifest's SHA-256
+//     before it takes its name, so nothing is loaded on the index's word alone. The manifest's url says where the file's
+//     publisher keeps it, and no device asks it.
 //   - Check verifies what is in place without the network, as at a daemon's start: each file hashed whole, the
 //     vocabulary and the table parsed from the very bytes hashed. Ready is false until every file of the device's
 //     model is verified.
@@ -41,12 +39,8 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -54,8 +48,8 @@ import (
 // The directory under the models' and the engine's that keeps the classifier's files.
 const safetyFileDirectoryName = "safety"
 
-// The suffix of a file being fetched.
-const safetyPartSuffix = ".part"
+// The directory in it that the download keeps its parts in.
+const safetyPartDirectoryName = "parts"
 
 // The kinds of file a fetch reports.
 type SafetyFileKind string
@@ -107,11 +101,14 @@ type SafetyModelStoreArgs struct {
 	// Why this device runs no classifier: the extension, a tagged or cloud sidecar, a read_only device (§27.5's last
 	// row); empty where it runs one. A store with a reason fetches nothing and answers unavailable.
 	Excluded string
-	// What every request goes through: the host's egress-bound transport, never net/http's default. Required where
-	// the store fetches.
+	// The api the files come from (SidecarSettings.ApiUrl), and what every request goes through: the host's egress-bound
+	// transport, never net/http's default. Required where the store fetches.
+	ApiUrl    string
 	Transport http.RoundTripper
 	// Nil for the defaults.
 	Settings *SafetySettings
+	// The download's; nil for the defaults.
+	InferSettings *InferSettings
 	// Nil for real time.
 	Clock Clock
 	// Nil logs to connect's default logger.
@@ -128,11 +125,9 @@ type SafetyModelStore struct {
 	engineDirectory string
 	excluded        string
 	settings        *SafetySettings
-	clock           Clock
-	log             Logger
-	freeByteCount   func(directory string) (int64, error)
-	// the release host's client: no jar, no credential, its redirects held
-	client *http.Client
+	inferSettings   *InferSettings
+	// what brings the files, nil where the store fetches nothing
+	download *InferModelDownload
 
 	// one fetch or check at a time, for as long as it holds the slot
 	work chan struct{}
@@ -154,9 +149,6 @@ func NewSafetyModelStore(args *SafetyModelStoreArgs) (*SafetyModelStore, error) 
 	if args.ModelDirectory == "" || !filepath.IsAbs(args.ModelDirectory) || (args.EngineDirectory != "" && !filepath.IsAbs(args.EngineDirectory)) {
 		return nil, errors.New("safety model store: a directory that is not absolute")
 	}
-	if args.Excluded == "" && args.Transport == nil {
-		return nil, errors.New("safety model store: no transport")
-	}
 	settings := args.Settings
 	if settings == nil {
 		settings = DefaultSafetySettings()
@@ -169,48 +161,41 @@ func NewSafetyModelStore(args *SafetyModelStoreArgs) (*SafetyModelStore, error) 
 			return nil, err
 		}
 	}
-	freeByteCount := args.FreeByteCount
-	if freeByteCount == nil {
-		freeByteCount = inferDownloadFreeByteCount
-	}
 	self := &SafetyModelStore{
 		manifest:       manifest,
 		device:         args.Device,
 		modelDirectory: filepath.Join(args.ModelDirectory, safetyFileDirectoryName),
 		excluded:       args.Excluded,
 		settings:       settings,
-		clock:          clockOrReal(args.Clock),
-		log:            loggerOrDefault(args.Log),
-		freeByteCount:  freeByteCount,
+		inferSettings:  args.InferSettings,
 		work:           make(chan struct{}, 1),
+	}
+	if self.inferSettings == nil {
+		self.inferSettings = DefaultInferSettings()
+	}
+	if args.Excluded == "" {
+		download, err := NewInferModelDownload(&InferModelDownloadArgs{
+			ApiUrl:        args.ApiUrl,
+			Transport:     args.Transport,
+			Directory:     filepath.Join(self.modelDirectory, safetyPartDirectoryName),
+			Settings:      args.InferSettings,
+			Clock:         args.Clock,
+			Log:           args.Log,
+			FreeByteCount: args.FreeByteCount,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("safety model store: %w", err)
+		}
+		self.download = download
 	}
 	if args.EngineDirectory != "" {
 		self.engineDirectory = filepath.Join(args.EngineDirectory, safetyFileDirectoryName)
 	}
-	self.client = &http.Client{Transport: args.Transport, CheckRedirect: self.checkRedirect}
 	return self, nil
 }
 
-// A redirect: https alone, to the url's own host or one under FetchRedirectHostSuffixes, at most
-// FetchRedirectMaxCount, with no Referer.
-func (self *SafetyModelStore) checkRedirect(request *http.Request, via []*http.Request) error {
-	if self.settings.FetchRedirectMaxCount < len(via) {
-		return errors.New("the release host redirected too often")
-	}
-	if request.URL.Scheme != "https" {
-		return errors.New("the release host redirected off https")
-	}
-	host := strings.ToLower(request.URL.Hostname())
-	allowed := host == strings.ToLower(via[0].URL.Hostname()) || slices.ContainsFunc(self.settings.FetchRedirectHostSuffixes, func(suffix string) bool {
-		suffix = strings.ToLower(suffix)
-		return host == suffix || strings.HasSuffix(host, "."+suffix)
-	})
-	if !allowed {
-		return errors.New("the release host redirected to a host it does not name")
-	}
-	request.Header.Del("Referer")
-	return nil
-}
+// The device has too little memory for its class's model.
+var errSafetyMemory = safetyUnavailable("this device has too little memory for the classifier")
 
 // One file of the device's set and where it is kept.
 type safetyStoreFile struct {
@@ -237,6 +222,10 @@ func (self *SafetyModelStore) selection(ctx context.Context) (*SafetyManifestMod
 	model := self.manifest.ModelFor(device.Class)
 	if model == nil {
 		return nil, nil, nil, safetyUnavailable("this build pins no classifier for a %s", device.Class)
+	}
+	// a device that doesn't say how much it has isn't held to it
+	if 0 < device.MemoryByteCount && !device.holdsMemory(model.MemoryMinByteCount, self.inferSettings) {
+		return nil, nil, nil, errSafetyMemory
 	}
 	files := []*safetyStoreFile{}
 	var runtime *SafetyManifestRuntime
@@ -454,9 +443,8 @@ func safetyFetchFault(file *SafetyManifestFile, format string, a ...any) error {
 	return safetyUnavailable("%s: %s", file.Name, fmt.Sprintf(format, a...))
 }
 
-// Takes one file whole into its directory (see the file comment): kept where it is in place on its pin, else fetched
-// into its part, resumed where the part holds bytes, hashed whole and moved into place only on its pin. report hears
-// the bytes done.
+// Takes one file whole into its directory (see the file comment): kept where it is in place on its pin, else brought by
+// the download and moved into place only on its pin. report hears the bytes done.
 func (self *SafetyModelStore) fetchFile(ctx context.Context, store *safetyStoreFile, report func(done int64)) error {
 	file := store.file
 	if err := os.MkdirAll(store.directory, 0o700); err != nil {
@@ -475,118 +463,32 @@ func (self *SafetyModelStore) fetchFile(ctx context.Context, store *safetyStoreF
 	if err := inferRemoveIfExists(path); err != nil {
 		return safetyFetchFault(file, "%s", err)
 	}
-	part := path + safetyPartSuffix
-	done := int64(0)
-	if info, err := os.Stat(part); err == nil && info.Mode().IsRegular() && info.Size() < file.ByteCount {
-		done = info.Size()
-	} else if err := inferRemoveIfExists(part); err != nil {
-		return safetyFetchFault(file, "%s", err)
-	}
-	needed := file.ByteCount - done + int64(float64(file.ByteCount)*self.settings.FetchFreeSpaceMarginFraction)
-	if free, err := self.freeByteCount(store.directory); err != nil || free < needed {
-		return safetyFetchFault(file, "its volume lacks %d bytes free", needed)
-	}
-	if done < file.ByteCount {
-		if err := self.download(ctx, file, part, done, report); err != nil {
-			return err
+	fetched, err := self.download.Fetch(ctx, file.modelFile(), func(progress *InferModelDownloadProgress) {
+		report(progress.DoneByteCount)
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return safetyUnavailable("%s", ctx.Err())
 		}
+		// what went wrong is the download's to say
+		return fmt.Errorf("%w: %s: %w", ErrSafetyUnavailable, file.Name, err)
 	}
-	matches, err = safetyFileMatches(part, file)
+	matches, err = safetyFileMatches(fetched.Path(), file)
 	if err != nil || !matches {
-		// a part off its pin is never loaded: it goes, and the next fetch starts over
-		os.Remove(part)
-		return safetyFetchFault(file, "what the release host gave is not the release's file, so it was deleted")
+		// its chunks passed and the whole does not: the pins disagree, so it goes
+		fetched.Remove(ctx)
+		return safetyFetchFault(file, "what came is not the release's file, so it was deleted")
 	}
-	if err := os.Rename(part, path); err != nil {
-		os.Remove(part)
+	if err := os.Rename(fetched.Path(), path); err != nil {
 		return safetyFetchFault(file, "%s", err)
 	}
 	if err := inferSyncDirectory(store.directory); err != nil {
 		return safetyFetchFault(file, "%s", err)
 	}
+	// what is left of the download: its index and its mark
+	if err := fetched.Remove(ctx); err != nil {
+		return safetyFetchFault(file, "%s", err)
+	}
 	report(file.ByteCount)
 	return nil
-}
-
-// Appends file's bytes from done on to part, by a Range request where done is past 0, held to the manifest's size; a
-// cut keeps what was written, synced, for the next fetch.
-func (self *SafetyModelStore) download(ctx context.Context, file *SafetyManifestFile, part string, done int64, report func(done int64)) error {
-	fetchCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := self.clock.AfterFunc(self.settings.FetchTimeout, cancel)
-	defer stop()
-	target, err := url.Parse(file.Url)
-	if err != nil || target.Scheme != "https" {
-		return safetyFetchFault(file, "its url is not https")
-	}
-	request, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, target.String(), nil)
-	if err != nil {
-		return safetyFetchFault(file, "%s", err)
-	}
-	if 0 < done {
-		request.Header.Set("Range", "bytes="+strconv.FormatInt(done, 10)+"-")
-	}
-	response, err := self.client.Do(request)
-	if err != nil {
-		return safetyFetchFault(file, "the release host did not answer")
-	}
-	defer response.Body.Close()
-	switch {
-	case response.StatusCode == http.StatusPartialContent && 0 < done:
-		want := fmt.Sprintf("bytes %d-%d/%d", done, file.ByteCount-1, file.ByteCount)
-		if response.Header.Get("Content-Range") != want {
-			return safetyFetchFault(file, "the release host answered another range")
-		}
-	case response.StatusCode == http.StatusOK:
-		// the whole file: whatever the part held goes
-		done = 0
-	case response.StatusCode == http.StatusRequestedRangeNotSatisfiable:
-		os.Remove(part)
-		return safetyFetchFault(file, "the release host has no bytes past the part, so the part was deleted")
-	default:
-		return safetyFetchFault(file, "the release host answered %d", response.StatusCode)
-	}
-	written, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return safetyFetchFault(file, "%s", err)
-	}
-	if err := written.Truncate(done); err == nil {
-		_, err = written.Seek(done, io.SeekStart)
-	}
-	if err != nil {
-		written.Close()
-		return safetyFetchFault(file, "%s", err)
-	}
-	remaining := file.ByteCount - done
-	counter := &safetyFetchCounter{done: done, report: report}
-	// a byte past the manifest's size tells a longer answer from a whole one, which is refused, never cut
-	copied, copyErr := io.Copy(io.MultiWriter(written, counter), io.LimitReader(response.Body, remaining+1))
-	syncErr := written.Sync()
-	closeErr := written.Close()
-	switch {
-	case remaining < copied:
-		os.Remove(part)
-		return safetyFetchFault(file, "the release host gave more than the release's %d bytes, so the part was deleted", file.ByteCount)
-	case copyErr != nil || copied < remaining:
-		if ctx.Err() != nil {
-			return safetyUnavailable("%s", ctx.Err())
-		}
-		return safetyFetchFault(file, "the release host stopped after %d of %d bytes; the next fetch resumes", done+copied, file.ByteCount)
-	case syncErr != nil || closeErr != nil:
-		return safetyFetchFault(file, "%s", errors.Join(syncErr, closeErr))
-	}
-	return nil
-}
-
-// Counts the bytes written past done, reporting the count.
-type safetyFetchCounter struct {
-	done   int64
-	report func(done int64)
-}
-
-// See io.Writer.
-func (self *safetyFetchCounter) Write(data []byte) (int, error) {
-	self.done += int64(len(data))
-	self.report(self.done)
-	return len(data), nil
 }

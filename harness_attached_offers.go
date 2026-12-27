@@ -222,16 +222,12 @@ func attachedFilePath(hostId Id) string {
 	return "offers/" + agentCardIdText(hostId) + ".json"
 }
 
-// Refuse a format downgrade before the write. Empty sessions replace the
-// device's file when its last relay closes.
+// Empty sessions replace the device's file when its last relay closes.
 func (self *attachedVault) publish(ctx context.Context, device string, sessions []*attachedSession) error {
 	settings := self.agents.settings
 	if !self.place.attachedWriter(self.place.sidecarId, false) || device == "" ||
 		checkAgentMessageSubject(device, settings.SubjectCharCount) != nil {
 		return errAttachedSession
-	}
-	if repo, ok := self.repo.(*EvsRepo); ok && !repo.client.Format2Admitted() {
-		return ErrEvsFormatUnsupported
 	}
 	seenSessions := map[string]bool{}
 	for _, session := range sessions {

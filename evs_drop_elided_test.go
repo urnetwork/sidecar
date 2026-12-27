@@ -19,7 +19,6 @@ import (
 func (self *evsTestWriter) exports(t *testing.T, label string) (string, *EvsExportResult, error) {
 	t.Helper()
 	reader := self.provenanceReader(t, label)
-	reader.client.EnableFormat2Reader()
 	dir := filepath.Join(t.TempDir(), "elided.git")
 	result, err := reader.client.Repo(self.world.repoId).Export(t.Context(), &EvsExportArgs{Dir: dir})
 	return dir, result, err

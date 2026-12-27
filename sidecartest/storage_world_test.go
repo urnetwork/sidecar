@@ -140,7 +140,6 @@ func (self *epochWorld) migrateClient(label string, store *migrateStore, sealed 
 	}
 	t.Cleanup(client.Close)
 	// as every client a move opens
-	client.EnableFormat2Reader()
 	return client
 }
 
@@ -622,7 +621,6 @@ func (self *migrateWorld) checkMoved(migration *sidecar.SidecarMigration, paths 
 	self.useStore(self.destination)
 	defer self.useStore(self.source)
 	reader := self.device("r", nil)
-	reader.client.EnableFormat2Reader()
 	for path, want := range paths {
 		got, _, err := reader.read(path)
 		if err != nil {

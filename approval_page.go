@@ -100,6 +100,7 @@ var approvalSubjectLines = map[SidecarActionKind][]string{
 	SidecarActionGitRepositoryUse:       {"repository.name"},
 	SidecarActionGitPush:                {"push.repository"},
 	SidecarActionAssistantUse:           {"assistant.name"},
+	SidecarActionGivenFolderChange:      {"file.path"},
 	SidecarActionProgramShare:           {"share.name"},
 	SidecarActionProgramSchedule:        {"schedule.name"},
 	SidecarActionThreadsFinish:          {"items[0].repository"},

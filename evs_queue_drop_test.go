@@ -39,8 +39,6 @@ func newEvsQueueTestDropWriter(t *testing.T) *evsQueueTestDropWriter {
 func (self *evsQueueTestDropWriter) restartAll(t *testing.T) {
 	t.Helper()
 	self.restart(t)
-	self.test.client.SetFormat2Source(func() bool { return true })
-	self.test.client.EnableFormat2Reader()
 }
 
 // The store refuses the next push for good.

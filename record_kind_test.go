@@ -562,6 +562,8 @@ func TestSidecarActionKindsTakeTheProtoNumbers(t *testing.T) {
 		{kind: SidecarActionThreadsFinish, name: "SIDECAR_ACTION_KIND_THREADS_FINISH"},
 		{kind: SidecarActionGitRepositoryUse, name: "SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE"},
 		{kind: SidecarActionGitPush, name: "SIDECAR_ACTION_KIND_GIT_PUSH"},
+		{kind: SidecarActionAssistantUse, name: "SIDECAR_ACTION_KIND_ASSISTANT_USE"},
+		{kind: SidecarActionGivenFolderChange, name: "SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE"},
 	}
 	for _, c := range kindCases {
 		value, ok := protocol.SidecarActionKind_value[c.name]

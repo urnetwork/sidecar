@@ -29,9 +29,7 @@
 // has no store for them. An import whose objects went while it ran stops before the push that would follow, and the same
 // command stores them from <dir> again.
 //
-// The check runs while the network is in §19.11's format2 gate (EvsClient.Format2Admitted), which git-lfs's store
-// rides: outside it a push is published as before M10. The plaintext paths it prints go to the pushing client's own
-// terminal, never a log (I-13).
+// The plaintext paths the check prints go to the pushing client's own terminal, never a log (I-13).
 //
 // Desktop legs only. Package-level functions are safe for concurrent use.
 
@@ -47,8 +45,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // How long ago at was, by now: the longer of what the running clock and the wall clock say, since the running clock
@@ -211,10 +207,10 @@ func (self *EvsGitReceiver) lfsStore() *EvsLfsStore {
 	return self.lfs
 }
 
-// The check of an update from old to new on this receiver's mount, nil while the network is outside the format2 gate
-// or for a deletion, and in the sidecar_testhooks build where FS-73's twin switched it off (evs_lfs_tipcheck_testhooks.go).
+// The check of an update from old to new on this receiver's mount, nil for a deletion, for a build that
+// writes format 1, and in the sidecar_testhooks build where FS-73's twin switched it off (evs_lfs_tipcheck_testhooks.go).
 func (self *EvsGitReceiver) lfsTipCheck(ctx context.Context, old *EvsGitOid, new *EvsGitOid) (*EvsLfsTipCheckResult, error) {
-	if new == nil || !self.client.Format2Admitted() || evsLfsTipCheckSwitchedOff(self.mount) {
+	if new == nil || !self.client.WritesFormat2() || evsLfsTipCheckSwitchedOff(self.mount) {
 		return nil, nil
 	}
 	return EvsLfsTipCheck(ctx, &EvsLfsTipCheckArgs{Mount: self.mount, Store: self.lfsStore(), Old: old, New: *new})
@@ -336,9 +332,7 @@ func (self *evsImporter) leavesLfs(ctx context.Context, dir string, required []*
 
 // An import's uploads (§11.11's import row): each object the imported tip requires that one of dirs' git-lfs stores holds,
 // stored or touched before the first push. An object neither store holds refuses the import by its name, as the tip check
-// refuses a push. An import is run once and its source is then put away, so one that needs objects waits to know the
-// gate, and is refused outside it, where no store takes them: pushed without them it would read as whole, and the
-// person could delete the only copy. A locked repo's objects are versioned, so it takes them there too.
+// refuses a push: pushed without it the import would read as whole, and the person could delete the only copy.
 func (self *evsImporter) uploadLfs(ctx context.Context, dirs []string, tip EvsGitOid) error {
 	required, err := EvsLfsRequired(ctx, &EvsLfsGitRepo{Git: self.mount.git, Dir: self.mount.BareDir, Settings: self.settings}, tip)
 	if err != nil {
@@ -347,21 +341,6 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dirs []string, tip EvsGi
 	self.lfsLeft = self.leavesLfs(ctx, self.record.Dir, required)
 	if len(required) == 0 {
 		return nil
-	}
-	admitted, err := self.repo.client.awaitFormat2Admitted(ctx, self.settings.ImportGateWaitTimeout)
-	if err != nil {
-		return err
-	}
-	if !admitted {
-		state, err := self.repo.client.verifier.config()
-		if err != nil {
-			return err
-		}
-		if state.Repo(self.repo.repoId).GetLock() != protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED {
-			return fmt.Errorf("%w: %w: the imported tip needs %d git-lfs object(s), and git-lfs files need storage format 2, "+
-				"which this network does not have yet; the import stops here, so keep the source", ErrEvsImportRefused,
-				ErrEvsFormatUnsupported, len(required))
-		}
 	}
 	objectsDirs := []string{}
 	for _, dir := range dirs {
@@ -372,10 +351,8 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dirs []string, tip EvsGi
 		objectsDirs = append(objectsDirs, of...)
 	}
 	store := NewEvsLfsStore(self.repo)
-	if admitted {
-		// from before the first upload, so the look again comes no later than the oldest of them asks
-		self.lfs = &evsImportLfs{store: store, required: required, checkedAt: store.clock.Now()}
-	}
+	// from before the first upload, so the look again comes no later than the oldest of them asks
+	self.lfs = &evsImportLfs{store: store, required: required, checkedAt: store.clock.Now()}
 	elsewhere := []*EvsLfsRequirement{}
 	for _, requirement := range required {
 		text := requirement.Oid.String()
@@ -404,31 +381,14 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dirs []string, tip EvsGi
 		return nil
 	}
 	missing := []string{}
-	if admitted {
-		// one the store alone holds may be one nothing has needed for longer than the window, which a prune that began
-		// before this import takes out unless its version moves first
-		checked, err := evsLfsProtect(ctx, store, elsewhere, true)
-		if err != nil {
-			return err
-		}
-		for _, object := range checked.Missing {
-			missing = append(missing, object.Requirement.Oid.String())
-		}
-	} else {
-		// a locked repo's, which no prune takes from
-		oids := make([]EvsLfsOid, 0, len(elsewhere))
-		for _, requirement := range elsewhere {
-			oids = append(oids, requirement.Oid)
-		}
-		newest, err := store.Newest(ctx, oids, true)
-		if err != nil {
-			return err
-		}
-		for _, object := range newest {
-			if !object.Present() {
-				missing = append(missing, object.Oid.String())
-			}
-		}
+	// one the store alone holds may be one nothing has needed for longer than the window, which a prune that began before
+	// this import takes out unless its version moves first
+	checked, err := evsLfsProtect(ctx, store, elsewhere, true)
+	if err != nil {
+		return err
+	}
+	for _, object := range checked.Missing {
+		missing = append(missing, object.Requirement.Oid.String())
 	}
 	if 0 < len(missing) {
 		// oids alone: an error may reach a log, where no path is named (I-13)

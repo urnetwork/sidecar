@@ -102,15 +102,11 @@ func TestEvsQueuePlansAChangeAgainWhoseParentsMoved(t *testing.T) {
 // this device wrote. The change waits and the next round writes it, on that version still.
 func TestEvsQueuePlansAChangeAgainWhoseIndexSlotMoved(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
-	writer.server.format2 = true
 	phone := writer.otherWriter(t, "phone")
 	indexPath := indexFileModePrefix + "i1/b/20340/w/aa/" + strings.Repeat("aa", 16) + "/0"
 	writer.server.know(indexPath)
 	var plans atomic.Int64
 	for _, client := range []*EvsClient{writer.test.client, phone.test.client} {
-		// a holder's store, which SetFormat2Source never admits
-		client.format2Source = func() (bool, bool) { return true, true }
-		client.EnableFormat2Reader()
 		client.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {
 			// the index writer's stand-in: its slot in every push, over the version that stands
 			writer.world.stateLock.Lock()

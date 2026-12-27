@@ -53,6 +53,10 @@ func TestContractClassTable(t *testing.T) {
 		{messageType: protocol.MessageType_LISTENERS_RESULT, flags: response, control: contractClassPass, controlSearch: contractClassPass},
 		{messageType: protocol.MessageType_LISTENERS_RESULT, flags: request, control: contractClassRefuse, controlSearch: contractClassRefuse},
 		{messageType: protocol.MessageType_LISTENERS, flags: response, control: contractClassDrop, controlSearch: contractClassDrop},
+		// an enclave's asks for git on an outside host, the same (DESIGN-COMPUTE §57.4)
+		{messageType: protocol.MessageType_GIT_HOST, flags: request, control: contractClassPass, controlSearch: contractClassPass},
+		{messageType: protocol.MessageType_GIT_HOST_RESULT, flags: response, control: contractClassPass, controlSearch: contractClassPass},
+		{messageType: protocol.MessageType_GIT_HOST_RESULT, flags: request, control: contractClassRefuse, controlSearch: contractClassRefuse},
 		{messageType: protocol.MessageType_CANCEL, flags: noReply, control: contractClassDrop, controlSearch: contractClassDrop},
 		{messageType: protocol.MessageType_STREAM_OPEN, flags: request, control: contractClassRejectStream, controlSearch: contractClassRejectStream},
 		{messageType: protocol.MessageType_STREAM_DATA, flags: noReply, control: contractClassDrop, controlSearch: contractClassDrop},

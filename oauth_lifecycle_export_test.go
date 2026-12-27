@@ -324,3 +324,8 @@ func (self *ConnectWorldForTest) SetDeleted(repoId Id, deleted bool) {
 func (self *ConnectWorldForTest) OtherRepo() Id {
 	return self.world.newRepo(NewId())
 }
+
+// A secret repo of the member's that holds no connection.
+func (self *ConnectWorldForTest) OwnRepo() Id {
+	return self.world.newRepo(self.Member)
+}

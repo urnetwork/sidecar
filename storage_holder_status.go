@@ -139,9 +139,6 @@ func (self *storageRemoteStore) takeReport(status *SessionStoreStatus, err error
 func (self *storageRemoteStore) fillReport(state *SidecarStorageState) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if held := self.heldFormat2; held != nil && !self.closed {
-		state.Format2, state.Format2Purge, state.Format2Drop = held.On, held.Purge, held.Drop
-	}
 	last := self.report.last
 	if last == nil || self.closed {
 		return

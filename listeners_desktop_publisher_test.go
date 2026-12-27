@@ -311,7 +311,6 @@ func listenersDesktopTestWorld(t *testing.T) (*evsTestWriter, Id, *listenersDesk
 func listenersDesktopTestRead(t *testing.T, writer *evsTestWriter, readerId Id) *protocol.ListenersFile {
 	t.Helper()
 	reader := writer.world.reader(t, readerId)
-	reader.client.EnableFormat2Reader()
 	var contents bytes.Buffer
 	writerId := writer.world.signer.sidecarId
 	info, err := reader.client.Repo(writer.world.repoId).ReadHead(t.Context(), &EvsReadArgs{

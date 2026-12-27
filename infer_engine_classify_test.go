@@ -326,7 +326,7 @@ func testSafetyClassifyLoadParams(t testing.TB, apiVersion uint32) *inferEngineC
 	directory := t.TempDir()
 	return &inferEngineClassifyLoadParams{
 		Runtime:            testSafetyPinnedFile(t, directory, "libonnxruntime.test", "runtime library"),
-		Model:              testSafetyPinnedFile(t, directory, "Llama-Prompt-Guard-2-22M-ur-int8.onnx", "model weights"),
+		Model:              testSafetyPinnedFile(t, directory, "prompt-injection-guard-small.onnx", "model weights"),
 		ApiVersion:         apiVersion,
 		IntraOpThreadCount: 3,
 	}

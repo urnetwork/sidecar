@@ -49,8 +49,8 @@ import (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "signup",
-		usage:   "  ur signup --agent [--network=<name>] [--key-name=<name>] [--payment-cap=<usd>] [--spend-cap-day=<usd>] [--expires-days=<days>] [--locations=<codes>] [--buy=<sku>] [--payment-file=<path>]",
-		summary: "sign an agent up with its own wallet key, with no person, and mint its key",
+		usage:   "  ur signup [--device]\n  ur signup --agent [--network=<name>] [--key-name=<name>] [--payment-cap=<usd>] [--spend-cap-day=<usd>] [--expires-days=<days>] [--locations=<codes>] [--buy=<sku>] [--payment-file=<path>]",
+		summary: "make an account and bring this computer into it, or sign an agent up with its own wallet key",
 		run:     runUrSignup,
 	})
 }
@@ -492,7 +492,7 @@ func urOptionalFloat(options docopt.Opts, name string) (*float64, error) {
 
 func runUrSignup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if agent, _ := options.Bool("--agent"); !agent {
-		return errors.New("ur signup signs an agent up: ur signup --agent. A person signs up in the app or at ur.io")
+		return runUrSignupPerson(ctx, cli, options)
 	}
 	settings := sidecar.DefaultSidecarSettings()
 	if cli.serviceUrls != nil {

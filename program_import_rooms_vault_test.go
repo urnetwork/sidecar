@@ -41,25 +41,16 @@ func TestProgramImportMemberVault(t *testing.T) {
 	}
 }
 
-// The archives keep no versions where the network admits format 2, so evs purges what a removal replaces.
+// The archives keep no versions, so evs purges what a removal replaces.
 func TestProgramImportMemberVaultKeepsNoVersions(t *testing.T) {
-	for admitted, kept := range map[bool]protocol.EvsVersioning{
-		false: protocol.EvsVersioning_EVS_VERSIONING_KEPT, true: protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS,
-	} {
-		writer, path := newEvsTestWriter(t), programImportSnapshotPath(NewId())
-		writer.server.format2 = admitted
-		writer.test.client.SetFormat2Source(func() bool { return admitted })
-		if admitted {
-			writer.test.client.EnableFormat2Reader()
-		}
-		writer.server.know(path)
-		vault := &programImportMemberVault{client: func() *EvsClient { return writer.test.client }}
-		if err := vault.write(t.Context(), writer.world.repoId, path, strings.NewReader("snapshot"), 8); err != nil {
-			t.Fatalf("with format 2 admitted %t: %v", admitted, err)
-		}
-		if entry := writer.entry(t, path); entry.GetVersioning() != uint32(kept) {
-			t.Fatalf("with format 2 admitted %t the snapshot was written at versioning %d", admitted, entry.GetVersioning())
-		}
+	writer, path := newEvsTestWriter(t), programImportSnapshotPath(NewId())
+	writer.server.know(path)
+	vault := &programImportMemberVault{client: func() *EvsClient { return writer.test.client }}
+	if err := vault.write(t.Context(), writer.world.repoId, path, strings.NewReader("snapshot"), 8); err != nil {
+		t.Fatal(err)
+	}
+	if entry := writer.entry(t, path); entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
+		t.Fatalf("the snapshot was written at versioning %d", entry.GetVersioning())
 	}
 }
 

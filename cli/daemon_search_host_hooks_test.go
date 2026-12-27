@@ -41,7 +41,7 @@ func armHostedSearchBarriers(t *testing.T, barriers *sidecartest.BarrierDriver, 
 // still held, rather than finding the vault unbuilt, with neither an index nor a scan; once the read ends it scans the
 // settled reader and finds the note on its one try.
 func TestDaemonSearchWaitsOutAVaultSyncHeldMidRead(t *testing.T) {
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	if err := record.Reader().Sync(world.ctx, vault); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestDaemonSearchWaitsOutAVaultSyncHeldMidRead(t *testing.T) {
 // record.sync.before with the log marked incomplete, and still stands once that sync has ended: such a sync changes
 // nothing the scan reads, so it ends nothing.
 func TestDaemonSearchPagesThroughAVaultSyncThatReadsNothing(t *testing.T) {
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	if err := record.Reader().Sync(world.ctx, vault); err != nil {
 		t.Fatal(err)
 	}

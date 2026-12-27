@@ -54,30 +54,21 @@ func TestStorageGatesAdmitTheStoresNetworkToEvsAndGkm(t *testing.T) {
 	}
 }
 
-func TestStorageGatesTakeFormat2FromTheSettings(t *testing.T) {
+// A held store deletes for real by default; settings that say anything but `on` observe, as the hosted file's do.
+func TestStorageGatesDeleteByDefault(t *testing.T) {
 	networkId := sidecar.NewId()
-	gates := sidecar.NewStorageGates(networkId, nil)
-	format2 := gates.Format2()
-	if format2.Admits(connect.Id(networkId)) || format2.Purge() != sidecar.Format2Observe || format2.Drop() != sidecar.Format2Observe {
-		t.Fatalf("by default format 2 admits %v, purge %s, drop %s", format2.Admits(connect.Id(networkId)), format2.Purge(), format2.Drop())
+	if modes := sidecar.NewStorageGates(networkId, nil).Format2(); modes.Purge() != sidecar.Format2On || modes.Drop() != sidecar.Format2On {
+		t.Fatalf("by default purge %s, drop %s", modes.Purge(), modes.Drop())
 	}
 	settings := sidecar.DefaultStorageGatesSettings()
-	settings.Format2 = true
-	settings.Format2Purge = sidecar.Format2On
-	settings.Format2Drop = sidecar.Format2On
+	settings.Format2Purge, settings.Format2Drop = "On", sidecar.Format2Observe
 	settings.Switches = []string{sidecar.GateSwitchPush}
-	turnedOn := sidecar.NewStorageGates(networkId, settings)
-	format2 = turnedOn.Format2()
-	if !format2.Admits(connect.Id(networkId)) || format2.Admits(connect.Id(sidecar.NewId())) || format2.Purge() != sidecar.Format2On || format2.Drop() != sidecar.Format2On {
-		t.Fatalf("turned on, format 2 admits %v, purge %s, drop %s", format2.Admits(connect.Id(networkId)), format2.Purge(), format2.Drop())
+	gates := sidecar.NewStorageGates(networkId, settings)
+	if modes := gates.Format2(); modes.Purge() != sidecar.Format2Observe || modes.Drop() != sidecar.Format2Observe {
+		t.Fatalf("misspelled and off, purge %s, drop %s", modes.Purge(), modes.Drop())
 	}
-	if !turnedOn.Switch(sidecar.GateSwitchPush) || turnedOn.Switch(sidecar.GateSwitchWake) {
+	if !gates.Switch(sidecar.GateSwitchPush) || gates.Switch(sidecar.GateSwitchWake) {
 		t.Fatal("the switches the settings name")
-	}
-	// a mode spelled other than `on` observes, as the file's does
-	settings.Format2Purge = "On"
-	if mode := sidecar.NewStorageGates(networkId, settings).Format2().Purge(); mode != sidecar.Format2Observe {
-		t.Fatalf("a misspelled mode reads %s", mode)
 	}
 }
 

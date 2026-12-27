@@ -37,7 +37,6 @@ func (self *checkFixture) viewFormat2(plan *sidecar.EvsPushPlan, staged [][]byte
 	view.Repo.Format = sidecar.EvsRepoFormat2
 	view.InstanceFormat = sidecar.EvsRepoFormat2
 	view.NeedsFormat2 = sidecar.EvsPushNeedsFormat2(built.Statement, payload)
-	view.Format2Admitted = true
 	view.Paths = map[string]*PathRead{}
 	for _, change := range payload.Changes {
 		view.Paths[change.TokenPath.KeyString()] = &PathRead{Newest: &EvsNewest{}}

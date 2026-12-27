@@ -56,8 +56,8 @@ func (self *repository) boundFiles(t testing.TB) []*sourceFile {
 	return boundFiles
 }
 
-// §4.4: the root imports only protocol, protocol/bridge and protocol/wire of this repository, the last being what a Go
-// app and its app say to each other (DESIGN-COMPUTE §58.5). Internal tests are the package and obey it;
+// §4.4: the root imports only protocol, protocol/bridge, protocol/wire and fill of this repository. protocol/wire is what a
+// Go app and its app say to each other (DESIGN-COMPUTE §58.5), and fill the rules of filling a login (§15.8). Internal tests are the package and obey it;
 // connect/CODESTYLE.md:30-37.
 func (self *repository) rootImportFindings(t testing.TB) []string {
 	t.Helper()
@@ -76,7 +76,7 @@ func (self *repository) rootImportFindings(t testing.TB) []string {
 	return findings
 }
 
-var rootImportPackages = []string{"protocol", "protocol/bridge", goAppWirePackage}
+var rootImportPackages = []string{"protocol", "protocol/bridge", goAppWirePackage, fillPackage}
 
 // The package that the bridge of a Go app is written in, at both of its ends. Every Go app carries it, so it imports the
 // standard library alone.
@@ -99,6 +99,30 @@ func (self *repository) goAppWireImportFindings(t testing.TB) []string {
 			relative, ours := repositoryRelative(site.importPath)
 			if !stdPackages[site.importPath] && (isWire || !ours || relative != goAppWirePackage) {
 				findings = append(findings, findingf("%s:%d: %s imports %s, which every Go app would carry", self.displayPath(file.path), site.line, file.packageName, site.importPath))
+			}
+		}
+	}
+	return findings
+}
+
+// The rules of filling a login into another program. Apple's AutoFill extension carries it under a hard bound on its
+// memory, so it imports nothing of this repository, and of others only the two packages that say what a site is.
+const fillPackage = "fill"
+
+var fillImportPackages = []string{"golang.org/x/net/idna", "golang.org/x/net/publicsuffix"}
+
+// Holds fill to what the extension may carry.
+func (self *repository) fillImportFindings(t testing.TB) []string {
+	t.Helper()
+	stdPackages := self.stdPackages(t)
+	findings := []string{}
+	for _, file := range self.boundFiles(t) {
+		if !underPath(file.packageName, fillPackage) {
+			continue
+		}
+		for _, site := range file.imports() {
+			if !stdPackages[site.importPath] && !slices.Contains(fillImportPackages, site.importPath) {
+				findings = append(findings, findingf("%s:%d: %s imports %s, which Apple's AutoFill extension would carry", self.displayPath(file.path), site.line, file.packageName, site.importPath))
 			}
 		}
 	}

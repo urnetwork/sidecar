@@ -207,7 +207,7 @@ func TestEraseBelowAdminIsRefusedAtArrival(t *testing.T) {
 // destroyed keys and passes over both completions, which destroyed nothing.
 func TestEraseTakesACompletionWhoseKeysNewestEraseIsNoCompletion(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	slotId := fixture.commitWithSlot("a", 3, "a")
 	key := func(index uint16) *sidecar.EvsErasedKey {
@@ -271,7 +271,7 @@ func TestEraseTakesACompletionWhoseKeysNewestEraseIsNoCompletion(t *testing.T) {
 // NOTHING_TO_ERASE, as one naming a key no ERASE named; within the bound it commits.
 func TestEraseLooksBackForACompletionsKeyWithinItsBound(t *testing.T) {
 	fixture := newPushFixture(t, func(settings *EvsSettings) { settings.CompletionLookbackCount = 2 })
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	slotId := fixture.commitWithSlot("a", 3, "a")
 	for index := uint16(0); index < 3; index += 1 {

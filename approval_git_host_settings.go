@@ -73,6 +73,18 @@ type GitHostSettings struct {
 	PushCommitCount   int
 	PushFileCount     int
 	PushLineByteCount int
+
+	// What a person's cloud computers ask their devices for (git_host_cloud.go): the most devices one ask goes to, how
+	// long they have to answer, and how long the person's yes to a waiting repository gives one to come online.
+	CloudDeviceCount   int
+	CloudAnswerTimeout time.Duration
+	CloudWakeTimeout   time.Duration
+	// The most asks and the most signatures one of them gets from a device in a window, and the most signatures for
+	// one approved push, whose sending may be tried again.
+	CloudAskCount      int
+	CloudSignCount     int
+	CloudWindow        time.Duration
+	CloudPushSignCount int
 }
 
 // The bounds used when none are set.
@@ -114,6 +126,13 @@ func DefaultGitHostSettings() *GitHostSettings {
 		PushCommitCount:          20,
 		PushFileCount:            10,
 		PushLineByteCount:        200,
+		CloudDeviceCount:         16,
+		CloudAnswerTimeout:       15 * time.Second,
+		CloudWakeTimeout:         30 * time.Second,
+		CloudAskCount:            600,
+		CloudSignCount:           120,
+		CloudWindow:              10 * time.Minute,
+		CloudPushSignCount:       3,
 	}
 	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
 		settings.TransferByteCount = 256 * 1024 * 1024

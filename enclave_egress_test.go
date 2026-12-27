@@ -238,6 +238,7 @@ func TestEnclaveEgressFailsClosed(t *testing.T) {
 type testEnclaveEgressWorld struct {
 	stateLock sync.Mutex
 	specs     []*BridgeLedgerEgress
+	exits     *BridgeEgressExits
 	filed     []*BridgeEgressRequest
 	actions   []*SidecarAction
 	lookups   map[SidecarActionKind]SidecarEffectLookup
@@ -294,6 +295,15 @@ func (self *testEnclaveEgressWorld) EgressSpecs(ctx context.Context) ([]*BridgeL
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.specs), nil
+}
+
+func (self *testEnclaveEgressWorld) EgressExits(ctx context.Context, sidecarId Id) (*BridgeEgressExits, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.exits == nil {
+		return &BridgeEgressExits{}, nil
+	}
+	return self.exits, nil
 }
 
 func (self *testEnclaveEgressWorld) Read(ctx context.Context, enclaveId Id) (*EnclaveSettingsRead, error) {

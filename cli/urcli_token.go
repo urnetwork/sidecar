@@ -49,16 +49,20 @@ const (
 	urcliScopeAll      = "all"
 	// leaving a Team, which every role may: the token reaches that route alone
 	urcliScopeMemberLeave = "member_leave"
+	// the person's own sign-in for one command (person_sign_in_page.go): the token reaches that route alone
+	urcliScopeSignIn = "sign_in"
 )
 
 // The one scope ur-cli asks for a command, as the issuer checks it: auth_keys for POST /network/auth-keys,
-// member_leave for POST /network/member-leave, all for every other admin command.
+// member_leave for POST /network/member-leave, sign_in for POST /auth/terminal-sign-in, all for every other admin command.
 func urcliCommandScope(command *sidecar.AdminCommand) string {
 	switch command.Method + " " + command.Path {
 	case "POST /network/auth-keys":
 		return urcliScopeAuthKeys
 	case "POST /network/member-leave":
 		return urcliScopeMemberLeave
+	case "POST " + urTerminalSignInPath:
+		return urcliScopeSignIn
 	}
 	return urcliScopeAll
 }
@@ -103,6 +107,11 @@ type urcliEnv struct {
 	httpClient *http.Client
 	// opens the authorization page in the person's browser; ur prints the url either way
 	openBrowser func(authorizationUrl string) error
+	// whether nobody here would see that browser, so that the person answers on another device (urcli_where.go); nil says
+	// that there is one
+	noBrowser func() bool
+	// the person asked for a new account, which the page offers first
+	newAccount bool
 	// the network the daemon does the command's other half on (cmd_admin_same_network.go), which a token must be for;
 	// nil for a command with no such half
 	network *urAdminNetwork
@@ -122,6 +131,8 @@ var newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
 		settings:    defaultUrcliSettings(),
 		httpClient:  sidecar.HttpClientWithoutRedirects(urServiceHttpClient(0)),
 		openBrowser: openUrcliBrowser,
+		noBrowser:   cli.noBrowser,
+		newAccount:  cli.newAccount,
 		random:      rand.Reader,
 		now:         time.Now,
 		out:         cli.stderr,
@@ -321,6 +332,9 @@ type urcliCallback struct {
 // with a proof by a DPoP key made here. A token for another network than env's is refused unused. The caller runs the
 // command and erases the grant.
 func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
+	if env.noBrowser != nil && env.noBrowser() {
+		return urcliDeviceToken(ctx, newUrcliDeviceEnvOf(env), command)
+	}
 	metadata, err := env.discover(ctx)
 	if err != nil {
 		return nil, err
@@ -410,13 +424,16 @@ func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminC
 	query.Set("resource", env.apiOrigin)
 	query.Set("dpop_jkt", dpopKey.Thumbprint)
 	query.Set("authorization_details", details)
+	if env.newAccount {
+		query.Set("prompt", "create")
+	}
 	authorizationUrl := metadata.AuthorizationEndpoint + "?" + query.Encode()
 
 	env.sayNetwork()
 	fmt.Fprintf(env.out, "Approve in your browser. If it does not open, open:\n\n  %s\n\n", authorizationUrl)
 	fmt.Fprintf(env.out, "Approve only if the page shows this code:\n\n  %s\n\n", consentCode)
 	if err := env.openBrowser(authorizationUrl); err != nil {
-		fmt.Fprintln(env.out, "ur could not open a browser; open the address above.")
+		fmt.Fprintln(env.out, "ur could not open a browser; open the address above, or stop this and run it again with --device.")
 	}
 
 	var callback *urcliCallback

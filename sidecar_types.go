@@ -150,6 +150,8 @@ type Sidecar struct {
 	// The devices api named as bound under this device's member, being checked against the log
 	// (identity_waiting_devices.go).
 	waitingDevices sidecarWaitingDevices
+	// The folders of a phone that its agents may use (given_folder_types.go).
+	givenFolders givenFolders
 	// keychain.wrap's recovery copy and the binding it is sealed to (keys_recovery_seal.go).
 	recovery recoverySealer
 	// The device revocation plans previewed here, which RevokeDevice signs (identity_revoke_plan.go).

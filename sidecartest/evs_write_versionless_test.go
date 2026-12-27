@@ -1,5 +1,5 @@
 // The format-2 push sender end to end on T2 (FS-64's writer clauses, FS-68; EVS2-M10-16): sidecar.EvsClient devices
-// in §19.11's format2 gate against an evsservice.EvsEngine over FakeHost's stores, on the path-epoch world
+// against an evsservice.EvsEngine over FakeHost's stores, on the path-epoch world
 // (evs_epoch_world_test.go).
 //
 //	off, on    a versioned file turned versionless with its content unchanged uploads nothing; a versionless write
@@ -12,7 +12,7 @@
 //	retoken    a versionless write refused 412 PATH_EPOCH across a cut-over is sent again under a new push id, its
 //	           kind-5 segment uploaded again under that push
 //	removal    a removal of a directory lists the versionless file below it as a removal of its own
-//	gate       outside the gate "off" is FORMAT_UNSUPPORTED and nothing is sent
+//	setting    a setting that is none is refused and nothing is sent
 //	command    ur evs versioning's engine on a glob, off then on, and the settings ls -l lists
 
 package sidecartest
@@ -36,40 +36,12 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The epoch world with its network in the format2 gate.
-func newVersionlessWorld(t *testing.T) *epochWorld {
-	t.Helper()
-	return newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_GENERAL)
-}
-
-// newVersionlessWorld with a repo of kind.
-func newVersionlessWorldOf(t *testing.T, kind protocol.RepoKind) *epochWorld {
-	return newVersionlessWorldWithInbox(t, kind, protocol.RepoInbox_REPO_INBOX_NONE)
-}
-
-func newVersionlessWorldWithInbox(t *testing.T, kind protocol.RepoKind, inbox protocol.RepoInbox) *epochWorld {
-	t.Helper()
-	world := newEpochWorldWithInbox(t, kind, inbox)
-	world.admitFormat2(world.host, "")
-	return world
-}
-
-// Admits the network to evs and format 2 on host, with further gates of its own, one a line.
-func (self *epochWorld) admitFormat2(host *FakeHost, further string) {
+// Opens host to the network and to a store that arrives.
+func (self *epochWorld) openReseed(host *FakeHost) {
 	self.t.Helper()
-	network := connect.Id(self.networkId).String()
-	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", network, network)
-	if err := host.Gates.Set(gates + further); err != nil {
+	if err := host.Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  reseed: true\n", connect.Id(self.networkId).String())); err != nil {
 		self.t.Fatal(err)
 	}
-}
-
-// A device that writes and reads format 2.
-func (self *epochWorld) format2Device(label string) *epochDevice {
-	device := self.device(label, nil)
-	device.client.SetFormat2Source(func() bool { return true })
-	device.client.EnableFormat2Reader()
-	return device
 }
 
 // Writes path with a versioning setting.
@@ -150,7 +122,7 @@ func (self *epochDevice) newestVersioning(path string) uint32 {
 // path reads back content on a fresh reader.
 func (self *epochWorld) requireReads(when string, path string, content []byte) {
 	self.t.Helper()
-	reader := self.format2Device("r")
+	reader := self.device("r", nil)
 	out := &bytes.Buffer{}
 	if _, err := reader.repo.ReadHead(self.ctx, &sidecar.EvsReadArgs{Path: path, Fresh: true}, out); err != nil || !bytes.Equal(out.Bytes(), content) {
 		self.t.Fatalf("%s: %s reads %d bytes, %v", when, path, out.Len(), err)
@@ -164,8 +136,8 @@ func versionlessContent(label string, size int) []byte {
 }
 
 func TestEvsWriteVersioningOffAndOnEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
-	w := world.format2Device("w")
+	world := newEpochWorld(t)
+	w := world.device("w", nil)
 	path := "build/out.bin"
 	large := versionlessContent("large one", 40*1024)
 
@@ -259,8 +231,8 @@ func TestEvsWriteVersioningOffAndOnEndToEnd(t *testing.T) {
 }
 
 func TestEvsWriteStagedBytesKeptAcrossARetryEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
-	w := world.format2Device("w")
+	world := newEpochWorld(t)
+	w := world.device("w", nil)
 	var dropped sync.Once
 	sent := world.logSent(func(device *epochDevice, request *http.Request) error {
 		var err error
@@ -287,9 +259,9 @@ func TestEvsWriteStagedBytesKeptAcrossARetryEndToEnd(t *testing.T) {
 }
 
 func TestEvsWriteVersionlessConflictIsSurfacedEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
-	w := world.format2Device("w")
-	v := world.format2Device("v")
+	world := newEpochWorld(t)
+	w := world.device("w", nil)
+	v := world.device("v", nil)
 	path := "cache/state.bin"
 	if _, err := w.writeSetting(path, versionlessContent("k", 4096), sidecar.EvsVersioningOff); err != nil {
 		t.Fatal(err)
@@ -330,8 +302,8 @@ func TestEvsWriteVersionlessConflictIsSurfacedEndToEnd(t *testing.T) {
 }
 
 func TestEvsWriteStagedBytesPastOnePartGoInPartsEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
-	w := world.format2Device("w")
+	world := newEpochWorld(t)
+	w := world.device("w", nil)
 	sent := world.logSent(nil)
 	// 100 files of 12 KiB each stage 16 KiB apiece: 1.6 MiB of staged bytes over a payload of a few KiB
 	writes := []*sidecar.EvsPathWrite{}
@@ -373,15 +345,13 @@ func TestEvsWriteStagedBytesPastOnePartGoInPartsEndToEnd(t *testing.T) {
 }
 
 func TestEvsWriteVersionlessRetokenUploadsAgainUnderTheNewPushEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
+	world := newEpochWorld(t)
 	world.advance([]string{"w", "v", "m", "r", "d"}, 0, map[string]time.Time{"d": world.clock.Now().Add(time.Hour)})
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	v := world.device("v", func(settings *sidecar.EvsSettings) {
 		settings.MapperBatchedLead = 48 * time.Hour
 		settings.MapperSpread = time.Nanosecond
 	})
-	v.client.SetFormat2Source(func() bool { return true })
-	v.client.EnableFormat2Reader()
 	path := "media/clip.bin"
 	if _, err := w.writeSetting(path, versionlessContent("clip one", 40*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatal(err)
@@ -435,8 +405,8 @@ func TestEvsWriteVersionlessRetokenUploadsAgainUnderTheNewPushEndToEnd(t *testin
 }
 
 func TestEvsWriteRemovalListsVersionlessFilesBelowEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
-	w := world.format2Device("w")
+	world := newEpochWorld(t)
+	w := world.device("w", nil)
 	if _, err := w.writeSetting("out/kept.txt", versionlessContent("kept", 2048), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -473,28 +443,24 @@ func TestEvsWriteRemovalListsVersionlessFilesBelowEndToEnd(t *testing.T) {
 		t.Fatalf("%d removals in the push, want the directory's and each versionless file's", removals)
 	}
 	world.setIntercept(nil)
-	reader := world.format2Device("r")
+	reader := world.device("r", nil)
 	if _, _, err := reader.read("out/deep/artifact.bin"); !errors.Is(err, sidecar.ErrEvsPathAbsent) {
 		t.Fatalf("a removed versionless file reads: %v", err)
 	}
 	world.requireReads("beside the removal", "out/kept.txt", versionlessContent("kept", 2048))
 }
 
-func TestEvsWriteVersioningOffOutsideTheGateIsRefused(t *testing.T) {
+// A setting that is none is refused before anything is sent; "" and "on" keep history, whose content is never staged.
+func TestEvsWriteRefusesAVersioningSettingThatIsNone(t *testing.T) {
 	world := newEpochWorld(t)
 	w := world.device("w", nil)
 	sent := world.logSent(nil)
-	_, err := w.writeSetting("a.bin", versionlessContent("a", 1024), sidecar.EvsVersioningOff)
-	if !errors.Is(err, sidecar.ErrEvsFormatUnsupported) {
-		t.Fatalf("off outside the gate: %v", err)
-	}
-	if uploads, pushes := sent.take(); len(uploads) != 0 || len(pushes) != 0 {
-		t.Fatalf("off outside the gate sent %d uploads and %d pushes", len(uploads), len(pushes))
-	}
 	if _, err := w.writeSetting("a.bin", versionlessContent("a", 1024), "sometimes"); !errors.Is(err, sidecar.ErrEvsWriteInvalid) {
 		t.Fatalf("a setting that is none: %v", err)
 	}
-	// "" and "on" write versioning 0, format 1's
+	if uploads, pushes := sent.take(); len(uploads) != 0 || len(pushes) != 0 {
+		t.Fatalf("it sent %d uploads and %d pushes", len(uploads), len(pushes))
+	}
 	if _, err := w.writeSetting("a.bin", versionlessContent("a", 1024), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -502,19 +468,19 @@ func TestEvsWriteVersioningOffOutsideTheGateIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, pushes := sent.take(); len(pushes) != 2 || len(pushes[0].GetStaged()) != 0 || len(pushes[1].GetStaged()) != 0 {
-		t.Fatalf("%d pushes outside the gate", len(pushes))
+		t.Fatalf("%d pushes, their content staged as a versionless file's", len(pushes))
 	}
 	world.setIntercept(nil)
 	if content, _, err := world.device("r", nil).read("a.bin"); err != nil || !bytes.Equal(content, versionlessContent("b", 1024)) {
-		t.Fatalf("a format-1 reader: %v", err)
+		t.Fatalf("a reader: %v", err)
 	}
 }
 
 // ur evs versioning's engine on a glob: every file the glob names takes a new version with the setting and its
 // content unchanged, in one push; the files beside them keep theirs; ls -l's listing shows each one's setting.
 func TestEvsSetVersioningOnAGlobEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
-	w := world.format2Device("w")
+	world := newEpochWorld(t)
+	w := world.device("w", nil)
 	contents := map[string][]byte{
 		"build/a.bin":      versionlessContent("a", 40*1024),
 		"build/deep/b.bin": versionlessContent("b", 2048),

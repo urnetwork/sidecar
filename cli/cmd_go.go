@@ -77,7 +77,7 @@ type urGoRunArgs struct {
 // Set at init by what runs Go apps; nil in a ur that only builds them.
 var urGoApps urGoAppHost
 
-var errUrGoCannotRun = errors.New("this ur builds Go apps and can't run them yet")
+var errUrGoCannotRun = errors.New("this ur was built without what runs Go apps: it can only build them")
 
 func runUrGo(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")

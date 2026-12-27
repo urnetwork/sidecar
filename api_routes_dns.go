@@ -21,6 +21,8 @@ type SidecarLabel struct {
 	Label string `json:"label"`
 	// Empty while the network has no alias.
 	Alias string `json:"alias,omitempty"`
+	// The alias takes and sends no mail (DnsZone.AliasNoMail).
+	AliasNoMail bool `json:"alias_no_mail,omitempty"`
 	// The aliases the network changed or released, in their 90 days of retiring (§12.5), each with when
 	// it tombstones: absent while there is none, and from an api that names none.
 	RetiringAliases []NetworkLabelRetiringAlias `json:"retiring_aliases,omitempty"`

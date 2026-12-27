@@ -220,7 +220,7 @@ func (self *pushFixture) bodyStaged(plan *sidecar.EvsPushPlan, staged [][]byte) 
 // moves the epoch again; and nothing but a CUT moves it.
 func TestPushCutMovesTheIndexEpochAndFencesIndexPushes(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	admin := fixture.adminToken()
 	writer := fixture.token(fixture.check.signerId)
@@ -293,7 +293,7 @@ func TestPushCutMovesTheIndexEpochAndFencesIndexPushes(t *testing.T) {
 // admin commits.
 func TestPushCutBelowAdminIsRefusedBeforeAnyCommit(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	cut := fixture.plan()
 	cut.Flags = uint32(protocol.EvsPushFlag_EVS_PUSH_CUT)
@@ -315,7 +315,7 @@ func TestPushCutBelowAdminIsRefusedBeforeAnyCommit(t *testing.T) {
 // The epoch never falls across a page-out: a head whose window pages out keeps the index_epoch its CUT set.
 func TestPushIndexEpochStandsAcrossAPageOut(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	cut := fixture.plan()
 	cut.Flags = uint32(protocol.EvsPushFlag_EVS_PUSH_CUT)

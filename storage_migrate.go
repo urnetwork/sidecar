@@ -874,7 +874,7 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	args.PeerAuthenticated = endpoint.PeerAuthenticated
 	// This client is pinned to one side of the run. The driver handles the authorized store switch at cut-over.
 	args.observeStoreMove, args.observeStoreStop, args.repoRoute = nil, nil, nil
-	return newStorageMigrationEvsClient(&args)
+	return NewEvsClient(&args)
 }
 
 // The configured migration settings, or the defaults.

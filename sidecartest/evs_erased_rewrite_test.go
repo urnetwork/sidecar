@@ -27,9 +27,9 @@ import (
 // committed ERASE destroys it, the next write draws a fresh key in a new slot, never the destroyed one the path's
 // versions shared; the new version reads, and each earlier one reads erased.
 func TestEvsVersionlessWriteOverAnErasedVersionDrawsANewSlot(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
 	ctx := world.ctx
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	path := "notes/draft.bin"
 	if _, err := w.writeSetting(path, versionlessContent("draft 0", 40*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatalf("the first write: %v", err)
@@ -61,7 +61,7 @@ func TestEvsVersionlessWriteOverAnErasedVersionDrawsANewSlot(t *testing.T) {
 		t.Fatalf("the erased slot holds %d keys again", count)
 	}
 	world.requireReads("after the write", path, next)
-	reader := world.format2Device("r")
+	reader := world.device("r", nil)
 	history, err := reader.repo.History(ctx, &sidecar.EvsReadArgs{Path: path, Fresh: true})
 	if err != nil || len(history.Versions) != 3 {
 		t.Fatalf("the history: %+v, %v", history, err)
@@ -97,12 +97,12 @@ func TestEvsFileExportOfAPathWrittenAgainOverAnErasure(t *testing.T) {
 			world = newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
 			writer, reader = world.device("w", nil), world.device("r", nil)
 		case "format 2 kept":
-			world = newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
-			writer, reader = world.format2Device("w"), world.format2Device("r")
+			world = newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+			writer, reader = world.device("w", nil), world.device("r", nil)
 			versioning = sidecar.EvsVersioningOn
 		default:
-			world = newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
-			writer, reader = world.format2Device("w"), world.format2Device("r")
+			world = newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+			writer, reader = world.device("w", nil), world.device("r", nil)
 			versioning = sidecar.EvsVersioningOff
 		}
 		ctx := world.ctx

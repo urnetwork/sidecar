@@ -190,22 +190,9 @@ func (self *InboxKeysError) Unwrap() error {
 	return ErrInboxKeysLost
 }
 
-// The rows that hold an act, for the question that has the person take their loss: nil among them stands for rows that this
-// device couldn't read.
-func inboxKeysSaid(inboxes []*InboxKeys, err error) []*InboxKeys {
-	if err != nil {
-		return []*InboxKeys{nil}
-	}
+// The rows that hold an act, for the question that has the person take their loss.
+func inboxKeysHeld(inboxes []*InboxKeys) []*InboxKeys {
 	return slices.DeleteFunc(slices.Clone(inboxes), func(inbox *InboxKeys) bool { return !inbox.Holds() })
-}
-
-// Whether shown has every row of inboxes that holds an act: keys that came in meanwhile make it no other question.
-func inboxKeysWithin(inboxes []*InboxKeys, shown []*InboxKeys) bool {
-	return !slices.ContainsFunc(inboxKeysSaid(inboxes, nil), func(inbox *InboxKeys) bool {
-		return !slices.ContainsFunc(shown, func(other *InboxKeys) bool {
-			return other.RepoId == inbox.RepoId && other.Kind() == inbox.Kind() && other.Keys == inbox.Keys
-		})
-	})
 }
 
 // The error that holds a removal for inboxes; nil when none of them holds it.

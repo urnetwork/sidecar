@@ -429,7 +429,9 @@ type MailClient struct {
 	blocks mailBlockCache
 	// holds one value while this device publishes its mailbox's block set (publishMailBlocksInTurn)
 	blockPublishTurn chan struct{}
+	fillMark         mailFillMark
 	listRules        mailListRuleParts
+	spam             mailSpamParts
 	networkId        Id
 	sidecarId        Id
 	store            SidecarStore
@@ -1720,7 +1722,7 @@ func (self *MailClient) networkRow() NetworkLabelRow {
 	if row.Label == "" {
 		row = self.sidecar.networkLabelTableRow()
 	}
-	return networkLabelRowAt(row, self.clock.Now())
+	return networkLabelRowAt(row, self.clock.Now()).forMail()
 }
 
 // The domain whose mail a receiver of socketName takes, smtp/25/mx or a Team scope's beneath it, by the network's alias
