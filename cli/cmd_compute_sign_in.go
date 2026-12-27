@@ -36,10 +36,7 @@ var errUrComputeSignInNotOwner = errors.New("refused: allow this read signed in 
 var errUrComputeActNotOwner = errors.New("refused: allow this signed in as the owner of this device's network; nothing was done")
 
 // Runs an act's command with the person's sign-in. A test replaces it.
-var urComputeRunAct = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, network *urAdminNetwork, device bool) ([]byte, error) {
-	// money, which takes no statement of the device's
-	return urAdminRunCommandOn(ctx, cli, command, beside, network, device, nil)
-}
+var urComputeRunAct = urAdminRunCommandOn
 
 // Why ur asks for a sign-in at all.
 const urComputeWhoseDevice = "This network's files are kept on your own devices, so the server can't tell whose device this is."
