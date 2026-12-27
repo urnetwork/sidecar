@@ -1159,8 +1159,8 @@ func (self *testUrTunClaimer) ClaimAddress(ctx context.Context, origin *sidecar.
 	return &sidecar.BridgeFiling{Address: address, AddressFiled: true}, nil
 }
 
-// ur tun ip shows the block and the address, refuses auto before its check, refuses an address §17.4 does not allow,
-// and claims a good one through the network's filer alone, refusing where the network follows no config.
+// ur tun ip shows the block and the address, refuses an address §17.4 does not allow, and claims
+// a good one, or with auto the one that the filer draws, through the network's filer alone, refusing where the network follows no config.
 func TestTunIpShowsAndClaims(t *testing.T) {
 	system := newTestTunSystem()
 	networkId := sidecar.NewId()
@@ -1170,8 +1170,8 @@ func TestTunIpShowsAndClaims(t *testing.T) {
 	if err != nil || shown.Block != "100.70.0.0/16" || !slices.Equal(shown.Addresses, []string{"100.70.9.9"}) {
 		t.Fatalf("show: %+v %v", shown, err)
 	}
-	if _, err := urTunIp(ctx, bridges, networkId, nil, urTunIpAuto); !errors.Is(err, errUrTunIpAuto) {
-		t.Fatalf("auto: %v", err)
+	if _, err := urTunIp(ctx, bridges, networkId, nil, urTunIpAuto); !errors.Is(err, errUrBridgeUnwired) {
+		t.Fatalf("auto with no filer: %v", err)
 	}
 	for _, refused := range []string{"100.71.1.9", "100.70.200.9", "100.70.0.9", "100.70.1.0", "100.70.1.255", "fd00::1", "nonsense"} {
 		if _, err := urTunIp(ctx, bridges, networkId, nil, refused); err == nil {
@@ -1205,13 +1205,8 @@ func TestTunIpShowsAndClaims(t *testing.T) {
 	if reply, err := urTunIp(ctx, bridges, networkId, nil, chosen.String()); !errors.Is(err, sidecar.ErrBridgeAddressTaken) || reply != nil {
 		t.Fatalf("a claim that lost: %+v %v", reply, err)
 	}
-	// auto takes the filer's draw once its check has passed
+	// auto names none, and answers the one that the filer drew
 	claimer.err = nil
-	network, err := bridges.bridgeNetwork(networkId, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	network.componentSettings.AutoAddressEnabled = true
 	if drawn, err := urTunIp(ctx, bridges, networkId, nil, urTunIpAuto); err != nil || drawn.Claimed != "100.70.2.7" || claimer.claims[len(claimer.claims)-1].IsValid() {
 		t.Fatalf("auto's claim: %+v %v", drawn, err)
 	}
@@ -1503,8 +1498,39 @@ func TestTunCommandsPrintWhatTheDaemonHolds(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "tun", "ip"}); code != urExitOk {
 		t.Fatalf("ur tun ip exited %d", code)
 	}
-	if !strings.Contains(stdout.String(), "address    none: ur tun ip <ip> claims one") {
+	if !strings.Contains(stdout.String(), "address    none: ur tun ip auto claims a free one") {
 		t.Fatalf("ur tun ip printed:\n%s", stdout.String())
+	}
+}
+
+// ur tun ip auto says before the claim that web pages may see the address, and claims after a yes alone.
+func TestUrTunIpAutoAsksFirst(t *testing.T) {
+	claims := []string{}
+	daemon := &testUrSocketDaemon{}
+	cli, stdout, _ := startTestUrSocketCli(t, daemon.method(urMethodTunIp, func(params json.RawMessage) (any, error) {
+		asked := &urTunParams{}
+		if err := json.Unmarshal(params, asked); err != nil {
+			return nil, err
+		}
+		claims = append(claims, asked.Address)
+		return &urTunIpReply{Block: "100.70.0.0/16", Claimed: "100.70.1.77"}, nil
+	}))
+	for _, answer := range []string{"no", "yes"} {
+		stdout.Reset()
+		tty := &testTty{lines: []string{answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "tun", "ip", "auto"}); code != urExitOk {
+			t.Fatalf("%s: exited %d", answer, code)
+		}
+		if !strings.Contains(tty.written.String(), "Web pages that you open on this computer may see this address") {
+			t.Errorf("%s: asked %q", answer, tty.written.String())
+		}
+		if answer == "no" && (len(claims) != 0 || !strings.Contains(stdout.String(), "nothing changed")) {
+			t.Fatalf("a no claimed %v, printed %s", claims, stdout)
+		}
+	}
+	if !slices.Equal(claims, []string{urTunIpAuto}) {
+		t.Errorf("claimed %v", claims)
 	}
 }
 

@@ -272,6 +272,27 @@ func TestEveryTeamAccessChangeIsSaid(t *testing.T) {
 	}
 }
 
+// A role that follows a group is said with the group, whether it is one of ours or the Team's own, and one that follows none
+// any more says so.
+func TestARoleThatFollowsAGroupIsSaid(t *testing.T) {
+	view, roleId := &TeamAccessView{source: &TeamAccessSource{State: &ConfigState{}}}, NewId()
+	for _, c := range []struct {
+		change *TeamAccessProposal
+		want   []string
+	}{
+		{change: &TeamAccessProposal{Role: "admin", Follows: true, FollowGroup: "it"}, want: []string{"act: role_follows", "role: role_admin", "group: it"}},
+		{change: &TeamAccessProposal{Role: "admin", Follows: true}, want: []string{"act: role_follows", "role: role_admin", "group: not_read"}},
+		{change: &TeamAccessProposal{Role: "auditor"}, want: []string{"act: role_follows_none", "role: role_auditor", "group: none"}},
+		{change: &TeamAccessProposal{RoleId: &roleId, Follows: true, FollowGroup: "sales"}, want: []string{"act: role_follows", "own_role: " + roleId.String(), "group: sales"}},
+	} {
+		facts := &harnessSaveFacts{}
+		c.change.Change = TeamAccessChangeRoleFollow
+		if got := facts.change(view, nil, c.change); !got || !slices.Equal(testFactTexts(facts.made()), c.want) {
+			t.Errorf("says %q, not %q", testFactTexts(facts.made()), c.want)
+		}
+	}
+}
+
 // Every statement that the log takes the person's key for says what it does, without the network's policy where it names its
 // own device, person or key: a browser asks for none that doesn't. A new type has to come here or among the access view's.
 func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {

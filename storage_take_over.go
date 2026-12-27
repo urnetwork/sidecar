@@ -166,6 +166,7 @@ func (self *storageTakeDrive) clone() *storageTakeDrive {
 // The refusals. None names a device or a repository.
 var (
 	errStorageTakenAlready = &StorageRefusalError{Code: StorageRefusalRefused, Message: "another full copy has taken the storage over, so this one can't any more"}
+	errStorageTakeSecond   = &StorageRefusalError{Code: StorageRefusalRefused, Message: "another full copy was about to take the storage over at the same moment. Nothing changed here: look at the copies again in a minute"}
 	errStorageTakeOverRuns = &StorageRefusalError{Code: StorageRefusalRefused, Message: "a full copy is taking the storage over already"}
 	errStorageHolderHere   = &StorageRefusalError{Code: StorageRefusalRefused, Message: "the network's storage is on this device"}
 	errStorageHolderStands = &StorageRefusalError{Code: StorageRefusalRefused, Message: "the device that keeps the network's storage answers"}
@@ -536,6 +537,10 @@ func (self *Sidecar) storageTakeOverPass(ctx context.Context) (wait time.Duratio
 func (self *Sidecar) stepStorageTake(ctx context.Context, take *storageTake) (time.Duration, error) {
 	copies := self.storageCopies()
 	settings := copies.settings
+	if !copies.directoryLock.TryLock() {
+		return settings.TakeInterval, nil
+	}
+	defer copies.directoryLock.Unlock()
 	switch take.Stage {
 	case storageTakeRefused:
 		if storageTakeDoneTime <= self.clock.Now().Sub(time.UnixMilli(take.AtMs)) {

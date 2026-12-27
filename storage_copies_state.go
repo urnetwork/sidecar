@@ -138,6 +138,9 @@ type storageCopies struct {
 	// one act of the person's at a time, and one word of a device's, this one's among them, that the copy is to take over
 	actLock  sync.Mutex
 	takeLock sync.Mutex
+	// held by what reads or changes the copy's directory: a pass, a taking over, or a bringing back out of it
+	// (storage_copy_back.go), which can last. The keeper then looks again later
+	directoryLock sync.Mutex
 
 	stateLock sync.Mutex
 	installed bool
@@ -446,9 +449,10 @@ func (self *Sidecar) storageCopiesPass(ctx context.Context) time.Duration {
 func (self *Sidecar) keepStorageCopy(ctx context.Context) time.Duration {
 	copies, identity := self.storageCopies(), self.currentIdentity()
 	settings := copies.settings
-	if identity == nil || !self.keepsStorageCopies() {
+	if identity == nil || !self.keepsStorageCopies() || !copies.directoryLock.TryLock() {
 		return settings.LookInterval
 	}
+	defer copies.directoryLock.Unlock()
 	inUse, network := self.storageCopiesOf()
 	state, err := self.verifiedConfigState()
 	record, recordErr := self.storageCopiesRecord()
@@ -471,7 +475,10 @@ func (self *Sidecar) keepStorageCopy(ctx context.Context) time.Duration {
 	}
 	holds := *inUse.HolderId == identity.SidecarId
 	designated, known := self.storageCopyDevices(state)
-	wanted := !holds && slices.Contains(designated, identity.SidecarId) && state.OwnersConsentedDevice(identity.SidecarId, self.clock.Now())
+	owner := state.OwnersConsentedDevice(identity.SidecarId, self.clock.Now())
+	wanted := !holds && owner && slices.Contains(designated, identity.SidecarId)
+	// a device that is no Owner's keeps none, whatever its designations open to
+	known = known || !owner
 	if record.Own != nil && record.Take == nil && (holds || !bytes.Equal(record.Own.GenesisSha256, inUse.GenesisSha256)) {
 		// the network's storage is this device's own, or another one. That copy gets no pass any more: it goes once the storage in
 		// use shows all that it holds, or by the person's yes (storage_copy_delete.go), and a new one begins after it
@@ -762,6 +769,10 @@ func (self *Sidecar) leaveStorageCopy(ctx context.Context) error {
 		return err
 	}
 	has, err := self.storageHolderHasCopy(ctx, copied)
+	if err != nil && ctx.Err() == nil && !self.isStorageCopyOwner() {
+		// the holder shows its storage to an Owner's device alone, so nothing can ever prove here that it has all of this
+		has, err = false, nil
+	}
 	answer, answerErr := self.readOwnStorageCopy(ctx, copied)
 	if err = errors.Join(err, answerErr, copied.Close()); err != nil {
 		return err
@@ -868,11 +879,11 @@ func (self *Sidecar) removeStorageCopiesLeft(ctx context.Context) error {
 func (self *Sidecar) fillStorageCopiesStatus(status *SidecarStorageState) {
 	if _, network := self.storageCopiesOf(); !network {
 		if self.movedStorageCopy() != nil {
-			status.CopiesOffered, status.Copies = true, 1
+			status.CopiesOffered, status.Copies, status.CopyStays = true, 1, true
 		}
 		return
 	}
-	status.CopiesOffered = true
+	status.CopiesOffered, status.CopyStays = true, self.keepsStorageCopyAhead()
 	if state, err := self.verifiedConfigState(); err == nil {
 		designated, _ := self.storageCopyDevices(state)
 		status.Copies = len(designated)
@@ -927,12 +938,11 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 	}
 	for _, sidecarId := range state.SidecarIds() {
 		isDesignated := slices.Contains(designated, sidecarId)
-		if !isDesignated && !state.OwnersConsentedDevice(sidecarId, now) {
-			continue
-		}
 		answer, heardAtMs := self.storageCopyAnswerOf(record, identity.SidecarId, sidecarId)
-		if sidecarId == holderId && (!page.HolderThis || answer == nil || answer.State != StorageCopyAhead) {
-			// the holder keeps the storage and no copy, but for one from before that has what the storage doesn't
+		// this device's copy that has what the storage doesn't has its row, whoever's the device is by now, and if it holds the
+		// storage itself: nothing else would say that it is there
+		stays := sidecarId == identity.SidecarId && answer != nil && answer.State == StorageCopyAhead
+		if !stays && (sidecarId == holderId || !isDesignated && !state.OwnersConsentedDevice(sidecarId, now)) {
 			continue
 		}
 		row := &StorageCopy{SidecarId: sidecarId, Name: names[sidecarId], ThisDevice: sidecarId == identity.SidecarId, Kind: StorageHolderDevice, HeardAtMs: heardAtMs}
@@ -942,7 +952,7 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 		self.fillStorageCopyRow(row, answer, state, isDesignated)
 		row.CanAdd = owner && sidecarId != holderId && !isDesignated && answer != nil && answer.Keeps && !answer.leaves()
 		row.CanRemove = owner && isDesignated
-		row.CanDelete = row.ThisDevice && row.State == StorageCopyAhead && self.mayDeleteStorageCopy(record, state, sidecarId)
+		row.CanDelete = row.ThisDevice && row.State == StorageCopyAhead && self.mayDeleteStorageCopy(record, sidecarId)
 		row.CanTakeOver = owner && isDesignated && row.MissingKnown && self.storageHolderLost(page) &&
 			now.Sub(time.UnixMilli(row.HeardAtMs)) <= self.storageCopies().settings.HeardTime && page.TakeOver == StorageTakeOverNone
 		page.Copies = append(page.Copies, row)

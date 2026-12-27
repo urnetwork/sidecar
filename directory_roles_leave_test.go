@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,5 +93,34 @@ func TestAnAutomaticSaveOnlyTakesPeopleOut(t *testing.T) {
 	}
 	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
 		t.Errorf("posted %d statements", len(posts))
+	}
+}
+
+// The devices' own save takes who left out of the role and turns no address moves on, where a person's same change would.
+func TestAnAutomaticSaveTurnsNoAddressMovesOn(t *testing.T) {
+	for _, unasked := range []bool{false, true} {
+		team := newTestTeamRoleNet(t)
+		team.person("cleo")
+		team.person("dana")
+		add, err := team.plan(&testRoleChange{name: "contractors", new: true, addresses: "32.0/24", addPeople: []string{"cleo@acme.example", "dana@acme.example"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		team.land(add)
+		leave, err := team.planWith(&TeamAddressMoves{Ready: true}, &testRoleChange{name: "contractors", removePeople: []string{"cleo@acme.example"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if unasked {
+			leave.unasked()
+		}
+		team.land(leave)
+		if on := team.net.log.State().AuthFeatureOn(AuthFeatureAddressMoves); on == unasked {
+			t.Errorf("saved by nobody's word %t: address moves on %t", unasked, on)
+		}
+		source, err := team.head.ReadFile(ConfigHeadPolicyPath)
+		if err != nil || strings.Contains(string(source), "cleo@acme.example") || !strings.Contains(string(source), "dana@acme.example") {
+			t.Errorf("the group's people afterwards, %v: %s", err, source)
+		}
 	}
 }

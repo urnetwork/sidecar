@@ -3,7 +3,8 @@
 // The person deletes this device's copy, though it holds what the network's storage doesn't have (storage_copy_ahead.go).
 // Nothing else deletes such a copy: it may be the last of a storage that is lost.
 //
-//	who      the person at the copy's own device, an Owner's, with the page's question before it. No other device can ask for it
+//	who      the person at the copy's own device, with the page's question before it. No other device can ask for it. Theirs may be
+//	         no Owner's device any more: nothing copies there then, and nothing else would ever take the copy away
 //	when     only while the copy is ahead, and not while it's to take the storage's place
 //	then     the copy's directory goes from what this device keeps into the list of those to delete, in one write. So a yes to
 //	         have it take the storage over finds no copy any more. The keeper deletes the directory, also after a kill. A device
@@ -20,12 +21,19 @@ import (
 var errStorageCopyKept = &StorageRefusalError{Code: StorageRefusalRefused, Message: "that copy can't be deleted from here now: look at it again"}
 
 // Whether this device's person may delete its copy, which is ahead of the storage in use.
-func (self *Sidecar) mayDeleteStorageCopy(record *storageCopiesRecord, state *ConfigState, thisId Id) bool {
+func (self *Sidecar) mayDeleteStorageCopy(record *storageCopiesRecord, thisId Id) bool {
 	copies := self.storageCopies()
 	copies.stateLock.Lock()
 	ahead := copies.own != nil && copies.own.State == StorageCopyAhead
 	copies.stateLock.Unlock()
-	return ahead && record.deletesOwn(thisId) && state.OwnersConsentedDevice(thisId, self.clock.Now())
+	return ahead && record.deletesOwn(thisId)
+}
+
+// Whether this device is one that an Owner has a full copy on. True while that isn't known.
+func (self *Sidecar) isStorageCopyOwner() bool {
+	identity := self.currentIdentity()
+	state, err := self.verifiedConfigState()
+	return identity == nil || err != nil || state.OwnersConsentedDevice(identity.SidecarId, self.clock.Now())
 }
 
 // Whether there is a copy of thisId's own that nothing is about to use.
@@ -44,14 +52,7 @@ func (self *Sidecar) deleteStorageCopyAhead(sidecarId Id) error {
 	if err != nil {
 		return err
 	}
-	state, err := self.verifiedConfigState()
-	if err != nil {
-		return err
-	}
-	if !state.OwnersConsentedDevice(identity.SidecarId, self.clock.Now()) {
-		return errStorageCopiesOwner
-	}
-	if sidecarId != identity.SidecarId || !self.mayDeleteStorageCopy(record, state, identity.SidecarId) {
+	if sidecarId != identity.SidecarId || !self.mayDeleteStorageCopy(record, identity.SidecarId) {
 		return errStorageCopyKept
 	}
 	directory := record.Own.Directory

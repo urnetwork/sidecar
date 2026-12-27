@@ -121,7 +121,8 @@ func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTak
 	}
 	group.Wait()
 	if first {
-		return errStorageTakenAlready
+		// that one may be refused too, so nobody is told that it took over
+		return errStorageTakeSecond
 	}
 	return ctx.Err()
 }
