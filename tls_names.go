@@ -21,11 +21,13 @@
 //	one      one device serves a name, also where a Mac has both ur and the app. A name that another device holds is
 //	         refused, and where two were approved at once, neither opens it or goes on with it
 //	link     where whoever has the link may open it, the publisher makes the link, and the person may ask for a new one,
-//	         which ends the one before (tls_publish_link.go). It is a secret, so it is in the answers and not in the file
+//	         which ends the one before (tls_publish_link.go). It is a secret, so only a person's calls answer it, and the
+//	         sealed store keeps it for the next start
 //	own      a name may have an address on a domain of the network's own as well (tls_names_own.go)
 //	end      the person's stop, which needs no approval, the time where it has one, or a no. The listener goes first, then the grant
-//	restart  nothing opens again by itself. A name that asked or was open is ended as restarted, its request is taken back
-//	         and its grant ended as soon as the network can be reached
+//	restart  a name that the person said yes to comes back by itself, under the grant that its yes activated and no other,
+//	         and waits with the reason while it can't. One that still asked is ended as restarted and its request taken
+//	         back. Both also hold for what `ur bridge public-tls` opened (tls_names_back.go)
 //
 // The names are kept in the component's sealed store, the ended ones up to a bound, so that the person sees what became
 // of them. Safe for concurrent use.
@@ -34,6 +36,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -102,10 +105,20 @@ type tlsNamesBackend interface {
 	rule(plan *tlsPublishPlan, now time.Time) (ruleId []byte, longest time.Duration, err error)
 	// The longest a name holds on the network's plan and in its first days, 0 for no bound beyond the rules'.
 	planLongest(ctx context.Context) time.Duration
+	// The same, and false while the plan can't be read.
+	planNow(ctx context.Context) (time.Duration, bool)
+	// This device's own grant grantId as the network's log has it, read to its end for this call: what it lets the plan's
+	// name be, nil while the network's rules don't let it, and ErrAclGrantEnded once it was taken back or is over. Any other
+	// error: not known now.
+	grantNow(ctx context.Context, plan *tlsPublishPlan, grantId []byte) (*TlsPublishGrant, error)
+	// Which start of the computer this is, empty where the OS doesn't say.
+	boot() string
 	// Whether another device of the network holds a grant for this very name.
 	heldElsewhere(plan *tlsPublishPlan, now time.Time) bool
 	// The same whatever this computer holds itself: one that a person approved for another device.
 	grantedElsewhere(plan *tlsPublishPlan, now time.Time) bool
+	// Whether this computer holds any grant for this very name.
+	granted(plan *tlsPublishPlan, now time.Time) bool
 	// Whether a grant is known not to stand any more.
 	grantGone(grantId []byte, now time.Time) bool
 	// Whether this computer holds the network's certificate already.
@@ -130,6 +143,13 @@ type tlsNameRow struct {
 	OwnTerms   string `json:"own_terms,omitempty"`
 	OwnAccount string `json:"own_account,omitempty"`
 	OwnSeen    bool   `json:"own_seen,omitempty"`
+	// What opens it again after a start, nil before the yes.
+	Back *tlsNameBack `json:"back,omitempty"`
+	// Why it is being ended, set before anything of it is: a start in between doesn't bring it back.
+	Ending string `json:"ending,omitempty"`
+	// `ur bridge public-tls` opened it: Key is its registration, and no program is bound to it. The publisher alone has it
+	// while it is open, and its row goes once it has ended and owes nothing.
+	Terminal bool `json:"terminal,omitempty"`
 }
 
 // The file whole.
@@ -146,6 +166,13 @@ type tlsNameHeld struct {
 	service *tlsNameService
 	ruleId  []byte
 	expires time.Duration
+	// It waits to come back after a start and the publisher holds its name for it, it is one of the terminal's
+	// (tlsNameRow.Terminal), or its program can't be told from another's any more.
+	back         bool
+	terminal     bool
+	unrecognized bool
+	// Set as it is over: its grant or its request is still to be ended.
+	owes bool
 
 	cancel context.CancelFunc
 	// closed once the request is filed or it is known why there is none, and once the name has ended
@@ -214,6 +241,7 @@ func newTlsNames(ctx context.Context, publisher *tlsPublisher, manager *TlsCertM
 	if args.Publish.RunOwn != nil {
 		names.runOrders(args.Publish.RunOwn)
 	}
+	names.bringBack()
 	return names
 }
 
@@ -226,8 +254,8 @@ func (self *tlsNames) runOrders(run func(ctx context.Context)) {
 	}()
 }
 
-// Opens the kept names over backend. None is open after a start: what was is ended, and what it still owes the network
-// is paid in the background.
+// Opens the kept names over backend. None is open after a start: what was is to come back (bringBack), what asked is
+// ended, and what an ended one still owes the network is paid in the background.
 func openTlsNames(ctx context.Context, publisher *tlsPublisher, backend tlsNamesBackend, store SidecarStore, clock Clock, log Logger) *tlsNames {
 	if clock == nil {
 		clock = &RealClock{}
@@ -241,13 +269,19 @@ func openTlsNames(ctx context.Context, publisher *tlsPublisher, backend tlsNames
 	}
 	owed := false
 	for _, row := range rows {
-		if row.State != TlsNameEnded {
-			row.State, row.Ended = TlsNameEnded, TlsNameEndRestarted
+		if row.comesBack() {
+			row.State, row.ApprovalId = TlsNameWaiting, nil
+			if row.Waits == "" {
+				row.Waits = TlsNameWaitsNetwork
+			}
+		} else if row.State != TlsNameEnded {
+			row.State, row.Ended = TlsNameEnded, cmp.Or(row.Ending, TlsNameEndRestarted)
 			row.OwedAsk, row.ApprovalId = row.ApprovalId, nil
 		}
 		owed = owed || row.owes()
 	}
 	self.rows = rows
+	publisher.keeper = self
 	if len(rows) != 0 {
 		self.writeWithLock()
 	}
@@ -321,6 +355,7 @@ func (self *tlsNames) change(key string, edit func(row *tlsNameRow)) {
 	for _, row := range self.rows {
 		if row.Key == key {
 			edit(row)
+			self.rows = slices.DeleteFunc(slices.Clone(self.rows), (*tlsNameRow).paid)
 			if err := self.writeWithLock(); err != nil {
 				self.logf("[tls]a public name is not kept: %s", err)
 			}
@@ -342,7 +377,8 @@ func (self *tlsNames) row(key string) *tlsNameRow {
 	return nil
 }
 
-// Ends every name's work, as the component closes. What was open or asked is ended at the next start.
+// Ends every name's work, as the component closes. What was open comes back at the next start, and what asked is ended
+// there.
 func (self *tlsNames) close() {
 	if self == nil {
 		return
@@ -422,7 +458,7 @@ func (self *tlsNames) asks(host string) bool {
 
 // asks, for a caller that holds stateLock.
 func (self *tlsNames) asksWithLock(host string) bool {
-	return slices.ContainsFunc(self.rows, func(row *tlsNameRow) bool { return row.State != TlsNameEnded && row.NameHost == host })
+	return slices.ContainsFunc(self.rows, func(row *tlsNameRow) bool { return row.State != TlsNameEnded && row.registration() == tlsNameOf(host) })
 }
 
 // The registration of a host at the port every name of an app's has.
@@ -630,6 +666,7 @@ func (self *tlsNames) publish(ctx context.Context, params *TlsNamePublishParams)
 	held.settings.progress = func(result *TlsPublishResult, certified bool) {
 		self.change(held.key, func(row *tlsNameRow) {
 			row.State, row.ApprovalId, row.GrantId = TlsNameOpening, nil, slices.Clone(result.GrantId)
+			row.Back = self.backOf(held)
 		})
 		held.file()
 	}
@@ -718,6 +755,10 @@ func (self *tlsNames) open(ctx context.Context, held *tlsNameHeld) string {
 	for unconfirmedCount := 0; ; {
 		result, err := self.publisher.publish(ctx, &settings)
 		if err == nil {
+			// the certificate took its time: nothing else may have come onto the port meanwhile
+			if end := self.differs(ctx, held, false); end != "" {
+				return end
+			}
 			return self.hold(ctx, held, result)
 		}
 		if ctx.Err() != nil {
@@ -832,7 +873,7 @@ func (self *tlsNames) differs(ctx context.Context, held *tlsNameHeld, rules bool
 	return ""
 }
 
-// Holds an open name until its time or its stop.
+// Holds an open name until its time or its stop, once its port was looked at.
 func (self *tlsNames) hold(ctx context.Context, held *tlsNameHeld, result *TlsPublishResult) string {
 	reads := make(chan struct{}, 1)
 	defer self.backend.servicesRead(func() {
@@ -841,16 +882,14 @@ func (self *tlsNames) hold(ctx context.Context, held *tlsNameHeld, result *TlsPu
 		default:
 		}
 	})()
-	// the certificate took its time: nothing else may have come onto the port meanwhile
-	if end := self.differs(ctx, held, false); end != "" {
-		return end
-	}
 	self.change(held.key, func(row *tlsNameRow) {
 		row.State, row.ApprovalId, row.GrantId, row.Url = TlsNameOpen, nil, slices.Clone(result.GrantId), result.Url
+		row.Host, row.Waits, row.Limit = result.ServerNames[0], "", nil
 		if !result.Expires.IsZero() {
 			row.UntilMs = result.Expires.UnixMilli()
 		}
 	})
+	self.publishChanged(result.Name)
 	plan, err := newTlsPublishPlan(&TlsPublishSettings{Host: held.settings.Host, Target: held.settings.Target, Audience: held.settings.Audience})
 	if err != nil {
 		return TlsNameEndFailed
@@ -868,17 +907,25 @@ func (self *tlsNames) hold(ctx context.Context, held *tlsNameHeld, result *TlsPu
 			<-over
 		}()
 	}
-	unnamed := false
+	unnamed, stood := false, []byte(nil)
 	for {
 		if self.backend.grantedElsewhere(plan, self.clock.Now()) {
 			return TlsNameEndTaken
 		}
 		until := held.settings.ExpiresAt
-		if live := self.publisher.lives()[tlsNameOf(held.settings.Host)]; live == nil {
+		live := self.publisher.lives()[tlsNameOf(held.settings.Host)]
+		if live == nil {
 			return TlsNameEndStopped
 		} else if !live.result.Expires.IsZero() {
 			// who may open it was changed, under a grant of its own
 			until = live.result.Expires
+		}
+		// a grant that this computer hasn't read yet is none that was taken back
+		if now := self.clock.Now(); !self.backend.grantGone(live.result.GrantId, now) {
+			stood = live.result.GrantId
+		} else if bytes.Equal(stood, live.result.GrantId) && !self.backend.granted(plan, now) {
+			// taken back elsewhere, and not for one of its own that says anew who may open it: nobody gets in any more
+			return TlsNameEndStopped
 		}
 		left := until.Sub(self.clock.Now())
 		if left <= 0 {
@@ -954,7 +1001,7 @@ func (self *tlsNames) heldOf(host string) *tlsNameHeld {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, held := range self.held {
-		if held.settings.Host == host {
+		if held.settings.Host == host && !held.terminal {
 			return held
 		}
 	}
@@ -965,15 +1012,19 @@ func (self *tlsNames) heldOf(host string) *tlsNameHeld {
 func (self *tlsNames) settle(held *tlsNameHeld, end string) {
 	ctx, cancel := context.WithTimeout(self.ctx, tlsNamesEndTimeout)
 	defer cancel()
+	self.change(held.key, func(row *tlsNameRow) { row.Ending = end })
 	row := self.row(held.key)
-	grantId := row.GrantId
-	if live := self.publisher.lives()[tlsNameOf(held.settings.Host)]; live != nil {
+	name, grantId := row.registration(), row.GrantId
+	if live := self.publisher.lives()[name]; live != nil {
 		// its grant is the one that stands, also after who may open it was changed
 		grantId = live.result.GrantId
-		if err := self.publisher.unpublish(ctx, held.settings.Host, 443, SidecarActUnconfirmed); err == nil || errors.Is(err, ErrTlsPublishAbsent) {
+		if err := self.publisher.unpublish(ctx, held.settings.Host, live.port, SidecarActUnconfirmed); err == nil || errors.Is(err, ErrTlsPublishAbsent) {
 			grantId = nil
 		}
 	} else {
+		if held.back {
+			self.publisher.free(name)
+		}
 		if len(grantId) == 0 {
 			// a use whose answer was lost may have activated one
 			grantId = self.publisher.priorGrant(held.settings)
@@ -992,7 +1043,18 @@ func (self *tlsNames) settle(held *tlsNameHeld, end string) {
 	self.change(held.key, func(row *tlsNameRow) {
 		delete(self.held, held.key)
 		row.State, row.Ended, row.ApprovalId, row.GrantId, row.OwedAsk = TlsNameEnded, end, nil, grantId, owedAsk
+		row.Waits, row.Ending, row.Back = "", "", nil
+		if row.Terminal {
+			row.endTerminal(end)
+		}
 	})
+	func() {
+		// a row of the terminal's has another key by now
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.held, held.key)
+	}()
+	held.owes = owes
 	close(held.over)
 	if owes {
 		self.repay()
@@ -1071,8 +1133,16 @@ func (self *tlsNames) list() *TlsNames {
 		live = self.publisher.lives()
 		for _, row := range self.rows {
 			name := row.TlsName
-			if publish := live[tlsNameOf(row.NameHost)]; row.State != TlsNameEnded {
-				delete(live, tlsNameOf(row.NameHost))
+			if row.Terminal && row.State != TlsNameWaiting {
+				// open, it is among the live ones below
+				continue
+			}
+			if row.State == TlsNameWaiting {
+				// who may open it was changed since it was given
+				name.Audience = row.Back.Audience
+			}
+			if publish := live[row.registration()]; row.State != TlsNameEnded {
+				delete(live, row.registration())
 				if row.State == TlsNameOpen && publish == nil {
 					// ended at the terminal, unless it is being taken down for a reason of its own
 					name.State, name.Ended = TlsNameEnded, TlsNameEndStopped
@@ -1129,7 +1199,7 @@ func (self *tlsNames) stop(ctx context.Context, key string) (*TlsNamePublished, 
 		if err != nil {
 			return nil, err
 		}
-		return &TlsNamePublished{}, self.publisher.unpublish(ctx, host, port, SidecarActUnconfirmed)
+		return &TlsNamePublished{}, self.unpublish(ctx, self.publisher, host, port, SidecarActUnconfirmed)
 	}
 	held := func() *tlsNameHeld {
 		self.stateLock.Lock()
@@ -1137,13 +1207,8 @@ func (self *tlsNames) stop(ctx context.Context, key string) (*TlsNamePublished, 
 		return self.held[key]
 	}()
 	if held != nil {
-		held.stop(TlsNameEndStopped)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-self.ctx.Done():
-			return nil, ErrTlsPublishUnavailable
-		case <-held.over:
+		if err := self.stopHeld(ctx, held); err != nil {
+			return nil, err
 		}
 	}
 	name := self.shown(key)
@@ -1151,6 +1216,19 @@ func (self *tlsNames) stop(ctx context.Context, key string) (*TlsNamePublished, 
 		return nil, ErrTlsPublishAbsent
 	}
 	return &TlsNamePublished{Name: name}, nil
+}
+
+// Stops held for the person and waits until it is over.
+func (self *tlsNames) stopHeld(ctx context.Context, held *tlsNameHeld) error {
+	held.stop(TlsNameEndStopped)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-self.ctx.Done():
+		return ErrTlsPublishUnavailable
+	case <-held.over:
+		return nil
+	}
 }
 
 // Makes the link of an open name anew, which ends the one before. It needs no approval: the person said yes to whoever

@@ -29,7 +29,11 @@
 //	                                          ends, with everyone who came by it
 //	ur bridge public-tls --stop <host>        ends the publish and revokes the grant its approval activated
 //	ur bridge public-tls --status             lists this device's publishes, each with its audience, routes, open
-//	                                          routes and visitors pay, its certificates and its CT watch
+//	                                          routes and visitors pay, its certificates and its CT watch, and first
+//	                                          those that wait to come back, each with why
+//
+// The publish belongs to the daemon and not to the command, so it comes back by itself each time ur runs again on this
+// computer, until its grant ends or --stop. While it can't, --status says why, and --stop ends it too.
 //
 // Without an active approved grant the command prints the approval prompt and waits, asking the daemon again until the
 // decision lands or the wait runs out (§16.6), as expose and forward do. On a publish it prints the URL, for a raw
@@ -527,6 +531,9 @@ func runUrBridgePublicTlsPublish(ctx context.Context, cli *urCli, params *sideca
 	} else if reply.Publish.Audience == sidecar.TlsPublishAudienceLink && reply.Publish.AppMode == sidecar.TlsPublishAppModeHttp {
 		cli.printf("warning: no link could be made, so nobody gets in yet: ur bridge public-tls --new-link %s makes one\n", params.Host)
 	}
+	if reply.Publish.GrantId != "" {
+		cli.printf("it comes back by itself each time ur runs again here; ur install-daemon starts ur with the computer\n")
+	}
 	cli.printf("ur bridge public-tls --stop %s ends it\n", params.Host)
 	return nil
 }
@@ -753,13 +760,37 @@ func runUrBridgePublicTlsStop(ctx context.Context, cli *urCli, params *sidecar.D
 	return nil
 }
 
+// Why a name isn't open yet, and what opens it.
+func urBridgePublicTlsWaits(waits string, port int) string {
+	switch waits {
+	case sidecar.TlsNameWaitsNetwork:
+		return "ur hasn't read the network's rules since it started. It opens by itself after that"
+	case sidecar.TlsNameWaitsPortClosed:
+		return fmt.Sprintf("nothing listens on port %d. It opens by itself once its program does", port)
+	case sidecar.TlsNameWaitsChanged:
+		return fmt.Sprintf("port %d has another program than the one you approved, or one that ur can't tell from it. To give the name to this one, stop it and publish again", port)
+	case sidecar.TlsNameWaitsPlan:
+		return "the network's plan doesn't let it be open now. It opens by itself once the plan does"
+	case sidecar.TlsNameWaitsRules:
+		return "the network's rules don't let it be open now. It opens by itself once they do"
+	case sidecar.TlsNameWaitsTaken:
+		return "another device has the name. It opens by itself once the name is free"
+	case sidecar.TlsNameWaitsCertificate:
+		return "it has no certificate yet. ur tries again by itself"
+	}
+	return "it couldn't be opened yet. ur tries again by itself"
+}
+
 func runUrBridgePublicTlsStatus(ctx context.Context, cli *urCli, network string) error {
 	reply := &sidecar.DaemonTlsStatusReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodTlsStatus, &sidecar.DaemonTlsStatusParams{Network: network}, false, reply); err != nil {
 		return err
 	}
-	if len(reply.Publishes) == 0 {
+	if len(reply.Publishes)+len(reply.Waiting) == 0 {
 		cli.printf("no publishes\n")
+	}
+	for _, name := range reply.Waiting {
+		cli.printf("waits      %s  %s\n", sidecar.HarnessSanitizeLine(name.ServerName), urBridgePublicTlsWaits(name.Waits, name.Port))
 	}
 	for _, publish := range reply.Publishes {
 		printUrBridgePublicTls(cli, publish)

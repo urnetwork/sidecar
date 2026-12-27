@@ -700,7 +700,9 @@ func (self *StandingApprovals) grants(selfId Id, engine func() (*AclEngine, erro
 					approval.NetworkId = state.shareRuleNetwork(rule)
 				}
 				approval.Id = standingApprovalId(approval.Kind, grantId)
-				approval.ExpiresMs = rule.expiresMs
+				if !AclGrantHasNoEnd(rule.expiresMs) {
+					approval.ExpiresMs = rule.expiresMs
+				}
 				// §8.8: the grant's subject, one who may approve it, or an admin
 				if !aclSignerAdmin(own) && !state.grantSubjectIs(rule, selfId) && !state.grantApprover(rule, own, now.UnixMilli()) {
 					if approval.AdminEnds = lets || !single; !approval.AdminEnds {
