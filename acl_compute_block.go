@@ -14,7 +14,8 @@
 //	                         UTC day or month or both, each a positive decimal in USD read exactly into nano-USD, more
 //	                         than nine places refused, never a float
 //	enclave_shapes           the shapes members may create
-//	search                   {enabled, modes, day_max}: §21's tool, its modes and the network's searches a UTC day
+//	search                   {enabled, modes, engines, day_max}: §21's tool, its modes, the engines that may read a question
+//	                         (decision 1498) and the network's searches a UTC day
 //	fetch                    {enabled, egress}: §22's tool, egress auto or exits with its exit
 //	calendar                 {enabled, egress}: §23's tools, egress auto, exits with its exit, or direct
 //	connect                  {enabled, services, generic, custom, egress}: §25's connections, egress as calendar's
@@ -72,7 +73,7 @@ type AclComputeBlockSettings struct {
 	// The most shapes `enclave_shapes` holds: 64, each at most 32 bytes.
 	ShapeMaxCount     int
 	ShapeMaxByteCount int
-	// The most modes search names: 16, each at most 32 bytes.
+	// The most modes search names, and the most engines: 16, each at most 32 bytes.
 	SearchModeMaxCount     int
 	SearchModeMaxByteCount int
 	// The most searches a UTC day `search.day_max` may set: 1,000,000.
@@ -255,6 +256,8 @@ type AclComputeSearch struct {
 	Enabled *bool
 	// Nil where left out: every mode.
 	Modes []string
+	// Nil where left out: every engine. As modes, every device holds its own searches to them.
+	Engines []string
 	// 0 where left out: the broker's default cap.
 	DayMax uint32
 }
@@ -719,7 +722,7 @@ func (self *aclPolicyReader) readComputeUsd(settings *AclComputeBlockSettings) (
 	return nanoUsd, nil
 }
 
-// search: {enabled, modes, day_max}.
+// search: {enabled, modes, engines, day_max}.
 func (self *aclPolicyReader) readComputeSearch(settings *AclComputeBlockSettings) (*AclComputeSearch, error) {
 	search := &AclComputeSearch{}
 	err := self.readFields(func(key string) func() error {
@@ -732,6 +735,11 @@ func (self *aclPolicyReader) readComputeSearch(settings *AclComputeBlockSettings
 		case "modes":
 			return func() (err error) {
 				search.Modes, err = self.readComputeNames(settings.SearchModeMaxCount, settings.SearchModeMaxByteCount, false, aclComputeSlug)
+				return err
+			}
+		case "engines":
+			return func() (err error) {
+				search.Engines, err = self.readComputeNames(settings.SearchModeMaxCount, settings.SearchModeMaxByteCount, false, aclComputeSlug)
 				return err
 			}
 		case "day_max":

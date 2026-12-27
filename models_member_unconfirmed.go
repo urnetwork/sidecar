@@ -192,6 +192,7 @@ var memberSettings = func() []*memberSetting {
 		{path: []string{harnessModelsKeyName, harnessModelsFieldAnySeller}, stricter: stricterSellers},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldMcpMail}, stricter: stricterFlag(false, true)},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldSignInMail}, stricter: stricterFlag(HarnessSignInMailWithhold, HarnessSignInMailWithhold)},
+		{path: []string{harnessModelsKeyName, harnessModelsFieldSearch}, stricter: stricterSearchEngine},
 		{path: []string{"harness", harnessCacheLongerKey}, floor: harnessModelsJson(HarnessCacheLongerOff), stricter: stricterFlag(HarnessCacheLongerOff, HarnessCacheLongerAuto)},
 		{path: []string{harnessDeadlineDefaultsKey}, stricter: stricterDeadlines},
 		{path: []string{computeDisclosureAckKeyCompute, computeDisclosureAckKeyDisclosures}, stricter: stricterAcknowledgments, isGrant: true, isBare: true},
@@ -802,6 +803,25 @@ func stricterFlag[T comparable](strict T, unset T) func(json.RawMessage, json.Ra
 		}
 		return b, true, nil
 	}
+}
+
+// The one engine of two choices, since the other leaves the question to any. Two engines have no stricter one.
+func stricterSearchEngine(a json.RawMessage, b json.RawMessage) (json.RawMessage, bool, error) {
+	wanted, err := harnessModelsFieldOf(harnessModelsFieldSearch, b)
+	if err != nil {
+		return a, true, err
+	}
+	held, err := harnessModelsFieldOf(harnessModelsFieldSearch, a)
+	if err != nil {
+		return a, true, err
+	}
+	switch {
+	case wanted.SearchEngine == "" || wanted.SearchEngine == held.SearchEngine:
+		return a, true, nil
+	case held.SearchEngine == "":
+		return b, true, nil
+	}
+	return nil, false, nil
 }
 
 // The tiers both have on. Two that share none have no stricter one, since one always stays on.

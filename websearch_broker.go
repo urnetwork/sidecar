@@ -27,6 +27,10 @@ const (
 	webSearchOutcomesPath  = "/v1/search/outcomes"
 )
 
+// search_off's reason where one engine alone is closed, by an operator, by the engine's gate or since the signer pays it
+// no more: the next engine may take over (websearch_engine.go). An identifier of the broker's refusals.
+const WebSearchReasonEngine = "engine"
+
 // The broker's admission of search authorizations, and its intake of outcomes. Safe for concurrent use.
 type WebSearchBroker interface {
 	// POST compute/v1/search/authorize: the sealed authorization, or the broker's refusal, a *ComputeServiceError.
