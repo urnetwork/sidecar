@@ -75,9 +75,9 @@ func (self *Daemon) RecoveryMethods() []*DaemonMethod {
 }
 
 // The first code of call's network without an unlock, where the core gives it (Sidecar.takeFirstRecoveryCode), the person
-// made the call and no prompt of this daemon's ever found a person here: a computer that could ask goes on asking.
+// made the call and no prompt ever found a person here: a computer that could ask goes on asking.
 func (self *Daemon) takeFirstRecoveryCode(ctx context.Context, call *DaemonCall) (done func(signed bool), ok bool) {
-	if call.Sidecar == nil || !call.Confirmed || self.sharedUnlockDesk().hasAsked() || !self.personCalls(ctx, call) {
+	if call.Sidecar == nil || !call.Confirmed || self.unlockEverAsked() || !self.personCalls(ctx, call) {
 		return nil, false
 	}
 	if done, ok = call.Sidecar.takeFirstRecoveryCode(); ok {
@@ -193,7 +193,7 @@ func askRecoveryCodeUnlock(ctx context.Context, call *DaemonCall) error {
 // The call's network as a prompt names it.
 func (self *DaemonCall) promptNetwork() string {
 	if self.Sidecar != nil {
-		if name := self.Sidecar.TokenNetworkName(); mailSecretLine(name) != "" {
+		if name := self.Sidecar.promptNetwork(); name != "" {
 			return name
 		}
 	}
