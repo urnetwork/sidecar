@@ -235,8 +235,7 @@ func TestAgentRequestSaysWhatItGives(t *testing.T) {
 	}
 }
 
-// A network with a device of a member that others may ask for, its agent_requests feature on or off. Only a test
-// implements the feature.
+// A network with a device of a member that others may ask for, its agent_requests feature on or off.
 func newTestAgentRequestNet(t *testing.T, on bool) *testEnclaveNet {
 	t.Helper()
 	testAgentRequestsImplemented(t)
@@ -367,10 +366,32 @@ func TestAgentRequestIsNeverForAWholeDevice(t *testing.T) {
 	testHarnessActivated(t, net, host.sidecarId, at)
 }
 
-// This release names the feature and does not implement it, so no network can turn it on.
-func TestAgentRequestFeatureIsNotImplemented(t *testing.T) {
-	if AuthFeaturesImplemented()&AuthFeatureAgentRequests != 0 {
-		t.Error("this build implements agent_requests, which its release must decide")
+// A new Team's people may ask each other for a session from its start, and only that session's person answers. Without the
+// feature the start's document has no such rule.
+func TestAgentRequestsAreATeamsFromItsStart(t *testing.T) {
+	if AuthFeaturesImplemented()&AuthFeatureAgentRequests == 0 {
+		t.Fatal("this build doesn't implement agent_requests")
+	}
+	asks := func(features AuthFeature) []*protocol.AclRequestRule {
+		t.Helper()
+		team := newAclTeamWorld(t, string(AclTeamStartDocumentFor(features)))
+		input := team.world.input()
+		input.AuthFeatures = features
+		rows, err := CompileAcl(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(rows.GetRequests(), func(rule *protocol.AclRequestRule) bool {
+			return !slices.Equal(rule.GetActions(), []uint32{uint32(protocol.AclAction_ACL_ACTION_SSH)})
+		})
+	}
+	if rules := asks(AuthFeaturesImplemented() &^ AuthFeatureAgentRequests); len(rules) != 0 {
+		t.Errorf("a team without the feature may ask for sessions: %v", rules)
+	}
+	rules := asks(AuthFeaturesImplemented())
+	owner := AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_DST_OWNER)
+	if len(rules) != 1 || len(rules[0].GetApproverAtoms()) != 1 || !bytes.Equal(rules[0].GetApproverAtoms()[0], owner.Bytes()) {
+		t.Fatalf("a new team's rule for sessions: %v", rules)
 	}
 }
 

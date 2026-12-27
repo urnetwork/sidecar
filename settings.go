@@ -640,10 +640,11 @@ type SidecarDirectorySettings struct {
 	// No release may have it on that doesn't read the notes of git_repository_unshown.go: it would announce, from one of
 	// the person's devices, what they kept from the team on another. None has had it on.
 	AnnounceUnasked bool
-	// Whether members ask each other for access through the directory (§16.11's requests). It is the one switch over
-	// asking, answering and the unattended filing of a team's first directory. False, the default until the owner turns
-	// it on: no full core starts the directory, no request is bound, and a new repo is offered to no team that has none.
-	// A repo is made all the same, and that the team isn't shown it is noted (git_repository_unshown.go).
+	// Whether members ask each other for access to a repository or a session through the directory (§16.11's requests).
+	// It is the one switch over asking, answering and the unattended filing of a team's first directory. True by default
+	// (owner decision 1490). While it is false no full core starts the directory, no request is bound, and a new repo is
+	// offered to no team that has none. A repo is made all the same, and that the team isn't shown it is noted
+	// (git_repository_unshown.go).
 	AccessRequests bool
 }
 
@@ -1496,6 +1497,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			RenewJitter:           5 * time.Minute,
 			PhoneLeaseRenewAge:    24 * time.Hour,
 			PhoneLeaseExpiry:      7 * 24 * time.Hour,
+			AccessRequests:        true,
 		},
 		Evs:     DefaultEvsSettings(),
 		Tls:     DefaultSidecarTlsSettings(),

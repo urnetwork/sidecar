@@ -368,6 +368,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				RenewJitter:           5 * time.Minute,
 				PhoneLeaseRenewAge:    24 * time.Hour,
 				PhoneLeaseExpiry:      7 * 24 * time.Hour,
+				AccessRequests:        true,
 			},
 		},
 	}
