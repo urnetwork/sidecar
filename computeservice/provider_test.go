@@ -88,6 +88,7 @@ func TestComputeProviderSlugCodesAreFixed(t *testing.T) {
 		{id: "parallel", code: 8, kind: ComputeProviderKindSearch, gate: "G-SRCH-parallel"},
 		{id: "gcp", code: 9, kind: ComputeProviderKindCloud, gate: ""},
 		{id: "aws", code: 10, kind: ComputeProviderKindCloud, gate: ""},
+		{id: "brave", code: 11, kind: ComputeProviderKindSearch, gate: "G-SRCH-brave"},
 	}
 	ids := ComputeProviderIds()
 	if len(ids) != len(want) {

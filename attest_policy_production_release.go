@@ -83,6 +83,8 @@ var computePolicyProductionApprovedIdentities = []string{
 	"aws",
 	// CO-27, CO-28, and decision 1235: web search under its published terms, with no agreement
 	"parallel",
+	// decision 1498: web search's default engine, under its published terms
+	"brave",
 }
 
 // This build's approved display identities, a copy.

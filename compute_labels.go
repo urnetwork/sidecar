@@ -279,6 +279,7 @@ var computeProviderSlugs = map[int16]string{
 	8:  "parallel",
 	9:  "gcp",
 	10: "aws",
+	11: "brave",
 }
 
 // One read of every source, which names one view.

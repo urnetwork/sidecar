@@ -440,7 +440,7 @@ func newComputeFixture(t testing.TB, options *computeFixtureOptions) *computeFix
 		testAdmissionChecks: options.admissionChecks,
 		testCatalogStore:    options.catalogStore,
 		testAbuseHoldStore:  self.abuseHolds,
-		testSearch:          &computeSearchTestDeps{flags: self.searchFlags},
+		testSearch:          &computeSearchTestDeps{flags: self.searchFlags, providers: testSearchEnginesOpen},
 		testNoSales:         true,
 	}
 	if options.editDeps != nil {

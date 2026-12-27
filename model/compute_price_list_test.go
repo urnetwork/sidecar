@@ -126,7 +126,7 @@ func TestComputePriceListFollowsTheTable(t *testing.T) {
 	rows := testPriceListTable()
 	list, err := ComputePriceListOf(&ComputePriceListArgs{
 		Catalog:        testPriceListCatalog(rows),
-		SearchNanoUsd:  12_000_000,
+		SearchNanoUsd:  map[string]int64{"parallel": 12_000_000, "brave": 6_000_000, "another": 90_000_000},
 		CommunityBuild: testPriceListCommunity(rows),
 	})
 	if err != nil {
@@ -135,6 +135,11 @@ func TestComputePriceListFollowsTheTable(t *testing.T) {
 	if list.CatalogVersion != 7 || list.PublishedTimeMs != 1_765_843_200_000 || list.TokenCount != 10_000_000 ||
 		list.MarkupNumerator != 6 || list.MarkupDenominator != 5 || list.SearchNanoUsd != 12_000_000 {
 		t.Fatalf("the list's header: %+v", list)
+	}
+	// each engine this build knows, the default first
+	if len(list.Searches) != 2 || *list.Searches[0] != (ComputePriceListSearch{Engine: "brave", NanoUsd: 6_000_000}) ||
+		*list.Searches[1] != (ComputePriceListSearch{Engine: "parallel", NanoUsd: 12_000_000}) {
+		t.Fatalf("the searches' prices: %+v", list.Searches)
 	}
 	if len(list.Models) != len(rows) {
 		t.Fatalf("%d models, want the table's %d (the direct model left out)", len(list.Models), len(rows))
@@ -315,7 +320,7 @@ func TestComputePriceListEnclavesAtTheCheapestOffer(t *testing.T) {
 	if len(list.Enclaves) != 2 || list.Enclaves[0].ShapeId != "cpu-2" || list.Enclaves[1].ShapeId != "cpu-4" {
 		t.Errorf("rows without cpu-1 and cpu-2s offered: %+v", list.Enclaves)
 	}
-	if len(list.Models) != 0 || list.SearchNanoUsd != 0 {
+	if len(list.Models) != 0 || list.SearchNanoUsd != 0 || len(list.Searches) != 0 {
 		t.Errorf("a catalog with no models or search listed some: %+v", list)
 	}
 }
@@ -398,7 +403,7 @@ func TestComputePriceListPlansCreditsAndStorageFromTheLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"catalog_version", "published_time_ms", "markup_numerator", "markup_denominator", "token_count",
-		"enclaves", "models", "search_nano_usd", "plans", "credits", "paygo", "storage_gb_month_nano_usd"} {
+		"enclaves", "models", "search_nano_usd", "searches", "plans", "credits", "paygo", "storage_gb_month_nano_usd"} {
 		if _, found := fields[name]; !found {
 			t.Errorf("the list's JSON has no %s: %s", name, encoded)
 		}

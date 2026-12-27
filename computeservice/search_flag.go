@@ -52,7 +52,8 @@ const (
 	ComputeSearchOffReasonQuery = "query"
 	// A sanctions record suspends the network's search until reviewed.
 	ComputeSearchOffReasonReview = "review"
-	// The signed policy carries no search line, or the catalog version lists no search: before G-SRCH-parallel.
+	// The signed policy carries no search line, or the catalog version lists no search. One engine closed alone is
+	// sidecar.WebSearchReasonEngine (search_engines.go).
 	ComputeSearchOffReasonPolicyLine = "policy_line"
 )
 
