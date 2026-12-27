@@ -145,6 +145,46 @@ func TestAnEarlierStayFreesNothing(t *testing.T) {
 	}
 }
 
+// The part's store never answers again. What it can't have opened is in use at its source again; what it may have opened
+// stays closed there, whole, until the store in use has it.
+func TestAPartWhoseStoreIsSilentEnds(t *testing.T) {
+	for kill, want := range map[sidecar.StorageMigrateBarrier]protocol.EvsRepoState{
+		storagePartKillArrival:                protocol.EvsRepoState_EVS_REPO_ACTIVE,
+		sidecar.StorageMigrateBarrierFinal:    protocol.EvsRepoState_EVS_REPO_ACTIVE,
+		sidecar.StorageMigrateBarrierActivate: protocol.EvsRepoState_EVS_REPO_MOVING,
+	} {
+		func() {
+			defer nameTestCase(t, "stopped at "+string(kill))()
+			world := newPartWorld(t, false)
+			if kill == storagePartKillArrival {
+				world.arriveError = errors.New("the other store answers nothing")
+			}
+			engine := world.stoppedPart(kill)
+			stores := world.partStores(world.destinationStore())
+			stores.To = nil
+			err := engine.SettlePart(world.ctx, NewFakeStore().Root(), world.migrationId, stores, func(sidecar.Id) bool { return true })
+			if ended := want == protocol.EvsRepoState_EVS_REPO_ACTIVE; (err == nil) != ended {
+				t.Fatalf("the part's end: %v", err)
+			}
+			if state := world.repoState(world.source); state != want {
+				t.Fatalf("the source is %s, wanted %s", state, want)
+			}
+		}()
+	}
+}
+
+// A repo that is deleted while its part has it closed is open at its source after the part, where the store then deletes it.
+func TestAPartOpensWhatWasDeletedMeanwhile(t *testing.T) {
+	world := newPartWorld(t, false)
+	engine := world.stoppedPart(sidecar.StorageMigrateBarrierActivate)
+	if err := engine.SettlePart(world.ctx, NewFakeStore().Root(), world.migrationId, world.partStores(world.destinationStore()), func(sidecar.Id) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		t.Fatalf("the source is %s", state)
+	}
+}
+
 // Another device of the person's finds the repo that the first one closed, from each step, once a day has gone by, and goes
 // on with it under the same id. Before that day it leaves it alone, and one whose record it has itself.
 func TestAnotherDeviceFindsAPartFromEveryStep(t *testing.T) {

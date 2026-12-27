@@ -9,6 +9,9 @@
 //	          once it is open there. As long as nobody says that, it stays closed at its source, which has it whole
 //	back      every other repo opens at its source again. "Moved" at the other store alone frees nothing: it may be from an
 //	          earlier stay there, or from the copy that was given up
+//	silent    a store that never answers again keeps no repo closed whose copy wasn't proven, since no store opened that one.
+//	          Not where the store in use has the repo open, by another device of the person's
+//	deleted   a repo that was deleted meanwhile opens at its source too, whose store deletes what is open and no other
 
 package sidecar
 
@@ -25,7 +28,8 @@ import (
 // The stores that a part is judged by, with this device's clients.
 type StoragePartStores struct {
 	From *EvsClient
-	To   *EvsClient
+	// nil where it can't be reached at all
+	To *EvsClient
 	// The network's store by now.
 	InUse *EvsClient
 }
@@ -111,7 +115,7 @@ func LookAtStoragePart(ctx context.Context, stores *StoragePartStores, mine []*S
 }
 
 // Ends the part, with each of its repos in use at one place (the file header), then forgets it and what was copied here.
-// stands says whether the network's log still has a repo: a deleted one is left to its stores.
+// stands says whether the network's log still has a repo.
 func (self *StorageMigrationEngine) SettlePart(ctx context.Context, mirrors SidecarStore, migrationId Id, stores *StoragePartStores, stands func(repoId Id) bool) error {
 	release, err := self.claimRun(migrationId)
 	if err != nil {
@@ -124,10 +128,10 @@ func (self *StorageMigrationEngine) SettlePart(ctx context.Context, mirrors Side
 		return err
 	}
 	for _, repo := range part.Repos {
-		if repo.Finished() || !stands(repo.RepoId) {
+		if repo.Finished() {
 			continue
 		}
-		if err := settlePartRepo(ctx, part, repo, stores); err != nil {
+		if err := settlePartRepo(ctx, part, repo, stores, stands(repo.RepoId)); err != nil {
 			return fmt.Errorf("repo %s: %w", repo.RepoId, err)
 		}
 	}
@@ -143,7 +147,7 @@ func (self *StorageMigrationEngine) SettlePart(ctx context.Context, mirrors Side
 	return self.forget(migrationId)
 }
 
-func settlePartRepo(ctx context.Context, part *SidecarMigration, repo *SidecarMigrationRepo, stores *StoragePartStores) error {
+func settlePartRepo(ctx context.Context, part *SidecarMigration, repo *SidecarMigrationRepo, stores *StoragePartStores, stands bool) error {
 	here, object, err := storagePartStandingAt(ctx, stores.From, repo.RepoId)
 	if err != nil {
 		if !repo.partClosed() {
@@ -158,35 +162,46 @@ func settlePartRepo(ctx context.Context, part *SidecarMigration, repo *SidecarMi
 	free := func() error {
 		return storageMigrateMove(ctx, stores.From, part.MigrationId, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED, storageMigrateStoreMode(part.Destination.Mode))
 	}
-	givenUp := storageMigrateMove(ctx, stores.To, repo.arrivesUnder(part.MigrationId), repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED,
-		storageMigrateStoreMode(part.Source.Mode))
-	if givenUp != nil && !storageUpgradeNoRepo(givenUp) {
-		if ctx.Err() != nil || StoreUnanswered(givenUp) {
-			return givenUp
-		}
-		there, _, err := storagePartStandingAt(ctx, stores.To, repo.RepoId)
-		if err != nil {
+	open := func() error {
+		return storageMigrateMove(ctx, stores.From, part.MigrationId, repo.RepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED)
+	}
+	givenUp := ErrStorageStoreUnreachable
+	if stores.To != nil {
+		givenUp = storageMigrateMove(ctx, stores.To, repo.arrivesUnder(part.MigrationId), repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED,
+			storageMigrateStoreMode(part.Source.Mode))
+	}
+	if givenUp == nil || storageUpgradeNoRepo(givenUp) || !stands {
+		return open()
+	}
+	if ctx.Err() != nil {
+		return givenUp
+	}
+	verified, silent, there := repo.Step == SidecarMigrationStepVerified, errors.Is(givenUp, ErrStorageStoreUnreachable) || StoreUnanswered(givenUp), storagePartAbsent
+	if !silent {
+		if there, _, err = storagePartStandingAt(ctx, stores.To, repo.RepoId); err != nil {
 			return errors.Join(givenUp, err)
 		}
-		if repo.Step == SidecarMigrationStepVerified {
-			switch there {
-			case storagePartOpen:
-				return free()
-			case storagePartClosed, storagePartGone:
-				next, _, err := storagePartStandingAt(ctx, stores.InUse, repo.RepoId)
-				if err != nil {
-					return err
-				}
-				if next != storagePartOpen {
-					return errStoragePartUnsaid
-				}
-				return free()
-			}
+		switch {
+		case !verified:
+			return open()
+		case there == storagePartOpen:
+			return free()
+		case there != storagePartClosed && there != storagePartGone:
+			return open()
 		}
 	}
-	return storageMigrateMove(ctx, stores.From, part.MigrationId, repo.RepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED)
+	next, _, err := storagePartStandingAt(ctx, stores.InUse, repo.RepoId)
+	switch {
+	case err != nil:
+		return err
+	case verified && next == storagePartOpen:
+		return free()
+	case !verified && next != storagePartOpen:
+		return open()
+	}
+	return errors.Join(errStoragePartUnsaid, givenUp)
 }
 
-// A repo that was open at the part's store has gone on, and the store in use doesn't have it open: it stays closed at its
-// source until one of them has.
+// No store says that it has the repo open whose copy was proven, or the one in use has it by another device's part: it stays
+// closed at its source, which has it whole.
 var errStoragePartUnsaid = fmt.Errorf("%w: no store says that it has the folder open", errStorageMigrateRetryPending)
