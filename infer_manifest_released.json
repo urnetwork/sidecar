@@ -8,5 +8,8 @@
   {"byte_count":22326072,"index_sha256":"99377ee541b1cc25aca6666c32bc67d656cd9590e06a49a0d9f8ecee7fe81dfd","name":"onnxruntime-1.23.2-linux-amd64.so","sha256":"13ab8084954fa4a47c777880180b90810d6020f021441395712b48a75b74c68b"},
   {"byte_count":18693384,"index_sha256":"8577a9eab498eeafc0082cbe9cd85800bb5a77875283228f86cc43a6db8079c2","name":"onnxruntime-1.23.2-linux-arm64.so","sha256":"648ffa64fbe027ae27139109410900cf776a030dec2dbbac51053318cc44c286"},
   {"byte_count":14186016,"index_sha256":"205493af4495cfd67348a0e582873a30ee230d0a6c918bbc140a4712bf57e117","name":"onnxruntime-1.23.2-windows-amd64.dll","sha256":"dec964ab1ee36cc9b0ae247d13b376627992fc57dec0454354017ab8fd84f1ea"},
-  {"byte_count":14868512,"index_sha256":"2b75f290e293f0fed3b2c9de412034e3e33debeef9b4123c55dcd310c94c86cd","name":"onnxruntime-1.23.2-windows-arm64.dll","sha256":"99a11bb077f723a81d100fd98099f332e4178bbb7025ac10fd40699a0b82c2f0"}
+  {"byte_count":14868512,"index_sha256":"2b75f290e293f0fed3b2c9de412034e3e33debeef9b4123c55dcd310c94c86cd","name":"onnxruntime-1.23.2-windows-arm64.dll","sha256":"99a11bb077f723a81d100fd98099f332e4178bbb7025ac10fd40699a0b82c2f0"},
+  {"byte_count":268409234,"index_sha256":"40dd08cf14cb4244e76a5ce364f58d964647d1b475241c4528fbb151cc424305","name":"prompt-injection-guard-small-2.7.2-int8.onnx","sha256":"5e4511b71f5010358ea714c3dd829187f3c11f3dbbf7f59bf5746b74ed804ef7"},
+  {"byte_count":4236937,"index_sha256":"2e211776efb7fe488167bba3c4a92e59aa51231da9e7a1255193e64e641fc289","name":"prompt-injection-guard.vocabulary","sha256":"6c0aaba667d6445f544ca4cae2e6466c771c00d203158a15da9ee4526ea3b2f0"},
+  {"byte_count":641125912,"index_sha256":"256240db16aa1b70d7aba9e71a519e86419baa9fe7b7aa380579f26cf49d0a1b","name":"prompt-injection-guard-base-2.3-int8.onnx","sha256":"2a54630d9292ab0b08f9bceebae997aff1247440128957323af6f4a83f147d59"}
 ]

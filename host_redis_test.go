@@ -96,14 +96,6 @@ type (
 		HashDelete(ctx context.Context, key string, fields []string) error
 		RunScript(ctx context.Context, script *RedisScript, keys []string, args []string) (*RedisReply, error)
 	}
-	// §10.6: {gka_<group_id>} acks, written at most daily, read by the reconciler.
-	gkmAckRedisConsumer interface {
-		HashSet(ctx context.Context, key string, fieldValues map[string][]byte) error
-		HashGet(ctx context.Context, key string, field string) ([]byte, bool, error)
-		HashGetAll(ctx context.Context, key string) (map[string][]byte, error)
-		Expire(ctx context.Context, key string, ttl time.Duration) (bool, error)
-		Delete(ctx context.Context, keys []string) error
-	}
 	// §4.5: cas, incr, and keyspace events only through the shared subscriber.
 	leaseRedisConsumer interface {
 		CompareAndSet(ctx context.Context, key string, expected []byte, value []byte, ttl time.Duration) (bool, error)
@@ -118,7 +110,6 @@ var (
 	_ wakeSenderRedisConsumer = Redis(nil)
 	_ onceOnlyRedisConsumer   = Redis(nil)
 	_ socketsRedisConsumer    = Redis(nil)
-	_ gkmAckRedisConsumer     = Redis(nil)
 	_ leaseRedisConsumer      = Redis(nil)
 )
 

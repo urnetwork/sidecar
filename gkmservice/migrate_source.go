@@ -15,7 +15,7 @@
 //
 // A group is the repo's as POST has it: one of the repo's forms names it and its owner marker names the repo. Every
 // body is ciphertext or a signed object, so gkm stays keyless (I-1), and it is what the store's own export gives the
-// device that holds a store. No KeyPackage, ReaderKey or Welcome is served (QD-1547).
+// device that holds a store. No ReaderKey is served (QD-1547).
 
 package gkmservice
 

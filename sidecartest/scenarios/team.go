@@ -7,24 +7,25 @@
 //     the granting device the log names, while a stranger's and a non-admin's MemberAdmit are refused by api and
 //     every reader, a malicious api's append of either refused at its position); ACL's adds only for readers
 //     (fault.AclMemberAddsOnlyForReaders); KEYS's key part (gkmschedule.FsKeysScheduleDirectoryMemberAdd: the granting
-//     device commits the joining device's Add in the directory group and writes the first wrap of one with no
-//     KeyPackage, and wraps to no device that does not read the directory); and a directory flow of its own whose
-//     devices' names are canaries, the joiner taking its Welcome.
+//     device writes the joining devices' first wraps in the directory group at once, and wraps to no device that does
+//     not read the directory); and a directory flow of its own whose devices' names are canaries, the joiner opening
+//     its first wrap.
 //   - S4b: TEAM's member removal statements (fault.TeamMemberRevokeStatements: TEAM-M6-11's plan, an Admin's lone
 //     MemberRevoke of a member outside the AdminSet revoking, masking and unseating every device of the member at its
 //     position at every reader, its tagged agent kept, a non-admin's MemberRevoke refused); ACL's every right dropped
 //     (fault.AclMemberRemovalDropsEveryRight); KEYS's key part (gkmschedule.FsKeysScheduleDirectoryMemberRemoval: one
-//     commit of the member's Removes, a rotation reaching leaves and wrapped readers and no device of the removed
-//     member); and a directory flow of its own whose devices' names are canaries, the removed member's devices reaching
-//     no generation past the removal.
+//     rotation past the member's devices, reaching every reader that stays and no device of the removed member); and a
+//     directory flow of its own whose devices' names are canaries, the removed member's devices reaching no generation
+//     past the removal.
 //
-// Each runs under sidecar_testhooks whole, every key the MLS subset hooks searched for in every store. The revocation
+// Each runs under sidecar_testhooks whole, every key the core hooks searched for in every store. The revocation
 // suite's member form, S4's other half, runs on its own (fault's TestRevocationSuiteMemberForm), since the suite builds
 // a Net of its own for each check.
 
 package scenarios
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"testing"
@@ -74,21 +75,25 @@ func S3b(t testing.TB) *sidecartest.Scenario {
 	return &sidecartest.Scenario{Id: "S3b", Run: func(ctx context.Context, run *sidecartest.ScenarioRun) error {
 		newWorld := gkmWorlds(t, run)
 
-		// a directory flow whose devices' names are canaries: the admin's device adds a joining member's device, which
-		// joins from its Welcome
+		// a directory flow whose devices' names are canaries: the admin's device lets a joining member's device in, which
+		// opens the first wrap written to it
 		world := newWorld(protocol.RepoKind_REPO_KIND_DIRECTORY)
 		admin := world.AddMember(run.CanaryText("a device name"), false)
-		joining := world.AddMemberOf(world.NewMember(), run.CanaryText("a device name"))
-		world.Grant(true, admin, joining)
+		world.Grant(true, admin)
 		world.Admin(admin)
 		world.Advance()
 		world.Publish()
-		world.Create(admin)
-		world.AddPending(admin)
-		if _, err := joining.Client.JoinWelcomes(world.Ctx); err != nil {
-			t.Fatalf("the joining device's join: %v", err)
+		created := world.Create(admin)
+		joining := world.AddMemberOf(world.NewMember(), run.CanaryText("a device name"))
+		world.Grant(true, joining)
+		world.Advance()
+		world.Publish()
+		world.DeliverPending(admin)
+		if held, err := joining.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil {
+			t.Fatalf("the joining device's first key: %v", err)
+		} else if !bytes.Equal(held.Commitment(), created.Commitment()) {
+			t.Errorf("the joining device holds generation %d, not the one the admin made", held.Generation())
 		}
-		world.AgreeOnEpoch(admin, joining)
 
 		// directory-add-and-first-wrap
 		gkmschedule.FsKeysScheduleDirectoryMemberAdd(t, newWorld)
@@ -105,7 +110,7 @@ func S4b(t testing.TB) *sidecartest.Scenario {
 		newWorld := gkmWorlds(t, run)
 
 		// a directory flow whose devices' names are canaries: a member whose devices read the directory is removed,
-		// and the signer's commit and rotation leave both of its devices reaching nothing past the generation they held
+		// and the signer's rotation leaves both of its devices reaching nothing past the generation they held
 		world := newWorld(protocol.RepoKind_REPO_KIND_DIRECTORY)
 		admin := world.AddMember(run.CanaryText("a device name"), false)
 		leaving := world.NewMember()
@@ -116,7 +121,7 @@ func S4b(t testing.TB) *sidecartest.Scenario {
 		world.Advance()
 		world.Publish()
 		world.Create(admin)
-		world.AddPending(admin)
+		world.DeliverPending(admin)
 		world.RevokeMember(leaving)
 		world.VoidTokens(x)
 		world.VoidTokens(y)

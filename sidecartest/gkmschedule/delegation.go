@@ -1,7 +1,7 @@
 package gkmschedule
 
 // FS-18's Delegation cases on T2 and FS-102's key legs on T2 and T3 (KEYS-M2-28; D-KEYS-16, I-15, FI-3, FI-4; §10.5's
-// covered row and its table, owner decision 114), on the real subset against gkmservice's engine, with evs's gate off
+// covered row and its table, owner decision 114), against gkmservice's engine, with evs's gate off
 // (D-TEST-6), so what holds is the writers' own rule and gkm's: a Delegation D admits agents, which read the repo
 // through D's DelegationWrap while D covers them, and
 //
@@ -24,8 +24,7 @@ package gkmschedule
 // What a covered agent reads it reads at gkm's read route under its own token, which serves it its covering
 // Delegation's d: deliveries (§10.6's read row), opened with D's seed (CoveredRead): the group client opens only s:
 // deliveries, so a covered agent's own key access is not exercised here (see KEYS-M2-28's record). A SidecarAdmit by
-// D's key refused by api and every reader, D's max_admits, the checkpoint a path epoch makes and the AdmissionConfirm
-// that lifts a park are TEAM's and evs's.
+// D's key refused by api and every reader, D's max_admits and the AdmissionConfirm that lifts a park are TEAM's and evs's.
 
 import (
 	"crypto/hpke"
@@ -82,7 +81,7 @@ func (self *FsKeysWorld) AddRefused(label string, delegation *FsKeysDelegation) 
 	return device
 }
 
-// The Delegation world: a, the repo's admin and D's signer, and b, writer leaves; Delegation D, valid 30 days,
+// The Delegation world: a, the repo's admin and D's signer, and b, writers; Delegation D, valid 30 days,
 // admitting agents first and second, which read the repo through D's tag grant and so through D's wrap.
 func newFsKeysDelegationWorld(t FsKeysT, newWorld FsKeysNewWorld, first string, second string, ephemeral bool) (*FsKeysWorld, *FsKeysDevice, *FsKeysDevice, *FsKeysDelegation, *FsKeysDevice, *FsKeysDevice) {
 	t.Helper()
@@ -98,7 +97,7 @@ func newFsKeysDelegationWorld(t FsKeysT, newWorld FsKeysNewWorld, first string, 
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
+	world.DeliverPending(a)
 	// generation 1 reaches the agents through D's wrap alone
 	if !world.DelegationOpens(delegation, 1) {
 		t.Fatalf("generation 1 holds no DelegationWrap to D")

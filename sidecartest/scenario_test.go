@@ -296,7 +296,7 @@ func TestTheDefaultRegistryReadsWhatThisTaskBuilt(t *testing.T) {
 			t.Errorf("S3a's missing parts on %s: %q", tier, missing)
 		}
 		missing := missingOf("S4a", tier)
-		for _, want := range []string{"gates-closed-until-a-covering-generation", "members-refuse-a-bad-commit", "tokens-fail-in-their-windows", "path-epoch-and-checkpoint"} {
+		for _, want := range []string{"gates-closed-until-a-covering-generation", "members-refuse-a-bad-claim", "tokens-fail-in-their-windows", "path-epoch-and-checkpoint"} {
 			if !slices.Contains(missing, want) {
 				t.Errorf("S4a's %s does not read missing on %s: %q", want, tier, missing)
 			}

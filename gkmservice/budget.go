@@ -2,26 +2,22 @@
 // gkm sends a metadata cluster spends ServiceHost.Budget first, in priced bytes, under the class §10.6 gives it:
 //
 //	P0  issued at once, never queued, refused or paced (owner decision 186), its bytes reported by kind:
-//	    remove    a commit to epoch/<n> while gkm's newest verified state shows a key holder of the repo dropped since
-//	              epoch/<n-1>'s auth pin and time (§10.9's roster row): gkm cannot read the PrivateMessage, so that
-//	              state decides, never the commit
-//	    rotation  a staged delivery or recovery wrap of generation g, or the claim of gen/<g>, while that state shows a
-//	              shrink, an authorization expiry or a compromise retirement since gen/<g-1>'s auth pin and time
+//	    rotation  a staged delivery or recovery wrap of generation g, or the claim of gen/<g>, while gkm's newest
+//	              verified state shows a shrink, an authorization expiry or a compromise retirement since gen/<g-1>'s
+//	              auth pin and time
 //	              (GkmAuthState.HoldersDropped, the causes of §10.9's REMOVE gkm can see); a claim's stated cause
 //	              never decides it, so a SCHEDULE or REQUEST rotation that says REMOVE is P1 and may be shed
 //	    shred     ShredGroup's deletes, §11.12's shred steps
 //	P1  queued per network, the token's, by weighted fair queuing, the heaviest network refused first past the
-//	    budget's shed delay, 429 RESOURCE_EXHAUSTED with Retry-After: every other commit, Adds (KeyPackage claims),
-//	    Welcomes and their pointers, KeyPackages, ReaderKeys, LATE deliveries, GroupInfo and the pointer's heal, a
-//	    group's creation and re-forming, a rebind's recovery wraps and their deletion
-//	P2  the reconciler's sweeps, unfunded: epoch retention and the pointer's move at rank retention, staged GC and
-//	    §2.8's TTLs at rank GC (retention.go)
+//	    budget's shed delay, 429 RESOURCE_EXHAUSTED with Retry-After: every other claim and staged delivery,
+//	    ReaderKeys, LATE deliveries, a group's creation and re-forming, a rebind's recovery wraps and their deletion
+//	P2  the reconciler's sweeps, unfunded: gkm-7's deliveries and §2.8's TTLs at rank retention, staged GC at rank GC
+//	    (retention.go)
 //
 // A P1 admission debits its immediate writes alone. The P2 work a gkm write later causes, its retention or GC delete
 // up to 90 days on, runs as unfunded P2, which §11.13's wallet row allows for work with no payer: a credit moved into
 // the wallet would lapse long before that work came due. A retry createGkmObject sends after an unknown outcome is not
-// priced again, nor is a claim that loses a KeyPackage race and tries the next: their bytes come out in the
-// calibration k.
+// priced again: its bytes come out in the calibration k.
 //
 // A P1 admission waits as long as the request's ctx: the budget alone refuses, the heaviest network first, and a
 // network waiting alone waits for the next share (FI-14 (d)), as evs's routes do.
@@ -45,7 +41,6 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -198,15 +193,6 @@ func (self *GkmEngine) holdersDropped(request *GkmRequest, pin *bridge.AuthPin, 
 	}
 	answer := self.deps.AuthState.HoldersDropped(request.Principal, request.RepoId, pin, time.UnixMilli(timeMs), request.Now())
 	return answer == GkmAuthAllowed
-}
-
-// The class a commit making epoch n issues under (§10.6's checks row): P0 remove while gkm's newest verified state
-// shows a holder dropped since epoch n-1's auth pin and time, else P1, the empty kind.
-func (self *GkmEngine) commitWriteKind(request *GkmRequest, previous *protocol.GkmEpochObject) sidecar.WriteP0Kind {
-	if self.holdersDropped(request, previous.GetHeader().GetAuth(), previous.GetTimeMs()) {
-		return sidecar.WriteP0KindRemove
-	}
-	return ""
 }
 
 // The class writes toward generation g issue under, a staged delivery or recovery wrap of g or g's claim (§10.6's

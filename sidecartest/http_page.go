@@ -9,7 +9,7 @@
 // the read_only fixture device FS-97 and FS-106 name (a member device's page Worker, which no lease reaps), for
 // TEAM-M4-01 and KEYS-M4-01. Either way it is enrolled strict_exp and admin_refused, as the key origin mints a
 // Worker's client (§18.8's identity row), and bound under an identity key of its own, so a test can admit it
-// read_only in the network's log by its sidecar_id and identity key. It holds no config, MLS or record state: a test
+// read_only in the network's log by its sidecar_id and identity key. It holds no config, key or record state: a test
 // that needs a Worker's keys builds them on this page's identity.
 //
 // The api's side of the lease, beside fake_api_core.go's mint, as server's model/network_client_lease_model.go does

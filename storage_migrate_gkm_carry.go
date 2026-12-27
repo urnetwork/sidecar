@@ -427,7 +427,7 @@ func (self *verifiedStorageMigrateGkmKeys) readMovedSourceLadder(ctx context.Con
 	if len(after.GetGenerations()) != 0 || !bytes.Equal(pins.commitment, fold.commitment) {
 		return nil, [sha256.Size]byte{}, fmt.Errorf("%w: the source has a different GKM head", ErrGkmReformRefused)
 	}
-	// Only the generation pin crosses stores, never the source's MLS epoch or leaf state.
+	// Only the generation pin crosses stores.
 	return &gkmRepoPins{groupId: pins.groupId, generation: pins.generation, commitment: pins.commitment}, fold.Digest(), nil
 }
 

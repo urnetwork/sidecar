@@ -828,8 +828,10 @@ func (self *harnessSaveFacts) change(view *TeamAccessView, names map[Id]string, 
 		} else {
 			self.role(HarnessSaveFactRole, change.Role)
 		}
-		if change.FollowGroup != "" {
-			self.add(HarnessSaveFactGroup, HarnessSaveFactGroup, approvalFactText(HarnessSaveFactGroup, change.FollowGroup)...)
+		if change.Follows {
+			self.name(HarnessSaveFactGroup, change.FollowGroup)
+		} else {
+			self.word(HarnessSaveFactGroup, HarnessSaveFactGroup, ApprovalWordNone, "none")
 		}
 	case TeamAccessChangeDeviceAdmit:
 		self.part(HarnessSaveWordDeviceAdmitted, "a device is let in").devices(ApprovalLineDevice, names, *change.SidecarId)

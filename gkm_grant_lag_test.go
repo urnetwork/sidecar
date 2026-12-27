@@ -4,8 +4,8 @@
 // over GkmApi itself, whose token exchange answers from a state of api's gate a test holds behind the log, and whose
 // gkm guards its routes on the log's tip, as gkm's gate holds an entry at once while api's takes up to §8.9's 5 s. The
 // guard passes each call it honors to the flows' fake gkm (gkm_fake_service_test.go), so the store, the flows and the
-// client's scopes are those every other flow test runs on. KeyDelivery devices, as the e2e case's are, so a writer's
-// rotation runs inside EnsureWritable (runPendingInFlow, rotateInFlow).
+// client's scopes are those every other flow test runs on. A writer's rotation runs inside EnsureWritable
+// (runPendingInFlow, rotateInFlow).
 
 package sidecar_test
 
@@ -412,18 +412,6 @@ func (self *gkmGrantLagApi) Forms(ctx context.Context, repoId sidecar.Id) (*prot
 	}), repoId)
 }
 
-func (self *gkmGrantLagApi) Epochs(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, after uint64) (*protocol.GkmEpochsReply, error) {
-	return self.api.Epochs(self.context(ctx, "Epochs", &repoId, gkmGrantLagAccessRoles, func([]byte) gkmGrantLagAnswer {
-		return gkmGrantLagAnswerOf(self.fake.Epochs(ctx, repoId, groupId, after))
-	}), repoId, groupId, after)
-}
-
-func (self *gkmGrantLagApi) CommitEpoch(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, epoch uint64, request *protocol.GkmEpochRequest) error {
-	return self.api.CommitEpoch(self.context(ctx, "CommitEpoch", &repoId, gkmGrantLagAccessRoles, func([]byte) gkmGrantLagAnswer {
-		return gkmGrantLagAnswerOf(nil, self.fake.CommitEpoch(ctx, repoId, groupId, epoch, request))
-	}), repoId, groupId, epoch, request)
-}
-
 func (self *gkmGrantLagApi) Generations(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	return self.api.Generations(self.context(ctx, "Generations", &repoId, gkmGrantLagAccessRoles, func([]byte) gkmGrantLagAnswer {
 		return gkmGrantLagAnswerOf(self.fake.Generations(ctx, repoId, groupId, since))
@@ -501,47 +489,6 @@ func (self *gkmGrantLagApi) DelegationKeys(ctx context.Context, configRepoId sid
 		keys, err := self.fake.DelegationKeys(ctx, configRepoId, request.GetDelegationIds())
 		return gkmGrantLagAnswerOf(&protocol.GkmDelegationKeysReply{ReaderKeys: keys}, err)
 	}), configRepoId, delegationIds)
-}
-
-func (self *gkmGrantLagApi) ClaimKeyPackage(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, target sidecar.Id) (*protocol.GkmKeyPackageClaimReply, error) {
-	return self.api.ClaimKeyPackage(self.context(ctx, "ClaimKeyPackage", &repoId, gkmGrantLagWriteRoles, func([]byte) gkmGrantLagAnswer {
-		return gkmGrantLagAnswerOf(self.fake.ClaimKeyPackage(ctx, repoId, groupId, target))
-	}), repoId, groupId, target)
-}
-
-func (self *gkmGrantLagApi) GroupInfo(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, want *uint64) (*protocol.GkmGroupInfoObject, error) {
-	return self.api.GroupInfo(self.context(ctx, "GroupInfo", &repoId, gkmGrantLagAccessRoles, func([]byte) gkmGrantLagAnswer {
-		return gkmGrantLagAnswerOf(self.fake.GroupInfo(ctx, repoId, groupId, want))
-	}), repoId, groupId, want)
-}
-
-func (self *gkmGrantLagApi) UploadGroupInfo(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, object *protocol.GkmGroupInfoObject) error {
-	return self.api.UploadGroupInfo(self.context(ctx, "UploadGroupInfo", &repoId, gkmGrantLagAccessRoles, func([]byte) gkmGrantLagAnswer {
-		return gkmGrantLagAnswerOf(nil, self.fake.UploadGroupInfo(ctx, repoId, groupId, object))
-	}), repoId, groupId, object)
-}
-
-func (self *gkmGrantLagApi) UploadWelcome(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, epoch uint64, request *protocol.GkmWelcomeRequest) error {
-	return self.api.UploadWelcome(self.context(ctx, "UploadWelcome", &repoId, gkmGrantLagWriteRoles, func([]byte) gkmGrantLagAnswer {
-		return gkmGrantLagAnswerOf(nil, self.fake.UploadWelcome(ctx, repoId, groupId, epoch, request))
-	}), repoId, groupId, epoch, request)
-}
-
-func (self *gkmGrantLagApi) WelcomeStands(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, epoch uint64) (bool, error) {
-	return self.api.WelcomeStands(self.context(ctx, "WelcomeStands", &repoId, gkmGrantLagWriteRoles, func([]byte) gkmGrantLagAnswer {
-		stands, err := self.fake.WelcomeStands(ctx, repoId, groupId, epoch)
-		if err == nil && !stands {
-			return gkmGrantLagAnswer{status: http.StatusNotFound}
-		}
-		return gkmGrantLagAnswerOf(nil, err)
-	}), repoId, groupId, epoch)
-}
-
-func (self *gkmGrantLagApi) Welcomes(ctx context.Context) ([]*protocol.GkmWelcomeEntry, error) {
-	return self.api.Welcomes(self.context(ctx, "Welcomes", nil, nil, func([]byte) gkmGrantLagAnswer {
-		welcomes, err := self.fake.Welcomes(ctx)
-		return gkmGrantLagAnswerOf(&protocol.GkmWelcomesReply{Welcomes: welcomes}, err)
-	}))
 }
 
 func (self *gkmGrantLagApi) Reform(ctx context.Context, repoId sidecar.Id, request *protocol.GkmGroupReformRequest) error {
@@ -637,9 +584,6 @@ func (self *gkmGrantLagWorld) restart(api sidecar.GkmGroupApi) {
 		Settings:      self.gkmFlowWorld.settings,
 		Clock:         self.clock,
 	}
-	if len(device.row.GetTagIds()) == 0 {
-		args.Mls = device.mls
-	}
 	client, err := sidecar.NewGkmGroupClient(args)
 	if err != nil {
 		self.t.Fatal(err)
@@ -715,7 +659,7 @@ func gkmGrantLagAskOffsets(asks []*gkmGrantLagAsk, start time.Time) []time.Durat
 	return offsets
 }
 
-// A reader that writes nothing yet, a tagged KeyDelivery device holding generation 1, with its client on GkmApi.
+// A reader that writes nothing yet, a tagged device holding generation 1, with its client on GkmApi.
 func newGkmGrantLagReader(t *testing.T, write bool) *gkmGrantLagWorld {
 	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	world.holdAll()
@@ -758,7 +702,7 @@ func TestANewWritersFirstWriteAfterAShrinkRotatesOnceApisGateHoldsItsGrant(t *te
 	if generation := lag.storedGeneration(shrunk, 2); generation.SignerId != agent.id {
 		t.Errorf("gen/2 is %s's", generation.SignerId)
 	}
-	if verdict := lag.memberAccepts(shrunk, 2, lag.a); !verdict.Passed() {
+	if verdict := lag.memberAccepts(shrunk, 2); !verdict.Passed() {
 		t.Errorf("a member's check of the new writer's rotation: %+v", verdict)
 	}
 	alone := lag.exchange.asked(agent.id, lag.scope(sidecar.GkmScopeRoleWrite))
@@ -944,10 +888,9 @@ func TestAGroupsCreationEndsAtATokenRefusalForGood(t *testing.T) {
 	}
 }
 
-// The same for a leaf's commit of a pending Remove: its epoch's PUT meets the exchange's invalid_grant and the commit
-// ends with it after that one ask, where the code before read it as a lost answer and asked the exchange again for
-// the epochs read that would have said what happened.
-func TestACommitEndsAtATokenRefusalForGood(t *testing.T) {
+// The same for a rotation that a removal makes due: its claim meets the exchange's invalid_grant and the rotation ends
+// with it after that one ask, reading nothing back, its draft kept for the next one.
+func TestARotationEndsAtATokenRefusalForGood(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	lag := newGkmGrantLagWorld(world, world.flows[world.a])
 	lag.setScopes(sidecar.GkmScopeRoleWrite)
@@ -955,19 +898,22 @@ func TestACommitEndsAtATokenRefusalForGood(t *testing.T) {
 	lag.exchange.apply(world.stateFor())
 	refusal := &sidecar.SidecarApiError{Route: "POST /oauth/token", Status: http.StatusBadRequest, Code: "invalid_grant"}
 	asksBefore := 0
-	lag.groupApi.hook("CommitEpoch", func() {
+	lag.groupApi.hook("ClaimGeneration", func() {
 		asksBefore = lag.exchange.count(lag.device.id)
 		lag.exchange.refuse(refusal)
 	})
 
 	if err := lag.device.client.RunPending(lag.ctx, lag.repoId); !errors.Is(err, refusal) {
-		t.Fatalf("a commit the exchange refuses for good ended with %v", err)
+		t.Fatalf("a rotation the exchange refuses for good ended with %v", err)
 	}
 	if asks := lag.exchange.count(lag.device.id) - asksBefore; asks != 1 {
-		t.Errorf("the commit asked the exchange %d times after its refusal", asks)
+		t.Errorf("the rotation asked the exchange %d times after its refusal", asks)
 	}
-	if lag.store.callCount("CommitEpoch") != 0 || len(lag.gkm.taken("CommitEpoch")) != 0 {
-		t.Error("a commit with no token reached gkm")
+	if lag.store.callCount("ClaimGeneration") != 0 || len(lag.gkm.taken("ClaimGeneration")) != 0 {
+		t.Error("a claim with no token reached gkm")
+	}
+	if !lag.device.client.TestHasRotateDraft(lag.repoId) {
+		t.Error("the rotation's draft is gone")
 	}
 }
 

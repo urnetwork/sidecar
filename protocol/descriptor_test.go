@@ -767,20 +767,6 @@ func TestBridgeAddressBodyNamesOneClaimAndOneReplaced(t *testing.T) {
 	}
 }
 
-// D-KEYS-3, owner decision 59: authenticated_data adds only what the gate needs and no roster delta, which §22.7
-// asserts of every stored commit. gkm reads this in the clear, so a field here reaches the server.
-func TestCommitHeaderCarriesOnlyGenerationAndAuth(t *testing.T) {
-	fields := testMessage(t, "GkmCommitHeader").Fields()
-	names := make([]string, 0, fields.Len())
-	for i := range fields.Len() {
-		names = append(names, string(fields.Get(i).Name()))
-	}
-	slices.Sort(names)
-	if !slices.Equal(names, []string{"auth", "generation"}) {
-		t.Errorf("GkmCommitHeader shows %v", names)
-	}
-}
-
 // §2.8: a statement a delta carries shows ids only, so no field of one may hold what §17.8 or §7.9 seal. A
 // new field here has to justify itself against api-7, and this list is where that shows.
 func TestSealedStatementsShowOnlyIds(t *testing.T) {

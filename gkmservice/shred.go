@@ -1,8 +1,8 @@
 // §11.12's shred of a repo's gkm objects (§10.8's erasure; owner decisions 82, 133): ShredGroup, which evs's shred job
 // calls at its step 3 and again at step 6, ten minutes later, for stragglers. It deletes every group the repo's
-// GroupForms name, each group's objects on the repo's cluster, its recovery wraps on every metadata cluster and its
-// {gka_<group_id>} acks. Both the owner markers and the forms survive step 3. Step 6 deletes the markers only
-// after the dependent deletes succeed, and deletes only the forms that were checked.
+// GroupForms name: each group's objects on the repo's cluster, whatever their keys under the group's prefix, and its
+// recovery wraps on every metadata cluster. Both the owner markers and the forms survive step 3. Step 6 deletes the
+// markers only after the dependent deletes succeed, and deletes only the forms that were checked.
 // No hold pauses a user's shred (owner decision 133), so none is read here.
 //
 // Safe to repeat: a key already gone is no error, and a write in flight at step 3, which gkm issued before it reread
@@ -25,15 +25,9 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// An in-flight HSET after a prior DEL can leave just a leaf field and no since field.
-var gkmAckExistsScript = &sidecar.RedisScript{
-	Name:   sidecar.GkmAckExistsScriptName,
-	Source: "return redis.call('EXISTS', KEYS[1])",
-}
-
 // Deletes repoId's gkm objects on its metadata cluster. The final pass also deletes its GroupForms.
 // The caller must quiesce group writers and prevent reuse of group ids across clusters through the final pass.
-// Checking the other clusters cannot reserve the group id or fence a Redis write that already issued.
+// Checking the other clusters cannot reserve the group id.
 func ShredGroup(ctx context.Context, host *sidecar.ServiceHost, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool, settings *GkmServiceSettings) error {
 	if host == nil || host.Blobs == nil || cluster == nil {
 		return errors.New("gkm's shred needs a host with Blobs and the repo's cluster")
@@ -48,16 +42,9 @@ func ShredGroup(ctx context.Context, host *sidecar.ServiceHost, cluster sidecar.
 	deletes := func(cluster sidecar.BlobCluster) *gkmShredDeletes {
 		return &gkmShredDeletes{budget: host.Budget, cluster: cluster, byteCount: settings.Prices.delete()}
 	}
-	kind := gkmShredInventory
-	if final {
-		kind = gkmFinalShredInventory
-	}
-	forms, err := readGkmRepoGroups(ctx, cluster, repoId, settings, kind)
+	forms, err := readGkmRepoGroups(ctx, cluster, repoId, settings, final)
 	if err != nil || len(forms) == 0 {
 		return err
-	}
-	if host.Redis == nil {
-		return errors.New("gkm's shred needs Redis to check and remove acknowledgments")
 	}
 	owned := make(map[sidecar.Id]bool, len(forms))
 	for _, form := range forms {
@@ -66,7 +53,7 @@ func ShredGroup(ctx context.Context, host *sidecar.ServiceHost, cluster sidecar.
 		}
 		owned[form.groupId] = form.owned
 	}
-	// Recovery paths and ack hashes identify groups without a repo. A conflicting marker on
+	// Recovery paths identify groups without a repo. A conflicting marker on
 	// another cluster would make selection by group id alone ambiguous.
 	clusterIds := host.Blobs.MetadataClusterIds()
 	if !slices.Contains(clusterIds, cluster.ClusterId()) {
@@ -95,16 +82,6 @@ func ShredGroup(ctx context.Context, host *sidecar.ServiceHost, cluster sidecar.
 		if err := local.walkGroup(ctx, groupId, settings.ListPageCount, found, false); err != nil {
 			return err
 		}
-		if found {
-			continue
-		}
-		reply, err := host.Redis.RunScript(ctx, gkmAckExistsScript, []string{GkmAckRedisKey(groupId)}, nil)
-		if err != nil {
-			return err
-		}
-		if reply == nil || reply.Kind != sidecar.RedisReplyInteger || reply.Integer != 0 {
-			return fmt.Errorf("%w: cannot establish absence of acks without an owner", errGkmStoreFault)
-		}
 	}
 	// Recovery keys are ordered by member. Walk every page on every metadata cluster
 	// before deleting anything, then repeat the walk instead of retaining the selected keys.
@@ -128,13 +105,6 @@ func ShredGroup(ctx context.Context, host *sidecar.ServiceHost, cluster sidecar.
 			continue
 		}
 		if err := local.walkGroup(ctx, groupId, settings.ListPageCount, found, true); err != nil {
-			return err
-		}
-		deleteCtx, err := sidecar.EvsRemovalDeleteContext(ctx)
-		if err != nil {
-			return err
-		}
-		if err := host.Redis.Delete(deleteCtx, []string{GkmAckRedisKey(groupId)}); err != nil {
 			return err
 		}
 	}
@@ -239,7 +209,7 @@ func (self *gkmShredDeletes) walkGroup(ctx context.Context, groupId sidecar.Id, 
 // a form pending but must never leave a recovery wrap. Never select a wrap from that form alone.
 func (self *gkmShredDeletes) walkRecoveryWraps(ctx context.Context, owned map[sidecar.Id]bool, pageCount int, remove bool) error {
 	return self.walk(ctx, gkmRecoveryKeyPrefix, pageCount, func(key string) error {
-		// Legacy migration accepts an opaque suffix under <member>/<group>/.
+		// A migration's copy accepts an opaque suffix under <member>/<group>/.
 		// A malformed member or suffix cannot hide a selected group's remaining data.
 		parts := strings.SplitN(strings.TrimPrefix(key, gkmRecoveryKeyPrefix), "/", 3)
 		if len(parts) < 2 {

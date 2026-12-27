@@ -17,9 +17,11 @@
 //	ur tun ip [<ip> | auto] [--network=<name>]
 //	                                          shows this host's overlay address and the block, or claims an address in
 //	                                          the block's lower /17, which BridgeFiler.ClaimAddress files for a
-//	                                          person alone, never for a process under a harness; auto is
-//	                                          refused, since §22.9's browsers check fails for Chromium
-//	                                          (plan-BRIDGE-small-readings #18, QD-424)
+//	                                          person alone, never for a process under a harness; auto takes a
+//	                                          free one that the filer draws. ur asks first, since web pages may see
+//	                                          the address (§22.9's browsers check fails for Chromium; owner decision
+//	                                          1616), and nothing claims one by itself
+//	                                          (BridgeComponentSettings.AutoAddressEnabled)
 //	ur tun ip (<ip> | auto) --device=<device> [--network=<name>]
 //	                                          an admin's assignment of another device's address (§17.4's Assignment),
 //	                                          which BridgeFiler.AssignAddress files on a yes on /dev/tty; for a
@@ -67,10 +69,10 @@ var errUrTunIpHarness = fmt.Errorf("%w: an agent's host gets its address with it
 // ur tun ip --device from under a harness: an admin's act, which a person confirms.
 var errUrTunIpAssignHarness = fmt.Errorf("%w: another device's address is a person's to assign", sidecar.ErrSidecarActMode)
 
-// ur tun ip auto, which §22.9's browsers check keeps off: run on 2026-12-27 with Chromium 149 on Linux, it found that a
-// page's WebRTC lists the address of every interface that is up, a tun's too.
-var errUrTunIpAuto = errors.New("ur tun ip auto is off, because a web page can read this address through WebRTC, at least " +
-	"in Chromium browsers; if you want one all the same, choose it with ur tun ip <ip>")
+// Said with every claim, and asked about before one with auto (owner decision 1616). §22.9's browsers check, run on
+// 2026-12-27 with Chromium 149 on Linux, found that a page's WebRTC lists the address of every interface that is up, a
+// tun's too.
+const urTunIpSeen = "web pages that you open on this computer may see this address"
 
 func init() {
 	registerUrCommand(&urCommand{
@@ -78,7 +80,7 @@ func init() {
 		usage: strings.Join([]string{
 			"  ur tun [--network=<name>] [--default-egress=<on_off>] [--route-local=<on_off>]",
 			"  ur tun down",
-			"  ur tun ip [<ip>] [--device=<device>] [--network=<name>]",
+			"  ur tun ip [<ip> | auto] [--device=<device>] [--network=<name>]",
 		}, "\n"),
 		summary: "carry the network's private addresses through an OS tun (Linux, macOS, Windows)",
 		run:     runUrTun,
@@ -224,9 +226,9 @@ var urTunUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool
 	return call.Sidecar == nil || pid <= 0 || call.Sidecar.HarnessAncestor(ctx, pid)
 }
 
-// Shows the network's block and this host's overlay addresses, or claims address, "auto" refused while its check has
-// not passed. A claim is the person's, confirmed. It is checked against the block first: in its lower /17, outside
-// <block>.0.0/24, never x.y.z.0 or x.y.z.255 (§17.4); the network's filer checks it against the log and files it.
+// Shows the network's block and this host's overlay addresses, or claims address, or with "auto" a free one that the
+// network's filer draws. A claim is the person's, confirmed. A named one is checked against the block first: in its lower
+// /17, outside <block>.0.0/24, never x.y.z.0 or x.y.z.255 (§17.4); the filer checks it against the log and files it.
 func urTunIp(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id, running *sidecar.Sidecar, address string) (*urTunIpReply, error) {
 	network, err := bridges.bridgeNetwork(networkId, running)
 	if err != nil {
@@ -247,10 +249,7 @@ func urTunIp(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id,
 	case "":
 		return reply, nil
 	case urTunIpAuto:
-		if network.componentSettings == nil || !network.componentSettings.AutoAddressEnabled {
-			return nil, errUrTunIpAuto
-		}
-		// an assignment the daemon picks is the filer's, which allocates from the log (AllocateBridgeAddress)
+		// none is named, so the filer draws one from the log (AllocateBridgeAddress)
 		return urTunClaim(ctx, network, running, netip.Addr{}, reply)
 	}
 	claimed, err := urTunChosen(status.Block, address)
@@ -354,6 +353,9 @@ func runUrTun(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrTunDown(ctx, cli)
 	case options["ip"] == true:
 		address, _ := options.String("<ip>")
+		if urOptionBool(options, urTunIpAuto) {
+			address = urTunIpAuto
+		}
 		// one given with no value, as an unset shell variable leaves it, still means another device: never this host's claim
 		if device, err := options.String("--device"); err == nil {
 			return runUrTunIpAssign(ctx, cli, &urTunIpAssignParams{Network: network, Device: device, Address: address})
@@ -401,6 +403,17 @@ func runUrTunDown(ctx context.Context, cli *urCli) error {
 // Shows or claims this host's overlay address.
 func runUrTunIp(ctx context.Context, cli *urCli, network string, address string) error {
 	reply := &urTunIpReply{}
+	if address == urTunIpAuto {
+		// before the claim: the check that keeps ur from claiming one by itself found that pages see it (§22.9)
+		confirmed, err := confirmOnTty(cli, "Web pages that you open on this computer may see this address. Claim one?")
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			cli.printf("nothing changed\n")
+			return nil
+		}
+	}
 	// a claim is the person's own act, which typing the address confirms; showing needs none
 	if err := cli.callDaemon(ctx, urMethodTunIp, &urTunParams{Network: network, Address: address}, address != "", reply); err != nil {
 		return err
@@ -416,8 +429,9 @@ func runUrTunIp(ctx context.Context, cli *urCli, network string, address string)
 	switch {
 	case reply.Claimed != "":
 		cli.printf("claimed    %s\n", reply.Claimed)
+		cli.printf("           %s\n", urTunIpSeen)
 	case len(reply.Addresses) == 0:
-		cli.printf("address    none: ur tun ip <ip> claims one\n")
+		cli.printf("address    none: ur tun ip auto claims a free one\n")
 	default:
 		cli.printf("address    %s\n", strings.Join(reply.Addresses, ", "))
 	}
@@ -478,7 +492,7 @@ func printUrTunStatus(cli *urCli, status *urTunStatus) {
 			withheld.Block, withheld.OwnerNetworkId)
 	}
 	if len(status.Addresses) == 0 {
-		cli.printf("  address    none: ur tun ip <ip> claims one\n")
+		cli.printf("  address    none: ur tun ip auto claims a free one\n")
 	} else {
 		cli.printf("  address    %s\n", strings.Join(status.Addresses, ", "))
 	}

@@ -12,8 +12,7 @@
 //     over the one rights table (§10.6's checks row; QD-975, owner decision 563). A live repo's admin writes and reads
 //     and its writer reads, so the set asks them nothing more, while a deleted repo's standing admins hold admin alone
 //     (QD-880), so from the moment the RepoDelete is in the state their token passes only the admin rows (POST
-//     /gkm/groups, a re-form and the ladder), which repo/'s state closes outside a re-seed. GET /gkm/welcomes, an MLS
-//     route QD-1040 sets aside for the review phase to remove, still asks its own one right of each pointer's repo;
+//     /gkm/groups, a re-form and the ladder), which repo/'s state closes outside a re-seed;
 //   - rev/ for the token's three subjects is read on every write (§7.8), and voids a token issued before its
 //     not_before;
 //   - a token whose only repo scopes are deposit reaches GET drop-key and nothing else, and every other route needs
@@ -61,7 +60,7 @@ var ErrGkmTokenRevoked = errors.New("gkm token revoked")
 // What gkm's newest verified state holds of one sidecar, as §10.6's rows ask it.
 type GkmSidecarFacts struct {
 	// The identity key its admission names, a SidecarAdmit's or, for a network's first device, the Genesis's: what
-	// a ReaderKey's or a credential's signature is checked under.
+	// a ReaderKey's signature is checked under.
 	IdentityPublicKey []byte
 	// Revoked, which a tombstone keeps.
 	Revoked bool
@@ -69,18 +68,13 @@ type GkmSidecarFacts struct {
 	Parked bool
 	// Under a Suspend (§8.8).
 	Suspended bool
-	// The read_only capability (D-TEAM-24): it keeps key upkeep under r, and loses wraps, claims, Welcomes and
-	// GroupInfo (§10.6's scopes).
+	// The read_only capability (D-TEAM-24): it keeps key upkeep under r, and loses wraps, claims and forms (§10.6's
+	// scopes).
 	ReadOnly bool
 	// Capability bit 3 from the verified admission. GKM refuses its GroupForm, GenRotate and wrap signatures.
 	Enclave bool
-	// Untagged and not ephemeral: a member device, which alone uploads KeyPackages and commits as a leaf.
-	MemberDevice bool
 	// The member an untagged admission names; nil for a tagged one.
 	MemberId *sidecar.Id
-	// Admitted by its member's recovery key (§10.8): the one device whose external commit may say generation 0 and
-	// carry no GenWrap (§10.6's epoch PUT check). False refuses that exception.
-	RecoveryAdmitted bool
 	// The live Delegation that admitted and covers it, whose d: deliveries it reads (§10.6's read row); nil for none.
 	CoveringDelegationId []byte
 }
@@ -100,13 +94,6 @@ type GkmDelegationKeyFacts struct {
 	ConfigRepoId sidecar.Id
 }
 
-// One repo a sidecar reads, and who a pending hint about it goes to (§10.6's pending changes): the repo's writers,
-// or in the directory group only the signer of the statement it answers and the config writers (§10.9).
-type GkmPendingTarget struct {
-	RepoId     sidecar.Id
-	SidecarIds []sidecar.Id
-}
-
 // gkm's newest verified authorization state (§7.9, §8.9), per network, and §7.8's rev/ objects. Safe for
 // concurrent use. CheckRevocation may do I/O, under ctx; the rest answer from memory, so they may run on every
 // request.
@@ -123,17 +110,14 @@ type GkmAuthState interface {
 	// sidecar, which the guard passes only as api's own deposit token at drop-key (QD-1229), holds deposit alone, and
 	// only on a repo the state holds, standing, that takes deposits (D-KEYS-17).
 	HonorScope(principal *sidecar.Principal, repoId sidecar.Id, rights sidecar.AclEvsRights, now time.Time) GkmAuthAnswer
-	// Whether sidecarId reads repoId at now in the newest verified state (§8.12's RepoReaders): a KeyPackage claim's
-	// target and a late delivery's recipient must.
+	// Whether sidecarId reads repoId at now in the newest verified state (§8.12's RepoReaders), as a late delivery's
+	// recipient must.
 	Reads(principal *sidecar.Principal, repoId sidecar.Id, sidecarId sidecar.Id, now time.Time) GkmAuthAnswer
-	// Each repo sidecarId reads at now, with who a pending hint about it goes to (§10.6's KeyPackages and pending
-	// changes rows).
-	PendingTargets(principal *sidecar.Principal, sidecarId sidecar.Id, now time.Time) ([]*GkmPendingTarget, GkmAuthAnswer)
 	// Every sidecar that reads repoId at now (§8.12's RepoReaders), sorted: who a commit hint on gkm:<group_id> goes
-	// to, so a rotation without a commit is seen (D-KEYS-19).
+	// to, so every one of them sees a rotation (D-KEYS-19).
 	RepoReaders(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) ([]sidecar.Id, GkmAuthAnswer)
 	// Who a pending or wrap-pending hint about repoId goes to, sorted: its writers, or in the directory group the
-	// config writers (§10.6's late wraps and GroupInfo rows, §10.9's directory row).
+	// config writers (§10.6's late wraps row, §10.9's directory row).
 	RepoWriters(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) ([]sidecar.Id, GkmAuthAnswer)
 	// Whether pin names a position of the token's network's log the newest verified state judges and agrees with: at
 	// or past its previous base's position, at or below its own, and A_n there equal to pin's chain (§7.9's retain
@@ -156,8 +140,8 @@ type GkmAuthState interface {
 	// Whether the newest verified state shows a key holder of repoId dropped since pin and since: a shrink after pin's
 	// position, a compromise retirement among them, or a holder's authorization expiry in (since, now]
 	// (sidecar.GkmRemoveDue at the newest state, through now). Allowed when one did, Denied when none did, Unknown
-	// when the state cannot tell. §11.13's write budget reads it alone to class a commit as a Remove and a staged
-	// delivery or claim as a REMOVE rotation's (§10.6's checks row, budget.go), never a statement's stated cause.
+	// when the state cannot tell. §11.13's write budget reads it alone to class a staged delivery or claim as a REMOVE
+	// rotation's (§10.6's checks row, budget.go), never a statement's stated cause.
 	HoldersDropped(principal *sidecar.Principal, repoId sidecar.Id, pin *bridge.AuthPin, since time.Time, now time.Time) GkmAuthAnswer
 }
 

@@ -5,6 +5,8 @@ package sidecar
 // What a comparison offers and who could read what it brings (storage_back_compare.go).
 
 import (
+	"bytes"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -37,7 +39,7 @@ func TestNobodyNewReadsWhatComesBack(t *testing.T) {
 	now := time.UnixMilli(net.timeMs)
 	readers := func(from *ConfigState, to *ConfigState) []Id {
 		t.Helper()
-		readerIds, err := storageBackReaders(from, repoId, to, net.owner.sidecarId, now)
+		readerIds, err := storageBackReaders(from, repoId, to, from != nil && storageBackLogsApart(from, to, false), net.owner.sidecarId, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,8 +59,66 @@ func TestNobodyNewReadsWhatComesBack(t *testing.T) {
 	}
 	// a repo that is gone here is held to its export's own rules
 	goneId := testConfigId("a repo that only the export has")
-	if got, err := storageBackReaders(before, goneId, after, net.owner.sidecarId, now); err != nil || !slices.Equal(got, []Id{other.sidecarId}) {
+	if got, err := storageBackReaders(before, goneId, after, false, net.owner.sidecarId, now); err != nil || !slices.Equal(got, []Id{other.sidecarId}) {
 		t.Errorf("a repo that is gone would be read by %v, %v", got, err)
+	}
+}
+
+// A full copy's log may have shut somebody out in an entry that the storage's log lost with its holder, and what was written after
+// that comes back with the copy. They read the repo again by today's log, and are named all the same.
+func TestNobodyShutOutInALostEntryReadsWhatComesBack(t *testing.T) {
+	log := func() (*testConfigNet, Id, testConfigDevice) {
+		net := newTestConfigNet(t)
+		repoId := net.createGeneralRepo("notes")
+		other := net.admitMemberDevice("ann")
+		net.readEveryRepo(other.memberId)
+		return net, repoId, other
+	}
+	copied, repoId, other := log()
+	storage, _, _ := log()
+	last := storage.log.State()
+	copied.revokeLost(copied.owner, other.sidecarId)
+	shutOut := copied.log.State()
+	storage.createGeneralRepo("what the storage went on with")
+	storage.createGeneralRepo("and with more")
+	wentOn := storage.log.State()
+	if !bytes.Equal(shutOut.GenesisSha256(), wentOn.GenesisSha256()) {
+		t.Fatal("the two logs are of two storages")
+	}
+	if _, err := wentOn.At(shutOut.Pin()); !errors.Is(err, ErrGkmAuthOffChain) {
+		t.Fatalf("the logs went one way: %v", err)
+	}
+	if _, err := last.At(shutOut.Pin()); !errors.Is(err, ErrGkmAuthAhead) {
+		t.Fatalf("the storage that ends before the entry: %v", err)
+	}
+	now := time.UnixMilli(max(copied.timeMs, storage.timeMs))
+	for name, to := range map[string]*ConfigState{"went another way": wentOn, "ends before the entry": last} {
+		for _, isCopy := range []bool{false, true} {
+			if !storageBackLogsApart(shutOut, to, isCopy) {
+				t.Errorf("%s: the logs count as one", name)
+			}
+		}
+		if got, err := storageBackReaders(shutOut, repoId, to, true, storage.owner.sidecarId, now); err != nil || !slices.Equal(got, []Id{other.sidecarId}) {
+			t.Errorf("%s: it would be read by %v, %v", name, got, err)
+		}
+	}
+	// the other way round today's log is the stricter one, and it was before
+	if got, err := storageBackReaders(last, repoId, shutOut, storageBackLogsApart(last, shutOut, true), copied.owner.sidecarId, now); err != nil || len(got) != 0 {
+		t.Errorf("one who is out today is named: %v, %v", got, err)
+	}
+
+	// once the storage no longer keeps the place where the two parted, only a copy counts as apart
+	long := newTestConfigNet(t)
+	long.admitMemberDevice("ann")
+	early := long.log.State()
+	long.admitMemberDevice("ben")
+	long.foldPast(long.n)
+	folded := long.log.State()
+	if _, err := folded.At(early.Pin()); !errors.Is(err, ErrGkmAuthNotRetained) {
+		t.Fatalf("a place that is folded away: %v", err)
+	}
+	if storageBackLogsApart(early, folded, false) || !storageBackLogsApart(early, folded, true) || storageBackLogsApart(folded, folded, true) {
+		t.Error("what can't be told is an old export's, and not a copy's")
 	}
 }
 

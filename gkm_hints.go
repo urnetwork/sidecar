@@ -6,14 +6,13 @@
 // Hints arrive as push notices on two topics, from a connect leg's Subprotocol.Subscribe or the sidecar_http leg's
 // PushPollClient.Subscribe, whichever the host passes:
 //
-//   - gkm:<group_id>, commit, whose version is the full generation in v0 (owner decision 610).
-//     Draft MLS senders include the epoch in the body and pack epoch × 2^24 + generation into the version.
-//   - gkm, per client, the work hints: pending, welcome, key-packages-low and wrap-pending.
+//   - gkm:<group_id>, commit, whose version is the full generation (owner decision 610).
+//   - gkm, per client, the work hints: pending and wrap-pending.
 //
 // Receive never blocks: it records the wake under a lock and signals the intake's own goroutine, which runs the
 // handlers, so the push's goroutine, which serves every topic, never waits on gkm (connect/CODESTYLE.md's receive
 // rule). Wakes coalesce by kind, group and recipient until a handler takes them, a commit's keeping its highest
-// epoch and generation, so a burst of hints costs one fetch. Past HintPendingCount pending wakes, a new one is
+// generation, so a burst of hints costs one fetch. Past HintPendingCount pending wakes, a new one is
 // dropped and a resync asked for instead. A notice that does not decode, or one the push marks as a resync, asks for
 // a resync.
 //
@@ -22,13 +21,11 @@
 // sends a hint without its bytes, keeping its seq, topic, version and kind, past its topic's TopicHintBodyCount or the
 // format's bytes, as a publisher before QD-1397 did a superseded one too. On a gkm:<group_id> topic that loses
 // nothing: the topic names the group and commit is the one kind it carries, so the notice is the group's commit wake
-// at its version, as v0 reads it, which coalesces with the group's other commit wakes and asks no resync. A draft MLS
-// sender's epoch goes with the bytes, so its packed version reads as the generation, which no handler reads. On the
-// per-client gkm topic the hint's kind, group and recipient went with the bytes, which only a resync recovers, so
-// such a notice asks for a resync.
+// at its version, which coalesces with the group's other commit wakes and asks no resync. On the per-client gkm topic
+// the hint's kind, group and recipient went with the bytes, which only a resync recovers, so such a notice asks for a
+// resync.
 //
-// Each kind's handler is its flow's: KEYS-M2-18's upkeep takes key-packages-low, and KEYS-M2-19 to KEYS-M2-23 the
-// rest as they land; a kind with no handler yet is passed over, which the resync covers once one is set.
+// Each kind's handler is its flow's; a kind with no handler is passed over, which the resync covers once one is set.
 //
 // Safe for concurrent use.
 
@@ -46,14 +43,12 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A commit wake carries the group's generation and, for a draft MLS sender, its epoch; one the push sent without its
-// bytes carries its version as v0 reads it, and no epoch (the file header).
+// A commit wake carries the group's generation, which is its notice's version.
 // Work hints carry the kind, group and recipient to fetch and leave the generation at zero.
 type GkmHintWake struct {
 	Kind protocol.GkmHintKind
-	// nil for a hint about no group, as key-packages-low is.
+	// nil for a hint about no group.
 	GroupId    *Id
-	Epoch      uint64
 	Generation uint64
 	// A late wrap's ask: s:<sidecar_id> or d:<delegation_id>, as its wrap path writes it.
 	Recipient string
@@ -204,11 +199,8 @@ func (self *GkmHints) Receive(notice PushNotice) {
 		key.hasGroup = true
 	}
 	if pending, ok := self.keyWakes[key]; ok {
-		// coalesced: a commit keeps its newest epoch and generation
-		if pending.Epoch < wake.Epoch || pending.Epoch == wake.Epoch && pending.Generation < wake.Generation {
-			pending.Epoch = wake.Epoch
-			pending.Generation = wake.Generation
-		}
+		// coalesced: a commit keeps its newest generation
+		pending.Generation = max(pending.Generation, wake.Generation)
 		return
 	}
 	if self.settings.HintPendingCount <= len(self.keyWakes) {
@@ -240,14 +232,14 @@ func gkmHintWakeOf(notice PushNotice) (*GkmHintWake, error) {
 		if err != nil || groupId.String() != idText {
 			return nil, errors.New("gkm hints: a group topic out of form")
 		}
-		// the topic's one kind for the group it names, at the full generation a v0 version is
+		// the topic's one kind for the group it names, at the full generation its version is
 		return &GkmHintWake{Kind: protocol.GkmHintKind_GKM_HINT_COMMIT, GroupId: &groupId, Generation: notice.Version}, nil
 	}
 	hint := &protocol.GkmHint{}
 	if err := proto.Unmarshal(notice.Hint, hint); err != nil {
 		return nil, err
 	}
-	wake := &GkmHintWake{Kind: hint.GetKind(), Epoch: hint.GetEpoch(), Recipient: string(hint.GetRecipient())}
+	wake := &GkmHintWake{Kind: hint.GetKind(), Recipient: string(hint.GetRecipient())}
 	if len(hint.GetGroupId()) != 0 {
 		groupId, err := IdFromBytes(hint.GetGroupId())
 		if err != nil {
@@ -256,25 +248,20 @@ func gkmHintWakeOf(notice PushNotice) (*GkmHintWake, error) {
 		wake.GroupId = &groupId
 	}
 	if idText, ok := strings.CutPrefix(notice.Topic, PushTopicGkmGroupPrefix); ok {
-		// The topic names the group. A v0 version is the full generation, including bits above 24.
+		// The topic names the group, the version its full generation.
 		groupId, err := ParseId(idText)
 		if err != nil || groupId.String() != idText || wake.Kind != protocol.GkmHintKind_GKM_HINT_COMMIT {
 			return nil, errors.New("gkm hints: a group topic out of form")
 		}
 		wake.GroupId = &groupId
 		wake.Generation = notice.Version
-		// Previously issued MLS notices carry their epoch in the body.
-		if wake.Epoch != 0 {
-			wake.Generation &= 1<<gkmGroupGenerationBitCount - 1
-		}
 		return wake, nil
 	}
 	if notice.Topic != PushTopicGkm {
 		return nil, errors.New("gkm hints: another topic")
 	}
 	switch wake.Kind {
-	case protocol.GkmHintKind_GKM_HINT_PENDING, protocol.GkmHintKind_GKM_HINT_WELCOME,
-		protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING:
+	case protocol.GkmHintKind_GKM_HINT_PENDING, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING:
 		return wake, nil
 	}
 	return nil, errors.New("gkm hints: a kind the gkm topic does not carry")

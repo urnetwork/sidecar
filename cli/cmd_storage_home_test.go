@@ -79,6 +79,34 @@ func TestUrStorageHomeSaysWhatOneCopyMeansThenBringsItHere(t *testing.T) {
 }
 
 // Without a device ur lists them. One that is named, by its name or id, is asked about at once. An enclave is no choice.
+// As a plan ends, this computer writes down by itself that the storage may come here. That is no move under way: both ways
+// in ask with the same words, and the yes is to what was looked at.
+func TestUrStorageHomeAsksForWhatThisComputerOnlyWroteDown(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	for _, reason := range []sidecar.SidecarMigrationReason{sidecar.SidecarMigrationDowngrade, sidecar.SidecarMigrationLapse} {
+		for _, command := range []string{"home", "migrate"} {
+			proposed := scene.migration(sidecar.SidecarMigrationPending, false, "", "")
+			proposed.Reason, proposed.MigrationId = string(reason), sidecar.NewId()
+			proposed.Source = sidecar.DaemonStorageStore{Mode: "hosted"}
+			migrations := &testUrMigrations{
+				home:  map[string]*sidecar.DaemonStorageLookHomeReply{"home": scene.lookHome(&sidecar.DaemonStoragePlace{ClientId: scene.readmitId, This: true})},
+				lists: [][]*sidecar.DaemonStorageMigration{{proposed}},
+				acts: []*sidecar.DaemonStorageMigrateReply{
+					{Migration: scene.moveHome(sidecar.SidecarMigrationDone, false, sidecar.StorageHomeStageClear, scene.readmitId, "sam-laptop")},
+				},
+			}
+			out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{command}, "y")
+			acts := migrations.actsTaken()
+			if refusal != "" || asked != "Move your storage to this computer? [y/N] " || !strings.Contains(out, "From then on this computer alone holds it.") {
+				t.Fatalf("%s, %s: asked %q, %q, said:\n%s", command, reason, asked, refusal, out)
+			}
+			if len(acts) != 1 || testUrParams(t, acts[0])["migration"] != scene.migrationId.String() {
+				t.Errorf("%s, %s: acts %+v", command, reason, acts)
+			}
+		}
+	}
+}
+
 func TestUrStorageMoveToADeviceThatIsNamedOrPicked(t *testing.T) {
 	scene := newTestUrMigrationScene()
 	places := []*sidecar.DaemonStoragePlace{

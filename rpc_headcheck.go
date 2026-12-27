@@ -16,13 +16,13 @@
 // not served by HeadCheckFetchTimeout (two tries) moves to a proof request in the background, since the
 // exchange that found it has long been answered.
 //
-// Each message carries network_id, this side's auth pin, at most HeadCheckMaxListCount each of groups,
-// gens and refs, rotating per peer so a fork between two communicating peers shows within
+// Each message carries network_id, this side's auth pin, at most HeadCheckMaxListCount each of gens
+// and refs, rotating per peer so a fork between two communicating peers shows within
 // ceil(shared items / 16) exchanges, at most HeadCheckMaxVetoCount vetoes, this device's own before those
 // it holds for others, which rotate in the places left, and the relay rows' proven and unverified (at most
 // HeadCheckMaxUnverifiedSendCount): about 5.2 KB at its caps, which Call chunks into two envelopes. Any
 // admitted sidecar answers, agents and read_only devices included; the sources answer only what both sides
-// hold, so agents and wrap-reading member devices send no group heads.
+// hold.
 //
 // On Community (owner decision 816) the auth rows' api is the current store's holder (D-PROTO-23), whose
 // log routes the auth source fetches through, and the store's devices, the holder among them, witness
@@ -143,9 +143,8 @@ type headCheckTransport struct {
 
 // Where one peer's lists start next.
 type headCheckRotation struct {
-	groups int
-	gens   int
-	refs   int
+	gens int
+	refs int
 	// this device's own vetoes, and those it holds for others
 	ownVetoes  int
 	peerVetoes int
@@ -262,20 +261,18 @@ func headCheckRotate[T any](items []T, offset *int, maxCount int) []T {
 
 // This side's HeadCheck to a peer: its pin, the next rotation of each list, its vetoes and the relay
 // rows; to a peer of another current store (otherStore) the gens and refs alone, with no auth pin, veto,
-// epoch, proven or unverified pin (D-PROTO-26). errHeadCheckNoState when this device holds no verified
+// proven or unverified pin (D-PROTO-26). errHeadCheckNoState when this device holds no verified
 // state, since there is nothing to send.
 func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool) (*protocol.HeadCheck, error) {
 	pin := self.sources.Auth.Pin()
 	if !headCheckPinValid(pin) {
 		return nil, errHeadCheckNoState
 	}
-	var groups []*protocol.GroupHead
 	var ownVetoes, peerVetoes [][]byte
 	gens := self.sources.Gens.GenHeads(peerSidecarId)
 	refs := self.sources.Refs.RefHeads(peerSidecarId)
 	message := &protocol.HeadCheck{NetworkId: self.stop.env.NetworkId.Bytes()}
 	if !otherStore {
-		groups = self.sources.Groups.GroupHeads(peerSidecarId)
 		ownVetoes, peerVetoes = headCheckVetoOrigins(self.sources.Auth)
 		message.Auth = headCheckPinCopy(pin)
 		message.Proven, message.Unverified = self.stop.relayed(peerSidecarId)
@@ -288,7 +285,6 @@ func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool) (*pro
 			rotation = &headCheckRotation{}
 			self.peerRotations[peerSidecarId] = rotation
 		}
-		message.Groups = headCheckRotate(groups, &rotation.groups, HeadCheckMaxListCount)
 		message.Gens = headCheckRotate(gens, &rotation.gens, HeadCheckMaxListCount)
 		message.Refs = headCheckRotate(refs, &rotation.refs, HeadCheckMaxListCount)
 		if !otherStore {
@@ -303,7 +299,6 @@ func headCheckResultOf(message *protocol.HeadCheck) *protocol.HeadCheckResult {
 	return &protocol.HeadCheckResult{
 		NetworkId:  message.NetworkId,
 		Auth:       message.Auth,
-		Groups:     message.Groups,
 		Gens:       message.Gens,
 		Refs:       message.Refs,
 		Vetoes:     message.Vetoes,

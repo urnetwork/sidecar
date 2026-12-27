@@ -1,7 +1,6 @@
 // A network's per-sidecar gkm objects deleted at a downgrade grace's end (storage-grace-delete; FS-136's deletion;
-// FI-31; DESIGN.md §11.13.1's delete row, §21.9; owner decision 526): for each of the network's sidecars, its
-// KeyPackages and claims under gkm/kp/<sidecar_id>/, its ReaderKey gkm/rk/<sidecar_id> and its Welcome pointers under
-// gkm/welcome/<sidecar_id>/ (DeleteSidecarObjects), and the network's forwarding Delegations' reader keys under
+// FI-31; DESIGN.md §11.13.1's delete row, §21.9; owner decision 526): the ReaderKey of each of the network's sidecars,
+// gkm/rk/<sidecar_id> (DeleteSidecarObjects), and the network's forwarding Delegations' reader keys under
 // gkm/dkey/<network_id>/ (DeleteDelegationKeys), all on the first cluster (objects.go). These are the network's and
 // no one repo's, so every preservation hold of the network covers them: before each DELETE the network's holds are
 // read at the bound (HoldSet.CoveringAtDelete, owner decision 629), and a cover stops the deletion there, the rest
@@ -9,7 +8,7 @@
 // read that fails deletes nothing more and is the caller's error.
 //
 // Each LIST takes one page and each page is deleted before the next LIST, and no object's body is read, so the working
-// set is one page of keys whatever a sidecar holds (§11.15). Every DELETE is P0 of kind shred on the budget, issued at
+// set is one page of keys whatever a network holds (§11.15). Every DELETE is P0 of kind shred on the budget, issued at
 // once, and a key already gone is no error, so a rerun after a crash finishes what the first run left.
 
 package gkmservice
@@ -64,18 +63,13 @@ type SidecarObjectsDeleteResult struct {
 	LookAgainAt time.Time
 }
 
-// Deletes the per-sidecar gkm objects of each of sidecarIds, sidecars of networkId (see the file header).
+// Deletes the ReaderKey of each of sidecarIds, sidecars of networkId (see the file header).
 func DeleteSidecarObjects(ctx context.Context, deps *SidecarObjectsDeleteDeps, networkId sidecar.Id, sidecarIds []sidecar.Id) (*SidecarObjectsDeleteResult, error) {
 	run, err := newSidecarObjectsDelete(deps, networkId)
 	if err != nil {
 		return nil, err
 	}
 	for _, sidecarId := range sidecarIds {
-		for _, prefix := range []string{GkmKeyPackagePrefix(sidecarId), GkmWelcomePointerPrefix(sidecarId)} {
-			if done, err := run.deletePrefix(ctx, prefix); err != nil || !done {
-				return run.result, err
-			}
-		}
 		if done, err := run.deleteOne(ctx, GkmReaderKeyKey(sidecarId)); err != nil || !done {
 			return run.result, err
 		}

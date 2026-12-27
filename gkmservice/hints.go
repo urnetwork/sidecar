@@ -5,10 +5,9 @@
 //
 // Two topics:
 //
-//   - gkm:<group_id> carries commit, versioned epoch x 2^24 + generation, so a rotation with no commit raises it
-//     too, and a same-epoch rotation is never dropped as stale (D-KEYS-19);
-//   - gkm, per client, carries the work hints, pending, welcome, key-packages-low and wrap-pending, to the sidecars
-//     that must act, versioned by gkm's clock in µs, which the hint script raises past the stored value, so skew
+//   - gkm:<group_id> carries commit, versioned by the generation, which every rotation raises, so none is dropped as
+//     stale (D-KEYS-19);
+//   - gkm, per client, carries the work hints, pending and wrap-pending, to the sidecars that must act, versioned by gkm's clock in µs, which the hint script raises past the stored value, so skew
 //     between gkm processes never makes a work hint stale (§6.8's topic registry).
 //
 // gkm knows sidecars, not clients: the host's Push.HintSidecars resolves each to its current client
@@ -39,27 +38,29 @@ type gkmQueuedHint struct {
 	kindName string
 }
 
-// The body of a GkmHint: group, epoch, kind and, for a late wrap's ask, its recipient as the wrap path writes it.
-func gkmHintBody(groupId *sidecar.Id, epoch uint64, kind protocol.GkmHintKind, recipient []byte) ([]byte, error) {
-	hint := &protocol.GkmHint{Epoch: epoch, Kind: kind, Recipient: recipient}
+// The body of a GkmHint: its group, nil for one about no group, its kind and, for a late wrap's ask, its recipient as
+// the wrap path writes it.
+func gkmHintBody(groupId *sidecar.Id, kind protocol.GkmHintKind, recipient []byte) ([]byte, error) {
+	hint := &protocol.GkmHint{Kind: kind, Recipient: recipient}
 	if groupId != nil {
 		hint.GroupId = groupId.Bytes()
 	}
 	return proto.MarshalOptions{Deterministic: true}.Marshal(hint)
 }
 
-// Queues a commit hint on gkm:<group_id> to sidecarIds, at epoch and generation.
-func (self *GkmEngine) hintCommit(sidecarIds []sidecar.Id, groupId sidecar.Id, epoch uint64, generation uint64) {
-	version := generation
-	if self.settings.DraftMls {
-		var err error
-		version, err = sidecar.GkmGroupVersion(epoch, generation)
-		if err != nil {
-			self.metrics.hintsDropped.Add(1, protocol.GkmHintKind_GKM_HINT_COMMIT.String())
-			return
-		}
+// Queues a commit hint on gkm:<group_id> to the repo's readers at generation. A state that cannot answer now loses the
+// hint, which the readers' next fetch or hourly resync covers.
+func (self *GkmEngine) hintGroupCommit(request *GkmRequest, groupId sidecar.Id, generation uint64) {
+	readerIds, answer := self.deps.AuthState.RepoReaders(request.Principal, request.RepoId, request.Now())
+	if answer != GkmAuthAllowed {
+		return
 	}
-	body, err := gkmHintBody(&groupId, epoch, protocol.GkmHintKind_GKM_HINT_COMMIT, nil)
+	self.hintCommit(readerIds, groupId, generation)
+}
+
+// Queues a commit hint on gkm:<group_id> to sidecarIds, at generation.
+func (self *GkmEngine) hintCommit(sidecarIds []sidecar.Id, groupId sidecar.Id, generation uint64) {
+	body, err := gkmHintBody(&groupId, protocol.GkmHintKind_GKM_HINT_COMMIT, nil)
 	if err != nil {
 		self.metrics.hintsDropped.Add(1, protocol.GkmHintKind_GKM_HINT_COMMIT.String())
 		return
@@ -68,7 +69,7 @@ func (self *GkmEngine) hintCommit(sidecarIds []sidecar.Id, groupId sidecar.Id, e
 		sidecarIds: sidecarIds,
 		hint: &sidecar.ClientHint{
 			Topic:   sidecar.PushTopicGkmGroup(groupId),
-			Version: version,
+			Version: generation,
 			Kind:    uint32(protocol.MessageType_GKM_HINT),
 			Body:    body,
 		},
@@ -76,14 +77,13 @@ func (self *GkmEngine) hintCommit(sidecarIds []sidecar.Id, groupId sidecar.Id, e
 	})
 }
 
-// Queues a work hint, pending, welcome, key-packages-low or wrap-pending, on the per-client gkm topic of
-// sidecarIds. groupId is nil for one about no group, as key-packages-low is.
-func (self *GkmEngine) hintWork(sidecarIds []sidecar.Id, kind protocol.GkmHintKind, groupId *sidecar.Id, epoch uint64, recipient []byte) {
+// Queues a work hint about a group, pending or wrap-pending, on the per-client gkm topic of sidecarIds.
+func (self *GkmEngine) hintWork(sidecarIds []sidecar.Id, kind protocol.GkmHintKind, groupId sidecar.Id, recipient []byte) {
 	if kind == protocol.GkmHintKind_GKM_HINT_COMMIT || kind == protocol.GkmHintKind_GKM_HINT_KIND_UNSPECIFIED {
 		self.metrics.hintsDropped.Add(1, kind.String())
 		return
 	}
-	body, err := gkmHintBody(groupId, epoch, kind, recipient)
+	body, err := gkmHintBody(&groupId, kind, recipient)
 	if err != nil {
 		self.metrics.hintsDropped.Add(1, kind.String())
 		return

@@ -63,7 +63,7 @@ func TestAReformOutrunByAClaimReformsAtTheNewerGeneration(t *testing.T) {
 	if err := proto.Unmarshal(newStatements[2].GetBody(), third); err != nil || sidecar.Id(third.GetGroupId()) != newGroupId {
 		t.Errorf("gen/3 does not name the new group: %v", err)
 	}
-	if groupId, _, generation, err := a.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 3 {
+	if groupId, generation, err := a.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 3 {
 		t.Errorf("a's pins after its re-form: generation %d, %v", generation, err)
 	}
 	if _, _, _, found, err := a.client.TestReformRecord(world.repoId); found || err != nil {
@@ -204,7 +204,7 @@ func TestAReformOutrunAtEveryDraftStopsAtItsBound(t *testing.T) {
 		t.Errorf("a's re-form record stands after its bound: %v", err)
 	}
 	// it took the generation that outran its first draft, and drafted no more past its bound
-	if groupId, _, generation, err := a.client.TestPins(world.repoId); err != nil || groupId != world.groupId || generation != 2 {
+	if groupId, generation, err := a.client.TestPins(world.repoId); err != nil || groupId != world.groupId || generation != 2 {
 		t.Errorf("a's pins after its bound: generation %d, %v", generation, err)
 	}
 }

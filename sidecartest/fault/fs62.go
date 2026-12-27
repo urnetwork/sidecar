@@ -1,12 +1,12 @@
-// FS-62 (§22.8; §11.9's head cache, §11.10's sequence and leases, §10.6's acks, owner decision 136; EVS1-M2-41) on the
+// FS-62 (§22.8; §11.9's head cache, §11.10's sequence and leases, owner decision 136; EVS1-M2-41) on the
 // evs world (evs_world.go): Redis holds only soft state, so losing it costs reads and never correctness.
 //
 // The registered case, Fs62SoftStateLost: two commits raise the repo's push sequence and fill its head cache, and
-// the reader reads through the cache; the clock moves on, and {evsq_}, {evsl_}, {evsh_} and the group's {gka_} are
-// lost together; the reader's cached read misses and is served from the cluster's head; the next commit's sequence
+// the reader reads through the cache; the clock moves on, and {evsq_}, {evsl_} and {evsh_} are lost
+// together; the reader's cached read misses and is served from the cluster's head; the next commit's sequence
 // is above every earlier one, seeded again from the store's clock; and no device alarms, a lower version included.
 //
-// Fs62LeaseHolderResync, a clause beside it: a lease holder loses its lease with the same four families and misses no
+// Fs62LeaseHolderResync, a clause beside it: a lease holder loses its lease with the same three families and misses no
 // commit. The reader subscribes to main and a commit is hinted to it and read; the families are lost; the next commit
 // is hinted to no one; an hour on the reader's resync reads main fresh, catching it, finds its lease gone and leases
 // again at its next round; and the commit after that is hinted and read. Its subscriber's rounds run one a step on
@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/evsservice"
-	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -49,7 +48,7 @@ func Fs62LeaseHolderResync(net *Net) *Schedule {
 		{Actor: "check", Action: world.ExpectHinted("reader", "b.txt", true)},
 		{Actor: "reader", Action: world.SubscriptionRound("reader")},
 		{Actor: "check", Action: world.ExpectChange("reader", "b.txt")},
-		// {evsq_}, {evsl_} with its version, {evsh_} and {gka_} lost together
+		// {evsq_}, {evsl_} with its version and {evsh_} lost together
 		{Advance: time.Second},
 		{Actor: "admin", Action: world.LoseSoftState()},
 		{Actor: "check", Action: world.ExpectLease("reader", false)},
@@ -133,9 +132,8 @@ func (self *EvsWorld) redisValue(ctx context.Context, key string) ([]byte, bool,
 	return values[0], true, nil
 }
 
-// A step action: the repo's soft state in Redis is lost at once, the push sequence, the leases and their version,
-// the head cache and its group's acks, as a Redis restart loses them, under an inspecting context, so it is no write
-// of the row's.
+// A step action: the repo's soft state in Redis is lost at once, the push sequence, the leases and their version
+// and the head cache, as a Redis restart loses them, under an inspecting context, so it is no write of the row's.
 func (self *EvsWorld) LoseSoftState() func(ctx context.Context, net *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		keys := []string{
@@ -143,12 +141,6 @@ func (self *EvsWorld) LoseSoftState() func(ctx context.Context, net *Net) error 
 			evsservice.LeaseKey(self.RepoId),
 			evsservice.LeaseVersionKey(self.RepoId),
 			evsservice.HeadCacheKey(self.RepoId),
-		}
-		self.stateLock.Lock()
-		gkm := self.gkm
-		self.stateLock.Unlock()
-		if groupId, _, ok := gkm.Newest(self.RepoId); ok {
-			keys = append(keys, gkmservice.GkmAckRedisKey(groupId))
 		}
 		redis := net.Host().Redis
 		for _, key := range keys {

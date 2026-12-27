@@ -79,7 +79,7 @@ func (self *fsKeysBudgetState) Sidecar(principal *sidecar.Principal, sidecarId s
 	digest := sha256.Sum256(sidecarId.Bytes())
 	var memberId sidecar.Id
 	copy(memberId[:], digest[:])
-	return &gkmservice.GkmSidecarFacts{IdentityPublicKey: identityKey, MemberDevice: true, MemberId: &memberId}, gkmservice.GkmAuthAllowed
+	return &gkmservice.GkmSidecarFacts{IdentityPublicKey: identityKey, MemberId: &memberId}, gkmservice.GkmAuthAllowed
 }
 
 // Every sidecar holds every right of every repo but admin, so a set is honored unless it names admin (QD-975).
@@ -93,10 +93,6 @@ func (self *fsKeysBudgetState) HonorScope(principal *sidecar.Principal, repoId s
 
 func (self *fsKeysBudgetState) Reads(principal *sidecar.Principal, repoId sidecar.Id, sidecarId sidecar.Id, now time.Time) gkmservice.GkmAuthAnswer {
 	return gkmservice.GkmAuthAllowed
-}
-
-func (self *fsKeysBudgetState) PendingTargets(principal *sidecar.Principal, sidecarId sidecar.Id, now time.Time) ([]*gkmservice.GkmPendingTarget, gkmservice.GkmAuthAnswer) {
-	return nil, gkmservice.GkmAuthAllowed
 }
 
 func (self *fsKeysBudgetState) RepoReaders(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) ([]sidecar.Id, gkmservice.GkmAuthAnswer) {

@@ -68,8 +68,8 @@ func (self *PrivacyAssertTest) String() string {
 func privacyAssertRows() []*PrivacyAssert {
 	return []*PrivacyAssert{
 		{
-			Id:      "stored-commits",
-			Opening: "every stored commit but an external commit parses as PrivateMessage",
+			Id:      "stored-keys",
+			Opening: "every stored key is sealed",
 			Gates:   []string{"M2-out"},
 			Owners:  []string{"TEST-M2-09"},
 		},

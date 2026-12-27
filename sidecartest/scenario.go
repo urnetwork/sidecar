@@ -10,7 +10,7 @@
 //   - the Net's capture running over its stores: a store holding what the flow wrote that the capture holds nothing
 //     of fails the run, so a tier that left its stores' capture out (T3's CaptureStores) passes nothing;
 //   - at the end: the scan finds nothing, SchemaGuard.CheckStores classifies every key the stores hold, the stored
-//     commits pass §22.7's PrivateMessage assert (GkmCommitHeader's two fields alone in S3 and S4), and the writers'
+//     keys pass §22.7's assert, each sealed and beside its message's own fields alone (CheckStoredKeys), and the writers'
 //     record (StoredWriters) shows evs and gkm in their families alone.
 //
 // The registry is §22.7's list with each scenario's flow, tiers (T2 then T3; S1 on T3 alone, since a fake api proves
@@ -46,8 +46,6 @@ type ScenarioRow struct {
 	Gates []string
 	// The tasks that build it.
 	Owners []string
-	// Its stored commits' GkmCommitHeader carries only the generation and the auth pin (S3 and S4, D-KEYS-3).
-	HeaderOnly bool
 	// Its parts a gate reports one by one, §22.7's clauses, so a gate never reads one part's pass as another's.
 	// Empty: the row is one part, named "".
 	Clauses []string
@@ -90,18 +88,18 @@ func scenarioRows() []*ScenarioRow {
 			"code-create-403", "token-never-in-mcp-env-or-logs", "genesis-other-than-the-invites-refused",
 		}},
 		{Id: "S2", Flow: "F2", Tiers: t2t3, Gates: []string{"M2-out"}, Owners: []string{"EVS1-M2-42"}},
-		{Id: "S3a", Flow: "F3", Tiers: t2t3, Gates: []string{"M2-out"}, Owners: []string{"TEST-M2-11"}, HeaderOnly: true, Clauses: []string{
-			"forged-admission-refused", "forged-keypackage-refused", "forged-readerkey-refused", "readerkey-past-its-not-after-refused",
+		{Id: "S3a", Flow: "F3", Tiers: t2t3, Gates: []string{"M2-out"}, Owners: []string{"TEST-M2-11"}, Clauses: []string{
+			"forged-admission-refused", "forged-readerkey-refused", "readerkey-past-its-not-after-refused",
 			"readerkey-valid-over-7-days-refused", "adds-and-wraps-only-for-readers", "late-wrap-judged-at-its-pin",
 		}},
-		{Id: "S3b", Flow: "F3", Tiers: t2t3, Gates: []string{"M6-out"}, Owners: []string{"KEYS-M6-03", "TEAM-M6-12"}, HeaderOnly: true, Clauses: []string{
+		{Id: "S3b", Flow: "F3", Tiers: t2t3, Gates: []string{"M6-out"}, Owners: []string{"KEYS-M6-03", "TEAM-M6-12"}, Clauses: []string{
 			"member-admit-statements", "adds-only-for-readers", "directory-add-and-first-wrap",
 		}},
-		{Id: "S4a", Flow: "F9", Tiers: t2t3, Gates: []string{"M2-out"}, Owners: []string{"TEST-M2-11", "TEST-M2-12"}, HeaderOnly: true, Clauses: []string{
-			"writers-seal-nothing-to-x", "gates-closed-until-a-covering-generation", "members-refuse-a-bad-commit",
+		{Id: "S4a", Flow: "F9", Tiers: t2t3, Gates: []string{"M2-out"}, Owners: []string{"TEST-M2-11", "TEST-M2-12"}, Clauses: []string{
+			"writers-seal-nothing-to-x", "gates-closed-until-a-covering-generation", "members-refuse-a-bad-claim",
 			"tokens-fail-in-their-windows", "next-generation-fails-under-xs-keys", "path-epoch-and-checkpoint",
 		}},
-		{Id: "S4b", Flow: "F9", Tiers: t2t3, Gates: []string{"M6-out"}, Owners: []string{"KEYS-M6-03", "TEAM-M6-12"}, HeaderOnly: true, Clauses: []string{
+		{Id: "S4b", Flow: "F9", Tiers: t2t3, Gates: []string{"M6-out"}, Owners: []string{"KEYS-M6-03", "TEAM-M6-12"}, Clauses: []string{
 			"member-revoke-statements", "every-right-dropped", "directory-removes-and-rotation", "revocation-suite-member-form",
 		}},
 		{Id: "S5", Flow: "F4", Tiers: t2t3t6, Gates: []string{"M5-out"}, Owners: []string{"TLS-M5-25"}},
@@ -259,7 +257,7 @@ func RegisterScenario(scenarioId string, clause string, tier string, test *Scena
 // each its own test in server's sidecart3, on sidecars enrolled through server's own api (scenario_sidecar.go there).
 var (
 	_ = registerScenarioParts("S3a", []string{
-		"forged-admission-refused", "forged-keypackage-refused", "forged-readerkey-refused", "readerkey-past-its-not-after-refused",
+		"forged-admission-refused", "forged-readerkey-refused", "readerkey-past-its-not-after-refused",
 		"readerkey-valid-over-7-days-refused", "adds-and-wraps-only-for-readers",
 	}, "TestScenarioS3a")
 	_ = registerScenarioParts("S4a", []string{"writers-seal-nothing-to-x", "next-generation-fails-under-xs-keys"}, "TestScenarioS4a")
@@ -504,9 +502,9 @@ func runScenario(t testing.TB, scenario *Scenario, settings *ScenarioSettings) *
 		}
 		report.GuardFindings = guardFindings
 	}
-	storedFindings, err := CheckStoredCommits(inspect, net.Host().Blobs, settings.StoredState, row.HeaderOnly)
+	storedFindings, err := CheckStoredKeys(inspect, net.Host().Blobs, settings.StoredState)
 	if err != nil {
-		report.Problems = append(report.Problems, fmt.Sprintf("the stored commits do not read: %v", err))
+		report.Problems = append(report.Problems, fmt.Sprintf("the stored keys do not read: %v", err))
 	}
 	report.StoredFindings = append(storedFindings, run.Writers.Check()...)
 	return report

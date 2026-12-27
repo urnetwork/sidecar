@@ -82,5 +82,57 @@
       }
     }
   ],
-  "models": []
+  "models": [
+    {
+      "name": "prompt-injection-guard-small",
+      "publisher": "Horizon Labs",
+      "license": "Apache-2.0",
+      "device_classes": [
+        "phone"
+      ],
+      "memory_min_byte_count": 4294967296,
+      "threshold_basis_points": 2513,
+      "auto": true,
+      "model": {
+        "name": "prompt-injection-guard-small-2.7.2-int8.onnx",
+        "url": "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small/resolve/e06f9626dc214338093993e1ac7a6bc687b1a555/onnx/model_quantized.onnx",
+        "byte_count": 268409234,
+        "sha256": "5e4511b71f5010358ea714c3dd829187f3c11f3dbbf7f59bf5746b74ed804ef7",
+        "index_sha256": "40dd08cf14cb4244e76a5ce364f58d964647d1b475241c4528fbb151cc424305"
+      },
+      "vocabulary": {
+        "name": "prompt-injection-guard.vocabulary",
+        "url": "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small/resolve/e06f9626dc214338093993e1ac7a6bc687b1a555/tokenizer.json",
+        "byte_count": 4236937,
+        "sha256": "6c0aaba667d6445f544ca4cae2e6466c771c00d203158a15da9ee4526ea3b2f0",
+        "index_sha256": "2e211776efb7fe488167bba3c4a92e59aa51231da9e7a1255193e64e641fc289"
+      }
+    },
+    {
+      "name": "prompt-injection-guard-base",
+      "publisher": "Horizon Labs",
+      "license": "Apache-2.0",
+      "device_classes": [
+        "laptop",
+        "desktop"
+      ],
+      "memory_min_byte_count": 8589934592,
+      "threshold_basis_points": 3657,
+      "auto": true,
+      "model": {
+        "name": "prompt-injection-guard-base-2.3-int8.onnx",
+        "url": "https://huggingface.co/Horizon-Labs/prompt-injection-guard-base/resolve/ada120c45cc8b32ef3e692b84f9cb3810bb3ed89/onnx/model_quantized.onnx",
+        "byte_count": 641125912,
+        "sha256": "2a54630d9292ab0b08f9bceebae997aff1247440128957323af6f4a83f147d59",
+        "index_sha256": "256240db16aa1b70d7aba9e71a519e86419baa9fe7b7aa380579f26cf49d0a1b"
+      },
+      "vocabulary": {
+        "name": "prompt-injection-guard.vocabulary",
+        "url": "https://huggingface.co/Horizon-Labs/prompt-injection-guard-small/resolve/e06f9626dc214338093993e1ac7a6bc687b1a555/tokenizer.json",
+        "byte_count": 4236937,
+        "sha256": "6c0aaba667d6445f544ca4cae2e6466c771c00d203158a15da9ee4526ea3b2f0",
+        "index_sha256": "2e211776efb7fe488167bba3c4a92e59aa51231da9e7a1255193e64e641fc289"
+      }
+    }
+  ]
 }

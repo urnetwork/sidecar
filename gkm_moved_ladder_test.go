@@ -21,7 +21,7 @@ import (
 )
 
 func TestGkmMovedLadderRequiresDestinationOwnerAndExactSourceBytes(t *testing.T) {
-	source := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	source := newGkmRepoWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(source.gen1.generation.Signed)
 	if err != nil {
 		t.Fatal(err)
@@ -113,8 +113,6 @@ func (self *gkmPrunedView) At(pin *bridge.AuthPin) (sidecar.GkmAuthView, error) 
 func TestGkmMovedFirstWriterRotatesWithTheDriverOffline(t *testing.T) {
 	destination := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	driver, writer := destination.flows[destination.a], destination.flows[destination.b]
-	writer.mls = nil
-	writer.restart()
 	destView := destination.stateFor()
 	repoId, groupId := destination.repoId, destination.groupId
 
@@ -145,8 +143,6 @@ func TestGkmMovedFirstWriterRotatesWithTheDriverOffline(t *testing.T) {
 func TestGkmMovedKeysReachADeviceThatJoinsAfterTheMove(t *testing.T) {
 	destination := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	driver, writer := destination.flows[destination.a], destination.flows[destination.b]
-	writer.mls = nil
-	writer.restart()
 	destView := destination.stateFor()
 	repoId := destination.repoId
 	carried, _ := stageMovedGkmGroup(t, destination, destView, driver, false, writer)
@@ -156,8 +152,6 @@ func TestGkmMovedKeysReachADeviceThatJoinsAfterTheMove(t *testing.T) {
 	}
 
 	joined := destination.flow(destination.admit("joined"))
-	joined.mls = nil
-	joined.restart()
 	destination.grant(false, joined.gkmWorldDevice)
 	destination.stateFor()
 	pending, _, err := writer.client.KeyDeliveryPending(destination.ctx, repoId)
@@ -205,8 +199,6 @@ func (self *gkmFlowWorld) enterMovedGkmGroup(driver *gkmFlowDevice, migrationId 
 func TestGkmMovedKeysOutliveTheDeviceThatBroughtThem(t *testing.T) {
 	destination := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	driver, writer := destination.flows[destination.a], destination.flows[destination.b]
-	writer.mls = nil
-	writer.restart()
 	destView := destination.stateFor()
 	repoId := destination.repoId
 	carried, migrationId := stageMovedGkmGroup(t, destination, destView, driver, false, writer)
@@ -220,8 +212,6 @@ func TestGkmMovedKeysOutliveTheDeviceThatBroughtThem(t *testing.T) {
 		t.Fatalf("the writer that was offline: %v %v", key, err)
 	}
 	joined := destination.flow(destination.admit("joined"))
-	joined.mls = nil
-	joined.restart()
 	destination.grant(false, joined.gkmWorldDevice)
 	destination.log.Retain(destination.stateFor().Pin().GetVersion())
 	// the pass that the hint about the new device starts: generation 2 stands since before it joined, so there is nothing to
@@ -258,10 +248,7 @@ func TestGkmMovedRecoveryOutlivesTheDeviceThatBroughtTheKeys(t *testing.T) {
 	driver.recoveryKeyAt = func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error) {
 		return world.recoveryKeys[memberId], nil
 	}
-	for _, device := range []*gkmFlowDevice{driver, writer, recovering} {
-		device.mls = nil
-		device.restart()
-	}
+	driver.restart()
 	memberId := sidecar.NewId()
 	member := &bridge.MemberRow{MemberId: memberId.Bytes()}
 	world.members = append(world.members, member)
@@ -323,10 +310,7 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 		}
 		return key, nil
 	}
-	for _, device := range []*gkmFlowDevice{driver, writer, recovering} {
-		device.mls = nil
-		device.restart()
-	}
+	driver.restart()
 	memberId := sidecar.NewId()
 	member := &bridge.MemberRow{MemberId: memberId.Bytes()}
 	world.members = append(world.members, member)
@@ -417,7 +401,7 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	if err := driver.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatalf("the driver catches up past the carried generation: %v", err)
 	}
-	if _, _, generation, err := driver.client.TestPins(world.repoId); err != nil || generation != rotated.Generation() {
+	if _, generation, err := driver.client.TestPins(world.repoId); err != nil || generation != rotated.Generation() {
 		t.Fatalf("the driver's held tip should include the rotation: %d %v", generation, err)
 	}
 

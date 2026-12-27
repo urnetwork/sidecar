@@ -80,6 +80,8 @@ const (
 
 	ApprovalNoteDoesAssistantRead   = "does_assistant_read"
 	ApprovalNoteDoesAssistantChange = "does_assistant_change"
+	// Whoever has the address can ask at the same time, under the same name and site: the code alone tells them apart.
+	ApprovalNoteDoesAssistantCode = "does_assistant_code"
 )
 
 // Each area's choice on the card.

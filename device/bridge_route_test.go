@@ -952,7 +952,7 @@ func TestBridgeRouteLeavesIpv6ToTheEgressSpecOffExits(t *testing.T) {
 	}
 }
 
-// With LinkCountMax 0, the iOS tunnel's setting, a link entry answers with a reject, failing closed.
+// With LinkCountMax 0 a link entry answers with a reject, failing closed.
 func TestBridgeRouteRejectsWhereNoLinkCanBeBuilt(t *testing.T) {
 	test := newRouteTest(t, routeTestFixture(), func(settings *device.BridgeSettings) {
 		settings.LinkCountMax = 0

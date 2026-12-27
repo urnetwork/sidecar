@@ -1,13 +1,12 @@
 //go:build !sidecar_http
 
-// The world the member checks', the rotation's and the membership flows' tests share: a log of fixture states
-// (sidecartest.FakeGkmAuthLog), one repo with its group on FakeMls, and devices that each hold an identity key, an
-// admitted credential and an engine. A test changes the world in place, then appends a position.
+// The world the rotation's, the deliveries' and the group flows' tests share: a log of fixture states
+// (sidecartest.FakeGkmAuthLog), one repo with its group, and devices that each hold an admitted identity key. A test
+// changes the world in place, then appends a position.
 
 package sidecar_test
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"slices"
 	"testing"
@@ -30,18 +29,12 @@ type gkmWorldDevice struct {
 	signer *sidecartest.FakeGkmSigner
 	id     sidecar.Id
 	row    *bridge.SidecarRow
-	// its leaf's credential, signed by its identity key
-	credential []byte
-	mls        *sidecartest.FakeMls
-	// the group as it last adopted it, nil while no leaf
-	group sidecar.MlsGroup
 }
 
 type gkmWorld struct {
-	t        *testing.T
-	log      *sidecartest.FakeGkmAuthLog
-	mlsWorld *sidecartest.FakeMlsWorld
-	now      time.Time
+	t   *testing.T
+	log *sidecartest.FakeGkmAuthLog
+	now time.Time
 
 	repoId  sidecar.Id
 	groupId sidecar.Id
@@ -69,7 +62,6 @@ func newGkmWorld(t *testing.T, kind protocol.RepoKind) *gkmWorld {
 	world := &gkmWorld{
 		t:              t,
 		log:            sidecartest.NewFakeGkmAuthLog(),
-		mlsWorld:       sidecartest.NewFakeMlsWorld(),
 		now:            gkmWorldStart,
 		repoId:         sidecar.NewId(),
 		groupId:        sidecar.NewId(),
@@ -83,26 +75,8 @@ func newGkmWorld(t *testing.T, kind protocol.RepoKind) *gkmWorld {
 	return world
 }
 
-// A credential for a device, naming admissionSha256 and lasting until notAfter. Its MLS signature key is an Ed25519
-// key apart from the double identity key, as an engine's is: the seed's own Ed25519 key, which neither half of the
-// double key is.
-func (self *gkmWorld) credential(device *gkmWorldDevice, admissionSha256 []byte, notAfter time.Time) []byte {
-	self.t.Helper()
-	credential, err := sidecar.SignUrMlsCredential(&sidecar.UrMlsCredentialArgs{
-		SidecarId:             device.id,
-		IdentityPublicKey:     device.signer.PublicKey(),
-		MlsSignaturePublicKey: device.signer.PrivateKey.Public().(ed25519.PublicKey),
-		NotAfter:              notAfter,
-		AdmissionSha256:       admissionSha256,
-	}, device.signer.Sign)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return credential
-}
-
-// Admits a sidecar: a member device of the world's member unless tagIds names tags, with its row, credential and
-// engine. It reads and writes nothing until the test says so.
+// Admits a sidecar: a member device of the world's member unless tagIds names tags, with its row and identity key. It
+// reads and writes nothing until the test says so.
 func (self *gkmWorld) admit(label string, tagIds ...sidecar.Id) *gkmWorldDevice {
 	self.t.Helper()
 	signer := sidecartest.NewFakeGkmSigner()
@@ -123,8 +97,6 @@ func (self *gkmWorld) admit(label string, tagIds ...sidecar.Id) *gkmWorldDevice 
 		row.TagIds = append(row.TagIds, tagId.Bytes())
 	}
 	device := &gkmWorldDevice{label: label, signer: signer, id: signer.SidecarId, row: row}
-	device.credential = self.credential(device, admission[:], self.now.Add(90*24*time.Hour))
-	device.mls = self.mlsWorld.Engine(device.id, device.credential)
 	self.devices = append(self.devices, device)
 	return device
 }
@@ -187,127 +159,6 @@ func (self *gkmWorld) state() *sidecartest.FakeGkmAuthView {
 		HostedStoreMerges:  self.merges,
 	}
 	return self.log.Append(fixture)
-}
-
-// A GkmCommitHeader's encoding.
-func gkmWorldHeader(t *testing.T, generation uint64, pin *bridge.AuthPin) []byte {
-	t.Helper()
-	header, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GkmCommitHeader{Generation: generation, Auth: pin})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return header
-}
-
-// The creator's group at epoch 0.
-func (self *gkmWorld) createGroup(creator *gkmWorldDevice) {
-	self.t.Helper()
-	group, err := creator.mls.CreateGroup(self.groupId, &sidecar.MlsUrGroup{RepoId: self.repoId, Kind: self.repo.GetKind()})
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	creator.group = group
-}
-
-// A one-time KeyPackage of each device, as a claim would return it.
-func (self *gkmWorld) keyPackages(devices ...*gkmWorldDevice) [][]byte {
-	self.t.Helper()
-	keyPackages := [][]byte{}
-	for _, device := range devices {
-		keyPackage, err := device.mls.CreateKeyPackage(false)
-		if err != nil {
-			self.t.Fatal(err)
-		}
-		keyPackages = append(keyPackages, keyPackage.Encoded)
-	}
-	return keyPackages
-}
-
-// The leaf index of a device in a group's roster.
-func (self *gkmWorld) leafIndex(group sidecar.MlsGroup, device *gkmWorldDevice) uint32 {
-	self.t.Helper()
-	for _, member := range group.Roster() {
-		if member.SidecarId == device.id {
-			return member.LeafIndex
-		}
-	}
-	self.t.Fatalf("%s is no leaf", device.label)
-	return 0
-}
-
-// Stages committer's commit of adds and removes on its group, with a path whenever it is not Add-only.
-func (self *gkmWorld) stage(committer *gkmWorldDevice, generation uint64, pin *bridge.AuthPin, adds []*gkmWorldDevice, removes []*gkmWorldDevice) sidecar.MlsStagedCommit {
-	self.t.Helper()
-	args := &sidecar.MlsCommitArgs{
-		Adds:              self.keyPackages(adds...),
-		Path:              len(adds) == 0 || 0 < len(removes),
-		AuthenticatedData: gkmWorldHeader(self.t, generation, pin),
-	}
-	for _, removed := range removes {
-		args.Removes = append(args.Removes, self.leafIndex(committer.group, removed))
-	}
-	staged, err := committer.group.Commit(args)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return staged
-}
-
-// Adopts a staged commit at its committer and at every other leaf that holds the group, and joins its Adds by its
-// Welcome, with no check: the tests judge it themselves first.
-func (self *gkmWorld) adopt(committer *gkmWorldDevice, staged sidecar.MlsStagedCommit, joiners ...*gkmWorldDevice) {
-	self.t.Helper()
-	message := staged.Message()
-	groupInfo, err := staged.GroupInfo()
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	welcome := staged.Welcome()
-	removed := staged.Removed()
-	for _, device := range self.devices {
-		if device == committer || device.group == nil || slices.Contains(joiners, device) {
-			continue
-		}
-		received, err := device.group.Process(message)
-		if err != nil {
-			self.t.Fatalf("%s processes the commit: %v", device.label, err)
-		}
-		group, err := received.Adopt()
-		if slices.ContainsFunc(removed, func(member sidecar.MlsMember) bool { return member.SidecarId == device.id }) {
-			device.group = nil
-			continue
-		}
-		if err != nil {
-			self.t.Fatalf("%s adopts the commit: %v", device.label, err)
-		}
-		device.group = group
-	}
-	group, err := staged.Adopt()
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	committer.group = group
-	for _, joiner := range joiners {
-		pending, err := joiner.mls.JoinWelcome(welcome)
-		if err != nil {
-			self.t.Fatalf("%s opens the Welcome: %v", joiner.label, err)
-		}
-		joined, err := pending.Complete(groupInfo)
-		if err != nil {
-			self.t.Fatalf("%s completes the join: %v", joiner.label, err)
-		}
-		joiner.group = joined
-	}
-}
-
-// A commit as another leaf receives it: staged on receiver's group from the committer's message.
-func (self *gkmWorld) receive(receiver *gkmWorldDevice, staged sidecar.MlsStagedCommit) sidecar.MlsStagedCommit {
-	self.t.Helper()
-	received, err := receiver.group.Process(staged.Message())
-	if err != nil {
-		self.t.Fatalf("%s processes the commit: %v", receiver.label, err)
-	}
-	return received
 }
 
 // One generation of the world's repo as its rotator made it and a reader parses it.
@@ -373,18 +224,34 @@ func (self *gkmWorld) generation(view sidecar.GkmAuthView, rotator *gkmWorldDevi
 	return self.signGeneration(view, rotator, key, rotate)
 }
 
-// A GenWrap of a generation's key under a staged commit's epoch.
-func (self *gkmWorld) genWrap(staged sidecar.MlsStagedCommit, generation *gkmWorldGeneration) []byte {
-	self.t.Helper()
-	kek, err := sidecar.MlsKek(staged, self.repoId)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	genWrap, err := sidecar.SealGkmGenWrap(generation.key, self.groupId, staged.Epoch(), kek)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return genWrap
+// A world at its log's first position with generation 1 of its repo made: writers a and b, and readers c, p, which is
+// read_only, and x.
+type gkmRepoWorld struct {
+	*gkmWorld
+	a, b, c, p, x *gkmWorldDevice
+	first         *sidecartest.FakeGkmAuthView
+	gen1          *gkmWorldGeneration
+}
+
+// A repo world with its devices admitted and granted, and no generation: what KF1 starts from.
+func newGkmBareRepoWorld(t *testing.T, kind protocol.RepoKind) *gkmRepoWorld {
+	world := &gkmRepoWorld{gkmWorld: newGkmWorld(t, kind)}
+	world.a = world.admit("a")
+	world.b = world.admit("b")
+	world.c = world.admit("c")
+	world.p = world.admit("p")
+	world.p.row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	world.x = world.admit("x")
+	world.grant(true, world.a, world.b)
+	world.grant(false, world.c, world.p, world.x)
+	world.first = world.state()
+	return world
+}
+
+func newGkmRepoWorld(t *testing.T, kind protocol.RepoKind) *gkmRepoWorld {
+	world := newGkmBareRepoWorld(t, kind)
+	world.gen1 = world.generation(world.first, world.a, nil, sidecar.GkmCauseRequest, nil)
+	return world
 }
 
 // The hash a row holds of a key (identity_key_sha256; D-TEAM-44).

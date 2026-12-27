@@ -1,8 +1,7 @@
 // §10.5's key holders of a repo R at a state S and a time t (D-KEYS-16), the identities gen/<g>'s holders_sha256
 // covers, and the three predicates they rest on, live(d), reach(d) and covered(s, R):
 //
-//	leaf(s)        a member device (untagged, not ephemeral) reading R (§8.12): an MLS leaf of R's group, or in the
-//	               config and directory groups one wrapped past the first 1,000, which keeps this identity
+//	leaf(s)        a member device (untagged, not ephemeral) reading R (§8.12)
 //	agent(s)       any other sidecar reading R, unless covered there
 //	delegation(d)  a live Delegation whose reach holds R
 //	recovery(m)    a member with a member device reading R, while its RecoveryBind is current
@@ -66,7 +65,7 @@ import (
 type GkmHolderKind byte
 
 const (
-	// a member device reading R: a leaf of R's group, or in the config and directory groups a wrapped one
+	// a member device reading R
 	GkmHolderLeaf GkmHolderKind = 1
 	// another sidecar reading R that no live Delegation among the holders covers
 	GkmHolderAgent GkmHolderKind = 2

@@ -23,14 +23,16 @@ func gkmTestBodylessNotice(topic string, version uint64) PushNotice {
 	return PushNotice{Topic: topic, Version: version, Kind: uint32(protocol.MessageType_GKM_HINT)}
 }
 
-// Holds the intake inside a key-packages-low wake, hands it notices, which it takes together in its next pass, then
-// lets it go and waits for that pass to finish, by which every wake and resync the notices asked for has run.
-func takeGkmTestBatch(t *testing.T, hints *GkmHints, notices ...PushNotice) {
+// Holds the intake inside a pending wake, hands it notices, which it takes together in its next pass, then lets it go
+// and waits for that pass to finish, by which every wake and resync the notices asked for has run. pending takes the
+// notices' own pending hints, nil for none.
+func takeGkmTestBatch(t *testing.T, hints *GkmHints, pending GkmHintHandler, notices ...PushNotice) {
 	t.Helper()
 	holder := newGkmTestHandler(true)
-	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW, holder.handle)
-	hints.Receive(gkmTestNotice(t, PushTopicGkm, 1, &protocol.GkmHint{Kind: protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW}))
+	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, holder.handle)
+	hints.Receive(gkmTestNotice(t, PushTopicGkm, 1, &protocol.GkmHint{Kind: protocol.GkmHintKind_GKM_HINT_PENDING}))
 	<-holder.entered
+	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, pending)
 	// the pass running the holder is not counted yet: once it ends, the next takes the batch
 	heldPassCount, _ := hints.Passes()
 	for _, notice := range notices {
@@ -64,7 +66,7 @@ func TestGkmHintsBodylessGroupRepeatAsksNoResync(t *testing.T) {
 	topic := PushTopicGkmGroup(groupId)
 	body := &protocol.GkmHint{GroupId: groupId.Bytes(), Kind: protocol.GkmHintKind_GKM_HINT_COMMIT}
 
-	takeGkmTestBatch(t, hints, gkmTestBodylessNotice(topic, 5), gkmTestNotice(t, topic, 6, body))
+	takeGkmTestBatch(t, hints, nil, gkmTestBodylessNotice(topic, 5), gkmTestNotice(t, topic, 6, body))
 	if len(resyncs) != 0 {
 		t.Errorf("the batch took %d resyncs, want none", len(resyncs))
 	}
@@ -72,7 +74,7 @@ func TestGkmHintsBodylessGroupRepeatAsksNoResync(t *testing.T) {
 	if len(wakes) != 1 {
 		t.Fatalf("%d commit wakes, want 1", len(wakes))
 	}
-	if wakes[0].Kind != protocol.GkmHintKind_GKM_HINT_COMMIT || wakes[0].GroupId == nil || *wakes[0].GroupId != groupId || wakes[0].Epoch != 0 || wakes[0].Generation != 6 {
+	if wakes[0].Kind != protocol.GkmHintKind_GKM_HINT_COMMIT || wakes[0].GroupId == nil || *wakes[0].GroupId != groupId || wakes[0].Generation != 6 {
 		t.Errorf("the commit wake %+v", wakes[0])
 	}
 }
@@ -87,12 +89,12 @@ func TestGkmHintsBodylessGroupHintWakesItsGroup(t *testing.T) {
 	groupId := NewId()
 	generation := uint64(1<<32 + 7)
 
-	takeGkmTestBatch(t, hints, gkmTestBodylessNotice(PushTopicGkmGroup(groupId), generation))
+	takeGkmTestBatch(t, hints, nil, gkmTestBodylessNotice(PushTopicGkmGroup(groupId), generation))
 	if len(resyncs) != 0 {
 		t.Errorf("%d resyncs, want none", len(resyncs))
 	}
 	wakes := commits.taken()
-	if len(wakes) != 1 || wakes[0].GroupId == nil || *wakes[0].GroupId != groupId || wakes[0].Epoch != 0 || wakes[0].Generation != generation {
+	if len(wakes) != 1 || wakes[0].GroupId == nil || *wakes[0].GroupId != groupId || wakes[0].Generation != generation {
 		t.Fatalf("the commit wakes %+v", wakes)
 	}
 
@@ -114,7 +116,6 @@ func TestGkmHintsBodylessWorkHintResyncs(t *testing.T) {
 	hints, resyncs := newGkmTestBodylessHints(t)
 	works := newGkmTestHandler(false)
 	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, works.handle)
-	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, works.handle)
 	groupId, otherGroupId := NewId(), NewId()
 	// a late ask's, as its wrap path writes it
 	recipient := "s:" + hex.EncodeToString(NewId().Bytes())
@@ -122,6 +123,7 @@ func TestGkmHintsBodylessWorkHintResyncs(t *testing.T) {
 	takeGkmTestBatch(
 		t,
 		hints,
+		works.handle,
 		gkmTestBodylessNotice(PushTopicGkm, 10),
 		gkmTestNotice(t, PushTopicGkm, 11, &protocol.GkmHint{Kind: protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, GroupId: groupId.Bytes(), Recipient: []byte(recipient)}),
 		gkmTestNotice(t, PushTopicGkm, 12, &protocol.GkmHint{Kind: protocol.GkmHintKind_GKM_HINT_PENDING, GroupId: otherGroupId.Bytes()}),

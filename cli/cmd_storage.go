@@ -58,7 +58,7 @@ func init() {
 			"  ur storage copies [--network=<name>]",
 			"  ur storage copies (add | remove | use) [<device>] [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]\n" +
-				"  ur storage import (--go-on | --give-up) [--network=<name>]",
+				"  ur storage import (--copy | --go-on | --give-up) [--network=<name>]",
 			"  ur storage restore [<dir>] [--device] [--network=<name>]",
 			"  ur storage restore (--cancel | --give-up | --start-new) [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
@@ -126,6 +126,9 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		if urOptionBool(options, "--go-on") {
 			return runUrStorageImportGoOn(ctx, cli, network)
+		}
+		if urOptionBool(options, "--copy") {
+			return runUrStorageImportCopy(ctx, cli, network)
 		}
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
 	case urOptionBool(options, "copies"):
@@ -464,6 +467,10 @@ func urStorageQueuedText(state *sidecar.DaemonStorageState, to string) string {
 // The window after which a network's hosted copies are deleted, whatever store it writes to meanwhile (§20.7); none
 // where none runs.
 func urStorageGraceLines(state *sidecar.DaemonStorageState) []string {
+	if state.PlanEnd != nil {
+		// its own lines have the day (cmd_storage_plan_end.go)
+		return urStoragePlanEndLines(state, time.Now())
+	}
 	if state.GraceKind == "" || state.GraceEndMs == 0 {
 		return nil
 	}

@@ -28,7 +28,7 @@ func (self *gkmGroupWorld) holder(caller *gkmTestSidecar, query string) (int, *p
 // An Owner's own device learns whether another device that stands has the repo's keys, by a delivery or because it drew them,
 // and nobody else is told.
 func TestGkmHolderNamesAnotherDeviceWithTheKeys(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	reader := world.newReader("sc-reader")
 	asker := world.newReader("sc-asker")
@@ -71,7 +71,7 @@ func TestGkmHolderNamesAnotherDeviceWithTheKeys(t *testing.T) {
 
 // A live Delegation and the asking member's recovery key count as well, and a delivery of a claim that was lost doesn't.
 func TestGkmHolderCountsWhatIsNoDevice(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	fixture.auth.setOwnersDevice(world.admin.sidecarId)
 	want := func(at string, held bool) {
@@ -101,7 +101,7 @@ func TestGkmHolderCountsWhatIsNoDevice(t *testing.T) {
 
 // What can't be told is never answered as none.
 func TestGkmHolderSaysWhenItCantTell(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	fixture.auth.setOwnersDevice(world.admin.sidecarId)
 	key2, claim2 := world.nextGeneration(world.admin, world.key1, nil)

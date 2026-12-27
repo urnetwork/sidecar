@@ -62,19 +62,9 @@ func (self vaultSupport) evsRetried() {
 	SupportLogOrNone(self.log).Event(SupportLogCodeEvsConflictRetried, SupportLogFieldCount(1))
 }
 
-// A verified welcome installed the group.
-func (self vaultSupport) groupJoined() {
-	SupportLogOrNone(self.log).Event(SupportLogCodeGkmGroupJoined, SupportLogFieldCount(1))
-}
-
 // A new generation was claimed and kept locally.
 func (self vaultSupport) rekeyed() {
 	SupportLogOrNone(self.log).Event(SupportLogCodeGkmRekeyed, SupportLogFieldCount(1))
-}
-
-// A due welcome was confirmed missing.
-func (self vaultSupport) welcomeLate() {
-	SupportLogOrNone(self.log).Event(SupportLogCodeGkmWelcomeLate, SupportLogFieldCount(1))
 }
 
 // The delivery failed its checks. Its signer and alarm detail stay local.

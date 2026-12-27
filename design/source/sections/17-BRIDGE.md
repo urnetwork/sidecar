@@ -90,6 +90,8 @@ tiers    a chosen address and a block cycle stay a hosted store's: on a local on
          the old ones draining as a cycle's do, so the islands the network holds later agree with it
 ```
 
+**`ur tun ip auto` (owner decision 1616).** `ur tun ip auto` claims a free address that the network's filer draws, after `ur` asked: "Web pages that you open on this computer may see this address. Claim one?" A no, or no terminal to ask at, claims nothing, and no process under a harness can claim one. Nothing claims an address by itself: `BridgeComponentSettings.AutoAddressEnabled` stays false. After every claim `ur` says again that web pages may see the address. An address typed by hand and an admin's assignment stay as they are.
+
 ### 17.5 Data path and the router
 
 The bridge adds a sender lookup (PLAN.md:115) and a provider decision (PLAN.md:117) to connect's client-to-provider NAT path (D-BRIDGE-1).
@@ -1014,7 +1016,7 @@ type BridgeHost interface {
 | Command or UI note | Meaning (v0 unless noted) |
 |---|---|
 | `ur tun` | OS tun `ur-<instance>` with the block and granted prefixes; the default routes, IPv6's too, only with default egress on and an egress destination, `--default-egress` and `--route-local` setting the person's two choices (below; owner decision 606); yields to an app bridge |
-| `ur tun ip [<ip>\|auto]`; "client assign local ip" | Show or claim the address |
+| `ur tun ip [<ip>\|auto]`; "client assign local ip" | Show or claim the address; `auto` claims a free one after a question (below) |
 | `ur tun ip <ip>\|auto --device=<device>` (added; admins) | Give another device of the network an address, confirmed on /dev/tty: 17.4's assignment by an admin, or its move where its first role changed while it was off; `auto` draws one in that role's range |
 | `ur bridge`; "show all ips", "show all hostname:port" | Run the bridge; list addresses, private names, rules, forwards |
 | `ur bridge expose <ranges>`; "client forward ip subnet" | Advertise subnets (a route) |
@@ -1216,7 +1218,7 @@ ipv6     ::/0 goes through the tun too, with IPv6 copies of the two rules on Lin
 | The block clashes with Tailscale, CGNAT or, if chosen in RFC 1918, a LAN | Medium | Medium | Cycling or choosing the block; /32 peer routes and carved interface, gateway and resolver /32s, or per-peer /32s while those are unknown (17.4); the local LAN wins (17.7); §22.9's CGNAT fixture |
 | A full pin table leaves pairs unpinned, so an edit can move their live flows | Low | Medium | One pin per pair, only where an entry offers a choice; nothing refused (owner decision 66); `ur bridge` counts unpinned pairs; §22.9's mobile churn case |
 | After an uncovered agent's reap, new bridge deltas wait for a config rotation (§8.12) by a config writer or the agent's admitting device, a wrapped one by rotation alone (§7.10; owner decisions 128, 144) | Medium | Medium | No admin needed (owner decision 128); covered agents' reaps need none (§10.5); withdrawals never wait; `ur bridge` shows the wait |
-| A tun's overlay address leaks in WebRTC (libwebrtc's 100.64/10 handling is unverified) | Unknown | Low | `ur tun ip auto` refuses behind `BridgeComponentSettings.AutoAddressEnabled`, false, until §22.9's Browsers check shows no ICE candidate in the overlay block; an explicit address and an admin's assignment work |
+| A tun's overlay address leaks in WebRTC (§22.9's Browsers check, 2026-12-27: Chromium 149 on Linux lists the address of every interface that is up; no other browser is tested) | Known for Chromium | Low: a page can recognise the computer by it, not reach it | `ur tun ip auto` asks before it claims one (owner decision 1616); nothing claims one unasked, `BridgeComponentSettings.AutoAddressEnabled` false; an explicit address and an admin's assignment work |
 | Links, or forwarding's compile, do not fit the iOS tunnel | High | Medium | No iOS links until §22 measures; Q-BRIDGE-2's own-client links; the compile cap of owner decision 216, measured to admit about 4,300 devices' rows at the tunnel's connected baseline and 770 to 1,440 under provider load, a network past it keeping its last verified state on that device and alarming; links fail closed meanwhile |
 | A revocation the posture cannot check does not apply on a device that cannot compile | Low | High | Accepted by the owner (owner decision 216): forwarding never drops for it; `bridge_alarm` on the schedule 17.8's forwarding roles give, the condition in the status throughout (owner decision 487); denials the posture can check apply at once; the review phase's storage-backed compile removes the memory cap as a cause (owner decision 366; DESIGN-DETAILS.md section 4) |
 | Between the app's runs an app's forwarding role follows the log unwitnessed, so an operator that withholds a revocation from it keeps a revoked subject reaching that device | Low | Medium | the sidecar role's witnessed pin at each run (§18.6); daemon hosts witness by HeadCheck (§6.4); it needs a malicious operator, and the subject's own revocation still ends it at every other device |

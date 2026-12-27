@@ -477,7 +477,7 @@ func (self *gkmGroupWorld) delegationWrap(signer *gkmTestSidecar, key *sidecar.E
 // another key it answers 409; with the row's key 201; to a Delegation gkm's state does not hold yet it passes to the
 // members' checks, since a rotator's state may be ahead of gkm's.
 func TestGkmStagedDelegationWrapIsHeldToItsRowsKey(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	key2, _ := world.nextGeneration(world.admin, world.key1, nil)
 	forwardingId := testId("sc-forwarding")
@@ -504,7 +504,7 @@ func TestGkmStagedDelegationWrapIsHeldToItsRowsKey(t *testing.T) {
 // forwarding client does acting as it; another sidecar's forwarding Delegation, and a Delegation gkm's state does not
 // hold, it does not.
 func TestGkmForwardingSidecarReadsItsOwnDelegationsWraps(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	forwarding := fixture.newSidecar("sc-forwarding", memberDeviceFacts(world.memberId))
 	other := fixture.newSidecar("sc-other", memberDeviceFacts(world.memberId))

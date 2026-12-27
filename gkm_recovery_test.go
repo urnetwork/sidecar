@@ -1,9 +1,9 @@
 //go:build !sidecar_http
 
-// Recovery on the fake gkm (KEYS-M2-24; §22.7's recovery rows, DESIGN-DETAILS 6.6's self-join row): a code-only
-// device reading only its wraps before admission, a forged recovery wrap stopping at the anchor with head_alarm, the
-// self-join's generation with a clean tree and its generation 0 over a lost device's leaf, recovery with no leaf
-// online at 16 leaves or fewer and its wait above, and a rebind killed between its steps. FS-20 and FS-22 run in KEYS-M2-27 and KEYS-M2-28.
+// Recovery on the fake gkm (KEYS-M2-24; §22.7's recovery rows): a code-only device reading only its wraps before
+// admission, a forged recovery wrap stopping at the anchor with head_alarm, the newest generation and its ladder opened
+// with no other device online, the first generation after a recovery leaving the lost device out, and a rebind killed
+// between its steps. FS-20 and FS-22 run in KEYS-M2-27 and KEYS-M2-28.
 
 package sidecar_test
 
@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -107,20 +108,6 @@ func (self *gkmFakeApi) DeleteRecoveryWraps(ctx context.Context, memberId sideca
 	})
 }
 
-// A group's epochs from epoch 0.
-func (self *gkmFakeApi) EpochsFromStart(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id) (*protocol.GkmEpochsReply, error) {
-	reply := &protocol.GkmEpochsReply{}
-	err := self.call("EpochsFromStart", func() error {
-		for epoch, object := range self.store.groupEpochs[groupId] {
-			if self.store.prunedBelowEpoch <= uint64(epoch) {
-				reply.Epochs = append(reply.Epochs, &protocol.GkmEpochEntry{Epoch: uint64(epoch), Object: object})
-			}
-		}
-		return nil
-	})
-	return reply, err
-}
-
 // The recovery wrap paths the store holds whose b8 names a binding, sorted.
 func (self *gkmFakeStore) recoveryWrapsOf(bindingKeySha256 []byte) []string {
 	self.stateLock.Lock()
@@ -160,9 +147,9 @@ func gkmTestRecoveryKey(t *testing.T, label string) (hpke.PrivateKey, []byte) {
 	return privateKey, keySha256[:]
 }
 
-// The engine world with a second member, n, who lost its only device, x, a leaf, and holds a recovery binding:
-// generation 2, which a rotated to, carries n's RecoveryWrap, and epoch 2 the group's sealed GroupInfo. r is the
-// device n's recovery key admits, a writer of the repo, not yet in any state.
+// The flow world with a second member, n, who lost its only device, x, and holds a recovery binding: generation 2,
+// which a rotated to, carries n's RecoveryWrap. r is the device n's recovery key admits, a writer of the repo, not yet
+// in any state.
 type gkmRecoveryWorld struct {
 	*gkmFlowWorld
 	lostMemberId sidecar.Id
@@ -189,7 +176,6 @@ func newGkmRecoveryWorld(t *testing.T, kind protocol.RepoKind) *gkmRecoveryWorld
 	if key, err := world.flows[world.a].client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
 		t.Fatalf("the rotation that wraps to n's recovery key: %v", err)
 	}
-	world.selfUpdates(world.a, 1)
 	r := world.admit("r")
 	r.row.MemberId = world.lostMemberId.Bytes()
 	r.row.AdmissionSigners = [][]byte{keySha256}
@@ -226,7 +212,7 @@ func (self *gkmRecoveryWorld) run() *sidecar.GkmRecoveryRepo {
 }
 
 // §22.7: until it is admitted a code-only device reads only its member's recovery wraps, under
-// recovery:<member_id>, keeps the newest of its binding per group, and runs nothing else: no anchor, no join.
+// recovery:<member_id>, keeps the newest of its binding per group, and runs nothing else: no anchor and no pass.
 func TestACodeOnlyDeviceReadsOnlyItsWrapsBeforeAdmission(t *testing.T) {
 	world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	r := world.r
@@ -306,10 +292,10 @@ func TestGkmRecoveryCreationFormChecksItsOwnSignerAndPin(t *testing.T) {
 }
 
 // A device that recovers by code and that another device admitted meanwhile: the anchor runs on its member's own wrap as
-// for one a recovery key admitted, and from there on it is a device as any other. It commits nothing itself, since a
-// self-join is a recovery key's device's alone; a leaf adds it once its KeyPackages are up. Another member's device
-// anchors on no code of this member's.
-func TestARecoveringDeviceAnotherAdmittedAnchorsAndIsAdded(t *testing.T) {
+// for one a recovery key admitted, and from there on it is a device as any other. A recovery pass does nothing for it,
+// and the next rotation is wrapped to it as to every reader. Another member's device anchors on no code of this
+// member's.
+func TestARecoveringDeviceAnotherAdmittedAnchorsAndIsDeliveredTo(t *testing.T) {
 	other := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	other.r.row.AdmissionSigners = [][]byte{other.a.id.Bytes()}
 	other.r.row.MemberId = other.memberId.Bytes()
@@ -329,22 +315,21 @@ func TestARecoveringDeviceAnotherAdmittedAnchorsAndIsAdded(t *testing.T) {
 		t.Fatal("the anchor was not given the config group's newest key")
 	}
 	progress, err := r.client.RunRecovery(world.ctx, world.args())
-	if err != nil || len(progress) != 0 || slices.Contains(world.store.callsOf("r"), "CommitEpoch") {
+	if err != nil || len(progress) != 0 || slices.Contains(world.store.callsOf("r"), "ClaimGeneration") {
 		t.Fatalf("the pass: %v %v, calls %v", progress, err, world.store.callsOf("r"))
 	}
-	world.store.publishKeyPackages(r.gkmWorldDevice, 1, false)
-	if err := world.flows[world.a].client.RunPending(world.ctx, world.repoId); err != nil {
-		t.Fatal(err)
+	if key, err := world.flows[world.a].client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 3 {
+		t.Fatalf("a's rotation: %v", err)
 	}
-	if labels := world.rosterLabels(world.engineGroup(world.a)); !slices.Contains(labels, "r") {
-		t.Errorf("the tree after a leaf's next commit: %v", labels)
+	if err := r.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("the recovered device's sync: %v", err)
 	}
+	world.requireHeld(view, 3, r.gkmWorldDevice)
 }
 
-// TestARecoverySelfJoinCarriesNoGenWrapOverLostLeaves, the clean half (DESIGN-DETAILS 6.6): with every leaf a key
-// holder at the recovered device's state, its self-join carries the newest generation with its GenWrap, as a resync
-// does, with no other leaf online; every other leaf then adopts it.
-func TestARecoverySelfJoinCarriesTheNewestGenerationOverACleanTree(t *testing.T) {
+// A recovered device opens its member's newest wrap once the anchor passed, and the ladder below it, with no other
+// device online and nothing written at gkm; it then seals to that generation as any writer does.
+func TestARecoveredDeviceHoldsTheNewestGenerationAndItsLadder(t *testing.T) {
 	world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	r := world.r
 	if _, err := r.client.FetchRecoveryWraps(world.ctx, world.binding, false); err != nil {
@@ -365,28 +350,22 @@ func TestARecoverySelfJoinCarriesTheNewestGenerationOverACleanTree(t *testing.T)
 	if err := r.client.AnchorRecovery(world.ctx, world.args()); err != nil || len(world.anchored) != 1 {
 		t.Errorf("the anchor ran again: %v", err)
 	}
-	progress := world.run()
-	if !progress.SelfJoined || progress.GenerationZero || !progress.Leaf || progress.Generation != 2 || progress.Waiting != nil {
-		t.Fatalf("the self-join over a clean tree: %+v", progress)
+	for range 2 {
+		if progress := world.run(); progress.Generation != 2 || progress.Waiting != nil {
+			t.Fatalf("the recovery pass: %+v", progress)
+		}
 	}
-	epochs := world.store.groupEpochs[world.groupId]
-	joinEpoch := epochs[len(epochs)-1]
-	if !sidecar.GkmCommitIsExternal(joinEpoch.GetCommit()) || len(joinEpoch.GetGenWrap()) == 0 || len(joinEpoch.GetSealedGroupInfo()) == 0 || joinEpoch.GetGroupInfoGeneration() != 2 {
-		t.Errorf("the self-join's epoch is no external commit carrying generation 2")
-	}
-	if labels := world.rosterLabels(world.engineGroup(world.r.gkmWorldDevice)); strings.Join(labels, "") != "abcprx" {
-		t.Errorf("the tree after the self-join: %v", labels)
-	}
+	world.requireHeld(view, 2, r.gkmWorldDevice)
 	// the ladder opened down to generation 1
 	if key, _, found, err := r.client.TestHeldGeneration(world.repoId, 1); err != nil || !found || key == nil {
 		t.Errorf("the recovered device holds no generation 1: %v", err)
 	}
-	for _, device := range []*gkmWorldDevice{world.a, world.b} {
-		if err := world.flows[device].client.SyncRepo(world.ctx, world.repoId); err != nil {
-			t.Fatalf("%s processes the self-join: %v", device.label, err)
-		}
-		if world.pinnedEpoch(device) != uint64(len(epochs)-1) {
-			t.Errorf("%s did not adopt the self-join's epoch", device.label)
+	if key, err := r.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+		t.Errorf("the recovered device's write: %v", err)
+	}
+	for _, route := range []string{"UploadWraps", "UploadRecoveryWraps", "UploadRecoveryWrap", "ClaimGeneration"} {
+		if slices.Contains(world.store.callsOf("r"), route) {
+			t.Errorf("the recovered device called %s", route)
 		}
 	}
 	for _, device := range world.devices {
@@ -394,18 +373,12 @@ func TestARecoverySelfJoinCarriesTheNewestGenerationOverACleanTree(t *testing.T)
 			t.Errorf("%s alarmed: %+v", device.label, alarms[0])
 		}
 	}
-	// nothing more is due: a second pass commits nothing
-	commits := world.store.callCount("CommitEpoch")
-	if progress := world.run(); progress.SelfJoined || world.store.callCount("CommitEpoch") != commits {
-		t.Errorf("a second pass joined or committed again")
-	}
 }
 
-// TestARecoverySelfJoinCarriesNoGenWrapOverLostLeaves (DESIGN-DETAILS 6.6; FS-20's unit): while the lost device's
-// revoked leaf stands, the self-join is generation 0 with no GenWrap, its GroupInfo sealed under the newest
-// generation the joiner holds; the recovered device's next commit removes that leaf, and the rotation after it,
-// cause REMOVE, is the first new generation, which reaches the lost device by no delivery and no tree.
-func TestARecoverySelfJoinCarriesNoGenWrapOverLostLeaves(t *testing.T) {
+// With the lost device revoked, the recovered device opens the newest generation all the same, and its own pending pass
+// then rotates with cause REMOVE, no other device online: the first new generation reaches the lost device by no
+// delivery, every other reader by one, and the member's recovery identity by its RecoveryWrap.
+func TestTheFirstGenerationAfterARecoveryLeavesTheLostDeviceOut(t *testing.T) {
 	world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	r := world.r
 	world.revoke(world.x)
@@ -413,45 +386,28 @@ func TestARecoverySelfJoinCarriesNoGenWrapOverLostLeaves(t *testing.T) {
 	if err := r.client.AnchorRecovery(world.ctx, world.args()); err != nil {
 		t.Fatalf("the anchor: %v", err)
 	}
-	before := len(world.store.groupEpochs[world.groupId])
-	progress := world.run()
-	if !progress.SelfJoined || !progress.GenerationZero || !progress.Leaf || progress.Waiting != nil {
-		t.Fatalf("the self-join over a lost leaf: %+v", progress)
+	if progress := world.run(); progress.Generation != 2 || progress.Waiting != nil {
+		t.Fatalf("the recovery pass over a lost device: %+v", progress)
 	}
-	epochs := world.store.groupEpochs[world.groupId]
-	if len(epochs) != before+2 {
-		t.Fatalf("the self-join and its Remove made %d epochs", len(epochs)-before)
+	if newest := world.store.newestGeneration(world.groupId); newest != 2 {
+		t.Fatalf("the recovery pass made generation %d", newest)
 	}
-	joinEpoch, removeEpoch := epochs[before], epochs[before+1]
-	// the fake gkm reads no header of the fake's external commits: a commit is uploaded with no GenWrap only when
-	// its staged header says generation 0, and every member's check below holds the two together
-	if !sidecar.GkmCommitIsExternal(joinEpoch.GetCommit()) || len(joinEpoch.GetGenWrap()) != 0 {
-		t.Errorf("the self-join's epoch carries a GenWrap of %d bytes", len(joinEpoch.GetGenWrap()))
+	if err := r.client.RunPending(world.ctx, world.repoId); err != nil {
+		t.Fatalf("the recovered device's pending pass: %v", err)
 	}
-	if len(joinEpoch.GetSealedGroupInfo()) == 0 || joinEpoch.GetGroupInfoGeneration() != 2 {
-		t.Errorf("the self-join's GroupInfo is not sealed under generation 2: %d", joinEpoch.GetGroupInfoGeneration())
-	}
-	if removeEpoch.GetHeader().GetGeneration() != 2 || len(removeEpoch.GetGenWrap()) == 0 {
-		t.Errorf("the next commit carries generation %d", removeEpoch.GetHeader().GetGeneration())
-	}
-	if labels := world.rosterLabels(world.engineGroup(world.r.gkmWorldDevice)); strings.Join(labels, "") != "abcpr" {
-		t.Errorf("the tree after the recovered device's next commit: %v", labels)
-	}
-	// the rotation after the Remove is the first new generation, and the lost device is no recipient of it
-	if world.store.newestGeneration(world.groupId) != 3 {
-		t.Fatalf("the newest generation is %d", world.store.newestGeneration(world.groupId))
+	if newest := world.store.newestGeneration(world.groupId); newest != 3 {
+		t.Fatalf("the newest generation is %d", newest)
 	}
 	gen3 := world.storedGeneration(view, 3)
-	if sidecar.GkmCause(gen3.Rotate.GetCause()) != sidecar.GkmCauseRemove {
+	if sidecar.GkmCause(gen3.Rotate.GetCause()) != sidecar.GkmCauseRemove || gen3.SignerId != r.id {
 		t.Errorf("the rotation past the lost device: cause %d", gen3.Rotate.GetCause())
 	}
-	if leafWrap := gen3.Rotate.GetLeafWrap(); leafWrap == nil || leafWrap.GetEpoch() != uint64(before+1) {
-		t.Errorf("the rotation's leaf_wrap does not name the clean epoch: %v", leafWrap)
+	if recipients := world.deliveryRecipients(3); !maps.Equal(recipients, map[string]sidecar.GkmDeliveryKind{
+		"s:a": sidecar.GkmDeliveryStaged, "s:b": sidecar.GkmDeliveryStaged, "s:c": sidecar.GkmDeliveryStaged, "s:p": sidecar.GkmDeliveryStaged,
+	}) {
+		t.Errorf("generation 3's deliveries: %v", recipients)
 	}
-	if _, toLost := world.deliveryRecipients(3)["s:x"]; toLost {
-		t.Errorf("a delivery of generation 3 to the lost device")
-	}
-	// the lost device, fetching everything, adopts the self-join's epoch, which hands it nothing, and is removed
+	// the lost device, fetching everything, opens nothing of it
 	x := world.flows[world.x]
 	if err := x.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Logf("the lost device's sync: %v", err)
@@ -459,19 +415,13 @@ func TestARecoverySelfJoinCarriesNoGenWrapOverLostLeaves(t *testing.T) {
 	if key, _, found, _ := x.client.TestHeldGeneration(world.repoId, 3); found && key != nil {
 		t.Errorf("the lost device opened generation 3")
 	}
-	// every other leaf adopts both epochs and opens generation 3 by its leaf_wrap
-	for _, device := range []*gkmWorldDevice{world.a, world.b} {
-		flow := world.flows[device]
-		if err := flow.client.SyncRepo(world.ctx, world.repoId); err != nil {
-			t.Fatalf("%s processes the recovery: %v", device.label, err)
-		}
-		if key, _, found, err := flow.client.TestHeldGeneration(world.repoId, 3); err != nil || !found || key == nil {
-			t.Errorf("%s holds no key of generation 3: %v", device.label, err)
-		}
-		if len(flow.alarms) != 0 {
-			t.Errorf("%s alarmed: %+v", device.label, flow.alarms[0])
+	readers := []*gkmWorldDevice{world.a, world.b, world.c, world.p}
+	for _, device := range readers {
+		if err := world.flows[device].client.SyncRepo(world.ctx, world.repoId); err != nil {
+			t.Fatalf("%s takes the rotation: %v", device.label, err)
 		}
 	}
+	world.requireHeld(view, 3, readers...)
 	// the member's recovery identity is kept: generation 3 carries its RecoveryWrap
 	if paths := world.store.recoveryWrapPaths(world.groupId, 3); len(paths) != 1 {
 		t.Errorf("generation 3 carries %d recovery wraps", len(paths))
@@ -525,8 +475,8 @@ func TestAForgedRecoveryWrapRaisesHeadAlarmAndStops(t *testing.T) {
 	if _, err := r.client.RunRecovery(world.ctx, world.args()); !errors.Is(err, sidecar.ErrGkmRecoveryStopped) {
 		t.Errorf("a recovery pass after a stop: %v", err)
 	}
-	if world.store.callCount("CommitEpoch") != 1 || slices.Contains(world.store.callsOf("r"), "CommitEpoch") {
-		t.Errorf("a stopped recovery committed")
+	if world.store.callCount("ClaimGeneration") != 1 || slices.Contains(world.store.callsOf("r"), "ClaimGeneration") {
+		t.Errorf("a stopped recovery rotated")
 	}
 	// a host with no anchor check recovers nothing
 	other := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
@@ -535,74 +485,6 @@ func TestAForgedRecoveryWrapRaisesHeadAlarmAndStops(t *testing.T) {
 	args.Anchor = nil
 	if err := other.r.client.AnchorRecovery(other.ctx, args); !errors.Is(err, sidecar.ErrGkmUnavailable) {
 		t.Errorf("an anchor with no check installed: %v", err)
-	}
-}
-
-// §22.7: recovery with no leaf online at 16 leaves or fewer joins from the newest epoch's inline GroupInfo; above 16
-// leaves the self-join waits for one leaf online to write the current GroupInfo, asks for it, and joins once a leaf
-// has answered.
-func TestARecoverySelfJoinWaitsForALeafAboveSixteenLeaves(t *testing.T) {
-	world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
-	r := world.r
-	a := world.flows[world.a]
-	world.stateFor()
-	// 17 leaves: a's next commit seals no GroupInfo inline
-	if err := a.client.SyncRepo(world.ctx, world.repoId); err != nil {
-		t.Fatal(err)
-	}
-	for count := 0; count < 11; count += 1 {
-		world.admitReader("m"+strconv.Itoa(count), 1)
-	}
-	world.stateFor()
-	if err := a.client.RunPending(world.ctx, world.repoId); err != nil {
-		t.Fatalf("a adds eleven devices: %v", err)
-	}
-	if roster := world.engineGroup(world.a).Roster(); len(roster) != 16 {
-		t.Fatalf("the tree holds %d leaves", len(roster))
-	}
-	if err := r.client.AnchorRecovery(world.ctx, world.args()); err != nil {
-		t.Fatalf("the anchor: %v", err)
-	}
-	// at 16 leaves the newest epoch's object holds the GroupInfo: the join needs no one, and makes the 17th leaf
-	progress := world.run()
-	if !progress.SelfJoined || progress.Waiting != nil {
-		t.Fatalf("the self-join at 16 leaves, no leaf online: %+v", progress)
-	}
-	if roster := world.engineGroup(world.r.gkmWorldDevice).Roster(); len(roster) != 17 {
-		t.Fatalf("the tree holds %d leaves", len(roster))
-	}
-
-	if err := a.client.SyncRepo(world.ctx, world.repoId); err != nil {
-		t.Fatalf("a processes the self-join: %v", err)
-	}
-	world.selfUpdates(world.a, 1)
-
-	// a second recovered device of the member now meets 17 leaves and no GroupInfo of the newest epoch
-	s := world.admit("s")
-	s.row.MemberId = world.lostMemberId.Bytes()
-	s.row.AdmissionSigners = [][]byte{world.binding.KeySha256}
-	world.grant(true, s)
-	second := world.flow(s)
-	world.stateFor()
-	world.store.groupInfos = map[sidecar.Id]*protocol.GkmGroupInfoObject{}
-	if err := second.client.AnchorRecovery(world.ctx, world.args()); err != nil {
-		t.Fatalf("the second device's anchor: %v", err)
-	}
-	passes, err := second.client.RunRecovery(world.ctx, world.args())
-	if err != nil || len(passes) != 1 || passes[0].SelfJoined || !errors.Is(passes[0].Waiting, sidecar.ErrGkmWait) {
-		t.Fatalf("a self-join above 16 leaves with no GroupInfo: %+v %v", passes, err)
-	}
-	newest, _ := world.store.newestEpoch(world.groupId)
-	if !slices.Contains(world.store.groupInfoWants, newest) {
-		t.Errorf("the waiting self-join asked for no GroupInfo of epoch %d: %v", newest, world.store.groupInfoWants)
-	}
-	// one leaf online writes it
-	if err := a.client.AnswerWant(world.ctx, world.repoId); err != nil {
-		t.Fatalf("a leaf answers the want: %v", err)
-	}
-	passes, err = second.client.RunRecovery(world.ctx, world.args())
-	if err != nil || len(passes) != 1 || !passes[0].SelfJoined || passes[0].Waiting != nil {
-		t.Fatalf("the self-join once a leaf wrote the GroupInfo: %+v %v", passes, err)
 	}
 }
 
