@@ -15,7 +15,7 @@ import (
 
 var (
 	// The network has no MCP enclave that runs or that a session would start.
-	ErrMcpEnclaveNone = errors.New("the network has no MCP enclave: an Owner or Admin starts one")
+	ErrMcpEnclaveNone = errors.New("the network has no MCP enclave. ur mcp without --enclave serves the tools from this computer")
 	// This device holds no sign-in of the enclave's.
 	ErrMcpEnclaveNoSignIn = errors.New("this device isn't signed in to the network's MCP enclave")
 )
