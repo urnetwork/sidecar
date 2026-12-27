@@ -103,7 +103,7 @@ func (self *AclState) tlsPublishRefilePredecessor(subjectId Id, socketName strin
 	for i := range self.sidecars {
 		publisherId := self.sidecars[i].id
 		subject := AclSidecarSubject(publisherId)
-		resolved := self.resolve(&subject, nowMs)
+		resolved := self.resolvePublisher(&subject, nowMs)
 		if resolved.deny != 0 {
 			continue
 		}

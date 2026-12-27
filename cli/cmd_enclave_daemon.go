@@ -604,12 +604,14 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		defer close(socketDone)
 		_ = socket.Serve(socketCtx, listener)
 	}()
+	endNames := startUrEnclaveNames(socketCtx, boot.Sidecar, container, runtime, boot.Settings.Log)
 	var service *sidecar.EnclaveDaemonService
 	stop := func() {
 		cancel()
 		listeners.close()
 		resolver.close()
 		<-socketDone
+		endNames()
 		harness.Close()
 		if service != nil && service.Close != nil {
 			service.Close()

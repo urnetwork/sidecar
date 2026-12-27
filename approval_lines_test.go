@@ -819,6 +819,10 @@ func TestApprovalMeanings(t *testing.T) {
 		}), want: []string{ApprovalNoteDoesScheduled, ApprovalNoteDoesSendEnclave}},
 		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) { action.Send = &protocol.SendFields{TargetMemberId: network} }), want: []string{ApprovalNoteDoesSendMember}},
 		{action: kind(SidecarActionTaintedSend, nil), want: []string{ApprovalNoteDoesSendDevice}},
+		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) { action.Tool = HarnessToolAgentLaunch }), want: []string{ApprovalNoteDoesStartDevice}},
+		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) {
+			action.Tool, action.Enclave = HarnessToolAgentLaunch, &protocol.EnclaveFields{Name: "builder"}
+		}), want: []string{ApprovalNoteDoesStartEnclave}},
 		{action: kind(SidecarActionTaintedSend, func(action *protocol.CanonicalAction) { action.DeviceAction = &protocol.DeviceActionFields{} }), want: []string{ApprovalNoteDoesAttachedTask}},
 		{action: kind(SidecarActionServiceWrite, nil), want: []string{ApprovalNoteDoesCallService}},
 		{action: kind(SidecarActionDeliveryReview, nil), want: []string{ApprovalNoteDoesSendReviewed}},

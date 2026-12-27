@@ -487,6 +487,8 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 			return "let one session use the git repository " + name(use.Repository)
 		case GitHostAskScheduled:
 			return "let one run of a scheduled program use the git repository " + name(use.Repository)
+		case GitHostAskAway:
+			return "let a cloud computer use the git repository " + name(use.Repository) + " with your SSH key"
 		}
 	}
 	return ""

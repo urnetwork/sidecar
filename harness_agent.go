@@ -455,6 +455,8 @@ type harnessAgent struct {
 	lastTypedPassed bool
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	remoteChildren map[Id]harnessRemoteReference
+	// The subagent on another device that the agent stands for, nil for an agent that works here.
+	carries        harnessCarried
 	ordinaryPrompt bool
 	promptProgram  *harnessPromptProgram
 	// The run's program is the one its own first prompt, or its parent's, was filed as.
@@ -562,6 +564,8 @@ type harnessAgentStart struct {
 	cacheBurst          *harnessCacheBurst
 	remoteParent        AgentName
 	remoteGroup         *Id
+	// The subagent on another device that the agent stands for (harness_subagent_remote.go).
+	carries harnessCarried
 	// Present only on a program’s checked entry.
 	programPlans           map[string]string
 	programQuestionTimeout time.Duration
@@ -688,6 +692,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		deadlineDefaults = *snapshot.Deadline
 	}
 	resolution, err := self.turnModelEntry(ctx, spec.Model)
+	if err != nil && start.carries != nil && errors.Is(err, ErrInferModelUnknown) {
+		// a model that only the other device has: the Harness there checks it before anything starts
+		resolution, err = harnessCarriedModel(spec.Model), nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -838,6 +846,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		parent:           start.parent, step: start.step, place: start.place, paths: slices.Clone(start.paths),
 		guests:            start.parent.currentWork().guests,
 		restrictedProgram: start.restrictedProgram,
+		carries:           start.carries,
 		depth:             max(start.depth, 1),
 		filedProgram:      newPromptProgram || start.parent != nil && start.parent.filedProgram,
 	}
@@ -1577,6 +1586,9 @@ func (self *harnessAgent) saidSettled() {
 // Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model. Images
 // are nothing the safety classifier reads, so a run given one asks the person from then on.
 func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) error {
+	if self.carries != nil {
+		return ErrHarnessWorksElsewhere
+	}
 	if origin != nil && origin.Kind == HarnessOriginSchedule && (origin.schedule == nil || self.run == nil || self.run.schedule != origin.schedule) {
 		return ErrProgramScheduleRefused
 	}
@@ -1973,6 +1985,12 @@ func (self *harnessAgent) stopLaunched() {
 		agent.stop(person)
 		agent.stopWork(person)
 		agent.noteStopped()
+	}
+	if self.run != nil {
+		// and what it asked another device for, as a connected harness's session does
+		for _, agent := range self.harness.carriedFor(self.run.Id()) {
+			agent.stop(person)
+		}
 	}
 }
 
@@ -2381,7 +2399,7 @@ func (self *harnessAgent) closeOutcome(hostStops bool) harnessCloseOutcome {
 		return harnessRunStays
 	}
 	reopens := self.workspaceRecorded.Load() || self.harness.openRuns != nil && self.harness.runReader != nil
-	if hostStops && reopens && self.run != nil && self.run.schedule == nil && self.spec != nil && self.spec.attemptDir == "" {
+	if hostStops && reopens && self.run != nil && self.run.schedule == nil && self.spec != nil && self.spec.attemptDir == "" && self.carries == nil {
 		return harnessRunStays
 	}
 	return harnessRunEnds

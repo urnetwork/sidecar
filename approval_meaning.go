@@ -51,6 +51,8 @@ const (
 	ApprovalNoteDoesSendEnclave  = "does_send_enclave"
 	ApprovalNoteDoesSendMember   = "does_send_member"
 	ApprovalNoteDoesSendDevice   = "does_send_device"
+	ApprovalNoteDoesStartDevice  = "does_start_device"
+	ApprovalNoteDoesStartEnclave = "does_start_enclave"
 	ApprovalNoteDoesAttachedTask = "does_attached_task"
 	ApprovalNoteDoesCallService  = "does_call_service"
 	ApprovalNoteDoesSendReviewed = "does_send_reviewed"
@@ -93,6 +95,7 @@ const (
 	ApprovalNoteDoesGitCloud   = "does_git_cloud"
 	ApprovalNoteDoesGitSession = "does_git_session"
 	ApprovalNoteDoesGitRun     = "does_git_run"
+	ApprovalNoteDoesGitAway    = "does_git_away"
 	// A push to one: that it only adds, or what it takes away there; that it changes what the host runs; and that the
 	// session asked for it before.
 	ApprovalNoteDoesPush           = "does_push"
@@ -126,6 +129,8 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesSendEnclave:     "This goes into the enclave named here.",
 	ApprovalNoteDoesSendMember:      "This goes to another member's agent.",
 	ApprovalNoteDoesSendDevice:      "This goes to the device named here.",
+	ApprovalNoteDoesStartDevice:     "An agent starts on the device named here. It works with that device’s files and programs until the task is done.",
+	ApprovalNoteDoesStartEnclave:    "An agent starts in the enclave named here. It works with that enclave’s files and programs until the task is done.",
 	ApprovalNoteDoesAttachedTask:    "The whole task goes to a session on that device. It runs on your plan, with that device's permissions.",
 	ApprovalNoteDoesCallService:     "This goes to a service you connected, as your account.",
 	ApprovalNoteDoesSendReviewed:    "The reviewer didn't pass this. If you approve, it still needs any other approval it usually needs.",
@@ -157,6 +162,7 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesGitCloud:        "Agents on your cloud computers can read this repository from now on. What they read there can reach the internet.",
 	ApprovalNoteDoesGitSession:      "This repository is on your list, but the session has read text from outside, which can mislead an agent. Approving allows it for this session.",
 	ApprovalNoteDoesGitRun:          "This repository is on your list, but you didn't choose it for this scheduled program. Approving allows it for this run. To allow it for every run, change the program's schedule.",
+	ApprovalNoteDoesGitAway:         "A cloud computer needs this repository now. Your SSH key stays on your devices, and none of them answered. Keep the app open after you approve.",
 	ApprovalNoteDoesAssistantRead:   "This assistant can read these parts of your network from now on, and its company gets what it reads.",
 	ApprovalNoteDoesAssistantChange: "It can also change files, sessions and settings there without asking. What reaches other people still asks you.",
 	ApprovalNoteDoesPush:            "Approving sends this push to the git host, once.",
@@ -266,11 +272,15 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		case action.GetDeviceAction() != nil:
 			add(ApprovalNoteDoesAttachedTask, true)
 		case action.GetEnclave() != nil:
-			add(ApprovalNoteDoesSendEnclave, true)
+			starts := action.GetTool() == approvalUnlockLaunchTool
+			add(ApprovalNoteDoesStartEnclave, starts)
+			add(ApprovalNoteDoesSendEnclave, !starts)
 		case len(action.GetSend().GetTargetMemberId()) != 0:
 			add(ApprovalNoteDoesSendMember, true)
 		default:
-			add(ApprovalNoteDoesSendDevice, true)
+			starts := action.GetTool() == approvalUnlockLaunchTool
+			add(ApprovalNoteDoesStartDevice, starts)
+			add(ApprovalNoteDoesSendDevice, !starts)
 		}
 	case SidecarActionServiceWrite:
 		add(ApprovalNoteDoesCallService, true)
@@ -330,7 +340,7 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 			break
 		}
 		add(map[GitHostAskReason]string{GitHostAskFirst: ApprovalNoteDoesGitList, GitHostAskCloud: ApprovalNoteDoesGitCloud,
-			GitHostAskAgain: ApprovalNoteDoesGitSession, GitHostAskScheduled: ApprovalNoteDoesGitRun}[use.Reason], true)
+			GitHostAskAgain: ApprovalNoteDoesGitSession, GitHostAskScheduled: ApprovalNoteDoesGitRun, GitHostAskAway: ApprovalNoteDoesGitAway}[use.Reason], true)
 	case SidecarActionAssistantUse:
 		use, err := parseAssistantUse(action.GetDeviceAction())
 		add(ApprovalNoteDoesAssistantRead, true)

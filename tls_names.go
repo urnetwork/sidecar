@@ -252,6 +252,9 @@ func newTlsNames(ctx context.Context, publisher *tlsPublisher, manager *TlsCertM
 	}
 	names.bringBack()
 	names.runOrders(names.endLeftOver)
+	if args.Publish.Container != nil {
+		names.runOrders(names.endWithoutInternet)
+	}
 	return names
 }
 
@@ -407,6 +410,11 @@ func (self *tlsNames) close() {
 func (self *tlsNames) lookPort(ctx context.Context, port int) (*tlsNameService, string, string, error) {
 	if port < 1 || 65535 < port {
 		return nil, "", TlsNameProblemPort, nil
+	}
+	if err := self.publisher.container.allowed(); errors.Is(err, ErrTlsPublishNoInternet) {
+		return nil, "", TlsNameProblemNoInternet, nil
+	} else if err != nil {
+		return nil, "", "", err
 	}
 	if slices.Contains(self.publisher.backend.daemonPorts(), port) {
 		return nil, "", TlsNameProblemPortOwn, nil
@@ -806,6 +814,8 @@ func (self *tlsNames) open(ctx context.Context, held *tlsNameHeld) string {
 				return TlsNameEndTaken
 			case errors.Is(err, ErrTlsProbeRefused):
 				return TlsNameEndChanged
+			case errors.Is(err, ErrTlsPublishNoInternet):
+				return TlsNameEndNoInternet
 			case granted && !certified:
 				return TlsNameEndCertificate
 			case errors.Is(err, ErrApprovalRefused):
@@ -859,6 +869,8 @@ func (self *tlsNames) differs(ctx context.Context, held *tlsNameHeld, rules bool
 		return TlsNameEndFailed
 	case problem == TlsNameProblemPortClosed:
 		return TlsNameEndPortClosed
+	case problem == TlsNameProblemNoInternet:
+		return TlsNameEndNoInternet
 	case problem != "" || target != held.settings.Target || !service.is(held.service):
 		return TlsNameEndChanged
 	}
@@ -1314,7 +1326,7 @@ func (self *sidecarTlsNamesBackend) service(ctx context.Context, port int) (*tls
 		if err != nil {
 			return nil, err
 		}
-		if service = tlsNameServiceOf(sockets, port); service == nil || service.owner != ListenersOwnerUnknown {
+		if service = tlsNameServiceOf(self.args.Container.sockets(sockets), port); service == nil || service.owner != ListenersOwnerUnknown {
 			break
 		}
 	}
@@ -1328,7 +1340,7 @@ func (self *sidecarTlsNamesBackend) serviceRead(port int) (*tlsNameService, bool
 		return nil, false
 	}
 	sockets, read := component.socketsRead()
-	return tlsNameServiceOf(sockets, port), read
+	return tlsNameServiceOf(self.args.Container.sockets(sockets), port), read
 }
 
 // See tlsNamesBackend.
