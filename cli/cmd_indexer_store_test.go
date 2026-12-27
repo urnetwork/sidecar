@@ -134,31 +134,9 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 	}
 	quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}})
 
-	// while this device is paired with others that have a store of their own the command names them, says what the person
-	// can do and leaves no trace: no question, no entry, no unit of the daemon
-	before, unnamed, listed := catchUp(), sidecar.NewId(), sidecar.NewId()
-	elsewhere = append(elsewhere, &sidecar.StoreElsewhere{SidecarId: sidecar.NewId(), Name: "fixture\nlaptop\u202e", Paired: true},
-		&sidecar.StoreElsewhere{SidecarId: unnamed, Paired: true}, &sidecar.StoreElsewhere{SidecarId: listed})
-	if code, shown := command("add", "--store"); code == urExitOk || !strings.Contains(shown, "storage of their own: fixture laptop, "+unnamed.String()+". ") ||
-		!strings.Contains(shown, "Nothing was changed") || !strings.Contains(shown, "You can leave it like this") ||
-		!strings.Contains(shown, "`ur pair rm <device>`") || strings.Contains(shown, listed.String()) {
-		t.Fatalf("a store designation beside paired devices' stores: %d %s", code, shown)
-	}
-	if questions := asked(); len(questions) != 0 {
-		t.Fatalf("asked %v", questions)
-	}
-	if after := catchUp(); after.Pin().GetVersion() != before.Pin().GetVersion() || len(after.Indexers()) != 0 {
-		t.Fatalf("a refused designation left entry %d after %d", after.Pin().GetVersion(), before.Pin().GetVersion())
-	}
-	runner.stateLock.Lock()
-	ran := slices.Clone(runner.commands)
-	runner.stateLock.Unlock()
-	if len(ran) != 0 {
-		t.Fatalf("a refused designation ran %v", ran)
-	}
-
-	// a device that isn't paired loses nothing by it: the question names it
-	elsewhere = elsewhere[2:]
+	// others have a store of their own, two of them paired with this device: the question names each, and what that means for a pair
+	listed := sidecar.NewId()
+	elsewhere = append(elsewhere, &sidecar.StoreElsewhere{SidecarId: sidecar.NewId(), Name: "fixture\nlaptop\u202e", Paired: true}, &sidecar.StoreElsewhere{SidecarId: listed})
 
 	// while the log does not answer the designation is signed and waits, and the command says so
 	if _, err := net.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHttp, KeyPrefix: "/network/config/delta", Result: sidecartest.ApplyThenDrop}); err != nil {
@@ -181,7 +159,8 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 		t.Fatalf("the store designation: %d %s", code, shown)
 	}
 	if questions := asked(); len(questions) != 1 || !strings.Contains(questions[0], "store indexer") || !strings.Contains(questions[0], "keeping the services") ||
-		!strings.Contains(questions[0], "These devices have storage of their own: "+listed.String()+". ") ||
+		!strings.Contains(questions[0], "These devices have storage of their own: fixture laptop, "+listed.String()+". ") ||
+		!strings.Contains(questions[0], "the devices paired with this one don't reach its services") || !strings.Contains(questions[0], "ur storage join") ||
 		!strings.Contains(questions[0], "can't see every device that has storage of its own") {
 		t.Fatalf("asked %v", questions)
 	}

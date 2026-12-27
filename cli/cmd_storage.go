@@ -53,8 +53,10 @@ func init() {
 			"  ur storage conflicts take <id> (mine | theirs | both) [--network=<name>]",
 			"  ur storage conflicts (again | delete) <id> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
+			"  ur storage copies [--network=<name>]",
+			"  ur storage copies (add | remove | use) [<device>] [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]\n" +
-				"  ur storage import --give-up [--network=<name>]",
+				"  ur storage import (--go-on | --give-up) [--network=<name>]",
 			"  ur storage restore [<dir>] [--device] [--network=<name>]",
 			"  ur storage restore (--cancel | --give-up | --start-new) [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
@@ -117,7 +119,12 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if urOptionBool(options, "--give-up") {
 			return runUrStorageGiveUp(ctx, cli, network)
 		}
+		if urOptionBool(options, "--go-on") {
+			return runUrStorageImportGoOn(ctx, cli, network)
+		}
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "copies"):
+		return runUrStorageCopies(ctx, cli, network, options)
 	case urOptionBool(options, "kept"):
 		return runUrStorageKept(ctx, cli, urOptionString(options, "<id>"))
 	case urOptionBool(options, "left"):
@@ -412,16 +419,12 @@ func urStorageNotOpenReplyLines(reply *sidecar.DaemonStorageReply) []string {
 	return urStorageNotOpenLines(reply.NotOpen)
 }
 
-// What a person reads while this device goes on with a storage of its own beside its network's, "" else. An export is the
-// copy that they can take of it.
+// What a person reads while this device goes on with a storage of its own beside its network's, "" else.
 func urStorageApartText(state *sidecar.DaemonStorageState) string {
-	switch state.Apart {
-	case sidecar.StorageApartKeeps:
-		return "This device keeps its own storage. Its files can't move to your network's storage yet, so your other devices don't show them."
-	case sidecar.StorageApartOutside:
-		return "This device keeps its own storage. It can't join your network's storage yet, so your other devices don't show what you save here."
+	if state.Apart == "" {
+		return ""
 	}
-	return ""
+	return "This device keeps its own storage, so your other devices don't show its files. To bring them in: ur storage join"
 }
 
 // The mode, or that it isn't known: api hasn't told the plan yet.
