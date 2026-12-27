@@ -39,11 +39,13 @@ type FileCard struct {
 	// The agent's or the other person's name.
 	Writer string `json:"writer,omitempty"`
 	// The device it was changed on, empty for this one.
-	WriterDevice string   `json:"writer_device,omitempty"`
-	Preview      string   `json:"preview,omitempty"`
-	ReadOnly     string   `json:"read_only,omitempty"`
-	Why          string   `json:"why,omitempty"`
-	DraftIds     []string `json:"draft_ids,omitempty"`
+	WriterDevice string `json:"writer_device,omitempty"`
+	Preview      string `json:"preview,omitempty"`
+	ReadOnly     string `json:"read_only,omitempty"`
+	// A FileKind value, "" where nobody told.
+	Kind     string   `json:"kind,omitempty"`
+	Why      string   `json:"why,omitempty"`
+	DraftIds []string `json:"draft_ids,omitempty"`
 	// The email that Why tells of, nil where the file matched another way.
 	Mail *FileFindMailMatch `json:"mail,omitempty"`
 }
@@ -78,11 +80,11 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 	card := &FileCard{Name: path.Base(name), Path: name, Location: revision.location, ChangedSeconds: revision.changedSeconds, Size: revision.size, Why: why, ReadOnly: revision.viewOnly}
 	card.setChange(revision.change)
 	if revision.token != "" {
-		text := fileEditorDecode(revision.data, settings)
+		card.Kind = settings.kind(name, revision.data)
 		if card.ReadOnly == "" {
-			card.ReadOnly = text.reason
+			card.ReadOnly = settings.refusal(name, revision.data)
 		}
-		card.Preview = text.preview(settings)
+		card.Preview = settings.preview(name, revision.data)
 	}
 	if vault, err := self.personDrafts(settings); err == nil {
 		if ids, err := vault.matching(ctx, name); err == nil {
@@ -98,7 +100,7 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 // Paths resolve exactly. A folder's children are newest first. A word
 // query returns no more than the configured number of complete cards.
 func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCardResult, error) {
-	settings := DefaultFileEditorSettings()
+	settings := self.fileEditorSettings()
 	result := &FileCardResult{Cards: []*FileCard{}}
 	if (args.Path == "") == (strings.TrimSpace(args.Query) == "") {
 		return nil, errHarnessDesignNotAllowed
@@ -335,7 +337,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 	if identity == nil || args.Path == "" || args.Query != "" || args.NamesOnly || args.Typing {
 		return nil, errHarnessDesignNotAllowed
 	}
-	settings := DefaultFileEditorSettings()
+	settings := self.fileEditorSettings()
 	route := fileSaveRoute{Host: args.Host, AgentId: args.AgentId}
 	target, err := self.fileRouteTarget(route, args.Path, settings)
 	if err != nil {
@@ -426,11 +428,15 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 
 // Save is the sole operation that may write a file version.
 func (self *Sidecar) FileSave(ctx context.Context, id, text, choice string) (*FileEditorResult, error) {
+	return self.fileSaveChange(ctx, id, &fileEditorChange{text: text}, choice)
+}
+
+func (self *Sidecar) fileSaveChange(ctx context.Context, id string, change *fileEditorChange, choice string) (*FileEditorResult, error) {
 	editor, err := self.editor(id)
 	if err != nil {
 		return nil, err
 	}
-	result, err := editor.session.save(ctx, text, choice)
+	result, err := editor.session.saveChange(ctx, change, choice)
 	if result != nil {
 		result.SessionId = id
 		result.EditByteCount = editor.session.settings.EditByteCount
@@ -440,11 +446,15 @@ func (self *Sidecar) FileSave(ctx context.Context, id, text, choice string) (*Fi
 
 // Checkpoint an edit without touching the target.
 func (self *Sidecar) FileDraft(ctx context.Context, id, text string) error {
+	return self.fileDraftChange(ctx, id, &fileEditorChange{text: text})
+}
+
+func (self *Sidecar) fileDraftChange(ctx context.Context, id string, change *fileEditorChange) error {
 	editor, err := self.editor(id)
 	if err != nil {
 		return err
 	}
-	return editor.session.draft(ctx, text)
+	return editor.session.draftChange(ctx, change)
 }
 
 // Discard keeps the checkpoint restorable through the thread's window.

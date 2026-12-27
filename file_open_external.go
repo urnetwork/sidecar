@@ -126,7 +126,7 @@ func fileExternalOffer(redactor *Redactor, result *FileEditorResult, observed *f
 	result.State = "external_conflict"
 	result.Text = ""
 	result.ReadOnly = "See file history"
-	if observed.content == nil || current.viewOnly != "" || fileEditorDecode(current.data, settings).reason != "" {
+	if observed.content == nil || current.viewOnly != "" || fileKindIsBinary(settings.kind(current.path, current.data)) || fileEditorDecode(current.data, settings).reason != "" {
 		return
 	}
 	if redactor == nil {

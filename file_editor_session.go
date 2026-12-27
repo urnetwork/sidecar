@@ -74,6 +74,12 @@ type FileEditorResult struct {
 	Version        string `json:"version"`
 	Text           string `json:"text"`
 	ReadOnly       string `json:"read_only,omitempty"`
+	// A FileKind value, "" where nobody told. A file that isn't text has no Text but its bytes, and of what isn't saved
+	// the steps on them, or the whole file as another app left it.
+	Kind    string `json:"kind,omitempty"`
+	Content []byte `json:"content,omitempty"`
+	Steps   []byte `json:"steps,omitempty"`
+	Edited  []byte `json:"edited,omitempty"`
 }
 
 // State belongs to one editor. Only one operation can use its current
@@ -89,6 +95,8 @@ type fileEditorSession struct {
 	conflict *fileEditorVersion
 	mine     []byte
 	waiting  bool
+	// the new file that an edited picture becomes, for the save that is being made
+	beside string
 }
 
 // Serialize every save, retry and draft checkpoint.
@@ -112,11 +120,15 @@ func (self *fileEditorSession) end() {
 // Keep unsaved edits separate from the file. A fresh change supersedes
 // any earlier request to save when the host returns.
 func (self *fileEditorSession) draft(ctx context.Context, text string) error {
+	return self.draftChange(ctx, &fileEditorChange{text: text})
+}
+
+func (self *fileEditorSession) draftChange(ctx context.Context, change *fileEditorChange) error {
 	if err := self.begin(); err != nil {
 		return err
 	}
 	defer self.end()
-	data, err := fileEditorDecode(self.base.data, self.settings).encode(text)
+	data, err := self.editOf(self.base, change)
 	if err != nil {
 		return err
 	}
@@ -165,14 +177,24 @@ func (self *fileEditorSession) nameChange(ctx context.Context, version *fileEdit
 
 // Return the bytes and conflict state the session will show next.
 func (self *fileEditorSession) result(state string, version *fileEditorVersion, data []byte) *FileEditorResult {
+	kind := self.settings.kind(version.path, version.data)
+	if fileKindIsBinary(kind) {
+		out := &FileEditorResult{State: state, Kind: kind, ChangedBy: version.change.by, Writer: version.change.writer, WriterDevice: version.change.device, ChangedSeconds: version.changedSeconds, Path: version.path, Version: version.token}
+		self.documentResult(out, version, data)
+		return out
+	}
 	text := fileEditorDecode(data, self.settings)
-	return &FileEditorResult{State: state, DraftIntervalMillis: self.settings.DraftInterval.Milliseconds(), ChangedBy: version.change.by, Writer: version.change.writer, WriterDevice: version.change.device, ChangedSeconds: version.changedSeconds, Path: version.path, Version: version.token, Text: text.text, ReadOnly: text.reason}
+	return &FileEditorResult{Kind: kind, State: state, DraftIntervalMillis: self.settings.DraftInterval.Milliseconds(), ChangedBy: version.change.by, Writer: version.change.writer, WriterDevice: version.change.device, ChangedSeconds: version.changedSeconds, Path: version.path, Version: version.token, Text: text.text, ReadOnly: text.reason}
 }
 
 // No version is written until a draft checkpoint has succeeded. If the
 // host disappears during a conflict, the old choice cannot authorize an
 // overwrite of an unseen version.
 func (self *fileEditorSession) save(ctx context.Context, text, choice string) (*FileEditorResult, error) {
+	return self.saveChange(ctx, &fileEditorChange{text: text}, choice)
+}
+
+func (self *fileEditorSession) saveChange(ctx context.Context, change *fileEditorChange, choice string) (*FileEditorResult, error) {
 	if err := self.begin(); err != nil {
 		return nil, err
 	}
@@ -184,17 +206,27 @@ func (self *fileEditorSession) save(ctx context.Context, text, choice string) (*
 		if self.conflict != nil {
 			return nil, ErrFileConflictChoice
 		}
-		mine, err = fileEditorDecode(self.base.data, self.settings).encode(text)
+		mine, err = self.editOf(self.base, change)
+	case "beside":
+		// a picture of a kind that can't be written: the edited one is a new file, and the old one stays
+		if self.conflict != nil || change.content == nil {
+			return nil, ErrFileConflictChoice
+		}
+		if _, err := fileEditorNamesBeside(self.base.path, change.name); err != nil {
+			return nil, err
+		}
+		self.beside = change.name
+		mine, err = self.editOf(self.base, change)
 	case "mine", "theirs", "copy", "resolve":
 		if self.conflict == nil {
 			return nil, ErrFileConflictChoice
 		}
 		mine = self.mine
 		if choice == "resolve" {
-			if fileEditorUnresolved(text) {
+			if fileKindIsBinary(self.settings.kind(self.conflict.path, self.conflict.data)) || fileEditorUnresolved(change.text) {
 				return nil, ErrFileConflictChoice
 			}
-			mine, err = fileEditorDecode(self.conflict.data, self.settings).encode(text)
+			mine, err = fileEditorDecode(self.conflict.data, self.settings).encode(change.text)
 		}
 	default:
 		return nil, ErrFileConflictChoice
@@ -254,10 +286,19 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 			return nil, ErrFileVersionChanged
 		}
 	}
-	if choice != "" && current.token != self.conflict.token {
+	if choice != "" && choice != "beside" && current.token != self.conflict.token {
 		return nil, ErrFileVersionChanged
 	}
-	output := mine
+	if choice == "beside" {
+		return self.commitBeside(ctx, mine)
+	}
+	var output []byte
+	if choice != "theirs" && (choice != "" || self.base.token == current.token || !fileEditIsSteps(self.settings.kind(self.base.path, self.base.data), mine)) {
+		// steps on a file that changed since are made on that one, below
+		if output, err = self.fileOf(self.base, mine); err != nil {
+			return nil, err
+		}
+	}
 	previous := current
 	state := "saved"
 	switch choice {
@@ -272,7 +313,21 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 		current = &fileEditorVersion{path: fileEditorCopyPath(current.path)}
 		state = "copied"
 	case "":
-		if self.base.token != current.token && !bytes.Equal(mine, current.data) {
+		if self.base.token == current.token {
+			break
+		}
+		if fileKindIsBinary(self.settings.kind(self.base.path, self.base.data)) || fileKindIsBinary(self.settings.kind(current.path, current.data)) {
+			if output != nil && bytes.Equal(output, current.data) {
+				break
+			}
+			merged, ok := self.mergeDocument(mine, current)
+			if !ok {
+				self.nameChange(ctx, current)
+				self.conflict, self.waiting = current, false
+				return self.result("conflict", current, current.data), nil
+			}
+			state, output = "merged", merged
+		} else if !bytes.Equal(mine, current.data) {
 			if fileEditorDecode(current.data, self.settings).reason != "" {
 				return nil, ErrFileEditorReadOnly
 			}
@@ -285,7 +340,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 			state, output = "merged", merged.Content
 		}
 	}
-	if len(output) > self.settings.EditByteCount {
+	if self.settings.refusal(current.path, output) != "" {
 		return nil, ErrFileEditorReadOnly
 	}
 	if current.token == "" || !bytes.Equal(output, current.data) {
@@ -320,4 +375,33 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 	}
 	self.mine = nil
 	return result, nil
+}
+
+// Makes the edited picture a new file beside the open one, under the first name that nobody has. It is the open file
+// then.
+func (self *fileEditorSession) commitBeside(ctx context.Context, content []byte) (*FileEditorResult, error) {
+	names, err := fileEditorNamesBeside(self.base.path, self.beside)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		saved, err := self.store.save(ctx, &fileEditorVersion{path: name}, content)
+		if errors.Is(err, ErrFileVersionChanged) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		self.base, self.waiting = saved, false
+		if self.setHold != nil {
+			self.setHold(false)
+		}
+		result := self.result("copied", saved, saved.data)
+		if err := self.store.finish(ctx, false); err != nil {
+			return result, err
+		}
+		self.mine = nil
+		return result, nil
+	}
+	return nil, ErrFileVersionChanged
 }

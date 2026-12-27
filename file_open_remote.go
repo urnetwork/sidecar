@@ -272,15 +272,20 @@ func (self *fileRemoteTarget) version(ctx context.Context, method, name string, 
 
 // Every read goes to the live host.
 func (self *fileRemoteTarget) read(ctx context.Context, name string) (*fileEditorVersion, error) {
-	return self.version(ctx, HarnessRpcFileRead, name, map[string]any{})
+	version, err := self.version(ctx, HarnessRpcFileRead, name, map[string]any{})
+	if err == nil && version.viewOnly == "" && self.settings.isPastLine(name, version.data) {
+		// it can be read in parts, and a save goes in one
+		version.viewOnly = fileTooLargeReason
+	}
+	return version, err
 }
 
 // The host always receives the exact basis of the initiating editor.
 func (self *fileRemoteTarget) save(ctx context.Context, base *fileEditorVersion, content []byte) (*fileEditorVersion, error) {
-	if fileEditorDecode(content, self.settings).reason != "" {
+	if self.settings.refusal(base.path, content) != "" || self.settings.isPastLine(base.path, content) {
 		return nil, ErrFileEditorReadOnly
 	}
-	saved, err := self.version(ctx, HarnessRpcFileSave, base.path, map[string]any{"base": base.token, "text": string(content)})
+	saved, err := self.version(ctx, HarnessRpcFileSave, base.path, fileSessionSaveFields(base.token, content))
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +305,7 @@ func fileSessionCommand(command *HarnessRpcCommand) bool {
 // an arbitrary new sibling. The only absent file allowed is an explicit
 // conflict copy adjacent to a file this session actually read.
 func (self *Sidecar) FileSessionHandler(agentId Id) func(context.Context, *HarnessRpcCommand) (*HarnessRpcResponse, error) {
-	return self.fileSessionHandler(agentId, DefaultFileEditorSettings())
+	return self.fileSessionHandler(agentId, self.fileEditorSettings())
 }
 
 // Each handler owns the admissions for one session only.
@@ -384,7 +389,7 @@ func (self *Sidecar) fileSessionHandler(agentId Id, settings *FileEditorSettings
 			if !command.Decode("base", &token) {
 				return refuse(ErrHarnessRpcMalformed)
 			}
-			data, parseErr := fileSessionSaveText(command, settings)
+			data, parseErr := fileSessionSaveText(command, name, settings)
 			if parseErr != nil {
 				return refuse(parseErr)
 			}
@@ -397,7 +402,7 @@ func (self *Sidecar) fileSessionHandler(agentId Id, settings *FileEditorSettings
 				if err != nil || !observed.matches(base, workspace) {
 					return refuse(ErrFileVersionChanged)
 				}
-				if base.viewOnly != "" || fileEditorDecode(base.data, settings).reason != "" {
+				if base.viewOnly != "" || settings.refusal(name, base.data) != "" {
 					return refuse(ErrFileEditorReadOnly)
 				}
 			}
@@ -420,8 +425,8 @@ func (self *Sidecar) fileSessionHandler(agentId Id, settings *FileEditorSettings
 				if linkErr != nil {
 					return refuse(linkErr)
 				}
-				before, _ := redactor.Redact(base.data)
-				after, _ := redactor.Redact(version.data)
+				before, _ := redactor.Redact([]byte(settings.projection(name, base.data)))
+				after, _ := redactor.Redact([]byte(settings.projection(name, version.data)))
 				self.fileSaveNotice(link, base, version, before, after)
 			}
 		}
@@ -443,8 +448,10 @@ func (self *Sidecar) fileSessionHandler(agentId Id, settings *FileEditorSettings
 			return refuse(ErrFileVersionChanged)
 		}
 		read[name] = fileSessionRead{token: version.token, next: next, size: len(version.data), identity: key, device: workspace.device, agent: workspace.agent}
-		if copyPath := fileEditorCopyPath(name); next == 0 && read[copyPath].token == "" {
-			read[copyPath] = fileSessionRead{device: workspace.device, agent: workspace.agent}
+		for _, copyPath := range append(fileEditorPicturesBeside(name), fileEditorCopyPath(name)) {
+			if next == 0 && read[copyPath].token == "" {
+				read[copyPath] = fileSessionRead{device: workspace.device, agent: workspace.agent}
+			}
 		}
 		return response, nil
 	}

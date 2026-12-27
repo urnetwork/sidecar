@@ -15,6 +15,18 @@ type FileEditorCall struct {
 	Choice      string           `json:"choice,omitempty"`
 	Ticket      string           `json:"ticket,omitempty"`
 	Destination *FileDestination `json:"destination,omitempty"`
+	// The caller can change files that aren't text: it gets their bytes, and hands over steps on them or the whole file
+	// as another app left it.
+	Documents bool   `json:"documents,omitempty"`
+	Steps     []byte `json:"steps,omitempty"`
+	Content   []byte `json:"content,omitempty"`
+	// The new file of the choice "beside", for an edited picture that can't be written under its own name.
+	Name string `json:"name,omitempty"`
+}
+
+// What the call changes in the file.
+func (self *FileEditorCall) change() *fileEditorChange {
+	return &fileEditorChange{text: self.Text, steps: self.Steps, content: self.Content, name: self.Name}
 }
 
 // One result envelope for local and paired clients.
@@ -48,9 +60,9 @@ func (self *Sidecar) FileEditorCall(ctx context.Context, method string, args *Fi
 	case "files.status":
 		answer.Editor, err = self.fileEditorStatus(ctx, args.SessionId)
 	case "files.draft":
-		err = self.FileDraft(ctx, args.SessionId, args.Text)
+		err = self.fileDraftChange(ctx, args.SessionId, args.change())
 	case "files.save":
-		answer.Editor, err = self.FileSave(ctx, args.SessionId, args.Text, args.Choice)
+		answer.Editor, err = self.fileSaveChange(ctx, args.SessionId, args.change(), args.Choice)
 	case "files.discard":
 		err = self.FileDiscard(ctx, args.SessionId)
 	case "files.external", "files.written":
@@ -63,6 +75,9 @@ func (self *Sidecar) FileEditorCall(ctx context.Context, method string, args *Fi
 		answer.Destination, err = self.fileExportEnd(args.SessionId, args.Ticket, args.Destination)
 	default:
 		return nil, errHarnessDesignNotAllowed
+	}
+	if answer.Editor != nil && !args.Documents {
+		answer.Editor.withoutDocument(self.fileEditorSettings())
 	}
 	return answer, err
 }

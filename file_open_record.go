@@ -25,6 +25,8 @@ type FileExportData struct {
 	Content []byte `json:"content"`
 	Version string `json:"version"`
 	Warning string `json:"warning"`
+	// The picture said where it was taken, and Content doesn't.
+	LocationRemoved bool `json:"location_removed,omitempty"`
 }
 
 // The platform's report, with no copy of the contents.
@@ -134,16 +136,33 @@ func (self *Sidecar) recordFileChange(ctx context.Context, base, saved *fileEdit
 	if err != nil {
 		return err
 	}
-	after, redacted := redactor.Redact(saved.data)
+	settings := self.fileEditorSettings()
+	// a secret in a packed file is found in the file's text, and then the record holds that text without it
+	redact := func(content []byte) ([]byte, []byte, bool) {
+		after, matches := redactor.Redact(content)
+		if !fileKindIsBinary(settings.kind(saved.path, content)) {
+			return after, after, len(matches) > 0
+		}
+		text, found := redactor.Redact([]byte(settings.projection(saved.path, content)))
+		if len(found) > 0 {
+			return text, text, true
+		}
+		return after, text, len(matches) > 0
+	}
+	after, afterText, redacted := redact(saved.data)
 	sum := sha256.Sum256(after)
 	changed := &protocol.ChangedPath{Path: link.Path, AfterSha256: sum[:], Attribution: 4}
-	var before []byte
+	var before, beforeText []byte
 	if base.token != "" {
-		before, _ = redactor.Redact(base.data)
+		before, beforeText, _ = redact(base.data)
 		hash := sha256.Sum256(before)
 		changed.BeforeSha256 = hash[:]
 	}
-	blob := &protocol.BlobBody{Path: link.Path, Content: after, Sha256: sum[:], Redacted: len(redacted) > 0, Size: uint64(len(after))}
+	blob := &protocol.BlobBody{Path: link.Path, Content: after, Sha256: sum[:], Redacted: redacted, Size: uint64(len(after))}
+	if len(after) > DefaultRecordBodySettings().BlobByteCount {
+		// a large file is recorded by its hash and size
+		blob.Content = nil
+	}
 	refs, err := record.Writer().Append(&RecordDraft{Kind: RecordKindBlob, Source: RecordSourceApprover, NoSession: true, Body: blob})
 	if err != nil {
 		return err
@@ -161,14 +180,15 @@ func (self *Sidecar) recordFileChange(ctx context.Context, base, saved *fileEdit
 	if _, err := record.Writer().Append(&RecordDraft{Kind: RecordKindChange, Source: RecordSourceApprover, NoSession: true, Body: body}); err != nil {
 		return err
 	}
-	self.fileSaveNotice(link, base, saved, before, after)
+	self.fileSaveNotice(link, base, saved, beforeText, afterText)
 	return nil
 }
 
 // Check authority and pin the committed version before the app or
 // terminal receives its contents. Never export the uncommitted draft.
 func (self *Sidecar) fileExportBegin(ctx context.Context, id, action string) (*FileExportData, error) {
-	if action != "share" && action != "export" {
+	// "open" is a copy for another app of this device, whose changes come back
+	if action != "share" && action != "export" && action != "open" {
 		return nil, ErrFileExportCanceled
 	}
 	editor, err := self.editor(id)
@@ -195,7 +215,12 @@ func (self *Sidecar) fileExportBegin(ctx context.Context, id, action string) (*F
 	if err != nil {
 		return nil, err
 	}
-	return editor.prepareExport(current, action, link, vault)
+	export, err := editor.prepareExport(current, action, link, vault)
+	if err == nil && action != "open" && session.settings.Documents != nil {
+		// a photo that leaves here doesn't tell where it was taken
+		export.Content, export.LocationRemoved = session.settings.Documents.WithoutLocation(export.Content)
+	}
+	return export, err
 }
 
 // Consume the handoff once on success, cancellation or a malformed

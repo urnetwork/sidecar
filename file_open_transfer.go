@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"math"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -24,6 +25,9 @@ func fileSessionBoundCommand(command *HarnessRpcCommand, settings *FileEditorSet
 		return nil
 	}
 	var text string
+	if command.Field("text_encoding") != nil {
+		return ErrHarnessRpcLineTooLong
+	}
 	if command.Type != HarnessRpcFileSave || !command.Decode("text", &text) || len(text) > settings.EditByteCount {
 		return ErrHarnessRpcLineTooLong
 	}
@@ -44,7 +48,7 @@ func fileSessionBoundCommand(command *HarnessRpcCommand, settings *FileEditorSet
 }
 
 // Only a complete, canonical value can be offered to the workspace.
-func fileSessionSaveText(command *HarnessRpcCommand, settings *FileEditorSettings) ([]byte, error) {
+func fileSessionSaveText(command *HarnessRpcCommand, name string, settings *FileEditorSettings) ([]byte, error) {
 	var text string
 	if string(command.Field("text")) == "null" || string(command.Field("base")) == "null" || !command.Decode("text", &text) {
 		return nil, ErrHarnessRpcMalformed
@@ -59,12 +63,17 @@ func fileSessionSaveText(command *HarnessRpcCommand, settings *FileEditorSetting
 	case 4:
 		var encoding string
 		if !command.Decode("text_encoding", &encoding) || encoding != "base64" ||
-			len(text) > base64.StdEncoding.EncodedLen(settings.EditByteCount) {
+			len(text) > base64.StdEncoding.EncodedLen(fileDocumentByteCount) {
 			return nil, ErrHarnessRpcMalformed
 		}
 		raw, err := base64.StdEncoding.Strict().DecodeString(text)
 		if err != nil || base64.StdEncoding.EncodeToString(raw) != text {
 			return nil, ErrHarnessRpcMalformed
+		}
+		if !utf8.Valid(raw) {
+			// JSON has no other form for them
+			data = raw
+			break
 		}
 		// Refuse an alternate spelling where the normal command fits.
 		ordinary := NewHarnessRpcCommand(command.Id, command.Type)
@@ -80,7 +89,7 @@ func fileSessionSaveText(command *HarnessRpcCommand, settings *FileEditorSetting
 	default:
 		return nil, ErrHarnessRpcMalformed
 	}
-	if fileEditorDecode(data, settings).reason != "" {
+	if settings.refusal(name, data) != "" {
 		return nil, ErrFileEditorReadOnly
 	}
 	return data, nil

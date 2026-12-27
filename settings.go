@@ -126,6 +126,8 @@ type SidecarSettings struct {
 	Budget *BudgetSettings
 	// §16.4's models key (models_settings.go).
 	ModelsKey *ModelsKeySettings
+	// Files that aren't plain text, for the editor and the agents' tools: filedoc.NewTools. nil changes only plain text.
+	FileDocuments FileDocuments `settings:"zero"`
 	// §16's compute policy and its enforcement (acl_compute_settings.go).
 	ComputePolicy *ComputePolicySettings
 	// §9's compute client: the balance, purchases, auto-renew and the spend view (compute_client_settings.go).
@@ -351,8 +353,8 @@ type SidecarLocalSettings struct {
 	// update, which would lose it (Sidecar.EndingLosesEnclave): 24 h, so an Owner or Admin has a day to answer and no
 	// older release runs on for good. Zero never holds one off. The idle exit waits for as long as it takes.
 	UnfinishedEnclaveHold time.Duration `settings:"zero"`
-	// The most one local request may hold: 4 MiB, above §16.7's 1 MiB body once JSON escapes it. A
-	// larger one closes its session.
+	// The most one local request may hold: 24 MiB, above a file of 16 MiB that another app changed, as base64
+	// (fileDocumentByteCount), and §16.7's 1 MiB body once JSON escapes it. A larger one closes its session.
 	RequestByteCount int64
 	// How long a local request may run: 30 s, §16.4's call timeout.
 	RequestTimeout time.Duration
@@ -1404,7 +1406,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			AppGroupLookInterval:   time.Minute,
 			IdleExitTimeout:        10 * time.Minute,
 			UnfinishedEnclaveHold:  24 * time.Hour,
-			RequestByteCount:       4 * 1024 * 1024,
+			RequestByteCount:       24 * 1024 * 1024,
 			RequestTimeout:         30 * time.Second,
 			FirstPort:              17000,
 			HelloByteCount:         16 * 1024,

@@ -483,7 +483,7 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		AppGroupLookInterval:   time.Minute,
 		IdleExitTimeout:        10 * time.Minute,
 		UnfinishedEnclaveHold:  24 * time.Hour,
-		RequestByteCount:       4 * 1024 * 1024,
+		RequestByteCount:       24 * 1024 * 1024,
 		RequestTimeout:         30 * time.Second,
 		FirstPort:              17000,
 		HelloByteCount:         16 * 1024,

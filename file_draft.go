@@ -53,7 +53,7 @@ func fileDraftDecode(data []byte, id Id, expected *protocol.FileLink, name strin
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&body) != nil || decoder.Decode(new(any)) != io.EOF ||
 		id == (Id{}) || body.Format != 1 || body.Id != hex.EncodeToString(id[:]) || name == "" || body.Path != name ||
-		body.Base == nil || body.Edited == nil || len(body.Base) > settings.EditByteCount || len(body.Edited) > settings.EditByteCount ||
+		body.Base == nil || body.Edited == nil ||
 		body.DroppedMillis < 0 || body.Waiting && body.DroppedMillis != 0 {
 		return nil, ErrFileDraftChanged
 	}
@@ -66,7 +66,7 @@ func fileDraftDecode(data []byte, id Id, expected *protocol.FileLink, name strin
 	identity, ok := fileLinkIdentity(expected)
 	stored, valid := fileLinkIdentity(body.File)
 	if !ok || !valid || identity != stored || stored.id == (Id{}) || body.File.Kind != 7 || body.File.Who != 1 || body.File.Path != expected.Path ||
-		fileEditorDecode(body.Base, settings).reason != "" || fileEditorDecode(body.Edited, settings).reason != "" {
+		!settings.draftFits(name, body.Base, body.Edited) {
 		return nil, ErrFileDraftChanged
 	}
 	sum := sha256.Sum256(body.Base)

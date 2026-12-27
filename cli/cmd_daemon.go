@@ -46,6 +46,7 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/filedoc"
 	"github.com/urnetwork/sidecar/mcp"
 	"github.com/urnetwork/sidecar/storageengines"
 	"github.com/urnetwork/sidecar/tlsacme"
@@ -1203,6 +1204,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 
 	settings := sidecar.DefaultSidecarSettings()
+	settings.FileDocuments = filedoc.NewTools(nil)
 	settings.Instance = cli.instance
 	settings.Log = log
 	settings.Ingest.Scrub.Environment = urEnviron
