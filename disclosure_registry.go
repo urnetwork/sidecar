@@ -8,7 +8,7 @@
 //	         inference, enclave and connect taking any slug of lowercase ASCII letters, digits and inner hyphens
 //	         within IdSlugMaxByteCount. Listeners, approvals and support each have one id (listeners:publish,
 //	         approvals:auto, support:urnetwork), harness has the six attached harnesses' binary names (§7.12), and plan
-//	         has plan:chatgpt and plan:grok (§30.13, §46.14).
+//	         has plan:chatgpt and plan:grok (§30.13).
 //	         §5.4's id list omits approvals:auto and inference:local, which §2.8 names, so the registry takes every
 //	         family §2.8 names
 //	text     the newest verified policy's disclosures line alone (§5.4, D-ATTEST-7), read through ComputeDisclosureSource,
@@ -76,7 +76,7 @@ const (
 	ComputeDisclosureFamilySupport ComputeDisclosureFamily = "support"
 	// Runs sent to an attached session, harness:<binary> (§7.12).
 	ComputeDisclosureFamilyHarness ComputeDisclosureFamily = "harness"
-	// A person's own plan, plan:<id> (§30.13, §46.14).
+	// A person's own plan, plan:<id> (§30.13).
 	ComputeDisclosureFamilyPlan ComputeDisclosureFamily = "plan"
 	// A person's own provider key, key:<provider>, key:custom for every address (DESIGN-THIRD-PASS §56.9).
 	ComputeDisclosureFamilyKey ComputeDisclosureFamily = "key"
