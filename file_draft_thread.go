@@ -91,7 +91,7 @@ func (self *Harness) previewDraft(decision *threadDecision, choice *ThreadChoice
 		// a session's own name for a file means nothing outside that session
 		return ErrThreadNeedsOwner
 	}
-	drafts, err := threads.sidecar.personDrafts(DefaultFileEditorSettings())
+	drafts, err := threads.sidecar.personDrafts(threads.sidecar.fileEditorSettings())
 	if err != nil {
 		return err
 	}

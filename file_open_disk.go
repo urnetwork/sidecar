@@ -113,7 +113,7 @@ func (self *fileDiskTarget) compare(ctx context.Context, name string, expected [
 // uses a non-replacing hard link. Ordinary saves atomically rename the
 // staged file. Neither leaves a half-written version at the target path.
 func (self *fileDiskTarget) save(ctx context.Context, name string, expected, data []byte) error {
-	if len(data) > self.settings.EditByteCount || fileEditorDecode(data, self.settings).reason != "" {
+	if self.settings.refusal(name, data) != "" {
 		return ErrFileEditorReadOnly
 	}
 	if err := ctx.Err(); err != nil {

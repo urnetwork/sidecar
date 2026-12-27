@@ -12,7 +12,7 @@ import (
 func TestFileEditorKinds(t *testing.T) {
 	settings := DefaultFileEditorSettings()
 	image := fileEditorDecode([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), settings)
-	if !image.foreign || image.kind != "image/png" || image.reason != "Can't be edited here yet" || image.text != "" {
+	if !image.foreign || image.kind != "image/png" || image.reason != fileNotEditableReason || image.text != "" {
 		t.Errorf("an image reads as %q, %q", image.kind, image.reason)
 	}
 	for _, text := range []string{"plain\n", "bad\xff", "\xef\xbb\xbfmarked\r\n", "\xff\xfea\x00"} {
