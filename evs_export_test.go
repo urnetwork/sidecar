@@ -896,7 +896,7 @@ func TestExportUnchangedByReplayerOptions(t *testing.T) {
 		return dir, evsTestLooseOids(t, filepath.Join(dir, "objects"))
 	}
 	exportDir, allExportOids := exportOnce()
-	exported := &evsGitObjectWriter{dir: exportDir}
+	exported := &evsGitObjectWriter{files: &evsGitDirectoryFiles{dir: exportDir}, dir: exportDir}
 	// what main reaches, which a replay of main writes; export's notes (refs/notes/ur) are export's alone
 	exportOids := []EvsGitOid{}
 	for _, line := range strings.Split(strings.TrimSpace(evsTestGit(t, exportDir, "rev-list", "--objects", "refs/heads/main")), "\n") {

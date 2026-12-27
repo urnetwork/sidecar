@@ -189,6 +189,9 @@ func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
 	if reason == "" && errors.Is(err, ErrEnclaveOwnStorage) {
 		reason = DaemonReasonOwnStorage
 	}
+	if reason == "" && errors.Is(err, ErrComputeHold) {
+		reason = DaemonReasonComputeHold
+	}
 	if full := (*EnclaveDeviceLimitError)(nil); reason == "" && errors.As(err, &full) {
 		return &DaemonRpcErrorData{Reason: DaemonReasonDeviceLimit, Limit: full.Limit, Used: full.Used}
 	}
@@ -231,6 +234,8 @@ func (self *DaemonRpcError) Unwrap() error {
 		return &DisclosureRequiredError{Id: self.Data.Disclosure, Version: self.Data.Version, Scope: self.Data.Scope}
 	case DaemonReasonOwnStorage:
 		return ErrEnclaveOwnStorage
+	case DaemonReasonComputeHold:
+		return ErrComputeHold
 	case DaemonReasonCreditFirst:
 		return ErrEnclaveCreditFirst
 	case DaemonReasonDeviceLimit:

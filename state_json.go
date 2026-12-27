@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -52,6 +53,9 @@ type SidecarNetworkRecord struct {
 	// The place under store/ of the storage this device holds of the network (storePlaceName): the device that started it
 	// there, because the network's first place holds an old device's (owner decision 1245). Zero for the first place.
 	StorePlaceId Id `json:"store_place_id,omitzero"`
+	// The name the server gave the network with this device's newest token, in the clear: whoever is asked whether to erase
+	// a state that nobody opens any more has to see which networks it is of. Records of earlier builds omit it.
+	NetworkName string `json:"network_name,omitempty"`
 }
 
 // Whether every id of an enrollment is set, and its data reads as one.
@@ -126,6 +130,8 @@ type sidecarLeftStores struct {
 	// storage: what the next device here goes by when it looks whether it can go on in it (storage_place.go).
 	SidecarIds   []Id `json:"sidecar_ids,omitempty"`
 	StorePlaceId Id   `json:"store_place_id,omitzero"`
+	// as in the record that went
+	NetworkName string `json:"network_name,omitempty"`
 }
 
 // Where the document says what becomes of networkId's stores, -1 for nothing said.
@@ -147,6 +153,8 @@ func (self *sidecarStateDocument) dropLeftStores(networkId Id) {
 type sidecarErasingNetwork struct {
 	NetworkId Id `json:"network_id"`
 	SidecarId Id `json:"sidecar_id,omitzero"`
+	// as in the record that went
+	NetworkName string `json:"network_name,omitempty"`
 }
 
 // Names the networks whose files may be behind, and the version that says so.
@@ -289,6 +297,30 @@ func (self *sidecarStateDocument) networkRecord(networkId Id) (SidecarNetworkRec
 		return SidecarNetworkRecord{}, false
 	}
 	return self.NetworkRecords[i], true
+}
+
+// The name networkId was given, by the newest that says one: its device's here, an old device's, or what a sign-out or an
+// erase left. Empty where none does.
+func (self *sidecarStateDocument) networkName(networkId Id) string {
+	names := []string{}
+	add := func(id Id, name string) {
+		if id == networkId {
+			names = append(names, name)
+		}
+	}
+	for _, record := range self.NetworkRecords {
+		add(record.NetworkId, record.NetworkName)
+	}
+	for _, left := range self.LeftStores {
+		add(left.NetworkId, left.NetworkName)
+	}
+	for _, retained := range slices.Backward(self.RetainedNetworks) {
+		add(retained.NetworkId, retained.Record.NetworkName)
+	}
+	for _, erasing := range self.ErasingNetworks {
+		add(erasing.NetworkId, erasing.NetworkName)
+	}
+	return sidecarNetworkLine(cmp.Or(names...))
 }
 
 // The places under store/ that networkId's devices here have (storePlaceName), the device in place's first and then the old

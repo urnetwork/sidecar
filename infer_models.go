@@ -15,6 +15,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -514,6 +515,10 @@ type InferModelsSettings struct {
 	// mcp_mail as the daemon acts on it: false where the person turned it off and where the key does not read
 	// (QD-1658).
 	McpMail bool `json:"mcp_mail"`
+	// The one engine web searches may ask, brave or parallel, or auto (decision 1498).
+	SearchEngine string `json:"search_engine"`
+	// The engines the network leaves on, nil where it names none.
+	NetworkSearchEngines []string `json:"network_search_engines,omitempty"`
 	// The explicit model egress choices, keyed by provider or default (§30.8).
 	Egress map[string]ModelEgress `json:"egress,omitempty"`
 	// Each harness's tiers, harness to tier to canonical name.
@@ -549,6 +554,8 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 		McpMail:    key.McpMailOn() && (read == nil || !read.Unreadable),
 		Egress:     key.Egress,
 		Harness:    key.Harness,
+
+		SearchEngine: cmp.Or(key.SearchEngine, WebSearchEngineAuto),
 	}
 	if read != nil && read.Config != nil {
 		settings.CacheLonger = harnessCacheLongerMode(read.Config)
@@ -613,6 +620,8 @@ type InferModelsChange struct {
 	SignInMail *string `json:"sign_in_mail,omitempty"`
 	// Whether MCP sessions may read mail and calendars (QD-1658).
 	McpMail *bool `json:"mcp_mail,omitempty"`
+	// auto, or the one engine web searches may ask, brave or parallel.
+	SearchEngine *string `json:"search_engine,omitempty"`
 	// The globs allowed; [] allows none.
 	Allow *[]string `json:"allow,omitempty"`
 	// A choice for one provider or the default, merged with other choices.
@@ -627,6 +636,7 @@ type InferModelsChange struct {
 func (self *InferModelsChange) Empty() bool {
 	return self.CacheLonger == nil && self.AnySeller == nil && self.RemoveSeller == "" && self.AddSeller == "" && self.Residency == nil &&
 		len(self.Picks) == 0 && self.Default == nil && len(self.Alternates) == 0 && self.Tiers == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
+		self.SearchEngine == nil &&
 		self.Egress == nil && self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
@@ -717,6 +727,16 @@ func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
 		on := *self.McpMail
 		key.McpMail = &on
 	}
+	if self.SearchEngine != nil {
+		switch engine := *self.SearchEngine; {
+		case engine == WebSearchEngineAuto:
+			key.SearchEngine = ""
+		case slices.Contains(WebSearchEngines, engine):
+			key.SearchEngine = engine
+		default:
+			return fmt.Errorf("%w: search_engine is auto, %s", ErrModelsKeyInvalid, strings.Join(WebSearchEngines, " or "))
+		}
+	}
 	if self.Allow != nil {
 		key.Allow = append([]string{}, *self.Allow...)
 	}
@@ -770,6 +790,7 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 	if view, err := self.ComputePolicy(); err == nil {
 		network := view.NetworkModels()
 		settings.NetworkResidency, settings.NetworkTiers = json.RawMessage(network.Residency), network.Tiers
+		settings.NetworkSearchEngines = view.Search().Engines
 	}
 	settings.McpReadRule, _ = self.currentMcpReadRule(identity, read)
 	return settings, nil
@@ -788,6 +809,7 @@ func (self *InferModelsChange) answers() []string {
 		{name: harnessModelsFieldTeeOnly, isSet: self.Tiers != nil || self.TeeOnly != nil},
 		{name: harnessModelsFieldSignInMail, isSet: self.SignInMail != nil},
 		{name: harnessModelsFieldMcpMail, isSet: self.McpMail != nil},
+		{name: harnessModelsFieldSearch, isSet: self.SearchEngine != nil},
 		{name: harnessModelsFieldAllow, isSet: self.Allow != nil},
 	} {
 		if field.isSet {

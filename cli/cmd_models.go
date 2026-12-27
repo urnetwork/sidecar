@@ -22,12 +22,13 @@
 //	    choice with what the company would see and why one is refused here (models.egresses, DESIGN-COMPUTE §30.8),
 //	    or why the daemon cannot say yet; --json prints the key alone, as before
 //	ur models set [--default=<name>] [--tee-only=<on|off>] [--sign-in-mail=<mode>] [--mcp-mail=<on|off>]
-//	              [--allow=<glob>...]
+//	              [--search-engine=<auto|brave|parallel>] [--allow=<glob>...]
 //	ur models set --harness=<h> --tier=<t> <name>
 //	ur models set --egress=<choice> [--provider=<p>]
 //	    a change to the models key: printed, then taken on a yes at /dev/tty, refused without a terminal and, by the
 //	    daemon, to a caller with a harness process among its ancestors (DESIGN §5.8); a Confirm method, never MCP.
 //	    --mcp-mail=off keeps mail and calendars from every MCP session (QD-1658)
+//	    --search-engine names the one engine web searches may ask; auto is Brave, then Parallel where Brave can't take it
 //	    --alternate model=entry,entry names other providers of that model. model= removes that list
 //	    --egress sets the default remote model route unless --provider names one provider (DESIGN-COMPUTE §30.8)
 //
@@ -64,12 +65,12 @@ const urModelsUsage = "  ur models [--local | --tee | --provider=<p> | --harness
 	"  ur models remove <name> [--network=<net>]\n" +
 	urModelTiersUsage + "\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
-	"  ur models set [--default=<name>] [--any-seller=<name>] [--residency=<rule>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--alternate=<model_entries>] [--network=<net>]\n" +
+	"  ur models set [--default=<name>] [--any-seller=<name>] [--residency=<rule>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--search-engine=<engine>] [--allow=<glob>...] [--alternate=<model_entries>] [--network=<net>]\n" +
 	"  ur models set --harness=<h> --tier=<t> <name> [--network=<net>]\n" +
 	"  ur models set --egress=<choice> [--provider=<p>] [--network=<net>]"
 
 // A model set changes nothing.
-var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --any-seller, --residency, --tee-only, --sign-in-mail, --mcp-mail, --allow, --alternate, --egress or a harness's tier")
+var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --any-seller, --residency, --tee-only, --sign-in-mail, --mcp-mail, --search-engine, --allow, --alternate, --egress or a harness's tier")
 
 // The daemon could not identify the network to show and use for an egress change.
 var errUrModelsEgressNetwork = errors.New("the daemon did not identify the requested network for this model egress change")
@@ -650,7 +651,8 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 	if settings.McpMail {
 		mcpMail = "on"
 	}
-	lines = append(lines, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail)
+	lines = append(lines, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail,
+		"search_engine: "+urSearchEngineText(settings.SearchEngine))
 	for _, name := range slices.Sorted(maps.Keys(settings.Alternates)) {
 		lines = append(lines, fmt.Sprintf("alternates %s: %s", sidecar.HarnessSanitizeLine(name), sidecar.HarnessSanitizeLine(strings.Join(settings.Alternates[name], ", "))))
 	}
@@ -795,6 +797,12 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 		}
 		params.McpMail = &on
 	}
+	if value, err := options.String("--search-engine"); err == nil && value != "" {
+		if value != sidecar.WebSearchEngineAuto && !slices.Contains(sidecar.WebSearchEngines, value) {
+			return nil, fmt.Errorf("--search-engine is auto, %s", strings.Join(sidecar.WebSearchEngines, " or "))
+		}
+		params.SearchEngine = &value
+	}
 	if globs, ok := options["--allow"].([]string); ok && 0 < len(globs) {
 		allow := slices.Clone(globs)
 		params.Allow = &allow
@@ -832,6 +840,18 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 		return nil, errUrModelsSetNothing
 	}
 	return params, nil
+}
+
+// A choice of search engine with what it means: whose the question becomes.
+func urSearchEngineText(engine string) string {
+	if engine == "" || engine == sidecar.WebSearchEngineAuto {
+		names := []string{}
+		for _, one := range sidecar.WebSearchEngines {
+			names = append(names, sidecar.WebSearchEngineName(one))
+		}
+		return sidecar.WebSearchEngineAuto + " (" + strings.Join(names, ", then ") + ")"
+	}
+	return engine + " (" + sidecar.WebSearchEngineName(engine) + " only)"
 }
 
 // The change as the person reads it before saying yes: each field from what it is to what it would be.
@@ -874,6 +894,9 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 	}
 	if params.McpMail != nil {
 		change("mcp_mail", onOff(now.McpMail), onOff(*params.McpMail))
+	}
+	if params.SearchEngine != nil {
+		change("search_engine", urSearchEngineText(now.SearchEngine), urSearchEngineText(*params.SearchEngine))
 	}
 	if params.Allow != nil {
 		from := "every model"

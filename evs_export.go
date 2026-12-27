@@ -103,6 +103,21 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (_ *EvsExp
 	if refNames == nil {
 		refNames = [][]byte{EvsMainRefName}
 	}
+	result, notes, err := self.exportRefs(ctx, writer, refNames)
+	if err != nil {
+		return nil, err
+	}
+	if err := writer.writeNotes(notes); err != nil {
+		return nil, err
+	}
+	if err := writer.finish(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// Rebuilds the refs named into writer's repository, their notes for the caller to write or to leave.
+func (self *EvsRepo) exportRefs(ctx context.Context, writer *evsGitObjectWriter, refNames [][]byte) (*EvsExportResult, []*evsExportNote, error) {
 	export := newEvsGitExport(self, writer)
 	// the originals a rewrite over an erased blob kept beside the repository go with the export, whatever its end
 	defer export.store.close()
@@ -119,12 +134,12 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (_ *EvsExp
 		}
 		refId, err := self.resolveRefId(ctx, refName, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		gitRef := EvsGitRefOfName(refName)
 		exported, refNotes, err := self.exportRef(ctx, export, refId, refName, gitRef)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if exported != nil {
 			result.Refs = append(result.Refs, exported)
@@ -132,15 +147,9 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (_ *EvsExp
 		notes = append(notes, refNotes...)
 	}
 	if err := export.finishSources(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := writer.writeNotes(notes); err != nil {
-		return nil, err
-	}
-	if err := writer.finish(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return result, notes, nil
 }
 
 // One ref's whole history, verified from C_0 and pinned, then rebuilt into the export's repository under gitRef. The

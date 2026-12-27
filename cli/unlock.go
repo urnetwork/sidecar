@@ -32,6 +32,8 @@ var (
 	errUrCredentialCancelled = errors.New("the person closed the credential dialog")
 	// The system signs nobody in with that credential.
 	errUrCredentialWrong = errors.New("no sign-in with that credential")
+	// The credential is the account's, and a rule of the system signs nobody in with it here, as with an empty password.
+	errUrCredentialRestricted = errors.New("no sign-in here with that credential, though it is right")
 )
 
 // How often the credential dialog opens for one asking: a mistyped password gets two more tries, and Windows counts
@@ -48,8 +50,8 @@ type urCredential struct {
 
 // Windows' calls (unlock_windows.go), and a test's.
 type urCredentialCalls interface {
-	// Whether the person's desktop is on a screen and takes input now.
-	onScreen() bool
+	// Whether the person's desktop is on a screen, and whether it is locked now, so that no dialog can open on it.
+	onScreen() (on bool, locked bool)
 	// This process's own account.
 	ownAccount() (string, error)
 	// Opens the system's credential dialog for this account and waits for the person. again says that the last answer
@@ -71,8 +73,13 @@ var _ sidecar.PersonUnlock = (*urCredentialUnlock)(nil)
 
 // See sidecar.PersonUnlock.
 func (self *urCredentialUnlock) Unlock(ctx context.Context, prompt *sidecar.PersonUnlockPrompt) error {
-	if !self.calls.onScreen() {
+	on, locked := self.calls.onScreen()
+	switch {
+	case !on:
 		return urUnlockRefusal(sidecar.PersonUnlockNoDisplay, nil)
+	case locked:
+		// any program can lock the screen, so this is no computer that can't ask
+		return urUnlockRefusal(sidecar.PersonUnlockEnded, nil)
 	}
 	ownAccount, err := self.calls.ownAccount()
 	if err != nil || ownAccount == "" {
@@ -92,11 +99,14 @@ func (self *urCredentialUnlock) Unlock(ctx context.Context, prompt *sidecar.Pers
 		account, err := func() (string, error) {
 			defer credential.free()
 			defer clear(credential.buffer)
-			if self.calls.isEmptyPassword(credential) {
-				// Windows would sign them in, and so would any program that presses Enter
+			empty := self.calls.isEmptyPassword(credential)
+			account, err := self.calls.account(credential)
+			if empty && (err == nil && account == ownAccount || errors.Is(err, errUrCredentialRestricted)) {
+				// the account has none: Windows would sign them in, and so would any program that presses Enter. An empty
+				// answer for an account that has one is as wrong as a mistyped one
 				return "", urUnlockRefusal(sidecar.PersonUnlockNotSetUp, nil)
 			}
-			return self.calls.account(credential)
+			return account, err
 		}()
 		switch {
 		case err == nil && account == ownAccount:

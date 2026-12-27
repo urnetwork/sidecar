@@ -40,6 +40,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -385,7 +386,7 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.Decision == "" {
 					return nil, errors.New("a decision takes an approval id and a decision")
 				}
-				return nil, approvals.decideApproval(ctx, params.ApprovalId, params.Decision)
+				return urDecideAnswer(approvals.decideApproval(call.WithDeviceUnlock(ctx, ctx), params.ApprovalId, params.Decision))
 			},
 		},
 	}
@@ -698,11 +699,63 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		}
 		return urPrintDeviceRevoked(cli, revokePlan, reply)
 	}
-	if err := cli.callDaemonPresence(ctx, urMethodApprovalsDecide, &urDecideParams{Network: item.network, ApprovalId: item.ApprovalId, Decision: decision}, nil); err != nil {
+	if err := decideUrOnDaemon(ctx, cli, 0, urMethodApprovalsDecide, &urDecideParams{Network: item.network, ApprovalId: item.ApprovalId, Decision: decision}); err != nil {
 		return err
 	}
 	cli.printf("%s: %s\n", item.ApprovalId, decision)
 	return nil
+}
+
+// What a decision that ended with err answers: a refusal where this computer wasn't unlocked for it.
+func urDecideAnswer(err error) (any, error) {
+	var refusal *sidecar.PersonUnlockRefusal
+	if errors.As(err, &refusal) {
+		return &sidecar.DaemonApprovalsDecideReply{Refusal: &sidecar.DaemonDeviceRefusal{Code: sidecar.DaemonRecoveryUnlockPrefix + string(refusal.Reason)}}, nil
+	}
+	return nil, err
+}
+
+// Sends the person's yes or no, which the daemon may have them unlock this computer for, and waits more for what else it
+// asks them. An *urDeviceUnlockError where they weren't asked or didn't unlock.
+func decideUrOnDaemon(ctx context.Context, cli *urCli, more time.Duration, method string, params any) error {
+	reply := &sidecar.DaemonApprovalsDecideReply{}
+	if err := cli.callDaemonUnlockingFor(ctx, more, method, params, reply); err != nil {
+		return err
+	}
+	if reply.Refusal == nil {
+		return nil
+	}
+	if reason, ok := strings.CutPrefix(reply.Refusal.Code, sidecar.DaemonRecoveryUnlockPrefix); ok {
+		return &urExitError{code: urExitFailed, err: &urDeviceUnlockError{reason: sidecar.PersonUnlockReason(reason)}}
+	}
+	return urDeviceRefusalError(reply.Refusal)
+}
+
+// Why a device was not let in: this computer wasn't unlocked for it. A reason that this computer has nothing to ask with
+// comes from one alone that asked before (the root's person_unlock_device.go), so the words say how it can again.
+type urDeviceUnlockError struct {
+	reason sidecar.PersonUnlockReason
+}
+
+func (self *urDeviceUnlockError) Error() string {
+	text := "the device was not let in: " + urKeyUnlockRefusalWords(self.reason)
+	const askedBefore = ". This computer asked you before, so it doesn't go on without it. "
+	const orElsewhere = ", or let the device in on another device of yours"
+	switch {
+	case self.reason == sidecar.PersonUnlockNotInstalled:
+		text += askedBefore + "Install it again" + orElsewhere
+	case self.reason == sidecar.PersonUnlockNotSetUp:
+		text += askedBefore + "Set one" + orElsewhere
+	case self.reason == sidecar.PersonUnlockNoAgent:
+		text += askedBefore + "Install polkit with its pkttyagent, and run this in a terminal" + orElsewhere
+	case self.reason == sidecar.PersonUnlockFailed:
+		text += ". Try again" + orElsewhere
+	case self.reason == sidecar.PersonUnlockDeclined && runtime.GOOS == "linux":
+		text += ". If your account on this computer has no password, as on a server that you enter with an SSH key, give it one with sudo passwd and its name" + orElsewhere
+	case self.reason.Unavailable():
+		text += askedBefore + "Let the device in on another device of yours"
+	}
+	return text
 }
 
 // ur approve <proposal_id>: an open revocation proposal's plan on the terminal, the person's yes, then this device's

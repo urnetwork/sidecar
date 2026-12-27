@@ -42,6 +42,7 @@ const (
 	CalendarCodeUncertain          CalendarErrorCode = "uncertain"
 	CalendarCodeReconcileRequired  CalendarErrorCode = "reconcile_required"
 	CalendarCodeAddressRefused     CalendarErrorCode = "address_refused"
+	CalendarCodePrivateName        CalendarErrorCode = "private_name"
 	CalendarCodeUnreachable        CalendarErrorCode = "unreachable"
 	CalendarCodeTimeout            CalendarErrorCode = "timeout"
 	CalendarCodeRateLimited        CalendarErrorCode = "rate_limited"
@@ -70,6 +71,7 @@ var calendarErrorTexts = map[CalendarErrorCode]string{
 	CalendarCodeUncertain:          "the provider cannot tell whether the write applied: the person must check the event's card first",
 	CalendarCodeReconcileRequired:  "an earlier write to this event is uncertain: the person must check the event's card first",
 	CalendarCodeAddressRefused:     "the calendar's address is one URnetwork's network does not reach",
+	CalendarCodePrivateName:        "the calendar's address is a private name of the person's own network, which this device has no way to now",
 	CalendarCodeUnreachable:        "the calendar's provider did not answer",
 	CalendarCodeTimeout:            "the calendar's provider did not answer in time",
 	CalendarCodeRateLimited:        "too many calendar calls: wait and try again",

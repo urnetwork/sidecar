@@ -218,6 +218,16 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.device-admit">
+    <description>Let another device into your network</description>
+    <message>ur was asked to let another device into the network $(network), the one whose $(mark). Whoever has that device can then act there. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.storage-move">
     <description>Move this computer's storage to URnetwork</description>
     <message>ur was asked to move this computer's storage for the network $(network) to URnetwork, where the network's own devices can read it. Unlock only if you asked for this just now.</message>

@@ -57,6 +57,26 @@ type WebSearchSettings struct {
 	ContentType    string
 	AcceptEncoding string
 	UserAgent      string
+	// What a User-Agent says after the product and version: whose it is, so an engine always knows who asks.
+	UserAgentComment string
+
+	// How long an engine has for its offer where another could take over: 10 s. The last one has AnswerTimeout.
+	OfferTimeout time.Duration
+	// How long an engine rests on this device (websearch_engine.go): an hour after it refused the device, 10 minutes
+	// after it named another payee than the signed line, and 5 minutes last in line after 2 failures in a row to reach it,
+	// a rate limit, or terms or a payment refused.
+	EngineRefusedRest time.Duration
+	EngineOfferRest   time.Duration
+	EngineOutageRest  time.Duration
+	EngineOutageCount int
+
+	// Brave's documented limits of its one query, 600 characters and 75 words, and what a search asks of it: 20 results
+	// considered, passages of at most 10 pages, 8192 tokens in all, past what the model reads of them.
+	BraveQueryMaxCharacterCount int
+	BraveQueryMaxWordCount      int
+	BraveResultMaxCount         int
+	BraveUrlMaxCount            int
+	BraveTokenMaxCount          int
 
 	// A device's pace (§21.9): at most 25 searches a minute, each two requests, against the gateway's 60 an address.
 	DevicePaceCount  int
@@ -124,6 +144,10 @@ type WebSearchSettings struct {
 	PolicyLineMaxByteCount int
 	PolicyHostMaxByteCount int
 	NetworkMaxByteCount    int
+	// At most 8 engines, each name at most 32 bytes, and 8 payees an engine.
+	EngineMaxByteCount   int
+	PolicyEngineMaxCount int
+	PolicyPayeeMaxCount  int
 }
 
 // The component's defaults, the only place one is set.
@@ -147,6 +171,19 @@ func DefaultWebSearchSettings() *WebSearchSettings {
 		ContentType:           "application/json",
 		AcceptEncoding:        "identity",
 		UserAgent:             "ur",
+		UserAgentComment:      "(URnetwork; https://ur.io)",
+
+		OfferTimeout:      10 * time.Second,
+		EngineRefusedRest: time.Hour,
+		EngineOfferRest:   10 * time.Minute,
+		EngineOutageRest:  5 * time.Minute,
+		EngineOutageCount: 2,
+
+		BraveQueryMaxCharacterCount: 600,
+		BraveQueryMaxWordCount:      75,
+		BraveResultMaxCount:         20,
+		BraveUrlMaxCount:            10,
+		BraveTokenMaxCount:          8192,
 
 		DevicePaceCount:       25,
 		DevicePaceWindow:      time.Minute,
@@ -188,5 +225,8 @@ func DefaultWebSearchSettings() *WebSearchSettings {
 		PolicyLineMaxByteCount: 8 * 1024,
 		PolicyHostMaxByteCount: 253,
 		NetworkMaxByteCount:    41,
+		EngineMaxByteCount:     32,
+		PolicyEngineMaxCount:   8,
+		PolicyPayeeMaxCount:    8,
 	}
 }
