@@ -49,7 +49,8 @@ func BridgeLinkApiMultiClientGeneratorSettings(base *connect.ApiMultiClientGener
 
 // The multi client settings a link runs on: connect's defaults for every timing, with a fixed window of one window
 // client in every window type, post-quantum Required sessions, direct mode overridden to settings.LinkAllowDirect
-// (a host asks BridgeLinkBuildSettings first, which holds that to the one link), and ICMP echo on. Nil settings are DefaultBridgeSettings. Returns new settings each call.
+// (a host asks BridgeLinkBuildSettings first, which holds that to the one link), ICMP echo on and no route from the local
+// network. Nil settings are DefaultBridgeSettings. Returns new settings each call.
 func BridgeLinkMultiClientSettings(settings *BridgeSettings) *connect.MultiClientSettings {
 	if settings == nil {
 		settings = DefaultBridgeSettings()
@@ -70,11 +71,14 @@ func BridgeLinkMultiClientSettings(settings *BridgeSettings) *connect.MultiClien
 	allowDirect := settings.LinkAllowDirect
 	multiClientSettings.OverrideAllowDirect = &allowDirect
 	multiClientSettings.EnableIcmp = true
+	// a packet for the network's own device never leaves by this device's own network, port 25 and what a rule would send
+	// there included
+	multiClientSettings.NeverRouteLocally = true
 	return multiClientSettings
 }
 
 // Whether multiClientSettings give a link its shape: a fixed quality profile of one window client, post-quantum
-// Required, every window type held to one, direct overridden to allowDirect, and ICMP on. A host runs it on what it
+// Required, every window type held to one, direct overridden to allowDirect, ICMP on and no local route. A host runs it on what it
 // builds; DefaultMultiClientSettings fails it.
 func CheckBridgeLinkMultiClientSettings(multiClientSettings *connect.MultiClientSettings, allowDirect bool) error {
 	if multiClientSettings == nil {
@@ -106,6 +110,9 @@ func CheckBridgeLinkMultiClientSettings(multiClientSettings *connect.MultiClient
 	}
 	if !multiClientSettings.EnableIcmp {
 		return fmt.Errorf("%w: ICMP off", ErrBridgeLinkSettingsInvalid)
+	}
+	if !multiClientSettings.NeverRouteLocally {
+		return fmt.Errorf("%w: a route from the local network", ErrBridgeLinkSettingsInvalid)
 	}
 	return nil
 }
