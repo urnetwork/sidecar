@@ -146,15 +146,33 @@ func (self *Sidecar) pushInto(ctx context.Context, tagId Id) (*SidecarMigration,
 			return migration, nil, nil
 		}
 	}
-	driver, holderId, err := storageHolderDriver(self)
-	if err != nil || driver == nil {
+	state, err := self.verifiedConfigState()
+	if err != nil {
 		return nil, nil, err
 	}
-	if state, err := self.verifiedConfigState(); err != nil {
-		return nil, nil, err
-	} else if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(holderId)); enclave {
+	inUse, initialized := self.storageJoinInUse()
+	if !initialized || inUse.Mode == "" {
+		// the one that this device keeps from before its start, which its first look takes
+		record, err := self.storageStateRecord()
+		if err != nil {
+			return nil, nil, err
+		}
+		if record.StoreInUse != nil {
+			inUse = StorageStoreRef(*record.StoreInUse)
+		}
+	}
+	if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(storageMigrateHolder(inUse))); enclave {
 		// the storage is in an enclave already, which moves nothing, and answers nobody while it is locked
 		return nil, nil, nil
+	}
+	if identity := self.currentIdentity(); identity == nil || !initialized || inUse.Mode == "" ||
+		self.StorageMigrations() == nil && storageMigrateHolder(inUse) == identity.SidecarId {
+		// whoever has the storage could wait for this enclave, and would never be told
+		return nil, nil, ErrStorageStoreUnreachable
+	}
+	driver, _, err := storageHolderDriver(self)
+	if err != nil || driver == nil {
+		return nil, nil, err
 	}
 	migrations, err := driver.Migrations(ctx)
 	if err != nil {
