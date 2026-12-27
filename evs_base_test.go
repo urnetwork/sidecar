@@ -94,6 +94,19 @@ func TestEvsBaseReListsTheLiveSetAfterAnErasure(t *testing.T) {
 	if len(live) != 2 || live[0] != second || live[1] != third {
 		t.Fatalf("the live set %v", live)
 	}
+	// another admin's pass that names the file still sends nothing, and one that names a second takes that alone
+	again := &sidecar.EvsBaseArgs{RefName: sidecar.RecordStreamRefName(writer), Paths: []string{expired}, PassAbsent: true}
+	if nothing, err := repo.Base(ctx, again); err != nil || nothing.Version != 0 || nothing.RemovedCount != 0 {
+		t.Fatalf("a BASE of a file that is gone: %+v, %v", nothing, err)
+	}
+	again.Paths = []string{expired, second}
+	if next, err := repo.Base(ctx, again); err != nil || next.Version != 3 || next.RemovedCount != 1 {
+		t.Fatalf("a BASE of one file that is gone and one that stands: %+v, %v", next, err)
+	}
+	again.PassAbsent = false
+	if _, err := repo.Base(ctx, again); !errors.Is(err, sidecar.ErrEvsPathAbsent) {
+		t.Fatalf("a BASE of files that are gone: %v", err)
+	}
 }
 
 // A BASE takes admin scope, a file that stands, and something to remove; each refusal sends nothing that commits.
