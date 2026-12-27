@@ -490,8 +490,8 @@ func TestNewSessionStartsPromptProgram(t *testing.T) {
 }
 
 // DUE-17. An agent for another of the person's devices takes its parent's program only once both devices have read, on
-// the record, the parent's first entry signed by the parent agent itself. A record whose agents sign nothing, which
-// AgentSubkeys.SignRecordEntries leaves it, proves no parent.
+// the record, the parent's first entry signed by the parent agent itself. A record whose agents sign nothing, as on a device
+// without agents' keys, proves no parent.
 func TestPromptProgramProvesRemoteParent(t *testing.T) {
 	for _, signed := range []bool{true, false} {
 		host := newTestProgramHostOn(t, func(device *testRecordDevice) {
