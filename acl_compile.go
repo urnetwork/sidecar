@@ -1100,10 +1100,10 @@ func aclKindRules(mailAtom []byte, repos []*protocol.AclRepo) []*protocol.AclRul
 }
 
 // An activated grant's rule as a compile at headTimeMs carries it, its lists sorted: nil for one that has expired, or
-// whose requests rule is not among requestIds, the head's.
+// whose requests rule is not among requestIds, the head's, nor the one that no document has (acl_assistant_publish.go).
 func aclGrantKeptAt(rule *protocol.AclRule, requestIds map[Id]bool, headTimeMs int64) *protocol.AclRule {
 	sourceRuleId, err := IdFromBytes(rule.GetSourceRuleId())
-	if err != nil || !requestIds[sourceRuleId] {
+	if err != nil || !requestIds[sourceRuleId] && !isAclAssistantRequest(rule.GetSourceRuleId()) {
 		return nil
 	}
 	if rule.GetExpires() != 0 && rule.GetExpires() <= headTimeMs {

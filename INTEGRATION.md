@@ -59,7 +59,6 @@ The scenarios below remain the integration test agenda. Do not use live provider
 | Device buys compute credits | Exercise `POST /compute/credits/x402` with the device's network, a listed credit product and a matching one-use broker top-up. Vary the network, quantity, payment and approval. Repeat a settled request. | In `server/controller`, run `TestX402ComputeDeviceRequiresOneMatchingBudgetCount`, `TestX402ComputePurchaseRefusalsReachNoFacilitator` and `TestX402ComputeCreditsCreditOnceOnTheLedger`. Check one posting and no access to general device payment routes. QD-1940. |
 | Old renewal clients | Exercise the CLI against an earlier peer. Compare the read-only `Api.ComputePaygo` surface with the two supported native adapters. Keep setup on the signed-in web page. | `sidecar/cli/cmd_compute_test.go` covers refusal before dispatch. Check the SDK's released ABI separately from its generated declarations. QD-1982, QD-2186 and QD-2190. |
 | Reviewer enters the beta | Compare a dry-run draw with a digest-confirmed manual admission. Try an off program, stale preview, pause, full cohort, existing place and concurrent join. | In `server/model`, check `TestEarlyAccessManualReviewInOpenModes` and `TestEarlyAccessManualAdmissionRespectsQueue`. In `server/api`, run `TestEarlyAccessManualAdmissionRacingRequest`. Verify separate counts, unchanged queue order and a read-only dry-run draw. QD-1942 and QD-1994. |
-| Beta readout | Use a fixture with an explicit final readout for the closed beta. Exercise withdrawal while waiting on a lock and restart at the 60-day boundary. | Check `TestEarlyAccessRetentionSchedule` in `server/controller` and the readout tests in `server/model/early_access_retention_test.go`. Retain newer joins, account records, pause state and aggregates. QD-2212. |
 | Delivery review | Check each reservation against the worker's current limits, including replacement after a malformed reply. Change the login or signed family between choice and dispatch. | Start with `server/sidecare2e/user_irev_budget_test.go` and the device ledger and plan tests. Check that no stale choice dispatches and no private login binding appears in output. QD-2210, QD-2213 and QD-2214. |
 | Import and monthly limit | Use an enrolled fixture to install, copy, update and remove a signed entry. Change the reviewed amount or month, race a second request, then replay an approval. | Check `TestProgramImportProviderEnrollment`, `TestProgramImportOwnerReceiptRefusals`, `TestProgramImportOwnerSignedRaise` and `TestProgramImportOwnerConcurrentRaise`. A pending approval retains the old limit. The app never receives the billing identity. QD-2215 and QD-2216. |
 | Attached catalog | Compare `ur models --harness` in text and JSON with an explicit task and with `--all`. Check the tier setting separately. | In the CLI run `TestUrModelsAttachedPickerOptIn` and `TestUrModelsAttachedFlagAndTier`. A session listing without a task or all rows preserves the catalog. |
@@ -3944,8 +3943,7 @@ A person adds their second device, checks the same number on both screens, and b
 
 - Before approval the laptop reads no config, accepts no inbound stream and is in no group. After one signature it
   reads the config and every repo its member holds.
-- A server-forged admission, KeyPackage or ReaderKey is refused, and so is a ReaderKey past its end or valid for over
-  7 days.
+- A server-forged admission or ReaderKey is refused, and so is a ReaderKey past its end or valid for over 7 days.
 - The login token is in no MCP result, environment or log.
 
 **Also:** The numbers differ: refusing leaves the laptop with nothing. A second machine uses the same login: it waits
@@ -4784,13 +4782,13 @@ A repo's owner gives a teammate access, they read the history and work in it, an
 
 **Holds**
 
-- Only Cleo's admitted devices get keys, each checked against the signed admission, and the tablet joins through the
-  next online writer.
+- Only Cleo's admitted devices get keys, each checked against the signed admission, and the tablet reads as soon
+  as any of the repo's devices is online.
 - After removal no new write is readable by any of Cleo's devices or agents. Writers hold until a new generation
   stands, and the first write to each file is a full checkpoint.
 - Cleo keeps what was already decrypted, and the app says so.
 
-**Also:** The server withholds a Welcome, replays an old KeyPackage or splits the group: refused or alarmed. Cleo's
+**Also:** The server withholds a delivery, replays an old ReaderKey or shows two generations: refused or alarmed. Cleo's
 agents sponsored by the team stay, reassigned.
 
 *Uses* sdk: `GetEvs`, `GetApprovals`, `GetDirectory`; CLI: `ur evs rekey`, `ur devices revoke`; MCP: `team_members`,

@@ -409,14 +409,12 @@ func aclReapplyGrantFold(rows *protocol.AclRows, statement *AclStatement, activa
 	if err != nil {
 		return nil, err
 	}
-	index := slices.IndexFunc(rows.GetRequests(), func(request *protocol.AclRequestRule) bool {
-		return bytes.Equal(request.GetRuleId(), body.ask.RuleId)
-	})
-	if index < 0 {
+	request := aclRequestRuleOf(rows, body.ask.RuleId)
+	if request == nil {
 		// the successor ends at this base, and a re-file's predecessor stays retired all the same (QD-1867)
 		return &aclGrantFold{grantId: bytes.Clone(body.grantId[:]), retainUntilMs: aclGrantRetainUntilMs(body.decisions), retire: aclGrantRetireOf(body)}, nil
 	}
-	endMs, _ := aclRequestGrantEnd(rows.GetRequests()[index], body.ask.ExpiresMs, statement.TimeMs)
+	endMs, _ := aclRequestGrantEnd(request, body.ask.ExpiresMs, statement.TimeMs)
 	fold, err := aclGrantFoldOf(body, endMs)
 	if err != nil {
 		return nil, err
@@ -481,8 +479,9 @@ func (self *AclState) grantTouches(ask *AclGrantAsk, action *protocol.CanonicalA
 			}
 		}
 	}
-	if aclPublishReachesAnyone(protocol.AclAudience(action.GetAudience()), action.GetOpenRoutes()) || ask.share() {
-		// what the world can reach is the admins' to approve (QD-1506), and a share needs an admin whichever half it is
+	if (aclPublishReachesAnyone(protocol.AclAudience(action.GetAudience()), action.GetOpenRoutes()) && !self.takesAssistantAddress(ask, nowMs)) || ask.share() {
+		// what the world can reach is the admins' to approve (QD-1506), but for a cloud computer's address for its sponsor's
+		// assistants, which lets nobody in by itself (acl_assistant_publish.go); and a share needs an admin whichever half it is
 		// and whatever it reaches (§8.11, owner decision 74)
 		adminOnly = true
 	}
