@@ -552,6 +552,20 @@ func TestMailBrowserPasskeys(t *testing.T) {
 	if len(world.prompts) != count {
 		t.Fatal("the person was asked for what could not be")
 	}
+	// approval keys are the browser's own to make and use, and nobody is asked about one
+	for _, origin := range []string{"https://ur.io", "https://sidecar.ur.io"} {
+		for _, method := range []string{DaemonMethodMailBrowserLogins, DaemonMethodMailBrowserPasskeyGet, DaemonMethodMailBrowserPasskeyCreate} {
+			answer := world.fill(t, method, &MailBrowserRequest{
+				BrowserId: browserId, Origin: origin, RpId: "ur.io", EntryId: Id{4}, Challenge: []byte("synthetic challenge"), UserName: "mara", Algorithms: []int64{-7},
+			})
+			if answer.Refused != MailBrowserRefusedOther {
+				t.Fatalf("%s for an approval key at %s: %+v", method, origin, answer)
+			}
+		}
+	}
+	if len(world.prompts) != count {
+		t.Fatal("the person was asked about an approval key")
+	}
 	world.vault.passkeyErr = errors.New("synthetic")
 	if made := create(func(request *MailBrowserRequest) { request.UserName = "nobody" }); made.Refused != MailBrowserRefusedFailed || !slices.Equal(world.vault.uses, []string{"keep", "passkey new", "delete"}) {
 		t.Fatalf("a login without its passkey stayed: %+v %v", made, world.vault.uses)
