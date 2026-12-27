@@ -15,8 +15,8 @@
 //	newer    a login that was changed or used after that device deleted it isn't what it deleted: it stays, and nobody
 //	         is asked about it (MailVault.UncheckedDeletions)
 //	the person  the yes is theirs, on the device: an app calls this once its device confirmed it, ur daemon asks for the
-//	         computer's unlock itself before anything is deleted (mail_unchecked_daemon.go), and no ur command, tool or
-//	         agent's session reaches it
+//	         computer's unlock itself before anything is deleted (mail_unchecked_daemon.go), and `ur mail deletions` goes
+//	         through that. No tool and no agent's session reaches it
 //	whose    the member's own mailbox and logins. A team inbox keeps its mail: what a colleague's removed device
 //	         deleted there is not one person's to answer
 //	paired   a device paired with a receiver has the receiver do all of it (MailRemoteCallUnchecked), and the receiver

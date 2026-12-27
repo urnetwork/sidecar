@@ -105,6 +105,8 @@ func answerUrMailDeletions(ctx context.Context, cli *urCli, scope *sidecar.Membe
 		err = cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodMailUncheckedAnswer, params, reply)
 	}
 	switch {
+	case err != nil && answer == sidecar.MailUncheckedDelete:
+		return urAnswerLost(err, "ur mail deletions shows what is left")
 	case err != nil:
 		return err
 	case reply.Refused == sidecar.PersonUnlockChanged:
@@ -112,7 +114,7 @@ func answerUrMailDeletions(ctx context.Context, cli *urCli, scope *sidecar.Membe
 	case reply.Refused != "":
 		return urMailDeletionsRefused("nothing was deleted", reply)
 	case reply.Answered == nil:
-		return errors.New("ur gave no answer, so it isn't known what was done: ur mail deletions shows what is left")
+		return errors.New("it isn't known what was done: ur mail deletions shows what is left")
 	case answer == sidecar.MailUncheckedKeep:
 		cli.printf("kept: this computer won't ask about them again\n")
 		return nil
@@ -124,6 +126,16 @@ func answerUrMailDeletions(ctx context.Context, cli *urCli, scope *sidecar.Membe
 			urMailDeletionsCounts(answered.LoginLeftCount, "", answered.MessageLeftCount))}
 	}
 	return nil
+}
+
+// err of a daemon call that deletes, with what it leaves open: where no answer was read, it may have been done all the same,
+// and look says which command shows that. The daemon's own refusal, and a daemon that never ran, leave nothing open.
+func urAnswerLost(err error, look string) error {
+	rpcErr, noDaemon := (*sidecar.DaemonRpcError)(nil), (*urNoDaemonError)(nil)
+	if errors.As(err, &rpcErr) || errors.As(err, &noDaemon) {
+		return err
+	}
+	return fmt.Errorf("%w. It may have been done all the same: %s", err, look)
 }
 
 // Why the daemon did nothing, as the person reads it.
