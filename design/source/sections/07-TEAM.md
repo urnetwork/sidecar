@@ -1792,7 +1792,8 @@ pair       with no store indexer two untagged member devices whose islands diffe
            cancelled, while its pairing is open, refusing a client api lists as tagged, which api's word can
            only narrow; both show one pairing number made from the network's id and the two identity key hashes as
            the stream's Hello verified them (§5.6's pairing row; §5.5's binding), and the person compares it on
-           both; each device, on a match its person confirms there, signs in its own island a SidecarAdmit of
+           both; each device, on a match its person confirms there, on a computer with its own unlock (§5.6;
+           owner decision 1489), signs in its own island a SidecarAdmit of
            the other device under the member with capability bit 5, paired, by its own authority (an Owner's
            device, k = 1) and on no server's word, the comparison being the only trust step, and files it once
            the other's request or answer says confirmed too, a mismatch on either cancelling both and an answer
