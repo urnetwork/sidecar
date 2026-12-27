@@ -892,16 +892,16 @@ message InferInvokeUsage {
 // sidecar/protocol/websearch.proto
 // DESIGN-COMPUTE.md §21.5's, §21.8's and §6.3's search messages that it names without fields: the broker's answer to
 // an authorize, the device's daily outcomes, the search signer's API, which the broker alone calls, and the catalog's
-// search section, numbered in the order written (SRCH-M13-01). §21.5's four fenced messages are its own fence's.
+// search section, numbered in the order written (SRCH-M13-01). §21.5's five fenced messages are its own fence's.
 message ComputeSearchAuthorizeResponse { bytes sealed_authorization = 1; }
 message ComputeSearchOutcomesRequest { SearchOutcomes outcomes = 1; }
 enum SearchSignRefusal {
   SEARCH_SIGN_REFUSAL_UNSPECIFIED = 0; SEARCH_SIGN_REFUSAL_PAYEE_REFUSED = 1; SEARCH_SIGN_REFUSAL_NONCE_REUSED = 2;
   SEARCH_SIGN_REFUSAL_RATE_LIMITED = 3; SEARCH_SIGN_REFUSAL_UNSETTLED_CAP = 4; SEARCH_SIGN_REFUSAL_DAY_CAP = 5;
   SEARCH_SIGN_REFUSAL_CEILING = 6; SEARCH_SIGN_REFUSAL_LISTS_STALE = 7; SEARCH_SIGN_REFUSAL_STOPPED = 8;
-  SEARCH_SIGN_REFUSAL_SEAL_INVALID = 9;
+  SEARCH_SIGN_REFUSAL_SEAL_INVALID = 9; SEARCH_SIGN_REFUSAL_ENGINE_CLOSED = 10;
 }
-message SearchSignRequest { bytes ticket = 1; uint64 amount = 2; int64 minute_s = 3; bytes sealed_payee = 4; }
+message SearchSignRequest { bytes ticket = 1; uint64 amount = 2; int64 minute_s = 3; bytes sealed_payee = 4; string engine = 5; }
 message SearchSignResponse { bytes sealed_authorization = 1; SearchSignRefusal refusal = 2; bytes payee = 3; }
 enum SearchSignerReportKind {
   SEARCH_SIGNER_REPORT_KIND_UNSPECIFIED = 0; SEARCH_SIGNER_REPORT_KIND_SETTLED = 1; SEARCH_SIGNER_REPORT_KIND_LAPSED = 2;

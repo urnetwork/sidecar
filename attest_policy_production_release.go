@@ -83,7 +83,7 @@ var computePolicyProductionApprovedIdentities = []string{
 	"aws",
 	// CO-27, CO-28, and decision 1235: web search under its published terms, with no agreement
 	"parallel",
-	// decision 1498: web search's default engine, under its published terms
+	// decision 1498: the default web search from the first day, under its published terms, with no agreement
 	"brave",
 }
 

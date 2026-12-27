@@ -78,7 +78,7 @@ const (
 
 // The ids §2.8's table lists, each a disclosure NewPolicy carries at version 1: identifiers of the format.
 var FakePolicyDisclosureIds = []string{
-	"search:parallel",
+	"search:brave", "search:parallel",
 	"inference:local", "inference:chutes", "inference:engy", "inference:saygm",
 	"enclave:hippius", "enclave:lium", "enclave:cathedral",
 	"listeners:publish",

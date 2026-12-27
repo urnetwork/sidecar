@@ -409,7 +409,7 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 		call.giveBack()
 		return nil, err
 	}
-	entries, passed, err := self.candidates(line, query.Engines)
+	entries, passed, unasked, err := self.candidates(line, query.Engines)
 	if err != nil {
 		call.giveBack()
 		return nil, err
@@ -435,7 +435,7 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 				// refused before anything left
 				call.giveBack()
 			}
-			return nil, webSearchEnded(err, entry.Engine, passed)
+			return nil, webSearchEnded(err, entry.Engine, append(passed, unasked...))
 		}
 		passed = slices.DeleteFunc(passed, func(one *WebSearchPassedOver) bool { return one.Engine == entry.Engine })
 		passed = append(passed, &WebSearchPassedOver{Engine: entry.Engine, Reason: reason})
