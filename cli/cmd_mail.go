@@ -58,7 +58,7 @@ func init() {
 		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
 			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
-			urMailTlsUsage + "\n" + urMailWaitingUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
+			urMailTlsUsage + "\n" + urMailWaitingUsage + "\n" + urMailDeletionsUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
 		examples: urMailExamples,
 		summary:  "make a mail address, read, search, write and delete mail, block a sender, and check the network's records, status and credential",
 		run:      runUrMail,
@@ -566,6 +566,10 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if options["address"] == true {
 		return runUrMailAddress(ctx, cli, options)
 	}
+	// before the messages' own delete and keep
+	if options["deletions"] == true {
+		return runUrMailDeletions(ctx, cli, options)
+	}
 	if ran, err := runUrMailMessages(ctx, cli, options); ran {
 		return err
 	}
@@ -605,7 +609,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, cleanup, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, tls, tls allow, tls end, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, cleanup, unblock, rule, keep, waiting, cancel, deletions, enable, disable, status, credential, recipients rm, tls, tls allow, tls end, records, place, indexer grant or indexer revoke")
 }
 
 // urApproveWhere's words for the approval that the receiver waits for, "" for none.
