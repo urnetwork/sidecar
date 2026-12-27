@@ -287,7 +287,7 @@ func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {
 	device, person, none := "device: studio | "+deviceId.String(), "member: "+memberId.String(), "address: not_read"
 	said := map[bridge.SignedType]bool{
 		// by the access view (TestEveryTeamAccessChangeIsSaid), and the two that carry another
-		bridge.SignedType_SIGNED_ADMIN_SET: true, bridge.SignedType_SIGNED_MEMBER_REVOKE: true, bridge.SignedType_SIGNED_ROLE_RIGHTS: true,
+		bridge.SignedType_SIGNED_ADMIN_SET: true, bridge.SignedType_SIGNED_MEMBER_REVOKE: true, bridge.SignedType_SIGNED_ROLE_RIGHTS: true, bridge.SignedType_SIGNED_ROLE_FOLLOW: true,
 		bridge.SignedType_SIGNED_SIDECAR_ADMIT: true, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL: true, bridge.SignedType_SIGNED_AUTHORITY_COSIGN: true,
 	}
 	for _, statement := range []struct {

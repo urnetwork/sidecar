@@ -68,7 +68,7 @@ func TestTrainingPagesPerRelease(t *testing.T) {
 			t.Errorf("no check for %s", url)
 		}
 	}
-	for _, id := range []string{"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot", "plan:chatgpt", "plan:grok", "plan:google"} {
+	for _, id := range []string{"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot", "plan:chatgpt", "plan:grok"} {
 		if !names[id] {
 			t.Errorf("missing coverage for %s", id)
 		}

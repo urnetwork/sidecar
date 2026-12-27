@@ -616,11 +616,28 @@ func (self *evsGitPublishUpdate) checkPrefix(ctx context.Context) error {
 	if errors.As(err, &ruleErr) && ruleErr.Detail == EvsPrefixDetailRefused && ruleErr.Path != "" && self.measureEmpty != "" {
 		// what the ref lacked, since the path alone would mislead (8.2.8): no shared base, or no proof
 		ruleErr.Detail = self.measureEmpty
+	} else if ruleErr != nil && ruleErr.Detail == EvsPrefixDetailRefused && ruleErr.Path != "" && self.carriesMerge(ctx) {
+		// what a merge brings along is another's, and there are ways for it (owner decision 1595)
+		ruleErr.Detail = EvsPrefixDetailMerge
 	}
 	if err != nil {
 		return err
 	}
 	return self.checkTaints(ctx)
+}
+
+// Whether a commit that this update adds to its branch merges another line in.
+func (self *evsGitPublishUpdate) carriesMerge(ctx context.Context) bool {
+	for _, oid := range append([]EvsGitOid{self.peeled}, self.commitOids...) {
+		kind, object, err := self.objects.ReadGitObject(ctx, oid)
+		if err != nil || kind != evsGitCommitKind {
+			continue
+		}
+		if _, parents, err := EvsGitCommitGraph(object); err == nil && 1 < len(parents) {
+			return true
+		}
+	}
+	return false
 }
 
 // The files measured from J where J is S (8.2.5's files row): from the net change in its order, the tree reader's,

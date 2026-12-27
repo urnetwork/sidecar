@@ -109,6 +109,8 @@ var (
 	ErrScheduledPlanEnded = errors.New("This scheduled run stopped because the plan login or model is unavailable. Check your plan or choose another model.")
 	ErrScheduledKeyLimit  = errors.New("This scheduled run stopped because your provider key reached its limit. Review the key before running it again.")
 	ErrScheduledKeyEnded  = errors.New("This scheduled run stopped because your provider key or its model can't be used. Check the key or choose another model.")
+	// A plan's company asks for the person's consent before work that nobody started (plan_work.go).
+	ErrScheduledPlanBackground = errors.New("A scheduled run uses your plan only after you allow it in Plans. Allow it there, then run it again.")
 	// An unattended run spends only up to an amount the person set (DESIGN-THIRD-PASS §56.10).
 	ErrScheduledKeyUnbounded = errors.New("A scheduled run on a provider key needs a monthly limit on the key and a price for the model. Set both, then run it again.")
 	// Nothing for the person to change: the next time may find it.
@@ -133,6 +135,9 @@ func scheduledPlanError(model string, err error) error {
 		case InferErrorPlanLimit:
 			return ErrScheduledPlanLimit
 		case InferErrorPlanNotAllowed, InferErrorModelRefused:
+			if failure.Reason == planBackgroundReason {
+				return ErrScheduledPlanBackground
+			}
 			return ErrScheduledPlanEnded
 		}
 	}

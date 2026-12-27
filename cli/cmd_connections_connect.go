@@ -93,8 +93,6 @@ func urConnectionRefusalFix(refusal *sidecar.DaemonConnectionRefusal) string {
 		return "a connection, a login or a calendar link changed since they were shown: run ur disconnect again"
 	case sidecar.DaemonConnectionCodeNotRevoked:
 		return "a token could not be ended at its provider"
-	case sidecar.DaemonConnectionCodeNoCopy:
-		return "this device holds no copy of a plan's login yet: end it from another of your devices"
 	case sidecar.DaemonConnectionCodeMaxCount:
 		return "the member holds as many connections as the network allows: ur disconnect removes one"
 	case sidecar.DaemonConnectionCodeLabelTaken:

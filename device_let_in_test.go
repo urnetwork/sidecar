@@ -181,3 +181,24 @@ func TestDaemonSignsAKeysStatementWithoutItsSecrets(t *testing.T) {
 		t.Error("a statement of no tag was signed")
 	}
 }
+
+// A Go app's Delegation lets in what the app runs on: it is told apart from an auth key's, whose lists leave it out, and no
+// key is said to have let its device in.
+func TestAGoAppsDelegationIsNoAuthKeys(t *testing.T) {
+	net, _, _ := newTestConfigTagNet(t)
+	member, laptop := net.consentedMember("m")
+	delegation := net.allowGoApp(laptop, "shop", member, 2)
+	process := net.startGoApp(delegation, "shop 1")
+	state := net.log.State()
+	found := false
+	for _, held := range state.DelegationStates() {
+		if bytes.Equal(held.DelegationId, delegation.id) {
+			found = held.GoApp
+		} else if held.GoApp {
+			t.Errorf("%x is no Go app's", held.DelegationId)
+		}
+	}
+	if letIn := state.deviceLetIn(state.SidecarRow(process.sidecarId), net.timeMs); !found || letIn != nil {
+		t.Errorf("told apart %t, let in %+v", found, letIn)
+	}
+}

@@ -59,6 +59,8 @@ func testUrDisclosurePolicy(t *testing.T) *sidecar.ComputePolicy {
 // acknowledgments, which the list carries as the daemon's component fills them.
 type testUrDisclosureStand struct {
 	registry *sidecar.ComputeDisclosureRegistry
+	// what plan.ls answers; nil for the plan tests' usual one
+	plans []*sidecar.PlanView
 
 	stateLock sync.Mutex
 	calls     []string

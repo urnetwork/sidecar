@@ -490,6 +490,13 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 			return err
 		}
 	}
+	acrossAgents := self.mergeAccess != nil && repo.Kind == protocol.RepoKind_REPO_KIND_AGENTS
+	if acrossAgents {
+		if err := self.prepareAgentsAcross(ctx); err != nil {
+			return err
+		}
+		args.LeaveBehind = true
+	}
 	args.BeganMillis = repo.MergeBeganMillis
 	if repo.MergeBeganMillis == 0 {
 		// before its first write, by the clock its pushes are signed with
@@ -500,7 +507,11 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 	}
 	args.GitRefBrought = func(mark string) bool { return slices.Contains(repo.BroughtGitRefs, mark) }
 	args.NoteGitRef = func(mark string) error { return self.noteBroughtGitRef(repo, mark) }
-	if _, err := merge(ctx, args); err != nil {
+	result, err := merge(ctx, args)
+	if err == nil && acrossAgents {
+		err = storageMigrateAgentsBehind(result)
+	}
+	if err != nil {
 		if self.mergeAccess != nil && storageMigrateKeyWaits(err) {
 			return &storageMigrateMergeKeyError{err: err}
 		}

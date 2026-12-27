@@ -65,6 +65,9 @@ const (
 	HarnessSaveFactNetwork = "network"
 	// How many days an invite holds.
 	HarnessSaveFactDays = "days_valid"
+	// How many devices an auth key lets in, and what the Team calls it.
+	HarnessSaveFactKeyDevices = "key_devices"
+	HarnessSaveFactKeyName    = "key_name"
 	// The changed lines of the network's policy, and whom a name in it stands for from now on.
 	HarnessSaveFactPolicyLines = "policy_lines"
 	HarnessSaveFactStandsFor   = "stands_for"
@@ -108,6 +111,14 @@ const (
 	HarnessSaveFactWorkLost = "work_lost"
 	// What access to a repository by name lets somebody do, a harnessSaveWordAccess* id (repo_access_facts.go).
 	HarnessSaveFactAccess = "access"
+	// A repository's rules for folders (repo_folders_facts.go): whom one is about, what they may change after it, whether
+	// everybody whom no rule names changes files everywhere, and how many more changes the sheet doesn't say.
+	HarnessSaveFactWho      = "folder_who"
+	HarnessSaveFactMayWrite = "folder_may"
+	HarnessSaveFactOthers   = "folder_others"
+	HarnessSaveFactMore     = "folder_more"
+	// How many people a role of the rules has.
+	HarnessSaveFactRolePeople = "folder_people"
 	// Why somebody asks for it, in their words.
 	HarnessSaveFactReason = "reason"
 	// How many characters of the value before it aren't there.
@@ -123,6 +134,7 @@ const (
 	HarnessSaveWordMemberAdmitted  = "member_admitted"
 	HarnessSaveWordMemberRemoved   = "member_removed"
 	HarnessSaveWordMemberInvited   = "member_invited"
+	HarnessSaveWordKeyLetsIn       = "auth_key_lets_in"
 	HarnessSaveWordMemberSuspended = "member_suspended"
 	HarnessSaveWordMemberRestored  = "member_restored"
 	HarnessSaveWordClientsRemoved  = "clients_removed"
@@ -189,6 +201,8 @@ const (
 	// Access to a repository by name.
 	HarnessSaveWordAccessGiven     = "access_given"
 	HarnessSaveWordAccessTakenBack = "access_taken_back"
+	// Who may change files in which folders of a repository.
+	HarnessSaveWordFolderRules = "folder_rules"
 	// Nobody can open these files any more, on any device.
 	HarnessSaveWordFilesLost = "files_lost"
 	// Everything on an enclave's machine, and what its agents haven't pushed.
@@ -260,6 +274,8 @@ type harnessSaveFacts struct {
 	repoAccess func(facts *harnessSaveFacts, view *TeamAccessView, names map[Id]string, access *repoAccessStatement) bool
 	// the same for the end of an access to a session (team_agents_sheet.go)
 	sessionAccess func(facts *harnessSaveFacts, view *TeamAccessView, names map[Id]string, message proto.Message) bool
+	// the same for a repository's rules for folders (repo_folders_facts.go)
+	folderRules func(facts *harnessSaveFacts, view *TeamAccessView, names map[Id]string, rules *protocol.RepoPrefixRules) bool
 }
 
 // Starts the next thing that the save does.
@@ -437,7 +453,7 @@ func (self *Sidecar) factsView() *TeamAccessView {
 // proposal's by what it proposes, a cosignature's by what waits for it. Nil where none of them can be said here: a browser
 // then asks nobody.
 func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*ApprovalLine {
-	facts, view, names, read := &harnessSaveFacts{authority: self.authority(), repoAccess: self.addRepoAccessFacts, sessionAccess: self.addSessionAccessFacts}, self.factsView(), self.deviceNames(), false
+	facts, view, names, read := &harnessSaveFacts{authority: self.authority(), repoAccess: self.addRepoAccessFacts, sessionAccess: self.addSessionAccessFacts, folderRules: self.addFolderRulesFacts}, self.factsView(), self.deviceNames(), false
 	if holder, ok := facts.authority.(configStateAuthority); ok {
 		facts.state = holder.configVerifiedState()
 	}
@@ -546,6 +562,9 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 	}
 	if self.sessionAccess != nil && self.sessionAccess(self, view, names, message) {
 		return true
+	}
+	if rules, ok := message.(*protocol.RepoPrefixRules); ok && self.folderRules != nil {
+		return self.folderRules(self, view, names, rules) || unknown()
 	}
 	if view == nil {
 		return unknown()

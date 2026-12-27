@@ -155,6 +155,9 @@ func urStorageMoveNamed(name string) string {
 
 // How a move to URnetwork stands, nil for one that has ended and for every other migration.
 func urStorageMoveLines(migration *sidecar.DaemonStorageMigration) []string {
+	if urStorageHomeMove(migration) {
+		return urStorageHomeLines(migration)
+	}
 	elsewhere, device := urStorageMoveElsewhere(migration), urStorageMoveDevice(migration)
 	if !urStorageMigrationOpen(migration) || !elsewhere && migration.Stage == "" {
 		return nil
@@ -439,7 +442,7 @@ func (self *urStorageWizard) offerMove(ctx context.Context, reply *sidecar.Daemo
 	if !paid {
 		last = "Nothing goes to URnetwork until you say yes, and you pay nothing before your settings have arrived. If you stop there, they stay with URnetwork, and your mail, sessions and files stay on this computer."
 	}
-	lines = append(lines, "  It can't be moved back to your own devices yet.", last)
+	lines = append(lines, "  Once your plan has ended, you can move it back to a device of yours: ur storage home", last)
 	self.cli.printf("%s\n", strings.Join(lines, "\n"))
 
 	confirmed, err := confirmOnTty(self.cli, "Move and continue?")
@@ -460,7 +463,7 @@ func (self *urStorageWizard) printMove(migration *sidecar.DaemonStorageMigration
 	for _, line := range urStorageMoveLines(migration) {
 		self.cli.printf("%s\n", line)
 	}
-	if migration.WaitsFor == "" && !urStorageMoveElsewhere(migration) {
+	if migration.WaitsFor == "" && !urStorageMoveElsewhere(migration) && !urStorageHomeElsewhere(migration) {
 		// the daemon may end meanwhile
 		self.cli.printf("%s\n", strings.Join(urStorageMoveRunsLines(self.cli, migration), "\n"))
 	}

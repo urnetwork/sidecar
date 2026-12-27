@@ -751,8 +751,8 @@ func TestSearchMaskPrefixVerdictsAtTheJudge(t *testing.T) {
 // The device's own verdicts through a real evs client (EVS1-M6-04): a held writer's breach of src/main.go, which the
 // reader's head read walked under and recorded, is masked while the accepted version counts; a path the mirror
 // journalled as a breach's creation is masked though this reader never read it; a path read with nothing ignored, and
-// one never read, count. Nothing is read from evs to judge a candidate. A client whose rules no composition enabled keeps
-// them dark, the launch default (QD-1032), and gets no prefix judge for the ruled repo: its mask asks none.
+// one never read, count. Nothing is read from evs to judge a candidate. A client that nothing gave a judge finds
+// nothing in the ruled repo: it can't tell what the rules hide.
 func TestSearchMaskTakesTheDevicesOwnVerdicts(t *testing.T) {
 	test := newEvsPrefixTest(t)
 	world := test.world
@@ -825,8 +825,12 @@ func TestSearchMaskTakesTheDevicesOwnVerdicts(t *testing.T) {
 	}
 
 	plain := world.reader(t, evsTestId("no rules enabled"))
-	if dark, err := searchPrefixJudgeOf(plain.client, world.repoId); err != nil || dark != nil {
-		t.Fatalf("a judge for a client whose rules are dark: %v", err)
+	judge, err := searchPrefixJudgeOf(plain.client, world.repoId)
+	if err != nil || judge == nil {
+		t.Fatalf("a client with no judge of the rules: %v", err)
+	}
+	if answer, err := judge(&searchPrefixAsk{}); err != nil || !answer.unsearchable {
+		t.Fatalf("a client with no judge of the rules answers %+v, %v", answer, err)
 	}
 }
 

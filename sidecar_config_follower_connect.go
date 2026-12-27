@@ -159,6 +159,7 @@ func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *C
 		record.watchApprovalDeliveries(self.sidecar)
 		component := NewRecordComponent(record).(*recordComponent)
 		component.vault = vault
+		record.Retention().bindEvs(evs)
 		removeRecord, err := self.sidecar.AddComponent(component)
 		if err != nil || !self.args.HostApprovals {
 			return removeRecord, err

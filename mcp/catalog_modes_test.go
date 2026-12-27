@@ -262,8 +262,8 @@ func TestMcpCatalogPlaceholdersListAndAnswer(t *testing.T) {
 		data.NextTool != "enclave_create" || data.Install != McpCatalogInstallUrl {
 		t.Errorf("ur answers %+v", data)
 	}
-	// a tool that has landed names no milestone where a daemon leaves it out
-	if data := answerOf("thread_file", map[string]any{}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "" {
+	// where a daemon leaves out a tool of the second pass, it names that pass's milestone (TestMcpCatalogAgentRowsAreNew)
+	if data := answerOf("thread_file", map[string]any{}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M11" {
 		t.Errorf("thread_file answers %+v", data)
 	}
 	if sunk := env.sink.sunk(); len(sunk) != 0 {
