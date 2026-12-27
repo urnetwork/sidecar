@@ -856,11 +856,6 @@ type SidecarAgentSubkeySettings struct {
 	// A subkey with less than this left is replaced by a new one, under a new certificate, at its next use: 1 day, a
 	// reading, so a run that spans the old one's end never signs with it past its not_after.
 	RenewBefore time.Duration
-	// Whether this sidecar's record seals an entry an agent filed as RecordEntry.version 3, the agent's subkey
-	// signing its body's SHA-256 inside its body (RECORD.md section 5.3's agent key row; D-RECORD-17): false until
-	// M6's rollout sets it. False seals every entry version 1, whose agent is the writer's word; a reader opens 1, 2
-	// and 3 whatever this says.
-	SignRecordEntries bool
 }
 
 // §6.9's keys row (signing_keys.go; owner decision 821; D-TEAM-44): a reader's copy of the signing keys it has used,
