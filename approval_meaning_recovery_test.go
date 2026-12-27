@@ -29,6 +29,8 @@ func TestApprovalRecoveryMeanings(t *testing.T) {
 		{what: "its admission", ApprovalRecovery: ApprovalRecovery{Kind: admission, ActivatesAfterMs: at}, ids: []string{ask, from}},
 		{what: "the reader's own admission", ApprovalRecovery: ApprovalRecovery{Kind: admission, ActivatesAfterMs: at, Mine: true}, ids: []string{from}},
 		{what: "an admission without a recovery", ApprovalRecovery: ApprovalRecovery{Kind: admission}},
+		{what: "one that this device refuses", ApprovalRecovery: ApprovalRecovery{Kind: SidecarApprovalRecoveryUnseen, Refused: true}, ids: []string{ApprovalNoteDoesRecoverRefused}},
+		{what: "one that stands", ApprovalRecovery: ApprovalRecovery{Kind: SidecarApprovalRecoveryUnseen}},
 		{what: "another kind", ApprovalRecovery: ApprovalRecovery{Kind: SidecarApprovalAdmissionAlarm, StopBy: SidecarStopByAdmin, ActivatesAfterMs: at}},
 	} {
 		notes := each.Meanings()
