@@ -148,8 +148,10 @@ type PdfDocument struct {
 	pages   []*pdfPage
 	fields  []*pdfField
 	names   map[string]*pdfField
-	kept    []string
-	state   *pdfState
+	// what the fields' texts and the lists of fields and pages take, each as often as a field or a page has it
+	fieldByteCount int64
+	kept           []string
+	state          *pdfState
 	// the file for the revision that it was asked for
 	written         []byte
 	writtenRevision int64
@@ -267,13 +269,27 @@ func (self *PdfDocument) readPages(value any, from pdfPage, seen map[int]bool, d
 		}
 		return nil
 	}
-	if len(self.pages) >= self.limits.PageCount {
-		return openError(ReadOnlyTooLarge)
-	}
 	page := from
 	page.ref, page.dict, page.annotations = ref, dict, self.objects.array(dict.get("Annots"))
+	self.fieldByteCount += int64(len(page.annotations)) * pdfPieceByteCount
+	if len(self.pages) >= self.limits.PageCount || self.fieldByteCount > self.limits.TotalByteCount {
+		return openError(ReadOnlyTooLarge)
+	}
 	self.pages = append(self.pages, &page)
 	return nil
+}
+
+// About what a choice or a place of a field takes beside its text.
+const pdfPieceByteCount = 64
+
+// A text of a field. What all fields hold is counted, since many can name one text of the file.
+func (self *PdfDocument) fieldText(value any) string {
+	if self.fieldByteCount > self.limits.TotalByteCount {
+		return ""
+	}
+	text := readPdfText(self.objects.resolve(value))
+	self.fieldByteCount += int64(len(text)) + pdfPieceByteCount
+	return text
 }
 
 func (self *PdfDocument) readField(value any, from *pdfField, name string, pages map[int]int, seen map[int]bool, depth int) error {
@@ -282,7 +298,7 @@ func (self *PdfDocument) readField(value any, from *pdfField, name string, pages
 		return nil
 	}
 	seen[ref.number] = true
-	if len(seen) > self.limits.CellCount {
+	if len(seen) > self.limits.CellCount || self.fieldByteCount > self.limits.TotalByteCount {
 		return openError(ReadOnlyTooLarge)
 	}
 	objects := self.objects
@@ -293,11 +309,12 @@ func (self *PdfDocument) readField(value any, from *pdfField, name string, pages
 	field := *from
 	field.ref, field.dict, field.places, field.name, field.label = ref, dict, nil, name, ""
 	if dict.get("T") != nil {
-		part := strings.ToValidUTF8(readPdfText(objects.resolve(dict.get("T"))), "")
+		part := strings.ToValidUTF8(self.fieldText(dict.get("T")), "")
 		if field.name != "" {
 			field.name += "."
 		}
 		field.name += part
+		self.fieldByteCount += int64(len(field.name))
 	}
 	if kind, isName := objects.resolve(dict.get("FT")).(pdfName); isName {
 		field.kind = string(kind)
@@ -305,7 +322,7 @@ func (self *PdfDocument) readField(value any, from *pdfField, name string, pages
 	if flags, ok := pdfInt(objects.resolve(dict.get("Ff"))); ok {
 		field.flags = flags
 	}
-	if look := readPdfText(objects.resolve(dict.get("DA"))); look != "" {
+	if look := self.fieldText(dict.get("DA")); look != "" {
 		field.look = look
 	}
 	if align, ok := pdfInt(objects.resolve(dict.get("Q"))); ok {
@@ -317,24 +334,27 @@ func (self *PdfDocument) readField(value any, from *pdfField, name string, pages
 	if held := objects.resolve(dict.get("V")); held != nil {
 		if stream, isStream := held.(*pdfStream); isStream {
 			data, _ := objects.unpack(stream)
-			field.value = readPdfText(pdfString(data))
+			field.value = self.fieldText(pdfString(data))
 		} else if many, isMany := held.(pdfArray); isMany {
 			field.value = ""
 			if len(many) == 1 {
-				field.value = readPdfText(objects.resolve(many[0]))
+				field.value = self.fieldText(many[0])
 			}
 			field.canEdit = false
 		} else {
-			field.value = readPdfText(held)
+			field.value = self.fieldText(held)
 		}
 	}
 	if held := objects.array(dict.get("Opt")); held != nil {
 		field.choices = nil
 		for _, one := range held {
+			if self.fieldByteCount > self.limits.TotalByteCount {
+				return openError(ReadOnlyTooLarge)
+			}
 			if pair := objects.array(one); len(pair) == 2 {
-				field.choices = append(field.choices, pdfChoice{value: readPdfText(objects.resolve(pair[0])), shown: readPdfText(objects.resolve(pair[1]))})
+				field.choices = append(field.choices, pdfChoice{value: self.fieldText(pair[0]), shown: self.fieldText(pair[1])})
 			} else {
-				text := readPdfText(objects.resolve(one))
+				text := self.fieldText(one)
 				field.choices = append(field.choices, pdfChoice{value: text, shown: text})
 			}
 		}
@@ -343,8 +363,9 @@ func (self *PdfDocument) readField(value any, from *pdfField, name string, pages
 		field.hasProgram = true
 		self.keep(KeptScripts)
 	}
-	field.label = readPdfText(objects.resolve(dict.get("TU")))
+	field.label = self.fieldText(dict.get("TU"))
 	kids := objects.array(dict.get("Kids"))
+	self.fieldByteCount += int64(len(kids)) * pdfPieceByteCount
 	isGroup := false
 	for _, one := range kids {
 		if objects.dict(one).get("T") != nil {
@@ -529,7 +550,8 @@ func (self *PdfDocument) Added() []*PdfAdded {
 // How wide and high a note's sign is, in points.
 const noteSize = 20
 
-func (self *PdfDocument) Do(step *Step) error {
+func (self *PdfDocument) Do(step *Step) (err error) {
+	defer mend(&err)
 	if !utf8.ValidString(step.Text) || strings.ContainsFunc(step.Text, func(one rune) bool { return one < ' ' && one != '\n' && one != '\t' }) || len(step.Text) > 1<<20 {
 		return refused(RefusedValue)
 	}
@@ -661,7 +683,8 @@ func (self *pdfWidget) size() (width float64, height float64) {
 	return self.right - self.left, self.top - self.bottom
 }
 
-func (self *PdfDocument) Content() ([]byte, error) {
+func (self *PdfDocument) Content() (content []byte, err error) {
+	defer mend(&err)
 	if len(self.state.filled) == 0 && len(self.state.added) == 0 {
 		return self.objects.data, nil
 	}
@@ -672,7 +695,7 @@ func (self *PdfDocument) Content() ([]byte, error) {
 	if err := writer.write(); err != nil {
 		return nil, err
 	}
-	content := self.objects.written(writer.changed)
+	content = self.objects.written(writer.changed)
 	// what was written has to open again, and say what was filled in
 	again, err := OpenPdf(content, self.limits)
 	if err != nil {

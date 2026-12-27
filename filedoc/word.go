@@ -449,7 +449,8 @@ func (self *WordDocument) Rows() []*PageRow    { return self.rows }
 func (self *WordDocument) Focus() (int64, int) { return self.focusId, self.focusAt }
 func (self *WordDocument) Redo() bool          { return self.redo(self.Do) }
 
-func (self *WordDocument) Content() ([]byte, error) {
+func (self *WordDocument) Content() (content []byte, err error) {
+	defer mend(&err)
 	if !self.IsChanged() {
 		return self.original, nil
 	}
@@ -469,7 +470,8 @@ func (self *WordDocument) Content() ([]byte, error) {
 	return self.pack.content()
 }
 
-func (self *WordDocument) Do(step *Step) error {
+func (self *WordDocument) Do(step *Step) (err error) {
+	defer mend(&err)
 	if !textFits(step.Text) {
 		return refused(RefusedValue)
 	}
@@ -497,7 +499,7 @@ func (self *WordDocument) Do(step *Step) error {
 	}
 	self.kept = kept
 	self.undos, self.byteCount = nil, 0
-	err := self.do(step)
+	err = self.do(step)
 	undos := self.undos
 	self.undos = nil
 	size := 0
