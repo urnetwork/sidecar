@@ -102,8 +102,16 @@ func (self *ConfigSequencer) StopMovedPast(ctx context.Context, id Id, holder Id
 	if !validConfigAdoptionPin(tip) {
 		return nil, errConfigHandoffRun
 	}
-	if from != nil && (!validConfigAdoptionPin(from) || !network.log.State().OnChain(from)) {
-		return nil, fmt.Errorf("%w: the new holder's log is not this one's start", ErrConfigAdoptDisagrees)
+	if from != nil {
+		starts := false
+		if validConfigAdoptionPin(from) {
+			if starts, err = self.logStartsAt(ctx, id, network.log.State(), from); err != nil {
+				return nil, configSequencerUnavailable(tip, err)
+			}
+		}
+		if !starts {
+			return nil, fmt.Errorf("%w: the new holder's log is not this one's start", ErrConfigAdoptDisagrees)
+		}
 	}
 	checkpoint.Moved = (&ConfigSequencerMoved{HolderId: holder, Tip: tip, From: from}).clone()
 	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {

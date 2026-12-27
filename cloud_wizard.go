@@ -402,8 +402,12 @@ var cloudIndexerServices = map[string]protocol.IndexerService{
 	"search": protocol.IndexerService_INDEXER_SERVICE_SEARCH,
 }
 
-// Nil unless store asks for what the network can't have yet, before a computer that nobody can use so is made and paid for.
-func (self *CloudWizard) checkStore(store bool) error {
+// Nil unless store asks for what the network can't have, before a computer that nobody can use so is made and paid for. An
+// enclave is no Owner's device and administers no folder, so it can't take the storage over (storage_home_mover.go).
+func (self *CloudWizard) checkStore(kind string, store bool) error {
+	if store && kind != CloudKindIndexer {
+		return cloudRefusal(CloudCodeNotOffered, "an enclave can't take the network's storage over, so it can't hold it")
+	}
 	if store && !self.network.cloudTakesStore() {
 		return cloudRefusal(CloudCodeNotOffered, "what this network's devices have saved can't move to a computer in your cloud, so it can't hold the network's storage")
 	}
@@ -458,7 +462,7 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		if err := self.checkEnclaveMail(plan.Kind, plan.Cloud, services); err != nil {
 			return nil, err
 		}
-		if err := self.checkStore(params.Store); err != nil {
+		if err := self.checkStore(plan.Kind, params.Store); err != nil {
 			return nil, err
 		}
 		var stackId Id
@@ -512,7 +516,7 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 			if err := self.canMake(adapter, read.Record.Kind); err != nil {
 				return nil, err
 			}
-			if err := self.checkStore(read.Record.Store); err != nil {
+			if err := self.checkStore(read.Record.Kind, read.Record.Store); err != nil {
 				return nil, err
 			}
 		}
