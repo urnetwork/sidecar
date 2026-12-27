@@ -213,6 +213,8 @@ type searchSignerStore interface {
 	applyBlock(ctx context.Context, block *searchSignerBlockApply) (*searchSignerBlockApplied, error)
 	recordStop(ctx context.Context, stop *searchSignerPosition, now time.Time) error
 	clearStop(ctx context.Context) error
+	// Keeps what the payer held at now, in the asset's units, in place of what it held before.
+	recordFloat(ctx context.Context, payer sidecar.WebSearchAddress, balance uint64, now time.Time) error
 	// Read the operator revision and independent watcher stop together on the isolated primary.
 	// A newer decision over the broker link advances only the operator revision.
 	operatorRevision(ctx context.Context, revision *int64) (int64, bool, error)
@@ -639,6 +641,17 @@ func (self *pgSearchSignerStore) recordStop(ctx context.Context, stop *searchSig
 func (self *pgSearchSignerStore) clearStop(ctx context.Context) error {
 	return self.db.Db(ctx, func(conn operator.DbConn) error {
 		_, err := conn.Exec(ctx, `DELETE FROM search_signer_cursor WHERE name = $1`, searchSignerCursorStop)
+		return err
+	}, operator.DbReadWrite)
+}
+
+// See searchSignerStore. A balance no bigint holds is kept as the most one holds.
+func (self *pgSearchSignerStore) recordFloat(ctx context.Context, payer sidecar.WebSearchAddress, balance uint64, now time.Time) error {
+	return self.db.Db(ctx, func(conn operator.DbConn) error {
+		_, err := conn.Exec(ctx, `
+			INSERT INTO search_signer_float (singleton, payer, balance, read_time) VALUES (true, $1, $2, $3)
+			ON CONFLICT (singleton) DO UPDATE SET payer = EXCLUDED.payer, balance = EXCLUDED.balance, read_time = EXCLUDED.read_time
+		`, payer[:], int64(min(balance, math.MaxInt64)), now.UTC())
 		return err
 	}, operator.DbReadWrite)
 }

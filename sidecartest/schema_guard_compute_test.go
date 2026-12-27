@@ -73,7 +73,7 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyRedis, Name: "{cmpr_}"}, {Kind: MetadataFamilyRedis, Name: "{cmps}"}, {Kind: MetadataFamilyRedis, Name: "{cmpa}"},
 		{Kind: MetadataFamilyTable, Name: "compute_search_flag"}, {Kind: MetadataFamilyTable, Name: "search_signer_nonce"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_day"}, {Kind: MetadataFamilyTable, Name: "search_signer_cursor"},
-		{Kind: MetadataFamilyTable, Name: "search_signer_engine_day"},
+		{Kind: MetadataFamilyTable, Name: "search_signer_engine_day"}, {Kind: MetadataFamilyTable, Name: "search_signer_float"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_operator_stop"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_facilitator"}, {Kind: MetadataFamilyTable, Name: "search_signer_screen"},
 	},

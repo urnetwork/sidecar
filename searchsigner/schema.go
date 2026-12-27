@@ -25,6 +25,9 @@
 //
 //	search_signer_operator_stop the latest platform operator revision, apart from the watcher's stop (QD-2004)
 //
+//	search_signer_float        the payer's address and what it held at the last refill pass, in the asset's units, for
+//	                           the operator's status; one row
+//
 // Every value is the signer's alone: the payee lives only in its Redis, with the ticket, until the broker answers the
 // authorization's report (tickets.go).
 
@@ -176,6 +179,17 @@ func SearchSignerMigrations() []*operator.Migration {
                 );
                 INSERT INTO search_signer_operator_stop (singleton, revision, reason) VALUES (true, 0, '')
             `,
+		},
+		{
+			Id: "search_signer_float",
+			Sql: `
+				CREATE TABLE search_signer_float (
+					singleton boolean PRIMARY KEY CHECK (singleton),
+					payer bytea NOT NULL CHECK (octet_length(payer) = 20),
+					balance bigint NOT NULL CHECK (0 <= balance),
+					read_time timestamptz NOT NULL
+				)
+			`,
 		},
 	}
 }
