@@ -268,17 +268,25 @@ func (self *Sidecar) redactedGuestAnswer(text string) (string, error) {
 	return string(clean), nil
 }
 
-// text without control characters but a line feed and a tab, and without what turns the direction of the words after it.
+// text with nothing in it that the person who reads it doesn't see: without the characters that an approval shows only by
+// their numbers (approvalUntrustedEscaped) but a line feed and a tab, with every blank as a plain one, and with none at a
+// line's end. Whoever writes a text for somebody else to pass on could hide another one in those.
 func harnessShownText(text string) string {
-	return strings.Map(func(r rune) rune {
+	lines := strings.Split(strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t':
 			return r
-		case unicode.IsControl(r), unicode.Is(unicode.Bidi_Control, r):
+		case approvalUntrustedEscaped(r):
 			return -1
+		case unicode.Is(unicode.Zs, r):
+			return ' '
 		}
 		return r
-	}, strings.ToValidUTF8(text, ""))
+	}, strings.ToValidUTF8(text, "")), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " \t")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (self *harnessGuestAnswers) now() time.Time {

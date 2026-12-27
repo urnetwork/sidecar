@@ -488,7 +488,16 @@ func (self *ApprovalApprover) approvable(ctx context.Context, request *StoredApp
 	if err := self.readListenName(request); err != nil {
 		return nil, nil, err
 	}
+	if approvalSessionUnnamed(request, self.sidecar.TeamAgentRequestFacts(ctx, request)) {
+		return nil, nil, fmt.Errorf("%w: this device can't name the session it is for", ErrApprovalUnshown)
+	}
 	return render, calendar, nil
+}
+
+// Whether request is for one session and facts, what this device says of it, don't name it: nobody says yes to what they
+// aren't told.
+func approvalSessionUnnamed(request *StoredApprovalRequest, facts *TeamAgentRequestFacts) bool {
+	return aclAgentRequestTerms(request.Action.Action) != nil && (facts == nil || facts.AgentName == "")
 }
 
 // The channel this device signs request on as host, and what it may answer: none where its approvers do not name this
@@ -549,9 +558,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 		item.Render.Flagged = waiting.Flagged
 		item.Render.NameUnread = nameErr != nil
 		item.Channel, item.Decisions = self.channel(waiting, identity, own)
-		// a session that this device can't name: nobody says yes to what they aren't told
-		unnamed := aclAgentRequestTerms(waiting.Request.Action.Action) != nil && (item.TeamAgent == nil || item.TeamAgent.AgentName == "")
-		if (detailErr != nil || nameErr != nil || item.Render.Unshown || unnamed) && 0 < len(item.Decisions) {
+		if (detailErr != nil || nameErr != nil || item.Render.Unshown || approvalSessionUnnamed(waiting.Request, item.TeamAgent)) && 0 < len(item.Decisions) {
 			// what it could not show or check it may only refuse
 			item.Decisions = []string{SidecarDecisionDeny}
 		}

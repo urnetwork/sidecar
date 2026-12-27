@@ -48,6 +48,8 @@ func (self *DirectoryRuns) Show(start *DirectoryRunStart) error {
 		}
 		run.Shown, run.AgentId, run.Title, run.Harness = true, &agentId, start.Title, start.Harness
 		run.AgentLabel, run.Model, run.Project, run.Branch, run.RepoId, run.Private = "", "", "", "", nil, false
+		// nor what an earlier announcement of it said of the work
+		run.Claims, run.ClaimBodies, run.HandoffBody = DirectoryRunClaimsOff, nil, nil
 		return true, nil
 	})
 }
