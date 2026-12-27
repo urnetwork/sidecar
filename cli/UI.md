@@ -209,6 +209,24 @@ ur bridge end <share_id>                           end a share from either side,
   address too.
 - Until the daemon follows a network's config, every `ur bridge` command answers that no bridge runs for the network.
 
+## ur login on a computer with the URnetwork app (§5.8, §20.8)
+
+A `ur` that the app set up counts with the app as one device. A `ur` that signs in on its own is one device more.
+
+```text
+ur login                offers the app of this computer first, where one is signed in and nothing is set up yet
+ur login --separate     signs in to ur on its own, and asks nothing about the app
+```
+
+- Where the app is open and signed in, ur asks on /dev/tty: `1  Use this computer's URnetwork app. It counts as one
+  device.`, or `2  Sign in to ur on its own. It counts as one more device.` An empty line is the first. The yes is given
+  in the app, by "Set up this computer". ur waits for that for 10 min and signs in nowhere itself.
+- Where the app has set this computer up already, ur works without a sign-in. `ur login` says so and changes nothing,
+  unless the person says yes to a sign-in of ur's own. Without a terminal only `--separate` says it.
+- An app that is closed or signed out can't be seen: a line on the terminal then says how to use it instead.
+- What ur goes by is that the app asked this daemon. It reads no app's sign-in and compares nothing of the machine.
+- `--invite` and `--replace` ask nothing about the app.
+
 ## ur login --device (§5.6, §7.8; RFC 8628)
 
 For a host with no browser, or one whose browser cannot reach a loopback redirect: the same single-use, user-owned
