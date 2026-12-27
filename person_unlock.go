@@ -503,6 +503,11 @@ func (self *PersonUnlockDesk) ask(ctx context.Context, prompt *PersonUnlockPromp
 	return self.askBy(ctx, prompt, self.unlock())
 }
 
+// See ask, for an app that holds the desk itself.
+func (self *PersonUnlockDesk) Ask(ctx context.Context, prompt *PersonUnlockPrompt) error {
+	return self.ask(ctx, prompt)
+}
+
 // ask by unlock in the place of the desk's own: a key's prompt, which is one of the desk's like every other.
 func (self *PersonUnlockDesk) askBy(ctx context.Context, prompt *PersonUnlockPrompt, unlock PersonUnlock) error {
 	refuse := func(reason PersonUnlockReason) error { return &PersonUnlockRefusal{Reason: reason} }

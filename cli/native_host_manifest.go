@@ -6,7 +6,7 @@
 // family under the instance's state with HKCU's registry key naming it, as each browser documents.
 //
 // A manifest names only URnetwork's extension ids: Chromium's family by allowed_origins, chrome-extension://<id>/,
-// Firefox by allowed_extensions. The ids are data, native_host_ids.json: the published extension's in Chrome's store, in
+// Firefox by allowed_extensions. The ids are data, nativehost's ids.json: the published extension's in Chrome's store, in
 // Edge's and in Firefox's, which a store gives once and never changes. With none
 // configured no manifest is written, and ur native-host refuses every caller. A manifest's path is a launcher in the
 // instance's state that runs this ur as `ur --instance <instance> native-host`, passing the browser's arguments,
@@ -19,79 +19,34 @@ package cli
 import (
 	"bytes"
 	"context"
-	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
+
+	"github.com/urnetwork/sidecar/nativehost"
 )
 
-//go:embed native_host_ids.json
-var nativeHostIdsJson []byte
-
-// The native messaging host's name, which the extension's connectNative names: lowercase letters, digits, dots and
-// underscores, as Chrome requires. A reading: the design names the host, not its name.
-const nativeHostName = "network.ur.ur"
+// The native messaging host's name, which the extension's connectNative names.
+const nativeHostName = nativehost.HostName
 
 // The instance whose daemon the extension reaches.
 const nativeHostInstance = "default"
 
-// What a Chromium extension id is: 32 letters from a to p.
-var nativeHostChromeIdPattern = regexp.MustCompile(`^[a-p]{32}$`)
-
-// What a Firefox add-on id is: an email-like id or a braced uuid.
-var nativeHostFirefoxIdPattern = regexp.MustCompile(`^([A-Za-z0-9._+-]+@[A-Za-z0-9.-]+|\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\})$`)
-
 // URnetwork's extension ids, the only callers a manifest names.
-type nativeHostIds struct {
-	// Chromium's family: Chrome, Chromium, Edge, Brave.
-	Chrome  []string `json:"chrome"`
-	Firefox []string `json:"firefox"`
-}
+type nativeHostIds = nativehost.Ids
 
-// The embedded ids, refusing any that is not an id.
+type nativeHostManifest = nativehost.ManifestFile
+
+// The published ids, refusing any that is not an id.
 func embeddedNativeHostIds() (*nativeHostIds, error) {
-	return parseNativeHostIds(nativeHostIdsJson)
+	return nativehost.PublishedIds()
 }
 
 // The ids data holds, every one well formed.
 func parseNativeHostIds(data []byte) (*nativeHostIds, error) {
-	ids := &nativeHostIds{}
-	if err := jsonUnmarshalStrict(data, ids); err != nil {
-		return nil, fmt.Errorf("the native host's extension ids: %w", err)
-	}
-	for _, id := range ids.Chrome {
-		if !nativeHostChromeIdPattern.MatchString(id) {
-			return nil, fmt.Errorf("the native host's extension ids: %q is not a Chromium extension id", id)
-		}
-	}
-	for _, id := range ids.Firefox {
-		if !nativeHostFirefoxIdPattern.MatchString(id) {
-			return nil, fmt.Errorf("the native host's extension ids: %q is not a Firefox add-on id", id)
-		}
-	}
-	return ids, nil
-}
-
-// The extension that a browser started this host for, by its arguments, "" where it is none of ids': Chromium's family
-// passes chrome-extension://<id>/, and Firefox the manifest's path and the add-on's id.
-func (self *nativeHostIds) caller(arguments []string) string {
-	for _, argument := range arguments {
-		if rest, ok := strings.CutPrefix(argument, "chrome-extension://"); ok {
-			if id := strings.TrimSuffix(rest, "/"); slices.Contains(self.Chrome, id) {
-				return id
-			}
-			return ""
-		}
-	}
-	if 2 <= len(arguments) && strings.HasSuffix(arguments[0], ".json") && slices.Contains(self.Firefox, arguments[1]) {
-		return arguments[1]
-	}
-	return ""
+	return nativehost.ParseIds(data)
 }
 
 // One file a plan writes.
@@ -108,16 +63,6 @@ type nativeHostPlan struct {
 	install [][]string
 	// run before the files go, failures ignored, since a key may be gone
 	uninstall [][]string
-}
-
-// A manifest, as the browser family reads it.
-type nativeHostManifest struct {
-	Name              string   `json:"name"`
-	Description       string   `json:"description"`
-	Path              string   `json:"path"`
-	Type              string   `json:"type"`
-	AllowedOrigins    []string `json:"allowed_origins,omitempty"`
-	AllowedExtensions []string `json:"allowed_extensions,omitempty"`
 }
 
 // The manifests of env's OS for instance's state directory and executable, or nil when ids names no extension.
@@ -165,24 +110,7 @@ func nativeHostPlanWith(env *unitEnv, stateDirectory string, executable string, 
 	}
 
 	manifestOf := func(firefox bool) ([]byte, error) {
-		manifest := &nativeHostManifest{
-			Name:        nativeHostName,
-			Description: "URnetwork: the sidecar daemon, for URnetwork's extension",
-			Path:        launcher,
-			Type:        "stdio",
-		}
-		if firefox {
-			manifest.AllowedExtensions = slices.Clone(ids.Firefox)
-		} else {
-			for _, id := range ids.Chrome {
-				manifest.AllowedOrigins = append(manifest.AllowedOrigins, "chrome-extension://"+id+"/")
-			}
-		}
-		encoded, err := json.MarshalIndent(manifest, "", "  ")
-		if err != nil {
-			return nil, err
-		}
-		return append(encoded, '\n'), nil
+		return nativehost.Manifest(ids, launcher, firefox)
 	}
 
 	chromeDirectories := []string{}

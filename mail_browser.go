@@ -60,7 +60,7 @@ const (
 	mailBrowserTextPaired       = "browser_fill_paired"
 	mailBrowserTextNoNetwork    = "browser_fill_no_network"
 	mailBrowserTextNoBurner     = "browser_fill_no_burner"
-	mailBrowserTextNoUnlock     = "browser_fill_no_unlock"
+	mailBrowserTextLocked       = "browser_fill_locked"
 	mailBrowserTextFull         = "browser_fill_full"
 	mailBrowserTextPage         = "browser_fill_page"
 	mailBrowserTextLogin        = "browser_fill_login_gone"
@@ -166,6 +166,8 @@ type MailBrowserDeskArgs struct {
 	Networks func() []*MailBrowserNetwork
 	// Asks for this computer's unlock (PersonUnlockDesk).
 	Ask func(ctx context.Context, prompt *PersonUnlockPrompt) error
+	// Counts as a use of this computer's networks, for ServeApp alone: ur daemon does so for every call. Nil for nothing.
+	Use func(ctx context.Context)
 	// Nil is the default, real time and no logging.
 	Settings *MailBrowserSettings
 	Clock    Clock
@@ -271,8 +273,11 @@ var mailBrowserNames = map[string]string{
 
 // Programs that stand between a browser and its native host: the host itself, and the shell that a launcher runs in.
 var mailBrowserBetween = map[string]bool{
-	"ur": true, "ur-native-host": true, "sh": true, "bash": true, "dash": true, "cmd": true, "urnetwork": true, "conhost": true,
+	"ur": true, "ur-engine": true, "ur-native-host": true, "sh": true, "bash": true, "dash": true, "cmd": true, "conhost": true, "apprun": true,
 }
+
+// How each of our apps' programs begins: urnetwork-gui on Linux, URnetwork.exe on Windows, an AppImage's own file.
+const mailBrowserOwnProgram = "urnetwork"
 
 // A program's name as the lists above have it.
 func mailBrowserProgram(name string) string {
@@ -283,7 +288,7 @@ func mailBrowserProgram(name string) string {
 // between, and "" for none.
 func MailBrowserProgramOf(ancestors []*ProcessInfo) string {
 	for _, ancestor := range ancestors {
-		if program := mailBrowserProgram(ancestor.Name); program != "" && !mailBrowserBetween[program] {
+		if program := mailBrowserProgram(ancestor.Name); program != "" && !mailBrowserBetween[program] && !strings.HasPrefix(program, mailBrowserOwnProgram) {
 			return program
 		}
 	}
@@ -328,6 +333,17 @@ func (self *MailBrowserDesk) networks() []*MailBrowserNetwork {
 	return slices.DeleteFunc(slices.Clone(self.args.Networks()), func(network *MailBrowserNetwork) bool {
 		return network == nil || network.Store == nil || !network.Open()
 	})
+}
+
+// The text of why no network of this computer can answer, "" where one can: nobody is signed in, or each is locked.
+func (self *MailBrowserDesk) noNetwork() string {
+	if len(self.networks()) != 0 {
+		return ""
+	}
+	if slices.ContainsFunc(self.args.Networks(), func(network *MailBrowserNetwork) bool { return network != nil }) {
+		return mailBrowserTextLocked
+	}
+	return mailBrowserTextNoNetwork
 }
 
 func (self *MailBrowserDesk) network(networkId Id) *MailBrowserNetwork {
@@ -441,8 +457,8 @@ func (self *MailBrowserDesk) Pair(ctx context.Context, request *MailBrowserReque
 	if network, _ := self.pairedAs(request, caller); network != nil {
 		return self.State(ctx, request, caller)
 	}
-	if len(self.networks()) == 0 {
-		return &MailBrowserState{State: MailBrowserUnpaired, Text: mailBrowserTextNoNetwork, Action: MailBrowserActionOpenApp}, nil
+	if text := self.noNetwork(); text != "" {
+		return &MailBrowserState{State: MailBrowserUnpaired, Text: text, Action: MailBrowserActionOpenApp}, nil
 	}
 	code, err := newMailBrowserCode()
 	if err != nil {
@@ -499,8 +515,8 @@ func (self *MailBrowserDesk) State(ctx context.Context, request *MailBrowserRequ
 	if waiting := self.waitingAs(request.BrowserId); waiting != nil && waiting.browser.Extension == request.Extension {
 		return waiting.state(), nil
 	}
-	if len(self.networks()) == 0 {
-		return &MailBrowserState{State: MailBrowserUnpaired, Text: mailBrowserTextNoNetwork, Action: MailBrowserActionOpenApp}, nil
+	if text := self.noNetwork(); text != "" {
+		return &MailBrowserState{State: MailBrowserUnpaired, Text: text, Action: MailBrowserActionOpenApp}, nil
 	}
 	return &MailBrowserState{State: MailBrowserUnpaired, Text: mailBrowserTextConnect, Action: MailBrowserActionPair}, nil
 }
@@ -549,6 +565,9 @@ type mailBrowserPage struct {
 func (self *MailBrowserDesk) page(request *MailBrowserRequest, caller *MailBrowserCaller) (*mailBrowserPage, error) {
 	network, browser := self.pairedAs(request, caller)
 	if network == nil {
+		if text := self.noNetwork(); text != "" {
+			return nil, refuseMailBrowser(MailBrowserRefusedNotReady, text)
+		}
 		return nil, refuseMailBrowser(MailBrowserRefusedUnpaired, mailBrowserTextConnect)
 	}
 	origin := mailFillOrigin(request.Origin, false)

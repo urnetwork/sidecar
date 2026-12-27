@@ -251,3 +251,31 @@ type DaemonMailBrowsersReply struct {
 	Refused       PersonUnlockReason `json:"refused,omitempty"`
 	LostNetworkId *Id                `json:"lost_network_id,omitempty"`
 }
+
+// The native host's own method: opens the app that it belongs to.
+const MailBrowserOpenAppMethod = "host.open_app"
+
+// Its answer: false where no app is known.
+type MailBrowserOpened struct {
+	Opened bool `json:"opened"`
+}
+
+// The texts of a native host that reaches nobody, by their ids in localizations.
+const (
+	MailBrowserTextAppClosed    = "browser_fill_app_closed"
+	MailBrowserTextUrStopped    = "browser_fill_ur_stopped"
+	MailBrowserTextOtherRelease = "browser_fill_other_release"
+)
+
+// What the extension's method gets from a native host that reaches nobody: the popup and the page show text as any other.
+func MailBrowserAway(method string, text string, opensApp bool) any {
+	switch method {
+	case DaemonMethodMailBrowserPair, DaemonMethodMailBrowserState, DaemonMethodMailBrowserUnpair:
+		state := &MailBrowserState{State: MailBrowserNotReady, Text: text}
+		if opensApp {
+			state.Action = MailBrowserActionOpenApp
+		}
+		return state
+	}
+	return &MailBrowserFill{Refused: MailBrowserRefusedNotReady, Text: text}
+}

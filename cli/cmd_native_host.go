@@ -63,14 +63,6 @@ var nativeHostRelayedMethods = []string{
 	sidecar.DaemonMethodStoragePairings,
 }
 
-// The native host's own method: opens the desktop app whose program it is.
-const nativeHostOpenAppMethod = "host.open_app"
-
-// What host.open_app answers: false where no app is known.
-type nativeHostOpened struct {
-	Opened bool `json:"opened"`
-}
-
 // The relayed methods that wait for the person at the computer's own unlock.
 var nativeHostUnlockMethods = []string{
 	sidecar.DaemonMethodMailBrowserFill,
@@ -110,7 +102,7 @@ func serveNativeHost(ctx context.Context, cli *urCli, arguments []string, openAp
 	if err != nil {
 		return err
 	}
-	extension := ids.caller(arguments)
+	extension := ids.Caller(arguments)
 	if extension == "" {
 		// nothing reaches stdout: a browser that is not URnetwork's extension gets no frame
 		return errors.New("the native host serves only URnetwork's extension")
@@ -263,12 +255,12 @@ func (self *nativeHostRelay) answer(ctx context.Context, message []byte) (json.R
 		}
 		return request.Id, encoded
 	}
-	if request.Method == nativeHostOpenAppMethod && self.extension != "" {
+	if request.Method == sidecar.MailBrowserOpenAppMethod && self.extension != "" {
 		err := openUrApp(self.openApp)
 		if err != nil {
 			fmt.Fprintf(self.cli.stderr, "ur native-host: %s\n", err)
 		}
-		result, _ := json.Marshal(&nativeHostOpened{Opened: err == nil})
+		result, _ := json.Marshal(&sidecar.MailBrowserOpened{Opened: err == nil})
 		return answerWith(result)
 	}
 	browser := slices.Contains(sidecar.MailBrowserMethods(), request.Method)
@@ -333,21 +325,16 @@ func (self *nativeHostRelay) endsWithStream(method string) bool {
 
 // What a Burner method answers where no daemon did: the text of why, which the popup and the page show as any other.
 func (self *nativeHostRelay) browserAway(method string, err error) json.RawMessage {
-	text, action := "browser_fill_ur_stopped", ""
+	text, opensApp := sidecar.MailBrowserTextUrStopped, false
 	var refusal *sidecar.DaemonHelloRefusal
 	var none *urNoDaemonError
 	switch {
 	case errors.As(err, &refusal):
-		text = "browser_fill_other_release"
+		text = sidecar.MailBrowserTextOtherRelease
 	case self.openApp != nil && errors.As(err, &none):
-		text, action = "browser_fill_app_closed", sidecar.MailBrowserActionOpenApp
+		text, opensApp = sidecar.MailBrowserTextAppClosed, true
 	}
-	var reply any = &sidecar.MailBrowserFill{Refused: sidecar.MailBrowserRefusedNotReady, Text: text}
-	switch method {
-	case sidecar.DaemonMethodMailBrowserPair, sidecar.DaemonMethodMailBrowserState, sidecar.DaemonMethodMailBrowserUnpair:
-		reply = &sidecar.MailBrowserState{State: sidecar.MailBrowserNotReady, Text: text, Action: action}
-	}
-	encoded, _ := json.Marshal(reply)
+	encoded, _ := json.Marshal(sidecar.MailBrowserAway(method, text, opensApp))
 	return encoded
 }
 
