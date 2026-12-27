@@ -683,6 +683,10 @@ message IndexerSet {
                                        //   incarnation (DESIGN-COMPUTE.md §11.10; QD-1551, past store's 6)
   HostedMerge merge = 8;               // under HOSTED alone: the subject's word that its own store is given over; a
                                        //   retirement of a designation that has one names its migration_id alone
+  bytes sealed_mail_services = 9;      // beside enclave_id, under the enclave_mail feature: its services, sealed as
+                                       //   sealed_services and in their place, and with that the signer's yes that the
+                                       //   enclave receives the network's mail (DESIGN-COMPUTE.md §11.10; owner
+                                       //   decision 1543). In every other form it counts for nothing
 }
 message HostedMerge {                  // a device's own store given over to the hosted store, whose log this is
   bytes source_genesis_sha256 = 1;     // SHA-256 of that store's Signed Genesis
@@ -917,6 +921,8 @@ sealed  u64be(g) || nonce (24 random B) || XChaCha20-Poly1305(K, nonce, pt, aad)
 **`team_roles`, bit 64 (owner decisions 1286, 1290 and 1315; being built, 2026-12-25).** It turns on a Team's own roles: the policy's `roles` (§8.5), `RoleRights`, how an IT admin, a Network admin and somebody with a right by an own role ask for their recovery code (owner decisions 1406, 1411), and an Owner's signature where 7.5 asks for one. A new Team has it from its first base. In a Team made before, an Owner or Admin turns it on once, at the first own role. The prompt names the devices that stop there until they are updated, and says that those don't learn of a removal until then. It can't be turned off again. A device without the feature holds at that base, as for every feature, so none reads the rights as more or fewer than they are.
 
 **`agent_requests`, bit 128 (named, and in no build; 2026-12-26).** A grant of one agent on another member's device: version 10 of `access_request` (§16.8), whose agent, level and spending limit the rule keeps for the device that has the agent. Before the bit, every reader refuses such a grant at its position, as a reader that doesn't know the version does. A rule with these fields is never one for every agent there. The device that has the agent counts the limit (§9.7): from the guest's text until the agent stops, each priced call is held at its worst case against the limit in the device's budget ledger, beside the run's own budget, and refused where it has no room. What comes back to the agent for the guest counts too: a job's or a parked call's result, and a run taken up again after a restart. A guest's work has a fixed list of tools: no shell, no web page, no mail, calendar or connected service, no other agent and no helper, no test of the repository in an enclave, and no write where others can read it; a model of a plan is refused. When the grant ends or is taken back, nothing new starts for the guest. What the guest gets is the agent's answer to their newest task, once the agent's person has read it and sent it. The person's next prompt is their own and counts for nobody else. For a guest no agent is launched on another device. A local model's call costs nothing, so the limit doesn't bind it. No release implements it yet, so no base turns it on.
+
+**`enclave_mail`, bit 256 (owner decision 1543, 2026-12-27; in the core and in no release).** An `IndexerSet` naming an enclave with its services in `sealed_mail_services`: the designation is itself the grant by which that one enclave receives the network's mail, reads its `mailcfg` and deposits into its vaults and mailboxes (DESIGN-COMPUTE.md §11.10). Before the bit every reader refuses it, a reader that doesn't know the field as a designation of no service; a designation without the field gives no right to mail. A network's first head turns the bit on.
 
 **A first set-up that an update interrupts (2026-12-25; in the core and in no release).** The draft of a network's first records keeps the settings that its first push sealed, and every later push of that draft seals the same ones. So a set-up that is finished after an update comes out without the features that are newer than its draft, `mail_rules` among them. Its Owner turns them on as in an older network.
 
@@ -1429,6 +1435,7 @@ message IndexerRow {                 // a designation that holds (Indexers)
   int64 time_ms = 9;                 // the time_ms of the entry it took effect at, from which a Team's
                                      // reception counts; both empty or 0 on every other row
                                      // (DESIGN-COMPUTE.md §11.10; QD-1551)
+  bool mail = 10;                    // the services came as sealed_mail_services (owner decision 1543)
 }
 ```
 
