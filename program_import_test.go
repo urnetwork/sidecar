@@ -374,7 +374,7 @@ func TestProgramImportToolsBeyondProfileDropped(t *testing.T) {
 }
 
 // Each budget is capped by the person's ceilings, a run's by the day's, under an id of the importer's, so the imported
-// program passes a run's budget check; where the ceilings do not read, the file's budget is dropped.
+// program starts with it as it stands; where the ceilings do not read, the file's budget is dropped.
 func TestProgramImportBudgetsCapped(t *testing.T) {
 	world := newTestProgramImportWorld(t, nil)
 	sheet := world.review(t, testImportFile(t, testImportProgram(), nil))
@@ -398,14 +398,16 @@ func TestProgramImportBudgetsCapped(t *testing.T) {
 		t.Fatalf("the lead's budget written: %+v", budget)
 	}
 	run, err := NewProgramRun(&ProgramRunSources{
-		Program:  func(ctx context.Context, id Id) (*ProgramVersion, error) { return &ProgramVersion{Program: stored}, nil },
+		Program: func(ctx context.Context, id Id) (*ProgramVersion, error) {
+			return &ProgramVersion{Program: stored}, nil
+		},
 		Harness:  func() (*Harness, error) { return world.harness, nil },
 		Ceilings: func(ctx context.Context) (*ProgramRunCeilings, error) { return world.ceilings, nil },
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run.check(context.Background(), world.harness, stored); err != nil {
+	if _, err := run.check(context.Background(), world.harness, stored); err != nil {
 		t.Fatalf("the imported program fails a run's checks: %v", err)
 	}
 	world.ceilings, world.ceilingsErr = nil, ErrComputePolicyUnread
