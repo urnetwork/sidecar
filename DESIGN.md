@@ -1977,7 +1977,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v121; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v122; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2475,6 +2475,9 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v121, updated 2026-12-27 for the end of a plan (owner decision 1504). api-13 keeps the day a network's plan ended, whether
 # the person chose it, and since when nothing pays for what the network stores with us, which the deletion of URnetwork's
 # copy is to be counted from. Written, and in no release.
+# v122, updated 2026-12-27 for the copy of every support message that a person on duty reads (decision 1540; DESIGN-COMPUTE.md
+# §28.13). support-1 keeps who on duty read each message and when, on the message itself: there is no second copy of it. A
+# hold keeps a network's support messages past their time, and no dump holds them. Written, and in no release.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -3327,9 +3330,9 @@ compute-12:
 support-1:
   service: the feedback service, its own process in the server repo deployed by warp (QD-1690), its triage routes and sidecarctl support over them (QD-1691), FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1), under FB's G4, which may narrow this row
   store: FB's entries, their events and attachments (FB section 10.4) in server's Postgres under a migration group of its own, MG-F1, as feedback_entry, feedback_event, feedback_thread, feedback_attachment, feedback_coalesced_ref, feedback_blob_cleanup and feedback_pause, the attachments' bytes in the minio bucket ops names; Redis {fbread_<client_id>}, a token's reads in a minute, and {fbstream_<sidecar_id>}, the one event stream a sidecar holds
-  sees: "per item and event: network, submitter (the member, or an agent's registered name and where it runs), product, surface, tier, kind hint, the client's version, OS and harness from enumerated fields, times, the support:urnetwork version, the client_ref, status, fixed_in, board links, operator-stated triage author and write identifier, submission pauses by network and optional agent with author and time. A coalesced retry carries only the sender sidecar id, client_ref, entry id, sequence and creation time. Cleanup holds only the object key, due time and upload state. The service reads every body, file, bundle and reply in plaintext, the support conversation being meant to be fully read by the platform (owner decision 784); never a secret, which the device's scan refuses, or content in a log, which the support log cannot hold"
+  sees: "per item and event: network, submitter (the member, or an agent's registered name and where it runs), product, surface, tier, kind hint, the client's version, OS and harness from enumerated fields, times, the support:urnetwork version, the client_ref, status, fixed_in, board links, operator-stated triage author and write identifier, the person on duty who read each message, by the name they stated, and when, submission pauses by network and optional agent with author and time. A coalesced retry carries only the sender sidecar id, client_ref, entry id, sequence and creation time. Cleanup holds only the object key, due time and upload state. The service reads every body, file, bundle and reply in plaintext, the support conversation being meant to be fully read by the platform (owner decision 784); never a secret, which the device's scan refuses, or content in a log, which the support log cannot hold"
   why: the support conversation, which a person or their agents choose to send to URnetwork's support and which its support team and tools read and answer (DESIGN-COMPUTE §28.5, §28.10)
-  ttl: "FB section 10.4: bodies and files 180 days after the item is final, bundles 7 days, a client_ref and each coalesced retry key 7 days, cleanup reservations consumed on attachment or kept until object removal or absence is confirmed, triage author and write identifier until body removal, submission pauses until network removal subject to active holds; a deleted account's entries, in its own network and in its Teams, with their events, files and bundles at once, or when a hold of that network ends; a subprocessor support:urnetwork names keeps what triage gives it within the retention that version states"
+  ttl: "FB section 10.4: bodies and files 180 days after the item is final, bundles 7 days, a client_ref and each coalesced retry key 7 days, cleanup reservations consumed on attachment or kept until object removal or absence is confirmed, triage author and write identifier and the name of the person on duty who read a message until body removal, submission pauses until network removal subject to active holds; a deleted account's entries, in its own network and in its Teams, with their events, files and bundles at once, or when a hold of that network ends; bodies, files and bundles of a network under a hold until it ends, unless their sender deletes them; no dump holds the tables of messages, files and keys; a subprocessor support:urnetwork names keeps what triage gives it within the retention that version states"
   owner: DESIGN-COMPUTE §28.15 (§28.10, §28.13)
 support-2:
   service: the feedback service, hinting through Push.HintSidecars (§6.8)
@@ -35931,7 +35934,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v121, updated 2026-12-27 for the end of a plan), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v122, updated 2026-12-27 for the copy of every support message that a person on duty reads), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 
