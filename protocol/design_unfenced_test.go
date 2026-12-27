@@ -1281,6 +1281,8 @@ type testFenceValueAddition struct {
 var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
+	{enum: "MessageType", name: "STORAGE_COPY", number: 0x140D, question: "full copies of a network's storage (owner decision 1593)"},
+	{enum: "MessageType", name: "STORAGE_COPY_RESULT", number: 0x140E, question: "full copies of a network's storage (owner decision 1593)"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.
