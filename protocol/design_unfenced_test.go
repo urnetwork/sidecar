@@ -1160,6 +1160,10 @@ message ProgramShareBody {
   int64 revoked_millis = 12;
   uint32 audience = 13;  // 1 any URnetwork account, 2 the network's members
 }
+
+// sidecar/protocol/acl.proto
+// How far a grant to use one agent of a teammate goes (decision 1490)
+enum AclAgentLevel { ACL_AGENT_LEVEL_UNSPECIFIED = 0; ACL_AGENT_LEVEL_LOOK = 1; ACL_AGENT_LEVEL_PROMPT = 2; }
 `
 
 // This file's compute entries outside compute's own files (testComputeProtoFiles, whose declarations here need no
@@ -1221,9 +1225,6 @@ var testFenceAdditions = []struct {
 	// sharing with another network: the block its targets were chosen in, and who asked for it
 	{message: "BridgeShareGrant", field: testFenceField{name: "block", number: 10, typeName: "BridgeIpv4Prefix"}, question: "§17.9; decision 1434"},
 	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 15, typeName: "bytes"}, question: "§17.9; decision 1434"},
-	// what a mail category's approval is for: its site, or the label that a rotation replaces
-	{message: "CanonicalAction", field: testFenceField{name: "category_site", number: 124, typeName: "string"}, question: "§15.9"},
-	{message: "CanonicalAction", field: testFenceField{name: "follows_label", number: 125, typeName: "string"}, question: "§15.9"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the
