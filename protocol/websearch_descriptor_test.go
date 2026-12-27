@@ -1,4 +1,4 @@
-// websearch.proto held to numbers written here (SRCH-M13-01): design_fence_test.go holds §21.5's four messages to
+// websearch.proto held to numbers written here (SRCH-M13-01): design_fence_test.go holds §21.5's five messages to
 // DESIGN-COMPUTE.md's fence and the rest to testUnfencedFence, each of which moves with the design until the format
 // freezes, so this keeps the fields as written, and a change to both at once still fails.
 
@@ -15,22 +15,27 @@ import (
 
 const testWebSearchProtoPath = "protocol/websearch.proto"
 
-// Each message's fields in declaration order: §21.5's four as its fence prints them, then the plan's, numbered in the
+// Each message's fields in declaration order: §21.5's five as its fence prints them, then the plan's, numbered in the
 // order written.
 var testWebSearchFields = map[protoreflect.Name][]string{
 	"ComputeSearchAuthorizeRequest": {
 		"1 catalog_version uint64", "2 request_id bytes", "3 agent_id bytes", "4 attempt uint32", "5 sealed_payee bytes",
-		"6 amount uint64", "7 asset bytes", "8 network string", "9 outcomes SearchOutcomes",
+		"6 amount uint64", "7 asset bytes", "8 network string", "9 outcomes SearchOutcomes", "10 engine string",
 	},
 	"SearchPayee":    {"1 pay_to bytes", "2 nonce bytes"},
-	"SearchOutcomes": {"1 ok uint32", "2 provider_error uint32", "3 timeout uint32", "4 refused uint32"},
+	"SearchOutcomes": {"1 ok uint32", "2 provider_error uint32", "3 timeout uint32", "4 refused uint32", "5 engines repeated SearchEngineOutcomes"},
+	"SearchEngineOutcomes": {
+		"1 engine string", "2 ok uint32", "3 provider_error uint32", "4 timeout uint32", "5 refused uint32", "6 passed_unavailable uint32",
+		"7 passed_refused uint32", "8 passed_rate_limited uint32", "9 passed_price uint32", "10 passed_payee uint32", "11 passed_offer uint32",
+		"12 passed_closed uint32",
+	},
 	"ComputeSearchAuthorization": {
 		"1 from bytes", "2 to bytes", "3 value uint64", "4 valid_after_s int64", "5 valid_before_s int64", "6 nonce bytes",
 		"7 signature bytes",
 	},
 	"ComputeSearchAuthorizeResponse": {"1 sealed_authorization bytes"},
 	"ComputeSearchOutcomesRequest":   {"1 outcomes SearchOutcomes"},
-	"SearchSignRequest":              {"1 ticket bytes", "2 amount uint64", "3 minute_s int64", "4 sealed_payee bytes"},
+	"SearchSignRequest":              {"1 ticket bytes", "2 amount uint64", "3 minute_s int64", "4 sealed_payee bytes", "5 engine string"},
 	"SearchSignResponse":             {"1 sealed_authorization bytes", "2 refusal SearchSignRefusal", "3 payee bytes"},
 	"SearchSignerReport": {
 		"1 ticket bytes", "2 kind SearchSignerReportKind", "3 minute_s int64", "4 payee bytes", "5 transaction bytes",
@@ -56,7 +61,7 @@ var testWebSearchValues = map[protoreflect.Name][]string{
 		"0 SEARCH_SIGN_REFUSAL_UNSPECIFIED", "1 SEARCH_SIGN_REFUSAL_PAYEE_REFUSED", "2 SEARCH_SIGN_REFUSAL_NONCE_REUSED",
 		"3 SEARCH_SIGN_REFUSAL_RATE_LIMITED", "4 SEARCH_SIGN_REFUSAL_UNSETTLED_CAP", "5 SEARCH_SIGN_REFUSAL_DAY_CAP",
 		"6 SEARCH_SIGN_REFUSAL_CEILING", "7 SEARCH_SIGN_REFUSAL_LISTS_STALE", "8 SEARCH_SIGN_REFUSAL_STOPPED",
-		"9 SEARCH_SIGN_REFUSAL_SEAL_INVALID",
+		"9 SEARCH_SIGN_REFUSAL_SEAL_INVALID", "10 SEARCH_SIGN_REFUSAL_ENGINE_CLOSED",
 	},
 	"SearchSignerReportKind": {
 		"0 SEARCH_SIGNER_REPORT_KIND_UNSPECIFIED", "1 SEARCH_SIGNER_REPORT_KIND_SETTLED", "2 SEARCH_SIGNER_REPORT_KIND_LAPSED",
