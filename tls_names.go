@@ -22,6 +22,7 @@
 //	         refused, and where two were approved at once, neither opens it or goes on with it
 //	link     where whoever has the link may open it, the publisher makes the link, and the person may ask for a new one,
 //	         which ends the one before (tls_publish_link.go). It is a secret, so it is in the answers and not in the file
+//	own      a name may have an address on a domain of the network's own as well (tls_names_own.go)
 //	end      the person's stop, which needs no approval, the time, or a no. The listener goes first, then the grant
 //	restart  nothing opens again by itself. A name that asked or was open is ended as restarted, its request is taken back
 //	         and its grant ended as soon as the network can be reached
@@ -124,6 +125,11 @@ type tlsNameRow struct {
 	OwedAsk  *Id    `json:"owed_ask,omitempty"`
 	AskedMs  int64  `json:"asked_ms"`
 	NameHost string `json:"name_host"`
+	// Of its own address: the terms the person agreed to, the domain's account as last known, and whether the network's
+	// zone ever had the host. Own itself is never changed, but put anew.
+	OwnTerms   string `json:"own_terms,omitempty"`
+	OwnAccount string `json:"own_account,omitempty"`
+	OwnSeen    bool   `json:"own_seen,omitempty"`
 }
 
 // The file whole.
@@ -146,6 +152,8 @@ type tlsNameHeld struct {
 	filed     chan struct{}
 	filedOnce sync.Once
 	over      chan struct{}
+	// one look at the own address at a time
+	ownLock sync.Mutex
 
 	stateLock sync.Mutex
 	// why it is to end, set before cancel
@@ -182,10 +190,12 @@ type tlsNames struct {
 	cancel    context.CancelFunc
 	publisher *tlsPublisher
 	backend   tlsNamesBackend
-	store     SidecarStore
-	clock     Clock
-	log       Logger
-	runs      sync.WaitGroup
+	// nil where this computer gets no certificates for own addresses
+	own   tlsNameOwnBackend
+	store SidecarStore
+	clock Clock
+	log   Logger
+	runs  sync.WaitGroup
 
 	stateLock sync.Mutex
 	rows      []*tlsNameRow
@@ -193,11 +203,27 @@ type tlsNames struct {
 }
 
 // The names of a component that publishes, nil for one that doesn't.
-func newTlsNames(ctx context.Context, publisher *tlsPublisher, args *TlsComponentArgs) *tlsNames {
+func newTlsNames(ctx context.Context, publisher *tlsPublisher, manager *TlsCertManager, args *TlsComponentArgs) *tlsNames {
 	if args.sidecar == nil || args.Publish == nil || args.Manager.Store == nil {
 		return nil
 	}
-	return openTlsNames(ctx, publisher, &sidecarTlsNamesBackend{sidecar: args.sidecar, args: args.Publish}, args.Manager.Store, args.Manager.Clock, args.Manager.Log)
+	names := openTlsNames(ctx, publisher, &sidecarTlsNamesBackend{sidecar: args.sidecar, args: args.Publish}, args.Manager.Store, args.Manager.Clock, args.Manager.Log)
+	if args.Publish.Own != nil {
+		names.own = &sidecarTlsNameOwnBackend{TlsOwnCertificates: args.Publish.Own, sidecar: args.sidecar, manager: manager}
+	}
+	if args.Publish.RunOwn != nil {
+		names.runOrders(args.Publish.RunOwn)
+	}
+	return names
+}
+
+// Until the names close, which waits for its end.
+func (self *tlsNames) runOrders(run func(ctx context.Context)) {
+	self.runs.Add(1)
+	go func() {
+		defer self.runs.Done()
+		run(self.ctx)
+	}()
 }
 
 // Opens the kept names over backend. None is open after a start: what was is ended, and what it still owes the network
@@ -473,7 +499,21 @@ func (self *tlsNames) choices(ctx context.Context, params *TlsNameChoicesParams)
 	if choices.Name == "" {
 		choices.Name = tlsNameProposal(service.name, params.Port)
 	}
-	base := choices.Name
+	base, ownProblem := choices.Name, ""
+	if choices.OwnHost = params.OwnHost; params.OwnHost != "" {
+		if params.Name != "" {
+			return nil, fmt.Errorf("%w: a name beside an own address", ErrTlsPublishInvalid)
+		}
+		if ownProblem = self.ownProblem(params.OwnHost, params.OwnDomain, names); ownProblem == "" {
+			base = tlsNameOwnLabel(params.OwnHost)
+			if choices.Name = self.ownMapped(ctx, params.OwnHost); choices.Name == "" {
+				choices.Name = base
+			}
+			if choices.Terms, err = self.ownTerms(ctx, params.OwnDomain); err != nil {
+				return nil, err
+			}
+		}
+	}
 	plan := (*tlsPublishPlan)(nil)
 	for count := 2; ; count++ {
 		plan, _, problem, err = self.planName(ctx, names, choices.Name, target, TlsPublishAudienceMembers)
@@ -513,6 +553,10 @@ func (self *tlsNames) choices(ctx context.Context, params *TlsNameChoicesParams)
 			choices.LongestMs = longestMs
 		}
 		choices.Audiences = append(choices.Audiences, audience)
+	}
+	if ownProblem != "" {
+		// the name read for the rules is none that this port would get
+		choices.Problem, choices.Name, choices.Host = ownProblem, "", ""
 	}
 	if len(choices.Audiences) == 0 && choices.Problem == "" {
 		choices.Problem = TlsNameProblemRules
@@ -563,16 +607,23 @@ func (self *tlsNames) publish(ctx context.Context, params *TlsNamePublishParams)
 	if longest < expires {
 		return refuse(TlsNameProblemChanged)
 	}
+	own, problem, err := self.ownOf(ctx, params, names)
+	if err != nil {
+		return nil, err
+	}
+	if problem != "" {
+		return refuse(problem)
+	}
 
 	now := self.clock.Now()
 	until := now.Add(expires)
 	row := &tlsNameRow{TlsName: TlsName{Key: NewId().String(), Name: params.Name, Host: serverNames[0], Url: "https://" + serverNames[0], Port: params.Port,
-		Service: service.name, Audience: params.Audience, UntilMs: until.UnixMilli(), ExpiresMs: params.ExpiresMs, State: TlsNameAsking},
-		AskedMs: now.UnixMilli(), NameHost: plan.host}
+		Service: service.name, Audience: params.Audience, UntilMs: until.UnixMilli(), ExpiresMs: params.ExpiresMs, State: TlsNameAsking, Own: own},
+		AskedMs: now.UnixMilli(), NameHost: plan.host, OwnTerms: params.Terms}
 	runCtx, cancel := context.WithCancel(carryPersonStart(ctx, self.ctx))
 	held := &tlsNameHeld{key: row.Key, service: service, ruleId: ruleId, expires: expires, cancel: cancel, filed: make(chan struct{}), over: make(chan struct{}),
 		settings: &TlsPublishSettings{Host: plan.host, Target: target, Audience: params.Audience, ExpiresAt: until, asksPerson: true,
-			Summary: (&approvalName{host: serverNames[0], port: params.Port, service: service.name}).summary()}}
+			Summary: (&approvalName{host: serverNames[0], own: params.OwnHost, port: params.Port, service: service.name}).summary()}}
 	held.settings.progress = func(result *TlsPublishResult, certified bool) {
 		self.change(held.key, func(row *tlsNameRow) {
 			row.State, row.ApprovalId, row.GrantId = TlsNameOpening, nil, slices.Clone(result.GrantId)
@@ -606,6 +657,9 @@ func (self *tlsNames) add(row *tlsNameRow, held *tlsNameHeld) (string, error) {
 	}
 	if self.asksWithLock(row.NameHost) {
 		return TlsNameProblemTaken, nil
+	}
+	if row.Own != nil && self.hasOwnWithLock(row.Own.Host) {
+		return TlsNameProblemOwnTaken, nil
 	}
 	if tlsNamesActiveMaxCount <= len(self.held) {
 		return TlsNameProblemLimit, nil
@@ -798,6 +852,19 @@ func (self *tlsNames) hold(ctx context.Context, held *tlsNameHeld, result *TlsPu
 	if err != nil {
 		return TlsNameEndFailed
 	}
+	if row := self.row(held.key); row.Own != nil && self.own != nil {
+		// ends with the name, and before what it changes is taken for the ended name's
+		ownCtx, cancel := context.WithCancel(ctx)
+		over := make(chan struct{})
+		go func() {
+			defer close(over)
+			self.runOwn(ownCtx, held)
+		}()
+		defer func() {
+			cancel()
+			<-over
+		}()
+	}
 	unnamed := false
 	for {
 		if self.backend.grantedElsewhere(plan, self.clock.Now()) {
@@ -869,6 +936,11 @@ func (self *tlsNames) asking(ctx context.Context, settings *TlsRefileSettings) (
 		asked.said = &approvalName{host: publish.result.ServerNames[0], port: int(publish.localAddress.Port())}
 		if service != nil {
 			asked.said.service = service.name
+		}
+		if held := self.heldOf(settings.Host); held != nil {
+			if row := self.row(held.key); row != nil && row.Own != nil {
+				asked.said.own = row.Own.Host
+			}
 		}
 	}
 	return &asked, nil
@@ -1015,11 +1087,23 @@ func (self *tlsNames) list() *TlsNames {
 					}
 				}
 			}
+			if name.Own != nil {
+				address := ""
+				if publish := self.publisher.lives()[tlsNameOf(row.NameHost)]; publish != nil {
+					address = publish.result.Url
+				}
+				name.Own = name.Own.shown(&name, address)
+			}
 			names.Names = append(names.Names, &name)
 		}
 	}()
 	for _, held := range gone {
 		held.stop(TlsNameEndStopped)
+	}
+	for _, name := range names.Names {
+		if name.Own != nil && name.State == TlsNameEnded {
+			name.Own.LeadsElsewhere = self.ownElsewhere(name)
+		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(live)) {
 		publish := live[key]

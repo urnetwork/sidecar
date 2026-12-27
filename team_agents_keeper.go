@@ -433,17 +433,15 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 	again, errs := time.Duration(0), []error{}
 	for _, request := range slices.Backward(requests) {
 		approvalId, now := request.ApprovalId(), clockOrReal(self.sidecar.clock).Now()
-		waits, err := teamAgentGrantWaits(inbox, approvalId)
-		if err != nil {
+		grantId := AclGrantId(approvalId, request.Action.PayloadSha256())
+		try, held := self.tryOf(approvalId), filer.held(grantId[:])
+		if waits, err := teamAgentGrantWaits(inbox, request, held, now); err != nil {
 			errs = append(errs, err)
 			continue
-		}
-		if !waits {
+		} else if !waits {
 			self.tried(approvalId, nil)
 			continue
 		}
-		grantId := AclGrantId(approvalId, request.Action.PayloadSha256())
-		try, held := self.tryOf(approvalId), filer.held(grantId[:])
 		if try == nil || !now.Before(try.next) || held && !try.held {
 			next := &teamAgentTry{count: 1, held: held}
 			if try != nil {
@@ -453,7 +451,7 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 			// kept first: what this files wakes the keeper before it returns
 			self.tried(approvalId, next)
 			err := self.sidecar.authorizeAgentRequest(ctx, request.Action, request.Request.GetSummary())
-			if waits, statusErr := teamAgentGrantWaits(inbox, approvalId); statusErr != nil {
+			if waits, statusErr := teamAgentGrantWaits(inbox, request, held, now); statusErr != nil {
 				err = errors.Join(err, statusErr)
 			} else if !waits {
 				self.tried(approvalId, nil)
@@ -473,10 +471,14 @@ func (self *teamAgents) presentGranted(ctx context.Context) (time.Duration, erro
 	return again, errors.Join(errs...)
 }
 
-// Whether an approved request has still to be presented: nobody knows yet that its grant was filed.
-func teamAgentGrantWaits(inbox *ApprovalInbox, approvalId Id) (bool, error) {
-	status, err := inbox.Status(approvalId)
-	return err == nil && (status.State == ApprovalStatusApproved || status.State == ApprovalStatusUncertain), err
+// Whether an approved request has still to be presented: nobody knows yet that its grant was filed, and the grant stands
+// in the log already (held) or may still come.
+func teamAgentGrantWaits(inbox *ApprovalInbox, request *StoredApprovalRequest, held bool, now time.Time) (bool, error) {
+	status, err := inbox.Status(request.ApprovalId())
+	if err != nil || status.State != ApprovalStatusApproved && status.State != ApprovalStatusUncertain {
+		return false, err
+	}
+	return held || teamAgentGrantLands(inbox, status, request.Action.Action.GetExpiresMillis(), now), nil
 }
 
 func teamAgentTryWaitOf(count int) time.Duration {

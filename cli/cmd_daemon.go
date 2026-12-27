@@ -48,6 +48,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
 	"github.com/urnetwork/sidecar/storageengines"
+	"github.com/urnetwork/sidecar/tlsacme"
 	"github.com/urnetwork/sidecar/tuning"
 )
 
@@ -178,6 +179,8 @@ type urNetworkStatus struct {
 	// Not connected because the network had as many devices connected as its plan allows: when this one tries again, in ms
 	// since the epoch; 0 for not so.
 	DeviceLimitRetryMs int64 `json:"device_limit_retry_ms,omitempty"`
+	// That limit with how many devices are connected of how many, once it is known.
+	DeviceLimit *sidecar.QuotaRefusal `json:"device_limit,omitempty"`
 	// How far a new device's check of the network's log is, nil outside one.
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
@@ -464,7 +467,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			UpdateRequired: network.Sidecar.UpdateRequired(),
 		}
 		if !status.DeviceLimitRetryAt.IsZero() {
-			networkStatus.DeviceLimitRetryMs = status.DeviceLimitRetryAt.UnixMilli()
+			networkStatus.DeviceLimitRetryMs, networkStatus.DeviceLimit = status.DeviceLimitRetryAt.UnixMilli(), status.DeviceLimit
 		}
 		networkStatus.Witness = newUrNetworkWitness(&status)
 		networkStatus.setNetworkStart(network.Sidecar)
@@ -578,8 +581,9 @@ var errUrTeamUnpaid = errors.New("this team isn't paid for yet, so nothing was s
 var errUrAtLimit = errors.New("this device isn't set up, because your network is at one of its limits")
 
 // The hosted Sidecar that an enrollment takes: the network's named, else the only one where it waits to re-enroll or is an
-// app's. Nil for a further network's.
-func (self *urDaemonNetwork) enrollTarget(network string) (*sidecar.Sidecar, error) {
+// app's. Nil for a further network's, as an invite's into another one than the app's is: inviteGenesisSha256 is the start
+// of the log that its link names, nil for no invite.
+func (self *urDaemonNetwork) enrollTarget(network string, inviteGenesisSha256 []byte) (*sidecar.Sidecar, error) {
 	if network != "" {
 		networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, network)
 		if err != nil {
@@ -589,6 +593,10 @@ func (self *urDaemonNetwork) enrollTarget(network string) (*sidecar.Sidecar, err
 		return target, nil
 	}
 	hosted := self.hosted()
+	if len(hosted) == 1 && hosted[0].Sidecar.Paired() && inviteGenesisSha256 != nil && !urInviteLeadsTo(hosted[0].Sidecar, inviteGenesisSha256) {
+		// the app keeps its network, which the Team's key could not re-enroll
+		return nil, nil
+	}
 	if len(hosted) == 1 && (hosted[0].Sidecar.Status().State == sidecar.SidecarStateUnenrolled || hosted[0].Sidecar.Paired()) {
 		// a paired sidecar's ur login unpairs it (§5.8's unpair row)
 		return hosted[0].Sidecar, nil
@@ -622,7 +630,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			}
 		}()
 	}
-	target, err := self.enrollTarget(network)
+	var inviteGenesisSha256 []byte
+	if credential.Anchor != nil {
+		inviteGenesisSha256 = credential.Anchor.GenesisSha256
+	}
+	target, err := self.enrollTarget(network, inviteGenesisSha256)
 	if err != nil {
 		credential.Erase()
 		return nil, err
@@ -1373,7 +1385,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network = &urDaemonNetwork{inApp: cli.inApp != nil, appStarted: appStarted && autoSpawned && !ephemeral, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+	network = &urDaemonNetwork{inApp: cli.inApp != nil, appStarted: appStarted && autoSpawned && !ephemeral, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: tlsacme.Settings(),
 		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, tuning: tunes}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)

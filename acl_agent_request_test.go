@@ -303,7 +303,8 @@ func testAgentGrantFolded(t *testing.T, net *testEnclaveNet, rows *protocol.AclR
 }
 
 // Before the network's feature is on, a grant of one agent is refused at its place in the log, as a build that doesn't
-// know the version refuses it, and a grant of every agent there is taken as before.
+// know the version refuses it, and a grant of every agent there is taken as before. Once it is on, only one agent of a
+// person's device can be asked for.
 func TestAgentRequestNeedsItsFeature(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		net := newTestAgentRequestNet(t, on)
@@ -313,11 +314,59 @@ func TestAgentRequestNeedsItsFeature(t *testing.T) {
 		if _, err := testAgentGrantFolded(t, net, rows, grant, at); (err == nil) != on || err != nil && !errors.Is(err, ErrConfigAuthority) {
 			t.Errorf("with the feature %v: %v", on, err)
 		}
-		testHarnessActivated(t, net, target, at)
+		if !on {
+			testHarnessActivated(t, net, target, at)
+		}
 	}
 	if AuthFeaturesImplemented()&AuthFeatureAgentRequests == 0 {
 		t.Fatal("the test's own feature is gone")
 	}
+}
+
+// Where one agent can be asked for, nobody can ask for every agent on a person's device: a request made by hand has no
+// approver, its grant is refused at its place in the log, and one from before the feature counts for nothing. An enclave
+// is asked for whole as before.
+func TestAgentRequestIsNeverForAWholeDevice(t *testing.T) {
+	net := newTestAgentRequestNet(t, false)
+	host := net.incarnation("authorized recipient")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(host, net.member, testConfigId("explicit enclave")))
+	at, target := time.UnixMilli(net.timeMs), net.sponsorDevice.sidecarId
+	before, grantId := testHarnessActivated(t, net, target, at)
+	from, to := AclSidecarSubject(net.owner.sidecarId), AclSidecarSubject(target)
+	if acl := testConsentReplayAcl(t, before); !bytes.Equal(acl.requestedManagement(from, to, at, nil), grantId) {
+		t.Fatal("without the feature the grant doesn't stand")
+	}
+	testAgentRequestsOn(t, net)
+	after := configCopyState(net.log.State())
+	after.aclRows = before.aclRows
+	if acl := testConsentReplayAcl(t, after); acl.requestedManagement(from, to, at, nil) != nil || acl.requestedManagement(from, to, at, grantId) != nil {
+		t.Error("a grant of the whole device from before the feature still counts")
+	}
+
+	rows, request := testHarnessRequestRows(t, net, target)
+	acl, err := NewAclState(rows, net.log.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+	endMs := at.Add(time.Minute).UnixMilli()
+	ask := &AclGrantAsk{Subject: net.owner.sidecarId, Dst: request.GetTargets(), Allow: []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH},
+		ExpiresMs: endMs, RuleId: request.GetRuleId()}
+	if approvers := acl.grantApprovers(request, ask, at); len(approvers.MemberIds) != 0 {
+		t.Errorf("who may give the whole device away: %v", approvers.MemberIds)
+	}
+	if _, err := MatchAclRequest(acl, ask, at); err == nil {
+		t.Error("a rule takes a request for the whole device")
+	}
+	device := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
+	statement := &AclStatement{Type: bridge.SignedType_SIGNED_GRANT_ACTIVATE, TimeMs: at.UnixMilli(),
+		Signers: []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: net.owner.sidecarId}}}
+	statement.Body = newAclTestGrant(t, request.RuleId, net.owner.sidecarId, []string{aclTestDst(target)}, []string{"ssh"}, endMs).rewrite(t, func(action *protocol.CanonicalAction) {
+		action.Kind, action.Version = uint32(SidecarActionAccessRequest), canonicalActionVersionHarnessGrant
+	}).approve(t, net.member, device, endMs).approve(t, net.ownerMemberId, device, endMs).activate()
+	if _, err := acl.CheckGrantActivate(statement, &aclTestSpendCheck{}); !errors.Is(err, ErrConfigAuthority) {
+		t.Errorf("a grant of the whole device, given by its person and an admin: %v", err)
+	}
+	testHarnessActivated(t, net, host.sidecarId, at)
 }
 
 // This release names the feature and does not implement it, so no network can turn it on.

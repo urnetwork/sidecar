@@ -103,8 +103,10 @@ type ComputePlanRequest struct {
 type ComputeTiers struct {
 	// Only the paired control session supplies its resolved network to
 	// bind a later confirmation. The public price feed has no network.
-	NetworkId *Id  `json:"network_id,omitempty"`
-	SalesOpen bool `json:"sales_open"`
+	NetworkId *Id `json:"network_id,omitempty"`
+	// Whether the Compute plans are on sale for the network, and whether credit is: the plans wait for enclaves.
+	SalesOpen  bool `json:"sales_open"`
+	CreditOpen bool `json:"credit_open"`
 	// Why no plan is sold to this network where others can buy one: ComputeRefusalOwnStorage. Empty for none.
 	NotForSale  string            `json:"not_for_sale,omitempty"`
 	Plans       []*ComputePlan    `json:"plans"`
@@ -193,6 +195,9 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 	switch {
 	case !mayBuy:
 		answer.Sheet = "request"
+	case !self.SalesOpen && self.NotForSale == "" && self.CreditOpen && action.CanBuyCredits:
+		// no plan is sold yet, and credit pays for the work
+		answer.Sheet, answer.Plan = "credits", "credits"
 	case current == "":
 		answer.Sheet = "tiers"
 	case current != ComputeTierUltra.String():

@@ -99,7 +99,7 @@ func (self *takeoutMailSection) walk(ctx context.Context, walk takeoutWalk) erro
 	}
 	if err := walk.visit(&takeoutItem{
 		key: takeoutKey(TakeoutPartMail, "2/messages"), name: takeoutPartFolder(TakeoutPartMail) + "/messages.csv",
-		stamp: fmt.Sprintf("%x", sum.Sum(nil)[:16]), byteCount: 256 * count, aside: true,
+		stamp: fmt.Sprintf("%x", sum.Sum(nil)[:16]), byteCount: 256 * count, aside: true, table: true,
 		write: func(ctx context.Context, out io.Writer) error { return takeoutMailTable(ctx, view, out) },
 	}); err != nil {
 		return err
@@ -338,7 +338,7 @@ func (self *takeoutMailSection) addresses(ctx context.Context, mail *MailClient,
 	}
 	return walk.visit(&takeoutItem{
 		key: takeoutKey(TakeoutPartMail, "3/addresses"), name: takeoutPartFolder(TakeoutPartMail) + "/addresses.csv",
-		stamp: fmt.Sprintf("%x", sum.Sum(nil)[:16]), byteCount: int64(64 * (1 + len(rows))), aside: true,
+		stamp: fmt.Sprintf("%x", sum.Sum(nil)[:16]), byteCount: int64(64 * (1 + len(rows))), aside: true, table: true,
 		write: func(ctx context.Context, out io.Writer) error {
 			table := newTakeoutTable(out, "address", "kind", "state", "name", "replaced by", "made")
 			for _, row := range rows {

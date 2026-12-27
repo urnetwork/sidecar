@@ -120,25 +120,29 @@ func (self *ComputePersonClient) Invoice(ctx context.Context, usd int64, asset s
 
 // Why no plan is sold to the one who read these plans, nil where one may be.
 func (self *ComputeTiers) PlanRefusal() error {
-	code := ""
 	switch {
 	case !self.MayBuy:
-		code = ComputeRefusalMayNotBuy
+		return computeTiersRefusal(ComputeRefusalMayNotBuy)
 	case self.SalesOpen:
 		return nil
 	case self.NotForSale != "":
-		code = self.NotForSale
-	default:
-		code = ComputeRefusalSalesClosed
+		return computeTiersRefusal(self.NotForSale)
 	}
-	return &SidecarApiError{Route: "GET /compute/tiers", Status: http.StatusOK, Code: code}
+	return computeTiersRefusal(ComputeRefusalPlansClosed)
 }
 
-// Why no credit is sold to them. Credit needs none of the network's storage with URnetwork, so a network whose own
-// devices hold it buys credit where it can buy no plan.
+// Why no credit is sold to them. Credit has its own answer: it needs neither the enclave that a plan promises nor the
+// network's storage with URnetwork, so it may be sold where no plan is.
 func (self *ComputeTiers) CreditsRefusal() error {
-	if err := self.PlanRefusal(); err != nil && (!self.MayBuy || self.NotForSale != ComputeRefusalOwnStorage) {
-		return err
+	switch {
+	case !self.MayBuy:
+		return computeTiersRefusal(ComputeRefusalMayNotBuy)
+	case self.CreditOpen:
+		return nil
 	}
-	return nil
+	return computeTiersRefusal(ComputeRefusalSalesClosed)
+}
+
+func computeTiersRefusal(code string) error {
+	return &SidecarApiError{Route: "GET /compute/tiers", Status: http.StatusOK, Code: code}
 }

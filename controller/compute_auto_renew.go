@@ -565,7 +565,7 @@ func (self computeAutoRenewCardTaker) CardSaved(env operator.Env, ctx context.Co
 type computeTierCheckoutTaker struct{}
 
 // Opens request's tier (see ComputeTierCheckout), in this order: no Stripe on the host, or no payer key, refused
-// before anything is read; sales closed; the network's limits and the cap for the tier's price; then the network's
+// before anything is read; the plans not on sale; the network's limits and the cap for the tier's price; then the network's
 // tier as it stands: the same tier on Stripe is on already (monthly_on), another on Stripe moves to this one in place,
 // prorated; else a new session, also where a store bills the network's tier: the payment is taken here, and the new
 // plan's month starts when the store's ends (compute_other_plan.go).
@@ -581,8 +581,8 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	if _, err := computePayerKey(ComputeRegisteredLedgerSecrets()); err != nil {
 		return nil, err
 	}
-	if !ComputeSalesOpen(env, ctx, request.NetworkId) {
-		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalSalesClosed}, nil
+	if !ComputePlanSalesOpen(env, ctx, request.NetworkId) {
+		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalPlansClosed}, nil
 	}
 	limits, err := ComputePurchaseCheck(env, ctx, settings, ComputeRegisteredLedgerSecrets(), &ComputePurchaseRequest{NetworkId: request.NetworkId, AmountNanoUsd: product.PriceNanoUsd})
 	if err != nil {

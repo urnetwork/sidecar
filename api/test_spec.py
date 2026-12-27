@@ -238,7 +238,7 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual({"plans", "price_list"}, set(tiers["required"]))
         fields = tiers["properties"]
         self.assertEqual(
-            {"plans", "price_list", "network_plan", "sales_open", "may_buy", "period", "paygo", "other_plan", "requests",
+            {"plans", "price_list", "network_plan", "sales_open", "credit_open", "may_buy", "period", "paygo", "other_plan", "requests",
              "not_for_sale", "storage_stays", "buys_signed_in"},
             set(fields),
         )
@@ -525,6 +525,7 @@ class RoutesTest(unittest.TestCase):
                 "name", "name_token", "sealed_name", "listen_id", "protocol", "version", "alpn",
                 "app_mode", "weight", "max_streams", "exclusive", "affinity", "serving", "draining",
                 "inflight", "claim",
+                "certified_names", "acme_names", "store_genesis", "grant_expire_millis",
             },
             "SocketRegistrationsResult": {
                 "statuses", "set_version", "server_time", "ticket_keys", "lease_ticket_keys",
@@ -534,6 +535,9 @@ class RoutesTest(unittest.TestCase):
             "SocketTicketKey": {"key_id", "public_key", "expire_time_millis"},
             "SocketFindArgs": {
                 "name", "name_token", "network_id", "affinity_key", "failed_tickets", "client_ids",
+                # what the metadata list's sock-2 (metadata_list.yml) names of a dial
+                # beside those: DESIGN.md §9.6, "Find's request"
+                "protocol", "min_version", "alpn", "server_name", "holder",
             },
             "SocketFailedTicket": {"ticket", "reason"},
             "SocketFindTicket": {"ticket", "claim"},
@@ -561,11 +565,6 @@ class RoutesTest(unittest.TestCase):
         for name, want in enums.items():
             with self.subTest(schema=name):
                 self.assertEqual(want, schemas[name]["enum"])
-        # a dial's protocol, version and ALPN stay off the wire until the
-        # metadata list names them for Find (plan-SOCK-metadata-rows)
-        self.assertFalse(
-            {"protocol", "min_version", "alpn"} & set(schemas["SocketFindArgs"]["properties"])
-        )
 
     def test_served_evs_routes_answer_in_evs_messages(self):
         # plan-EVS1-format-bytes #8: evs's bodies are evs.proto messages as

@@ -117,7 +117,7 @@ func (self *CloudWizard) checkEnclaveAdapter(kind string, adapter CloudAdapter) 
 	return nil
 }
 
-// Refuses, before anything is made, an enclave that would get the network's mail where none may, on provider's cloud: a
+// Refuses, before anything is made, an enclave that would get the network's mail while none may on provider's cloud: a
 // member's device can't look at one there yet (ErrIndexerEnclaveMail).
 // The network's search and its mirror need no more than what the wizard checks.
 func (self *CloudWizard) checkEnclaveMail(kind string, provider string, services []string) error {

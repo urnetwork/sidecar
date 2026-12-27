@@ -9,11 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 )
 
 // A shape the policy places, at a price the seller's read gives, opens sales alone for a network one of whose devices may
-// create it.
+// create it, and the Compute plans also for one whose devices may not.
 func TestComputeSalesEnclaves(t *testing.T) {
 	fixture := newTestEnclaveAuthority(t)
 	engine := fixture.engine.engine
@@ -43,25 +44,38 @@ func TestComputeSalesEnclaves(t *testing.T) {
 		return permitted && caller.NetworkId == fixture.engine.networkId && check.Route == ComputeRouteEnclaveCreate
 	}
 	sales := newTestSales(t, fixture.engine)
+	plans := func(label string, want bool) {
+		t.Helper()
+		open := controller.ComputePlanSalesOpen(sales.env, t.Context(), sales.networkId)
+		if shown := controller.ComputePlanSalesShown(sales.env, t.Context(), sales.networkId); open != want || shown != want {
+			t.Fatalf("%s: a plan's payment finds %t and a page %t, want %t; the broker's reasons: %v", label, open, shown, want, sales.reasons())
+		}
+	}
 	sales.require("a route nobody serves")
+	plans("a route nobody serves", false)
 	for _, route := range engine.routes {
 		if route.Name == ComputeRouteEnclaveCreate {
 			route.handler = (&countingComputeHandler{}).serve
 		}
 	}
 	sales.require("a room the network may make", ComputeSalesEnclaves)
+	plans("a room the network may make", true)
 	permitted = false
 	sales.require("no device that may make one")
+	plans("no device that may make one", true)
 	permitted = true
 	rooms.chainStop = &testEnclaveChainStop{stopped: true}
 	sales.require("payments stopped")
+	plans("payments stopped", false)
 	rooms.chainStop = &testEnclaveChainStop{}
 	offers = offers[:0]
 	sales.require("no price of the seller's")
 	held := fixture.held
 	fixture.held = testEnclavePolicy(t, sales.clock.Now(), "")
 	sales.require("a policy that places no room")
+	plans("a policy that places no room", false)
 	fixture.held = held
 	sales.clock.Advance(time.Hour)
 	sales.require("an image past its end")
+	plans("an image past its end", false)
 }

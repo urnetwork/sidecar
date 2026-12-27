@@ -59,6 +59,29 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 	}
 }
 
+// While credit is on sale and no plan is, since no enclave can run yet, the work leads to credit where this build sells it:
+// with no plan, and with one that a larger one would follow. A network whose storage closes the plans sees them with why.
+func TestComputeUpsellToCreditsWhileNoPlanIsSold(t *testing.T) {
+	for _, test := range []struct {
+		label      string
+		tiers      ComputeTiers
+		buyCredits bool
+		want       ComputeUpsell
+	}{
+		{label: "no plan", tiers: ComputeTiers{MayBuy: true, CreditOpen: true}, buyCredits: true, want: ComputeUpsell{Sheet: "credits", Plan: "credits"}},
+		{label: "a plan", tiers: ComputeTiers{MayBuy: true, CreditOpen: true, Period: &ComputePeriod{Tier: "mini"}}, buyCredits: true, want: ComputeUpsell{Sheet: "credits", Plan: "credits"}},
+		{label: "a store's build", tiers: ComputeTiers{MayBuy: true, CreditOpen: true}, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "own storage", tiers: ComputeTiers{MayBuy: true, CreditOpen: true, NotForSale: ComputeRefusalOwnStorage}, buyCredits: true, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "nothing on sale", tiers: ComputeTiers{MayBuy: true}, buyCredits: true, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "both on sale", tiers: ComputeTiers{MayBuy: true, SalesOpen: true, CreditOpen: true}, buyCredits: true, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "a member", tiers: ComputeTiers{CreditOpen: true}, buyCredits: true, want: ComputeUpsell{Sheet: "request", Plan: "mini"}},
+	} {
+		if got := test.tiers.Upsell(ComputeAction{Action: ComputeActionSearch, Reason: "balance", CanBuyCredits: test.buyCredits}); *got != test.want {
+			t.Errorf("%s: %+v, want %+v", test.label, got, test.want)
+		}
+	}
+}
+
 // Not now suppresses only the same action for exactly a day.
 func TestComputeNeededDismissalPerAction(t *testing.T) {
 	host := newTestComputeHost(t, testComputeApi(nil))

@@ -44,6 +44,8 @@ func takeoutPartReadme(kind TakeoutPartKind) *takeoutItem {
 	text := takeoutPartReadmes[kind]
 	return &takeoutItem{
 		key: takeoutKey(kind, ""), name: takeoutPartFolder(kind) + "/" + takeoutReadmeName, stamp: "1", byteCount: int64(len(text)), aside: true,
+		// with the tables of a part that has nothing else
+		table: kind == TakeoutPartLogins || kind == TakeoutPartSettings,
 		write: func(ctx context.Context, out io.Writer) error {
 			_, err := io.WriteString(out, text)
 			return err
@@ -313,6 +315,9 @@ func (self *takeoutCopying) readmeText(state *takeoutState, parts map[TakeoutPar
 			names = append(names, promptLine(unread.name)+": "+promptLine(unread.reason))
 		}
 		list(names)
+	}
+	if 0 < self.counted.keptCount {
+		line("  %d things were copied before that and couldn't be compared again, so what was removed since may still be there.", self.counted.keptCount)
 	}
 	if 0 < state.Handed {
 		line("  %d things were removed or changed after their ZIP file was saved, which may still have them. index.csv lists what counts.", state.Handed)

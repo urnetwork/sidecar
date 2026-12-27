@@ -7,15 +7,25 @@
 //	set_up   the app set this computer up, so ur works here already. A sign-in would end that, so it takes a yes, or
 //	         --separate, which is the only yes without a terminal
 //	empty    nothing is set up here, and no app looks: one that is closed or signed out can't be seen, so a line on the
-//	         terminal says how to use it
+//	         terminal says how to use it. On a Mac it says that ur is a device of its own: the Mac apps have folders and
+//	         keys of their own (owner decision 1231), as the Flatpak has, which ur can't tell from another Linux app
+//
+// A computer whose keys are lost has none of these: the app offers it no set-up, and the sign-in says what to do.
 //
 // ur reads no app's sign-in for this and matches no two programs by anything of the machine: what counts is that the app
-// asked this daemon. Another program of the person's could say the same, and would gain a question. With --invite, which
-// is another network's, with --replace and with --separate nothing is asked.
+// asked this daemon. Another program of the person's could say the same, and would gain a question. With --replace and
+// with --separate nothing is asked.
+//
+// An invite leads to a Team, so it asks nothing either. Where the app set this computer up, ur says before the sign-in
+// uses the invitation what becomes of it, by the start of the log that the link names:
+//
+//	beside_app    another network than the app's: the app keeps its own, and ur joins the Team beside it
+//	app_network   the app's own network, where ur works already: the invitation isn't used
 
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,15 +51,24 @@ const (
 	urLoginAppLooks = "looks"
 	urLoginAppSetUp = "set_up"
 	urLoginAppEmpty = "empty"
+	// for an invite alone
+	urLoginAppBeside  = "beside_app"
+	urLoginAppNetwork = "app_network"
 )
+
+type urLoginAppParams struct {
+	Network string `json:"network,omitempty"`
+	// An invite's: the start of the log of the network that the link leads to.
+	GenesisSha256 []byte `json:"genesis_sha256,omitempty"`
+}
 
 type urLoginAppReply struct {
 	State string `json:"state,omitempty"`
 }
 
-// A target that knows what an app is to a sign-in into network now, empty for whichever enroll picks.
+// A target that knows what an app is to a sign-in now, into the network named, empty for whichever enroll picks.
 type urLoginAppTarget interface {
-	loginApp(network string) (*urLoginAppReply, error)
+	loginApp(ctx context.Context, params *urLoginAppParams) (*urLoginAppReply, error)
 }
 
 var (
@@ -57,6 +76,8 @@ var (
 		"already, and both count as one device. ur login --separate signs in to ur on its own, as one more device")
 	errUrAppSetUpLate = errors.New("the app hasn't set up this computer, and nothing changed here. If the app says that ur " +
 		"has another version, update the older one. Then run ur login again")
+	errUrInviteAppNetwork = errors.New("the link is for the network that the URnetwork app has set up on this computer, so the " +
+		"invitation wasn't used. ur works in that network already. ur status says whether this device still waits to be let in")
 )
 
 func init() {
@@ -71,13 +92,13 @@ func urLoginAppMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{{
 		Name: urMethodLoginApp,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			params := &urNetworkParams{}
+			params := &urLoginAppParams{}
 			if 0 < len(call.Params) {
 				if err := json.Unmarshal(call.Params, params); err != nil {
-					return nil, errors.New("login.app takes a network")
+					return nil, errors.New("login.app takes a network, or what an invite's link names")
 				}
 			}
-			return host.loginApp(params.Network)
+			return host.loginApp(ctx, params)
 		},
 	}}
 }
@@ -89,8 +110,18 @@ func (self *urDaemonNetwork) appLooked() {
 }
 
 // See urLoginAppTarget.
-func (self *urDaemonNetwork) loginApp(network string) (*urLoginAppReply, error) {
-	target, err := self.enrollTarget(network)
+func (self *urDaemonNetwork) loginApp(ctx context.Context, params *urLoginAppParams) (*urLoginAppReply, error) {
+	hosted := self.hosted()
+	for _, network := range hosted {
+		// one that was unlocked just now passes through Unenrolled, which is not what it is
+		if err := network.Sidecar.WaitSettled(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if params.GenesisSha256 != nil {
+		return urLoginAppOfInvite(hosted, params.GenesisSha256), nil
+	}
+	target, err := self.enrollTarget(params.Network, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -104,8 +135,9 @@ func (self *urDaemonNetwork) loginApp(network string) (*urLoginAppReply, error) 
 			}
 		}
 	}
-	if slices.ContainsFunc(self.hosted(), func(network sidecar.DaemonNetwork) bool {
-		return network.Sidecar.Status().State != sidecar.SidecarStateUnenrolled
+	if slices.ContainsFunc(hosted, func(network sidecar.DaemonNetwork) bool {
+		status := network.Sidecar.Status()
+		return status.State != sidecar.SidecarStateUnenrolled || status.Reason == sidecar.SidecarReasonKeystoreLost
 	}) {
 		return &urLoginAppReply{}, nil
 	}
@@ -115,14 +147,44 @@ func (self *urDaemonNetwork) loginApp(network string) (*urLoginAppReply, error) 
 	return &urLoginAppReply{State: urLoginAppEmpty}, nil
 }
 
-// Asks what the file header says, before any sign-in. True where ur login has nothing left to do.
-func urLoginThroughApp(ctx context.Context, cli *urCli, options docopt.Opts) (bool, error) {
+// What the app's network here is to the invite whose link names the log that starts with genesisSha256.
+func urLoginAppOfInvite(hosted []sidecar.DaemonNetwork, genesisSha256 []byte) *urLoginAppReply {
+	reply := &urLoginAppReply{}
+	for _, network := range hosted {
+		state := network.Sidecar.Status().State
+		if !network.Sidecar.Paired() || state == sidecar.SidecarStateUnenrolled || state == sidecar.SidecarStateRevoked {
+			continue
+		}
+		if urInviteLeadsTo(network.Sidecar, genesisSha256) {
+			return &urLoginAppReply{State: urLoginAppNetwork}
+		}
+		reply.State = urLoginAppBeside
+	}
+	return reply
+}
+
+// Whether running's network is the one whose log starts with genesisSha256, as an invite's link names it. False where
+// running hasn't read its log yet.
+func urInviteLeadsTo(running *sidecar.Sidecar, genesisSha256 []byte) bool {
+	if _, own, err := running.RecoveryAnchor(); err == nil {
+		return bytes.Equal(own, genesisSha256)
+	}
+	anchor, err := running.Anchor()
+	return err == nil && bytes.Equal(anchor.GenesisSha256, genesisSha256)
+}
+
+// Asks and says what the file header has, before any sign-in: invite is nil for a login without one. True where ur login
+// has nothing left to do.
+func urLoginThroughApp(ctx context.Context, cli *urCli, options docopt.Opts, invite *urLoginInvite) (bool, error) {
 	for _, flag := range []string{"--separate", "--replace"} {
 		if on, _ := options.Bool(flag); on {
 			return false, nil
 		}
 	}
-	params := &urNetworkParams{Network: urOptionString(options, "--network")}
+	params := &urLoginAppParams{Network: urOptionString(options, "--network")}
+	if invite != nil {
+		params.GenesisSha256 = invite.anchor().GenesisSha256
+	}
 	reply := &urLoginAppReply{}
 	if err := cli.callDaemon(ctx, urMethodLoginApp, params, false, reply); err != nil {
 		// the sign-in meets the same daemon and says what is wrong
@@ -133,13 +195,30 @@ func urLoginThroughApp(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		return keepUrAppSetUp(cli)
 	case urLoginAppLooks:
 		return useUrApp(ctx, cli, params)
+	case urLoginAppNetwork:
+		return false, errUrInviteAppNetwork
+	case urLoginAppBeside:
+		cli.printf("The URnetwork app keeps its own network on this computer, and ur joins the team beside it, as one device of the " +
+			"team. ur then has more than one network here: --network=<name> says which one a command is for.\n")
 	case urLoginAppEmpty:
 		if device, _ := options.Bool("--device"); !device && cli.stdoutIsTerminal() {
-			cli.printf("If you use the URnetwork app on this computer, you can open it and choose \"Set up this computer\" " +
-				"instead: ur and the app then count as one device.\n")
+			cli.printf("%s\n", urLoginAppHint(cli.updateHost.goos))
 		}
 	}
 	return false, nil
+}
+
+// What a person who also uses the app should know before ur signs in on its own, on a system named as runtime's GOOS.
+func urLoginAppHint(goos string) string {
+	if goos == "darwin" {
+		return "On a Mac, ur and the URnetwork app are two devices. If the app is signed in here, ur counts as one more."
+	}
+	hint := "If you use the URnetwork app on this computer, you can open it and choose \"Set up this computer\" instead: " +
+		"ur and the app then count as one device."
+	if goos == "linux" {
+		hint += " The app's Flatpak is always a device of its own."
+	}
+	return hint
 }
 
 // Whether the person keeps the app's set-up.
@@ -159,7 +238,7 @@ func keepUrAppSetUp(cli *urCli) (bool, error) {
 }
 
 // Offers the app that looks here, and waits for its set-up where the person takes it.
-func useUrApp(ctx context.Context, cli *urCli, params *urNetworkParams) (bool, error) {
+func useUrApp(ctx context.Context, cli *urCli, params *urLoginAppParams) (bool, error) {
 	takes, err := askUrApp(cli)
 	if errors.Is(err, errUrNoTty) {
 		cli.printf("ur signs in on its own and counts as one more device. To have it count with the URnetwork app as one, " +

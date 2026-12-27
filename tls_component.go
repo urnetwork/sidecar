@@ -373,7 +373,7 @@ func NewTlsComponent(ctx context.Context, args *TlsComponentArgs) (*TlsComponent
 	}
 	if args.sidecar != nil {
 		self.publisher = newTlsPublisher(&sidecarTlsPublishBackend{sidecar: args.sidecar, args: args.Publish, settings: args.Manager.Settings}, args.Manager.Settings)
-		self.given = newTlsNames(ctx, self.publisher, args)
+		self.given = newTlsNames(ctx, self.publisher, self.manager, args)
 	}
 	if args.CtWatch != nil {
 		watchArgs := *args.CtWatch

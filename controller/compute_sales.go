@@ -10,7 +10,9 @@
 // closed for it, and sales open on any other that says yes.
 //
 // Two questions, and no other way to ask before a sale: ComputeSalesOpen before anything that starts a payment, and
-// ComputeSalesShown for a page that shows prices. Closed stops what is new. What was paid, or was opened while sales
+// ComputeSalesShown for a page that shows prices. The Compute plans have their own pair, ComputePlanSalesOpen and
+// ComputePlanSalesShown (owner decision 1533): a plan promises its network an enclave for its mail, so it is sold once
+// an enclave can run, and not while only a remote model or web search can spend credit. Pay as you go goes with credit. Closed stops what is new. What was paid, or was opened while sales
 // stood open, is credited whatever the answer is when its payment arrives, so nothing that books a payment asks here.
 // A payment by x402 asks ComputeX402SalesRefusal instead, since no person may be there. ComputeSpendableNow sells
 // nothing: it keeps apart no from not known, for how long credit couldn't be spent (compute_credit_closed.go).
@@ -43,6 +45,14 @@ const (
 	// A price page: an older answer too, while a newer one is asked for.
 	ComputeSalesShow ComputeSalesUse = 1
 )
+
+// A service that a Compute plan promises, the enclaves (DESIGN-COMPUTE §48.5).
+type ComputePlanService interface {
+	ComputeSpendableService
+	// Whether it can run for networkId once the network holds a plan, as far as use allows. What only the network's own
+	// rules or its missing plan keep from running does not count against it.
+	RunsWithPlan(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) (bool, error)
+}
 
 // Where several services' answers stand together, read once for a question.
 type ComputeSpendableSource interface {
@@ -123,6 +133,33 @@ func ComputeSalesShown(env operator.Env, ctx context.Context, networkId operator
 // The network nobody has: the id under which the services are asked about a network that isn't made yet. One for all of
 // them, so whoever asks without an account asks one question.
 var ComputeSalesNewNetworkId = operator.Id{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+
+// Whether the Compute plans are on sale for networkId, for a plan that is bought or changed now: once a service that a
+// plan promises says that it can run for the network, and closed while none is registered or its answer fails. A plan
+// that already runs goes on and renews whatever the answer is: nothing that renews one asks.
+func ComputePlanSalesOpen(env operator.Env, ctx context.Context, networkId operator.Id) bool {
+	return computePlanSales(env, ctx, networkId, ComputeSalesPay)
+}
+
+// Whether a price page shows networkId the plans on sale, as ComputeSalesShown does credit. For a page without an
+// account networkId is ComputeSalesNewNetworkId.
+func ComputePlanSalesShown(env operator.Env, ctx context.Context, networkId operator.Id) bool {
+	return computePlanSales(env, ctx, networkId, ComputeSalesShow)
+}
+
+func computePlanSales(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) bool {
+	if networkId == (operator.Id{}) {
+		return false
+	}
+	for _, service := range computeSpendableServicesRegistered() {
+		if promised, ok := service.(ComputePlanService); ok {
+			if runs, err := promised.RunsWithPlan(env, ctx, networkId, use); err == nil && runs {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // Why no credit is sold to networkId by x402 now, empty where it is: sales_closed while nothing can spend it, and
 // agent_sales_closed while web search alone can. x402 is how an agent or another program pays, and web search takes a

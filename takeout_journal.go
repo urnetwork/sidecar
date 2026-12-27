@@ -45,6 +45,7 @@ type takeoutEntry struct {
 	// takeoutItem's aside and holds
 	Aside bool  `json:"i,omitempty"`
 	Holds int64 `json:"h,omitempty"`
+	Table bool  `json:"l,omitempty"`
 }
 
 // The directory of the runs in the takeout's store.

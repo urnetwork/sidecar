@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/tlsacme"
 )
 
 // Starts TLS after enrollment and after this network's config follower has verified its state.
@@ -35,6 +36,8 @@ type urDesktopTls struct {
 	network        *urDaemonNetwork
 	cancel         context.CancelFunc
 	done           chan struct{}
+	// orders the network's own hosts, nil with no CA directory
+	own *tlsacme.Own
 }
 
 func (self *urDesktopTls) Name() string { return "desktop-tls" }
@@ -55,6 +58,11 @@ func (self *urDesktopTls) run(ctx context.Context, log sidecar.Logger) {
 	if settings == nil {
 		return
 	}
+	if own, err := tlsacme.NewOwn(&tlsacme.OwnArgs{Running: self.running, Settings: settings, Wait: settings.IdlePollInterval,
+		Evs: func() (*sidecar.EvsClient, error) { return urTlsEvsClient(self.running) }}); err == nil {
+		self.own = own
+		defer own.Close()
+	}
 	for ctx.Err() == nil {
 		remove, err := self.install(ctx, log)
 		if err == nil {
@@ -70,23 +78,11 @@ func (self *urDesktopTls) run(ctx context.Context, log sidecar.Logger) {
 		case <-time.After(settings.IdlePollInterval):
 		}
 	}
-	if settings.DirectoryUrl == "" {
+	if self.own == nil {
 		<-ctx.Done()
 		return
 	}
-	for ctx.Err() == nil {
-		host, err := newUrTlsCustomHost(ctx, self.running, settings)
-		if err == nil {
-			host.orderer.Run(ctx, nil)
-			return
-		}
-		// DNS and the secret repo may become available after publication starts.
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(settings.IdlePollInterval):
-		}
-	}
+	self.own.Run(ctx)
 }
 
 // The publisher uses the same verified names, device key, approval filer and socket path as the rest of the daemon.
@@ -107,6 +103,9 @@ func (self *urDesktopTls) install(ctx context.Context, log sidecar.Logger) (func
 		RecordProbeRefusal: func(reason sidecar.TlsProbeRefusal) {
 			log.Warningf("[ur]TLS publish target refused: %s", reason)
 		},
+	}
+	if self.own != nil && self.own.ReadsRecords() {
+		args.Publish.Own = self.own
 	}
 	if self.stateDirectory != "" {
 		args.Publish.ClientCertificateDirectory = filepath.Join(self.stateDirectory, "tls", args.Manager.NetworkId.String())

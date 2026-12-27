@@ -433,6 +433,56 @@ func TestEvsQueueKeepsADepositTheStoreRefuses(t *testing.T) {
 	}
 }
 
+// The settings show the repository deleted while a file or something for somebody else waits for the holder: at the first round
+// the person has it to decide on, as of a repository that is gone, and nothing went out. Once the repository is back it goes again.
+func TestEvsQueueTellsAtOnceOfADeletedRepository(t *testing.T) {
+	for _, kind := range []string{EvsUnsettledKindFile, EvsUnsettledKindDeposit} {
+		t.Run(kind, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			body, queueId, taken := []byte("left while away"), Id{}, &queuedRecordPosts{}
+			if kind == EvsUnsettledKindFile {
+				writer.commit(t, "seed.txt", []byte("seed"))
+				writer.holder.goAway()
+				queueId = writer.queue(t, "plan.md", body, 1, nil)
+			} else {
+				_, taken = newEvsQueueTestGate(t, writer)
+				writer.holder.goAway()
+				queueId = writer.deposit(t, body)
+			}
+			writer.holder.comeBack()
+			posted := writer.postedStatementCount()
+			repo := writer.world.config.repo
+			deleted := proto.Clone(repo).(*protocol.AclRepo)
+			deleted.Deletion = &protocol.AclRepoDeletionRow{DeletionId: NewId().Bytes(), DeletedAt: 7}
+			writer.world.config.repo = deleted
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			writer.restart(t)
+			row := writer.kept(t, 1)[0]
+			if row.QueueId != queueId || row.Kind != kind || row.Reason != EvsUnsettledReasonRepositoryGone || row.Code != "REPO_DELETED" ||
+				!slices.Equal(row.Choices, []string{EvsConflictAgain, EvsConflictDelete}) || writer.postedStatementCount()+len(taken.requests) != posted {
+				t.Fatalf("the row: %+v, and %d statements went out", row, writer.postedStatementCount()+len(taken.requests)-posted)
+			}
+			if mine := writer.mine(t, queueId); !bytes.Equal(mine, body) {
+				t.Fatalf("it reads %q", mine)
+			}
+
+			restored := proto.Clone(deleted).(*protocol.AclRepo)
+			restored.Deletion.RestoredAt = 8
+			writer.world.config.repo = restored
+			writer.again(t, queueId)
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			writer.kept(t, 0)
+			if sent := writer.postedStatementCount() + len(taken.requests) - posted; sent != 1 || writer.test.client.QueueCount() != 0 {
+				t.Fatalf("sent again it went out %d times, and %d changes wait", sent, writer.test.client.QueueCount())
+			}
+		})
+	}
+}
+
 // A message whose copy the store refuses stays as a message that reads as it was written, without what the outbox puts before
 // it. Sent again it reaches the holder as the entry its sender signed, once. Where this device may no longer read the mailbox
 // without the store's record of it, nothing is read out here, and deleting it stays.

@@ -208,13 +208,18 @@ func (self *harnessGuestAnswers) takeBack(task *harnessGuestTask, before *harnes
 func (self *harnessGuestAnswers) ended(guest harnessGuest, text string, held string) error {
 	text = strings.TrimSpace(text)
 	if text != "" {
+		// secrets are looked for on both sides of the cleaning: a secret may hold a character that the cleaning takes
+		// out, and something hidden between its letters keeps it from being found until then
 		clean, err := self.redact(text)
+		if err == nil {
+			clean, err = self.redact(harnessShownText(clean))
+		}
 		if err != nil {
 			// without this device's secrets nothing can be cut out, so there is no answer
 			self.log.Warningf("[harness]an answer to a teammate wasn't kept: %v", err)
 			clean = ""
 		}
-		text = strings.TrimSpace(harnessShownText(clean))
+		text = strings.TrimSpace(clean)
 	}
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -268,9 +273,13 @@ func (self *Sidecar) redactedGuestAnswer(text string) (string, error) {
 	return string(clean), nil
 }
 
+// The most empty lines in a row that a shown text keeps.
+const harnessShownEmptyLines = 2
+
 // text with nothing in it that the person who reads it doesn't see: without the characters that an approval shows only by
-// their numbers (approvalUntrustedEscaped) but a line feed and a tab, with every blank as a plain one, and with none at a
-// line's end. Whoever writes a text for somebody else to pass on could hide another one in those.
+// their numbers (approvalUntrustedEscaped) but a line feed and a tab, with every blank as a plain one, with none at a
+// line's end, and with two empty lines in a row at most. Whoever writes a text for somebody else to pass on could hide
+// another one in those, or far below.
 func harnessShownText(text string) string {
 	lines := strings.Split(strings.Map(func(r rune) rune {
 		switch {
@@ -283,10 +292,16 @@ func harnessShownText(text string) string {
 		}
 		return r
 	}, strings.ToValidUTF8(text, "")), "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimRight(line, " \t")
+	shown, empty := lines[:0], 0
+	for _, line := range lines {
+		if line = strings.TrimRight(line, " \t"); line != "" {
+			empty = 0
+		} else if empty++; harnessShownEmptyLines < empty {
+			continue
+		}
+		shown = append(shown, line)
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(shown, "\n")
 }
 
 func (self *harnessGuestAnswers) now() time.Time {

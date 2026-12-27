@@ -3,15 +3,20 @@
 // What wakes a phone whose app is closed (§18.7, §16.6's phone row, §15.4; owner decisions 88, 573): evs hints a client
 // about a repo only while a lease of it stands, and a closed app has none but those it left. An app host calls
 // HoldWakeLeases once its Sidecar is online, in each wake, and once a day in the background, since a lease lasts 7 days
-// from its last renewal. It holds two, both made to outlive the app (EvsSubscribeArgs.Wakes):
+// from its last renewal. It holds these, each made to outlive the app (EvsSubscribeArgs.Wakes):
 //
 //	approvals  a/ on the main ref of the vault, where each request's notice stands, and the team record where this
 //	           device reads it (ApprovalPhone). Never the vault whole: each model call pushes to it
 //	mail       m/ on the main ref of the member's own mailbox: a message that another device filed. Never the mailbox
 //	           whole: a message that is read or moved elsewhere wakes nobody. A Community receiver wakes its paired
 //	           devices itself (mail_remote_wake.go), and needs none
+//	requests   where members ask each other for access (SidecarDirectorySettings.AccessRequests), the paths of the team
+//	           directory's notices that the open app holds too: the targets whose requests this device decides, and each
+//	           request of its own that may still be answered. They go with the approvals, since they are asked and
+//	           answered as those, and follow each request that is filed or answered while the app is open. The two others
+//	           don't wait for this one, nor for its error
 //
-// Every other lease of a phone ends with its client (evs_subscribe.go's wakes row), and these two as the device signs out
+// Every other lease of a phone ends with its client (evs_subscribe.go's wakes row), and these as the device signs out
 // of its network, before its client is removed (BeginLogout), and each as its person turns those notifications off on this
 // phone, or, for mail, those of every address of theirs on any device. What evs couldn't be asked to end by then wakes nobody: the
 // server drops the phone's push token with the client. It reads and leases alone: it
@@ -26,6 +31,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/urnetwork/connect"
 )
 
 // This Sidecar has no evs client to lease through: it isn't enrolled, or its store isn't open.
@@ -43,11 +51,13 @@ type WakeLeasesHeld struct {
 	Approvals *ApprovalPhoneResynced
 	// The member's mailbox is leased.
 	Mailbox bool
+	// How many paths of requests for access are leased; 0 while members can't ask for any.
+	RequestPathCount int
 	// Mail is wanted here, and the member has the notifications of every address of theirs off, so the mailbox isn't leased.
 	MailOff bool
 }
 
-// The lease of the mailbox, by the client it was made through.
+// The leases of the mailbox and of the requests for access, by the client they were made through.
 type sidecarWakeLeases struct {
 	// one call at a time
 	holdLock sync.Mutex
@@ -56,7 +66,14 @@ type sidecarWakeLeases struct {
 	leaser       *approvalPhoneEvsLeaser
 	mailboxId    Id
 	mailboxLease *EvsSubscription
+
+	directoryId Id
+	// by the paths of each
+	requestLeases map[string]*EvsSubscription
 }
+
+// How long the requests' leases may take to follow a request that was filed or answered in the open app: 1 min.
+const sidecarWakeFollowTimeout = time.Minute
 
 // What HoldWakeLeases keeps between its calls, made at the first.
 func (self *Sidecar) wakeLeasesState() *sidecarWakeLeases {
@@ -90,7 +107,7 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context, args *WakeLeasesArgs) (
 		leases.client, leases.leaser = client, newApprovalPhoneEvsLeaser(self.ctx, client)
 	}
 	held := &WakeLeasesHeld{}
-	var err, mailErr error
+	var err, mailErr, requestsErr error
 	if args.Approvals {
 		var phone *ApprovalPhone
 		if phone, err = self.BindApprovalPhone(&ApprovalPhoneArgs{Leaser: leases.leaser}); err == nil {
@@ -116,12 +133,20 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context, args *WakeLeasesArgs) (
 		mailErr = leases.holdMailbox(ctx, mailboxId)
 	}
 	held.Mailbox = leases.mailboxLease != nil
+	if args.Approvals && self.settings.Directory.AccessRequests {
+		requestsErr = leases.holdRequests(ctx, self)
+	} else {
+		leases.endRequests()
+	}
+	held.RequestPathCount = leases.requestPathCount()
 	if err == nil && mailErr == nil && (held.Approvals == nil || len(held.Approvals.Leased) == held.Approvals.LeasesWanted) {
 		// all that this device is to be woken by is held: what else an earlier process left goes, as after its member may
 		// approve nothing here any more
-		client.subscriber.endKept()
+		client.subscriber.endEach(func(state *evsSubscriptionState) bool {
+			return state.kept && (requestsErr == nil || !evsLeasesRequests(state))
+		})
 	}
-	return held, errors.Join(err, mailErr)
+	return held, errors.Join(err, mailErr, requestsErr)
 }
 
 // Whether state is the lease of a mailbox's messages. No approval's is: theirs are of a/, or of a whole repo.
@@ -129,12 +154,26 @@ func evsLeasesMailbox(state *evsSubscriptionState) bool {
 	return slices.Equal(state.paths, []string{mailMessageFamily})
 }
 
+// Whether state is the lease of requests for access: every path of it is a notice's or a target's.
+func evsLeasesRequests(state *evsSubscriptionState) bool {
+	return len(state.paths) != 0 && !slices.ContainsFunc(state.paths, func(path string) bool {
+		return !DirectoryLeasePathAllowed(path) && !DirectoryLeasePathAllowed(path+"/")
+	})
+}
+
 // Ends the leases that wake this device for requests, and what showed those to the person.
 func (self *sidecarWakeLeases) endApprovals(sidecar *Sidecar) {
 	if phone := sidecar.ApprovalPhone(); phone != nil {
 		phone.Close()
 	}
-	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && !evsLeasesMailbox(state) })
+	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool {
+		return state.wakes && !evsLeasesMailbox(state) && !evsLeasesRequests(state)
+	})
+}
+
+func (self *sidecarWakeLeases) endRequests() {
+	self.directoryId, self.requestLeases = Id{}, nil
+	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && evsLeasesRequests(state) })
 }
 
 // Ends the lease that wakes this device for mail.
@@ -156,6 +195,7 @@ func (self *sidecarWakeLeases) letGo(sidecar *Sidecar) {
 		phone.Close()
 	}
 	self.mailboxId, self.mailboxLease = Id{}, nil
+	self.directoryId, self.requestLeases = Id{}, nil
 }
 
 // The mailbox of this device's member, zero for none. An error is no word for none: the state isn't read yet.
@@ -188,6 +228,89 @@ func (self *sidecarWakeLeases) holdMailbox(ctx context.Context, mailboxId Id) er
 	}
 	self.mailboxId, self.mailboxLease = mailboxId, lease
 	return nil
+}
+
+// Leases the paths of the requests that this device is asked or waits for.
+func (self *sidecarWakeLeases) holdRequests(ctx context.Context, sidecar *Sidecar) error {
+	directory, err := sidecar.DirectoryClient()
+	if err != nil {
+		return err
+	}
+	directory.Requests().followWakePaths(func(context.Context) {
+		// not on the caller's time: a person's request waits for no lease
+		go connect.HandleError(func() { self.followRequests(sidecar) })
+	})
+	directoryId, paths, err := directory.Requests().wakePaths(ctx)
+	if err != nil {
+		// nobody knows better, so what stands goes on
+		return err
+	}
+	// a wake that is under way, and an open app, read what changed at once
+	return self.holdRequestPaths(ctx, directoryId, paths, directory.ViewSync)
+}
+
+// Holds what the requests call for now, while the app that asked for them runs: a request filed a moment before the app is
+// closed wakes it as any other. Nothing where they aren't held any more.
+func (self *sidecarWakeLeases) followRequests(sidecar *Sidecar) {
+	self.holdLock.Lock()
+	defer self.holdLock.Unlock()
+	if self.requestLeases == nil || self.client != sidecar.EvsClient() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(sidecar.ctx, sidecarWakeFollowTimeout)
+	defer cancel()
+	if err := self.holdRequests(ctx, sidecar); err != nil && ctx.Err() == nil {
+		sidecar.log.Infof("[wake]the leases of the requests for access stay as they were: %s", err)
+	}
+}
+
+// Leases paths on directoryId's notices, and then ends the leases of others, so that evs holds what stays wanted throughout.
+func (self *sidecarWakeLeases) holdRequestPaths(ctx context.Context, directoryId Id, paths []string, changed func()) error {
+	if len(paths) == 0 || directoryId != self.directoryId {
+		// the kept ones of an earlier process are taken over, or end with it
+		for _, lease := range self.requestLeases {
+			lease.Close()
+		}
+		self.directoryId, self.requestLeases = directoryId, map[string]*EvsSubscription{}
+	}
+	wanted := map[string]bool{}
+	for chunk := range slices.Chunk(paths, max(1, self.client.settings.SubscribeMaxPrefixCount)) {
+		names := []string{}
+		for _, path := range chunk {
+			names = append(names, strings.TrimSuffix(path, "/"))
+		}
+		key := strings.Join(names, "\n")
+		wanted[key] = true
+		if self.requestLeases[key] != nil {
+			// the client's rounds renew it
+			continue
+		}
+		lease, err := self.client.Repo(directoryId).Subscribe(ctx, &EvsSubscribeArgs{
+			RefName: DirectoryCardsRefName(),
+			Paths:   names,
+			Wakes:   true,
+			Changes: func(*EvsRepoChange) { changed() },
+		})
+		if err != nil {
+			return err
+		}
+		self.requestLeases[key] = lease
+	}
+	for key, lease := range self.requestLeases {
+		if !wanted[key] {
+			lease.Close()
+			delete(self.requestLeases, key)
+		}
+	}
+	return nil
+}
+
+func (self *sidecarWakeLeases) requestPathCount() int {
+	count := 0
+	for key := range self.requestLeases {
+		count += 1 + strings.Count(key, "\n")
+	}
+	return count
 }
 
 // ApprovalPhoneLeaser over an EvsClient's subscriptions, each made to wake the closed app.
