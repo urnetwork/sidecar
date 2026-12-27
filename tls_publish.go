@@ -307,6 +307,8 @@ type tlsPublisher struct {
 	refiles *GrantActionKeeper[tlsRefileActionKey]
 	// told of what lasts over a start; set before the first publish, nil for nobody
 	keeper tlsPublishKeeper
+	// on an agents' enclave, what its names are held to; set before the first publish, nil elsewhere
+	container *TlsPublishContainer
 
 	// one link is made at a time, so that the last one made is the one kept; taken before stateLock
 	linkLock sync.Mutex
@@ -688,6 +690,9 @@ func (self *tlsPublisher) settle(name string, publish *tlsPublish) {
 func (self *tlsPublisher) plan(ctx context.Context, settings *TlsPublishSettings) (*tlsPublishPlan, []string, error) {
 	plan, err := newTlsPublishPlan(settings)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := self.container.hold(plan); err != nil {
 		return nil, nil, err
 	}
 	if _, _, err := self.backend.identity(); err != nil {
@@ -1139,6 +1144,8 @@ type TlsPublishArgs struct {
 	// (AclGrantFiler.awaitGrant): a ConfigClient, whose follower installs each state in Grants' engine before WaitFor
 	// answers. nil reads the Sidecar's standing config follower's client.
 	Config TlsPublishConfig
+	// On an agents' enclave, the container whose ports alone get a name. nil on every other computer.
+	Container *TlsPublishContainer
 }
 
 // What a publish waits on for its grant to reach this device's engine: the config every grant-backed action's use
