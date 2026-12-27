@@ -79,7 +79,7 @@ func (self *daemonStorageJobs) homeMethods() []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				if _, err := daemonStorageEngine(call.Sidecar); err != nil {
+				if _, err := storageJobEngine(call.Sidecar); err != nil {
 					return nil, err
 				}
 				migrationId, err := ParseId(params.Migration)
@@ -99,7 +99,7 @@ func (self *daemonStorageJobs) lookHome(ctx context.Context, running *Sidecar, d
 	default:
 		return nil, errDaemonStorageParams
 	}
-	if _, err := daemonStorageEngine(running); err != nil {
+	if _, err := storageJobEngine(running); err != nil {
 		return nil, err
 	}
 	look, err := running.StorageMoves().LookFor(ctx, direction)
@@ -115,10 +115,10 @@ func (self *daemonStorageJobs) lookHome(ctx context.Context, running *Sidecar, d
 	reply := &DaemonStorageLookHomeReply{
 		Blocked: look.Blocked, BlockedName: look.BlockedName, NeedByteCount: look.NeedByteCount, NeedsSecond: look.NeedsSecond,
 	}
-	reply.Migration = newDaemonStorageMigration(&SidecarMigration{
+	reply.Migration = newDaemonStorageMigration(&StorageMigrationJobState{Migration: &SidecarMigration{
 		MigrationId: look.MigrationId, State: SidecarMigrationPending, Source: look.Source, Repos: look.Repos,
 		ByteCount: look.ByteCount, RoomByteCount: -1, Estimate: look.Estimate, Whole: true,
-	}, daemonStorageDriver(running), nil)
+	}}, daemonStorageDriver(running))
 	reply.Migration.Direction, reply.Migration.RepoCount = string(look.Direction), len(look.Repos)
 	for _, place := range look.Places {
 		row := &DaemonStoragePlace{
@@ -163,7 +163,8 @@ func (self *daemonStorageJobs) homeReply(running *Sidecar, migration *SidecarMig
 		// taken back: no record is left to show
 		return &DaemonStorageMigrateReply{}, nil
 	}
-	reply, err := self.migrateReply(running, migration, err)
+	state, err := self.answer(running, migration, err)
+	reply, err := daemonStorageMigrateReply(running, state, err)
 	if err == nil && reply.Migration != nil {
 		self.showHome(running, migration, reply.Migration)
 	}
