@@ -552,7 +552,8 @@ func (self *enclaveRoomHost) status(ctx context.Context, target EnclaveLifecycle
 	if never && len(standing) != 0 || !never && (!admitted || admission.EnclaveTagId != EnclaveIdTagAtom(target.EnclaveId)) {
 		return none, nil
 	}
-	status := EnclaveRemovalStatus{Known: true, Revoked: len(standing) == 0}
+	// the network's mail indexer is out of the log once its designation is too
+	status := EnclaveRemovalStatus{Known: true, Revoked: len(standing) == 0 && (admission.Agents || !state.enclaveIndexerNamed(target.EnclaveId))}
 	view, err := self.client.Get(ctx, target.EnclaveId)
 	switch {
 	case enclaveRoomUnknown(err):
@@ -602,7 +603,8 @@ func (self *enclaveRoomHost) status(ctx context.Context, target EnclaveLifecycle
 }
 
 // The removal's revocation, on the person's approved removal: every incarnation of the enclave that still stands, each by
-// this device's own signed act. A guest that was admitted after its enclave's removal is revoked without an effect's key.
+// this device's own signed act, and for a mail indexer the end of its designation. A guest that was admitted after its
+// enclave's removal is revoked without an effect's key.
 func (self *enclaveRoomHost) revoke(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
 	if len(effectKey) != 0 && len(effectKey) != sha256.Size {
 		return ErrSidecarGateDenied
@@ -620,7 +622,7 @@ func (self *enclaveRoomHost) revoke(ctx context.Context, target EnclaveLifecycle
 			return err
 		}
 	}
-	return nil
+	return self.device.retireEnclaveIndexer(ctx, target.EnclaveId)
 }
 
 // The revocation of a room that ended without signing its own. The broker's machine is gone the moment it stops, so a

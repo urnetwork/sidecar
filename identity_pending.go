@@ -242,6 +242,11 @@ func (self *sidecarPendingStatement) endsAtLimit(apiErr *SidecarApiError) bool {
 	if apiErr.QuotaRefusal == nil || apiErr.QuotaRefusal.LimitKey != AclTlsEndpointsLimitKey {
 		return false
 	}
+	return self.activatesGrant()
+}
+
+// Whether the statement activates a grant.
+func (self *sidecarPendingStatement) activatesGrant() bool {
 	signed := &bridge.Signed{}
 	return proto.Unmarshal(self.signed, signed) == nil && bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_GRANT_ACTIVATE
 }
@@ -898,6 +903,27 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 			return fmt.Errorf("%w: a revocation is still pending: %w", ErrSidecarActPending, postErr)
 		}
 		return fmt.Errorf("%w: a revocation is still pending", ErrSidecarActPending)
+	}
+	return nil
+}
+
+// Where a grant's activation that this device signed is still pending, posts what is pending again, then answers an error
+// while one still is. After nil a grant of this device's that its log doesn't have won't come any more.
+func (self *Sidecar) postPendingGrants(ctx context.Context) error {
+	activates := func() (bool, error) {
+		pendings, err := self.pendingStatements()
+		return slices.ContainsFunc(pendings, (*sidecarPendingStatement).activatesGrant), err
+	}
+	if pending, err := activates(); err != nil || !pending {
+		return err
+	}
+	postErr := self.PostPendingStatements(ctx)
+	pending, err := activates()
+	if err != nil {
+		return err
+	}
+	if pending {
+		return errors.Join(fmt.Errorf("%w: a grant's activation is still pending", ErrSidecarActPending), postErr)
 	}
 	return nil
 }

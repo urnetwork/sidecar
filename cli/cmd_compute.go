@@ -578,7 +578,10 @@ func (self *urComputeSale) signedInCheckout(options docopt.Opts, networkId sidec
 		if err != nil {
 			return nil, err
 		}
-		body, err := urComputeActSignedIn(ctx, cli, options, command, nil)
+		body, err := urComputeActSignedIn(ctx, cli, options, networkId, command, nil)
+		if lost := (*urComputeActLostError)(nil); self.args.Tier != 0 && errors.As(err, &lost) {
+			return nil, urComputePlanAnswerLost(lost.err)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -660,7 +663,7 @@ func runUrComputeRedeem(ctx context.Context, cli *urCli, options docopt.Opts) er
 		if err != nil {
 			return err
 		}
-		body, err := urComputeActSignedIn(ctx, cli, options, command, http.Header{sidecar.ComputePromoOpeningHeader: []string{opening}})
+		body, err := urComputeActSignedIn(ctx, cli, options, *networkId, command, http.Header{sidecar.ComputePromoOpeningHeader: []string{opening}})
 		if err != nil {
 			return err
 		}
@@ -808,7 +811,7 @@ func runUrComputeRefund(ctx context.Context, cli *urCli, options docopt.Opts) er
 		if err != nil {
 			return err
 		}
-		body, err := urComputeActSignedIn(ctx, cli, options, command, nil)
+		body, err := urComputeActSignedIn(ctx, cli, options, *networkId, command, nil)
 		if err != nil {
 			return err
 		}

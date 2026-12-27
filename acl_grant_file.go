@@ -523,6 +523,10 @@ func (self *aclGrantEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 			// past the plan's limit: the statement is dropped, so nothing of it can land
 			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
+		if errors.Is(err, ErrSidecarActPending) {
+			// it is posted again until it lands, so its caller learns which grant that is
+			return nil, &AclGrantUnconfirmedError{GrantId: bytes.Clone(grantId[:]), Err: err}
+		}
 		return nil, err
 	}
 	if self.confirm != nil {

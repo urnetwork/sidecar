@@ -27,7 +27,8 @@
 // A request whose newest decision for this action denies, or that an approver cancelled, refuses rather than filing
 // again, so a person's no stops the agent instead of asking again, and so does one for the template an action asks. What
 // the person pressed themselves is the exception (owner decision 1482; person_start.go): their no ends that request, it
-// answers the press that waited on it, and their next press files a new request.
+// answers the press that waited on it, and their next press files a new request. An act that the person took back passes
+// 2 to 4 only by a yes to it alone given since (owner decision 1562; record_gate_taken_back.go).
 // An action whose request expired with no use reserved files a new one. A retry of an action whose use is done or
 // not_done answers that outcome, the effect not run again (AU4).
 //
@@ -249,8 +250,16 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 		})
 	}
 
+	// what the person took back is done again only by a yes to this very act given since (record_gate_taken_back.go)
+	action.takenBack = nil
+	if !isTemplate && completion == nil {
+		if action.takenBack = approvalTakenBackOf(ctx, action, now); action.takenBack != nil {
+			template = nil
+		}
+	}
+
 	// 2: a standing grant, in an untainted run alone, for an action that is no template and may repeat nothing
-	if action.earlier == nil && !action.asksPerson && !tainted && !isTemplate && !self.scheduled(ctx, action) && self.standingCovers(action, stored, now) {
+	if action.earlier == nil && !action.asksPerson && action.takenBack == nil && !tainted && !isTemplate && !self.scheduled(ctx, action) && self.standingCovers(action, stored, now) {
 		if action.mayReserve != nil && !action.mayReserve(Id{}) {
 			return ErrApprovalRefused
 		}
@@ -286,8 +295,10 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 		if self.inbox.completionOnly(approvalId) {
 			return ErrApprovalRefused
 		}
-		found = true
-	} else {
+		// one in hand from before the person took the act back leaves it to a newer one
+		found = self.inbox.letsGo(action.takenBack, stored, approvalId)
+	}
+	if !found {
 		approvalId, found, err = self.candidate(ctx, stored, action, tainted, now, over)
 		if err != nil {
 			return err
@@ -365,6 +376,12 @@ func approvalActionTemplate(action *SidecarAction, stored *StoredCanonicalAction
 // What step 4 files for action: the template it asks for in its place, a copy of it naming the template, which the
 // router holds to the uses asked; else the action itself.
 func approvalFiledAction(action *SidecarAction, stored *StoredCanonicalAction, template *StoredCanonicalAction) (*SidecarAction, *StoredCanonicalAction) {
+	if action.takenBack != nil {
+		// asked for alone, whatever template the action names beside it
+		filed := *action
+		filed.Template, filed.Uses, filed.Outcome = nil, 0, nil
+		return &filed, stored
+	}
 	if template == nil {
 		return action, stored
 	}
@@ -411,7 +428,7 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 	}
 	scheduled := self.scheduled(ctx, action)
 	// what may already have been done is the person's to decide
-	asksPerson := action.earlier != nil || action.asksPerson || action.readerTarget
+	asksPerson := action.earlier != nil || action.asksPerson || action.takenBack != nil || action.readerTarget
 	if scheduled && !asksPerson && !tainted && template == nil {
 		if id, decided, err := self.standingRequest(ctx, action, stored, answered); errors.Is(err, errApprovalAnswered) {
 			return answeredId, nil
@@ -500,8 +517,11 @@ func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonical
 		}
 		// an approval given without a word of what may already have been done spends nothing here, while a refusal still counts
 		answersEarlier := approvalAnswersEarlier(sidecarAction, candidate.request, self.args.SidecarId)
+		letsGo := sidecarAction.takenBack.letsGo(action, candidate.request, state)
 		if answersEarlier && state.FindReserve(actionId[:]) != nil {
-			if self.answersAgain(ctx, sidecarAction, approvalId, actionId, state, now) {
+			// an older use of what the person took back only says what it did, and is not completed any more
+			outcome := state.Outcome(actionId[:])
+			if (letsGo || outcome != nil && outcome.State.final()) && self.answersAgain(ctx, sidecarAction, approvalId, actionId, state, now) {
 				return approvalId, true, nil
 			}
 			over[approvalId] = true
@@ -514,7 +534,7 @@ func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonical
 			passed = passed || taintMatch && !decidedTaintMatch && bytesEqualAction(candidate.request.Action, action)
 			continue
 		}
-		if answersEarlier && !over[approvalId] && approvalUsable(state, logCancelled, now) && !self.inbox.lapsedInUse(state, candidate.request, now) {
+		if answersEarlier && letsGo && !over[approvalId] && approvalUsable(state, logCancelled, now) && !self.inbox.lapsedInUse(state, candidate.request, now) {
 			approved = append(approved, approvalId)
 			if taintMatch {
 				approvedTaintMatch = append(approvedTaintMatch, approvalId)

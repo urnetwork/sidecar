@@ -31,6 +31,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -128,10 +129,22 @@ type DaemonTlsStatusParams struct {
 // tls.status's reply: this device's publishes on the network, its certificates and its CT watch.
 type DaemonTlsStatusReply struct {
 	Publishes []*DaemonTlsPublishStatus `json:"publishes"`
+	// The names that were open before ur started again and can't be opened yet, an app's too.
+	Waiting []*DaemonTlsWaitingStatus `json:"waiting,omitempty"`
 	// The certificates this device holds: ids, states and validity, public values only.
 	Certificates []*DaemonTlsCertificateStatus `json:"certificates"`
 	// "CT watch degraded" (D-TLS-8).
 	CtWatchDegraded bool `json:"ct_watch_degraded"`
+}
+
+// A name that waits to open again.
+type DaemonTlsWaitingStatus struct {
+	// The whole name.
+	ServerName string `json:"server_name"`
+	// The port here.
+	Port int `json:"port"`
+	// A TlsNameWaits* id.
+	Waits string `json:"waits"`
 }
 
 // One certificate this device holds.
@@ -190,6 +203,12 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 				if err := decodeDaemonSocketParams(call, params); err != nil {
 					return nil, err
 				}
+				expires := time.Duration(params.ExpiresMs) * time.Millisecond
+				if longest := time.Duration(aclRequestMaxExpiryMs) * time.Millisecond; longest < expires && !personStartsKind(ctx, SidecarActionPublish) {
+					// an agent's shell says nothing of its run, so what isn't known to be the person's is held as an agent's is
+					return nil, fmt.Errorf("%w: only the person at this computer can publish a name for longer than %d days",
+						ErrTlsPublishInvalid, int(longest/(24*time.Hour)))
+				}
 				settings := &TlsSignInPublishSettings{
 					Publish: &TlsPublishSettings{
 						Host:          params.Host,
@@ -201,7 +220,8 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 						Tcp:           params.Tcp,
 						Alpn:          params.Alpn,
 						ProxyProtocol: params.ProxyProtocol,
-						Expires:       time.Duration(params.ExpiresMs) * time.Millisecond,
+						Expires:       expires,
+						stays:         true,
 					},
 					Routes:  params.Routes,
 					Invites: params.Invites,
@@ -215,6 +235,9 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 					return nil, err
 				}
 				result, err := tlsPublishSignIn(ctx, signIn(call), publish, settings)
+				if errors.Is(err, ErrTlsPublishPublished) && call.Sidecar.tlsComponent().given.waitsFor(params.Host, params.Port) {
+					return nil, fmt.Errorf("%w before ur started again, and it waits to open: ur bridge public-tls --status says why, and --stop ends it", err)
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -262,6 +285,13 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 				local := signIn(call).local()
 				for _, publish := range call.Sidecar.TlsPublishes() {
 					reply.Publishes = append(reply.Publishes, newDaemonTlsPublishStatusWithRules(publish, local))
+				}
+				if names, err := call.Sidecar.givenNames(); err == nil {
+					for _, name := range names.list().Names {
+						if name.State == TlsNameWaiting {
+							reply.Waiting = append(reply.Waiting, &DaemonTlsWaitingStatus{ServerName: name.Host, Port: name.Port, Waits: name.Waits})
+						}
+					}
 				}
 				for _, certificate := range call.Sidecar.TlsCertificates() {
 					reply.Certificates = append(reply.Certificates, &DaemonTlsCertificateStatus{

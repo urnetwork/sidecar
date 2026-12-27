@@ -15,6 +15,21 @@ func newTlsNames(ctx context.Context, publisher *tlsPublisher, manager *TlsCertM
 // Nothing to end.
 func (self *tlsNames) close() {}
 
+// Ends publisher's own publication: none waits here.
+func (self *tlsNames) unpublish(ctx context.Context, publisher *tlsPublisher, host string, port int, origin SidecarActOrigin) error {
+	return publisher.unpublish(ctx, host, port, origin)
+}
+
+// None waits.
+func (self *tlsNames) waitsFor(host string, port int) bool {
+	return false
+}
+
+// None waits.
+func (self *tlsNames) waits() bool {
+	return false
+}
+
 // settings as they came: no name of a port is there to ask a person for.
 func (self *tlsNames) asking(ctx context.Context, settings *TlsRefileSettings) (*TlsRefileSettings, error) {
 	return settings, nil

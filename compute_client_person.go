@@ -9,9 +9,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 )
@@ -116,6 +118,40 @@ func (self *ComputePersonClient) Invoice(ctx context.Context, usd int64, asset s
 		return nil, err
 	}
 	return ReadComputeInvoice(answer, asset, quantity)
+}
+
+// Carries the core's api client's requests by a person's send, which alone adds the sign-in: the client's bearer stays here.
+type computePersonTransport struct {
+	send ComputePersonSend
+}
+
+func (self *computePersonTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	var body []byte
+	if request.Body != nil {
+		defer request.Body.Close()
+		var err error
+		if body, err = io.ReadAll(request.Body); err != nil {
+			return nil, err
+		}
+	}
+	status, answer, err := self.send(request.Context(), request.Method, request.URL.RequestURI(), body)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(answer)), ContentLength: int64(len(answer)), Request: request}, nil
+}
+
+// The core's api client as this person, so an answer is held to what it is on a device.
+func (self *ComputePersonClient) api() (*SidecarApi, error) {
+	settings := DefaultSidecarSettings()
+	settings.Compute = self.settings
+	api, err := newSidecarApi(settings, &computePersonTransport{send: self.send}, nil)
+	if err != nil {
+		return nil, err
+	}
+	// the client sends nothing without one
+	api.byJwt = "the person's own sign-in"
+	return api, nil
 }
 
 // Why no plan is sold to the one who read these plans, nil where one may be.

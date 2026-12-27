@@ -1591,7 +1591,8 @@ paths:
   /network/config/release:
     post:
       x-internal: true
-      tags: [Network]
+      tags:
+        - Storage
       summary: Stop the hosted authorization log for a store that takes it over
       description: |
         The hosted store of a network whose plan keeps its store on its own
@@ -5164,8 +5165,8 @@ paths:
     servers:
       - url: https://gkm.bringyour.com
     get:
-      x-internal: true
-      tags: [Other]
+      tags:
+        - Keys
       summary: Read a moving repo's gkm objects
       description: |
         The source's side of a store migration's copy, for a mover that does not
@@ -5221,16 +5222,16 @@ paths:
         "400":
           description: A malformed query, or a key or prefix that is not the repo's.
         "403":
-          description: >
+          description: |
             Out of scope, the repo is not moving under this migration, or the
             group is not the repo's.
         "404":
           description: The repo or the object is missing.
         "503":
           description: |
-            gkm cannot answer now, or a write admitted before the repo stopped
-            may still land. No body. The same request goes again after
-            `Retry-After`.
+            gkm cannot answer now: its gate is closed to the token's network, it
+            is draining, or a write admitted before the repo stopped may still
+            land. No body. The same request goes again after `Retry-After`.
           headers:
             Retry-After:
               $ref: "#/components/headers/GkmRetryAfter"
@@ -9112,13 +9113,17 @@ paths:
         §9.10): every charge to an Owner, Billing admin, Admin, Network
         admin, IT admin or Auditor, and a Member only the charges whose
         stored member is theirs, from a person's surface (an untagged member
-        device's sidecar or the network's credential).
+        device's sidecar or the network's credential). On a network that
+        keeps its own storage, every charge to its owner's sign-in and to a
+        device which that sign-in brought; never to a device that an auth
+        key or an API key brought, a tagged or ephemeral one, or a sidecar's
+        own child.
 
-        On Community, where api knows no device of the network, a sidecar's
-        token is refused and the network's credential reads this, or its
-        owner's one-command admin token with the `all` scope, once (`ur`
-        presents it). An admin token takes no query: its JSON body names
-        `network` and the query's fields, as strings.
+        There the token of any other device is refused, and the network's
+        credential reads this, or its owner's one-command admin token with
+        the `all` scope, once (`ur` presents it). An admin token takes no
+        query: its JSON body names `network` and the query's fields, as
+        strings.
       operationId: computeCharges
       security:
         - BearerAuth: []
@@ -9412,10 +9417,11 @@ paths:
         credential, and then to the callers `GET /compute/charges` refuses.
 
         On Community, and on a Pro network whose log is on its own devices,
-        where api knows no device of the network, only its owner's own sign-in
-        reads this: signed in, or once by the one-command
-        admin token `ur` presents with the `all` scope, which takes no query;
-        its JSON body names `network` and the query's fields, as strings.
+        only its owner's own sign-in reads this, no API key, and each device
+        that `GET /compute/charges` answers there: signed in, or once by the
+        one-command admin token `ur` presents with the `all` scope, which
+        takes no query; its JSON body names `network` and the query's fields,
+        as strings.
       operationId: computeSpend
       security:
         - BearerAuth: []
