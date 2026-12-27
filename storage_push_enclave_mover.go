@@ -40,6 +40,9 @@ func (self *storageHomeMover) goOnPushedElsewhere(ctx context.Context, engine *S
 	if err != nil {
 		return errors.Join(ErrStorageMoveAway, err)
 	}
+	if self.sidecar.storageMoveOvertaken(migration, home.intoStart) {
+		return self.endOvertaken(engine, migration)
+	}
 	inUse, initialized := self.sidecar.storageJoinInUse()
 	if initialized && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && home.intoStart(state, *inUse.HolderId) {
 		migration.State, home.Stage, home.Committed = SidecarMigrationDone, StorageHomeStageClear, true

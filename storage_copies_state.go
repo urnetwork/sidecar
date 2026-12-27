@@ -128,6 +128,8 @@ type storageCopiesRecord struct {
 	Take  *storageTake      `json:"take,omitempty"`
 	Drive *storageTakeDrive `json:"drive,omitempty"`
 	Part  *storageTakePart  `json:"part,omitempty"`
+	// the enclaves that were said to be gone on this device (storage_take_left.go)
+	GoneTagIds []Id `json:"gone_tag_ids,omitempty"`
 }
 
 // One Sidecar's copies.
@@ -150,6 +152,9 @@ type storageCopies struct {
 	record    *storageCopiesRecord
 	// what this device says of its own copy, nil until the copy was read once
 	own *storageCopyAnswer
+	// what it has of the storage that it gave away, nil for none, as it was read last
+	left       *storageCopyAnswer
+	leftReadAt time.Time
 	// ends the pass or the check that runs, nil for none
 	stop context.CancelFunc
 	// when the next pass is due, and the wait after one that failed
@@ -165,7 +170,8 @@ type storageCopies struct {
 	askedAt      time.Time
 	askedOtherAt time.Time
 	// a test's own questions and disk, nil in production
-	ask func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error)
+	ask        func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error)
+	endSignIns func(ctx context.Context, signInIds []Id) error
 }
 
 // This Sidecar's copies, made at first use.
@@ -362,6 +368,7 @@ func (self *storageCopiesRecord) clone() *storageCopiesRecord {
 		copied.Heard[key] = &kept
 	}
 	copied.Take, copied.Drive, copied.Part = self.Take.clone(), self.Drive.clone(), self.Part.clone()
+	copied.GoneTagIds = slices.Clone(self.GoneTagIds)
 	return &copied
 }
 
@@ -917,6 +924,7 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 	}
 	holder := state.SidecarRow(holderId)
 	page.HolderRemoved = holder == nil || holder.GetRevokedAt() != 0
+	page.HolderLocked = page.AwaySinceMs != 0 && !storageHolderGivenUp(record, state, holderId, now)
 	if page.TakeOver == StorageTakeOverWaits {
 		page.OldSignOut = self.takenOverSignOut(ctx, state, identity.SidecarId, record.Drive.Ask.HolderId)
 	}
@@ -929,6 +937,7 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 	if authority, ok := self.authority().(SidecarClientNameAuthority); ok {
 		names = authority.ClientNames()
 	}
+	askedSoon := slices.Clone(designated)
 	for _, sidecarId := range state.SidecarIds() {
 		isDesignated := slices.Contains(designated, sidecarId)
 		answer, heardAtMs := self.storageCopyAnswerOf(record, identity.SidecarId, sidecarId)
@@ -942,11 +951,16 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 		if row.ThisDevice {
 			row.HeardAtMs = now.UnixMilli()
 		}
-		self.fillStorageCopyRow(row, answer, state, isDesignated)
-		row.CanAdd = owner && sidecarId != holderId && !isDesignated && answer != nil && answer.Keeps && !answer.leaves()
+		// the storage from before a move takes the holder's place by the same yes as a copy, and nobody named it
+		takes := isDesignated || answer.left()
+		if takes && !isDesignated {
+			askedSoon = append(askedSoon, sidecarId)
+		}
+		self.fillStorageCopyRow(row, answer, state, takes)
+		row.CanAdd = owner && sidecarId != holderId && !takes && answer != nil && answer.Keeps && !answer.leaves()
 		row.CanRemove = owner && isDesignated
 		row.CanDelete = row.ThisDevice && row.State == StorageCopyAhead && self.mayDeleteStorageCopy(record, sidecarId)
-		row.CanTakeOver = owner && isDesignated && row.MissingKnown && self.storageHolderLost(page) &&
+		row.CanTakeOver = owner && takes && row.MissingKnown && self.storageHolderLost(page) &&
 			now.Sub(time.UnixMilli(row.HeardAtMs)) <= self.storageCopies().settings.HeardTime && page.TakeOver == StorageTakeOverNone
 		page.Copies = append(page.Copies, row)
 	}
@@ -954,7 +968,7 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 		return cmp.Or(cmp.Compare(a.Name, b.Name), a.SidecarId.Cmp(b.SidecarId))
 	})
 	if owner {
-		self.askStorageCopies(state, designated)
+		self.askStorageCopies(state, askedSoon)
 	}
 	if slices.ContainsFunc(page.Copies, func(row *StorageCopy) bool { return row.CanTakeOver }) {
 		page.OldSignOut = self.takenOverSignOut(ctx, state, identity.SidecarId, holderId)
@@ -964,7 +978,7 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 
 // Whether the holder is one that a person may give up: removed from the network, or silent for a while.
 func (self *Sidecar) storageHolderLost(page *StorageCopies) bool {
-	return !page.HolderThis && (page.HolderRemoved ||
+	return !page.HolderThis && !page.HolderLocked && (page.HolderRemoved ||
 		page.AwaySinceMs != 0 && self.storageCopies().settings.SilentTime <= self.clock.Now().Sub(time.UnixMilli(page.AwaySinceMs)))
 }
 
@@ -1044,11 +1058,14 @@ func storageCopyMissing(state *ConfigState, answer *storageCopyAnswer) ([]Id, bo
 	return missing, true
 }
 
-// Names what a person was shown of a copy: what it holds, as of when, and each repository it lacks.
+// Names what a person was shown of a copy: what it holds, as of when, and each repository it lacks. A storage from before a
+// move, all of it open, is as of now.
 func storageCopyMissingMark(answer *storageCopyAnswer, missing []Id) string {
 	hash := sha256.New()
 	hash.Write(answer.ContentSha256)
-	hash.Write(binary.BigEndian.AppendUint64(nil, uint64(answer.CurrentAtMs)))
+	if !answer.left() {
+		hash.Write(binary.BigEndian.AppendUint64(nil, uint64(answer.CurrentAtMs)))
+	}
 	for _, repoId := range missing {
 		hash.Write(repoId[:])
 	}

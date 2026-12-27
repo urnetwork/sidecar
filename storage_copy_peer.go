@@ -198,6 +198,10 @@ func (self *Sidecar) ownStorageCopyAnswer(record *storageCopiesRecord) *storageC
 		// named, and not read since this start
 		answer.State = StorageCopyAsked
 	}
+	if left := self.storageLeftNow(); left != nil && self.storageLeftIsMore(left, own) {
+		copied := *left
+		answer = &copied
+	}
 	if follower := self.ConfigFollower(); answer.State != StorageCopyNone && follower != nil && follower.Client() != nil {
 		state := follower.Client().State()
 		answer.LogVersion = state.Pin().GetVersion()

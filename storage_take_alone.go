@@ -5,7 +5,8 @@
 //
 //	served   a device that lists the network's log, serves it and is named by it has taken it over already. The asking device
 //	         looks before its person signs, and the copy's device before its log takes anything
-//	asked    the copy's device then asks each other device that is named for a copy. It kept its own yes before (storage.copies),
+//	asked    the copy's device then asks each other device that is named for a copy, or had the storage before
+//	         (storage_take_left.go). It kept its own yes before (storage.copies),
 //	         so of two that ask, at least one hears of the other. One that is past this step goes first, and of two that
 //	         aren't the one whose yes has the smaller id
 //	again    a yes can come to another copy after this one asked it, and be past the question before this one said that it is.
@@ -99,7 +100,7 @@ func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTak
 	if taken {
 		return errStorageTakenAlready
 	}
-	designated, _ := self.storageCopyDevices(state)
+	designated := self.storageTakeRivals(state, inUse)
 	group, firstLock, first := sync.WaitGroup{}, sync.Mutex{}, false
 	turns := make(chan struct{}, storageCopyAskCount)
 	for _, sidecarId := range slices.DeleteFunc(designated, func(sidecarId Id) bool { return sidecarId == identity.SidecarId }) {
@@ -125,4 +126,31 @@ func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTak
 		return errStorageTakeSecond
 	}
 	return ctx.Err()
+}
+
+// The devices that could take the place of inUse's holder: those that are named for a copy, and those that had the storage
+// before, as far as this device knows them. One that never saw a move asks the first ones alone, and hears of the others as
+// they serve the log.
+func (self *Sidecar) storageTakeRivals(state *ConfigState, inUse StorageStoreRef) []Id {
+	rivals, _ := self.storageCopyDevices(state)
+	add := func(sidecarId Id) {
+		if sidecarId != *inUse.HolderId && !slices.Contains(rivals, sidecarId) && state.OwnersConsentedDevice(sidecarId, self.clock.Now()) {
+			rivals = append(rivals, sidecarId)
+		}
+	}
+	if record, err := self.storageStateRecord(); err == nil {
+		for _, left := range record.StoresLeft {
+			if left.Store.HolderId != nil && bytes.Equal(left.Store.GenesisSha256, inUse.GenesisSha256) {
+				add(*left.Store.HolderId)
+			}
+		}
+	}
+	if record, err := self.storageCopiesRecord(); err == nil {
+		for key, heard := range record.Heard {
+			if sidecarId, err := ParseId(key); err == nil && heard.Answer.left() {
+				add(sidecarId)
+			}
+		}
+	}
+	return rivals
 }

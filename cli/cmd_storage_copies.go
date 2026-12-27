@@ -118,6 +118,10 @@ func (self *urStorageCopies) list(ctx context.Context) error {
 	}
 	if page.TakeOver == sidecar.StorageTakeOverNone {
 		switch {
+		case page.HolderLocked:
+			for _, line := range urStorageCopiesLockedLines(page) {
+				self.cli.printf("%s\n", line)
+			}
 		case page.HolderRemoved:
 			self.cli.printf("It is no longer in your network. A full copy can take its place: ur storage copies use <device>\n")
 		case page.AwaySinceMs != 0:
@@ -126,6 +130,10 @@ func (self *urStorageCopies) list(ctx context.Context) error {
 	}
 	kept, others := []*sidecar.StorageCopy{}, []*sidecar.StorageCopy{}
 	for _, row := range page.Copies {
+		if row.State == sidecar.StorageCopyLeft {
+			self.cli.printf("%s  %s  %s\n", row.SidecarId, urStorageCopyName(row), urStorageCopyStateText(row))
+			continue
+		}
 		if row.State != sidecar.StorageCopyNone {
 			kept = append(kept, row)
 		} else if row.CanAdd {
@@ -169,11 +177,21 @@ func urStorageCopyStateText(row *sidecar.StorageCopy) string {
 		text = "holds changes that the storage in use doesn't have, so it stays as it is"
 	case sidecar.StorageCopyLeaving:
 		text = "being deleted"
+	case sidecar.StorageCopyLeft:
+		text = "has your storage from before it moved"
 	}
 	if 0 < row.UnreadCount {
 		text += fmt.Sprintf(". %s copied, since it can't read them", urStorageReposText(row.UnreadCount, "isn't", "aren't"))
 	}
 	return text
+}
+
+// That the storage's enclave may only be locked, and what helps.
+func urStorageCopiesLockedLines(page *sidecar.StorageCopies) []string {
+	return []string{
+		urStorageCopiesHolder(page) + " may only be locked, with everything on it. Unlock it: ur storage unlock",
+		"If it's gone for good, delete it on the device that made it, and use the copy there: ur storage copies use <device>",
+	}
 }
 
 // "1 repository isn't", "3 repositories aren't".
@@ -331,6 +349,9 @@ func (self *urStorageCopies) use(ctx context.Context, device string) error {
 	}
 	usable := slices.DeleteFunc(slices.Clone(page.Copies), func(row *sidecar.StorageCopy) bool { return !row.CanTakeOver })
 	if len(usable) == 0 {
+		if page.HolderLocked {
+			return errors.New(strings.Join(urStorageCopiesLockedLines(page), "\n"))
+		}
 		if !page.HolderRemoved && page.AwaySinceMs == 0 {
 			return fmt.Errorf("%s keeps your network's storage and answers, so no copy takes its place", urStorageCopiesHolder(page))
 		}

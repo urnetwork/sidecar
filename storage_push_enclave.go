@@ -129,7 +129,11 @@ func init() {
 		return sidecar.actOnPush(ctx, EnclaveIdTagAtom(enclaveId), &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveRestart, Opening: opening})
 	}
 	enclaveStoreGone = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) error {
-		return sidecar.actOnPush(ctx, EnclaveIdTagAtom(enclaveId), &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveGone})
+		tagId := EnclaveIdTagAtom(enclaveId)
+		if err := sidecar.noteEnclaveGone(tagId); err != nil {
+			return err
+		}
+		return sidecar.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveGone})
 	}
 }
 
@@ -266,8 +270,17 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 			migration.State, migration.Error = SidecarMigrationFailed, ErrStorageEnclaveBack.Error()
 		case StorageMigrateDriverEnclaveGone, StorageMigrateDriverEnclaveLost:
 			if migration.Home.Committed || enclave.ProvenId != nil {
-				// the storage was in it
-				return
+				// a mover that was cut off can have written both with the log still held here
+				held, err := sequencer.HeldFor(ctx, networkId)
+				if err != nil {
+					refused = err
+					return
+				}
+				if held == nil || held.MigrationId != migrationId {
+					// the storage was in it. What is still whole here takes its place by a yes of its own (storage_take_left.go)
+					return
+				}
+				// proven, and lost before this device's log had gone there: nothing has moved
 			}
 			if call.Method == StorageMigrateDriverEnclaveLost && self.clock.Now().Before(enclave.opensUntil(false)) {
 				refused = ErrStorageEnclaveOpens
@@ -275,6 +288,7 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 			}
 			// nothing can open its disk any more, or nobody can follow what does
 			enclave.Allowed, enclave.OpenIds, enclave.OpenUntilMs, enclave.Ready, enclave.Stopped = false, nil, 0, false, true
+			enclave.ProvenId, migration.Home.Committed = nil, false
 			migration.State, migration.Error = SidecarMigrationFailed, ErrStorageEnclaveGone.Error()
 		}
 	})

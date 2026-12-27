@@ -11,8 +11,11 @@
 //	ended   every such start's client is removed at our servers, which have to have said so. A disk that did open serves
 //	        nobody then, and nobody follows its log
 //	over    the device that moves the storage judges the time again by its own clock, and its log goes on
+//	proven  an enclave that has proven its restart is told apart by the log: where that is still held here nothing has moved,
+//	        and it goes on once that start's client is removed too. Where it went over, the storage was in it
 //
-// Nothing is lost by it: no folder is copied before the enclave has proven its restart, and a proven move isn't ended here.
+// Nothing is lost by it: no folder is copied before the enclave has proven its restart. What a move had closed by then opens
+// again by a yes of its own (storage_take_left.go).
 
 package sidecar
 
@@ -48,7 +51,11 @@ func init() {
 		return migration.pushedInto().opensUntil(migration.Home.Committed), nil
 	}
 	enclaveStoreLost = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) error {
-		return sidecar.losePush(ctx, EnclaveIdTagAtom(enclaveId))
+		tagId := EnclaveIdTagAtom(enclaveId)
+		if err := sidecar.losePush(ctx, tagId); err != nil {
+			return err
+		}
+		return sidecar.noteEnclaveGone(tagId)
 	}
 }
 
@@ -83,6 +90,22 @@ func (self *Sidecar) losePush(ctx context.Context, tagId Id) error {
 			return ErrStorageEnclaveOpens
 		}
 		if err := self.endEnclaveStarts(ctx, enclave.OpenIds); err != nil {
+			return err
+		}
+	} else if enclave.ProvenId != nil {
+		sequencer, networkId, err := self.pushedLog()
+		if err != nil {
+			return err
+		}
+		held, err := sequencer.HeldFor(ctx, networkId)
+		if err != nil {
+			return err
+		}
+		if held == nil || held.MigrationId != migration.MigrationId {
+			// it has the storage: who goes on with it, and that start's end, are the yes of a page of their own
+			return nil
+		}
+		if err := self.endEnclaveStarts(ctx, append(slices.Clone(enclave.OpenIds), *enclave.ProvenId)); err != nil {
 			return err
 		}
 	}

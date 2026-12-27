@@ -492,6 +492,9 @@ func (self *storageHomeMover) goOnElsewhere(ctx context.Context, engine *Storage
 		return self.goOnPushedElsewhere(ctx, engine, migration)
 	}
 	holderId := storageMigrateHolder(*migration.Destination)
+	if self.sidecar.storageMoveOvertaken(migration, func(_ *ConfigState, namedId Id) bool { return namedId == holderId }) {
+		return self.endOvertaken(engine, migration)
+	}
 	if inUse, initialized := self.sidecar.storageJoinInUse(); initialized && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && *inUse.HolderId == holderId {
 		migration.State, migration.Home.Stage, migration.Home.Committed = SidecarMigrationDone, StorageHomeStageClear, true
 		return engine.save(migration)
@@ -520,6 +523,12 @@ func (self *storageHomeMover) goOnElsewhere(ctx context.Context, engine *Storage
 		return fmt.Errorf("%w: the device that takes the storage", ErrStorageStoreUnreachable)
 	}
 	return nil
+}
+
+// Ends the record of a move whose new place was lost, with the storage gone on elsewhere: the person can put it away.
+func (self *storageHomeMover) endOvertaken(engine *StorageMigrationEngine, migration *SidecarMigration) error {
+	migration.Home.Committed = false
+	return errors.Join(fmt.Errorf("%w: its new place was lost, and another device has the storage", ErrStorageMoveUnnamed), engine.save(migration))
 }
 
 // Whether our servers haven't heard from the device for so long that it is off. A device that they don't name isn't

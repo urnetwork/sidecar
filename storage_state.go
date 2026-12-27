@@ -92,6 +92,9 @@ type StorageStateRecord struct {
 	// The network store this device held went whole to the device its log names: it stays open to give what is left of
 	// it and to say where it went, and it is no store in use (storage_migrate_whole_across.go).
 	StoreLeft bool `json:"store_left,omitempty"`
+	// One that this device gave went on here, since its new place was lost: storage.copies says what is still brought to it
+	// (storage_take_left.go).
+	StoreTakenAgain bool `json:"store_taken_again,omitempty"`
 	// The network store in use is this device's own island, become it in place for another device to take over
 	// (storage_give_island.go). An app's or a browser's opens its store by it before its log is read.
 	IslandGiven bool `json:"island_given,omitempty"`
