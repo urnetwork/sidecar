@@ -176,6 +176,9 @@ type StorageHomePlace struct {
 	Phone        bool
 	Browser      bool
 	Enclave      bool
+	// When an enclave's image is no longer allowed, ms since the epoch, where nothing brings its computer to a newer one:
+	// a storage that is still there then is lost for good. The person confirms that day (StorageHomeYes). 0 for no such day.
+	EndsMs int64
 	// Our servers, by way of this device: an enclave gives its storage to a device alone. ClientId is StorageHomeServersId.
 	Servers bool
 	// The move makes it an admin of repos that only the person's other devices administer, for good. The person is told

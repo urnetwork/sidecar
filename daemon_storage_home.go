@@ -39,6 +39,9 @@ type DaemonStoragePlace struct {
 	Phone    bool   `json:"phone,omitempty"`
 	Browser  bool   `json:"browser,omitempty"`
 	Enclave  bool   `json:"enclave,omitempty"`
+	// When a storage in that enclave closes for good, in unix milliseconds, 0 where its computer renews itself. The yes names
+	// it (DaemonStorageMigrateParams).
+	EndsMs int64 `json:"ends_ms,omitempty"`
 	// Our servers, by way of this device: ClientId is StorageHomeServersId.
 	Servers bool `json:"servers,omitempty"`
 	// The move makes it an admin of what only the person's other devices administer, for good.
@@ -130,7 +133,7 @@ func (self *daemonStorageJobs) lookHome(ctx context.Context, running *Sidecar, d
 	for _, place := range look.Places {
 		row := &DaemonStoragePlace{
 			ClientId: place.ClientId, Name: place.Name, This: place.This, Phone: place.Phone, Browser: place.Browser,
-			Enclave: place.Enclave, Servers: place.Servers, JoinsAdmins: place.JoinsAdmins, Stays: place.Stays, Blocked: place.Blocked,
+			Enclave: place.Enclave, EndsMs: place.EndsMs, Servers: place.Servers, JoinsAdmins: place.JoinsAdmins, Stays: place.Stays, Blocked: place.Blocked,
 		}
 		if !place.HeardAt.IsZero() {
 			row.HeardAtMs = place.HeardAt.UnixMilli()
@@ -141,7 +144,7 @@ func (self *daemonStorageJobs) lookHome(ctx context.Context, running *Sidecar, d
 }
 
 // storage.migrate of such a move: the yes to what was looked at and to the device named, or going on with one.
-func (self *daemonStorageJobs) homeOn(ctx context.Context, call *DaemonCall, moves *StorageMoves, migrationId Id, named string) (*DaemonStorageMigrateReply, error) {
+func (self *daemonStorageJobs) homeOn(ctx context.Context, call *DaemonCall, moves *StorageMoves, migrationId Id, named string, endsMs int64) (*DaemonStorageMigrateReply, error) {
 	origin := daemonStorageOrigin(call)
 	migration, err := moves.Resume(migrationId, origin)
 	if !errors.Is(err, ErrStorageMigrationUnknown) {
@@ -159,7 +162,7 @@ func (self *daemonStorageJobs) homeOn(ctx context.Context, call *DaemonCall, mov
 		err = nil
 	}
 	if err == nil {
-		migration, err = moves.StartAt(ctx, migrationId, placeId, origin, daemonStorageMoveCheck(ctx, call))
+		migration, err = moves.StartAt(ctx, migrationId, StorageHomeYes{PlaceId: placeId, EndsMs: endsMs}, origin, daemonStorageMoveCheck(ctx, call))
 	}
 	return self.homeReply(call.Sidecar, migration, err)
 }

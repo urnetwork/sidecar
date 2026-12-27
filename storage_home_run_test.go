@@ -131,18 +131,53 @@ func TestAStorageHomeYesIsToThePlaceThatWasShown(t *testing.T) {
 		"to no device of the two":   {migrationId: both.MigrationId, origin: SidecarActConfirmed},
 		"that nobody has confirmed": {migrationId: both.MigrationId, placeId: desk.ClientId, origin: SidecarActUnconfirmed},
 	} {
-		if _, err := moves.StartAt(t.Context(), yes.migrationId, yes.placeId, yes.origin, nil); err == nil || len(mover.agreed) != 0 {
+		if _, err := moves.StartAt(t.Context(), yes.migrationId, StorageHomeYes{PlaceId: yes.placeId}, yes.origin, nil); err == nil || len(mover.agreed) != 0 {
 			t.Fatalf("a yes %s: %v, agreed %v", name, err, mover.agreed)
 		}
 	}
-	migration, err := moves.StartAt(t.Context(), both.MigrationId, desk.ClientId, SidecarActConfirmed, nil)
+	migration, err := moves.StartAt(t.Context(), both.MigrationId, StorageHomeYes{PlaceId: desk.ClientId}, SidecarActConfirmed, nil)
 	if err != nil || migration.MigrationId != both.MigrationId || !slices.Equal(mover.agreed, []Id{desk.ClientId}) {
 		t.Fatalf("%+v, %v, agreed %v", migration, err, mover.agreed)
 	}
 	// while it runs, a yes to a later offer goes on with it
 	later := look(desk)
-	if again, err := moves.StartAt(t.Context(), later.MigrationId, desk.ClientId, SidecarActConfirmed, nil); err != nil || again.MigrationId != migration.MigrationId || len(mover.agreed) != 1 {
+	if again, err := moves.StartAt(t.Context(), later.MigrationId, StorageHomeYes{PlaceId: desk.ClientId}, SidecarActConfirmed, nil); err != nil || again.MigrationId != migration.MigrationId || len(mover.agreed) != 1 {
 		t.Fatalf("%+v, %v, agreed %v", again, err, mover.agreed)
+	}
+}
+
+// An enclave that its cloud brings to no newer image has a last day, and the yes names it as it was shown: none, or the day
+// before a newer rule, starts nothing, and an offer with another day is another offer.
+func TestAStorageHomeYesNamesTheEnclavesLastDay(t *testing.T) {
+	moves, mover, _ := newTestStorageHomes(t, nil)
+	enclaveId, day := NewId(), time.Now().Add(80*24*time.Hour).UnixMilli()
+	look := func(endsMs int64) *StorageHomeLook {
+		t.Helper()
+		mover.set(func() {
+			mover.look = &StorageHomeLook{Places: []*StorageHomePlace{{ClientId: enclaveId, Name: "cloud", Enclave: true, EndsMs: endsMs}}}
+		})
+		found, err := moves.LookFor(t.Context(), StorageHomeToDevice)
+		if err != nil || found == nil {
+			t.Fatalf("%+v, %v", found, err)
+		}
+		return found
+	}
+	before := look(day + 1)
+	shown := look(day)
+	if shown.MigrationId == before.MigrationId {
+		t.Fatal("an offer with another last day is the one before it")
+	}
+	for name, endsMs := range map[string]int64{"without the day": 0, "to another day": day + 1} {
+		_, err := moves.StartAt(t.Context(), shown.MigrationId, StorageHomeYes{PlaceId: enclaveId, EndsMs: endsMs}, SidecarActConfirmed, nil)
+		if !errors.Is(err, ErrStorageEnclaveEnds) || len(mover.agreed) != 0 {
+			t.Fatalf("a yes %s: %v, agreed %v", name, err, mover.agreed)
+		}
+		if refusal := StorageActRefusal(err); refusal == nil || refusal.Code != StorageRefusalEnclaveEnds {
+			t.Fatalf("a yes %s reads as %+v", name, refusal)
+		}
+	}
+	if _, err := moves.StartAt(t.Context(), shown.MigrationId, StorageHomeYes{PlaceId: enclaveId, EndsMs: day}, SidecarActConfirmed, nil); err != nil || len(mover.agreed) != 1 {
+		t.Fatalf("a yes to the day: %v, agreed %v", err, mover.agreed)
 	}
 }
 
@@ -175,7 +210,7 @@ func TestAStorageHomeIsTakenBackUntilTheChangeOver(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := moves.StartAt(t.Context(), look.MigrationId, Id{}, SidecarActConfirmed, nil); err != nil {
+			if _, err := moves.StartAt(t.Context(), look.MigrationId, StorageHomeYes{}, SidecarActConfirmed, nil); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()

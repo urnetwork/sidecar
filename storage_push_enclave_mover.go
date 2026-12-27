@@ -17,7 +17,7 @@ import (
 // doesn't have its cloud, or the storage is with a device that can't bring it there, another enclave among them.
 func (self *storageHomeMover) enclavePlace(ctx context.Context, standing *storageHomeStanding, sidecarId Id, name string) *StorageHomePlace {
 	tagId, enclave := enclaveStoreTagOf(standing.state, sidecarId)
-	if !enclave || ReopenEnclaveStore == nil || enclaveHolderStackOf == nil {
+	if !enclave || ReopenEnclaveStore == nil {
 		return nil
 	}
 	holderId := *standing.inUse.HolderId
@@ -26,10 +26,11 @@ func (self *storageHomeMover) enclavePlace(ctx context.Context, standing *storag
 		!storageMigrateDriverStanding(standing.state, holderId, standing.state.IdentityKey(holderId), self.sidecar.clock.Now()) {
 		return nil
 	}
-	if _, held, err := enclaveHolderStackOf(ctx, self.sidecar, tagId); err != nil || !held {
+	endsMs, known := self.sidecar.enclavePlaceEnds(ctx, sidecarId)
+	if !known {
 		return nil
 	}
-	return &StorageHomePlace{sidecarId: sidecarId, enclaveTagId: tagId, ClientId: sidecarId, Name: name, Enclave: true}
+	return &StorageHomePlace{sidecarId: sidecarId, enclaveTagId: tagId, ClientId: sidecarId, Name: name, Enclave: true, EndsMs: endsMs}
 }
 
 // goOnElsewhere of a move into an enclave, which the device that has the storage makes.

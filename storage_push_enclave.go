@@ -473,6 +473,7 @@ const (
 var storageEnclaveRefusals = map[string]error{
 	StorageRefusalEnclaveUnconfirmed: ErrStorageEnclaveUnconfirmed, StorageRefusalEnclaveGone: ErrStorageEnclaveGone,
 	StorageRefusalEnclaveBack: ErrStorageEnclaveBack, StorageRefusalEnclaveOpens: ErrStorageEnclaveOpens,
+	StorageRefusalEnclaveEnds: ErrStorageEnclaveEnds,
 }
 
 // The code of err where it is a move into an enclave that refuses or stopped, "" for any other.

@@ -300,6 +300,13 @@ func (self *storageHomeMover) Agree(ctx context.Context, look *StorageHomeLook, 
 		// it went elsewhere since the person looked
 		return nil, ErrStorageMigrationUnknown
 	}
+	if place.Enclave {
+		if now := self.enclavePlace(ctx, standing, place.sidecarId, place.Name); now == nil {
+			return nil, ErrStorageMigrationUnknown
+		} else if now.EndsMs != place.EndsMs {
+			return nil, ErrStorageEnclaveEnds
+		}
+	}
 	// the naming first: a yes that is cut off after it has changed nothing, and the next one finds the name standing
 	designation := &IndexerDesignation{SidecarId: place.sidecarId, home: true}
 	if indexer, named := standing.state.StoreIndexer(); !named || indexer.SidecarId != place.sidecarId {

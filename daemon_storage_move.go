@@ -306,7 +306,7 @@ func (self *daemonStorageJobs) migrateMove(ctx context.Context, call *DaemonCall
 		return nil, false, errDaemonStorageParams
 	}
 	if moves := call.Sidecar.StorageMoves(); moves.HoldsHome(migrationId) {
-		reply, err := self.homeOn(ctx, call, moves, migrationId, params.Destination)
+		reply, err := self.homeOn(ctx, call, moves, migrationId, params.Destination, params.EndsMs)
 		return reply, true, err
 	}
 	moves := call.Sidecar.StorageMoves()

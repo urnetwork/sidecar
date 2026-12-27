@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -44,11 +45,21 @@ func TestThePageNamesAnEnclaveWhereItsMoveCanBeMade(t *testing.T) {
 		// one without a disk that lasts is no place
 		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, enclaves.indexerEnclaveAdmission(enclaves.incarnation("no disk"), testConfigId("no disk")))
 	})
-	stackOf := enclaveHolderStackOf
-	t.Cleanup(func() { enclaveHolderStackOf = stackOf })
+	endOf := EnclaveStoreEndOf
+	t.Cleanup(func() { EnclaveStoreEndOf = endOf })
+	ends := func(end *EnclaveStoreEnd) {
+		EnclaveStoreEndOf = func(_ context.Context, _ *Sidecar, sidecarId Id) (*EnclaveStoreEnd, error) {
+			if sidecarId != enclave.sidecarId {
+				return nil, nil
+			}
+			return end, nil
+		}
+	}
 	stack := func(held bool) {
-		enclaveHolderStackOf = func(_ context.Context, _ *Sidecar, tagId Id) (Id, bool, error) {
-			return NewId(), held && tagId == EnclaveIdTagAtom(testConfigId("an enclave")), nil
+		if held {
+			ends(&EnclaveStoreEnd{Renews: true})
+		} else {
+			ends(nil)
 		}
 	}
 	require := func(name string, holder testConfigDevice, want ...string) {
@@ -62,6 +73,13 @@ func TestThePageNamesAnEnclaveWhereItsMoveCanBeMade(t *testing.T) {
 	require("on a device that has the enclave's cloud", log.holder, "this", "device", "device", "enclave")
 	stack(false)
 	require("on a device that doesn't", log.holder, "this", "device", "device")
+	now := log.sidecar.clock.Now()
+	ends(&EnclaveStoreEnd{AtMs: now.Add(-time.Hour).UnixMilli()})
+	require("one whose last day has passed", log.holder, "this", "device", "device")
+	ends(&EnclaveStoreEnd{})
+	require("one whose last day nobody knows", log.holder, "this", "device", "device")
+	ends(&EnclaveStoreEnd{AtMs: now.Add(time.Hour).UnixMilli()})
+	require("one that has a last day", log.holder, "this", "device", "device", "enclave")
 	stack(true)
 	open := &QuotaLimits{Tier: storageTierCommunity, StorageMoveOpen: true}
 	log.sidecar.setStorageLimits(open)

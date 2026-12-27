@@ -113,6 +113,8 @@ type DaemonStorageMigrateParams struct {
 	Migration string `json:"migration,omitempty"`
 	// A holder's sidecar_id, or hosted; "" where the migration offers one store.
 	Destination string `json:"destination,omitempty"`
+	// The place's ends_ms as the person was shown it and confirmed it by itself, 0 for a place without one.
+	EndsMs int64 `json:"ends_ms,omitempty"`
 	// A detected clash's id, or the repo id of a clash a repo's run raised.
 	Clash string `json:"clash,omitempty"`
 	// keep-both, merge or skip for a detected clash; retry, skip or an offered take for a raised one.

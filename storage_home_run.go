@@ -47,7 +47,8 @@ func (self *StorageMoves) LookFor(ctx context.Context, direction StorageHomeDire
 func storageHomeLooksEqual(a *StorageHomeLook, b *StorageHomeLook) bool {
 	return a.Direction == b.Direction && storageSameStore(a.Source, b.Source) && a.NeedsSecond == b.NeedsSecond &&
 		slices.EqualFunc(a.Places, b.Places, func(a *StorageHomePlace, b *StorageHomePlace) bool {
-			return a.ClientId == b.ClientId && a.Name == b.Name && a.Enclave == b.Enclave && storageStaysEqual(a.Stays, b.Stays)
+			return a.ClientId == b.ClientId && a.Name == b.Name && a.Enclave == b.Enclave &&
+				a.EndsMs == b.EndsMs && storageStaysEqual(a.Stays, b.Stays)
 		})
 }
 
@@ -74,9 +75,16 @@ func (self *StorageMoves) HoldsHome(migrationId Id) bool {
 	return err == nil && migration.home()
 }
 
-// The person's yes to what was looked at: placeId is the device that takes the storage, zero for the only one offered
-// and for a move to our servers. An open move is gone on with instead, since a network has one log.
-func (self *StorageMoves) StartAt(ctx context.Context, migrationId Id, placeId Id, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarMigration, error) {
+// What the person said yes to.
+type StorageHomeYes struct {
+	// The device that takes the storage, zero for the only one offered and for a move to our servers.
+	PlaceId Id
+	// That place's EndsMs as the person was shown it and confirmed it by itself.
+	EndsMs int64
+}
+
+// The person's yes to what was looked at. An open move is gone on with instead, since a network has one log.
+func (self *StorageMoves) StartAt(ctx context.Context, migrationId Id, yes StorageHomeYes, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarMigration, error) {
 	look := self.lookedHome(migrationId)
 	if look == nil {
 		return self.Start(ctx, migrationId, origin, check)
@@ -97,12 +105,15 @@ func (self *StorageMoves) StartAt(ctx context.Context, migrationId Id, placeId I
 	if look.Blocked != "" || self.homeMover == nil {
 		return nil, ErrStorageMigrationUnknown
 	}
-	place := look.place(placeId)
-	if place == nil && placeId == (Id{}) && len(look.Places) == 1 {
+	place := look.place(yes.PlaceId)
+	if place == nil && yes.PlaceId == (Id{}) && len(look.Places) == 1 {
 		place = look.Places[0]
 	}
 	if place == nil || place.Blocked != "" {
 		return nil, ErrStorageMigrationUnknown
+	}
+	if place.EndsMs != yes.EndsMs {
+		return nil, ErrStorageEnclaveEnds
 	}
 	migration, err := self.homeMover.Agree(withStorageMoveCheck(ctx, check), look, place, origin)
 	if err != nil {

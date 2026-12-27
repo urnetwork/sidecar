@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -180,9 +182,11 @@ func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
 			device: "sealed", move: restarts, destination: enclaveId, asked: "Move your storage to sealed? [y/N] ",
 			said: []string{
 				"sealed restarts once first", "each time your cloud provider restarts it", "encrypted for your devices",
+				"After a restart, only one of your own devices can unlock it. If you lose your only device, everything on it is lost, and a recovery code doesn't help.",
+				"Sign in on a second device first, or write a copy to a drive: ur storage export <dir>",
 				"The enclave restarts once, to show that your storage opens there again. After a few minutes, unlock it: ur storage unlock.",
 			},
-			unsaid: "Keep URnetwork open there",
+			unsaid: "by then",
 		},
 		"our servers": {
 			device: "urnetwork", move: thenUp, destination: sidecar.StorageHomeServersId, asked: "Move your storage to URnetwork? [y/N] ",
@@ -202,6 +206,33 @@ func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
 		}
 		if acts := migrations.actsTaken(); len(acts) != 1 || testUrParams(t, acts[0])["destination"] != test.destination.String() {
 			t.Errorf("%s: acts %+v", name, acts)
+		}
+	}
+
+	// one that the storage has to leave again by a day: that sentence takes a yes of its own, and the move goes with the day
+	endsMs := time.Date(2027, time.March, 27, 12, 0, 0, 0, time.Local).UnixMilli()
+	look["device"].Places[2].EndsMs = endsMs
+	ends := "sealed can hold your storage only until 27 March 2027. Move your storage out by then, or it's lost for good."
+	for name, test := range map[string]struct {
+		answers []string
+		moves   bool
+	}{
+		"no to the day":      {answers: []string{"n", "y"}},
+		"no to the move":     {answers: []string{"y", "n"}},
+		"yes to the two":     {answers: []string{"y", "y"}, moves: true},
+		"one yes, then none": {answers: []string{"y"}},
+	} {
+		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {restarts}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: restarts}}}
+		out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", "sealed"}, test.answers...)
+		if !strings.Contains(out, "  "+ends+"\n") || !strings.HasPrefix(asked, ends+" Do you want to go on? [y/N] ") {
+			t.Errorf("%s: asked %q, said:\n%s%s", name, asked, out, refusal)
+		}
+		acts := migrations.actsTaken()
+		if (len(acts) == 1) != test.moves {
+			t.Errorf("%s: acts %+v", name, acts)
+		} else if params := (&sidecar.DaemonStorageMigrateParams{}); test.moves &&
+			(json.Unmarshal(acts[0].params, params) != nil || params.EndsMs != endsMs || params.Destination != enclaveId.String()) {
+			t.Errorf("%s: params %+v", name, params)
 		}
 	}
 	for code, want := range map[string]string{

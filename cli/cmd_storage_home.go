@@ -155,7 +155,12 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 	case place.Enclave:
 		lines = append(lines,
 			fmt.Sprintf("  %s restarts once first, to show that your storage opens there again. That takes a few minutes, and then you unlock it: ur storage unlock.", to),
-			"  So it is each time your cloud provider restarts it, which can happen at any time: your storage stays locked until you unlock it.")
+			"  So it is each time your cloud provider restarts it, which can happen at any time: your storage stays locked until you unlock it.",
+			"  After a restart, only one of your own devices can unlock it. If you lose your only device, everything on it is lost, and a recovery code doesn't help.",
+			"  Sign in on a second device first, or write a copy to a drive: ur storage export <dir>")
+		if place.EndsMs != 0 {
+			lines = append(lines, "  "+urStorageEnclaveEndsText(to, place.EndsMs))
+		}
 	case place.This, place.Servers:
 		for _, line := range urStorageMoveRunsLines(self.cli, migration) {
 			lines = append(lines, "  "+line)
@@ -190,6 +195,17 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 	}
 	self.cli.printf("%s\n", strings.Join(append(lines, "Nothing moves until you say yes."), "\n"))
 
+	if place.EndsMs != 0 {
+		// a yes of its own to the day, beside the one to the move
+		confirmed, err := confirmOnTty(self.cli, urStorageEnclaveEndsText(to, place.EndsMs)+" Do you want to go on?")
+		if err != nil {
+			return nil, err
+		}
+		if !confirmed {
+			self.cli.printf("stopped; nothing moved\n")
+			return nil, nil
+		}
+	}
 	question := fmt.Sprintf("Move your storage to %s?", to)
 	if place.Servers {
 		question = "Move your storage to URnetwork?"
@@ -203,12 +219,18 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 		return nil, nil
 	}
 	begun, err := self.act(ctx, sidecar.DaemonMethodStorageMigrate, &sidecar.DaemonStorageMigrateParams{
-		Network: self.network, Migration: migration.MigrationId.String(), Destination: place.ClientId.String(),
+		Network: self.network, Migration: migration.MigrationId.String(), Destination: place.ClientId.String(), EndsMs: place.EndsMs,
 	})
 	if err == nil {
 		self.cli.printf("The move has begun. It goes on by itself when this command ends: ur storage status says how far it is.\n")
 	}
 	return begun, err
+}
+
+// That the storage has to leave the enclave to again by the day of endsMs, or is lost.
+func urStorageEnclaveEndsText(to string, endsMs int64) string {
+	return fmt.Sprintf("%s can hold your storage only until %s. Move your storage out by then, or it's lost for good.",
+		to, time.UnixMilli(endsMs).Local().Format("2 January 2006"))
 }
 
 // ur storage cancel: the move that is under way, taken back after the person's yes.
