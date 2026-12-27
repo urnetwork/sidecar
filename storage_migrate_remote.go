@@ -64,6 +64,7 @@ const (
 	// signed, it is deleted, and the person takes the move back.
 	StorageMigrateDriverEnclaveRestart = "enclave_restart"
 	StorageMigrateDriverEnclaveGone    = "enclave_gone"
+	StorageMigrateDriverEnclaveLost    = "enclave_lost"
 	StorageMigrateDriverEnclaveBack    = "enclave_back"
 )
 
@@ -116,6 +117,8 @@ type StorageMigrateDriverRequest struct {
 	ClashId    *Id                        `json:"clash_id,omitempty"`
 	Resolution SidecarMigrationResolution `json:"resolution,omitempty"`
 	Move       *StorageMoveParams         `json:"move,omitempty"`
+	// enclave_restart's: what a yes is about to be signed for.
+	Opening *StorageEnclaveOpening `json:"opening,omitempty"`
 }
 
 // The route's answer.
@@ -134,7 +137,7 @@ type storageMigrateDriverRoute struct {
 	movedUp func() (StorageStoreRef, bool)
 	move    func(ctx context.Context, params *StorageMoveParams, driverId Id, driverKey []byte) (*SidecarMigration, error)
 	// an act of a move into an enclave
-	push func(ctx context.Context, engine *StorageMigrationEngine, migrationId Id, method string) (*SidecarMigration, error)
+	push func(ctx context.Context, engine *StorageMigrationEngine, migrationId Id, call *StorageMigrateDriverRequest) (*SidecarMigration, error)
 	// the largest request body
 	requestMaxByteCount int64
 	// storageDiskStaysHere, but in a test
@@ -402,9 +405,9 @@ func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *Storag
 		default:
 			return answer, fmt.Errorf("%w: a resolution names a repo or a clash", errInvalidSettings)
 		}
-	case StorageMigrateDriverEnclaveRestart, StorageMigrateDriverEnclaveGone, StorageMigrateDriverEnclaveBack:
+	case StorageMigrateDriverEnclaveRestart, StorageMigrateDriverEnclaveGone, StorageMigrateDriverEnclaveLost, StorageMigrateDriverEnclaveBack:
 		// answered once it is recorded: the caller signs, deletes or names another holder by it. Again it ends the same
-		answer.Migration, err = self.push(ctx, engine, migrationId, call.Method)
+		answer.Migration, err = self.push(ctx, engine, migrationId, call)
 		return answer, err
 	default:
 		return answer, fmt.Errorf("%w: no such method", errInvalidSettings)

@@ -227,7 +227,8 @@ type StorageServiceArgs struct {
 	// Told once a restored store's lock-down ended (storage_recover_alone.go), before the log lets go of the entry that ended
 	// it, so it answers at once and asks the store nothing. Nil tells nobody.
 	AloneEnded func()
-	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
+	// Resumes migrate/'s records (§11.12), after the store opens and before it serves or runs a job, so that no job runs
+	// past what still comes into the store; nil resumes nothing.
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
 	// Hears each entry the store's log took, after its hints; nil for none.
 	landed func()
@@ -396,6 +397,11 @@ type StorageService struct {
 	routesLock sync.RWMutex
 	routes     []*storageRoute
 
+	// setTakeOver's
+	takeOverLock sync.Mutex
+	takeOverId   Id
+	endTakeOver  func()
+
 	stateLock  sync.Mutex
 	closed     bool
 	streams    sync.WaitGroup
@@ -535,9 +541,8 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		tasksSettings.Log = args.Log
 	}
 	self.tasks = NewStorageTasks(self.ctx, self.clock, tasksSettings)
-	if args.AppHost {
-		self.tasks.SetInUse(false)
-	}
+	// the engines queue their jobs as they open, before ResumeMigrations
+	self.tasks.SetInUse(false)
 	limits := args.Limits
 	if limits == nil {
 		limits = storageServiceNoLimits{}
@@ -662,6 +667,9 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		if err := args.ResumeMigrations(self.ctx, self); err != nil {
 			return fmt.Errorf("storage service: resuming migrations: %w", err)
 		}
+	}
+	if !args.AppHost {
+		self.tasks.SetInUse(true)
 	}
 	if self.alone.isOn() {
 		// the entry that ended the lock-down landed and a kill kept its record
@@ -947,6 +955,24 @@ func (self *StorageService) BeginInbound(migrationId Id) (end func()) {
 			self.stateLock.Unlock()
 			endGates()
 		})
+	}
+}
+
+// Holds the re-seed gate on for a full copy's taking over (storage_take_over.go) in place of the one before, or ends it for
+// zero. It goes with the store as that closes.
+func (self *StorageService) setTakeOver(takeOverId Id) {
+	self.takeOverLock.Lock()
+	defer self.takeOverLock.Unlock()
+	if self.takeOverId == takeOverId {
+		return
+	}
+	endBefore := self.endTakeOver
+	self.takeOverId, self.endTakeOver = takeOverId, nil
+	if takeOverId != (Id{}) {
+		self.endTakeOver = self.gates.BeginInbound(takeOverId)
+	}
+	if endBefore != nil {
+		endBefore()
 	}
 }
 

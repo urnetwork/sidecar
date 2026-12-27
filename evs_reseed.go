@@ -389,11 +389,13 @@ type evsReseedRun struct {
 	migrationId  Id
 	mapStage     Id
 	priorVersion uint64
-	// the DROPs of the ref the walk is at, and the segment and slot ids the mirror holds past what executed DROPs left
-	// of them (evs_reseed_dropped.go)
-	drops      *evsReplayDrops
-	dropsRefId Id
-	withheld   map[string]bool
+	// the DROPs of the ref the walk is at, the ids of the repo's DROPs that the store the walk goes to reports done, and
+	// the segment and slot ids that the mirror holds past what those left of them, nil where there is none
+	// (evs_reseed_dropped.go)
+	drops       *evsReplayDrops
+	dropsRefId  Id
+	doneDropIds map[string]bool
+	withheld    map[string]bool
 }
 
 // Re-seeds the repo from this device's mirror. See the file header. An error is the mirror's or the context's; what

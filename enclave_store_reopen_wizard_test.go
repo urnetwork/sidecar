@@ -597,8 +597,8 @@ func TestTheHoldersRecordIsKeptWhileItHoldsTheStorage(t *testing.T) {
 	world := newTestReopenCloud(t)
 	sidecar := world.admit.sidecar
 	holder := sidecar.enclaveHolder()
-	if stackId, known, err := holder.stackOf(t.Context(), EnclaveIdTagAtom(*world.first.EnclaveId)); err != nil || !known || stackId != world.first.StackId {
-		t.Fatalf("the enclave's stack: %s, %t, %v", stackId, known, err)
+	if record, err := holder.recordOf(t.Context(), EnclaveIdTagAtom(*world.first.EnclaveId)); err != nil || record == nil || record.StackId != world.first.StackId {
+		t.Fatalf("the enclave's stack: %+v, %v", record, err)
 	}
 	// another process of the same device
 	again := &enclaveHolderStacks{sidecar: sidecar}

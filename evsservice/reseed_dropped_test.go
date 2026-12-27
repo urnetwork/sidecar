@@ -249,18 +249,93 @@ func TestReseedGoesPastDroppedVersions(t *testing.T) {
 	world.checkReseeded(world.mirrored(), entries, 3, "gamma")
 }
 
-// A mirror that copied the versions before the DROP holds their content, which it does not give back.
-func TestReseedWithholdsWhatADropTook(t *testing.T) {
+// A mirror that copied the versions before the DROP, and never learned that the DROP was done, gives their content back:
+// a cancel that this device never saw may have called the DROP off. The versions read dropped at the new site all the
+// same, whose DROP takes them there.
+func TestReseedGivesBackWhatADropMayNotHaveTaken(t *testing.T) {
 	world := newDropIndexClientWorld(t)
 	preview := world.historyAndPreview()
 	entries := world.entriesOf(3)
 	early := world.mirrored()
 	world.dropAndWriteOn(preview)
 	world.resync(early)
-	world.checkReseeded(early, entries, 3, "gamma")
+	next, _ := world.checkReseeded(early, nil, 3, "gamma")
+	objects := next.objects()
+	for i, entry := range entries {
+		held := false
+		for _, object := range objects {
+			held = held || bytes.Contains(object, entry)
+		}
+		if !held {
+			t.Errorf("the entry of dropped version %d, which the mirror holds, did not come back", i+1)
+		}
+	}
 }
 
-// The same of a push in parts, whose parts hold the zeros, from either mirror.
+// Answers for the repo's drops that each is done.
+type dropsDoneTransport struct {
+	next    http.RoundTripper
+	dropIds []sidecar.Id
+}
+
+func (self *dropsDoneTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/drops") {
+		return self.next.RoundTrip(request)
+	}
+	reply := &protocol.EvsDropsReply{}
+	for _, dropId := range self.dropIds {
+		reply.Drops = append(reply.Drops, &protocol.EvsDropStatus{DropId: dropId.Bytes(), State: protocol.EvsDropState_EVS_DROP_DONE})
+	}
+	replyBytes, err := proto.Marshal(reply)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(replyBytes)), Request: request}, nil
+}
+
+// A store that says the DROP is done there is given nothing again that its job deleted, whatever the mirror still holds.
+func TestReseedWithholdsWhatADropDoneThereTook(t *testing.T) {
+	for _, segments := range []bool{false, true} {
+		world := newDropIndexClientWorld(t)
+		var preview *sidecar.EvsDropPreview
+		entries := [][]byte{}
+		if segments {
+			_, preview = world.segmentsAndPreview()
+		} else {
+			preview = world.historyAndPreview()
+			entries = world.entriesOf(3)
+		}
+		written := world.segments()
+		early := world.mirrored()
+		world.dropAndWriteOn(preview)
+		world.resync(early)
+		drops, err := world.repo.Drops(world.ctx, &sidecar.EvsDropsArgs{})
+		if err != nil || len(drops) != 1 {
+			t.Fatalf("%d drops: %v", len(drops), err)
+		}
+		next := world.nextSite(t)
+		next.clientArgs.Transport = &dropsDoneTransport{next: next, dropIds: []sidecar.Id{sidecar.Id(drops[0].Status.GetDropId())}}
+		result, err := next.secondDevice(t).Repo(next.repoId).Reseed(next.ctx, &sidecar.EvsReseedArgs{Mirror: early.Store()})
+		if err != nil || !result.Whole() {
+			t.Fatalf("the re-seed: %+v, %v", result, err)
+		}
+		for key, object := range next.objects() {
+			for i, entry := range entries {
+				if bytes.Contains(object, entry) {
+					t.Errorf("%s holds the entry of dropped version %d again", key, i+1)
+				}
+			}
+		}
+		if segments {
+			next.checkKeptSegment(written)
+			if len(written) != 3 || result.DroppedCount != len(written) {
+				t.Errorf("%d of the dropped versions' %d segments withheld", result.DroppedCount, len(written))
+			}
+		}
+	}
+}
+
+// The same of a push in parts, from a mirror whose parts hold the zeros and from one that holds the versions whole.
 func TestReseedGoesPastDroppedVersionsOfAPushInParts(t *testing.T) {
 	world := newDropIndexClientWorld(t)
 	early, preview := world.partsAndPreview()
@@ -271,8 +346,8 @@ func TestReseedGoesPastDroppedVersionsOfAPushInParts(t *testing.T) {
 	}
 }
 
-// Versions whose content segments hold: a new site takes the history with the segment of the version the DROP wrote
-// again alone, from the mirror of a store whose job deleted the others as from one that still holds them.
+// Versions whose content segments hold: a new site takes the history with every segment the mirror still holds, and with
+// that of the version the DROP wrote again alone from the mirror of a store whose job deleted the others.
 func TestReseedGoesPastDroppedSegments(t *testing.T) {
 	world := newDropIndexClientWorld(t)
 	contents, preview := world.segmentsAndPreview()
@@ -282,9 +357,14 @@ func TestReseedGoesPastDroppedSegments(t *testing.T) {
 	world.resync(early)
 
 	fromEarly, result := world.checkReseeded(early, nil, 3, contents[2])
-	fromEarly.checkKeptSegment(written)
-	if len(written) != 3 || result.DroppedCount != len(written) {
-		t.Fatalf("%d of the dropped versions' %d segments withheld", result.DroppedCount, len(written))
+	held := fromEarly.segments()
+	for key := range written {
+		if !held[key] {
+			t.Errorf("the segment %s, which the mirror holds, did not come back", key)
+		}
+	}
+	if len(written) != 3 || len(held) != len(written)+1 || result.DroppedCount != 0 {
+		t.Fatalf("the site holds %d segments of %d written before the DROP, %d left out", len(held), len(written), result.DroppedCount)
 	}
 	if deleted := world.deleteDroppedSegments(written); deleted != len(written) {
 		t.Fatalf("the job deletes %d of the dropped versions' %d segments", deleted, len(written))

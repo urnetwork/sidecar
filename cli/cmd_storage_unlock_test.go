@@ -134,8 +134,9 @@ func TestUrStorageUnlockTellsWhyItStaysLocked(t *testing.T) {
 
 // What ur status says of the storage's enclave: nothing while it serves as it should.
 func TestUrStorageEnclaveLines(t *testing.T) {
-	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
-	held := sidecar.EnclaveStoreStatus{Held: true, Opens: true, Cloud: sidecar.CloudAws}
+	held := sidecar.EnclaveStoreStatus{
+		Held: true, Opens: true, Cloud: sidecar.CloudAws, EndsMs: time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC).UnixMilli(),
+	}
 	for _, one := range []struct {
 		change func(status *sidecar.EnclaveStoreStatus)
 		says   string
@@ -149,20 +150,22 @@ func TestUrStorageEnclaveLines(t *testing.T) {
 		}, "is ready"},
 		{func(status *sidecar.EnclaveStoreStatus) { status.Locked, status.Opens = true, false }, "on a device of the network's Owner"},
 		{func(status *sidecar.EnclaveStoreStatus) { status.Silent = true }, "doesn't answer"},
-		{func(status *sidecar.EnclaveStoreStatus) { status.EndsMs = now.Add(8 * 24 * time.Hour).UnixMilli() }, ""},
+		{func(status *sidecar.EnclaveStoreStatus) { status.Renews = true }, ""},
+		{func(status *sidecar.EnclaveStoreStatus) { status.EndsSoon, status.Renews = true, true }, "needs a newer version by 1 March 2027"},
+		{func(status *sidecar.EnclaveStoreStatus) { status.EndsSoon = true }, "by 1 March 2027: ur storage move. After that it can't be opened again, and everything on it is lost for good"},
+		{func(status *sidecar.EnclaveStoreStatus) { status.EndsSoon, status.Locked = true, true }, "ur storage unlock\nMove your storage off that computer by"},
 		{func(status *sidecar.EnclaveStoreStatus) {
-			status.EndsMs, status.Renews = now.Add(6*24*time.Hour).UnixMilli(), true
-		}, "needs a newer version by"},
-		{func(status *sidecar.EnclaveStoreStatus) { status.EndsMs = now.Add(6 * 24 * time.Hour).UnixMilli() }, "ur storage move"},
+			status.EndsSoon, status.Locked, status.Ended = true, true, true
+		}, "had to be moved out by 1 March 2027"},
 	} {
 		status := held
 		one.change(&status)
-		lines := strings.Join(urStorageEnclaveLines(&status, now), "\n")
+		lines := strings.Join(urStorageEnclaveLines(&status), "\n")
 		if (lines == "") != (one.says == "") || !strings.Contains(lines, one.says) {
 			t.Errorf("%+v: %q", status, lines)
 		}
 	}
-	if lines := urStorageEnclaveLines(nil, now); lines != nil {
+	if lines := urStorageEnclaveLines(nil); lines != nil {
 		t.Errorf("no answer: %q", lines)
 	}
 }

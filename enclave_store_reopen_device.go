@@ -52,8 +52,6 @@ const (
 	enclaveStoreReadDeviceMaxCount = 32
 	enclaveStoreReadAskCount       = 4
 	enclaveStoreReadTimeout        = 10 * time.Second
-	// How long before its image's end the person's yes brings an enclave that runs to a newer one.
-	enclaveStoreEndingTime = 7 * 24 * time.Hour
 )
 
 // The disk's log goes on past what this device can follow entry by entry from its own.
@@ -294,7 +292,7 @@ func (self *CloudWizard) unlockStore(ctx context.Context, stackId Id, launch fun
 		if err != nil {
 			return nil, err
 		}
-		if _, moves := adapter.(CloudVmMover); runs && moves && self.storeEndsSoon(*record.SidecarId) {
+		if _, moves := adapter.(CloudVmMover); runs && moves && self.storeEndsSoon(record) {
 			self.noteStoreYes(ctx, stackId)
 			result, err := self.create(ctx, &CloudCreateParams{StackId: &stackId, update: true}, launch)
 			if err != nil {
@@ -327,14 +325,10 @@ func (self *CloudWizard) unlockStore(ctx context.Context, stackId Id, launch fun
 	return self.create(ctx, &CloudCreateParams{StackId: &stackId}, launch)
 }
 
-// Whether what runs as sidecarId is no longer allowed within enclaveStoreEndingTime.
-func (self *CloudWizard) storeEndsSoon(sidecarId Id) bool {
+// Whether the person is told by now that record's enclave, which runs, has to go over to a newer image.
+func (self *CloudWizard) storeEndsSoon(record *CloudStackRecord) bool {
 	state, err := self.args.Sidecar.verifiedConfigState()
-	if err != nil {
-		return false
-	}
-	ends := state.SidecarRow(sidecarId).GetNotAfter()
-	return ends != 0 && !self.args.Now().Add(enclaveStoreEndingTime).Before(time.UnixMilli(ends))
+	return err == nil && self.storeEnd(state.SidecarRow(*record.SidecarId), record).soon(self.args.Now())
 }
 
 // Whether record's start under way can be gone on with after what progress says of its last run: one that waits, was cut
@@ -606,9 +600,10 @@ func (self *Sidecar) signEnclaveStoreOpen(ctx context.Context, args *enclaveStor
 		return nil, err
 	}
 
+	notAfterMs := self.statementTime().Add(enclaveStoreReopenLifetime).UnixMilli()
 	if enclaveStoreAllowRestart != nil {
 		// the statements open nothing without what is signed below, and the person has said yes by now
-		if err := enclaveStoreAllowRestart(ctx, self, incarnation.enclaveId); err != nil {
+		if err := enclaveStoreAllowRestart(ctx, self, incarnation.enclaveId, &StorageEnclaveOpening{StartId: incarnation.sidecarId, NotAfterMs: notAfterMs}); err != nil {
 			return nil, err
 		}
 	}
@@ -617,7 +612,7 @@ func (self *Sidecar) signEnclaveStoreOpen(ctx context.Context, args *enclaveStor
 	reopen := incarnation.reopen()
 	reopen.HolderSidecarId, reopen.Read, reopen.Tip, reopen.Heads = prior.Bytes(), read, state.Pin(), heads
 	reopen.StatementsSha256, reopen.SettingsSha256 = statementsSha256[:], settingsSha256[:]
-	reopen.NotAfterMs = self.statementTime().Add(enclaveStoreReopenLifetime).UnixMilli()
+	reopen.NotAfterMs = notAfterMs
 	marshal := proto.MarshalOptions{Deterministic: true}
 	body, err := marshal.Marshal(reopen)
 	if err != nil {

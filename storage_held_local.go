@@ -100,6 +100,10 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 		if giver, ok := args.Host.(storageHandoffHost); ok {
 			serviceArgs.HandoffTo, serviceArgs.HandoffHolds = giver.HandoffTo, true
 		}
+		serviceArgs.ResumeMigrations = func(ctx context.Context, service *StorageService) error {
+			service.setTakeOver(args.TakeOverId)
+			return nil
+		}
 	}
 	service, err := OpenStorageService(serviceArgs)
 	if err != nil {

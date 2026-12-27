@@ -8023,6 +8023,7 @@ The drop table's entry (QD-179's fixed record of at most 128 B) gains one field,
 ```text
 drop entry    drop_id 16 | ref_id 16 | push_id 16 | version u64 | place 20 | not_before_ms i64 | seen_ms i64 |
               state u8 | phase u8 | freed u64 | held u64 | preview_id 16: 126 B
+              state's high bit: a re-seed brought the DROP and it had a window, so a cancel may still come (F1)
               seen_ms: its appender's checked clock, read after the answer that showed it the DROP committed:
               step 7's 200 for the committing process, a cluster read of the ref's head for any other appender
 header        "URdt" | format u8 (1) | 1 zero byte | held job count u16 | drop count u16 | void count u16 |
@@ -8302,6 +8303,9 @@ F0  gate     ClockCheck.Sure(); SettlePassed() on the repo's metadata cluster an
              phase and every DELETE; any false: nothing is issued, the phase waits
 F1  window   per drop, at the start CAS: not_before_ms + DropStartDelay has passed; a cluster read of its ref's
              head, and the statements from u_d to it, show no cancel of it; no lock stands. Owner decision 183
+             A DROP with a window that a re-seed brought also waits until reseed is off, and DropStartDelay from
+             seen_ms: its cancel lies in a later version, which may still come (11.13). In a person's own store
+             every pending drop with seen_ms < not_before_ms does, since the store may have been a full copy
 F2  exact    resolve: every lineage link found in a committed map or tail, and every list equal to BodyCover.
              The candidates are what the listed versions' chains name (G11): C
 F3  seen     fence_ms := the largest seen_ms of the covered drops, each at least s_d
@@ -8471,9 +8475,9 @@ records    in any range of a push's or part's record that evs serves, by path, b
            other entry version and every section still hash to the statement's own fields. An export writes the
            drop's stub, 100644 where the replay holds no mode for the path. Zeros no DROP covers refuse the record
            A re-seed and a store's move send the zeros on with the DROPs that prove them (EvsReseedRequest.drops,
-           11.13's re-seed row). A re-seed from a mirror that still holds a dropped version whole zeroes its inline
-           entry itself and withholds each segment and slot no kept version of a ref names, once the mirror holds
-           every ref to its head. evs stores such a change as its entry's hash alone, folds it as an elided version,
+           11.13's re-seed row). A re-seed from a mirror that still holds a dropped version whole sends it whole,
+           unless the store it goes to reports the DROP done: then it zeroes the inline entry itself and withholds
+           each segment and slot no kept version of a ref names, once the mirror holds every ref to its head. evs stores such a change as its entry's hash alone, folds it as an elided version,
            and answers a read of it with the DROP's state. A record evs serves for a push so stored is the same
            bytes, so a second move, a mirror and a check read it as the first store's
 ```

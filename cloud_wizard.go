@@ -1338,10 +1338,17 @@ func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStor
 	// with neither, no making came to the cloud, and there is only the record to take away
 	resources := cmp.Or(record.Resources, record.Planned)
 	isShutOut := false
-	if removed && resources != nil && self.network.cloudConfirms() {
-		// where the cloud lets this browser in, this deletes: more than the person's press for "it is gone" is for
+	if removed && resources != nil && (self.network.cloudConfirms() || record.Kind == CloudKindIndexerEnclave) {
+		// where the cloud lets this browser in, this deletes: more than the person's press for "it is gone" is for. A move
+		// of the storage into an enclave may wait for it, which the word alone ends only by checkStoreLost
 		_, err := adapter.Status(ctx, resources)
 		isShutOut = cloudShutsOut(record, err)
+	}
+	if isShutOut && !record.isErasedOfPaid() {
+		// before anything of it ends
+		if err := self.checkStoreLost(ctx, record); err != nil {
+			return nil, err
+		}
 	}
 	act := &cloudAct{word: HarnessSaveWordCloudDeleted, record: record, loses: cloudLoses(store.loses)}
 	if resources == nil || isShutOut {
@@ -1390,28 +1397,28 @@ func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStor
 		return nil, cloudRefusal(CloudCodeHoldsStore, "the VM's sidecar holds the network's store by now: move it first, or confirm deleting it")
 	}
 	testHookBarrier("cloud.delete.vm", key)
-	erased := &CloudErased{}
+	erased, isGone := &CloudErased{}, false
 	if isShutOut {
-		erased.Left = cloudMaybeLeft(record)
+		erased.Left, isGone = cloudMaybeLeft(record), record.isErasedOfPaid()
 	}
 	if resources != nil && !isShutOut {
 		result, after, err := self.eraseStack(ctx, read, adapter, resources)
 		read = after
 		switch {
 		case err == nil:
-			erased = result
+			erased, isGone = result, true
 		case removed && (cloudShutsOut(record, err) || read.Record.isErasedOfPaid()):
 			// by the person's word, with a cloud that lets nobody look or with nothing left that costs money
-			erased.Left = cloudMaybeLeft(read.Record)
+			erased.Left, isGone = cloudMaybeLeft(read.Record), read.Record.isErasedOfPaid()
 		case read.Record.Planned != nil && !read.Record.isErasedOfPaid():
 			return nil, cloudCutOffError(record.Planned, err)
 		default:
 			return nil, err
 		}
-		if err == nil {
-			if err := self.storeGone(ctx, record, erased); err != nil {
-				return nil, err
-			}
+	}
+	if resources != nil {
+		if err := self.storeGone(ctx, record, isGone); err != nil {
+			return nil, err
 		}
 	}
 	erased.IndexerStands = indexerStands
