@@ -407,7 +407,7 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       old reading and the other's debit flushed between: the second reservation is clamped by the balance's floor in
       Redis and the balance ends at zero, never below (DESIGN-DETAILS.md section 13); meter rows re-sent after Stripe's
       24 h dedup window replace, never add, and a correction is a new version (FS-43); declared sidecars get no Public
-      contract, only sidecar_clients; sidecar nominations racing for a network's last slots admit exactly its limit,
+      contract; device nominations racing for a network's last places admit exactly its limit (owner decision 1515),
       a failed nomination releasing its slot and a replaced resident keeping its successor's entry (owner decision
       786); a Community network's storage counting nothing outside a downgrade's grace, and hosted content read-only
       from a downgrade through the over-limit list, a lapse's mail stopping at the storage limit it had while paying,

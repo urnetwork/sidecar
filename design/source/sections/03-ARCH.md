@@ -130,7 +130,7 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
 2  the daemon generates the ClientKey seed, the identity key and sidecar_id, one set per network it
    joins (§5 D-CORE-5, D-CORE-6; owner decision 23)
 3  POST /network/enroll (an sdk host uses /network/auth-client): the ClientKey and, by default, a
-   no-egress declaration, so the sidecar counts in sidecar_clients, not concurrent_clients; the token
+   no-egress declaration, which no longer changes how it counts (§20.8; owner decision 1515); the token
    carries the admin-refused mark, never administers the network and expires in 7 days, a rule for
    sidecar-held tokens only, and its refresh and token exchange carry a DPoP proof by the ClientKey
    (§7 D-TEAM-1, D-TEAM-5, D-TEAM-14; §7.4; §20.8; I-6; owner decisions 4, 45, 103, 131). Names and

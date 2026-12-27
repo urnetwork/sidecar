@@ -40,7 +40,7 @@ This section owns the server's identity model (networks, members, roles, invitat
 
 Android’s `SidecarAppGate` grants no token, administrator, preview or forwarding authority (§18.4). Only `EnableBridge` controls forwarding.
 
-**Client sessions (QD-1620, QD-1622).** Register an `auth_key_client` as a client session in the same class as `api_key_client`. Removing the client frees its sessions. Refuse a top-level no-egress mint without `strict_exp`. For the session cap, exempt only an eligible top-level `strict_exp` client declaring no egress for its entire life (QD-1699). It still consumes the §20.8 `sidecar_clients` allowance. This rule does not enable enforcement.
+**Client sessions (QD-1620, QD-1622).** Register an `auth_key_client` as a client session in the same class as `api_key_client`. Removing the client frees its sessions. Refuse a top-level no-egress mint without `strict_exp`. For the session cap, exempt only an eligible top-level `strict_exp` client declaring no egress for its entire life (QD-1699). It takes a device's place in `concurrent_clients` (§20.8; owner decision 1515). This rule does not enable enforcement.
 
 **Stage 1** of owner decision 45's fix, before any sidecar ships: `refuseClientAdmin` (server/api/route_authz.go:365) also refuses child and admin-refused clients on the 27 AppAdmin and 10 OwnClientPayout routes, and a fail-closed allowlist confines `strict_exp` bearers:
 
@@ -250,7 +250,7 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
 
 ### 7.7 Clients: owners, names, tags, groups, approval
 
-A top-level no-egress mint requires `strict_exp`. The lifetime declaration affects only the existing session exemption and continues to count against `sidecar_clients` (§7.4, QD-1699).
+A top-level no-egress mint requires `strict_exp`. The lifetime declaration affects only the existing session exemption, never whether the client counts as a device (§7.4, §20.8, QD-1699; owner decision 1515).
 
 **Client accounting (QD-1620, QD-1622).** §7.4 counts auth-key clients with API-key clients. A lifetime without egress exempts a top-level client only from the session cap. Client removal frees its sessions.
 
