@@ -21,6 +21,12 @@
 //	          creator formed the group and died before it delivered the key, no device can finish it: this goes on
 //	          asking, TeamRepoMaxRetryWait apart, and a person deletes it and has a new one filed (ur admin directory
 //	          new, ur admin record new). A directory left so holds up no team record, which needs nothing of it
+//	lost      one that evs lost with its store is no unfinished one, though evs holds as little of it (§19.10): only a
+//	          device that holds a copy places it again, and the close report names it to the admins where none does, who
+//	          delete it and have a new one filed. Set up anew it would be off that report, and in the way of a copy that
+//	          comes back later, whose keys are the old group's. So this leaves alone, until the next run, one that is
+//	          unplaced though this device holds its group's key, and any it finds unplaced or keying while evs takes
+//	          re-seeds
 //	when      as the log moves and as api answers the limits, which it is asked every LimitsRefreshInterval
 //	          (storage_limits.go). Where the log shows more than one member, which only a team's does, and api's last word
 //	          is another tier, a move of the log asks again, TeamRepoTierWait apart, and so does an ask that failed. A
@@ -84,7 +90,7 @@ type teamRepoFiler struct {
 	// posts a RepoCreate, and places, keys and activates its repo
 	fileStatement EvsFileStatementFunction
 	createRepo    func(ctx context.Context, args *EvsCreateRepoArgs) (*EvsRepo, error)
-	// asks evs whether a repo another device filed stands, past its creation
+	// asks evs whether a repo another device filed stands, past its creation: errTeamRepoLost for one evs lost
 	stands func(ctx context.Context, repoId Id) (bool, error)
 	// holds this device's filing until unlock
 	lock func(ctx context.Context) (unlock func(), err error)
@@ -93,6 +99,8 @@ type teamRepoFiler struct {
 	loaded    bool
 	// when this device first saw another's repo that it never saw active, by its id
 	anotherTimes map[Id]time.Time
+	// another's repos that evs lost, which this run leaves alone
+	lostIds map[Id]bool
 	// when this device first saw a filing due that is another's first, zero for none
 	dueTime time.Time
 	// the last failure's wait and its end
@@ -150,7 +158,7 @@ func (self *Sidecar) watchStandingConfig() (client *ConfigClient, authorityChang
 
 // The filing over this Sidecar and client, its config still to be set.
 func (self *Sidecar) newTeamRepoFiler(client *EvsClient) *teamRepoFiler {
-	return &teamRepoFiler{
+	filer := &teamRepoFiler{
 		settings: client.settings,
 		clock:    self.clock,
 		log:      self.log,
@@ -175,12 +183,42 @@ func (self *Sidecar) newTeamRepoFiler(client *EvsClient) *teamRepoFiler {
 			filed.FileStatement = self.fileTeamRepoCreate
 			return client.CreateRepo(ctx, &filed)
 		},
-		stands: func(ctx context.Context, repoId Id) (bool, error) {
-			_, created, err := client.repoCreation(ctx, repoId)
-			return created, err
-		},
 		lock: client.lockTeamRepos,
 	}
+	filer.stands = func(ctx context.Context, repoId Id) (bool, error) {
+		return self.teamRepoStands(ctx, client, filer.state(), repoId)
+	}
+	return filer
+}
+
+// A directory or team record that evs holds no more, or takes back from the devices that hold it (§19.10): none sets it up
+// anew unasked.
+var errTeamRepoLost = errors.New("evs lost the team's repo with its store, or takes back what it lost")
+
+// Whether another device's directory or team record stands at evs: false for one its creator left unplaced or keying, and
+// errTeamRepoLost for one that was lost with evs's store. The two look alike there, and are told apart by the group's key,
+// which nobody holds before the repo was placed, and, where this device has none, by evs taking re-seeds, as the listing
+// of the state's config repo says.
+func (self *Sidecar) teamRepoStands(ctx context.Context, client *EvsClient, state *ConfigState, repoId Id) (bool, error) {
+	placed, created, err := client.repoCreation(ctx, repoId)
+	if created || err != nil {
+		return created, err
+	}
+	if !placed && self.GkmRepoKeyHeld(repoId) {
+		return false, errTeamRepoLost
+	}
+	configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+	if err != nil {
+		return false, err
+	}
+	listing, err := client.Repo(configRepoId).ListRefs(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	if listing.Reseeding {
+		return false, errTeamRepoLost
+	}
+	return false, nil
 }
 
 // Whether evs holds the repo placed, and past its creation, by its repo/: neither for one unplaced, placed alone for one
@@ -401,6 +439,14 @@ func (self *teamRepoFiler) file(ctx context.Context, sidecarId Id, due bool) err
 		anotherId, left, another := self.anothers(state, sidecarId, kind, self.clock.Now())
 		if another = another && left <= 0; another {
 			stands, err := self.stands(ctx, anotherId)
+			if errors.Is(err, errTeamRepoLost) {
+				if self.lostIds == nil {
+					self.lostIds = map[Id]bool{}
+				}
+				self.lostIds[anotherId] = true
+				self.log.Infof("[team]the %s %s is left to the devices that hold a copy of it: %v", teamRepoName(kind), anotherId, err)
+				continue
+			}
 			if err != nil {
 				anothersErr = errors.Join(anothersErr, fmt.Errorf("%s of another device: %w", teamRepoName(kind), err))
 				continue
@@ -445,15 +491,15 @@ func (self *teamRepoFiler) unfinished(state *ConfigState, sidecarId Id, kind pro
 	return err == nil && !slices.Contains(self.active(), repoId)
 }
 
-// The live repo of kind that another device filed, this device administers and never saw active, and how long that
-// device is still left to finish it; another false for none.
+// The live repo of kind that another device filed, this device administers and never saw active or lost, and how long
+// that device is still left to finish it; another false for none.
 func (self *teamRepoFiler) anothers(state *ConfigState, sidecarId Id, kind protocol.RepoKind, now time.Time) (repoId Id, left time.Duration, another bool) {
 	repo := state.teamRepo(kind)
 	if repo == nil || teamRepoDeleted(repo) || teamRepoCreatedBy(repo, sidecarId) {
 		return Id{}, 0, false
 	}
 	repoId, err := IdFromBytes(repo.GetRepoId())
-	if err != nil || slices.Contains(self.active(), repoId) || !EvsRepoAdminIn(state, repoId, sidecarId) {
+	if err != nil || self.lostIds[repoId] || slices.Contains(self.active(), repoId) || !EvsRepoAdminIn(state, repoId, sidecarId) {
 		return Id{}, 0, false
 	}
 	seenTime, seen := self.anotherTimes[repoId]
