@@ -305,6 +305,9 @@ func TestTlsCommunityHoldsTheStatedExpiry(t *testing.T) {
 		name     string
 		expires  time.Duration
 		none     bool
+		noEnd    bool
+		tier     string
+		fell     time.Duration
 		standing sidecar.AbuseStanding
 		allow    bool
 	}{
@@ -320,6 +323,20 @@ func TestTlsCommunityHoldsTheStatedExpiry(t *testing.T) {
 		{name: "25 h restricted", expires: 25 * time.Hour, standing: sidecar.AbuseStandingRestricted},
 		{name: "7 days trusted", expires: 7 * 24 * time.Hour, standing: sidecar.AbuseStandingTrusted, allow: true},
 		{name: "8 days trusted", expires: 8 * 24 * time.Hour, standing: sidecar.AbuseStandingTrusted},
+		{name: "no end", noEnd: true},
+		// Pro without a compute plan keeps its own log and so has the Community view, but no plan's cap
+		{name: "30 days on Pro", expires: 30 * 24 * time.Hour, tier: "pro", allow: true},
+		{name: "no end on Pro", noEnd: true, tier: "pro", allow: true},
+		{name: "no end on Team", noEnd: true, tier: "team", allow: true},
+		{name: "none stated on Pro", none: true, tier: "pro"},
+		{name: "already past on Pro", expires: -time.Millisecond, tier: "pro"},
+		{name: "25 h on probation on Pro", expires: 25 * time.Hour, tier: "pro", standing: sidecar.AbuseStandingProbation},
+		{name: "no end restricted on Pro", noEnd: true, tier: "pro", standing: sidecar.AbuseStandingRestricted},
+		{name: "suspended on Pro", expires: time.Hour, tier: "pro", standing: sidecar.AbuseStandingSuspended},
+		{name: "a tier this build does not read", expires: time.Hour, tier: "enterprise"},
+		// and as long as a fall from Pro leaves its publishes standing
+		{name: "30 days just after Pro", expires: 30 * 24 * time.Hour, fell: time.Hour, allow: true},
+		{name: "30 days long after Pro", expires: 30 * 24 * time.Hour, fell: -time.Hour},
 	}
 	for _, c := range cases {
 		scene := newTestTlsCommunityScene(t, &testTlsLiveNames{})
@@ -328,8 +345,17 @@ func TestTlsCommunityHoldsTheStatedExpiry(t *testing.T) {
 		} else {
 			scene.check.Registration.GrantExpireMillis = scene.clock.Now().Add(c.expires).UnixMilli()
 		}
+		if c.noEnd {
+			scene.check.Registration.GrantExpireMillis = sidecar.SocketPublishNoEndMillis
+		}
 		if c.standing != "" {
 			scene.facts.Standing = c.standing
+		}
+		if c.tier != "" {
+			scene.facts.Tier = c.tier
+		}
+		if c.fell != 0 {
+			scene.facts.StandingGrantsEndTime = scene.clock.Now().Add(c.fell)
 		}
 		err := scene.validate()
 		switch {
