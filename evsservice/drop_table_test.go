@@ -117,7 +117,7 @@ func dropTestState() *DropTableState {
 		entry := &DropTableEntry{
 			DropId: testId("drop-" + string(rune('a'+i))), RefId: testId("ref"), PushId: testId("push"), Version: uint64(10 + i),
 			Place: place, NotBeforeMs: int64(1000 + i), SeenMs: int64(2000 + i), State: dropState, FreedByteCount: uint64(i),
-			HeldByteCount: uint64(2 * i), PreviewId: testId("preview"),
+			HeldByteCount: uint64(2 * i), PreviewId: testId("preview"), CancelMayCome: i%2 == 0,
 		}
 		if dropState == DropStateExecuting {
 			entry.Phase = protocol.EvsDropPhase_EVS_DROP_MARK
@@ -153,6 +153,11 @@ func TestDropTableRoundTrip(t *testing.T) {
 	if !proto.Equal(decoded.Drops[3].Place, state.Drops[3].Place) || *decoded.Job != *state.Job || len(decoded.Drops) != 9 ||
 		*decoded.Voids[1] != *state.Voids[1] || *decoded.Previews[0] != *state.Previews[0] {
 		t.Fatal("a decoded table differs from the one encoded")
+	}
+	for i, entry := range decoded.Drops {
+		if entry.State != state.Drops[i].State || entry.CancelMayCome != state.Drops[i].CancelMayCome {
+			t.Errorf("drop %d decoded as %+v", i, entry)
+		}
 	}
 	if len(decoded.HeldJobs) != 2 || *decoded.HeldJobs[0] != *state.HeldJobs[0] || *decoded.HeldJobs[1] != *state.HeldJobs[1] {
 		t.Fatalf("the held jobs decoded as %d records", len(decoded.HeldJobs))

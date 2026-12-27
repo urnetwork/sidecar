@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -441,6 +442,51 @@ func TestDropJobWaitsForTheStartDelay(t *testing.T) {
 	fixture.hddKnown()
 	if result := fixture.run(); !result.Ended || fixture.entry("drop-1").State != DropStateDone {
 		t.Fatalf("the run at the start: %+v", result)
+	}
+}
+
+// A DROP that a re-seed brought, whose cancel may still come with its ref's history, starts no sooner than DropStartDelay
+// after it came and not while re-seeding is on; one that no cancel can follow starts beside it.
+func TestDropJobWaitsForTheRestOfAHistory(t *testing.T) {
+	fixture := newDropJobFixture(t)
+	world := fixture.world
+	reseeding := func(on bool) {
+		t.Helper()
+		if err := world.host.Gates.Set(fmt.Sprintf("sidecar:\n  reseed: %t\n", on)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reseeding(true)
+	seen := world.clock.Now()
+	over := seen.Add(-30 * 24 * time.Hour)
+	if err := fixture.job.Table().Append(world.paidCtx, &DropCommit{
+		ClusterId: "meta-1", RepoId: world.repoId, RefId: world.refId, PushId: testId("push-back"), Version: world.head.Version(),
+		Place:         &protocol.EvsPlace{Minute: BatchMinute(seen), Instance: 1, Seq: 1, Length: 100},
+		Body:          &protocol.EvsDropHistory{DropId: testId("back").Bytes(), Action: 1, NotBeforeMs: over.UnixMilli()},
+		CancelMayCome: true,
+	}, seen.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if result := fixture.run(); result.Waiting != DropWaitStart || !result.Next.Equal(seen.Add(25*time.Minute)) {
+		t.Fatalf("a run as the DROP came back: %+v", result)
+	}
+	fixture.ripen()
+	if result := fixture.run(); result.Waiting != DropWaitReseed || !result.Next.Equal(world.clock.Now().Add(fixture.job.Settings().HorizonRetryInterval)) {
+		t.Fatalf("a run with re-seeding on: %+v", result)
+	}
+	if entry := fixture.entry("back"); entry.State != DropStatePending || !entry.CancelMayCome || len(fixture.events.list()) != 0 {
+		t.Fatalf("a drop started before its ref's history was back: %+v", entry)
+	}
+
+	fixture.appendDrop("at-once", over)
+	fixture.ripen()
+	if result := fixture.run(); !result.Ended || fixture.entry("at-once").State != DropStateDone || fixture.entry("back").State != DropStatePending {
+		t.Fatalf("a run over a DROP that no cancel can follow: %+v", result)
+	}
+	reseeding(false)
+	fixture.hddKnown()
+	if result := fixture.run(); !result.Ended || fixture.entry("back").State != DropStateDone {
+		t.Fatalf("a run once re-seeding is off: %+v", result)
 	}
 }
 

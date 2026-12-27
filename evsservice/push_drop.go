@@ -306,13 +306,14 @@ func (self *EvsEngine) appendCommittedDrop(committed *EvsCommitted) {
 	}
 	entry := window[len(window)-1]
 	self.appendDrop(committed.RepoNetworkId, committed.ClusterId, committed.RepoId, &DropCommit{
-		ClusterId: committed.ClusterId,
-		RepoId:    committed.RepoId,
-		RefId:     committed.RefId,
-		PushId:    sidecar.Id(committed.Statement.Push.GetPushId()),
-		Version:   committed.Head.Version(),
-		Place:     entry.Place,
-		Body:      committed.Payload.Drop.History,
+		ClusterId:     committed.ClusterId,
+		RepoId:        committed.RepoId,
+		RefId:         committed.RefId,
+		PushId:        sidecar.Id(committed.Statement.Push.GetPushId()),
+		Version:       committed.Head.Version(),
+		Place:         entry.Place,
+		Body:          committed.Payload.Drop.History,
+		CancelMayCome: dropCancelMayCome(committed.Reseeded, committed.Statement.Push, committed.Payload.Drop.History),
 	}, committed.SeenAt)
 }
 
@@ -330,13 +331,14 @@ func (self *EvsEngine) appendMetDrops(networkId sidecar.Id, clusterId string, re
 		}
 		seen[key] = true
 		self.appendDrop(networkId, clusterId, repoId, &DropCommit{
-			ClusterId: clusterId,
-			RepoId:    repoId,
-			RefId:     drop.refId,
-			PushId:    drop.body.PushId,
-			Version:   drop.body.Version,
-			Place:     drop.body.Place,
-			Body:      drop.body.Lists.History(),
+			ClusterId:     clusterId,
+			RepoId:        repoId,
+			RefId:         drop.refId,
+			PushId:        drop.body.PushId,
+			Version:       drop.body.Version,
+			Place:         drop.body.Place,
+			Body:          drop.body.Lists.History(),
+			CancelMayCome: drop.body.CancelMayCome,
 		}, drop.seenAt)
 	}
 }

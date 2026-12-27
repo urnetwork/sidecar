@@ -34,8 +34,21 @@ func TestReseededDropGoesOnInTheStoreItsRepoWentTo(t *testing.T) {
 	fixture.requireCommitted(fixture.push(next), 5)
 	fixture.awaitStepEights()
 	entry := drops.table().Drop(sidecar.Id(history.GetDropId()))
-	if entry == nil || entry.State != DropStatePending || entry.Version != 4 || entry.NotBeforeMs != history.GetNotBeforeMs() {
+	if entry == nil || entry.State != DropStatePending || entry.Version != 4 || entry.NotBeforeMs != history.GetNotBeforeMs() || !entry.CancelMayCome {
 		t.Fatalf("the table holds %+v, want the re-seeded drop pending at version 4", entry)
+	}
+	// what a reader that met the DROP or evacuation appends says the same of its record
+	windowEntry := fixture.windowEntryAt(4)
+	body4, err := NewDropIndex(fixture.settings.Drop, fixture.engine.records, fixture.engine.locator).Body(fixture.ctx, fixture.cluster, fixture.check.repoId, fixture.check.refId, 4, windowEntry)
+	if err != nil || !body4.CancelMayCome {
+		t.Fatalf("the re-seeded DROP's body: %+v, %v", body4, err)
+	}
+	record, err := ReadRecordLocated(fixture.ctx, fixture.engine.records, fixture.engine.locator, fixture.cluster, fixture.check.repoId, fixture.check.refId, windowEntry.Place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, cancelMayCome, err := dropBodyOfRecord(fixture.ctx, fixture.engine.records, fixture.engine.locator, fixture.cluster, record); err != nil || !cancelMayCome {
+		t.Fatalf("the re-seeded DROP's record: %t, %v", cancelMayCome, err)
 	}
 	listed := drops.citingPlan("z", 2)
 	listed.Auth = state.Pin()

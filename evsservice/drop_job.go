@@ -5,7 +5,10 @@
 //	pending            -> cancelled            a cancel commits (step 8, DropSink), or the start's read finds one (F1)
 //	pending            -> gone                 a late append of a drop that ran, found at the start (drop_late.go)
 //	pending            -> refused {locked}     at the start CAS, a lock standing (§8.8)
-//	pending            -> executing/resolve    the start CAS (F1), once not_before_ms + DropStartDelay has passed
+//	pending            -> executing/resolve    the start CAS (F1), once not_before_ms + DropStartDelay has passed, and
+//	                                           for a DROP that a re-seed brought with an open window (CancelMayCome)
+//	                                           once re-seeding is off too and DropStartDelay after it came: its cancel
+//	                                           comes with a later version of its ref, and an executing drop takes none
 //	executing/resolve  -> refused {mismatch}   a link or a list off the ref's history (resolve, EVSB-M10-04); pages
 //	executing/resolve  -> executing/horizon    cand and list files written, snap-0 and fence_ms in the job record (F3)
 //	executing/horizon  -> executing/mark       the round's H read and past fence_ms + DropCiteBound (F4)
@@ -98,15 +101,17 @@ const (
 
 // Why a job waits, as DropJobResult.Waiting says it.
 const (
-	DropWaitClock      = "clock"
-	DropWaitSettle     = "settle"
-	DropWaitRepo       = "repo"
-	DropWaitHdd        = "hdd"
-	DropWaitLease      = "lease"
-	DropWaitCluster    = "cluster"
-	DropWaitHorizon    = "horizon"
-	DropWaitHold       = "hold"
-	DropWaitStart      = "start"
+	DropWaitClock   = "clock"
+	DropWaitSettle  = "settle"
+	DropWaitRepo    = "repo"
+	DropWaitHdd     = "hdd"
+	DropWaitLease   = "lease"
+	DropWaitCluster = "cluster"
+	DropWaitHorizon = "horizon"
+	DropWaitHold    = "hold"
+	DropWaitStart   = "start"
+	// re-seeding is on, and a cancel may still come with the rest of the history
+	DropWaitReseed     = "reseed"
 	DropWaitParts      = "unbuilt"
 	DropWaitAuth       = "auth"
 	DropWaitUnanswered = "unanswered"
@@ -616,6 +621,9 @@ func (self *DropJob) Run(ctx context.Context, clusterId string, repoId sidecar.I
 		result.Next = self.nextStart(read.State, nil)
 		if !result.Next.IsZero() {
 			result.Waiting = DropWaitStart
+			if slices.ContainsFunc(read.State.Drops, func(entry *DropTableEntry) bool { return self.awaitsHistory(entry, now) }) {
+				result.Waiting = DropWaitReseed
+			}
 		}
 		if wake := heldWake(read.State); !wake.IsZero() && (result.Next.IsZero() || wake.Before(result.Next)) {
 			result.Waiting, result.Next = DropWaitHold, wake
@@ -723,7 +731,22 @@ func (self *DropJob) partsBuilt() bool {
 	return self.format2.DropMode() != sidecar.Format2On || self.deps.Deleter != nil
 }
 
-// Whether a drop may start: pending past not_before_ms + StartDelay, or observed once drop is on.
+// When a drop's window has passed by StartDelay; for one whose cancel may still come, no sooner than StartDelay after its
+// DROP came too, by which every instance reads the switch that let it in.
+func (self *DropJob) startOf(entry *DropTableEntry) time.Time {
+	startMs := entry.NotBeforeMs
+	if entry.CancelMayCome {
+		startMs = max(startMs, entry.SeenMs)
+	}
+	return time.UnixMilli(startMs).Add(self.settings.StartDelay)
+}
+
+// Whether a drop past its start waits for the rest of its ref's history, which may hold its cancel: while re-seeding is on.
+func (self *DropJob) awaitsHistory(entry *DropTableEntry, now time.Time) bool {
+	return entry.CancelMayCome && !entry.State.Ended() && !now.Before(self.startOf(entry)) && self.host.GatesOrClosed().Reseed()
+}
+
+// Whether a drop may start: pending past its start, or observed once drop is on, with no history to wait for.
 func (self *DropJob) startable(entry *DropTableEntry, now time.Time) bool {
 	switch entry.State {
 	case DropStatePending:
@@ -734,7 +757,7 @@ func (self *DropJob) startable(entry *DropTableEntry, now time.Time) bool {
 	default:
 		return false
 	}
-	return !now.Before(time.UnixMilli(entry.NotBeforeMs).Add(self.settings.StartDelay))
+	return !now.Before(self.startOf(entry)) && !self.awaitsHistory(entry, now)
 }
 
 // Whether any drop of state may start now.
@@ -747,14 +770,19 @@ func (self *DropJob) anyStartable(state *DropTableState, now time.Time) bool {
 	return false
 }
 
-// The earliest start of a pending drop that is not in unproven, zero when none waits.
+// The earliest start of a pending drop that is not in unproven, zero when none waits. One that waits for its ref's history
+// is looked at again after HorizonRetryInterval.
 func (self *DropJob) nextStart(state *DropTableState, unproven map[sidecar.Id]bool) time.Time {
 	var next time.Time
+	now := self.clock.Now()
 	for _, entry := range state.Drops {
 		if entry.State != DropStatePending || unproven[entry.DropId] {
 			continue
 		}
-		start := time.UnixMilli(entry.NotBeforeMs).Add(self.settings.StartDelay)
+		start := self.startOf(entry)
+		if self.awaitsHistory(entry, now) {
+			start = now.Add(self.settings.HorizonRetryInterval)
+		}
 		if next.IsZero() || start.Before(next) {
 			next = start
 		}
@@ -1950,54 +1978,58 @@ func (self *DropJob) dropBodyAt(ctx context.Context, cluster sidecar.BlobCluster
 	if err != nil {
 		return nil, err
 	}
-	return dropBodyOfRecord(ctx, self.records, self.locator, cluster, record)
+	history, _, err := dropBodyOfRecord(ctx, self.records, self.locator, cluster, record)
+	return history, err
 }
 
 // The DROP body of a committed push's record, a one-part push's from its payload and a seal's from its parts, read
-// through records and locator; ErrDropJobState for a record that holds none.
-func dropBodyOfRecord(ctx context.Context, records *RecordCache, locator *RecordLocator, cluster sidecar.BlobCluster, record *sidecar.EvsBatchRecord) (*protocol.EvsDropHistory, error) {
+// through records and locator, and whether a cancel of it may still come (dropCancelMayCome); ErrDropJobState for a record
+// that holds none.
+func dropBodyOfRecord(ctx context.Context, records *RecordCache, locator *RecordLocator, cluster sidecar.BlobCluster, record *sidecar.EvsBatchRecord) (*protocol.EvsDropHistory, bool, error) {
 	repoId, refId := record.RepoId, record.RefId
 	statement, err := EvsBatchRecordStatement(record)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var checked *sidecar.EvsCheckedPayload
+	reseeded := record.Type == protocol.EvsBatchRecordType_EVS_BATCH_RESEED
 	switch record.Type {
 	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH, protocol.EvsBatchRecordType_EVS_BATCH_RESEED:
 		_, payload, err := sidecar.ParseEvsPushRecordBody(record.Body)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if checked, err = sidecar.EvsCheckStoredPayload(statement, payload); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	case protocol.EvsBatchRecordType_EVS_BATCH_SEAL:
 		_, parts, err := sidecar.ParseEvsSealRecordBody(record.Body)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		partBytes := make([][]byte, 0, len(parts))
 		for _, part := range parts {
 			partRecord, err := ReadRecordLocated(ctx, records, locator, cluster, repoId, refId, part.Place)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
+			reseeded = reseeded || partRecord.Type == protocol.EvsBatchRecordType_EVS_BATCH_RESEED
 			_, onePart, _, _, err := sidecar.ParseEvsPartRecordBody(partRecord.Body)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			partBytes = append(partBytes, onePart)
 		}
 		if checked, _, err = sidecar.EvsCheckStoredSeal(statement, partBytes); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	default:
-		return nil, fmt.Errorf("%w: a bit-5 version at a record of type %d", ErrDropJobState, record.Type)
+		return nil, false, fmt.Errorf("%w: a bit-5 version at a record of type %d", ErrDropJobState, record.Type)
 	}
 	if checked.Drop == nil {
-		return nil, fmt.Errorf("%w: a bit-5 version with no DROP body", ErrDropJobState)
+		return nil, false, fmt.Errorf("%w: a bit-5 version with no DROP body", ErrDropJobState)
 	}
-	return checked.Drop.History, nil
+	return checked.Drop.History, dropCancelMayCome(reseeded, statement.Push, checked.Drop.History), nil
 }
 
 // Evacuation's append of a committed DROP the table lacks (§11.13's who row): once its record is settled committed at
@@ -2026,7 +2058,7 @@ func (self *evacuateRun) appendDrop(minute uint32, place *protocol.EvsPlace, rec
 	if statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) == 0 {
 		return "", nil
 	}
-	history, err := dropBodyOfRecord(self.ctx, NewRecordCache(self.evacuator.evsSettings), self.evacuator.locator, self.cluster, record)
+	history, cancelMayCome, err := dropBodyOfRecord(self.ctx, NewRecordCache(self.evacuator.evsSettings), self.evacuator.locator, self.cluster, record)
 	if err != nil {
 		return "drop body", err
 	}
@@ -2037,6 +2069,7 @@ func (self *evacuateRun) appendDrop(minute uint32, place *protocol.EvsPlace, rec
 	defer grant.Close()
 	err = drops.Append(grant.Context(), &DropCommit{
 		ClusterId: self.clusterId, RepoId: record.RepoId, RefId: record.RefId, PushId: record.PushId, Version: version, Place: place, Body: history,
+		CancelMayCome: cancelMayCome,
 	}, self.evacuator.clock.Now().UnixMilli())
 	switch {
 	case errors.Is(err, ErrDropClockUnsure):

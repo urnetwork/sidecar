@@ -10,7 +10,8 @@
 //	                freed u64 | held u64 | started_ms i64 | 16 zero bytes
 //	held job, 128 B each, the job's layout
 //	drop, 128 B     drop_id 16 | ref_id 16 | push_id 16 | version u64 | place 20 | not_before_ms i64 | seen_ms i64 |
-//	                state u8 | phase u8 | freed u64 | held u64 | preview_id 16 | ended_day u16
+//	                state u8 (its high bit: a cancel may come) | phase u8 | freed u64 | held u64 |
+//	                preview_id 16 | ended_day u16
 //	void, 17 B      drop_id 16 | state u8
 //	dry run, 64 B   preview_id 16 | ref_id 16 | state u8 | 7 zero bytes | created_ms i64 | until_ms i64 | snapshot u64
 //	trailer, 32 B   SHA-256 of every byte before it
@@ -25,7 +26,9 @@
 //
 //	drop      a committed DROP: pending, cancelled, executing in its phase, done, refused {locked, mismatch, verify},
 //	          held or observed. seen_ms is its appender's checked clock read after the answer that showed it the DROP
-//	          committed (step 7's 200, or a cluster read for evacuation's and a reader's append), never earlier
+//	          committed (step 7's 200, or a cluster read for evacuation's and a reader's append), never earlier. One
+//	          that a re-seed brought, of a DROP with an open window, says that a cancel of it may still come with the rest
+//	          of the history, which its job waits for (drop_job.go)
 //	void      a cancelled or refused drop, for the repo's life: an entry absent with no void record means executed
 //	          (QD-179's rule 4), which is the safe default for §11.9's serve row and the job's liveness. A DROP met more
 //	          than EvictGuard after it committed is held to a job's snap-0 instead, since its append may have been lost
@@ -90,6 +93,8 @@ const (
 	// job resumed in the slot after its holds ended (QD-1127)
 	dropJobFlagHeld    uint8 = 1
 	dropJobFlagResumed uint8 = 2
+	// the bit of a drop's state byte that says a cancel of it may still come with its ref's history
+	dropStateCancelMayCome byte = 0x80
 	// the ended_day of a held entry the bound unlisted where it would have evicted its done twin: a day whose retention
 	// has long passed (QD-1126)
 	dropUnlistedDay uint16 = 1
@@ -425,6 +430,9 @@ type DropTableEntry struct {
 	NotBeforeMs int64
 	SeenMs      int64
 	State       DropState
+	// A re-seed brought its DROP, whose window was one that a cancel could come in, so the rest of its ref's history may
+	// hold one (§11.13's re-seed row).
+	CancelMayCome bool
 	// While executing: resolve, horizon, mark, verify or delete.
 	Phase          protocol.EvsDropPhase
 	FreedByteCount uint64
@@ -795,7 +803,11 @@ func EncodeDropTable(state *DropTableState) ([]byte, error) {
 		encoded = append(encoded, sidecar.EvsPackPlace(entry.Place)...)
 		encoded = binary.BigEndian.AppendUint64(encoded, uint64(entry.NotBeforeMs))
 		encoded = binary.BigEndian.AppendUint64(encoded, uint64(entry.SeenMs))
-		encoded = append(encoded, byte(entry.State), byte(entry.Phase))
+		state := byte(entry.State)
+		if entry.CancelMayCome {
+			state |= dropStateCancelMayCome
+		}
+		encoded = append(encoded, state, byte(entry.Phase))
 		encoded = binary.BigEndian.AppendUint64(encoded, entry.FreedByteCount)
 		encoded = binary.BigEndian.AppendUint64(encoded, entry.HeldByteCount)
 		encoded = append(encoded, entry.PreviewId[:]...)
@@ -950,7 +962,7 @@ func DecodeDropTable(encoded []byte) (*DropTableState, error) {
 		entry.Place = place
 		entry.NotBeforeMs = int64(readUint64())
 		entry.SeenMs = int64(readUint64())
-		entry.State = DropState(body[offset])
+		entry.State, entry.CancelMayCome = DropState(body[offset]&^dropStateCancelMayCome), body[offset]&dropStateCancelMayCome != 0
 		entry.Phase = protocol.EvsDropPhase(body[offset+1])
 		offset += 2
 		entry.FreedByteCount = readUint64()
@@ -1037,6 +1049,8 @@ type DropCommit struct {
 	Place   *protocol.EvsPlace
 	// Its checked body (EvsCheckDropPayload): a drop's id, window and dry run, or a cancel's target.
 	Body *protocol.EvsDropHistory
+	// See DropTableEntry.CancelMayCome.
+	CancelMayCome bool
 }
 
 // The seam step 8 appends each committed DROP and cancel to (CONTRACTS.md C-14: EVS2-M10-09 calls it, the DropTable
@@ -1234,7 +1248,7 @@ func (self *DropTable) Append(ctx context.Context, commit *DropCommit, seenMs in
 			}
 			state.Drops = append(state.Drops, &DropTableEntry{
 				DropId: dropId, RefId: commit.RefId, PushId: commit.PushId, Version: commit.Version, Place: commit.Place,
-				NotBeforeMs: body.GetNotBeforeMs(), SeenMs: seenMs, State: DropStatePending, PreviewId: previewId,
+				NotBeforeMs: body.GetNotBeforeMs(), SeenMs: seenMs, State: DropStatePending, CancelMayCome: commit.CancelMayCome, PreviewId: previewId,
 			})
 			moved, changed = DropStatePending, true
 			return true, nil

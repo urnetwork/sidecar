@@ -5,6 +5,7 @@ package evsservice
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -113,8 +114,42 @@ func TestMoveCarriesAPendingDropToItsJob(t *testing.T) {
 	}
 }
 
-// Runs the site's drop job, resolve, mark and deletes its own, until it ends.
+// Runs the site's drop job until it ends.
 func (self *dropIndexClientWorld) runDropJob() {
+	t := self.t
+	t.Helper()
+	job, horizon := self.dropJob()
+	waits := []string{}
+	for range 20 {
+		result := self.runDropJobOnce(job, horizon)
+		if result.Ended {
+			return
+		}
+		waits = append(waits, result.Waiting)
+		self.clock.Advance(max(time.Minute, result.Next.Sub(self.clock.Now())))
+	}
+	t.Fatalf("the drop job did not end: it waited %v", waits)
+}
+
+// One run of the site's drop job, the segment cluster's load known and the horizon at now.
+func (self *dropIndexClientWorld) runDropJobOnce(job *DropJob, horizon *fakeDropHorizon) *DropJobResult {
+	t := self.t
+	t.Helper()
+	if err := publishHddFigures(self.ctx, self.host.ServiceHost().Redis, &HddFigures{
+		ClusterId: "seg-1", TimeMs: self.clock.Now().UnixMilli(), DriveOpsPerSecond: 10, CapacityOps: 1000,
+	}, 1000*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	horizon.horizon = self.clock.Now()
+	result, err := job.Run(self.ctx, "meta-1", self.repoId)
+	if err != nil {
+		t.Fatalf("the drop job: %v", err)
+	}
+	return result
+}
+
+// The site's drop job, resolve, mark and deletes its own, and the horizon it reads.
+func (self *dropIndexClientWorld) dropJob() (*DropJob, *fakeDropHorizon) {
 	t := self.t
 	t.Helper()
 	host, settings, events := self.host.ServiceHost(), dropTestSettings(), &dropJobEvents{}
@@ -138,25 +173,151 @@ func (self *dropIndexClientWorld) runDropJob() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waits := []string{}
-	for range 20 {
-		if err := publishHddFigures(self.ctx, host.Redis, &HddFigures{
-			ClusterId: "seg-1", TimeMs: self.clock.Now().UnixMilli(), DriveOpsPerSecond: 10, CapacityOps: 1000,
-		}, 1000*time.Hour); err != nil {
+	return job, horizon
+}
+
+// Drops a.txt's history with the window that a cancel can come in.
+func (self *dropIndexClientWorld) dropWithWindow(preview *sidecar.EvsDropPreview) *sidecar.EvsDropPushResult {
+	t := self.t
+	t.Helper()
+	dropped, err := self.repo.DropHistory(self.ctx, &sidecar.EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.txt"})
+	if err != nil || len(dropped.Pushes) != 1 {
+		t.Fatalf("a drop with its window: %+v, %v", dropped, err)
+	}
+	return dropped.Pushes[0]
+}
+
+// The site's table entry of a drop.
+func (self *dropIndexClientWorld) dropEntry(job *DropJob, dropId sidecar.Id) *DropTableEntry {
+	t := self.t
+	t.Helper()
+	cluster, err := self.host.Blobs.Cluster("meta-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := job.Table().Read(self.ctx, cluster, self.repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := read.State.Drop(dropId)
+	if entry == nil {
+		t.Fatal("the site's table lacks the drop")
+	}
+	return entry
+}
+
+// The history from mirror at the site, by a device that holds nothing else.
+func (self *dropIndexClientWorld) reseedFrom(mirror *sidecar.EvsMirror) {
+	t := self.t
+	t.Helper()
+	result, err := self.secondDevice(t).Repo(self.repoId).Reseed(self.ctx, &sidecar.EvsReseedArgs{Mirror: mirror.Store()})
+	if err != nil || !result.Whole() {
+		t.Fatalf("the re-seed: %+v, %v", result, err)
+	}
+}
+
+// Runs the site's drop job past the drop's start with re-seeding on: it starts nothing and looks again soon.
+func (self *dropIndexClientWorld) checkDropWaits(job *DropJob, horizon *fakeDropHorizon, dropId sidecar.Id, written map[string]bool) {
+	t := self.t
+	t.Helper()
+	for range 3 {
+		self.clock.Advance(job.Settings().StartDelay)
+		result := self.runDropJobOnce(job, horizon)
+		if result.Waiting != DropWaitReseed || !result.Next.Equal(self.clock.Now().Add(job.Settings().HorizonRetryInterval)) {
+			t.Fatalf("the job of a DROP whose cancel may still come: %+v", result)
+		}
+	}
+	if entry := self.dropEntry(job, dropId); entry.State != DropStatePending || !entry.CancelMayCome {
+		t.Fatalf("the waiting drop: %+v", entry)
+	}
+	self.checkHolds(written)
+}
+
+// The site holds every one of the segments.
+func (self *dropIndexClientWorld) checkHolds(written map[string]bool) {
+	self.t.Helper()
+	held := self.segments()
+	for key := range written {
+		if !held[key] {
+			self.t.Errorf("the site lacks the segment %s", key)
+		}
+	}
+}
+
+// The operator ends the site's re-seeding.
+func (self *dropIndexClientWorld) endReseeding() {
+	self.t.Helper()
+	if err := self.host.Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n", connect.Id(self.networkId).String())); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// After a site loss a DROP comes back before its cancel, its window long over (§11.13's re-seed row). Its job waits while
+// re-seeding is on, so the cancel that a later version of the ref holds still commits, from another device that has it,
+// and the owner keeps what they had kept. The ref returns whole.
+func TestReseededDropWaitsForItsCancel(t *testing.T) {
+	world := newDropIndexClientWorld(t)
+	contents, preview := world.segmentsAndPreview()
+	written := world.segments()
+	dropped := world.dropWithWindow(preview)
+	first := world.mirrored()
+	for _, content := range []string{"one", "two"} {
+		if _, err := world.repo.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{Path: "b.txt", Content: strings.NewReader(content)}}}); err != nil {
 			t.Fatal(err)
 		}
-		horizon.horizon = self.clock.Now()
-		result, err := job.Run(self.ctx, "meta-1", self.repoId)
-		if err != nil {
-			t.Fatalf("the drop job: %v, after the waits %v", err, waits)
-		}
-		if result.Ended {
-			return
-		}
-		waits = append(waits, result.Waiting)
-		self.clock.Advance(max(time.Minute, result.Next.Sub(self.clock.Now())))
 	}
-	t.Fatalf("the drop job did not end: it waited %v", waits)
+	lostJob, _ := world.dropJob()
+	if entry := world.dropEntry(lostJob, dropped.DropId); entry.CancelMayCome {
+		t.Errorf("a new DROP's entry: %+v", entry)
+	}
+	if _, err := world.repo.CancelDrop(world.ctx, &sidecar.EvsCancelDropArgs{DropId: dropped.DropId}); err != nil {
+		t.Fatal(err)
+	}
+	second := world.mirrored()
+	world.clock.Advance(8 * 24 * time.Hour)
+
+	next := world.nextSite(t)
+	next.reseedFrom(first)
+	job, horizon := next.dropJob()
+	next.checkDropWaits(job, horizon, dropped.DropId, written)
+	next.reseedFrom(second)
+	next.endReseeding()
+	next.clock.Advance(job.Settings().StartDelay)
+	if result := next.runDropJobOnce(job, horizon); result.Ended || !result.Next.IsZero() {
+		t.Errorf("a job over a cancelled drop: %+v", result)
+	}
+	if entry := next.dropEntry(job, dropped.DropId); entry.State != DropStateCancelled {
+		t.Errorf("the drop whose cancel came back: %+v", entry)
+	}
+	next.checkHolds(written)
+	reader := next.secondDevice(t).Repo(next.repoId)
+	for i, content := range contents {
+		out := &bytes.Buffer{}
+		if _, err := reader.ReadHead(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: uint64(i + 1)}, out); err != nil || out.String() != content {
+			t.Errorf("version %d after the cancel came back: %d bytes, %v", i+1, out.Len(), err)
+		}
+	}
+}
+
+// The same DROP with no cancel in what came back runs once re-seeding is off, and takes what it lists.
+func TestReseededDropRunsOnceReseedingIsOff(t *testing.T) {
+	world := newDropIndexClientWorld(t)
+	_, preview := world.segmentsAndPreview()
+	written := world.segments()
+	dropped := world.dropWithWindow(preview)
+	mirror := world.mirrored()
+	world.clock.Advance(8 * 24 * time.Hour)
+
+	next := world.nextSite(t)
+	next.reseedFrom(mirror)
+	job, horizon := next.dropJob()
+	next.checkDropWaits(job, horizon, dropped.DropId, written)
+	next.endReseeding()
+	next.runDropJob()
+	if entry := next.dropEntry(job, dropped.DropId); entry.State != DropStateDone {
+		t.Errorf("the drop once re-seeding is off: %+v", entry)
+	}
+	next.checkKeptSegment(written)
 }
 
 // A DROP that commits while the copy runs, past the head it listed: the source serves the versions as zeros at once, and

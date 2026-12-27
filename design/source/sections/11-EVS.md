@@ -3243,7 +3243,10 @@ who       a job per repo, covering every drop whose start has passed, from drops
           at each checkpoint, and stops at once on a lost If-Match
 start     pending -> executing at the start CAS once not_before_ms + 25 min has passed (owner decision 183), with no
           cancel of the drop after it in its ref's history (read at the CAS); a lock then standing makes it refused
-          {locked}; pending -> cancelled when a cancel commits; neither deletes anything
+          {locked}; pending -> cancelled when a cancel commits; neither deletes anything. A DROP with a window that a
+          re-seed brought back starts only once re-seeding is off, and no sooner than 25 min after it came: its cancel
+          lies in a later version of its ref, comes after it, and can cancel only a pending drop. One that ran at once
+          (not_before_ms = time_ms) took no cancel, and waits for nothing
 resolve   check each lineage's older entries against the map part or tail map_parts names, and each list against the
           ref's statements: the count and SHA-256 of every version with an entry_sha256 of the lineage's token paths,
           each in its epoch, below through_version, a removal never listed, itself the DROP's write or the standing
@@ -3254,7 +3257,8 @@ resolve   check each lineage's older entries against the map part or tail map_pa
           through kind-5 locators, and nothing else: the job never lists seg/ (owner decision 237; DESIGN-DETAILS.md
           section 10)
 table     drops/<repo>/_ holds fixed-size records within 64 KiB: a drop at most 128 B (ids, ref, push id, version,
-          place, not_before_ms, seen_ms (owner decision 397), state, phase, freed and held bytes, preview_id and
+          place, not_before_ms, seen_ms (owner decision 397), state, its high bit set where a cancel may still come
+          with the ref's history (the start row), phase, freed and held bytes, preview_id and
           ended_day, a UTC day number to 2149), a dry run at most 64 B, holding its run's lease in until_ms while it
           runs and its end after, the running job's 128 B record in the table's one job slot, and each held job's
           own 128 B record in the same layout after it, flags bit 0 set, a header count giving their number, a held
@@ -3537,10 +3541,13 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
           RepoDelete without now, under 7 d old, is placed with repo/ deleted{deletion_id, its entry's time} first,
           then takes its history, group and slots (11.12's re-seed exception), so access stays refused and restore
           and the timer resume); a version that a verified DROP later in the ref lists, its window passed and no
-          cancel after it, never comes back: the device sends its entry version as zeros of its length where it
-          holds inline content, also where its mirror still holds it whole, leaves out the segments and slots no
-          kept version names, and names each such DROP in drops {statement 1, body 2} on every call of the push,
-          and evs verifies the DROP's signature and its admin, that its base is at or past the version, and that
+          cancel after it, comes back as far as the mirror still holds it: the device sends its entry version as
+          zeros of its length where its record holds zeros, goes without the segments and slots that are gone,
+          and names each such DROP in drops {statement 1, body 2} on every call of the push. What the mirror still
+          holds under a DROP goes back whole, since a mirror gives up its copies only once evs reported the DROP
+          done, so of any other the device can't know that no cancel came, and the DROP takes it at the new store in
+          its turn; only what a DROP done at that store itself took is held back; and evs verifies the DROP's
+          signature and its admin, that its base is at or past the version, and that
           it lists each change it lets pass, refusing zeros or a missing kind-1 segment no DROP covers; what stands
           for the version from then on says only its hash and that it is gone, and its record names what it came back
           without (EvsReseedAbsent, below);
@@ -3573,7 +3580,8 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
 - **A loss is never quiet.** The person hears of it on the device that sent the history: `ur evs reseed` names each file, its version and why, and doesn't call the ref whole, and `missing_segment` is raised for each file. `ur history` and every reader show such a version as lost. evs names the ref in `repo/` before the first version without content commits (`lost_ref_ids`, at most 64, then `lost_refs_more`) and clears it once a look finds nothing lost. So the close of the recovery (§19.10) finds it whatever becomes of the device, and writes it to the network's admin events as `restore.repo_content_lost`. A test holds this: a re-seeded version whose versionless content is absent, with no later version of its path and no DROP, is reported as lost to the person and in the audit record.
 - **What it costs to lose.** A lost version keeps its statement, its hash and its place in the history. It stops nothing: later versions return, a storage move goes on past it, and the next write of the file is whole.
 - **Counted as nothing.** The drop job, its dry run and the storage bill count an absent segment as nothing: a drop that deletes one that is gone frees no bytes, and the nightly count counts stored objects.
-- **Known limits.** evs can't catch a mirror that ends after the DROP and leaves out a later cancel. A device whose pin lies past that point sees the history end too early, as with any shortened re-seed. And kept content (kind 1) lost under a DROP that never came or was cancelled still stops a second re-seed or a later move of its ref at check 3, since then no DROP lists it.
+- **A cancel that comes later.** A DROP and its cancel are two versions of a ref, up to seven days of writes apart, and may come back from two devices. So the drop job starts no returned DROP that had a window while re-seeding is on (the start row above), and the cancel finds it pending whenever it comes. Until then its versions read `dropped` once its window has passed, and their content is kept; they read again when the cancel has come.
+- **Known limits.** Once re-seeding is off, evs can't catch a mirror that ended after the DROP and left out a later cancel. A device whose pin lies past that point sees the history end too early, as with any shortened re-seed. And kept content (kind 1) lost under a DROP that never came or was cancelled still stops a second re-seed or a later move of its ref at check 3, since then no DROP lists it.
 
 #### 11.13.1 Local stores (owner decision 816)
 
@@ -6462,7 +6470,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 | A rogue or compromised admin destroys history | Low | High | The 7-day window, notices, any repo admin's cancel, a lock voiding it, owner-bound consent (owner decision 183); `now` as RepoDelete's (§2.18) |
 | Inline content outlives the drop in packs | Certain; no compaction is scheduled (owner decision 247) | Low | Never served again; slot-keyed repos shred it at once; disclosed |
 | Large repos' scans load the HDDs | Medium | Low | Rate caps, one job a cluster, the 50% pause, coalescing, dry-run marks reused |
-| A stale mirror returns dropped content at a site-loss re-seed | Low | Low | The re-seeded job deletes it again; §19.10's close report names it |
+| A stale mirror returns dropped content at a site-loss re-seed | Low | Low | Its drop runs again and deletes it: at once where it had no window, else once re-seeding is off; §19.10's close report says so |
 | A faulty or compromised indexer hides or invents a phone's hits | Low | Medium | Open and omission checks, the collapsed row, alarms naming the indexer (11.14's merge) |
 | A merge bug drops true local matches | Low | Medium | It only collapses, inside the checked span, never the phone's confirmed hits; FS-83 against the oracle |
 | Reader transfer binds the directory at 5,000 members | Medium | Medium | §16.11's polling policy, phones off the follow, heads reproduced from cards; a sharded cards ref if §22.8 binds |
