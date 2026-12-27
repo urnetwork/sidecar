@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"runtime"
@@ -511,4 +512,24 @@ func TestFollowedDropNamesTheIndexFilesItReplaced(t *testing.T) {
 	if len(replaced) != 1 || replaced[0] != keys[0] {
 		t.Errorf("replaced index files %+v", replaced)
 	}
+}
+
+// Closing the client waits for the pass that runs, which writes what it followed as it ends.
+func TestClosingWaitsForTheFollowingPass(t *testing.T) {
+	follower := &evsExecutedDropFollower{running: make(chan struct{})}
+	follower.ctx, follower.cancel = context.WithCancel(t.Context())
+	running := follower.running
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		follower.stop()
+	}()
+	<-follower.ctx.Done()
+	select {
+	case <-stopped:
+		t.Error("the follower stopped with its pass running")
+	default:
+	}
+	close(running)
+	testSocketAwait(t, stopped, "the follower's stop")
 }

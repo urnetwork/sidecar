@@ -108,9 +108,16 @@ func (self *Sidecar) followDrops(client *EvsClient) {
 	client.dropFollow = follower
 }
 
-// Ends the pass running and begins no more.
+// Ends the pass running and begins no more. It waits for that pass's end, so that nothing is written to a store whose
+// client has closed.
 func (self *evsExecutedDropFollower) stop() {
 	self.cancel()
+	self.stateLock.Lock()
+	running := self.running
+	self.stateLock.Unlock()
+	if running != nil {
+		<-running
+	}
 }
 
 // Begins a pass behind a read of the client's, where one is due and none runs. It never waits.

@@ -209,7 +209,7 @@ type evsReadSharing interface {
 type evsDropFollow interface {
 	// The client read a head from its store. It never waits.
 	read()
-	// The client closes.
+	// The client closes: what runs is ended and waited for.
 	stop()
 }
 
