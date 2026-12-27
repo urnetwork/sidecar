@@ -20,7 +20,8 @@
 // run's. A line is a prompt while the agent is idle and a steer while it runs; /follow <text> queues a follow-up,
 // /abort ends the turn, /model <name> shows what changing the model costs the run's cache and /model <name> again
 // changes it at the next call (DESIGN-SECOND-PASS.md entry 25 §50.6), /compact [focus] replaces the idle agent's earlier
-// turns with a summary that keeps the focus in view (DESIGN-UI Q-UI-37), /close ends the run, and /quit or the end of
+// turns with a summary that keeps the focus in view (DESIGN-UI Q-UI-37), for as long as its model works and until /abort,
+// the prompts typed meanwhile sent after it, /close ends the run, and /quit or the end of
 // input leaves the view, the run open. /work earlier reads a page of the run's previous goals. After a mail_summary card
 // (§23.4's Seen row), /read marks the messages the summary cites read, and no other: the person's own act through the
 // daemon's mail.flags, sent confirmed (sidecar.HarnessMailMarkRead), never an agent's tool; a view whose input is not
@@ -247,6 +248,10 @@ type urHarnessView struct {
 	approvals []urHarnessWaitingApproval
 	// takes one token at each agent_settled the view reads
 	settled chan struct{}
+	// Hears the end of the summary that /compact asked for, nil while none works. The loop that handles the lines owns
+	// it, and the prompts typed meanwhile, which it sends once the summary is there.
+	compacted chan error
+	held      []urHarnessInputLine
 
 	stateLock sync.Mutex
 	// whether the agent runs a prompt now, from its agent_start and agent_settled
@@ -303,6 +308,44 @@ func (self *urHarnessView) notice(text string) {
 // Calls a harness method, the person's confirmation on it where the view's input is the person's.
 func (self *urHarnessView) call(ctx context.Context, method string, params any, result any) error {
 	return self.cli.callDaemon(ctx, method, params, self.person, result)
+}
+
+// /compact, for as long as the summary's model works: the call waits beside the lines, so /abort is read meanwhile and
+// ends it. A view that leaves lets the daemon finish it.
+func (self *urHarnessView) compact(ctx context.Context, params *sidecar.HarnessCompactParams) {
+	if self.compacted != nil {
+		self.notice("Still working on the summary. /abort stops it.")
+		return
+	}
+	compacted := make(chan error, 1)
+	self.compacted = compacted
+	self.notice("Working on the summary. /abort stops it.")
+	go func() {
+		compacted <- self.cli.awaitDaemon(ctx, sidecar.HarnessDaemonMethodCompact, params, self.person, nil)
+	}()
+}
+
+// The end of /compact's summary: what kept it from the conversation, and then the prompts typed while it worked.
+func (self *urHarnessView) endCompact(ctx context.Context, err error) {
+	if err != nil {
+		self.notice(err.Error())
+	}
+	held := self.held
+	self.compacted, self.held = nil, nil
+	for _, line := range held {
+		if _, err := self.line(ctx, line, &sidecar.HarnessCloseReply{}); err != nil {
+			self.notice(err.Error())
+		}
+	}
+}
+
+// Whether line is a prompt or a follow-up, which the agent takes up only after the summary that works.
+func (self *urHarnessView) waitsForSummary(line urHarnessInputLine) bool {
+	trimmed := strings.TrimSpace(line.text)
+	if self.compacted == nil || trimmed == "" || line.question != (sidecar.Id{}) || self.renderer != nil && self.renderer.Dialog() != nil {
+		return false
+	}
+	return trimmed[0] != '/' || strings.HasPrefix(trimmed, "/follow ")
 }
 
 // Runs the view until the run closes, the person leaves, or the daemon goes: events on one goroutine, input on another,
@@ -370,7 +413,18 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 		case err := <-eventsDone:
 			return ended(err)
 		case <-inputDone:
-			// the end of input leaves the view, after the prompt it sent settles; the run stays open in the daemon
+			// the end of input leaves the view, after the summary it asked for and the prompt it sent settles; the run
+			// stays open in the daemon
+			for self.compacted != nil {
+				select {
+				case err := <-self.compacted:
+					self.endCompact(ctx, err)
+				case err := <-eventsDone:
+					return ended(err)
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
 			for self.awaitingSettle() && !self.questions.waiting() {
 				select {
 				case <-self.settled:
@@ -383,7 +437,14 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 			}
 			self.notice(fmt.Sprintf("left the view; the run stays open (ur harness --agent=%s returns to it, /close ends it)", self.agent.Name))
 			return nil
+		case err := <-self.compacted:
+			self.endCompact(ctx, err)
 		case line := <-lines:
+			if self.waitsForSummary(line) {
+				self.held = append(self.held, line)
+				self.notice("Sent once the summary is done. /abort stops the summary.")
+				continue
+			}
 			closeReply := &sidecar.HarnessCloseReply{}
 			action, err := self.line(ctx, line, closeReply)
 			if _, private := urHarnessRedactCommand(line.text); private {
@@ -394,6 +455,9 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 			}
 			switch action {
 			case urHarnessLeave:
+				if 0 < len(self.held) {
+					self.notice("Left before the summary was done, so what you typed meanwhile was not sent.")
+				}
 				return nil
 			case urHarnessDrainClose:
 				finishClose := func(err error) error {
@@ -649,7 +713,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessLeave, nil
 	case trimmed == "/help":
 		help := "a line prompts the agent, or steers it while it works; /follow <text> queues a follow-up; " +
-			"/cache-longer [auto|off] shows or changes provider retention. /compact [focus] replaces the earlier turns with a summary; /abort ends the turn; /model <name> shows what changing the model costs, and again changes it; /close ends the run; " +
+			"/cache-longer [auto|off] shows or changes provider retention. /compact [focus] replaces the earlier turns with a summary; /abort ends the turn or the summary; /model <name> shows what changing the model costs, and again changes it; /close ends the run; " +
 			"/redact asks privately for text to mask; /quit leaves it open"
 		if self.work != nil {
 			help += "\n/work earlier [before] shows earlier goals"
@@ -679,7 +743,8 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessLeave, nil
 	case trimmed == "/compact" || strings.HasPrefix(trimmed, "/compact "):
 		params := &sidecar.HarnessCompactParams{Network: self.network, Agent: agentId, Instructions: strings.TrimSpace(strings.TrimPrefix(trimmed, "/compact"))}
-		return urHarnessContinue, self.call(ctx, sidecar.HarnessDaemonMethodCompact, params, nil)
+		self.compact(ctx, params)
+		return urHarnessContinue, nil
 	case trimmed == "/cache-longer" || strings.HasPrefix(trimmed, "/cache-longer "):
 		return urHarnessContinue, self.cacheLonger(ctx, strings.TrimSpace(strings.TrimPrefix(trimmed, "/cache-longer")))
 	case trimmed == "/read":
