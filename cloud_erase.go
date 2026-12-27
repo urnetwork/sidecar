@@ -3,7 +3,8 @@
 // Deleting a stack whole, so that a person never pays for something that they can't see or end from the app. A delete has
 // two halves, and the record says when the first is over:
 //
-//	paid  the VM with its own disk and address, then the data disk: all that the cloud bills for. The half ends only once
+//	paid  the VM with its own disks and address, while an image update runs both VMs, then the data disk: all that the
+//	      cloud bills for. The half ends only once
 //	      the cloud itself answered that none of it is there, and the record then says so (CloudErasePaid)
 //	rest  the network, what let the devices in, and the cloud's own entry of the stack: free, each of them. On Google
 //	      Cloud it takes the person's sign-in. On AWS it ends this device's own access, so a run that was cut off can't
@@ -53,6 +54,12 @@ func (self *CloudWizard) eraseStack(ctx context.Context, read *CloudStackRead, a
 		devices = record.Devices
 	}
 	if read.Record == nil || !read.Record.isErasedOfPaid() {
+		if replaced := read.Record.replacedVm(); replaced != nil {
+			// both VMs of an image update, before the disk that one of them has
+			if err := deleteCloudVm(ctx, adapter, replaced); err != nil {
+				return nil, read, err
+			}
+		}
 		if err := eraser.ErasePaid(ctx, resources); err != nil {
 			return nil, read, err
 		}
@@ -67,6 +74,14 @@ func (self *CloudWizard) eraseStack(ctx context.Context, read *CloudStackRead, a
 		return nil, read, err
 	}
 	return &CloudErased{Left: left}, read, nil
+}
+
+// The VM that record's image update replaces, nil where none is under way or its next VM has no name of its own so far.
+func (self *CloudStackRecord) replacedVm() *CloudStackResources {
+	if self == nil || !self.updating() || sameCloudStackResources(self.place(), self.Prior.Resources) {
+		return nil
+	}
+	return self.Prior.Resources
 }
 
 // Writes into read's record that nothing of the stack costs money any more. A claim has no record to write to.

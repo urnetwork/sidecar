@@ -3,8 +3,9 @@
 // Deleting a Google Cloud stack whole (cloud_erase.go's halves). Each part goes by the name that the stack's id derives,
 // and only Google's answer that there is none counts as gone.
 //
-//	paid  the VM, which takes its boot disk and its address along, and then the data disk: under the person's sign-in for
-//	      this stack where one is kept, else under this device's own credential, whose role allows exactly that
+//	paid  the VM, which takes its own disks and its address along, and then the data disk: under the person's sign-in for
+//	      this stack where one is kept, which also finds every other VM of the stack by its label, else under this
+//	      device's own credential, whose role allows exactly that
 //	rest  the project's bindings, the pool with every device's provider, the account, the roles, the subnetwork and the
 //	      network: the person's sign-in alone may delete those (CLOUD_SIGN_IN). The Google services that the setup turned
 //	      on stay on: they are free, and something else in the project may use them by now
@@ -13,6 +14,8 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
+	"net/url"
 )
 
 // The person's sign-in that may delete stack, with its token and what to call when done, all nil for none.
@@ -62,6 +65,9 @@ func (self *CloudGcpAdapter) ErasePaid(ctx context.Context, resources *CloudStac
 	}
 	if setup != nil {
 		defer setup.done()
+		if err := self.api.deleteLabelledVms(ctx, setup.token, stack); err != nil {
+			return self.setupError(setup.setup.token, err)
+		}
 		return self.setupError(setup.setup.token, self.api.deleteCompute(ctx, setup.token, stack))
 	}
 	left := resources.Names[CloudNameLeft]
@@ -83,6 +89,25 @@ func (self *CloudGcpAdapter) ErasePaid(ctx context.Context, resources *CloudStac
 		return cloudRefusal(CloudCodeSignIn, "Google Cloud doesn't let this device see whether the server and its disk are there: sign in to Google Cloud on this device to delete them")
 	}
 	return err
+}
+
+// The most VMs that one delete looks for: the one that runs and the one that an image update makes, and an earlier update's.
+const cloudGcpEraseVmMaxCount = 4
+
+// Deletes every VM in stack's project that carries its label, whatever its record says: an image update that was cut off
+// on another device may have left a second one. It takes a token that may list the project's VMs.
+func (self *cloudGcpApi) deleteLabelledVms(ctx context.Context, token []byte, stack *cloudGcpStack) error {
+	for range cloudGcpEraseVmMaxCount {
+		instance, err := self.findInstance(ctx, token, stack.Project, stack.StackId)
+		if err != nil || instance == nil {
+			return err
+		}
+		zone := cloudGcpLastSegment(instance.Zone)
+		if err := self.deleteZonal(ctx, token, stack, "/zones/"+url.PathEscape(zone)+"/instances/"+url.PathEscape(instance.Name)); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: a VM of the stack is still there after %d deletes", errCloudGcpResponse, cloudGcpEraseVmMaxCount)
 }
 
 // See CloudStackEraser. The devices' providers go with the pool.

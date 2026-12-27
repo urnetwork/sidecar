@@ -172,7 +172,7 @@ func (self *cloudGcpApi) instanceBody(args *cloudGcpCreateArgs) (map[string]any,
 			"accessConfigs": []map[string]any{{"type": "ONE_TO_ONE_NAT", "name": "External NAT"}},
 		}},
 		"shieldedInstanceConfig": map[string]any{
-			"enableSecureBoot":          self.settings.SecureBoot,
+			"enableSecureBoot":          self.settings.SecureBoot && args.Kind != CloudKindIndexer,
 			"enableVtpm":                true,
 			"enableIntegrityMonitoring": true,
 		},

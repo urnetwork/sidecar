@@ -118,6 +118,8 @@ func urCloudLines(status *sidecar.CloudStackStatus) []string {
 	case status.Unfinished:
 		lines := append([]string{line + "  not finished", "    " + sidecar.HarnessSanitizeLine(status.Message)}, urCloudLeftLines(status.Left)...)
 		return append(lines, "    Delete it: ur cloud delete "+status.StackId.String())
+	case status.Emptied:
+		return []string{line + "  its server and disk are deleted and cost nothing any more", "    Delete the rest: ur cloud delete " + status.StackId.String()}
 	case status.Deleted:
 		return []string{line + "  deleted"}
 	case status.Code != "":
@@ -230,10 +232,9 @@ func (self *urCloudAct) delete(ctx context.Context) error {
 		return err
 	}
 	for confirmed {
-		err := self.cli.callDaemonWithin(ctx, urCloudDeleteTimeout, sidecar.DaemonMethodCloudDelete, params, true, nil)
-		if err == nil {
-			self.cli.printf("deleted\n")
-			return nil
+		done, err := self.erase(ctx, params)
+		if done || err == nil {
+			return err
 		}
 		if params.DeleteStore || urCloudErrorCode(err) != sidecar.CloudCodeHoldsStore {
 			return err
@@ -258,10 +259,9 @@ func (self *urCloudAct) deleteUnfinished(ctx context.Context) error {
 	confirmed, err := confirmOnTty(self.cli, "delete what was made of this server?")
 	params := &sidecar.DaemonCloudDeleteParams{Network: self.network, StackId: self.status.StackId}
 	for asks := 0; confirmed && err == nil; asks += 1 {
-		err = self.cli.callDaemonWithin(ctx, urCloudDeleteTimeout, sidecar.DaemonMethodCloudDelete, params, true, nil)
-		if err == nil {
-			self.cli.printf("deleted\n")
-			return nil
+		var done bool
+		if done, err = self.erase(ctx, params); done || err == nil {
+			return err
 		}
 		if !urCloudAsksSignIn(err) && urCloudErrorCode(err) != sidecar.CloudCodeAccessRemoved || params.Removed {
 			return err

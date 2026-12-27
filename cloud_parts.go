@@ -100,6 +100,23 @@ func cloudStackParts(record *CloudStackRecord) []CloudStackPart {
 		parts = append(parts, CloudStackPart{Kind: CloudPartStack, State: rest})
 		cloudAwsNameParts(place, parts)
 	}
+	if replaced := record.replacedVm(); replaced != nil && place.Cloud == CloudGcp && !record.isErasedOfPaid() {
+		// an image update runs both VMs until the last of it, and the next one stands from its create on
+		if cloudStepIndex(record.Step) < cloudStepIndex(CloudStepCreate) {
+			for i := range parts {
+				if parts[i].Kind != CloudPartDisk && parts[i].Costs {
+					parts[i].State = CloudPartMaybe
+				}
+			}
+		}
+		earlier := []CloudStackPart{
+			{Kind: CloudPartVm, State: CloudPartThere, Costs: true},
+			{Kind: CloudPartBootDisk, State: CloudPartThere, Costs: true},
+			{Kind: CloudPartAddress, State: CloudPartThere, Costs: true},
+		}
+		cloudGcpNameParts(replaced, earlier)
+		parts = append(earlier, parts...)
+	}
 	return parts
 }
 

@@ -26,7 +26,9 @@ func TestCloudGcpEraseByHalves(t *testing.T) {
 	if err := eraser.ErasePaid(ctx, resources); err != nil {
 		t.Fatal(err)
 	}
-	billed := func(name string) bool { return strings.HasPrefix(name, "instance:") || strings.HasPrefix(name, "disk:") }
+	billed := func(name string) bool {
+		return strings.HasPrefix(name, "instance:") || strings.HasPrefix(name, "disk:")
+	}
 	if left := world.fake.Resources(); slices.ContainsFunc(left, billed) {
 		t.Fatalf("still billed: %q", left)
 	}

@@ -147,7 +147,7 @@ func DefaultCloudSettings() *CloudSettings {
 	// the four regions where both of GCP's confidential families run (§11.3); cloud-gcp's adapter may offer TDX's others
 	gcpRegions := []string{"us-central1", "europe-west3", "europe-west4", "asia-southeast1"}
 	awsEnclaveRegions := []string{"us-east-2", "eu-west-1"}
-	return &CloudSettings{
+	settings := &CloudSettings{
 		RegionReadTimeout:        5 * time.Second,
 		PreferredRegionRoundTrip: 50 * time.Millisecond,
 		Clouds: map[string]*CloudOfferSettings{
@@ -197,6 +197,7 @@ func DefaultCloudSettings() *CloudSettings {
 					"ec2":            "https://ec2.{region}.amazonaws.com",
 					"cloudformation": "https://cloudformation.{region}.amazonaws.com",
 					"rolesanywhere":  "https://rolesanywhere.{region}.amazonaws.com",
+					"iam":            "https://iam.amazonaws.com",
 				},
 			},
 		},
@@ -224,4 +225,6 @@ func DefaultCloudSettings() *CloudSettings {
 		Enclave:                  DefaultCloudEnclaveSettings(),
 		Aws:                      DefaultCloudAwsSettings(),
 	}
+	cloudReleaseValues().apply(settings, Version)
+	return settings
 }

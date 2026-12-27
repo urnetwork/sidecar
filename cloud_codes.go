@@ -71,6 +71,8 @@ const (
 	CloudCodeOtherMember = "CLOUD_OTHER_MEMBER"
 	// the sign-in is to another project or account than the stack's, and nothing was changed
 	CloudCodeOtherAccount = "CLOUD_OTHER_ACCOUNT"
+	// A delete took away everything that costs money, and the cloud didn't delete the rest (cloud_erase.go).
+	CloudCodeLeft = "CLOUD_LEFT"
 )
 
 // Every CloudError, for errors.Is.

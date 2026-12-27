@@ -147,7 +147,7 @@ func (self *cloudAct) facts(names map[Id]string) []*ApprovalLine {
 			if self.price == nil {
 				facts.word(HarnessSaveFactCloudMonth, HarnessSaveFactCloudMonth, HarnessSaveWordCloudNoPrice, "the cloud gave no price")
 			} else {
-				month := uint64(max(self.price.VmNanoUsdPerHour, 0)+max(self.price.DiskNanoUsdPerHour, 0)) * cloudPriceMonthHours
+				month := self.price.hourNanoUsd() * cloudPriceMonthHours
 				// up to the next cent
 				facts.usd(HarnessSaveFactCloudMonth, HarnessSaveFactCloudMonth, (month+cloudCentNanoUsd-1)/cloudCentNanoUsd*cloudCentNanoUsd)
 			}
