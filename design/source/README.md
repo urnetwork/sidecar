@@ -11,7 +11,7 @@
 | Path | What it is |
 |---|---|
 | `sections/01-CTX.md` … `sections/23-PHASE.md` | DESIGN.md §1-§23, one file per section. The build copies them verbatim, adding only links. |
-| `owner/DECISIONS.md` | The owner's record, entries 1–822, 901–1102 and 1120–1456, 1472, 1475 and 1489 (the numbers between are reserved, 1457–1471, 1473, 1474 and 1476–1488 for the fold that brings them). Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
+| `owner/DECISIONS.md` | The owner's record, entries 1–822, 901–1102 and 1120–1456, and from there 1458, 1461, 1464, 1466, 1469, 1470, 1472, 1473, 1475, 1480, 1487, 1489, 1492, 1493, 1496, 1504, 1509, 1515, 1530, 1539, 1543, 1545 and 1562 (the numbers between are reserved for the fold that brings them). Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
 | `owner/APPLY.md` | The rules for applying the owner's decisions: precedence (§1), supersession, where two decisions disagree (§2), notation (§3), editing rules (§4), and the follow-up decisions 112-136 with the sections each binds (§6-§8). |
 | `CONVENTIONS.md` | The writing conventions every section follows: the owner directive (§0), the owner rules (§1), the section template (§2) and the X registry (§7), which DESIGN.md's X1-X20 table replaced. |
 | `OUTLINE.md` | The original outline: section codes, scope boundaries, and the word budgets that G0's density rule replaced on 2026-11-04. |

@@ -352,6 +352,26 @@ func (self *RestorePoints) runGit(ctx context.Context, dir string, args ...strin
 	return stdout.Bytes(), nil
 }
 
+// The directories git ignores in the worktree at root, at or under directory, "" for all of it: each relative to root
+// with / between segments, one inside another left out. A directory inside an ignored one answers the outer one.
+func (self *RestorePoints) ignoredDirectories(ctx context.Context, root string, directory string) (map[string]bool, error) {
+	args := []string{"--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"}
+	if directory != "" {
+		args = append(args, "--", directory)
+	}
+	output, err := self.runGit(ctx, root, args...)
+	if err != nil {
+		return nil, err
+	}
+	directories := map[string]bool{}
+	for _, name := range strings.Split(string(output), "\x00") {
+		if ignored, ok := strings.CutSuffix(name, "/"); ok {
+			directories[ignored] = true
+		}
+	}
+	return directories, nil
+}
+
 // The run's id.
 func (self *RestorePoint) RunId() sidecar.Id {
 	return self.runId

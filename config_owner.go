@@ -84,6 +84,8 @@ func (self *ConfigState) takesOwner(body proto.Message) bool {
 	case *bridge.RoleRights:
 		_, changed, err := configRoleRightsChange(self, body)
 		return err == nil && changed.Has(MemberRightBilling)
+	case *bridge.RoleFollow:
+		return self.roleFollowTakesOwner(body)
 	case *protocol.IndexerSet:
 		return body.GetStore() && !body.GetRetire()
 	case *protocol.SidecarAdmit:
@@ -332,7 +334,7 @@ func (self *ConfigState) ownerLeft(memberIds []Id, timeMs int64) bool {
 func configMayTakeOwner(signedType bridge.SignedType) bool {
 	switch signedType {
 	case bridge.SignedType_SIGNED_ADMIN_SET, bridge.SignedType_SIGNED_MEMBER_ADMIT, bridge.SignedType_SIGNED_MEMBER_REVOKE,
-		bridge.SignedType_SIGNED_ROLE_RIGHTS, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN,
+		bridge.SignedType_SIGNED_ROLE_RIGHTS, bridge.SignedType_SIGNED_ROLE_FOLLOW, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN,
 		bridge.SignedType_SIGNED_INDEXER_SET,
 		bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_SUSPEND, bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_RECOVERY_VETO,
 		bridge.SignedType_SIGNED_SIDECAR_ADMIT:

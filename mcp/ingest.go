@@ -132,8 +132,10 @@ type IngestArgs struct {
 	Lifecycle RunLifecycle
 	// The person's home, for the instruction files there and `.ur`; empty reads none.
 	Home string
-	// §16.18's file events' watch (ingest_fsevents.go), cli's fsnotify; nil watches nothing.
+	// A followed folder's watch (ingest_links.go), cli's fsnotify; nil watches nothing.
 	FileWatch IngestFileWatch
+	// §16.18's file events' watch (ingest_fsevents.go), cli's; nil watches nothing.
+	WorktreeWatch IngestWorktreeWatch
 	// §16.8's record settings, for CoverageIdleTimeout and CardInterval. Nil takes the defaults.
 	Record *sidecar.SidecarRecordSettings
 	// What hears each run's card dues (ingest_runcard.go): the record log's companion schedule. Nil hears nothing.
@@ -189,17 +191,18 @@ type McpRecordNetwork interface {
 
 // §16.7's ingest. See the file's header.
 type Ingest struct {
-	server    *McpServer
-	clock     sidecar.Clock
-	log       sidecar.Logger
-	settings  *sidecar.SidecarIngestSettings
-	record    *sidecar.SidecarRecordSettings
-	writers   func(network McpNetwork) (sidecar.RecordWriter, error)
-	redactors func(network McpNetwork) (*sidecar.Redactor, error)
-	restore   *RestorePoints
-	lifecycle RunLifecycle
-	home      string
-	fileWatch IngestFileWatch
+	server        *McpServer
+	clock         sidecar.Clock
+	log           sidecar.Logger
+	settings      *sidecar.SidecarIngestSettings
+	record        *sidecar.SidecarRecordSettings
+	writers       func(network McpNetwork) (sidecar.RecordWriter, error)
+	redactors     func(network McpNetwork) (*sidecar.Redactor, error)
+	restore       *RestorePoints
+	lifecycle     RunLifecycle
+	home          string
+	fileWatch     IngestFileWatch
+	worktreeWatch IngestWorktreeWatch
 	// the worktrees watched for file events
 	fileEvents ingestFileEvents
 	// the run cards' schedule, nil for none, and the kinds a vault's card folds
@@ -255,23 +258,24 @@ func NewIngest(args *IngestArgs) *Ingest {
 		}
 	}
 	self := &Ingest{
-		server:       server,
-		clock:        server.clock,
-		log:          server.log,
-		settings:     server.settings.Ingest,
-		record:       record,
-		writers:      writers,
-		redactors:    redactors,
-		restore:      args.Restore,
-		lifecycle:    args.Lifecycle,
-		home:         args.Home,
-		fileWatch:    args.FileWatch,
-		fileEvents:   ingestFileEvents{rootWatches: map[string]*ingestRootWatch{}},
-		runCards:     args.RunCards,
-		cardSources:  ingestCardSources(),
-		runs:         map[restorePointKey]*ingestRun{},
-		lockedEvents: map[restoreLockedKey]int{},
-		runHeldGaps:  map[restorePointKey]map[string]int{},
+		server:        server,
+		clock:         server.clock,
+		log:           server.log,
+		settings:      server.settings.Ingest,
+		record:        record,
+		writers:       writers,
+		redactors:     redactors,
+		restore:       args.Restore,
+		lifecycle:     args.Lifecycle,
+		home:          args.Home,
+		fileWatch:     args.FileWatch,
+		worktreeWatch: args.WorktreeWatch,
+		fileEvents:    ingestFileEvents{rootWatches: map[string]*ingestRootWatch{}},
+		runCards:      args.RunCards,
+		cardSources:   ingestCardSources(),
+		runs:          map[restorePointKey]*ingestRun{},
+		lockedEvents:  map[restoreLockedKey]int{},
+		runHeldGaps:   map[restorePointKey]map[string]int{},
 	}
 	server.stateLock.Lock()
 	server.threadSession = self.threadSession

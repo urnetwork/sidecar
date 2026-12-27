@@ -13,7 +13,8 @@
 //	          was set to end and renews again (§48.6)
 //	refusal   409 sales_closed (credits), plans_closed (a tier), balance_cap, daily_limit, monthly_on (the tier is on
 //	          already and renews, or another member pays for the network's and changes it), card_declined (the plan's card
-//	          did not pay a move to another tier, which left the plan as it was); balance_cap and daily_limit say the most
+//	          did not pay a move to another tier, which left the plan as it was), plan_paid (a plan was just paid for on
+//	          another page of the network's, so none is sold); balance_cap and daily_limit say the most
 //	          they let through now, {"max_nano_usd"}, or the wait until they let any, "retry_after_ms"; 400 bad_request for credits
 //	          off the steps, a tier not sold, or the monthly mode, which is the tiers now; 501 not_built for what
 //	          auto-renew (BAL-M12-11) builds; 403 credential_refused for a caller whose mount names no paying member, and

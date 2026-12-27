@@ -350,7 +350,7 @@ type testRecordDevice struct {
 	tap       *testRecordStreamsTap
 	settings  *sidecar.SidecarRecordSettings
 	// Sidecar.SignProvenance's stand-in, nil for a device with no agent subkeys (record_agent_body_test.go)
-	signProvenance sidecar.RecordAgentSignFunction
+	signProvenance sidecar.RecordAgentEntrySignFunction
 	// the record's randomness, nil for the system's (record_retention_test.go)
 	random io.Reader
 	// the rights it judges by, nil for the world's (record_ingest_unjudged_test.go, record_unchecked_test.go)

@@ -113,10 +113,13 @@ type DaemonStorageState struct {
 	HostedBytes     int64  `json:"hosted_bytes,omitempty"`
 	IncludedBytes   int64  `json:"included_bytes,omitempty"`
 	CanMoveToHosted bool   `json:"can_move_to_hosted,omitempty"`
-	MoveVersion     int64  `json:"move_version,omitempty"`
-	Apart           string `json:"apart,omitempty"`
-	Restored        string `json:"restored,omitempty"`
-	RestoredMs      int64  `json:"restored_export_ms,omitempty"`
+	CanMoveHome     bool   `json:"can_move_home,omitempty"`
+	// as GET /sidecar/limits says it
+	PlanEnd     *QuotaPlanEnd `json:"plan_end,omitempty"`
+	MoveVersion int64         `json:"move_version,omitempty"`
+	Apart       string        `json:"apart,omitempty"`
+	Restored    string        `json:"restored,omitempty"`
+	RestoredMs  int64         `json:"restored_export_ms,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -186,6 +189,8 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		HostedBytes:     state.HostedBytes,
 		IncludedBytes:   state.IncludedBytes,
 		CanMoveToHosted: state.CanMoveToHosted,
+		CanMoveHome:     state.CanMoveHome,
+		PlanEnd:         state.PlanEnd,
 		MoveVersion:     state.MoveVersion,
 		Apart:           state.Apart,
 		Restored:        state.Restored,

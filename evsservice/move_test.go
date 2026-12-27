@@ -40,6 +40,7 @@ func (self *evsFixture) moveOut(repoId sidecar.Id, admin sidecar.Id, migrationId
 		movedTo := protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
 		if to == protocol.EvsRepoState_EVS_REPO_MOVED {
 			movedTo = mode
+			self.proveMove(repoId, admin, migrationId)
 		}
 		body := mustMarshal(self.t, &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: to, MovedTo: movedTo})
 		if recorder := self.serve(http.MethodPost, path, token, body); recorder.Code != http.StatusOK {
@@ -100,6 +101,7 @@ func TestMoveCutOverMovingThenMovedRefusesAStaleClientsPush(t *testing.T) {
 	if recorder := fixture.move(fixture.migrationId, protocol.EvsRepoState_EVS_REPO_MOVING, 0); recorder.Code != http.StatusOK {
 		t.Fatalf("cut-over again: %d", recorder.Code)
 	}
+	fixture.proveMove()
 	for i := 0; i < 2; i += 1 {
 		if recorder := fixture.move(fixture.migrationId, protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsStoreMode_EVS_STORE_NETWORK); recorder.Code != http.StatusOK {
 			t.Fatalf("completion %d: %d", i, recorder.Code)

@@ -292,6 +292,9 @@ func (self *urBridgeOwnPage) step(ctx context.Context, name *sidecar.TlsName) (b
 			return false, askUrApproval(ctx, self.cli, *name.ApprovalId)
 		}
 		return false, nil
+	case sidecar.TlsNameWaiting:
+		self.say("state", urBridgePublicTlsWaits(name.Waits, name.Port))
+		return false, nil
 	case sidecar.TlsNameOpen:
 	default:
 		self.say("state", "approved; its name of the network's is opening")
@@ -312,6 +315,8 @@ func (self *urBridgeOwnPage) step(ctx context.Context, name *sidecar.TlsName) (b
 		self.cli.printf("also at    %s\n", sidecar.HarnessSanitizeLine(name.Url))
 		if 0 < name.UntilMs {
 			self.cli.printf("expires    %s\n", time.UnixMilli(name.UntilMs).UTC().Format(time.RFC3339))
+		} else {
+			self.cli.printf("expires    when you end it with --stop\n")
 		}
 		self.cli.printf("audience   %s\n", sidecar.HarnessSanitizeLine(name.Audience))
 		self.cli.printf("ur bridge public-tls --stop %s ends it\n", self.host)
@@ -503,6 +508,8 @@ func urBridgeOwnState(state string) string {
 	switch state {
 	case sidecar.TlsNameAsking:
 		return "waits for its approval"
+	case sidecar.TlsNameWaiting:
+		return "waits to open again"
 	case sidecar.TlsNameOwnOpen:
 		return "open"
 	case sidecar.TlsNameOwnUnallowed:

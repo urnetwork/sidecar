@@ -101,6 +101,8 @@ message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a
                                           //   before the team_roles feature
   repeated HostedMergeRow hosted_merges = 13;   // each store given over to the hosted store (IndexerSet.merge), by its
                                           //   Genesis, kept for the network's life; none before the first
+  repeated RoleFollowRow role_follows = 14;     // each role that RoleLeaves take people out of, by built-in role and role
+                                          //   id, the ended ones too; none before the team_roles feature
 }
 
 // A device's own store given over to the hosted store (config.proto's HostedMerge), kept for the network's life: a
@@ -131,6 +133,18 @@ message RoleRightsRow {
   repeated bytes member_ids = 3;         // ascending, none twice
   uint64 at = 4;                         // the entry that set it, or the compromise that emptied it
   repeated bytes signers = 5;            // the counted signers' sidecar_ids; none where a compromise emptied it
+  uint64 left_at = 6;                    // the newest RoleLeave that took somebody out since; a RoleRights names the later
+                                         //   of the two
+}
+
+// Whether a RoleLeave may take people out of a role, as the newest RoleFollow that took effect set it. The row stays
+// once it ended, so that a statement written against an older one is refused.
+message RoleFollowRow {
+  bytes role_id = 1;                     // an own role's 16 B; empty for a built-in one
+  MemberRole built_in = 2;               // admin, billing_admin or auditor; unspecified for an own role
+  bytes group_sha256 = 3;                // SHA-256 of the group as the policy's roles block writes it; empty for none
+  uint64 at = 4;                         // the entry that set it, or the compromise that ended it
+  repeated bytes signers = 5;            // the counted signers' sidecar_ids; none where a compromise ended it
 }
 
 // The claim of one enclave's tag, tag:enclave-<id>, by the first admission under it (DESIGN-COMPUTE §11.4, D-ENC-11;
@@ -436,7 +450,28 @@ message RoleRights {
   bytes role_id = 2;                     // 16 B
   uint32 rights = 3;                     // MemberRights' bits, read written out beside any other
   repeated bytes member_ids = 4;         // ascending, none twice
-  uint64 replaces_at = 5;                // the row's at when this was written
+  uint64 replaces_at = 5;                // the row's at when this was written, or its left_at where that is later
+}
+
+// authority: from here one signature alone may take people out of this role, as they leave the group at the company's
+// sign-in provider that it follows, or no longer may. It gives nobody anything.
+message RoleFollow {
+  StatementHeader header = 1;
+  bytes role_id = 2;                     // an own role's 16 B; empty for a built-in one
+  MemberRole built_in = 3;               // admin, billing_admin or auditor; unspecified for an own role
+  bytes group_sha256 = 4;                // SHA-256 of the group as the policy's roles block writes it, so that nobody who
+                                         //   edits the policy points the role at another; empty for none from here on
+  uint64 replaces_at = 5;                // the row's at when this was written, 0 for none
+}
+
+// One person out of one role that a RoleFollow names: by an Owner's or Admin's device other than theirs, or by the
+// scim_signer. A denial alone. It never makes an Owner less, and never lowers the signatures that the network asks.
+message RoleLeave {
+  StatementHeader header = 1;
+  bytes member_id = 2;
+  bytes role_id = 3;
+  MemberRole built_in = 4;
+  uint64 follow_at = 5;                  // the at of the RoleFollowRow it stands on
 }
 
 enum SidecarRevokeReason {

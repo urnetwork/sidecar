@@ -323,6 +323,7 @@ func mcpEvsTarget(call *McpCall, repoId sidecar.Id, operation McpRepoOperation, 
 	if kind == protocol.RepoKind_REPO_KIND_GENERAL && mcpAgentsInboxPath(path) {
 		target.TeamInbox = mcpTeamInbox(call, repoId)
 	}
+	target.ofCall(call, repoId)
 	return target
 }
 

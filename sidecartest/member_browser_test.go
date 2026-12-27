@@ -40,7 +40,7 @@ func (self *testRoleWorld) giveRights(name string, rights sidecar.MemberRights) 
 func (self *testRoleWorld) removal(signer string, name string) *sidecar.MemberRemoval {
 	self.t.Helper()
 	self.world.Settle()
-	removal, err := self.running(signer).PlanMemberRemoval(self.memberIds[name], testRoleAddress(name))
+	removal, err := self.running(signer).PlanMemberRemoval(self.t.Context(), self.memberIds[name], testRoleAddress(name))
 	if err != nil {
 		self.t.Fatalf("%s plans %s's removal: %v", signer, name, err)
 	}
@@ -145,7 +145,7 @@ func TestWhoRemovesAPersonFromABrowser(t *testing.T) {
 		{signer: "owner", name: "owner", want: sidecar.ErrSidecarApprovalAuthority},
 		{signer: "lin", name: "lin", want: sidecar.ErrSidecarApprovalAuthority},
 	} {
-		removal, err := world.running(test.signer).PlanMemberRemoval(world.memberIds[test.name], testRoleAddress(test.name))
+		removal, err := world.running(test.signer).PlanMemberRemoval(t.Context(), world.memberIds[test.name], testRoleAddress(test.name))
 		if !errors.Is(err, test.want) || (err == nil) != (test.want == nil) || (removal == nil) != (err != nil) {
 			t.Errorf("%s removes %s: %+v, %v, want %v", test.signer, test.name, removal, err, test.want)
 		}
@@ -258,10 +258,10 @@ func TestABrowserProposesAnAdminsRemoval(t *testing.T) {
 func TestABrowserRefusesAPersonNobodyLetIn(t *testing.T) {
 	world := newTestRoleWorld(t, 0, nil, []string{"mia"})
 	owner, stranger := world.running("owner"), sidecar.NewId()
-	if _, err := world.running("mia").PlanMemberRemoval(stranger, "new@example.com"); !errors.Is(err, sidecar.ErrSidecarApprovalAuthority) {
+	if _, err := world.running("mia").PlanMemberRemoval(t.Context(), stranger, "new@example.com"); !errors.Is(err, sidecar.ErrSidecarApprovalAuthority) {
 		t.Errorf("a Member: %v", err)
 	}
-	removal, err := owner.PlanMemberRemoval(stranger, "new@example.com")
+	removal, err := owner.PlanMemberRemoval(t.Context(), stranger, "new@example.com")
 	if err != nil || removal.Plan != nil {
 		t.Fatalf("%+v, %v", removal, err)
 	}

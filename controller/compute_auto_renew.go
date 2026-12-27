@@ -73,14 +73,16 @@ type ComputeStripeTierRequest struct {
 	ReplacesSubscriptionId string
 }
 
-// What a tier's Stripe change came to, one of four: a Checkout session to open, the subscription holding the tier in
-// place, its card declined, which left it as it was, or a tier another member of the network pays for, recorded here or
-// not yet, which only they change.
+// What a tier's Stripe change came to, one of five: a Checkout session to open, the subscription holding the tier in
+// place, its card declined, which left it as it was, a tier another member of the network pays for, recorded here or
+// not yet, which only they change, or a plan just paid for on another page, which the request did not know of: nothing
+// was sold or changed.
 type ComputeStripeTierAnswer struct {
 	Session  *ComputeStripeCheckoutSession
 	Changed  bool
 	Declined bool
 	Held     bool
+	JustPaid bool
 }
 
 // The host's Stripe for auto-renew (server's ComputeServerStripe). Implementations are safe for concurrent use.
@@ -94,7 +96,8 @@ type ComputeStripeRenew interface {
 	// subscription the request replaces to its tier, prorated by what the running period was paid at; one Stripe moved
 	// already, whose answer was lost, is changed without a second move. A tier asked for renews, so one set to end is no
 	// longer, whether it moves or stays. A request that replaces none first takes up the tier Stripe holds for the
-	// network though nothing here records it yet, and answers the session still open for it again. The caller makes one
+	// network though nothing here records it yet, and answers the session still open for it again; one that sells another
+	// tier, or to another member, is closed first, and one just paid is the answer (JustPaid). The caller makes one
 	// change of a network at a time (ComputeTierLock).
 	TierCheckout(ctx context.Context, request *ComputeStripeTierRequest) (*ComputeStripeTierAnswer, error)
 	// Cancels a subscription, so no invoice follows; one already cancelled is no error.
@@ -482,9 +485,9 @@ func computeTierPurchaseNanoUsd(settings *model.ComputeLedgerSettings, product *
 // one before it left; the network's tier as it stands: the same tier renewing on Stripe is on already (monthly_on); the
 // network's limits and the cap for what the tier can charge today; then another tier on Stripe moves to this one in
 // place, prorated, or stays where its card is declined (card_declined), or where another member pays for it
-// (monthly_on); else a session, also where a store bills the network's tier: the payment is taken here, and the new
-// plan's month starts when the store's ends (compute_other_plan.go). One set to end renews again as the tier asked for,
-// itself or another (§48.6).
+// (monthly_on); else a session, or plan_paid where one of the network's was just paid (nothing is sold then), also where
+// a store bills the network's tier: the payment is taken here, and the new plan's month starts when the store's ends
+// (compute_other_plan.go). One set to end renews again as the tier asked for, itself or another (§48.6).
 func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) (*ComputeCheckoutAnswer, error) {
 	product, ok := computeTierProduct(settings, request.Tier)
 	if !ok {
@@ -567,7 +570,10 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	if answer != nil && answer.Held && answer.Session == nil && !answer.Changed && !answer.Declined {
 		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalMonthlyOn}, nil
 	}
-	if answer == nil || answer.Declined || answer.Held || (answer.Session == nil) == !answer.Changed {
+	if answer != nil && answer.JustPaid && answer.Session == nil && !answer.Changed && !answer.Declined && !answer.Held {
+		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalPlanPaid}, nil
+	}
+	if answer == nil || answer.Declined || answer.Held || answer.JustPaid || (answer.Session == nil) == !answer.Changed {
 		return nil, errors.New("compute auto-renew: a tier's Stripe change answered neither a session nor a change")
 	}
 	if answer.Changed {

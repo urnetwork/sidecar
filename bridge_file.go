@@ -344,9 +344,13 @@ type BridgeFiler struct {
 	log      Logger
 	random   io.Reader
 
-	// the shares ListShares opened (bridge_share_list.go)
+	// the shares ListShares opened (bridge_share_list.go), and what was last said of each side (bridge_share_statement.go)
 	shareLock    sync.Mutex
 	openedShares map[Id]*bridgeOpenedShare
+	// the hashes of a taken share's target and alias tables
+	takenShares map[Id][2][]byte
+	// each share's side as the last pass left it at api
+	statedShares map[Id]string
 
 	// held across appending an owed route entry and dropping it, so two passes append it once
 	owedLock    sync.Mutex

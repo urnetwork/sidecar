@@ -441,6 +441,7 @@ func configApplyCompromise(next *configStateBuilder, statement *configStatement,
 		}
 	}
 	configRoleRightsVoid(next, closure, statement.n)
+	configRoleFollowVoid(next, closure, statement.n)
 	configVoidBindings(next)
 	configCloseVoidedProposals(next, statement.n)
 	return nil
@@ -578,6 +579,8 @@ type ConfigCascadePlan struct {
 	EndedDelegationIds [][]byte
 	// The own roles whose rights P helped sign, which nobody has from here until they are given again.
 	VoidedRoleRights []*bridge.RoleRightsRow
+	// The roles whose RoleFollow P helped sign: they follow no group from here until people say so again.
+	VoidedRoleFollows []*bridge.RoleFollowRow
 	// What P signed that stands.
 	Stands []ConfigCascadeStanding
 	// The devices that sealed to a voided binding.
@@ -673,6 +676,7 @@ func (self *ConfigState) cascadePlan(targetId Id, sinceN uint64, keepsOwners boo
 	}
 
 	plan.VoidedRoleRights = configRoleRightsVoided(self, closure)
+	plan.VoidedRoleFollows = configRoleFollowsVoided(self, closure)
 	plan.Stands = configCascadeStands(self.aclRows, closure)
 	return plan, nil
 }
@@ -742,6 +746,13 @@ func (self *ConfigCascadePlan) Items() []DeviceRevokeItem {
 	}
 	for _, row := range self.VoidedRoleRights {
 		items = append(items, DeviceRevokeItem{Effect: "void", Kind: "role_rights", Id: bytes.Clone(row.GetRoleId()), Position: row.GetAt()})
+	}
+	for _, row := range self.VoidedRoleFollows {
+		id := row.GetRoleId()
+		if len(id) == 0 {
+			id = []byte(teamAccessRoleName(row.GetBuiltIn()))
+		}
+		items = append(items, DeviceRevokeItem{Effect: "void", Kind: "role_follow", Id: bytes.Clone(id), Position: row.GetAt()})
 	}
 	for _, standing := range self.Stands {
 		items = append(items, DeviceRevokeItem{Effect: "stands", Kind: standing.Kind, Id: standing.Id.Bytes(), Position: standing.At})

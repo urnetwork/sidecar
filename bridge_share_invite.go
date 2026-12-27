@@ -270,9 +270,6 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	if err != nil {
 		return nil, err
 	}
-	if err := self.shareStorage(); err != nil {
-		return nil, err
-	}
 	if request == nil || len(request.Targets) == 0 {
 		return nil, fmt.Errorf("%w: an invite with no target", ErrBridgeFileRefused)
 	}
@@ -308,6 +305,8 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	if err := self.shareGrantable(acts, targets); err != nil {
 		return nil, err
 	}
+	// whose word on the share the other network takes from here on (bridge_share_statement.go)
+	targets.Vouchers = acts.view.shareVouchers()
 	code := make([]byte, bridgeShareCodeByteCount)
 	if _, err := io.ReadFull(self.random, code); err != nil {
 		return nil, err
@@ -329,7 +328,7 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	})
 	testHookBarrier("bridge_share.invite.after", networkId.String())
 	if err != nil {
-		return nil, fmt.Errorf("%w: the invite was not taken: %w", ErrBridgeFileRefused, bridgeShareApiError(err))
+		return nil, fmt.Errorf("%w: the invite was not taken: %w", ErrBridgeFileRefused, err)
 	}
 	if reply == nil || reply.ShareId == (Id{}) {
 		return nil, fmt.Errorf("%w: the invite's answer names no share", ErrBridgeFileUncertain)
@@ -553,6 +552,9 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 		// checked before anything is claimed or filed: an accept that cannot write its signer accepts nothing
 		return nil, fmt.Errorf("%w: this device holds no share keyring or runs no config writer", ErrBridgeFileRefused)
 	}
+	if err := self.shareStorageThere(ctx); err != nil {
+		return nil, err
+	}
 	look, seal, err := self.lookInvite(ctx, acts, code)
 	if err != nil {
 		return nil, err
@@ -564,7 +566,7 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 	codeHash := sha256.Sum256(code)
 	row, err := acts.api.ClaimBridgeShare(ctx, codeHash[:], look.TargetTableSha256)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the invite was not claimed: %w", ErrBridgeFileRefused, bridgeShareApiError(err))
+		return nil, fmt.Errorf("%w: the invite was not claimed: %w", ErrBridgeFileRefused, err)
 	}
 	if row == nil || row.ShareId == (Id{}) || row.SharingNetworkId != look.SharingNetworkId {
 		return nil, fmt.Errorf("%w: the claim names no share of the network shown", ErrBridgeFileRefused)
@@ -698,7 +700,7 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 		return nil, fmt.Errorf("%w: the share's targets were not kept: %w", ErrBridgeFileUncertain, err)
 	}
 	// the first signer, before the sharing network is told the share is active
-	if err := self.writeShareSigner(ctx, acts, writer, view, shareId); err != nil {
+	if err := self.writeShareSigner(ctx, acts, writer, view, shareId, look.Vouchers); err != nil {
 		return nil, err
 	}
 	if err := self.completeShare(ctx, acts, &bridgeShareAcceptRecord{
@@ -722,8 +724,9 @@ func (self *BridgeFiler) shareGeneration(ctx context.Context) (uint64, error) {
 	return repoKey.Generation(), nil
 }
 
-// Writes the share's first signer where the head holds none a sidecar would sign with.
-func (self *BridgeFiler) writeShareSigner(ctx context.Context, acts *bridgeShareActs, writer BridgeHeadWriter, view *bridgeFileView, shareId Id) error {
+// Writes the share's first signer where the head holds none a sidecar would sign with, and with it the devices whose word
+// on the share this network takes.
+func (self *BridgeFiler) writeShareSigner(ctx context.Context, acts *bridgeShareActs, writer BridgeHeadWriter, view *bridgeFileView, shareId Id, vouchers []*bridge.BridgeShareVoucher) error {
 	generation, err := self.shareGeneration(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
@@ -736,6 +739,7 @@ func (self *BridgeFiler) writeShareSigner(ctx context.Context, acts *bridgeShare
 	if err != nil {
 		return fmt.Errorf("%w: the share's signer: %w", ErrBridgeFileRefused, err)
 	}
+	file.Vouchers = vouchers
 	fileBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(file)
 	if err != nil {
 		return err
@@ -827,7 +831,7 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 	if err != nil {
 		return nil, err
 	}
-	if err := self.shareStorage(); err != nil {
+	if err := self.shareStorageThere(ctx); err != nil {
 		return nil, err
 	}
 	grants := self.args.Grants
@@ -916,6 +920,7 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 			return nil, fmt.Errorf("%w: the share's pins did not land: %w", ErrBridgeFileUncertain, err)
 		}
 	}
+	self.stateSharesNow(ctx)
 	return &BridgeFiling{GrantId: grantId, ApprovalId: approvalId}, nil
 }
 

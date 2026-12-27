@@ -174,10 +174,24 @@ func TestAMailComputerIsNotStartedWhereItCouldNotReceive(t *testing.T) {
 	if err := test.launch.mailReady(t.Context(), review); !errors.As(err, &required) || required.Feature != AuthFeatureEnclaveMail {
 		t.Errorf("without the feature: %v", err)
 	}
-	// the next incarnation signs no designation, and an agents' enclave none at all
-	for _, review := range []*EnclaveLaunchReview{{Role: "indexer", Incarnation: 2}, {Role: "agents", Incarnation: 1}} {
+	// the next computer of the enclave that is named signs no designation, and an agents' enclave none at all
+	net := newTestMailEnclaveNet(t)
+	enclaveId, otherId := testConfigId("the mail enclave"), testConfigId("another mail enclave")
+	net.letIn("the mail incarnation", enclaveId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.designation(enclaveId, false))
+	test.launch.state = func() (*ConfigState, error) { return net.log.State(), nil }
+	for _, review := range []*EnclaveLaunchReview{{Role: "indexer", EnclaveId: enclaveId, Incarnation: 2}, {Role: "agents", EnclaveId: otherId, Incarnation: 1}} {
 		if err := test.launch.mailReady(t.Context(), review); err != nil {
 			t.Errorf("%s, incarnation %d: %v", review.Role, review.Incarnation, err)
+		}
+	}
+	// nor is one begun beside it, or a computer of it once its designation was taken back: neither could be named
+	for _, review := range []*EnclaveLaunchReview{{Role: "indexer", EnclaveId: otherId, Incarnation: 1}, {Role: "indexer", EnclaveId: enclaveId, Incarnation: 2}} {
+		if err := test.launch.mailReady(t.Context(), review); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+			t.Errorf("incarnation %d of %s: %v", review.Incarnation, review.EnclaveId, err)
+		}
+		if review.EnclaveId == otherId {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.retirement(enclaveId))
 		}
 	}
 	test.launch.state, test.launch.mailOn = state, nil

@@ -163,6 +163,10 @@ type SidecarStorageState struct {
 	IncludedBytes int64
 	// The plan includes storage with our servers, and this network's is still on its own devices.
 	CanMoveToHosted bool
+	// Our servers hold the network's storage, and its plan lets the person bring it home (storage_home.go).
+	CanMoveHome bool
+	// What becomes of the files that our servers hold of a plan that ended, nil for none.
+	PlanEnd *QuotaPlanEnd
 	// Counts on with each change of a move to our servers that no other field shows, so that a page that shows the move
 	// reads it again.
 	MoveVersion int64

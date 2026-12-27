@@ -196,9 +196,9 @@ type RecordSpool interface {
 	Drain(ctx context.Context, consume func(id SpoolRecordId, record *SpoolRecord) error) error
 }
 
-// A Sidecar's provenance signer for its record's writer, Sidecar.SignProvenance (record_agent_body.go sets it); nil on
-// a leg that links no agent subkeys, where every entry seals version 1.
-var recordSidecarAgentSigner func(sidecar *Sidecar) RecordAgentSignFunction
+// A Sidecar's provenance signer for its record's writer (record_agent_body.go sets it); nil on a leg that links no
+// agent subkeys, where every entry seals version 1.
+var recordSidecarAgentSigner func(sidecar *Sidecar) RecordAgentEntrySignFunction
 
 // What a SidecarRecord needs of its sidecar, which Sidecar.Record fills and a test fakes.
 type SidecarRecordArgs struct {
@@ -230,10 +230,10 @@ type SidecarRecordArgs struct {
 	Log    Logger
 	// Reaches the verifiable log's witnesses (record_log_witness.go); the HTTPS client when nil.
 	Witness RecordLogWitness
-	// Sidecar.SignProvenance: with it, an entry an agent filed seals as version 3, the agent's subkey signing its
-	// body's SHA-256 inside its body (record_agent_body.go; D-RECORD-17). Nil seals every entry version 1;
-	// Sidecar.Record leaves it nil until AgentSubkeys.SignRecordEntries is set.
-	SignProvenance RecordAgentSignFunction
+	// The Sidecar's provenance signer: with it, an entry an agent filed seals as version 3, the agent's subkey signing
+	// its body's SHA-256 inside its body (record_agent_body.go; D-RECORD-17). Nil, on a leg that links no agent
+	// subkeys, seals every entry version 1.
+	SignProvenance RecordAgentEntrySignFunction
 	// The bound a reader holds an agent subkey's certificate to in an agent-signed entry (§5.5); nil is the format's
 	// default.
 	AgentSubkeys *SidecarAgentSubkeySettings
@@ -676,7 +676,7 @@ type recordWriter struct {
 	store             SidecarStore
 	chain             *RecordChainStore
 	sign              func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error)
-	signProvenance    RecordAgentSignFunction
+	signProvenance    RecordAgentEntrySignFunction
 	spool             RecordSpool
 	runs              RecordRunView
 	gap               func(runId Id, code string)
@@ -1296,7 +1296,7 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, 
 		// still gets its entry, version 1, since the capture matters more than the stronger attribution
 		sign := self.signProvenance
 		args.AgentSign = func(agentId Id, purpose string, message []byte) (*AgentProvenanceSignature, error) {
-			signature, err := sign(agentId, purpose, message)
+			signature, err := sign(agentId, purpose, message, draft.TimeMillis)
 			if err != nil && !errors.Is(err, ErrSidecarStoreLocked) {
 				self.log.Warningf("[record]an agent's entry seals with no subkey signature: %s", err)
 				return nil, fmt.Errorf("%w: %w", ErrRecordAgentUnsigned, err)

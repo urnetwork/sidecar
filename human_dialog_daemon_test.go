@@ -361,9 +361,14 @@ func TestDaemonHumanInputEndsAsItIsVerified(t *testing.T) {
 // Only the request the person read can be answered, and only as its dialog lets them.
 func TestDaemonHumanInputTakesOnlyWhatWasShown(t *testing.T) {
 	world := newTestDaemonHumanWorld(t, nil)
-	world.request.SavedNames = []string{world.request.Fields[0].Label}
+	name := world.request.Fields[0].Label
+	world.request.SavedNames = []string{name}
+	world.request.SavedFor, world.request.Resembles = map[string]string{name: "https://mirror.example:443"}, "demo.test"
 	results := world.prompt(t.Context())
 	waiting, cursor := world.waiting("")
+	if shown := waiting.Shown(); shown.SavedFor[name] != "https://mirror.example:443" || shown.Resembles != "demo.test" {
+		t.Errorf("the dialog reads values saved for %q and a host like %q", shown.SavedFor, shown.Resembles)
+	}
 	moved := waiting.Shown()
 	moved.Destination.Origin = "https://different.example:443"
 	other := waiting.Shown()
