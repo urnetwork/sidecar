@@ -339,6 +339,17 @@ ROUTES = _replace(ROUTES, '`POST /dns/records`',
 ROUTES = _replace(ROUTES, '`POST /smtp/dkim-keys`',
     ('`POST /smtp/dkim-keys`', 'Client with `mail_send`', "Publish DKIM selectors: the network's and replying burners'",
      '§14.14'))
+ROUTES = _replace(ROUTES, '`GET /network/members`; `POST /network/member-invite`, `/member-remove`, `/member-leave`',
+    ('`GET /network/members`; `POST /network/member-invite`, `/member-remove`, `/member-suspend`, `/member-restore`, '
+     '`/member-leave`', 'Network, role-gated',
+     "Members and invitations; `/member-remove`, `/member-suspend` and `/member-restore`, as `/remove-client` and "
+     "`/remove-clients` for another person's client, take a signed `statement` (owner decision 1590)", '§7.10'))
+ROUTES = _insert_after(ROUTES, '`GET /sidecar/limits`',
+    ('`GET /sidecar/directory-groups`', "Client (a standing device of an Owner or Admin, or the `scim_signer`'s)",
+     "The people of each group at the Team's sign-in provider, with the time of each change", '§7.6'))
+ROUTES = _insert_after(ROUTES, '`GET\\|PUT\\|DELETE /network/bridge/share/<share_id>`',
+    ('`PUT /network/bridge/share/<share_id>/statement`', "Client (an Owner's or Admin's device of either network)",
+     "What this network signed of its side: its devices with a part in the share, each with its end", '§8.11'))
 ROUTES = _replace(ROUTES, '`GET /sidecar/limits`',
     ('`GET /sidecar/limits`', 'Client', '`QuotaLimits` for local pre-checks', '§20.14'))
 
@@ -785,7 +796,10 @@ ROUTES = _replace(ROUTES, '`POST /network/remove-client`',
     (_RC[0][0], _RC[0][1],
      _RC[0][2].replace('kept only as the admin event (D-TEAM-38; owner decision 816)',
                        "kept only as the admin event, and refused for an unpairing's statement (reason `unpaired`), "
-                       "whose device stays a client (D-TEAM-38, D-TEAM-42; owner decision 816)"),
+                       "whose device stays a client, and to a caller that came by an auth key, itself apart "
+                       "(`caller_auth_key`); a person's removal of a device also ends that device's sign-in, but where "
+                       "one of the `admitted` devices beside the statement lives on it (D-TEAM-38, D-TEAM-42; owner "
+                       "decision 816; decision 1592)"),
      _RC[0][3]))
 _AD = [r for r in ROUTES if r[0] == '`POST /network/config/adopt`']
 assert len(_AD) == 1 and _AD[0][2].count('refusing a second adoption (§7.9') == 1, 'adopt row moved'

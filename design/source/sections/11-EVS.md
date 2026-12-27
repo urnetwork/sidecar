@@ -1632,10 +1632,8 @@ contract  a removal takes effect, per ref, at the first commit validated against
           to a generation a non-reader holds (§8.12) stays the primary control; expiries close the gate too,
           through the predicate's time identity (§7.9)
 refusals  412 GATE_CLOSED to pushes and deposits below the requirement; receivers answer 451 (§15); new refs are
-          fenced by the same check on their creating push; the clause that also held a push creating or
-          re-creating a ref in a repo with prefix rules to an auth pin at or above the log position of the
-          repo's newest rule set (owner decision 416) is Later with the rules and out of the gate (owner
-          decision 586)
+          fenced by the same check on their creating push; a push that creates or re-creates a shared ref carries an auth
+          pin at or above the log position of the repo's newest rule set (owner decision 416)
 ```
 
 No gate object exists, and no gate write precedes a commit.
@@ -2138,21 +2136,22 @@ owned     ur/<sidecar_id>/… refs are accepted at once (the journal, the local 
 locks     a publish lock per ref serializes one device's pushes to it and is held across the network; the apply
           lock covers only local state and is never held across a request; the sync engine takes only the apply
           lock, so receive-pack and sync never race on a ref and neither waits on evs for the other
-Later     the two rows below, prefix and new refs, are Later with §8.8's prefix rules (owner decision 586;
-          DESIGN-DEFER.md's acl-prefix-write-rules entry): at launch no device judges a push against rules,
-          repairs or pin-pushes, evs's gate holds no clause for them, and the rows give the design the rules
-          return with, built and dark behind AclPrefixSettings.Enabled
 prefix    under §8.8's prefix rules (owner decision 345) a device checks each push it applies: on a git-mode ref one
           that breaks them fails the mount's check like any refused push, every mount stopping at it with
-          evs_alarm prefix_rule naming the signer, the recovery an admin's delete of the ref and push of it again,
-          and no mount skipping it, git mode keeping one tip rule; a re-creating push states nothing at a tainted
+          evs_alarm prefix_rule naming the signer, the recovery being an admin's act, `ur evs rules
+          reset` or the app's: it deletes the ref and makes it again at the last tip that the rules allow, as this
+          device's own replay says, writing or removing every tainted path. A device with a mount does it through its
+          receive path, every other in a store of the bundled git made for the act. The good tip is noted before the
+          deletion, so an act that was cut in between goes on; a branch whose first push was refused has none and is
+          deleted. No mount skips the push, git mode keeping one tip rule; a re-creating push states nothing at a tainted
           token path the stopped span left removed and its new tree lacks, the reader keeping beside each tainted
           path whether the span's last change there was a removal, which clears the taint; in file mode, after a
           device ignores a write, a desktop or the daemon that mirrors the ref and may write the path writes the
           accepted state back unasked, the names 5 min plus jitter after it ignored the event, a removed file
           re-created and a versionless one rewritten from its own copy, a versioned file left alone until 8
           ignored versions lie over it, at most RepairPushCount (60) pushes an hour and RepairByteCount (1 GiB) a
-          day per repo and device, `ur evs repair` doing the rest by hand; a repair form's sealed metadata names
+          day per repo and device, a person doing the rest by hand from any app, a phone's and a browser's
+          too, for the breaches that the device read; a repair form's sealed metadata names
           the push ids of the ignored versions it writes over (written_over, 16 B each, in ref-version order, for
           `ur evs log`'s marks only, its absence reading as no list); the lasting answer to a writer that keeps
           breaching is its revocation, which the alarm names (owner decision 415)
@@ -2160,11 +2159,14 @@ new refs  under prefix rules a push that creates a shared ref is judged from a s
           branch from its base when that is a shared branch, else from the empty tree, and a tag passes only when
           it tags a commit that is or was a shared branch's tip, which its push names, so a held writer may branch
           off a shared branch with changes under its prefix or tag a commit a shared branch held, but publishes no
-          unchecked tree under a new shared name; a filer's no-change pin push goes only to shared branches with a
+          unchecked tree under a new shared name; a filer's no-change pin push goes only, also from a device without a mount, to shared branches with a
           tip, never a tag, a deleted ref or a ref stopped at a refused version on the filer's device, a deleted
           branch bound from the push that re-creates it and listed unbound by `ur evs rules show` until then; and
           evs's gate refuses a push creating or re-creating a ref at an auth pin below the log position of the
           repo's newest prefix rule set (11.8's gate; owner decision 416)
+merges    a push of a held writer that merges changes outside its prefixes into a shared branch that exists is refused,
+          EVS_PREFIX_RULE detail merge: it is pushed as a new branch, whose base is the merged tip, or to an own
+          branch, or merged into the shared branch by somebody who may (owner decision 1595)
 index     after each git push commits, the daemon journals the index entries of its changed text files and pushes
           them to its head on ur/index at most once a minute on 1 KiB XFS blocks, else once every 5 minutes (owner
           decision 172; 11.14); a ref DELETE journals a ref tombstone
@@ -6025,7 +6027,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-17 (proposed).** Owner devices, first the indexers designated for `mirror` (owner decision 150), mirror record-class repos and the config in full, slots included, and re-seed evs after a site loss, erasures first and slots last; a repo admin's EvsReseed lets readers accept a shorter history as a loss. *Why:* owner decisions 90 and 94 keep no operator copy; a slotless mirror cannot open unread entries; an indexer's mirror stays current while other devices sleep.
 
-**D-EVS-18 (proposed).** The write gate is the head CAS: a commit's authorization and generation pins pass §10.6's predicate against evs's newest authorization state, read within 5 s, and never fall below the head's; the clause that held a push creating a ref in a repo with prefix rules to the repo's newest rule set (owner decision 416) is [Later](DESIGN-DEFER.md#acl-prefix-write-rules) with the rules (owner decision 586). *Why:* owner decision 5 leaves no server transaction, and a separate gate object cannot fence the commit.
+**D-EVS-18 (proposed).** The write gate is the head CAS: a commit's authorization and generation pins pass §10.6's predicate against evs's newest authorization state, read within 5 s, and never fall below the head's; a push that creates or re-creates a shared ref carries an auth pin at or above the log position of the repo's newest rule set (owner decision 416). *Why:* owner decision 5 leaves no server transaction, and a separate gate object cannot fence the commit.
 
 **D-EVS-19 (proposed).** Deletion is a `repo/` state machine that follows the access log: RepoDelete or RepoRestore is filed first and the route, or taskworker's reconciler, applies it; restore and shred contend for one CAS, the timer waiting out api's 7-day RepoRestore window; terminal `shredding` precedes any key destruction, and deletion ids fence jobs. *Why:* owner decisions 82, 133; no restore returns a keyless repo, and no re-seed trusts a log that shows a deleted repo live.
 
@@ -6163,7 +6165,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **Q-EVS-2.** [X19] How does evs stay git-compatible? **Decided by owner 2026-11-03 (owner decision 24):** a local git tier over authenticated http and ssh plus `git-remote-ur`; only the sidecar talks to evs; owner decisions 84 and 130 set the bind, with only TLS or ssh beyond loopback (11.11). *Residual:* none.
 
-**Q-EVS-3 (closed 2026-11-03).** Separate repos for path prefixes in v0; in v1, prefix rules in the encrypted repo config, enforced by sidecars with an alarm; applied in §8 (D-ACL-11) and 11.22. **Amended by owner 2026-11-17 (owner decision 586):** the prefix rules move to [Later](DESIGN-DEFER.md#acl-prefix-write-rules), so launch keeps v0's answer, a repo per prefix, in every network, and the drafted rules stay dark behind one switch. *Residual:* none.
+**Q-EVS-3 (closed 2026-11-03).** Separate repos for path prefixes in v0; in v1, prefix rules in the encrypted repo config, enforced by sidecars with an alarm; applied in §8 (D-ACL-11) and 11.22. **Amended by owner 2026-12-27 (owner decision 1593):** in place of owner decision 586, the rules are in the launch; a repo per prefix stays the server's boundary. *Residual:* none.
 
 **Q-EVS-4.** How does PLAN.md:59's forced git identity apply to plaintext commits? **Decided by owner 2026-11-03 (owner decision 81):** signed pushes authenticate commits, and the local git server refuses new commits whose committer is not the pushing sidecar, except signed imports (11.11). *Residual:* none.
 
@@ -6365,6 +6367,6 @@ never     a query, which documents match it, or which trigrams documents share: 
 - **v0b** (§23 M2, with v0a; no format change): the local git server, `git-remote-ur`, the identity hook, the proc-receive journal and imports, the desktop sync engine, overlays and conflict branches, which M2's twenty-agent test uses (§3.15).
 - **v1:** retention as expiry, ERASE and BASE (owner decision 246); agent-subkey provenance; the `directory` kind at M6 on format 1's streams (11.12), with 11.9's streams read and moved listing; format 2 at §23's M10 (owner decision 169): versionless files with staging, the purge and its sweep, rules and the repo lock, migration and the git-lfs store with its tip check (11.7, 11.11, 11.13), the search index (11.14) with its erasure cut and erasure sets, each repo's index built at its migration, the directory's versionless cards and its index, the drop-history action, deleting from the first day (D-TEST-18), and remote search, its app-host cases at the later of M10's and M8's exits and its team-indexer cases at the later of M10's and M6's. Cross-network shares are §17.9's IP path at M6 (owner decision 86), for which evs builds nothing.
 - **Community's local stores** (owner decision 816's answer 17, D-PHASE-13): at §23's **M2** (Storage), the local backend and storage service, islands, caps, export and import with `EvsStoreManifest`, whose format 1 and the store layout's freeze with format 1 (D-PHASE-7), `ur storage`, and the migration engine between an island and the hosted store, each way, with its routes, states, clash rules, merges and CLI, beside gates' Community rule and the hosted store as planned, which was Pro's and Team's then and is the compute plans' and Team's since CO-125, `IndexerSet.store` reserved with §7.9's records; at **M5**, when §9's sockets land, the network store with its designation and §9.6's listeners list, pairing and its retirement at a designation (owner decision 816's answers 19 and 23), the `evs/store` routes, the cache and write queue (11.11), and migrations into or out of a network store; at **M8** (app hosts), the apps' migration bar, wizard, storage settings and sync status; at **M7 and M9**, the deliveries rule with the mail milestones; the store on a cloud indexer or a cloud enclave in the person's own account comes with the cloud setup wizard and the enclave platform at M8 (owner decision 817), and on a provider enclave only once a provider's persistent volume qualifies (11.13.1).
-- **Later:** [compaction](DESIGN-DEFER.md#evs-compaction) and [the reclaim of expired ciphertext](DESIGN-DEFER.md#evs-expired-ciphertext-reclaim) (owner decisions 246, 247); [working-tree sync](DESIGN-DEFER.md#evs-working-tree-sync), a git user updating a working tree with stock git meanwhile, and [derived shares](DESIGN-DEFER.md#evs-derived-shares) (owner decision 250); [Q-EVS-3's prefix rules](DESIGN-DEFER.md#acl-prefix-write-rules) (§8.8; owner decision 586); [full sync on mobile](DESIGN-DEFER.md#evs-mobile-full-sync); [a state commitment](DESIGN-DEFER.md#evs-state-commitment) if measurements show head readers need pre-pin freshness; [directory-resident children](DESIGN-DEFER.md#evs-directory-resident-children) for append-only record directories (the reserved `layout`), if §22.8 shows stream entries' index objects binding; [a tool moving placed repos between clusters](DESIGN-DEFER.md#evs-repo-move-tool) with one commit point (owner decision 145), built to land before the earliest cohort exhaustion §19.9's cohorts row projects; [a per-cluster batcher](DESIGN-DEFER.md#evs-per-cluster-batcher), two evs processes batching each cluster's records near ~5 a batch, if §22.8 shows it saves a set; [a segment placement](DESIGN-DEFER.md#ops-segment-placement) that keeps the receipt check and moves upload load, not only new repos, before any added HDD set, ordered by §19.9's hdd trigger, a tracked item (§23.7) whose design is Q-OPS-11's residual (owner decision 550); [a reverse citation index in `pidx/`](DESIGN-DEFER.md#evs-reverse-citation-index), if §22.8's `drop` row shows scans binding; for the index, [a word complement or semantic layer](DESIGN-DEFER.md#evs-index-semantic-layer) in the same buckets, [Elias-Fano key sets](DESIGN-DEFER.md#evs-index-elias-fano-key-sets), and [per-field postings](DESIGN-DEFER.md#evs-index-per-field-postings) if §22.8 shows field-scoped queries common.
+- **Later:** [compaction](DESIGN-DEFER.md#evs-compaction) and [the reclaim of expired ciphertext](DESIGN-DEFER.md#evs-expired-ciphertext-reclaim) (owner decisions 246, 247); [working-tree sync](DESIGN-DEFER.md#evs-working-tree-sync), a git user updating a working tree with stock git meanwhile, and [derived shares](DESIGN-DEFER.md#evs-derived-shares) (owner decision 250); [full sync on mobile](DESIGN-DEFER.md#evs-mobile-full-sync); [a state commitment](DESIGN-DEFER.md#evs-state-commitment) if measurements show head readers need pre-pin freshness; [directory-resident children](DESIGN-DEFER.md#evs-directory-resident-children) for append-only record directories (the reserved `layout`), if §22.8 shows stream entries' index objects binding; [a tool moving placed repos between clusters](DESIGN-DEFER.md#evs-repo-move-tool) with one commit point (owner decision 145), built to land before the earliest cohort exhaustion §19.9's cohorts row projects; [a per-cluster batcher](DESIGN-DEFER.md#evs-per-cluster-batcher), two evs processes batching each cluster's records near ~5 a batch, if §22.8 shows it saves a set; [a segment placement](DESIGN-DEFER.md#ops-segment-placement) that keeps the receipt check and moves upload load, not only new repos, before any added HDD set, ordered by §19.9's hdd trigger, a tracked item (§23.7) whose design is Q-OPS-11's residual (owner decision 550); [a reverse citation index in `pidx/`](DESIGN-DEFER.md#evs-reverse-citation-index), if §22.8's `drop` row shows scans binding; for the index, [a word complement or semantic layer](DESIGN-DEFER.md#evs-index-semantic-layer) in the same buckets, [Elias-Fano key sets](DESIGN-DEFER.md#evs-index-elias-fano-key-sets), and [per-field postings](DESIGN-DEFER.md#evs-index-per-field-postings) if §22.8 shows field-scoped queries common.
 - **Deferred:** DESIGN-DEFER.md holds an entry for each Later item, linked above, and for [this section's v1 set](DESIGN-DEFER.md#evs-v1), for [git's sha256 object format](DESIGN-DEFER.md#evs-sha256-object-format) (11.11) and for [the later pass over `slot/`](DESIGN-DEFER.md#evs-slot-orphan-pass) that 11.8's step 6 names (owner decision 587).
 - **Blocking:** §7's token exchange, `rev/`, authorization log and bootstrap, §8's projection, consent rule and access logs, and §10's objects block v0a; X13's clusters passing §22's suite and 11.13's benchmark block production storage. Counsel's reading of owner decision 133's condition runs beside holds and blocks nothing (M5, §21; owner decision 1196).

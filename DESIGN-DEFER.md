@@ -33,7 +33,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 ## Index
 
-111 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
+110 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
 
 | Section | Entry | Stage | Described in |
 |---|---|---|---|
@@ -52,8 +52,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [§6's v1 set](#proto-v1) | v1 (M6, M10) | §6.18 |
 | [§7 Networks, teams, members, enrollment, and SSO](#s7) | [Stage 3 of the admin-credential fix](#team-stage-3-hard-gate) | Later, on app adoption | §7.19, §23.4 |
 |  | [§7's v1 set](#team-v1) | v1 (M6, M10) | §7.19 |
-| [§8 Access control: policy, compilation, distribution, enforcement](#s8) | [Client-checked prefix write rules](#acl-prefix-write-rules) | Later | §8.8, §8.12, §8.14, §8.19, §11.11, §11.17, §11.18, §11.22, §23.4 |
-|  | [Client-attested postures](#acl-client-attested-postures) | Later | §8.19 |
+| [§8 Access control: policy, compilation, distribution, enforcement](#s8) | [Client-attested postures](#acl-client-attested-postures) | Later | §8.19 |
 |  | [Reassigning a Team scope's label](#acl-team-scope-reassignment) | Later, until a consented-member transition rule is decided | §7.9, §8.8, §8.19, §12.5, §13.8 |
 |  | [Retiring a Team scope](#acl-team-scope-retirement) | Later, until a retirement format is designed | §7.9, §8.8, §8.19 |
 |  | [§8's v1 set](#acl-v1) | v1 (M6, M10) | §8.19 |
@@ -361,19 +360,6 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 <a id="s8"></a>
 ## §8 Access control: policy, compilation, distribution, enforcement
-
-<a id="acl-prefix-write-rules"></a>
-### Client-checked prefix write rules
-
-*Later. DESIGN.md: §8.8, §8.12, §8.14, §8.19, §11.11, §11.17, §11.18, §11.22, §23.4.*
-
-- **Deferred.** `RepoPrefixRules`, the rules that hold a writer to path prefixes inside one general repo, which every reader checks and no server does (owner decision 586; QD-1032). It takes with it Q-EVS-3's v1 half, D-ACL-11's prefix clause, owner decisions 345, 415 and 416 with 559's filer rule, and D-EVS-18's clause for a ref-creating push; §8.8's statement and §8.12's `AllowPrefixWrite`, §11.8's gate clause and §11.11's prefix and new refs rows; DESIGN-DETAILS.md section 16 with its amendments to sections 5, 8 and 10; ledger ids QD-212, QD-791 to QD-795, QD-801 to QD-803, QD-826, QD-833, QD-1001 and QD-1042; tasks ACL-M6-04, EVS1-M6-04 to EVS1-M6-07 and TEST-M6-03.
-- **Why.** The complexity review of 2026-11-17 counted the rules' cost: about 8.2k lines and rule hooks in 54 other files, 12 decisions, 158 KB of design, an 18-configuration TLA+ model, a clause in evs's gate and repair-push quotas. The rules are advisory at evs: a breaching push commits, and readers ignore it and repair it, and one breaching push stops a shared git-mode ref on every mount until an admin deletes and re-pushes it. The owner chose to defer them.
-- **Launch instead.** A repo per prefix (D-ACL-11; Q-EVS-3's v0 answer). The repo is the write boundary: servers enforce it, and it limits reads as well. Agents keep their owned branches and overlays.
-- **Lost.** Subtree write limits inside one repo or branch. A team that needs them splits the tree into repos and loses atomic commits across the split. What servers see does not change.
-- **Dark in code.** One switch, `AclPrefixSettings.Enabled`, false in `DefaultAclPrefixSettings` (sidecar/acl_prefix_settings.go). Off: the log refuses a `RepoPrefixRules` at its position as a type this release does not carry, so the log goes on, and SignedType 0x1111 and `AclRepo.prefix_rules = 12` stay reserved (sidecar/acl_statement.go); no filer signs one, and `ur evs rules` refuses with `ErrAclPrefixRulesDeferred`, naming the deferral (sidecar/acl_prefix.go, sidecar/cli/cmd_evs_rules.go); no reader judges a push, journals, alarms, repairs or pin-pushes (sidecar/evs_prefix.go, sidecar/evs_prefix_repair.go, sidecar/acl_prefix_gate.go); evs's gate has no clause for a push that creates a shared ref (QD-803's, reverted). The rules' own tests and the `details/PrefixRules` model run with the switch on, and sidecar/acl_prefix_dark_test.go holds the launch default off.
-- **Held.** TEST-M6-03, the rules' end-to-end schedule rows, breach helper and model in the gate; it left TEST-M6-02's and TEST-M10-06's needs. The core lane's track acl-prefix-group-atom-refused was dropped. QD-1042's reading waits with the rules: about 30 lines in sidecar/evs_prefix.go and a ruled-repo test, by which the prefix judge takes the walked removal behind an absent reply as its version.
-- **To bring back.** An owner decision that reverses owner decision 586. Then: fold DESIGN-DETAILS.md section 16 and its amendments to sections 5, 8 and 10 into DESIGN.md; restore QD-803's gate clause in evsservice; build QD-1042's reading; release TEST-M6-03 and return it to TEST-M6-02's and TEST-M10-06's needs; turn the switch on only in a release that every device and api of a network runs, since the format limits and the log's verdict on the statement are every verifier's alike.
 
 <a id="acl-client-attested-postures"></a>
 ### Client-attested postures
@@ -1610,7 +1596,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Launch instead.** v0's rows: T1 to T4, the M2 storage benchmark with D-TEST-11's gate, and each FS at its gate through M9.
 - **Lost.** Nothing: a test waits with what it tests.
 - **Dark in code.** Built in the same run; the fault catalog holds each row to its gate.
-- **Held.** Nothing here. TEST-M6-03 is held with the prefix write rules, under §8's entry.
+- **Held.** Nothing here.
 - **To bring back.** Nothing to bring back: each runs at its milestone's gate (§23.6).
 
 <a id="s23"></a>

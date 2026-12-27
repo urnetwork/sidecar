@@ -77,7 +77,7 @@ free:                                   # pro: and team: carry the same sidecar:
     acl_groups: false                   # false / true / true
     acl_requests: true                  # every tier: publishes and forwards depend on requests
     acl_approvers_two: false            # false / false / true (owner decision 74)
-    acl_network_shares: false           # false / true / true (§17.9)
+    acl_network_shares: true            # every tier (§17.9; owner decision 1593)
     smtp_bytes_per_day: 5mib            # 5 MiB / 1 GiB / 20 GiB, observed (§14.7)
     smtp_recipients_per_message: 5      # 5 / 50 / 100 per message (one message per connection)
     smtp_recipients_per_day: 25         # 25 / 1,000 / 100,000: five per counted connection (§14.7)
