@@ -518,6 +518,10 @@ func (self *aclGrantEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 		if self.filer.held(grantId[:]) {
 			return grantId[:], nil
 		}
+		if limited := (*SidecarApiError)(nil); errors.Is(err, ErrSidecarActRefused) && errors.As(err, &limited) && limited.QuotaRefusal != nil {
+			// past the plan's limit: the statement is dropped, so nothing of it can land
+			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+		}
 		return nil, err
 	}
 	if self.confirm != nil {

@@ -232,6 +232,17 @@ func decodeSidecarPendingAct(record []byte) (*sidecarPendingAct, error) {
 	return act, nil
 }
 
+// Whether a limit's refusal ends the statement: a grant's activation past the plan's public addresses, which no wait
+// lifts. Kept, it would activate a grant that nobody holds any more as soon as another address ends. Every other
+// statement at a limit stays pending, as an admission does until the network has room.
+func (self *sidecarPendingStatement) endsAtLimit(apiErr *SidecarApiError) bool {
+	if apiErr.QuotaRefusal == nil || apiErr.QuotaRefusal.LimitKey != AclTlsEndpointsLimitKey {
+		return false
+	}
+	signed := &bridge.Signed{}
+	return proto.Unmarshal(self.signed, signed) == nil && bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_GRANT_ACTIVATE
+}
+
 // The statement's id, §7.9's: SHA-256 of its signed bytes, which a retry under another wrapper shares.
 func (self *sidecarPendingStatement) id() (string, error) {
 	signed := &bridge.Signed{}
@@ -388,8 +399,8 @@ func sidecarPendingRuns(pendings []*sidecarPendingStatement) [][]*sidecarPending
 }
 
 // Posts one pending statement: its entry once api answers one, after which it is dropped; ErrSidecarActRefused, and
-// dropped, when api refuses it or its not_after has passed; any other error, a lost answer or api unavailable, and it
-// stays to be posted again with the same bytes.
+// dropped, when api refuses it, a limit that ends it (endsAtLimit) included, or its not_after has passed; any other
+// error, a lost answer or api unavailable, and it stays to be posted again with the same bytes.
 func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarPendingStatement) (*bridge.AuthPin, error) {
 	if pending.notAfterMs <= self.statementTime().UnixMilli() {
 		if err := self.dropPendingStatement(pending); err != nil {
@@ -413,7 +424,8 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 		// A local Store handoff does not refuse the statement itself. Keep the exact signed act
 		// pending until a verified route is available, without using the reply as a route.
 		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() &&
-			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
+			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest ||
+				pending.endsAtLimit(apiErr)) {
 			self.noteRecoveryPosted(id, 0)
 			if dropErr := self.dropPendingStatement(pending); dropErr != nil {
 				return nil, dropErr

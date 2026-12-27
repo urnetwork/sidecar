@@ -154,38 +154,53 @@ func (self *MailClient) queuedSend(ctx context.Context, plan *mailSendPlan, effe
 }
 
 // The member's outbox, its standing read once, as one send's queue: nil and the outcome its internet recipients
-// answer where this device may queue none (mail_send.go's queue row).
-func (self *MailClient) prepareQueue(ctx context.Context, plan *mailSendPlan) (mailSendQueue, MailSendOutcome) {
+// answer where this device may queue none (mail_send.go's queue row), with what keeps it inside where that is known.
+func (self *MailClient) prepareQueue(ctx context.Context, plan *mailSendPlan) (mailSendQueue, MailSendOutcome, *QuotaRefusal) {
 	mailboxId, err := self.mailboxId()
 	if err != nil || !plan.authority.Writes(self.sidecarId, mailboxId) {
 		// an agent's or an unconsented device holds no outbox of its member's
-		return nil, MailSendInternetWaits
+		return nil, MailSendInternetWaits, nil
 	}
 	if plan.binding.Sign == nil {
-		return nil, MailSendFailed
+		return nil, MailSendFailed, nil
 	}
 	if plan.binding.Standing == nil {
-		return nil, MailSendInternetRefused
+		return nil, MailSendInternetRefused, nil
 	}
 	status, err := plan.binding.Standing(ctx)
 	if err != nil {
 		// a standing not read queues nothing, and a send again may find it
-		return nil, MailSendFailed
+		return nil, MailSendFailed, nil
 	}
 	if !mailOutboxStandingAllows(status) {
-		return nil, MailSendInternetRefused
+		return nil, MailSendInternetRefused, mailInternetLimitOf(status)
 	}
 	outbox, err := self.memberOutbox(func(ctx context.Context) (*AbuseStatus, error) { return status, nil })
 	if err != nil {
-		return nil, MailSendFailed
+		return nil, MailSendFailed, nil
 	}
 	// the envelope the edge derives for the From as the network's strict domains stand now (QD-1129); the sender asks
 	// again at each connection, which a later mapping or unmapping of a strict-mode MX host moves
 	sender, err := self.BounceSender(ctx, plan.fromDomain)
 	if err != nil {
-		return nil, MailSendFailed
+		return nil, MailSendFailed, nil
 	}
-	return &mailSendOutboxQueue{outbox: outbox, sender: sender}, ""
+	return &mailSendOutboxQueue{outbox: outbox, sender: sender}, "", nil
+}
+
+// What keeps mail inside a network whose standing sends none, nil where status says no more than that.
+func mailInternetLimitOf(status *AbuseStatus) *QuotaRefusal {
+	switch {
+	case status == nil:
+		return nil
+	case !status.Verified:
+		return &QuotaRefusal{LimitKey: "verification"}
+	case status.InternetMailTimeMs != 0:
+		return &QuotaRefusal{LimitKey: QuotaTextMailOutside, UntilMs: status.InternetMailTimeMs}
+	case status.Standing == AbuseStandingProbation:
+		return &QuotaRefusal{LimitKey: QuotaTextMailOutside}
+	}
+	return nil
 }
 
 // One send's queue: the outbox and the envelope sender.

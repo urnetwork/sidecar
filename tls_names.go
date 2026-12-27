@@ -687,6 +687,11 @@ func (self *tlsNames) open(ctx context.Context, held *tlsNameHeld) string {
 			}
 		} else {
 			self.logf("[tls]a public name was not opened: %s", err)
+			if limited := (*SidecarApiError)(nil); errors.As(err, &limited) && limited.QuotaRefusal != nil {
+				refusal := *limited.QuotaRefusal
+				self.change(held.key, func(row *tlsNameRow) { row.Limit = &refusal })
+				return TlsNameEndLimit
+			}
 			switch {
 			case errors.Is(err, ErrTlsPublishPublished), errors.Is(err, ErrTlsPublishHostTaken):
 				return TlsNameEndTaken

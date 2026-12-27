@@ -392,8 +392,14 @@ type SmtpPreambleResult struct {
 	DnssecChain    []byte   `protobuf:"bytes,8,opt,name=dnssec_chain,json=dnssecChain,proto3" json:"dnssec_chain,omitempty"`           // MX, TLSA RRsets with RRSIGs (TL1)
 	EhloKeywords   []string `protobuf:"bytes,9,rep,name=ehlo_keywords,json=ehloKeywords,proto3" json:"ehlo_keywords,omitempty"`        // pre-TLS hints only; Z8 proves the post-TLS reply
 	EnvelopeDomain string   `protobuf:"bytes,10,opt,name=envelope_domain,json=envelopeDomain,proto3" json:"envelope_domain,omitempty"` // OK only: the envelope_domain the edge derived from the ticket's network, which Z4
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	//   holds MAIL FROM to; the sidecar resets before any record where its own differs
+	//   and never sends at this one (QD-1154)
+	LimitKey      string `protobuf:"bytes,11,opt,name=limit_key,json=limitKey,proto3" json:"limit_key,omitempty"` // QUOTA only: the plan's limit it met, a key of 20.4, empty for any other hold; then
+	Limit         uint64 `protobuf:"varint,12,opt,name=limit,proto3" json:"limit,omitempty"`                      //   the most of it, what is used, and whether a bigger plan has more: what the sender
+	Used          uint64 `protobuf:"varint,13,opt,name=used,proto3" json:"used,omitempty"`                        //   reads of it (owner decision 1496)
+	Upgrade       bool   `protobuf:"varint,14,opt,name=upgrade,proto3" json:"upgrade,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SmtpPreambleResult) Reset() {
@@ -494,6 +500,34 @@ func (x *SmtpPreambleResult) GetEnvelopeDomain() string {
 		return x.EnvelopeDomain
 	}
 	return ""
+}
+
+func (x *SmtpPreambleResult) GetLimitKey() string {
+	if x != nil {
+		return x.LimitKey
+	}
+	return ""
+}
+
+func (x *SmtpPreambleResult) GetLimit() uint64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *SmtpPreambleResult) GetUsed() uint64 {
+	if x != nil {
+		return x.Used
+	}
+	return 0
+}
+
+func (x *SmtpPreambleResult) GetUpgrade() bool {
+	if x != nil {
+		return x.Upgrade
+	}
+	return false
 }
 
 type SmtpProof struct {
@@ -962,7 +996,7 @@ const file_protocol_smtp_proto_rawDesc = "" +
 	"\x10retry_of_send_id\x18\b \x01(\fR\rretryOfSendId\x12\x14\n" +
 	"\x05flags\x18\t \x01(\rR\x05flags\x12\"\n" +
 	"\rproof_key_set\x18\n" +
-	" \x01(\fR\vproofKeySet\"\xc9\x02\n" +
+	" \x01(\fR\vproofKeySet\"\xaa\x03\n" +
 	"\x12SmtpPreambleResult\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\rR\x04code\x12$\n" +
 	"\x0eretry_after_ms\x18\x02 \x01(\rR\fretryAfterMs\x12\x17\n" +
@@ -975,7 +1009,11 @@ const file_protocol_smtp_proto_rawDesc = "" +
 	"\fdnssec_chain\x18\b \x01(\fR\vdnssecChain\x12#\n" +
 	"\rehlo_keywords\x18\t \x03(\tR\fehloKeywords\x12'\n" +
 	"\x0fenvelope_domain\x18\n" +
-	" \x01(\tR\x0eenvelopeDomain\"\xbe\x03\n" +
+	" \x01(\tR\x0eenvelopeDomain\x12\x1b\n" +
+	"\tlimit_key\x18\v \x01(\tR\blimitKey\x12\x14\n" +
+	"\x05limit\x18\f \x01(\x04R\x05limit\x12\x12\n" +
+	"\x04used\x18\r \x01(\x04R\x04used\x12\x18\n" +
+	"\aupgrade\x18\x0e \x01(\bR\aupgrade\"\xbe\x03\n" +
 	"\tSmtpProof\x12\x17\n" +
 	"\asend_id\x18\x01 \x01(\fR\x06sendId\x12\x14\n" +
 	"\x05index\x18\x02 \x01(\rR\x05index\x12\x12\n" +
