@@ -26,8 +26,9 @@ type testGitRepositoryWorld struct {
 	filed []Id
 	// ends the next creation: before anything is filed, or after it
 	refuse, cut error
-	// a team, and the team's directory
+	// a team, and the team's directory, or members' requests off and so none
 	team       bool
+	off        bool
 	unreadable error
 	opens      []*gitRepositoryOpen
 }
@@ -40,11 +41,16 @@ func (self *testGitRepositoryWorld) standing(repoId Id) (gitRepositoryStanding, 
 	return self.standings[repoId], nil
 }
 
-func (self *testGitRepositoryWorld) private(ctx context.Context, team bool) (bool, error) {
-	if team && !self.team {
-		return false, ErrGitRepositoryNoTeam
+func (self *testGitRepositoryWorld) private(ctx context.Context, team bool) (gitRepositoryChoice, error) {
+	switch {
+	case team && !self.team:
+		return gitRepositoryShown, ErrGitRepositoryNoTeam
+	case team || !self.team:
+		return gitRepositoryShown, nil
+	case self.off:
+		return gitRepositoryNoted, nil
 	}
-	return self.team && !team, nil
+	return gitRepositoryMarked, nil
 }
 
 func (self *testGitRepositoryWorld) hasTeam() bool { return self.team }
@@ -205,8 +211,22 @@ func TestGitRepositoryForTheTeam(t *testing.T) {
 		t.Errorf("shown without a word: %+v", network.asked[0])
 	}
 	shown, err := phone.setup.MakeRepository(t.Context(), &GitRepositoryMakeArgs{Confirmed: true, Name: "handbook", Team: true})
-	if err != nil || !shown.Team || network.asked[1].Private {
+	if err != nil || !shown.Team || network.asked[1].Private || network.asked[1].unshown {
 		t.Errorf("%+v, %v", shown, err)
+	}
+	// without a directory the choice goes into a note, and a try that goes on asks for the same one
+	network.off, network.cut = true, errors.New("the connection went")
+	phone.refusedAt(t, "drafts", GitRepositoryCodeUnfinished)
+	if made := phone.makes(t, "drafts"); made.Team || !made.Resumed {
+		t.Errorf("%+v", made)
+	}
+	for _, asked := range network.asked[2:] {
+		if asked.Private || !asked.unshown {
+			t.Errorf("made without a directory as %+v", asked)
+		}
+	}
+	if len(network.asked) != 4 || *network.asked[3].ResumeRepoId != *network.asked[2].proposedRepoId {
+		t.Errorf("%d creations", len(network.asked))
 	}
 }
 
