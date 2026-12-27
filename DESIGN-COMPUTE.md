@@ -5152,6 +5152,12 @@ Traffic the enclave sends through URnetwork (overlay flows, `auto`, `exits`) cou
 - **What the device takes.** Only the word of the sidecar the config admitted as that incarnation, beside the bootstrap that the sponsor's settings hold for it. No answer, or no report, leaves the input unknown: the enclave stays at `none`, and every other move stays open.
 - **What follows.** A clean report opens every mode. After untrusted input, `auto` and `exits` are filed with the signed warning of field 49, and `direct` is refused until one of them stands.
 
+**The mode that holds now.** The sponsor's device asks the running incarnation for it over the same call, whose answer carries `egress` only where the request asks for it, and shows it apart from the mode that was chosen: `ur enclave egress <name>` without a mode, and the app's Egress.
+
+- **What it says.** The mode that the host's firewall and the tun both hold, read back at that moment, with the exit under `exits`; an empty mode while they are between two; and, at `none` after a failure, which half of it failed: `unread`, where the rows or the sponsor's file do not read, or `not_applied`.
+- **Who is told.** The devices that hear of its input, and no other.
+- **What the device takes.** The word of the same sidecar, beside the same bootstrap. No answer leaves the mode unknown, and it is never shown as the one that was chosen.
+
 **The container's names.** The agents' container has one nameserver, its gateway, which answers no other source. A name in the network's zone goes to the overlay's resolver in every mode. Any other name is looked up for its IPv4 address through the mode's own session alone, never by the provider's resolver: it is refused under `none`, its IPv6 answer is empty, and other record types are not served.
 
 *Answers folded elsewhere that also amend this section:* QD-1391 (§16.3).

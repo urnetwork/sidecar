@@ -180,6 +180,7 @@ message EnclaveSetupStatement {
 message EnclaveEvidenceRequest {
   bytes nonce = 1;                      // 32 random bytes
   bool offline_input = 2;               // asks for the result's offline_input, which no answer carries unasked
+  bool egress = 3;                      // asks for the result's egress, which no answer carries unasked
 }
 
 // What an agents' incarnation says of the untrusted input it took while its egress was none, since it booted (§7.10,
@@ -188,6 +189,15 @@ enum EnclaveOfflineInput {
   ENCLAVE_OFFLINE_INPUT_UNSPECIFIED = 0;  // no report
   ENCLAVE_OFFLINE_INPUT_NONE = 1;         // it took none
   ENCLAVE_OFFLINE_INPUT_TAKEN = 2;        // it took some, or a command that could take it ran meanwhile
+}
+
+// What an agents' incarnation says of its egress, read back from its firewall and its tun (§11.8). It answers a device of
+// its sponsor's alone. An empty one is an incarnation between two modes.
+message EnclaveEgressNow {
+  string mode = 1;                      // auto, exits, none or direct
+  string exit = 2;                      // under exits, which: sidecar:<id> or tag:<id>
+  string reason = 3;                    // under none, why it isn't the mode that was chosen: unread, its config or its
+                                        // sponsor's settings don't read, or not_applied; empty where none was chosen
 }
 
 // EVIDENCE_RESULT (0x1407): the answer on that nonce, B as the incarnation read it, and the role's health, which the
@@ -201,6 +211,7 @@ message EnclaveEvidenceResult {
   bool harness_serving = 5;             // an agents' enclave's
   bool cards_taken_over = 6;            // an agents' enclave's
   EnclaveOfflineInput offline_input = 7;  // an agents' enclave's, to a device of its sponsor's that asked
+  EnclaveEgressNow egress = 10;         // the same
 }
 
 // ENCLAVE_SETTINGS's request (0x1408, storage-plan-cloud-settings-rpc's answer, QD-1543): in the person's own cloud,

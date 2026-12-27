@@ -71,6 +71,7 @@ func TestEnclaveDeviceEgressAsksTheRunningIncarnation(t *testing.T) {
 	bootstrap, bootstrapArgs := testEnclaveBootstrap(t)
 	keys, _ := testEnclaveKeys(t)
 	report, sponsored := protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_NONE, true
+	held := &EnclaveEgressReport{Mode: EnclaveEgressNone, Reason: EnclaveEgressReasonUnread}
 	server, err := NewEnclaveEvidenceServer(&EnclaveEvidenceServerArgs{
 		Bootstrap: bootstrap, Authorize: func(Id) bool { return true },
 		Quote: func(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
@@ -81,6 +82,12 @@ func TestEnclaveDeviceEgressAsksTheRunningIncarnation(t *testing.T) {
 				return protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_UNSPECIFIED
 			}
 			return report
+		},
+		Egress: func(peerId Id) *EnclaveEgressReport {
+			if peerId != sponsorIdentity.sidecarId || !sponsored {
+				return nil
+			}
+			return held
 		},
 	})
 	if err != nil {
@@ -126,7 +133,26 @@ func TestEnclaveDeviceEgressAsksTheRunningIncarnation(t *testing.T) {
 	if asked != 2 {
 		t.Errorf("the incarnation was asked %d times, want 2: a move to none needs no word of it", asked)
 	}
+	if answer := host.AskEnclaveEgress(t.Context(), target); answer.Report == nil || *answer.Report != *held || !answer.InputKnown || !answer.TookTainted {
+		t.Errorf("asked for its mode it said %+v", answer)
+	}
+	for _, said := range []*EnclaveEgressReport{
+		{Mode: "open"}, {Mode: EnclaveEgressExits}, {Mode: EnclaveEgressExits, Exit: "sidecar:me"}, {Mode: EnclaveEgressAuto, Exit: "tag:me"},
+		{Mode: EnclaveEgressAuto, Reason: EnclaveEgressReasonUnread}, {Mode: EnclaveEgressNone, Reason: "all is well"},
+	} {
+		held = said
+		if answer := host.AskEnclaveEgress(t.Context(), target); answer.Report != nil || !answer.InputKnown {
+			t.Errorf("%+v was taken as %+v", said, answer.Report)
+		}
+	}
+	held = &EnclaveEgressReport{}
+	if answer := host.AskEnclaveEgress(t.Context(), target); answer.Report == nil || answer.Report.Mode != "" {
+		t.Errorf("between two modes it said %+v", answer)
+	}
 	sponsored = false
+	if answer := host.AskEnclaveEgress(t.Context(), target); *answer != (EnclaveEgressAnswer{}) {
+		t.Errorf("another's device was told %+v", answer)
+	}
 	observe("one that gives another's device no report", "auto", false, false)
 	sponsored = true
 	state.Bootstrap = append([]byte("another "), bootstrap...)

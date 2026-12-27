@@ -159,7 +159,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 			return nil, ErrEnclaveSettingsUnavailable
 		}
 		egressFiler = filer
-		launch.egress = &EnclaveEgressChoices{launch: launch, egress: egress, host: controls, installed: self.EnclaveLauncher}
+		launch.egress = &EnclaveEgressChoices{launch: launch, egress: egress, host: controls, installed: self.EnclaveLauncher, awaitApproval: self.awaitApproval}
 	}
 	client.launchLock.Lock()
 	defer client.launchLock.Unlock()

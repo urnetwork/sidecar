@@ -740,14 +740,17 @@ message EnclaveSetupStatement {
   bytes enclave_id = 1; uint64 incarnation = 2; bytes bootstrap_sha256 = 3; bytes payload_root_sha256 = 4;
   bytes keys_sha256 = 5; bytes evidence_sha256 = 6; bytes ssh_keys_sha256 = 7;
 }
-message EnclaveEvidenceRequest { bytes nonce = 1; bool offline_input = 2; }
+message EnclaveEvidenceRequest { bytes nonce = 1; bool offline_input = 2; bool egress = 3; }
 // An agents' incarnation's word on the untrusted input it took while its egress was none (§11.8, QD-1991).
 enum EnclaveOfflineInput {
   ENCLAVE_OFFLINE_INPUT_UNSPECIFIED = 0; ENCLAVE_OFFLINE_INPUT_NONE = 1; ENCLAVE_OFFLINE_INPUT_TAKEN = 2;
 }
+// What an agents' incarnation says of its egress, read back from its firewall and its tun (§11.8).
+message EnclaveEgressNow { string mode = 1; string exit = 2; string reason = 3; }
 message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
   bool harness_serving = 5; bool cards_taken_over = 6; EnclaveOfflineInput offline_input = 7;
+  EnclaveEgressNow egress = 10;
 }
 // The settings sealed to P that the device that made B sends an admitted incarnation in the person's own cloud over the
 // overlay, ENCLAVE_SETTINGS (0x1408) and ENCLAVE_SETTINGS_RESULT (0x1409), storage-plan-cloud-settings-rpc's answer

@@ -24,6 +24,8 @@ type testEnclaveEgressChoices struct {
 	facts   EnclaveEgressObservation
 	world   *testEnclaveEgressWorld
 	choices *EnclaveEgressChoices
+	// what its incarnation says of its egress, nil where it doesn't answer
+	report *EnclaveEgressReport
 }
 
 // The acting sponsor's filer.
@@ -34,6 +36,11 @@ func (self *testEnclaveEgressChoices) ObserveEnclaveEgress(ctx context.Context, 
 	facts := self.facts
 	facts.Choice = choice
 	return &facts, nil
+}
+
+// What the incarnation says of itself, the test's own answer.
+func (self *testEnclaveEgressChoices) AskEnclaveEgress(ctx context.Context, target EnclaveLifecycleTarget) *EnclaveEgressAnswer {
+	return &EnclaveEgressAnswer{Report: self.report, InputKnown: self.facts.InputKnown, TookTainted: self.facts.TookTainted}
 }
 
 // An admitted running guest and a current view of the same bootstrap.

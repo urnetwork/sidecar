@@ -1155,6 +1155,7 @@ type EnclaveEvidenceRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Nonce         []byte                 `protobuf:"bytes,1,opt,name=nonce,proto3" json:"nonce,omitempty"`                                    // 32 random bytes
 	OfflineInput  bool                   `protobuf:"varint,2,opt,name=offline_input,json=offlineInput,proto3" json:"offline_input,omitempty"` // asks for the result's offline_input, which no answer carries unasked
+	Egress        bool                   `protobuf:"varint,3,opt,name=egress,proto3" json:"egress,omitempty"`                                 // asks for the result's egress, which no answer carries unasked
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1203,6 +1204,75 @@ func (x *EnclaveEvidenceRequest) GetOfflineInput() bool {
 	return false
 }
 
+func (x *EnclaveEvidenceRequest) GetEgress() bool {
+	if x != nil {
+		return x.Egress
+	}
+	return false
+}
+
+// What an agents' incarnation says of its egress, read back from its firewall and its tun (§11.8). It answers a device of
+// its sponsor's alone. An empty one is an incarnation between two modes.
+type EnclaveEgressNow struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mode          string                 `protobuf:"bytes,1,opt,name=mode,proto3" json:"mode,omitempty"`     // auto, exits, none or direct
+	Exit          string                 `protobuf:"bytes,2,opt,name=exit,proto3" json:"exit,omitempty"`     // under exits, which: sidecar:<id> or tag:<id>
+	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"` // under none, why it isn't the mode that was chosen: unread, its config or its
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnclaveEgressNow) Reset() {
+	*x = EnclaveEgressNow{}
+	mi := &file_protocol_enclave_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnclaveEgressNow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnclaveEgressNow) ProtoMessage() {}
+
+func (x *EnclaveEgressNow) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_enclave_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnclaveEgressNow.ProtoReflect.Descriptor instead.
+func (*EnclaveEgressNow) Descriptor() ([]byte, []int) {
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *EnclaveEgressNow) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *EnclaveEgressNow) GetExit() string {
+	if x != nil {
+		return x.Exit
+	}
+	return ""
+}
+
+func (x *EnclaveEgressNow) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 // EVIDENCE_RESULT (0x1407): the answer on that nonce, B as the incarnation read it, and the role's health, which the
 // device that ran its steps takes as its readiness (§11.6; the agents' two are the plan's reading of a readiness
 // §11.6 names no channel for).
@@ -1215,13 +1285,14 @@ type EnclaveEvidenceResult struct {
 	HarnessServing bool                   `protobuf:"varint,5,opt,name=harness_serving,json=harnessServing,proto3" json:"harness_serving,omitempty"`                                      // an agents' enclave's
 	CardsTakenOver bool                   `protobuf:"varint,6,opt,name=cards_taken_over,json=cardsTakenOver,proto3" json:"cards_taken_over,omitempty"`                                    // an agents' enclave's
 	OfflineInput   EnclaveOfflineInput    `protobuf:"varint,7,opt,name=offline_input,json=offlineInput,proto3,enum=urnetwork.sidecar.EnclaveOfflineInput" json:"offline_input,omitempty"` // an agents' enclave's, to a device of its sponsor's that asked
+	Egress         *EnclaveEgressNow      `protobuf:"bytes,10,opt,name=egress,proto3" json:"egress,omitempty"`                                                                            // the same
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
 
 func (x *EnclaveEvidenceResult) Reset() {
 	*x = EnclaveEvidenceResult{}
-	mi := &file_protocol_enclave_proto_msgTypes[10]
+	mi := &file_protocol_enclave_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1233,7 +1304,7 @@ func (x *EnclaveEvidenceResult) String() string {
 func (*EnclaveEvidenceResult) ProtoMessage() {}
 
 func (x *EnclaveEvidenceResult) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[10]
+	mi := &file_protocol_enclave_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1246,7 +1317,7 @@ func (x *EnclaveEvidenceResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveEvidenceResult.ProtoReflect.Descriptor instead.
 func (*EnclaveEvidenceResult) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{10}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *EnclaveEvidenceResult) GetAnswer() *EnclaveEvidenceAnswer {
@@ -1298,6 +1369,13 @@ func (x *EnclaveEvidenceResult) GetOfflineInput() EnclaveOfflineInput {
 	return EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_UNSPECIFIED
 }
 
+func (x *EnclaveEvidenceResult) GetEgress() *EnclaveEgressNow {
+	if x != nil {
+		return x.Egress
+	}
+	return nil
+}
+
 // ENCLAVE_SETTINGS's request (0x1408, storage-plan-cloud-settings-rpc's answer, QD-1543): in the person's own cloud,
 // where no broker relays step 7's bundle, the device that made B sends the admitted incarnation its settings sealed to
 // P over the overlay (§11.7's steps in the person's own cloud, step 6).
@@ -1310,7 +1388,7 @@ type EnclaveSettingsRequest struct {
 
 func (x *EnclaveSettingsRequest) Reset() {
 	*x = EnclaveSettingsRequest{}
-	mi := &file_protocol_enclave_proto_msgTypes[11]
+	mi := &file_protocol_enclave_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1322,7 +1400,7 @@ func (x *EnclaveSettingsRequest) String() string {
 func (*EnclaveSettingsRequest) ProtoMessage() {}
 
 func (x *EnclaveSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[11]
+	mi := &file_protocol_enclave_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1335,7 +1413,7 @@ func (x *EnclaveSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveSettingsRequest.ProtoReflect.Descriptor instead.
 func (*EnclaveSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{11}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *EnclaveSettingsRequest) GetSealedBundle() []byte {
@@ -1356,7 +1434,7 @@ type EnclaveSettingsResult struct {
 
 func (x *EnclaveSettingsResult) Reset() {
 	*x = EnclaveSettingsResult{}
-	mi := &file_protocol_enclave_proto_msgTypes[12]
+	mi := &file_protocol_enclave_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1368,7 +1446,7 @@ func (x *EnclaveSettingsResult) String() string {
 func (*EnclaveSettingsResult) ProtoMessage() {}
 
 func (x *EnclaveSettingsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[12]
+	mi := &file_protocol_enclave_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1381,7 +1459,7 @@ func (x *EnclaveSettingsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveSettingsResult.ProtoReflect.Descriptor instead.
 func (*EnclaveSettingsResult) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{12}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *EnclaveSettingsResult) GetSealedBundleSha256() []byte {
@@ -1402,7 +1480,7 @@ type EnclaveModelOpen struct {
 
 func (x *EnclaveModelOpen) Reset() {
 	*x = EnclaveModelOpen{}
-	mi := &file_protocol_enclave_proto_msgTypes[13]
+	mi := &file_protocol_enclave_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1414,7 +1492,7 @@ func (x *EnclaveModelOpen) String() string {
 func (*EnclaveModelOpen) ProtoMessage() {}
 
 func (x *EnclaveModelOpen) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[13]
+	mi := &file_protocol_enclave_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1427,7 +1505,7 @@ func (x *EnclaveModelOpen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveModelOpen.ProtoReflect.Descriptor instead.
 func (*EnclaveModelOpen) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{13}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *EnclaveModelOpen) GetHost() string {
@@ -1451,7 +1529,7 @@ type EnclaveVmEvidencePost struct {
 
 func (x *EnclaveVmEvidencePost) Reset() {
 	*x = EnclaveVmEvidencePost{}
-	mi := &file_protocol_enclave_proto_msgTypes[14]
+	mi := &file_protocol_enclave_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1463,7 +1541,7 @@ func (x *EnclaveVmEvidencePost) String() string {
 func (*EnclaveVmEvidencePost) ProtoMessage() {}
 
 func (x *EnclaveVmEvidencePost) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[14]
+	mi := &file_protocol_enclave_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1476,7 +1554,7 @@ func (x *EnclaveVmEvidencePost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveVmEvidencePost.ProtoReflect.Descriptor instead.
 func (*EnclaveVmEvidencePost) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{14}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *EnclaveVmEvidencePost) GetNonce() []byte {
@@ -1508,7 +1586,7 @@ type EnclaveVmEvidencePoll struct {
 
 func (x *EnclaveVmEvidencePoll) Reset() {
 	*x = EnclaveVmEvidencePoll{}
-	mi := &file_protocol_enclave_proto_msgTypes[15]
+	mi := &file_protocol_enclave_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1520,7 +1598,7 @@ func (x *EnclaveVmEvidencePoll) String() string {
 func (*EnclaveVmEvidencePoll) ProtoMessage() {}
 
 func (x *EnclaveVmEvidencePoll) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[15]
+	mi := &file_protocol_enclave_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1533,7 +1611,7 @@ func (x *EnclaveVmEvidencePoll) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveVmEvidencePoll.ProtoReflect.Descriptor instead.
 func (*EnclaveVmEvidencePoll) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{15}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *EnclaveVmEvidencePoll) GetNonce() []byte {
@@ -1568,7 +1646,7 @@ type EnclaveList struct {
 
 func (x *EnclaveList) Reset() {
 	*x = EnclaveList{}
-	mi := &file_protocol_enclave_proto_msgTypes[16]
+	mi := &file_protocol_enclave_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1580,7 +1658,7 @@ func (x *EnclaveList) String() string {
 func (*EnclaveList) ProtoMessage() {}
 
 func (x *EnclaveList) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[16]
+	mi := &file_protocol_enclave_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1593,7 +1671,7 @@ func (x *EnclaveList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveList.ProtoReflect.Descriptor instead.
 func (*EnclaveList) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{16}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *EnclaveList) GetEnclaves() []*EnclaveView {
@@ -1615,7 +1693,7 @@ type EnclaveProvisionRequest struct {
 
 func (x *EnclaveProvisionRequest) Reset() {
 	*x = EnclaveProvisionRequest{}
-	mi := &file_protocol_enclave_proto_msgTypes[17]
+	mi := &file_protocol_enclave_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1627,7 +1705,7 @@ func (x *EnclaveProvisionRequest) String() string {
 func (*EnclaveProvisionRequest) ProtoMessage() {}
 
 func (x *EnclaveProvisionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[17]
+	mi := &file_protocol_enclave_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1640,7 +1718,7 @@ func (x *EnclaveProvisionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveProvisionRequest.ProtoReflect.Descriptor instead.
 func (*EnclaveProvisionRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{17}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *EnclaveProvisionRequest) GetIncarnation() uint64 {
@@ -1685,7 +1763,7 @@ type EnclaveReadyReport struct {
 
 func (x *EnclaveReadyReport) Reset() {
 	*x = EnclaveReadyReport{}
-	mi := &file_protocol_enclave_proto_msgTypes[18]
+	mi := &file_protocol_enclave_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1697,7 +1775,7 @@ func (x *EnclaveReadyReport) String() string {
 func (*EnclaveReadyReport) ProtoMessage() {}
 
 func (x *EnclaveReadyReport) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[18]
+	mi := &file_protocol_enclave_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1710,7 +1788,7 @@ func (x *EnclaveReadyReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveReadyReport.ProtoReflect.Descriptor instead.
 func (*EnclaveReadyReport) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{18}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *EnclaveReadyReport) GetRole() EnclaveRole {
@@ -1767,7 +1845,7 @@ type EnclaveCatalogSection struct {
 
 func (x *EnclaveCatalogSection) Reset() {
 	*x = EnclaveCatalogSection{}
-	mi := &file_protocol_enclave_proto_msgTypes[19]
+	mi := &file_protocol_enclave_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1779,7 +1857,7 @@ func (x *EnclaveCatalogSection) String() string {
 func (*EnclaveCatalogSection) ProtoMessage() {}
 
 func (x *EnclaveCatalogSection) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[19]
+	mi := &file_protocol_enclave_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1792,7 +1870,7 @@ func (x *EnclaveCatalogSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveCatalogSection.ProtoReflect.Descriptor instead.
 func (*EnclaveCatalogSection) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{19}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *EnclaveCatalogSection) GetShapes() []*EnclaveCatalogShape {
@@ -1817,7 +1895,7 @@ type EnclaveCatalogShape struct {
 
 func (x *EnclaveCatalogShape) Reset() {
 	*x = EnclaveCatalogShape{}
-	mi := &file_protocol_enclave_proto_msgTypes[20]
+	mi := &file_protocol_enclave_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1829,7 +1907,7 @@ func (x *EnclaveCatalogShape) String() string {
 func (*EnclaveCatalogShape) ProtoMessage() {}
 
 func (x *EnclaveCatalogShape) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_enclave_proto_msgTypes[20]
+	mi := &file_protocol_enclave_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1842,7 +1920,7 @@ func (x *EnclaveCatalogShape) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveCatalogShape.ProtoReflect.Descriptor instead.
 func (*EnclaveCatalogShape) Descriptor() ([]byte, []int) {
-	return file_protocol_enclave_proto_rawDescGZIP(), []int{20}
+	return file_protocol_enclave_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *EnclaveCatalogShape) GetProvider() string {
@@ -1978,10 +2056,15 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\vkeys_sha256\x18\x05 \x01(\fR\n" +
 	"keysSha256\x12'\n" +
 	"\x0fevidence_sha256\x18\x06 \x01(\fR\x0eevidenceSha256\x12&\n" +
-	"\x0fssh_keys_sha256\x18\a \x01(\fR\rsshKeysSha256\"S\n" +
+	"\x0fssh_keys_sha256\x18\a \x01(\fR\rsshKeysSha256\"k\n" +
 	"\x16EnclaveEvidenceRequest\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x12#\n" +
-	"\roffline_input\x18\x02 \x01(\bR\fofflineInput\"\xde\x02\n" +
+	"\roffline_input\x18\x02 \x01(\bR\fofflineInput\x12\x16\n" +
+	"\x06egress\x18\x03 \x01(\bR\x06egress\"R\n" +
+	"\x10EnclaveEgressNow\x12\x12\n" +
+	"\x04mode\x18\x01 \x01(\tR\x04mode\x12\x12\n" +
+	"\x04exit\x18\x02 \x01(\tR\x04exit\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x9b\x03\n" +
 	"\x15EnclaveEvidenceResult\x12@\n" +
 	"\x06answer\x18\x01 \x01(\v2(.urnetwork.sidecar.EnclaveEvidenceAnswerR\x06answer\x12\x1c\n" +
 	"\tbootstrap\x18\x02 \x01(\fR\tbootstrap\x12(\n" +
@@ -1989,7 +2072,9 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\tsearch_up\x18\x04 \x01(\bR\bsearchUp\x12'\n" +
 	"\x0fharness_serving\x18\x05 \x01(\bR\x0eharnessServing\x12(\n" +
 	"\x10cards_taken_over\x18\x06 \x01(\bR\x0ecardsTakenOver\x12K\n" +
-	"\roffline_input\x18\a \x01(\x0e2&.urnetwork.sidecar.EnclaveOfflineInputR\fofflineInput\"=\n" +
+	"\roffline_input\x18\a \x01(\x0e2&.urnetwork.sidecar.EnclaveOfflineInputR\fofflineInput\x12;\n" +
+	"\x06egress\x18\n" +
+	" \x01(\v2#.urnetwork.sidecar.EnclaveEgressNowR\x06egress\"=\n" +
 	"\x16EnclaveSettingsRequest\x12#\n" +
 	"\rsealed_bundle\x18\x01 \x01(\fR\fsealedBundle\"I\n" +
 	"\x15EnclaveSettingsResult\x120\n" +
@@ -2070,7 +2155,7 @@ func file_protocol_enclave_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_enclave_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_protocol_enclave_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_protocol_enclave_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_protocol_enclave_proto_goTypes = []any{
 	(EnclaveRole)(0),                // 0: urnetwork.sidecar.EnclaveRole
 	(EnclaveState)(0),               // 1: urnetwork.sidecar.EnclaveState
@@ -2086,19 +2171,20 @@ var file_protocol_enclave_proto_goTypes = []any{
 	(*EnclaveProvisionBundle)(nil),  // 11: urnetwork.sidecar.EnclaveProvisionBundle
 	(*EnclaveSetupStatement)(nil),   // 12: urnetwork.sidecar.EnclaveSetupStatement
 	(*EnclaveEvidenceRequest)(nil),  // 13: urnetwork.sidecar.EnclaveEvidenceRequest
-	(*EnclaveEvidenceResult)(nil),   // 14: urnetwork.sidecar.EnclaveEvidenceResult
-	(*EnclaveSettingsRequest)(nil),  // 15: urnetwork.sidecar.EnclaveSettingsRequest
-	(*EnclaveSettingsResult)(nil),   // 16: urnetwork.sidecar.EnclaveSettingsResult
-	(*EnclaveModelOpen)(nil),        // 17: urnetwork.sidecar.EnclaveModelOpen
-	(*EnclaveVmEvidencePost)(nil),   // 18: urnetwork.sidecar.EnclaveVmEvidencePost
-	(*EnclaveVmEvidencePoll)(nil),   // 19: urnetwork.sidecar.EnclaveVmEvidencePoll
-	(*EnclaveList)(nil),             // 20: urnetwork.sidecar.EnclaveList
-	(*EnclaveProvisionRequest)(nil), // 21: urnetwork.sidecar.EnclaveProvisionRequest
-	(*EnclaveReadyReport)(nil),      // 22: urnetwork.sidecar.EnclaveReadyReport
-	(*EnclaveCatalogSection)(nil),   // 23: urnetwork.sidecar.EnclaveCatalogSection
-	(*EnclaveCatalogShape)(nil),     // 24: urnetwork.sidecar.EnclaveCatalogShape
-	(*bridge.Signed)(nil),           // 25: urnetwork.sidecar.Signed
-	(*bridge.AuthPin)(nil),          // 26: urnetwork.sidecar.AuthPin
+	(*EnclaveEgressNow)(nil),        // 14: urnetwork.sidecar.EnclaveEgressNow
+	(*EnclaveEvidenceResult)(nil),   // 15: urnetwork.sidecar.EnclaveEvidenceResult
+	(*EnclaveSettingsRequest)(nil),  // 16: urnetwork.sidecar.EnclaveSettingsRequest
+	(*EnclaveSettingsResult)(nil),   // 17: urnetwork.sidecar.EnclaveSettingsResult
+	(*EnclaveModelOpen)(nil),        // 18: urnetwork.sidecar.EnclaveModelOpen
+	(*EnclaveVmEvidencePost)(nil),   // 19: urnetwork.sidecar.EnclaveVmEvidencePost
+	(*EnclaveVmEvidencePoll)(nil),   // 20: urnetwork.sidecar.EnclaveVmEvidencePoll
+	(*EnclaveList)(nil),             // 21: urnetwork.sidecar.EnclaveList
+	(*EnclaveProvisionRequest)(nil), // 22: urnetwork.sidecar.EnclaveProvisionRequest
+	(*EnclaveReadyReport)(nil),      // 23: urnetwork.sidecar.EnclaveReadyReport
+	(*EnclaveCatalogSection)(nil),   // 24: urnetwork.sidecar.EnclaveCatalogSection
+	(*EnclaveCatalogShape)(nil),     // 25: urnetwork.sidecar.EnclaveCatalogShape
+	(*bridge.Signed)(nil),           // 26: urnetwork.sidecar.Signed
+	(*bridge.AuthPin)(nil),          // 27: urnetwork.sidecar.AuthPin
 }
 var file_protocol_enclave_proto_depIdxs = []int32{
 	0,  // 0: urnetwork.sidecar.EnclaveBootstrap.role:type_name -> urnetwork.sidecar.EnclaveRole
@@ -2106,21 +2192,22 @@ var file_protocol_enclave_proto_depIdxs = []int32{
 	1,  // 2: urnetwork.sidecar.EnclaveView.state:type_name -> urnetwork.sidecar.EnclaveState
 	0,  // 3: urnetwork.sidecar.EnclaveView.role:type_name -> urnetwork.sidecar.EnclaveRole
 	7,  // 4: urnetwork.sidecar.EnclaveEvidenceAnswer.keys:type_name -> urnetwork.sidecar.EnclavePublicKeys
-	25, // 5: urnetwork.sidecar.EnclaveEvidenceAnswer.setup_statement:type_name -> urnetwork.sidecar.Signed
+	26, // 5: urnetwork.sidecar.EnclaveEvidenceAnswer.setup_statement:type_name -> urnetwork.sidecar.Signed
 	9,  // 6: urnetwork.sidecar.EnclaveEvidenceAnswer.vtpm_quote:type_name -> urnetwork.sidecar.EnclaveVtpmQuote
 	10, // 7: urnetwork.sidecar.EnclaveVtpmQuote.pcrs:type_name -> urnetwork.sidecar.EnclaveVtpmPcr
-	26, // 8: urnetwork.sidecar.EnclaveProvisionBundle.head:type_name -> urnetwork.sidecar.AuthPin
+	27, // 8: urnetwork.sidecar.EnclaveProvisionBundle.head:type_name -> urnetwork.sidecar.AuthPin
 	8,  // 9: urnetwork.sidecar.EnclaveEvidenceResult.answer:type_name -> urnetwork.sidecar.EnclaveEvidenceAnswer
 	3,  // 10: urnetwork.sidecar.EnclaveEvidenceResult.offline_input:type_name -> urnetwork.sidecar.EnclaveOfflineInput
-	6,  // 11: urnetwork.sidecar.EnclaveList.enclaves:type_name -> urnetwork.sidecar.EnclaveView
-	22, // 12: urnetwork.sidecar.EnclaveProvisionRequest.ready:type_name -> urnetwork.sidecar.EnclaveReadyReport
-	0,  // 13: urnetwork.sidecar.EnclaveReadyReport.role:type_name -> urnetwork.sidecar.EnclaveRole
-	24, // 14: urnetwork.sidecar.EnclaveCatalogSection.shapes:type_name -> urnetwork.sidecar.EnclaveCatalogShape
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	14, // 11: urnetwork.sidecar.EnclaveEvidenceResult.egress:type_name -> urnetwork.sidecar.EnclaveEgressNow
+	6,  // 12: urnetwork.sidecar.EnclaveList.enclaves:type_name -> urnetwork.sidecar.EnclaveView
+	23, // 13: urnetwork.sidecar.EnclaveProvisionRequest.ready:type_name -> urnetwork.sidecar.EnclaveReadyReport
+	0,  // 14: urnetwork.sidecar.EnclaveReadyReport.role:type_name -> urnetwork.sidecar.EnclaveRole
+	25, // 15: urnetwork.sidecar.EnclaveCatalogSection.shapes:type_name -> urnetwork.sidecar.EnclaveCatalogShape
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_protocol_enclave_proto_init() }
@@ -2134,7 +2221,7 @@ func file_protocol_enclave_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_enclave_proto_rawDesc), len(file_protocol_enclave_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   21,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -203,6 +203,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 			return running.AddComponent(evidence)
 		},
 		Input: input, SponsorPeer: running.EnclaveSponsorPeer,
+		Egress: follow.report,
 	}
 	var imported atomic.Bool
 	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && sshBinding != nil {
@@ -340,6 +341,19 @@ func (self *urEnclaveEgressFollow) wake() {
 	if started != nil {
 		started.Wake()
 	}
+}
+
+// What the incarnation says of its egress, nil before it follows one.
+func (self *urEnclaveEgressFollow) report() *sidecar.EnclaveEgressReport {
+	started := func() *sidecar.EnclaveEgressFollower {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.started
+	}()
+	if started == nil {
+		return nil
+	}
+	return started.Report()
 }
 
 // Ends the follower, joined, with none in force, before the daemon's bridges go.

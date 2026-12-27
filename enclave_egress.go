@@ -283,6 +283,7 @@ type EnclaveEgressGate interface {
 type EnclaveEgressFiler interface {
 	SetEgress(ctx context.Context, origin *BridgeFileOrigin, request *BridgeEgressRequest) (*BridgeFiling, error)
 	EgressSpecs(ctx context.Context) ([]*BridgeLedgerEgress, error)
+	EgressExits(ctx context.Context, sidecarId Id) (*BridgeEgressExits, error)
 }
 
 // The sponsor's enclave settings file (*EnclaveSettingsStore).
@@ -756,11 +757,29 @@ func (self *EnclaveEgressPlan) Stands(state *EnclaveEgressState) bool {
 	if !ok || state == nil || *applied != *state {
 		return false
 	}
-	if installed, err := self.firewall.Installed(); err != nil || installed.Mode != state.Mode {
+	return self.holds(state.Mode)
+}
+
+// Whether the table and the tun hold mode now.
+func (self *EnclaveEgressPlan) holds(mode EnclaveEgressMode) bool {
+	if installed, err := self.firewall.Installed(); err != nil || installed.Mode != mode {
 		return false
 	}
 	modeTun, ok := self.tun.(EnclaveEgressModeTun)
-	return !ok || modeTun.EgressModeStands(state.Mode)
+	return !ok || modeTun.EgressModeStands(mode)
+}
+
+// The state that the table and the tun hold now, read back, false while they are between two or can't be read. It waits
+// for no application that runs. A plan with none in force holds none where both say so.
+func (self *EnclaveEgressPlan) Held() (*EnclaveEgressState, bool) {
+	held, ok := self.Applied()
+	if !ok {
+		held = &EnclaveEgressState{Mode: EnclaveEgressNone}
+	}
+	if !self.holds(held.Mode) {
+		return nil, false
+	}
+	return held, true
 }
 
 // The state in force, a copy, and false before the first application or after a failed one.

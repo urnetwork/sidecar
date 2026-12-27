@@ -38,6 +38,8 @@ type EnclaveEvidenceServerArgs struct {
 	// What an agents' incarnation reports of its offline input to peerId, which asked for it: no report to any but a
 	// device of its sponsor's. Nil never reports.
 	OfflineInput func(peerId Id) protocol.EnclaveOfflineInput
+	// What an agents' incarnation says of its egress to peerId, which asked for it, with the same bounds.
+	Egress func(peerId Id) *EnclaveEgressReport
 }
 
 // Attaches the same incarnation's EVIDENCE handler to successive client generations.
@@ -50,6 +52,7 @@ type EnclaveEvidenceServer struct {
 	authorize func(Id) bool
 	readiness func() EnclaveReadiness
 	offline   func(peerId Id) protocol.EnclaveOfflineInput
+	egress    func(peerId Id) *EnclaveEgressReport
 	closed    atomic.Bool
 }
 
@@ -69,7 +72,7 @@ func NewEnclaveEvidenceServer(args *EnclaveEvidenceServerArgs) (*EnclaveEvidence
 	return &EnclaveEvidenceServer{
 		room:      args.room && bootstrap.GetCloud() == "",
 		bootstrap: bytes.Clone(args.Bootstrap), role: bootstrap.GetRole(), formats: *formats,
-		quote: args.Quote, authorize: args.Authorize, readiness: args.Readiness, offline: args.OfflineInput,
+		quote: args.Quote, authorize: args.Authorize, readiness: args.Readiness, offline: args.OfflineInput, egress: args.Egress,
 	}, nil
 }
 
@@ -106,8 +109,9 @@ func (self *EnclaveEvidenceServer) handle(ctx context.Context, request *Subproto
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
 	}
 	evidenceRequest := &protocol.EnclaveEvidenceRequest{}
-	// The bytes field has only a tag and a length in addition to its nonce, the flag a tag and a byte.
-	if len(request.Body) > protowire.SizeTag(1)+protowire.SizeBytes(self.formats.NonceByteCount)+protowire.SizeTag(2)+protowire.SizeVarint(1) ||
+	// The bytes field has only a tag and a length in addition to its nonce, each flag a tag and a byte.
+	if len(request.Body) > protowire.SizeTag(1)+protowire.SizeBytes(self.formats.NonceByteCount)+
+		protowire.SizeTag(2)+protowire.SizeVarint(1)+protowire.SizeTag(3)+protowire.SizeVarint(1) ||
 		proto.Unmarshal(request.Body, evidenceRequest) != nil ||
 		len(evidenceRequest.ProtoReflect().GetUnknown()) != 0 ||
 		CheckEnclaveEvidenceRequest(evidenceRequest, &self.formats) != nil {
@@ -144,6 +148,9 @@ func (self *EnclaveEvidenceServer) handle(ctx context.Context, request *Subproto
 	}
 	if evidenceRequest.GetOfflineInput() && self.offline != nil && self.role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
 		result.OfflineInput = self.offline(request.Peer.SidecarId)
+	}
+	if evidenceRequest.GetEgress() && self.egress != nil && self.role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+		result.Egress = self.egress(request.Peer.SidecarId).wire()
 	}
 	if self.closed.Load() {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}

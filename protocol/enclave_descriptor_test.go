@@ -54,10 +54,12 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 		"1 enclave_id bytes", "2 incarnation uint64", "3 bootstrap_sha256 bytes", "4 payload_root_sha256 bytes",
 		"5 keys_sha256 bytes", "6 evidence_sha256 bytes", "7 ssh_keys_sha256 bytes",
 	},
-	"EnclaveEvidenceRequest": {"1 nonce bytes", "2 offline_input bool"},
+	"EnclaveEvidenceRequest": {"1 nonce bytes", "2 offline_input bool", "3 egress bool"},
+	"EnclaveEgressNow":       {"1 mode string", "2 exit string", "3 reason string"},
 	"EnclaveEvidenceResult": {
 		"1 answer EnclaveEvidenceAnswer", "2 bootstrap bytes", "3 mail_receiver_up bool", "4 search_up bool",
 		"5 harness_serving bool", "6 cards_taken_over bool", "7 offline_input EnclaveOfflineInput",
+		"10 egress EnclaveEgressNow",
 	},
 	"EnclaveSettingsRequest":  {"1 sealed_bundle bytes"},
 	"EnclaveSettingsResult":   {"1 sealed_bundle_sha256 bytes"},
