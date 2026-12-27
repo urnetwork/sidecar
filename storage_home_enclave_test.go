@@ -77,7 +77,7 @@ func TestThePageNamesAnEnclaveWhereItsMoveCanBeMade(t *testing.T) {
 	log.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 	require("while our servers take none", enclave, "this", "device", "device", "device")
 
-	// a Team's folders would stay behind
+	// an enclave's disk opens for no Team's
 	team := newStoreDesignationLogTestAfter(t, func(net *testConfigNet) {
 		admitTestStoreEnclave(newTestEnclaveNetOn(t, net), "an enclave")
 		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{

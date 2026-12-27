@@ -75,8 +75,8 @@ func TestAnEnclaveTakesTheStorageFromAnOwnersOwnDeviceAlone(t *testing.T) {
 	requireTestStoreDesignation(t, net.testConfigNet, "from a paired device", enclave, true, indexerStoreRefusedMover)
 }
 
-// A Team's folders are brought by each person's own device, which reaches no enclave. One that has the storage as the
-// network becomes a Team stays its holder, and gives it up as before.
+// An enclave's disk opens for no Team's storage, so none is named for it. One that has the storage as the network becomes a
+// Team stays its holder, and gives it up as before.
 func TestATeamsStorageGoesIntoNoEnclave(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	enclave := admitTestStoreEnclave(net, "an enclave")

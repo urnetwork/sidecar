@@ -7,8 +7,8 @@ import (
 // An enclave as the holder of the network's store (owner decision 1620). It takes the store, or gives it up, only in a
 // move of the storage that a person agreed to (IndexerDesignation.home), whose other end is an Owner's own device: that
 // one pushes everything in and keeps its copy until the enclave has proven a restart, or fetches everything out
-// (storage_push_enclave.go, enclave_store_leave.go). Never from one enclave into another, and no Team's: its members'
-// folders are brought by their own devices, which reach no enclave.
+// (storage_push_enclave.go, enclave_store_leave.go). Never from one enclave into another, and no Team's: an enclave's disk
+// opens for none (EnclaveCloudStore.indexerHolds), so the name would leave the storage at a store that stays closed.
 
 const (
 	indexerStoreRefusedEnclaveMove = "an enclave takes the network's storage, or gives it up, only as the storage is moved (ur storage move)"
