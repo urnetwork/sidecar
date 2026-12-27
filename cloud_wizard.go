@@ -421,7 +421,7 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		if err := self.checkEnclaveTier(ctx, plan.Kind, plan.Cloud, plan.MachineType); err != nil {
 			return nil, err
 		}
-		if err := self.checkEnclaveMail(plan.Kind, services); err != nil {
+		if err := self.checkEnclaveMail(plan.Kind, plan.Cloud, services); err != nil {
 			return nil, err
 		}
 		if err := self.checkStore(params.Store); err != nil {
@@ -463,7 +463,7 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		if read.Record.CreatorSidecarId != selfId {
 			return nil, cloudRefusal(CloudCodeInvalid, "create resumes on the device that began it")
 		}
-		if err := self.checkEnclaveMail(read.Record.Kind, read.Record.Services); err != nil {
+		if err := self.checkEnclaveMail(read.Record.Kind, read.Record.Cloud, read.Record.Services); err != nil {
 			return nil, err
 		}
 		if read.Record.Resources == nil {

@@ -189,6 +189,9 @@ func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
 	if reason == "" && errors.Is(err, ErrComputeHold) {
 		reason = DaemonReasonComputeHold
 	}
+	if reason == "" && errors.Is(err, ErrEnclaveCreditFirst) {
+		reason = DaemonReasonCreditFirst
+	}
 	if reason == "" && errors.Is(err, ErrSidecarHostCredentialStore) {
 		reason = SidecarHostCredentialStoreRefused
 	}
@@ -227,6 +230,8 @@ func (self *DaemonRpcError) Unwrap() error {
 		return ErrEnclaveOwnStorage
 	case DaemonReasonComputeHold:
 		return ErrComputeHold
+	case DaemonReasonCreditFirst:
+		return ErrEnclaveCreditFirst
 	case DaemonReasonTierOff:
 		return &ComputeModelRefusedError{Rule: ComputeModelRuleTier, Reason: self.Message}
 	case SidecarAccountStands:

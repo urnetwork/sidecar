@@ -221,13 +221,25 @@ func (self *EnclaveIndexer) Setup(ctx context.Context, reviewed EnclaveIndexerOf
 // before an indexer may first receive. The signing device identifies who
 // set it up. ReadAt is when reception may begin, never evidence that it did.
 type EnclaveIndexerNotice struct {
-	EnclaveId  Id
-	SignerId   Id
-	Designated time.Time
-	ReadAt     time.Time
-	Provider   string
-	Disclosure string
-	MailAccess string
+	EnclaveId Id `json:"enclave_id"`
+	SignerId  Id `json:"signer_id"`
+	// The member whose device that is, the zero Id for one the log no longer holds (Sidecar.EnclaveIndexerNotice).
+	SignerMemberId Id        `json:"signer_member_id"`
+	Designated     time.Time `json:"designated"`
+	ReadAt         time.Time `json:"read_at"`
+	Provider       string    `json:"provider"`
+	Disclosure     string    `json:"disclosure"`
+	MailAccess     string    `json:"mail_access"`
+	// The incarnation that receives, or will once ReadAt has passed; the zero Id while none is let in.
+	SidecarId Id   `json:"sidecar_id"`
+	Receiving bool `json:"receiving"`
+	// The device that started that incarnation and let it in, and its member: another than the signer's after a restart, by
+	// the keeper too.
+	StarterId       Id `json:"starter_id"`
+	StarterMemberId Id `json:"starter_member_id"`
+	// When it last answered this device as the computer that was let in; zero while it hasn't. That says nothing of what
+	// runs in it, and no text calls it checked or genuine (owner decision 1499).
+	Answered time.Time `json:"answered"`
 }
 
 // The provider and its disclosure must be resolved by the reader for this
