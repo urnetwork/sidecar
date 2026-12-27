@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -194,6 +195,32 @@ func TestWorkbookTextsTogether(t *testing.T) {
 		t.Logf("%.40s: %v", formula, took)
 		if !book.isLost || took > 20*time.Second {
 			t.Errorf("%.40s: %v, all of it was worked out: %v", formula, took, !book.isLost)
+		}
+	}
+}
+
+// One cell far down makes a table long. The work ends while a table is filled, and not only before and after it.
+func TestWorkbookTablesOfNothing(t *testing.T) {
+	limits := DefaultLimits()
+	limits.WorkCount = 35000
+	for _, one := range []struct{ far, formula string }{
+		{"A10000", `SUMPRODUCT((A1:A10000&amp;"y")&amp;REPT("x",32000))`},
+		{"A10000", `SUMPRODUCT(--(REPT("x",32000)&amp;(A1:A10000&amp;"y")="z"))`},
+		{"XFD20000", `SUBTOTAL(9,A2:XFD20000)`},
+	} {
+		row := strings.TrimLeft(one.far, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+		content := testFormulaBook(t, "", `<c r="B1"><f>`+one.formula+`</f></c></row><row r="`+row+`"><c r="`+one.far+`"><v>1</v></c>`)
+		before, after := runtime.MemStats{}, runtime.MemStats{}
+		runtime.ReadMemStats(&before)
+		start := time.Now()
+		file, err := Open("a.xlsx", content, limits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(start)
+		runtime.ReadMemStats(&after)
+		if made := (after.TotalAlloc - before.TotalAlloc) >> 20; made > 30 || took > 5*time.Second || !file.(*Workbook).isLost {
+			t.Errorf("%s: %d MB in %v, all of it was worked out: %v", one.formula, made, took, !file.(*Workbook).isLost)
 		}
 	}
 }
