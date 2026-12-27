@@ -933,8 +933,10 @@ func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, s
 // The network's mail isn't given to an enclave yet (EnclaveSettings.IndexerMail).
 var ErrIndexerEnclaveMail = errors.New("this version doesn't give a network's mail to an enclave yet: its members couldn't see that it reads their new mail, or check it themselves")
 
-// Whether the enclave that statement names may get the network's mail from this device. One in a person's own cloud alone
-// has a disk of its own (bit 4 of its admission), and a member's device can't look at one there yet.
+// Whether the enclave that statement names may get the network's mail from this device: by its enclave's id alone, since
+// the notice to every member, a Team's wait and each member's own look (IndexerNotice, enclave_indexer_check.go) go by it.
+// One in a person's own cloud alone has a disk of its own (bit 4 of its admission), and a member's device can't look at
+// one there yet.
 func (self *Sidecar) enclaveMailOpenTo(statement *protocol.IndexerSet) bool {
 	if !self.enclaveMailOpen() {
 		return false
@@ -943,13 +945,11 @@ func (self *Sidecar) enclaveMailOpenTo(statement *protocol.IndexerSet) bool {
 	if err != nil {
 		return false
 	}
-	sidecarIds := []Id{}
-	if enclaveId, err := IdFromBytes(statement.EnclaveId); err == nil && enclaveId != (Id{}) {
-		sidecarIds = state.EnclaveIncarnations(EnclaveIdTagAtom(enclaveId))
-	} else if sidecarId, err := IdFromBytes(statement.SidecarId); err == nil {
-		sidecarIds = []Id{sidecarId}
+	enclaveId, err := IdFromBytes(statement.EnclaveId)
+	if err != nil || enclaveId == (Id{}) {
+		return false
 	}
-	return !slices.ContainsFunc(sidecarIds, func(sidecarId Id) bool {
+	return !slices.ContainsFunc(state.EnclaveIncarnations(EnclaveIdTagAtom(enclaveId)), func(sidecarId Id) bool {
 		row := state.SidecarRow(sidecarId)
 		return row.GetRevokedAt() == 0 && row.GetCapabilities()&configCapabilityPersistentDisk != 0 && !self.enclaveMailOpenAt(EnclaveProviderGcp)
 	})

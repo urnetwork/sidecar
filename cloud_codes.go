@@ -49,6 +49,8 @@ const (
 	CloudCodeUnchecked = "CLOUD_UNCHECKED"
 	// The privacy tier of the enclave is off, by the person's switch or their network's (§59.5).
 	CloudCodeTierOff = "CLOUD_TIER_OFF"
+	// As many devices as the plan allows at once are in use, and the computer would be one more (owner decision 1515).
+	CloudCodeDeviceLimit = "CLOUD_DEVICE_LIMIT"
 	// The cloud holds no server of the stack where the person's sign-in looked.
 	CloudCodeNotThere = "CLOUD_NOT_THERE"
 	// The server doesn't carry sidecar's own label for the stack, so it is deleted in the cloud's console alone.
