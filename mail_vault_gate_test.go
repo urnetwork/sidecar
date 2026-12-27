@@ -290,7 +290,6 @@ func newTestMailVaultExport(t *testing.T, writer *evsTestWriter, label string) *
 	// the device that writes the mailbox, whose own reads need no receipt
 	identity := &SidecarIdentity{NetworkId: testNetworkId, SidecarId: writer.world.signer.sidecarId, ClientId: evsTestId(label)}
 	reader.client.args.Identity = func() *SidecarIdentity { return identity }
-	reader.client.EnableFormat2Reader()
 	export := &testMailVaultExport{dir: filepath.Join(t.TempDir(), "mailbox.git"), log: &testLineLogger{}}
 	reader.client.log = export.log
 	export.result, export.err = reader.client.Repo(writer.world.repoId).Export(t.Context(), &EvsExportArgs{Dir: export.dir})

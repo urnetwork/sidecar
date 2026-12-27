@@ -71,7 +71,7 @@ type testUrHarnessMember struct {
 
 func newTestUrHarnessMember(t *testing.T) *testUrHarnessMember {
 	t.Helper()
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	runs, err := running.Runs()
 	if err != nil {

@@ -319,6 +319,9 @@ type ComputeAutoRenew struct {
 	// A store's monthly plan: its own subscription, kept across its renewals, the App Store's original transaction id
 	// or Play's purchase token; nil for a Stripe plan and for threshold.
 	StoreRef *string
+	// When the plan that MonthlyCredits names begins, where it was chosen for a renewal that is to come
+	// (compute_tier_renewal.go); nil for one that holds already or was paid for at once.
+	MonthlyStartTime *time.Time
 }
 
 // What a dispute came to (D-BAL-11), as compute_dispute.state holds it.

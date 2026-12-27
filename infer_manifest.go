@@ -65,6 +65,10 @@ var inferManifestIndexes embed.FS
 func inferReleaseModelIndex(fileSha256 string) []byte {
 	data, err := inferManifestIndexes.ReadFile("infer_manifest_index/" + fileSha256 + ".json")
 	if err != nil {
+		// the check's own files (safety_manifest.go)
+		data, err = safetyManifestIndexes.ReadFile("safety_manifest_index/" + fileSha256 + ".json")
+	}
+	if err != nil {
 		return nil
 	}
 	return data
@@ -257,8 +261,6 @@ type InferManifestModel struct {
 	// A local model starts strong. A measurement can select either strength.
 	Measured   bool   `json:"measured,omitempty"`
 	MeasuredOn string `json:"measured_on,omitempty"`
-	// Only for signed rows from before CO-96. Keep the signed spelling through a manifest copy.
-	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// Measured amplifier settings travel with the signed row.
@@ -294,16 +296,13 @@ func (self *InferManifestModel) UnmarshalJSON(data []byte) error {
 		if name != "family" && strings.EqualFold(name, "family") {
 			return inferManifestFault("the model family member must be named family")
 		}
-		for _, field := range []string{"harness", "harness_mode", "measured", "measured_on", "harness_settings"} {
+		for _, field := range []string{"harness", "measured", "measured_on", "harness_settings"} {
 			if name != field && strings.EqualFold(name, field) {
 				return inferManifestFault("the model's harness strength member must be named %s", field)
 			}
 		}
 	}
 
-	if members["harness_mode"] != nil && (members["harness"] != nil || members["measured"] != nil || members["measured_on"] != nil || members["harness_settings"] != nil) {
-		return inferManifestFault("the model mixes legacy and current harness fields")
-	}
 	type model InferManifestModel
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -504,7 +503,7 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	if !self.Amplifiers.valid(self.ContextWindow, self.Efforts) {
 		return fault("invalid amplifier settings")
 	}
-	if _, _, valid := inferHarnessStrength(self.HarnessStrength, self.Measured, self.MeasuredOn, false, self.LegacyHarness); !valid || !self.HarnessSettings.valid() || !self.HarnessSettings.supports(self.Efforts) || self.LegacyHarness != "" && self.HarnessSettings != nil {
+	if _, _, valid := inferHarnessStrength(self.HarnessStrength, self.Measured, self.MeasuredOn, false); !valid || !self.HarnessSettings.valid() || !self.HarnessSettings.supports(self.Efforts) {
 		return fault("unknown harness strength")
 	}
 	if len(self.Efforts) == 0 {

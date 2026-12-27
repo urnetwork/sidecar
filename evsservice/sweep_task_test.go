@@ -354,12 +354,12 @@ func TestEvsSweepTurnOnStartQueuesScansOnceOn(t *testing.T) {
 	args := EvsSweepTurnOnTaskRequest().Args
 	result, err := fixture.run(deps, args)
 	fixture.requireWaited(result, err, "a turn-on start with no sidecar.yml")
-	if err := fixture.host.Gates.Set("sidecar:\n  format2: {enabled: true, purge: observe}\n"); err != nil {
+	if err := fixture.host.Gates.Set("sidecar:\n  format2: {purge: observe}\n"); err != nil {
 		t.Fatal(err)
 	}
 	result, err = fixture.run(deps, args)
 	fixture.requireWaited(result, err, "a turn-on start under purge: observe")
-	if err := fixture.host.Gates.Set("sidecar:\n  format2: {enabled: true, purge: on}\n"); err != nil {
+	if err := fixture.host.Gates.Set("sidecar:\n  format2: {purge: on}\n"); err != nil {
 		t.Fatal(err)
 	}
 	result, err = fixture.run(deps, args)

@@ -16,7 +16,7 @@ import (
 func TestReseededDropGoesOnInTheStoreItsRepoWentTo(t *testing.T) {
 	drops := newDropTestFixture(t, 3)
 	fixture := reseedFixtureOf(drops.pushFixture)
-	fixture.gateFormat2(true)
+	fixture.takeArrivals()
 	writers := []sidecar.Id{fixture.check.signerId, fixture.adminId}
 	state := fixture.appendState(fixture.check.signingKey, writers, writers...)
 	plan, history := drops.dropPlan(false, drops.listedBelow(4))

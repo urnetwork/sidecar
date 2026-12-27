@@ -50,7 +50,6 @@ func (self *testDirectoryWorld) format2Device(memberId sidecar.Id) *testDirector
 	writer := self.memberWriter(memberId)
 	self.publish()
 	device := self.device(writer)
-	device.client.BindFormat2Gate(func() bool { return true })
 	self.cards.RaiseFormat(self.directoryId)
 	device.mustSync(self.t)
 	return device
@@ -76,7 +75,6 @@ func (self *testDirectoryWorld) restartClient(device *testDirectoryDevice) *side
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	client.BindFormat2Gate(func() bool { return true })
 	if err := client.Sync(self.t.Context()); err != nil {
 		self.t.Fatal(err)
 	}

@@ -100,7 +100,7 @@ func newStorageRestoreTestLossWith(t *testing.T, file func(net *testConfigNet), 
 	repoId, refId := NewId(), NewId()
 	repoObject, err := MarshalEvsRepoObject(&protocol.EvsRepoObject{
 		RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: EvsRepoFormat1, NetworkId: net.networkId.Bytes(),
+		Format: EvsRepoFormat2, NetworkId: net.networkId.Bytes(),
 	})
 	if err != nil {
 		t.Fatal(err)

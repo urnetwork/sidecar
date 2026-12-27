@@ -190,6 +190,12 @@ func (self *MailClient) findIn(ctx context.Context, search func(ctx context.Cont
 	}
 }
 
+// Whether the hit's message was erased, which an index may still name. From memory alone: nothing is read for a hit.
+func (self *MailSearchJoin) erased(hit *MailFindHit) bool {
+	ref, err := ParseMailMessageRef(hit.Id)
+	return err == nil && self.reader.knownErased(hit.RepoId, ref.Id)
+}
+
 // Without the hits that turned out to be none.
 func mailFindMatches(result *MailFindResult) *MailFindResult {
 	result.Hits = slices.DeleteFunc(result.Hits, func(hit *MailFindHit) bool { return hit.State == SearchUnmatched })

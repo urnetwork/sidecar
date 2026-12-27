@@ -800,7 +800,7 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 	}{
 		{code: "may_not_see", fix: "your role can't see the network's charges and spending"},
 		{code: "consented_device_required", fix: "only on a device of your own"},
-		{code: "not_built", fix: "This isn't available yet."},
+		{code: "not_built", fix: "URnetwork's servers don't take this request."},
 		{code: "something_new", fix: ""},
 	} {
 		stand := newTestUrComputeStand()

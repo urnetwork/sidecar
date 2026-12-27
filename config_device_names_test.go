@@ -59,7 +59,7 @@ func TestConfigDeviceNamesLiveInTheNamesFile(t *testing.T) {
 		t.Error("a head whose last device name went is not the head before the first")
 	}
 	// the auth keys' own writer keeps the devices' names
-	keyed, err := both.withAuthKeyName(keyId, "Build farm", DefaultConfigAuthKeyNameSettings())
+	keyed, err := both.withAuthKeyName(keyId, nil, "Build farm", DefaultConfigAuthKeyNameSettings())
 	if err != nil {
 		t.Fatal(err)
 	}

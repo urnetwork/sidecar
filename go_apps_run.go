@@ -246,6 +246,7 @@ func (self *GoApps) runFile(engine GoAppEngine, live *goAppLive, content []byte)
 		live.state, live.errorText, live.endMillis, live.names = state, errorText, max(1, self.parts.clock.Now().UnixMilli()), names
 	}()
 	self.runChanged(run.appKey)
+	self.leaveLogEnd(live)
 }
 
 // What an end is to the person, and the words for one that failed; "" where the program's own last line says it.

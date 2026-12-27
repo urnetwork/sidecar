@@ -178,7 +178,7 @@ func (self *evacuationWorld) putOtherRepo() sidecar.Id {
 		self.t.Fatal(err)
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
-		RepoId: repoId.Bytes(), Kind: self.repoKind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: 1, NetworkId: self.networkId.Bytes(),
+		RepoId: repoId.Bytes(), Kind: self.repoKind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2, NetworkId: self.networkId.Bytes(),
 	})
 	if err != nil {
 		self.t.Fatal(err)

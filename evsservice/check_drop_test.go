@@ -44,7 +44,7 @@ type dropTestFixture struct {
 
 func newDropTestFixture(t *testing.T, versions int) *dropTestFixture {
 	fixture := &dropTestFixture{pushFixture: newPushFixture(t, nil), x: checkTestPath("x"), hashes: map[uint64][]byte{}}
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.auth.grant(fixture.check.signerId, fixture.check.repoId, sidecar.AclEvsAdmin)
 	fixture.setDropsPerDay(10)
 	for range versions {
@@ -547,7 +547,7 @@ func TestReseedDropRefusesTheOriginalEnclaveSigner(t *testing.T) {
 	for _, enclave := range []bool{false, true} {
 		drops := newDropTestFixture(t, 2)
 		fixture := reseedFixtureOf(drops.pushFixture)
-		fixture.gateFormat2(true)
+		fixture.takeArrivals()
 		check := fixture.check
 		writers := []sidecar.Id{check.signerId, fixture.adminId}
 		retained := fixture.appendState(check.signingKey, writers, writers...)

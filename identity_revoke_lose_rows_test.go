@@ -50,7 +50,7 @@ func TestEveryPlanOfARevocationNamesTheInboxesItTakesAlong(t *testing.T) {
 	}(); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := running.PreviewApprovalRevoke(alarm.ItemId)
+	plan, err := running.PreviewApprovalRevoke(t.Context(), alarm.ItemId)
 	if err != nil {
 		t.Fatal(err)
 	}

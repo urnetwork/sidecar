@@ -20,7 +20,6 @@ import (
 func newRepoIndexTimedWorld(t *testing.T) (*evsgit.World, *evsgit.Device, func(message string, files map[string]*string)) {
 	t.Helper()
 	settings := gitTestWorldSettings(t)
-	settings.Format2 = true
 	settings.Clock = evsgit.FollowRealTime(t, sidecartest.NewFakeClock(time.Now()), 10*time.Millisecond)
 	world := evsgit.NewWorld(t, settings)
 	writer, keeper := world.Device("writer", nil), world.Device("keeper", nil)

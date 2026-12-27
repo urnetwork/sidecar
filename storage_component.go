@@ -19,8 +19,8 @@
 //	         store that island alone, while it gives it to the device its log names (storage_give_island.go). After an
 //	         upgrade the store it held stays open, its clients using it until a move ends (D-EVS-80; the store in use,
 //	         storage_current_switch.go). Else Pro and Team, and a Community network whose store another device holds,
-//	         open nothing. The person's cap in storage.state is the service's cap, and their choice of format 2 its
-//	         gates' (storage_format2.go). A storage.state that reads Failed opens nothing
+//	         open nothing. The person's cap in storage.state is the service's cap. A storage.state that reads
+//	         Failed opens nothing
 //	Identified  once the device's identity is read, before the first generation too (SidecarStoreIdentityComponent):
 //	         opens the network store where this device is its indexer, which a process's first Opened cannot tell. No
 //	         answer of api is needed for it, so a store indexer that starts offline, or after its account closed,
@@ -119,9 +119,6 @@ type storageComponent struct {
 
 	// D-PROTO-25's switch, Sidecar.SetRestrictedSessions; nil on a build without it
 	restrictedSessions func(on bool)
-
-	// held while the open store takes the person's choice of format 2 from storage.state, so the newest one stands last
-	format2Lock sync.Mutex
 
 	// held from the read of the host's report to its effect on an app host's stores, so of two reports the newer one stands
 	appLock sync.Mutex
@@ -743,8 +740,6 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
-	format2 := record.format2(self.sidecar.storageSettings(), network)
-	settings.Format2, settings.Format2Purge, settings.Format2Drop = format2.On, format2.Purge, format2.Drop
 	service, err := keeper.OpenHeld(context.Background(), &StorageHeldArgs{
 		NetworkId: networkId, PlaceId: placeId, GenesisSha256: directoryGenesis, Settings: &settings, AppHost: self.appHost,
 		Network: network, SupportLog: self.openSupportLog(), Host: storageHeldHost{sidecar: self.sidecar},
@@ -807,8 +802,6 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.FreeBytes = status.FreeBytes
 		// While this device changes stores, the write queue can have said it of the store it moves to.
 		state.Full = state.Full || status.Full
-		format2 := service.Format2()
-		state.Format2, state.Format2Purge, state.Format2Drop = format2.On, format2.Purge, format2.Drop
 		waitsFor, err := service.AloneWaitsFor(context.Background())
 		state.HolderReachable, state.HolderRestored = true, err == nil && waitsFor != nil
 	})
@@ -841,10 +834,6 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	openedAt := self.sidecar.clock.Now()
 	context.AfterFunc(service.Context(), func() { self.storeEnded(service, openedAt) })
 	self.followApp()
-	// a choice the person made while the store was opening
-	if err := self.syncFormat2(context.Background()); err != nil {
-		self.sidecar.log.Warningf("[storage]format 2 did not follow the person's choice: %s", err)
-	}
 	self.sidecar.ownStoreOpened()
 	// after the store is published, so a report that came while it opened is not lost
 	service.HostChanged()

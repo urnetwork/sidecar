@@ -20,7 +20,7 @@ func TestSafetyDecisionNoteNeverThePersons(t *testing.T) {
 	}
 	note, ok := SafetyDecisionNoteOf(decision, "a check\x1b[2J decides")
 	if !ok || note.Text != "approved automatically by this device's check" || note.DeviceId != deviceId ||
-		note.Model != SafetyModelPromptGuard86M || note.Reason != "clean" || note.Summary != "a check[2J decides" {
+		note.Model != SafetyModelGuardBase || note.Reason != "clean" || note.Summary != "a check[2J decides" {
 		t.Fatalf("the note %+v", note)
 	}
 	if line := note.Line(); strings.Contains(line, memberId.String()) || !strings.HasPrefix(line, SafetyAutoDecisionText+": device "+deviceId.String()) {
@@ -105,7 +105,7 @@ func TestSafetyExportsNeverThePersons(t *testing.T) {
 			t.Fatalf("kind %s's otel attributes %v", current.kind, attributes)
 		}
 	}
-	if automatic["auto_verdict"].(map[string]any)["model"] != SafetyModelPromptGuard86M {
+	if automatic["auto_verdict"].(map[string]any)["model"] != SafetyModelGuardBase {
 		t.Fatalf("the decision's model %v", automatic["auto_verdict"])
 	}
 

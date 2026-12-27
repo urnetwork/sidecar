@@ -7,6 +7,8 @@
 //	sign   step by step. Each is planned again just before, and signed only while it does what was shown
 //	stop   at the first step that can't be made, and at one whose post got no answer: what comes next would be planned
 //	       without it. What was made stays, and what is left can be asked again
+//	keys   a role may take the keys of the admin inbox or of the Team's record along, or what was moved into a repo
+//	       (config_inbox_keys.go). The plan says so, and nothing is signed until the person says to lose it
 //	Admin  the list of the admins changes whole, so while one change of it waits for signatures no second one is begun.
 //	       Where it takes more than one signature, one person becomes an Admin by one change, and the rest wait
 //
@@ -42,7 +44,8 @@ type DirectoryRolesActor interface {
 	PlanDirectoryRights(ctx context.Context, step *DirectoryRolesStep) (*SidecarRightsPlan, error)
 	SignDirectoryRights(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error)
 	PlanDirectoryRole(ctx context.Context, step *DirectoryRolesStep) (*SidecarRolePlan, error)
-	SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error)
+	// with losesKeys though the keys that the plan holds for go for good
+	SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string, losesKeys bool) (*DirectoryRolesStepSigned, error)
 }
 
 // What the signature of one step did.
@@ -60,9 +63,13 @@ type DirectoryRolesPlan struct {
 	Role      *DirectoryRole
 	Group     string
 	GroupName string
-	// how many of the group lack the role, and how many have it whom the provider never named in the group, who keep it
+	// follow: how many of the group lack the role; how many have it whom the provider never named in the group, who keep it;
+	// and who has it though the provider took them out of the group, from whom the devices take it as soon as it follows
 	LackCount   int
 	BesideCount int
+	Losing      []*DirectoryRolePerson
+	// follow: the group is known from sign-ins, and one that names no groups counts as being in none
+	BySignIn bool
 	// give and take: whom, and how many of those asked for wait for this change first
 	People    []*DirectoryRolePerson
 	LeftCount int
@@ -71,6 +78,8 @@ type DirectoryRolesPlan struct {
 	NeedsOwner bool
 	// what the save of the policy does, nil for none
 	Policy *AclPolicyEditPlan
+	// what may be lost for good with the roles, each once
+	Inboxes []*InboxKeysAnswer
 
 	steps []*directoryRolesPlannedStep
 }
@@ -81,6 +90,20 @@ type directoryRolesPlannedStep struct {
 	digest string
 	effect string
 	needed int
+}
+
+// Whether the change waits for the person's yes to what is lost.
+func (self *DirectoryRolesPlan) Held() bool {
+	return slices.ContainsFunc(self.Inboxes, func(inbox *InboxKeysAnswer) bool { return inbox.Holds })
+}
+
+// Whether shown names each loss that holds this one.
+func (self *DirectoryRolesPlan) lossesWithin(shown *DirectoryRolesPlan) bool {
+	return !slices.ContainsFunc(self.Inboxes, func(inbox *InboxKeysAnswer) bool {
+		return inbox.Holds && !slices.ContainsFunc(shown.Inboxes, func(held *InboxKeysAnswer) bool {
+			return held.Holds && held.RepoId == inbox.RepoId && held.Inbox == inbox.Inbox
+		})
+	})
 }
 
 // What signing did.
@@ -123,7 +146,10 @@ func planDirectoryRolesStep(ctx context.Context, actor DirectoryRolesActor, step
 		effect.Digest, effect.ConfigVersion, effect.LeftOut, effect.Pending = "", 0, nil, nil
 		planned.effect = teamAccessDigest(&effect)
 		if plan.Policy == nil {
-			plan.Policy = read
+			// whom this change gives a role is in its group
+			shown := *read
+			shown.Warnings = slices.DeleteFunc(slices.Clone(read.Warnings), func(warning *AclPolicyWarning) bool { return warning.Id == AclPolicyWarnFollows })
+			plan.Policy = &shown
 		}
 	case DirectoryRolesStepFollow:
 		read, err := actor.PlanDirectoryFollow(ctx, step)
@@ -145,6 +171,18 @@ func planDirectoryRolesStep(ctx context.Context, actor DirectoryRolesActor, step
 		// how many sign, and how many from then on, may be others after the person before this one: the log counts them
 		planned.digest, planned.needed, needsOwner = read.Digest, read.Needed, read.NeedsOwner
 		planned.effect = teamAccessDigest(&SidecarRolePlan{MemberId: read.MemberId, Roles: read.Roles, Address: read.Address, NoAddress: read.NoAddress, Replaces: read.Replaces})
+		for _, inbox := range read.Inboxes {
+			if inbox == nil {
+				continue
+			}
+			same := slices.IndexFunc(plan.Inboxes, func(held *InboxKeysAnswer) bool { return held.RepoId == inbox.RepoId && held.Inbox == inbox.Inbox })
+			switch {
+			case same < 0:
+				plan.Inboxes = append(plan.Inboxes, inbox)
+			case inbox.Holds && !plan.Inboxes[same].Holds:
+				plan.Inboxes[same] = inbox
+			}
+		}
 	default:
 		return nil, ErrDirectoryRolesMoved
 	}
@@ -214,11 +252,12 @@ func PlanDirectoryRoles(ctx context.Context, actor DirectoryRolesActor, change *
 		}
 		for _, group := range read.Groups {
 			if group.Group == plan.Group {
-				plan.GroupName = group.Name
+				plan.GroupName, plan.BySignIn = group.Name, group.Source == DirectoryGroupSignIn
 			}
 		}
 		if change.Act == DirectoryRolesFollow {
 			plan.LackCount, plan.BesideCount = read.between(plan.Role, plan.Group)
+			plan.Losing = read.Losing(plan.Role, plan.Group)
 		}
 	default:
 		for _, person := range change.People {
@@ -249,7 +288,10 @@ func (self *DirectoryRoles) between(role *DirectoryRole, group string) (lackCoun
 		if row.Group != group {
 			continue
 		}
-		in := map[Id]bool{}
+		in, left := map[Id]bool{}, map[Id]bool{}
+		for _, person := range row.Left {
+			left[person.MemberId] = true
+		}
 		for _, memberId := range row.MemberIds {
 			in[memberId] = true
 			if !role.Has(memberId) {
@@ -258,7 +300,7 @@ func (self *DirectoryRoles) between(role *DirectoryRole, group string) (lackCoun
 		}
 		beside := map[Id]bool{}
 		for _, memberId := range slices.Concat(role.HolderIds, role.MemberIds) {
-			if !in[memberId] && !beside[memberId] {
+			if !in[memberId] && !left[memberId] && !beside[memberId] {
 				beside[memberId] = true
 				besideCount += 1
 			}
@@ -268,8 +310,12 @@ func (self *DirectoryRoles) between(role *DirectoryRole, group string) (lackCoun
 }
 
 // Makes plan's steps while each still does what plan says of it. The answer counts what was made, with an error too.
-func SignDirectoryRoles(ctx context.Context, actor DirectoryRolesActor, plan *DirectoryRolesPlan) (*DirectoryRolesSigned, error) {
+// losesKeys is the person's yes to what plan is Held for: ErrInboxKeysLost, with nothing signed, without it.
+func SignDirectoryRoles(ctx context.Context, actor DirectoryRolesActor, plan *DirectoryRolesPlan, losesKeys bool) (*DirectoryRolesSigned, error) {
 	signed := &DirectoryRolesSigned{}
+	if plan.Held() && !losesKeys {
+		return signed, ErrInboxKeysLost
+	}
 	for i, shown := range plan.steps {
 		if err := ctx.Err(); err != nil {
 			return signed, err
@@ -286,6 +332,10 @@ func SignDirectoryRoles(ctx context.Context, actor DirectoryRolesActor, plan *Di
 		if planned.digest != shown.digest && (i == 0 || planned.effect != shown.effect) {
 			return signed, ErrSidecarApprovalChanged
 		}
+		if !now.lossesWithin(plan) {
+			// the yes was to what was named
+			return signed, ErrSidecarApprovalChanged
+		}
 		made := &DirectoryRolesStepSigned{}
 		switch step := shown.step; step.Kind {
 		case DirectoryRolesStepPolicy:
@@ -295,7 +345,7 @@ func SignDirectoryRoles(ctx context.Context, actor DirectoryRolesActor, plan *Di
 		case DirectoryRolesStepRights:
 			made, err = actor.SignDirectoryRights(ctx, step, planned.digest)
 		case DirectoryRolesStepRole:
-			made, err = actor.SignDirectoryRole(ctx, step, planned.digest)
+			made, err = actor.SignDirectoryRole(ctx, step, planned.digest, losesKeys)
 		}
 		if err != nil {
 			return signed, err
@@ -369,12 +419,15 @@ func (self *directoryRolesCoreActor) SignDirectoryRights(ctx context.Context, st
 }
 
 func (self *directoryRolesCoreActor) PlanDirectoryRole(ctx context.Context, step *DirectoryRolesStep) (*SidecarRolePlan, error) {
-	return self.PlanRoleChange(step.MemberIds[0], TeamAccessRoleOf(step.Role), step.Addresses[step.MemberIds[0]])
+	return self.PlanRoleChangeWithKeys(ctx, step.MemberIds[0], TeamAccessRoleOf(step.Role), step.Addresses[step.MemberIds[0]])
 }
 
-func (self *directoryRolesCoreActor) SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error) {
+func (self *directoryRolesCoreActor) SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string, losesKeys bool) (*DirectoryRolesStepSigned, error) {
 	memberId := step.MemberIds[0]
-	return directoryRolesStepSigned(self.SignRoleChange(ctx, memberId, TeamAccessRoleOf(step.Role), step.Addresses[memberId], digest, SidecarActConfirmed, self.presence()))
+	return directoryRolesStepSigned(self.SignRoleChangeWith(ctx, &SidecarRoleChangeArgs{
+		MemberId: memberId, Role: TeamAccessRoleOf(step.Role), Address: step.Addresses[memberId], Digest: digest, Origin: SidecarActConfirmed, Check: self.presence(),
+		LoseInboxes: losesKeys,
+	}))
 }
 
 func directoryRolesStepSigned(result *SidecarRoleResult, err error) (*DirectoryRolesStepSigned, error) {

@@ -94,6 +94,7 @@ const (
 	HarnessRpcTune            = "ur_tune"
 	HarnessRpcStopAsking      = "ur_stop_asking"
 	HarnessRpcNames           = "ur_names"
+	HarnessRpcRunAct          = "ur_run_act"
 	HarnessRpcAnswerQuestion  = "ur_answer_question"
 	HarnessRpcDeadline        = "ur_deadline"
 	HarnessRpcQuestions       = "ur_questions"
@@ -124,7 +125,7 @@ var (
 	}
 	harnessRpcManageCommands = append(slices.Clone(harnessRpcManageAgentCommands),
 		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue, HarnessRpcTune,
-		HarnessRpcStopAsking, HarnessRpcNames, HarnessRpcAnswerQuestion, HarnessRpcModels, HarnessRpcThreadWork)
+		HarnessRpcStopAsking, HarnessRpcNames, HarnessRpcAnswerQuestion, HarnessRpcModels, HarnessRpcThreadWork, HarnessRpcRunAct)
 )
 
 var (
@@ -247,7 +248,7 @@ func ParseHarnessRpcCommand(line []byte) (*HarnessRpcCommand, json.RawMessage, e
 	}
 	switch command.Type {
 	case HarnessRpcLaunchAgent, HarnessRpcContinue, HarnessRpcTune, HarnessRpcStopAsking, HarnessRpcNames, HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread,
-		HarnessRpcModels, HarnessRpcThreadWork:
+		HarnessRpcModels, HarnessRpcThreadWork, HarnessRpcRunAct:
 		// A launch, a continuation, what a tuning is asked, a public name or a person's own act or word cannot inherit Pi's last-value rule for repeated fields.
 		if _, err := CanonicalJson(line); err != nil {
 			return nil, nil, ErrHarnessRpcMalformed

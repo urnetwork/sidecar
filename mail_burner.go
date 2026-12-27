@@ -45,7 +45,6 @@ package sidecar
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/url"
@@ -54,6 +53,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/fill"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -61,7 +61,6 @@ import (
 const (
 	mailLimitBurnersActive        = "mail_burners_active"
 	mailLimitBurnerCreatesPerDay  = "mail_burner_creates_per_day"
-	mailBurnerVaultEntryIdLabel   = "urnetwork-sidecar-v1/burner-vault-entry"
 	mailBurnerDefaultLocalPart    = "mail"
 	mailBurnerLimitUnboundedValue = -1
 )
@@ -101,6 +100,9 @@ func (self *MailBurnerLimitError) Unwrap() error {
 type MailBurnerCreateArgs struct {
 	// The site the burner is for: a host name or URL, which its vault entry titles and lists.
 	Site string
+	// Made ahead for this device, and for no site: Site is not read, and no vault entry is written
+	// (mail_burner_spare.go).
+	Spare bool
 	// What the outward action carries to the gate (I-8).
 	Action MailConfigActionArgs
 }
@@ -126,6 +128,9 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 		return nil, fmt.Errorf("%w: no site", ErrMailBurnerInvalid)
 	}
 	site := strings.TrimSpace(args.Site)
+	if args.Spare {
+		site = mailBurnerSpareSite
+	}
 	if site == "" || settings.SiteMaxByteCount < len(site) || !utf8.ValidString(site) || strings.ContainsAny(site, "\x00\r\n") {
 		return nil, fmt.Errorf("%w: a site out of shape", ErrMailBurnerInvalid)
 	}
@@ -136,7 +141,7 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 		if err != nil {
 			return nil, err
 		}
-		return remote.createBurner(ctx, site, args.Action)
+		return remote.createBurner(ctx, site, args.Spare, args.Action)
 	}
 	binding, _, err := self.bound()
 	if err != nil {
@@ -164,18 +169,18 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 	if err != nil {
 		return nil, err
 	}
-	if err := self.checkBurnerLimits(ctx, binding, burners, settings); err != nil {
+	if err := self.checkBurnerLimits(ctx, binding, burners, settings, args.Spare); err != nil {
 		return nil, err
 	}
 	firstBurner := true
 	for _, burner := range burners {
-		if burner.MailboxRepoId == mailboxId {
+		if burner.MailboxRepoId == mailboxId && burner.SpareOf == (Id{}) {
 			firstBurner = false
 			break
 		}
 	}
 	coverageCopy := ""
-	if firstBurner {
+	if firstBurner && !args.Spare {
 		coverage, err := self.ReceiverCoverage(ctx)
 		if err != nil {
 			coverage = MailCoverageNone
@@ -184,7 +189,7 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 	}
 
 	localPart := mailBurnerLocalPart(site)
-	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: localPart, Site: mailBurnerSite(site), MailboxRepoId: mailboxId, Action: args.Action})
+	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: localPart, Site: mailBurnerSite(site), MailboxRepoId: mailboxId, SpareOf: self.spareOwner(ctx, args.Spare), Action: args.Action})
 	if err != nil {
 		return nil, err
 	}
@@ -198,6 +203,9 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 		Label:        info.Label,
 		CoverageCopy: coverageCopy,
 		Info:         info,
+	}
+	if args.Spare {
+		return created, nil
 	}
 	entryId := mailBurnerVaultEntryId(info.Label)
 	// the entry an earlier run made may hold a login by now, which a bare one written over it would lose
@@ -214,8 +222,9 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 	return created, nil
 }
 
-// Holds a creation to the network's local burner limits (the file header's limits row).
-func (self *MailClient) checkBurnerLimits(ctx context.Context, binding *MailBinding, burners []*MailBurnerInfo, settings *MailBurnerSettings) error {
+// Holds a creation to the network's local burner limits (the file header's limits row). A category is never refused for the
+// addresses that wait for a site: they count to the next of their own kind, and as a category once a site has them.
+func (self *MailClient) checkBurnerLimits(ctx context.Context, binding *MailBinding, burners []*MailBurnerInfo, settings *MailBurnerSettings, spare bool) error {
 	limits, err := binding.Api.Limits(ctx)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -235,6 +244,9 @@ func (self *MailClient) checkBurnerLimits(ctx context.Context, binding *MailBind
 	createdRecently := 0
 	windowStartMillis := self.clock.Now().Add(-settings.CreatesWindow).UnixMilli()
 	for _, burner := range burners {
+		if !spare && burner.SpareOf != (Id{}) {
+			continue
+		}
 		if burner.State != protocol.MailBurnerState_MAIL_BURNER_BURNED {
 			active += 1
 		}
@@ -260,10 +272,7 @@ func (self *MailClient) checkBurnerLimits(ctx context.Context, binding *MailBind
 // The vault entry id of a burner's site entry: SHA-256's first 16 bytes over the label, so a retry writes the entry
 // its first run made.
 func mailBurnerVaultEntryId(label string) Id {
-	sum := sha256.Sum256([]byte(mailBurnerVaultEntryIdLabel + "\x00" + label))
-	var entryId Id
-	copy(entryId[:], sum[:len(entryId)])
-	return entryId
+	return Id(fill.LabelId(label))
 }
 
 // The site a burner is for, as its approval names it: site's registrable domain, else its host as given. Two pages of
@@ -446,7 +455,7 @@ func (self *MailClient) Burners(ctx context.Context) ([]*MailBurnerInfo, error) 
 	}
 	mine := []*MailBurnerInfo{}
 	for _, burner := range burners {
-		if burner.MailboxRepoId == mailboxId {
+		if burner.MailboxRepoId == mailboxId && burner.SpareOf == (Id{}) {
 			mine = append(mine, burner)
 		}
 	}
@@ -456,8 +465,9 @@ func (self *MailClient) Burners(ctx context.Context) ([]*MailBurnerInfo, error) 
 // A burner's creation's effect on a paired device's gate (the file header's remote row): burner_create carrying the
 // use's effect key, whose answer is the receiver's effect reference.
 type mailRemoteBurnerEffect struct {
-	call *mailRemoteCall
-	site string
+	call  *mailRemoteCall
+	site  string
+	spare bool
 	// the receiver's answer, kept for the caller; nil where the gate found the use's outcome recorded
 	created *mailRemoteBurnerCreated
 }
@@ -470,7 +480,7 @@ func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) (
 		// a standing grant's use, which keeps no key of the gate's: the receiver takes no act without one
 		effectKey = mailSendStandingEffectKey()
 	}
-	reply, err := self.call.act(ctx, MailRemoteCallBurnerCreate, &mailRemoteBurnerCreateRequest{Site: self.site, EffectKey: effectKey})
+	reply, err := self.call.act(ctx, MailRemoteCallBurnerCreate, &mailRemoteBurnerCreateRequest{Site: self.site, Spare: self.spare, EffectKey: effectKey})
 	if err != nil {
 		switch {
 		case errors.Is(err, errMailRemoteBurnerLimit):
@@ -506,8 +516,8 @@ func (self *mailRemoteBurnerEffect) Stands(ctx context.Context, effectKey []byte
 // A burner made through the receiver (CreateBurner on a paired device; the file header's remote row): its canonical
 // action names the site and the local part the receiver's mailcfg names, so this device's gate holds and reserves the act as it
 // would the local one.
-func (self *mailRemoteCall) createBurner(ctx context.Context, site string, action MailConfigActionArgs) (*MailBurnerCreated, error) {
-	effect := &mailRemoteBurnerEffect{call: self, site: site}
+func (self *mailRemoteCall) createBurner(ctx context.Context, site string, spare bool, action MailConfigActionArgs) (*MailBurnerCreated, error) {
+	effect := &mailRemoteBurnerEffect{call: self, site: site, spare: spare}
 	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: mailBurnerLocalPart(site), CategorySite: mailBurnerSite(site)}
 	outcome, err := self.gatedAct(ctx, canonical, &action, effect)
 	if err != nil {

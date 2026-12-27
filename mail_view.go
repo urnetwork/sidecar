@@ -464,10 +464,13 @@ func mailFolderHolds(args *MailListArgs, flags *MailFlags, spam bool) bool {
 	return true
 }
 
-// A person's verdict, else spam_score against the threshold (§15.9).
+// A person's verdict, else their spam model's, else spam_score against the threshold (§15.9).
 func (self *MailView) spam(key mailViewKey, flags *MailFlags) bool {
 	if flags.VerdictSpam || flags.VerdictNotSpam {
 		return flags.VerdictSpam
+	}
+	if flags.SpamModel != "" {
+		return true
 	}
 	return self.args.Settings.SpamScoreThreshold <= uint32(key.spamScore)
 }

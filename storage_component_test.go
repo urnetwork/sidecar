@@ -20,8 +20,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/connect"
 )
 
 // A store component the run loop drives, which records each Opened with the clients the platform had opened by then,
@@ -303,33 +301,25 @@ func TestStorageComponentRunsTheJobsOfAnAppWithNoForegroundPolicy(t *testing.T) 
 	testAwait(t, ran, "the store's job")
 }
 
-// The store a component opens takes format 2 by its host's setting alone, closed by default.
-func TestStorageComponentOpensFormat2ByTheHostsSetting(t *testing.T) {
-	for _, format2 := range []bool{false, true} {
-		instance, _, _ := enrolledInstance(t)
-		thisId := NewId()
-		sidecar := newTestStorageSidecar(t, instance, thisId)
-		settings := DefaultSidecarSettings()
-		if settings.Storage.Format2 {
-			t.Fatal("a host opens format 2 by default")
-		}
-		settings.Storage.Format2 = format2
-		sidecar.settings = settings
-		if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
-			record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
-		}); err != nil {
-			t.Fatal(err)
-		}
-		component := newTestStorageComponent(t, sidecar, false)
-		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
-		service := component.Service()
-		if service == nil {
-			t.Fatal("the island did not open")
-		}
-		if admits := service.Host().Gates.Format2().Admits(connect.Id(testNetworkId)); admits != format2 {
-			t.Errorf("set to %t, the store admits format 2: %t", format2, admits)
-		}
-		component.Close()
+// The store a component opens deletes for real from its first start: replaced versionless content and dropped history.
+func TestStorageComponentOpensAStoreThatDeletes(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, false)
+	defer component.Close()
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the island did not open")
+	}
+	if modes := service.Host().Gates.Format2(); modes.Purge() != Format2On || modes.Drop() != Format2On {
+		t.Errorf("an island's purge is %s and its drops %s", modes.Purge(), modes.Drop())
 	}
 }
 

@@ -73,13 +73,13 @@ type evsFileEraseDrop struct {
 }
 
 // The file erasures among the repo's drops, those whose DROP's sealed metadata carries a file erasure's note, each in
-// the state evs gives its drop. None in a format-1 network or a slot-keyed repo, whose file erasures are ERASEs.
+// the state evs gives its drop. None in a slot-keyed repo, whose file erasures are ERASEs.
 func (self *EvsRepo) fileEraseDrops(ctx context.Context) ([]*evsFileEraseDrop, error) {
 	repo, err := self.repoRow()
 	if err != nil {
 		return nil, err
 	}
-	if repo.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || evsRepoSlotKeyed(repo) || !self.client.Format2Admitted() {
+	if repo.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || evsRepoSlotKeyed(repo) {
 		return nil, nil
 	}
 	drops, err := self.Drops(ctx, &EvsDropsArgs{})

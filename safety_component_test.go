@@ -90,7 +90,7 @@ func TestSafetyComponentLoadsTheVerifiedModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(scorer.loads, []string{scoring.Set.ModelPath}) || scoring.Handle != 1 || scoring.Set.Model.Name != SafetyModelPromptGuard22M {
+	if !slices.Equal(scorer.loads, []string{scoring.Set.ModelPath}) || scoring.Handle != 1 || scoring.Set.Model.Name != SafetyModelGuardSmall {
 		t.Errorf("the load %v, handle %d, model %s", scorer.loads, scoring.Handle, scoring.Set.Model.Name)
 	}
 	score, err := component.ScoreText(context.Background(), "the")

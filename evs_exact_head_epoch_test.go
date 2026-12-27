@@ -44,10 +44,7 @@ func newTestConnectionInEvs(t *testing.T, cutOverCount int) (*evsTestWriter, *Co
 	writer.world.config.repo.OwnerMemberId = member.Bytes()
 	writer.world.headOnlyExact = true
 	writer.server.know(connectionFileName)
-	writer.server.format2 = true
 	writer.server.uploadMs = writer.test.clock.Now().UnixMilli()
-	writer.test.client.EnableFormat2Reader()
-	writer.test.client.SetFormat2Source(func() bool { return true })
 	desktop.store.repos = &testConnectionEvsRepos{connectionRepos: desktop.store.repos, custody: custody, writer: writer}
 	entry, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "personal", []byte("a refresh token")))
 	if err != nil {
@@ -122,9 +119,6 @@ func TestIndexExactPushPastAPathEpochIsAConflict(t *testing.T) {
 	writer := newEvsTestWriter(t)
 	writer.gkm.newest, writer.world.generation = 2, 2
 	writer.world.headOnlyExact = true
-	writer.server.format2 = true
-	writer.test.client.EnableFormat2Reader()
-	writer.test.client.SetFormat2Source(func() bool { return true })
 	path := indexNewPaths(false, indexRootNumber).lock()
 	writer.server.know(path)
 	writer.seed(t)

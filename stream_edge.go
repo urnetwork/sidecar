@@ -73,7 +73,8 @@ func streamMessageType(messageType uint32) bool {
 
 // Whether a type belongs only between sidecars of one network: Hello's exchange, HeadCheck's, SEARCH's, §17.7.1's
 // discovery watch (owner decision 778), the ask of an exit for its own addresses (DESIGN-COMPUTE §22.4, QD-1467) and
-// the listeners' live ask (DESIGN-COMPUTE §26.8, Appendix D's D-PROTO-18 row).
+// the listeners' live ask (DESIGN-COMPUTE §26.8, Appendix D's D-PROTO-18 row) and an enclave's asks for git on an
+// outside host (§57.4).
 func sidecarOnlyMessageType(messageType uint32) bool {
 	switch protocol.MessageType(messageType) {
 	case protocol.MessageType_HELLO, protocol.MessageType_HELLO_RESULT,
@@ -82,7 +83,8 @@ func sidecarOnlyMessageType(messageType uint32) bool {
 		protocol.MessageType_SEARCH, protocol.MessageType_SEARCH_RESULT,
 		protocol.MessageType_DNS_SD_WATCH, protocol.MessageType_DNS_SD_WATCH_RESULT,
 		protocol.MessageType_EXIT_ADDRESSES, protocol.MessageType_EXIT_ADDRESSES_RESULT,
-		protocol.MessageType_LISTENERS, protocol.MessageType_LISTENERS_RESULT:
+		protocol.MessageType_LISTENERS, protocol.MessageType_LISTENERS_RESULT,
+		protocol.MessageType_GIT_HOST, protocol.MessageType_GIT_HOST_RESULT:
 		return true
 	}
 	return false

@@ -16,7 +16,7 @@
 // push, which then reads unindexed and is backfilled (§11.14's coverage row). The push's signed time is taken here and
 // set on the plan, so its entries, its buckets and its statement name one time.
 //
-// Writes nothing, leaving content to go as it would: outside §19.11's format2 gate (EvsClient.Format2Admitted); on a
+// Writes nothing, leaving content to go as it would: in a build that writes format 1 (EvsClient.WritesFormat2); on a
 // git-mode ref or a creates-only one (a record stream, a deposit, the erasure ref), whose index is the companion's;
 // in a config, mailcfg or secret repo; with the index off; for a CLOSURE, ERASE, CUT or DROP push, which their own
 // builders index; for a plan that writes nothing the never row leaves in; where the erasure set does not read (fail
@@ -102,7 +102,7 @@ type indexWriterChange struct {
 // push the index cannot take goes unindexed, with no error.
 func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error {
 	client := self.args.client
-	if !plan.admitsFormat2(client) || plan.RefMode != protocol.EvsRefMode_EVS_REF_FILE || plan.Flags != 0 || plan.argsFlags != 0 {
+	if !client.WritesFormat2() || plan.RefMode != protocol.EvsRefMode_EVS_REF_FILE || plan.Flags != 0 || plan.argsFlags != 0 {
 		return nil
 	}
 	if evsEpochExempt(plan.RefKind) || (plan.RefKind == protocol.EvsRefKind_EVS_REF_OWNED && EvsRepoKindRecordClass(plan.repoKind)) {

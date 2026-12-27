@@ -14,7 +14,7 @@ import (
 
 // The ordinary CLI and daemon read the newest landed definitions from an enrolled member's signed vault.
 func TestUrProgramListsSavedFavorites(t *testing.T) {
-	world, running, _, record, vaultId, _ := hostedRecordNote(t, false)
+	world, running, _, record, vaultId, _ := hostedRecordNote(t)
 	store, err := sidecar.NewProgramStore(record, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestUrProgramListsSavedFavorites(t *testing.T) {
 // ur program ls --json prints the list's parts from the real daemon and vault, names the sources it could not read,
 // and its text and part forms print the same programs.
 func TestUrProgramLsJson(t *testing.T) {
-	world, running, _, record, _, _ := hostedRecordNote(t, false)
+	world, running, _, record, _, _ := hostedRecordNote(t)
 	store, err := sidecar.NewProgramStore(record, nil)
 	if err != nil {
 		t.Fatal(err)

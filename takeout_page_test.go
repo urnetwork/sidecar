@@ -84,6 +84,11 @@ func (self *testTakeoutPageFolder) CreateFile(name string) (StorageFolderWriter,
 	return &testTakeoutPageWriter{StorageFolderWriter: writer, folder: self, name: name}, nil
 }
 
+// The place is a folder of files, and going on in one takes away what a cut write left.
+func (self *testTakeoutPageFolder) RemoveFile(name string) error {
+	return self.StorageFolder.(StorageFolderRemover).RemoveFile(name)
+}
+
 func (self *testTakeoutPageFolder) CancelCopy() {
 	self.cancelOnce.Do(func() { close(self.cancelled) })
 }

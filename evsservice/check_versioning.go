@@ -1,5 +1,5 @@
 // Format 2's 5c on evs (§11.7's refused row, §11.8's 5c; R-EVS-20, D-EVS-35, FI-17, FS-68; EVS2-M10-06), for a push
-// that carries format 2 once §19.11's gate admitted it (check_refs.go's checkFormat2Gate):
+// that carries format 2:
 //
 //	kind     409 VERSIONING for an entry version of versioning 1 or 2 in a config or mailcfg repo, whose replaying
 //	         readers verify authority from every version, on a git-mode ref, and on a creates-only ref (a record-class

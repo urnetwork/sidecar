@@ -57,6 +57,9 @@
 //	ur admin domains add|verify|remove <domain> POST /network/domain-add, domain-verify, domain-remove
 //	ur admin domain-mail <domain>               the person's own sign-in in the terminal, no admin token: the domain's mail
 //	                                            host allowed, then its DNS records (cmd_admin_domain_mail.go)
+//	ur admin public-address [list]|claim|give-back
+//	                                            the person's own sign-in in the terminal, no admin token: the
+//	                                            network's name as its public address (cmd_admin_public_address.go)
 //	ur admin audit-webhook [list]               POST /network/audit-webhook {}, the team's SIEM webhooks
 //	ur admin audit-webhook add <url>            POST /network/audit-webhook {url}, its signing key printed once
 //	ur admin audit-webhook remove <id>          POST /network/audit-webhook {remove_webhook_id}

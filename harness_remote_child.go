@@ -261,12 +261,13 @@ func (self *HarnessRemoteChild) follow(ctx context.Context, remote *HarnessRemot
 	if h.settings.WorkEventInterval <= 0 {
 		return "", false, ErrHarnessRpcRefused
 	}
+	carried := harnessCarriedBy(self.parent)
 	for {
 		if err := self.refusal(ctx); err != nil {
 			return "", false, err
 		}
 		cmd := NewHarnessRpcCommand(NewId().String(), HarnessRpcManageSubscribe)
-		if err := cmd.SetField("agents", []string{self.registration.Agent.String()}); err != nil {
+		if err := errors.Join(cmd.SetField("agents", []string{self.registration.Agent.String()}), carried.say(cmd)); err != nil {
 			return "", false, err
 		}
 		response, err := remote.call(ctx, cmd, HarnessRpcManageSubscribe)
@@ -283,6 +284,9 @@ func (self *HarnessRemoteChild) follow(ctx context.Context, remote *HarnessRemot
 		}
 		if err := remote.refusal(ctx, remote.codec.Mode()); err != nil {
 			return "", false, fmt.Errorf("the link may not be used any more: %w", err)
+		}
+		if !carried.heard(result, self.offer) {
+			return "", false, fmt.Errorf("%w: what its host says of its work does not read", ErrHarnessRpcRefused)
 		}
 		if result.Ended {
 			self.leavesActs = result.Open
@@ -374,6 +378,9 @@ func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec 
 	offer := &harnessChildOffer{Parent: parent.id, Card: parent.statusCardId, ParentName: AgentName(parent.name), Leaf: leaf,
 		Depth: parent.depth + 1, Marks: marks, Name: spec.Name, Model: spec.Model, Instructions: spec.Instructions,
 		Tools: tools, Budget: budget, Turns: turns, Deadline: spec.Deadline, AnswerSchema: slices.Clone(spec.AnswerSchema)}
+	if carried := harnessCarriedBy(parent); carried != nil {
+		offer.Asker = carried.asker.clone()
+	}
 	if !offer.valid(HarnessRunOrigin(parent.run.Id(), parent.id, parent.run.Tainted()), self) {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -546,6 +553,9 @@ func (self *Harness) launchRemoteOnce(ctx context.Context, parent *harnessAgent,
 	}
 	attempt.sent = true
 	child.currentGrant = reaches(grant.stands)
+	if refused := offer.askedRefusal(life, response, err); refused != nil {
+		return nil, refused
+	}
 	if err != nil || !response.Success || jsonv2.Unmarshal(response.Data, &child.registration, jsonv2.RejectUnknownMembers(true)) != nil ||
 		!child.registration.valid() || !child.current(life) {
 		return nil, ErrHarnessRpcRefused

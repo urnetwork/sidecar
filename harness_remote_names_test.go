@@ -102,15 +102,15 @@ func TestHarnessNamesAreThePersonsAlone(t *testing.T) {
 	}
 }
 
-// Only a link between two ordinary devices of the person's carries the names. One to an enclave, one with a login and one
-// that another member asked for do not, at either end.
-func TestHarnessNamesOverAnOrdinaryLinkAlone(t *testing.T) {
+// Only a person's own link to a device or a cloud computer of theirs carries the names. One with a login and one that
+// another member asked for do not, at either end.
+func TestHarnessNamesOverAnOwnLinkAlone(t *testing.T) {
 	for name, over := range map[string]struct {
 		edit   func(link *sshDeviceLink)
 		served bool
 	}{
 		"an ordinary device": {edit: func(link *sshDeviceLink) {}, served: true},
-		"an enclave":         {edit: func(link *sshDeviceLink) { link.grant.enclave = &sshEnclaveInstance{} }},
+		"an enclave":         {edit: func(link *sshDeviceLink) { link.grant.enclave = &sshEnclaveInstance{} }, served: true},
 		"a login":            {edit: func(link *sshDeviceLink) { link.grant.login = "someone" }},
 		"another member's":   {edit: func(link *sshDeviceLink) { link.grant.requested = []byte("activation") }},
 	} {

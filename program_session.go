@@ -818,6 +818,9 @@ func (self *Harness) agentProgram(spec *HarnessAgentSpec, start *harnessAgentSta
 			return nil, false, fmt.Errorf("%w: a child takes its parent's program and no other", ErrHarnessSpecInvalid)
 		}
 		return harnessProgramCopy(parentProgram), false, nil
+	case start.carries != nil:
+		// the work is another device's, whose own agent has no program either
+		return nil, false, nil
 	case spec.Program != nil:
 		return harnessProgramCopy(spec.Program), false, nil
 	case start.continuation != nil || start.driver != nil || self.programs == nil:

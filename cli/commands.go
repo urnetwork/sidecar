@@ -341,6 +341,8 @@ type urCli struct {
 	login urLoginFunction
 	// ur login --device's: the same login by RFC 8628's device grant (cmd_login_device.go)
 	loginDevice urLoginFunction
+	// shows what an invitation is for, and asks whether to go on (cmd_login_invite_review.go)
+	reviewInvite func(ctx context.Context, cli *urCli, invite *urLoginInvite) (bool, error)
 	// the network the sign-in of either must be for, which runUrLogin sets before each; nil for a login into any
 	loginNetwork *urAdminNetwork
 	// §16.7's hook bounds, which ur hook reads
@@ -372,6 +374,8 @@ type urCli struct {
 	pid int
 	// the person's jj, from their PATH, which ur jj setup and ur mount add --jj run
 	lookJj func() (string, error)
+	// ur signup's: the sign-in page offers a new account first (urcli_where.go)
+	newAccount bool
 	// The desktop app whose process runs this daemon, nil in ur itself (in_app.go).
 	inApp *urInAppDaemon
 	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's
@@ -395,6 +399,7 @@ func newUrCli() *urCli {
 		spawnCopy:       spawnDetached,
 		login:           urcliLoginEntry,
 		loginDevice:     urcliDeviceLoginEntry,
+		reviewInvite:    reviewUrLoginInvite,
 		ingest:          sidecar.DefaultSidecarSettings().Ingest,
 		// §16.6's first run row (cmd_keys_presence.go)
 		offerPresenceKey: urOfferPresenceKey,
@@ -458,7 +463,7 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	switch base := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe"); {
 	case base == urGitRemoteName && !savedLfsAgent:
 		if urGitRemoteEntry == nil {
-			fmt.Fprintln(self.stderr, "git-remote-ur: the git remote helper is not built yet")
+			fmt.Fprintln(self.stderr, "git-remote-ur: this ur was built without its git remote helper")
 			return urExitFailed
 		}
 		return urGitRemoteEntry(ctx, self, args[1:])
@@ -528,7 +533,7 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 // Parses args with command's usage and runs it.
 func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []string) int {
 	if command == nil {
-		fmt.Fprintln(self.stderr, "ur: that command is not built yet")
+		fmt.Fprintln(self.stderr, "ur: this ur was built without that command")
 		return urExitFailed
 	}
 	// The bare picker has no argument. The explicit --template=<name>

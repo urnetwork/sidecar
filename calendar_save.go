@@ -40,8 +40,6 @@ import (
 )
 
 var (
-	// The google and microsoft forms, which MAILCAL-M13-12 builds on connections (§25.13).
-	ErrCalendarLinkFormUnbuilt = errors.New("calendar: google and microsoft links come with connections, which are not built yet")
 	// A save whose check still waits on the person: a private name's key to pin, or a collection to pick.
 	ErrCalendarLinkCheckIncomplete = errors.New("calendar: the link's check waits on the person: pin its key or pick its calendar")
 )
@@ -632,7 +630,6 @@ const (
 	DaemonCalendarCodeNotFound     = "not_found"
 	DaemonCalendarCodeRefused      = "refused"
 	DaemonCalendarCodeInvalid      = "invalid"
-	DaemonCalendarCodeUnbuilt      = "unbuilt"
 	DaemonCalendarCodeIncomplete   = "incomplete"
 	DaemonCalendarCodeNoConnection = "no_connection"
 )
@@ -716,8 +713,6 @@ func CalendarLinkRefusalCode(err error) string {
 		return DaemonCalendarCodeRefused
 	case errors.Is(err, ErrCalendarLinkInvalid):
 		return DaemonCalendarCodeInvalid
-	case errors.Is(err, ErrCalendarLinkFormUnbuilt):
-		return DaemonCalendarCodeUnbuilt
 	case errors.Is(err, ErrCalendarLinkCheckIncomplete):
 		return DaemonCalendarCodeIncomplete
 	case errors.Is(err, ErrCalendarLinkNoConnection):

@@ -167,6 +167,11 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{"TestLayeringFailsOnWhatEveryGoAppWouldCarry"},
 	},
 	{
+		row: "layering", item: "fill beyond std and x/net's idna and publicsuffix (§15.8)",
+		rule:         (*repository).fillImportFindings,
+		plantedTests: []string{"TestLayeringFailsOnWhatTheAutoFillExtensionWouldCarry"},
+	},
+	{
 		row: "layering", item: "a network extension's or a Worker's leg linking what builds Go apps (DESIGN-COMPUTE §58.3; D-WASM-8)",
 		rule:         (*repository).goAppLegFindings,
 		plantedTests: []string{"TestLayeringFailsOnTheExtensionLinkingGoapp", "TestLayeringFailsOnThePageWorkerLinkingGoapp"},

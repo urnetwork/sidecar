@@ -23,7 +23,7 @@ func (self *erasedSettingsConfig) Acl() (*sidecar.AclState, error) { return self
 // A retained older setting still governs when a later checkpoint's slot is erased. The next admin write replaces
 // that erased checkpoint under a new key and leaves the readable setting's slot intact.
 func TestEvsIndexSettingsReadPastAnErasedCheckpoint(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
 	ctx := world.ctx
 	auth := world.currentView()
 	admissions := NewFakeAclView()
@@ -37,7 +37,7 @@ func TestEvsIndexSettingsReadPastAnErasedCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.config = func() sidecar.GkmAuthView { return &erasedSettingsConfig{auth, acl} }
-	writer, reader := world.format2Device("w"), world.format2Device("r")
+	writer, reader := world.device("w", nil), world.device("r", nil)
 	if _, err := writer.write("initialize", []byte("record")); err != nil {
 		t.Fatal(err)
 	}

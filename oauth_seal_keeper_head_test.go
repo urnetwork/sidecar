@@ -42,10 +42,7 @@ func TestDeviceSealKeeperForwardsVerifiedHeadAndRecomputes(t *testing.T) {
 	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_SECRET
 	writer.world.config.repo.OwnerMemberId = member.Bytes()
 	writer.world.headOnlyExact = true
-	writer.server.format2 = true
 	writer.server.know(testDeviceSealRecordFile)
-	writer.test.client.EnableFormat2Reader()
-	writer.test.client.SetFormat2Source(func() bool { return true })
 
 	custody := newTestDeviceSealWorld(t)
 	device := custody.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
