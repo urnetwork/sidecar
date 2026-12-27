@@ -90,7 +90,7 @@ func TestNoOpeningIsAllowedWhileTheHolderIsUnknown(t *testing.T) {
 	world := newTestReopenWorld(t)
 	running, _, _ := newActTestSidecar(t)
 	running.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: world.net})
-	allow := func() error { return enclaveStoreAllowRestart(t.Context(), running, world.enclaveId) }
+	allow := func() error { return enclaveStoreAllowRestart(t.Context(), running, world.enclaveId, &StorageEnclaveOpening{StartId: NewId()}) }
 	if err := allow(); !errors.Is(err, ErrStorageStoreUnreachable) {
 		t.Fatalf("with no store known: %v", err)
 	}
