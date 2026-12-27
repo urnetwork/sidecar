@@ -4,6 +4,7 @@ package computeservice
 
 import (
 	"context"
+	"time"
 
 	operator "github.com/urnetwork/operator-core"
 
@@ -17,6 +18,9 @@ type enclaveLaunchLimits struct {
 	tier          *sidecar.EnclaveTierLimit
 	accountMax    int
 	tryMaxCount   int
+	// See EnclaveOrchestratorSettings.
+	indexerKeeperStartMaxCount int
+	indexerKeeperStartWindow   time.Duration
 }
 
 // A start is an explicit request for the next incarnation of a stopped or failed enclave.

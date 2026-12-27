@@ -24,6 +24,7 @@ var (
 	ErrEnclaveNotFound    = errors.New("enclave incarnation not found")
 	ErrEnclaveConflict    = errors.New("enclave authorization or state conflict")
 	ErrEnclaveLimit       = errors.New("enclave limit reached")
+	ErrEnclaveKeeperLimit = errors.New("the indexer enclave's keeper starts are used up")
 	ErrEnclaveLease       = errors.New("enclave lease unavailable or superseded")
 	ErrEnclaveProvider    = errors.New("enclave provider operation failed")
 	ErrEnclaveFirstHold   = errors.New("enclave first interval hold failed")
@@ -319,6 +320,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	record, err := self.store.accept(ctx, requested, start, enclaveLaunchLimits{
 		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
 		tryMaxCount: self.settings.Enclave.TryMaxCount, keeperRestart: request.keeperRestart,
+		indexerKeeperStartMaxCount: self.settings.IndexerKeeperStartMaxCount, indexerKeeperStartWindow: self.settings.IndexerKeeperStartWindow,
 	})
 	if err != nil || record.State != enclaveRequested {
 		return record, err

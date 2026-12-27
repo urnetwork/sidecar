@@ -14,7 +14,11 @@
 //   - The disclosure. The device asks for it before it files a creation (§2.8); no server reads who acknowledged what.
 //   - A Community network keeps its log where no server reads it (D-CACL-9), so no approval of its can be checked, and it
 //     is refused. The price list offers it no room (handler/compute_tiers.go).
-//   - The network's indexer. The broker chooses the machine here, which that role doesn't allow (§11.10), so it is refused.
+//   - The network's indexer. That role is never given a machine the broker chose (§11.10): the signed policy pins the
+//     host and the chip, so the broker has no choice here. Only an Owner's or Admin's own untagged device starts it, and
+//     without an approval only as the enclave's keeper (enclave_indexer.go). The server checks that device, and before
+//     the room gets its key also the device's own signed admission in the network's log. That it is the chosen keeper,
+//     only the device checks, so the Owners and Admins are told which device started it.
 package computeservice
 
 import (
@@ -152,7 +156,11 @@ func (self *enclavePolicyAuthority) AuthorizeEnclave(ctx context.Context, caller
 		}
 		return nil
 	}
-	if caller.Community || launch.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+	if caller.Community || !enclaveManager(caller, launch.GetRole()) {
+		return errEnclaveAuthority
+	}
+	if launch.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER && launch.GetStartAuthority() == sidecar.EnclaveStartPerson {
+		// its room would get no key (enclave_indexer.go), so it is never made and charged
 		return errEnclaveAuthority
 	}
 	switch launch.GetStartAuthority() {
