@@ -40,7 +40,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/urnetwork/sidecar/fill"
 	"github.com/urnetwork/sidecar/protocol"
 	"golang.org/x/net/idna"
 )
