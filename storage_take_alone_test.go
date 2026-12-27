@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -80,21 +81,44 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 	}
 }
 
-// Another copy took the storage over, and this device hasn't gone over to it so far: nobody signs a second one.
-func TestAStorageThatWasTakenOverIsNotTakenAgain(t *testing.T) {
-	take := newStorageTakeTestCopy(t, false)
-	sidecar, log, holder := take.device.sidecar, take.world.net, take.world.holder
-	ask := take.ask()
+// Another copy's device takes the storage over: the log names it and no more the lost one, and it serves and lists the log.
+func (self *storageTakeTestCopy) anotherTakesOver() testConfigDevice {
+	self.t.Helper()
+	log, holder := self.world.net, self.world.holder
 	other := log.device("keeper of another copy", log.ownerMemberId)
 	log.admitDevice(log.owner, other, 0)
 	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(other))
 	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
 		Header: log.header(), SidecarId: holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
 	})
-	take.device.holders.serve(other.sidecarId, newStorageJoinTestStore(log))
+	self.device.holders.serve(other.sidecarId, newStorageJoinTestStore(log))
 	genesis := storageJoinTestGenesis(log)
-	take.device.listing.set(storageJoinTestEntry(holder, SocketStoreAppModeNetwork, genesis), storageJoinTestEntry(other, SocketStoreAppModeNetwork, genesis))
+	self.device.listing.set(storageJoinTestEntry(holder, SocketStoreAppModeNetwork, genesis), storageJoinTestEntry(other, SocketStoreAppModeNetwork, genesis))
+	return other
+}
 
+// Each other device goes over to it by itself, and notes its part.
+func TestADeviceGoesOverToTheCopyThatTookOver(t *testing.T) {
+	take := newStorageTakeTestCopy(t, true)
+	if _, silentFor := take.device.sidecar.silentNetworkStore(); silentFor == nil {
+		t.Fatal("the holder answers")
+	}
+	other := take.anotherTakesOver()
+	settings, device := take.device.sidecar.storageJoinSettings()
+	if !take.device.sidecar.followStoreTakenOver(t.Context(), settings, device) {
+		t.Fatal("it stays with the lost one")
+	}
+	if part := take.record().Part; part == nil || part.HolderId != other.sidecarId || !bytes.Equal(part.GenesisSha256, storageJoinTestGenesis(take.world.net)) {
+		t.Fatalf("its part: %+v", part)
+	}
+}
+
+// Another copy took the storage over, and this device hasn't gone over to it so far: nobody signs a second one.
+func TestAStorageThatWasTakenOverIsNotTakenAgain(t *testing.T) {
+	take := newStorageTakeTestCopy(t, false)
+	sidecar, log := take.device.sidecar, take.world.net
+	ask := take.ask()
+	take.anotherTakesOver()
 	inUse, _ := sidecar.storageCopiesOf()
 	if taken, err := sidecar.storageTakenOverBy(t.Context(), inUse); err != nil || !taken {
 		t.Fatalf("a storage that was taken over: %t %v", taken, err)
