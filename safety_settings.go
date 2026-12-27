@@ -78,13 +78,16 @@ type SafetySettings struct {
 	// How long the engine helper stays once no classification runs: 10 minutes, then it is ended, and the next
 	// tainted run's first classification starts it again.
 	EngineIdleTimeout time.Duration
+	// How long an app that runs the check itself keeps the model in memory once nothing is scored: 2 minutes, since a
+	// phone's app that holds hundreds of MB is the first the system ends (safety_bundled.go).
+	BundledIdleTimeout time.Duration
 	// How long loading the runtime and the model into a helper may take: 2 minutes, the 86M at int8, some 300 MB, read
 	// from a slow disk. Past it the helper is ended and the classification answers unavailable.
 	EngineLoadTimeout time.Duration
 	// The threads one classification may compute with in the helper, ONNX Runtime's intra-op threads: 4, so a window
 	// scores quickly while a desktop's other cores stay free.
 	EngineIntraOpThreadCount int
-	// The most windows one call to the helper carries: 16, some 3 seconds of the 86M on a desktop's CPU, well within
+	// The most windows one call to the helper carries: 4, which a slow or busy processor still scores within
 	// DecisionTimeout; a longer text's windows go in several calls. A format limit the helper reads too.
 	EngineWindowMaxCount int
 
@@ -184,9 +187,10 @@ func DefaultSafetySettings() *SafetySettings {
 		MaxThresholdBasisPoints:            5000,
 		DecisionTimeout:                    10 * time.Second,
 		EngineIdleTimeout:                  10 * time.Minute,
+		BundledIdleTimeout:                 2 * time.Minute,
 		EngineLoadTimeout:                  2 * time.Minute,
 		EngineIntraOpThreadCount:           4,
-		EngineWindowMaxCount:               16,
+		EngineWindowMaxCount:               4,
 		ManifestMaxByteCount:               1024 * 1024,
 		ModelMaxByteCount:                  2 * 1024 * 1024 * 1024,
 		RuntimeMaxByteCount:                512 * 1024 * 1024,
