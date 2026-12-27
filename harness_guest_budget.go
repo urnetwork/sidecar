@@ -72,6 +72,11 @@ func (self *harnessAgent) currentWork() *harnessWork {
 	return &harnessWork{guests: slices.Clone(self.guests)}
 }
 
+// Whether the agent works for a guest now, alone or beside its person.
+func (self *harnessAgent) worksForGuest() bool {
+	return len(self.currentWork().guests) != 0
+}
+
 // Takes up a text from origin, before it can reach the model. One that starts a run says alone whom the agent works for;
 // one that comes into a run adds its guests. Where the origin can't say, as for text another process sends, whoever the
 // agent worked for stays, so nothing sheds a limit by coming back in from outside.

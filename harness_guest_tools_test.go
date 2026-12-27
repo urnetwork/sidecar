@@ -11,6 +11,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -49,14 +50,15 @@ func testGuestRun(t *testing.T, call *HarnessCall, name string, args string) (bo
 func TestHarnessGuestToolsAreDecided(t *testing.T) {
 	names := append(slices.Collect(maps.Keys(harnessToolSpecs)), slices.Collect(maps.Keys(harnessNetworkSearchSpecs))...)
 	for _, name := range append(names, "mentor_ask") {
-		if _, decided := harnessGuestTools[name]; !decided {
+		if _, decided := harnessGuestTools[name]; decided == harnessGuestOutTools[name] {
 			t.Errorf("%s: may it serve a teammate who only prompts this agent?", name)
 		}
 	}
 	for _, name := range []string{harnessToolBash, "ssh_exec", "enclave_create", HarnessToolAgentLaunch, HarnessToolAgentPrompt,
 		HarnessToolAgentStop, HarnessToolContinue, AgentToolSend, AgentToolBroadcast, HarnessToolMailRead, harnessMailSendName,
-		ServiceToolCall, HarnessToolComputeBudgetRaise} {
-		if serves, decided := harnessGuestTools[name]; serves || !decided {
+		ServiceToolCall, HarnessToolComputeBudgetRaise, WebFetchToolName, HarnessToolEvsWrite, HarnessToolRecordAppend,
+		HarnessToolThreadFile} {
+		if serves, decided := harnessGuestTools[name]; serves || !decided && !harnessGuestOutTools[name] {
 			t.Errorf("%s serves a guest", name)
 		}
 	}
@@ -89,7 +91,7 @@ func TestHarnessGuestToolsRefuse(t *testing.T) {
 	}
 }
 
-// Nothing private is read for a guest, and once the run has read some of it for the person, nothing leaves for the guest.
+// Nothing private is read for a guest, and once the run has read some of it for the person, no search leaves for the guest.
 func TestHarnessGuestToolsKeepPrivate(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	agent := world.agent(t, nil).(*harnessAgent)
@@ -105,34 +107,85 @@ func TestHarnessGuestToolsKeepPrivate(t *testing.T) {
 	if marks, err := agent.run.Marks(); err != nil || marks != 0 {
 		t.Fatalf("the refused read marked the run %v, %v", marks, err)
 	}
-	outward := map[string]string{HarnessToolEvsWrite: `{}`, HarnessToolRecordAppend: `{}`, WebFetchToolName: `{}`, WebSearchToolName: `{}`,
-		HarnessToolGit: `{"args":["push"]}`, HarnessToolJj: `{"args":["git","push"]}`}
-	for name, args := range outward {
-		if ran, err := testGuestCall(t, agent, name, args); !ran {
-			t.Errorf("%s of a run that read nothing private: %v", name, err)
-		}
+	if ran, err := testGuestCall(t, agent, WebSearchToolName, `{}`); !ran {
+		t.Errorf("a search of a run that read nothing private: %v", err)
 	}
 	agent.takeWork(HarnessPersonOrigin(), true)
 	if err := read(); err != nil {
 		t.Fatal(err)
 	}
 	agent.takeWork(guest, true)
-	for name, args := range outward {
-		if ran, err := testGuestCall(t, agent, name, args); ran || !errors.Is(err, ErrHarnessGuestPrivate) {
-			t.Errorf("%s of a run that read something private: ran %v, %v", name, ran, err)
+	if ran, err := testGuestCall(t, agent, WebSearchToolName, `{}`); ran || !errors.Is(err, ErrHarnessGuestPrivate) {
+		t.Errorf("a search of a run that read something private: ran %v, %v", ran, err)
+	}
+}
+
+// What others can read isn't written for a guest; a commit stays here. The person's own work writes it all.
+func TestHarnessGuestWritesNothingOut(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	out := map[string][]string{HarnessToolEvsWrite: {`{}`}, HarnessToolEvsDelete: {`{}`}, HarnessToolRecordAppend: {`{}`},
+		HarnessToolThreadFile: {`{}`}, HarnessToolReportProblem: {`{}`},
+		HarnessToolGit: {`{"args":["push"]}`, `{"args":["push","origin","main"]}`, `{"args":"push"}`},
+		HarnessToolJj:  {`{"args":["git","push"]}`}}
+	for _, guest := range []bool{true, false} {
+		if guest {
+			agent.takeWork(testGuestOrigin(1), true)
+		} else {
+			agent.takeWork(HarnessPersonOrigin(), true)
+		}
+		for name, each := range out {
+			for _, args := range each {
+				if ran, err := testGuestCall(t, agent, name, args); ran == guest || errors.Is(err, ErrHarnessGuestOut) != guest {
+					t.Errorf("%s %s, for a guest %v: ran %v, %v", name, args, guest, ran, err)
+				}
+			}
+		}
+		for name, args := range map[string]string{HarnessToolGit: `{"args":["commit","-m","one"]}`, HarnessToolJj: `{"args":["describe","-m","one"]}`, "write": `{}`} {
+			if ran, err := testGuestCall(t, agent, name, args); !ran {
+				t.Errorf("%s, which stays here, for a guest %v: %v", name, guest, err)
+			}
 		}
 	}
-	if ran, err := testGuestCall(t, agent, HarnessToolGit, `{"args":"push"}`); ran || !errors.Is(err, ErrHarnessGuestPrivate) {
-		t.Errorf("git with arguments that don't read: ran %v, %v", ran, err)
-	}
-	for name, args := range map[string]string{HarnessToolGit: `{"args":["commit","-m","one"]}`, HarnessToolJj: `{"args":["describe","-m","one"]}`, "write": `{}`} {
-		if ran, err := testGuestCall(t, agent, name, args); !ran {
-			t.Errorf("%s, which stays here: %v", name, err)
+}
+
+// No way starts a helper for a guest: a plan's step, a launch, or attempts side by side. The person's next prompt has them.
+func TestHarnessGuestStartsNoHelper(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	launching := `{"goal":"g","steps":[{"id":"a","title":"a","agent":{"model":"m","instructions":"i"}}]}`
+	agent.takeWork(testGuestOrigin(1), true)
+	for _, args := range []string{launching, `{"steps":7}`} {
+		if ran, err := testGuestCall(t, agent, AgentToolWorkPlan, args); ran || !errors.Is(err, ErrHarnessGuestTool) {
+			t.Errorf("the plan %s for a guest: ran %v, %v", args, ran, err)
 		}
+	}
+	if ran, err := testGuestCall(t, agent, AgentToolWorkPlan, `{"goal":"g","steps":[{"id":"a","title":"a","agent":null}]}`); !ran {
+		t.Errorf("a plan for the agent itself: %v", err)
+	}
+	if child, err := world.harness.launch(t.Context(), agent.id, &HarnessLaunchSpec{Name: "helper", Model: agent.currentModel()}); child != nil || !errors.Is(err, ErrHarnessGuestTool) {
+		t.Errorf("a launch for a guest: %v", err)
+	}
+	if count, _ := agent.attemptBudget(t.Context()); count != 0 {
+		t.Errorf("%d attempts for a guest", count)
 	}
 	agent.takeWork(HarnessPersonOrigin(), true)
-	if ran, err := testGuestCall(t, agent, HarnessToolGit, `{"args":["push"]}`); !ran {
-		t.Errorf("the person's own push: %v", err)
+	if ran, err := testGuestCall(t, agent, AgentToolWorkPlan, launching); !ran {
+		t.Errorf("the person's own plan: %v", err)
+	}
+	if _, err := world.harness.launch(t.Context(), agent.id, &HarnessLaunchSpec{Name: "helper", Model: agent.currentModel()}); errors.Is(err, ErrHarnessGuestTool) {
+		t.Errorf("the person's own launch: %v", err)
+	}
+}
+
+// The repository's test isn't run for a guest, who can have had it written, and the check says so rather than that it passed.
+func TestHarnessGuestRunsNoTest(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.repositoryTest = "make test"
+	agent.takeWork(testGuestOrigin(1), true)
+	if got := agent.outcome(t.Context(), "all checks passed"); got.status != "none" || !strings.Contains(got.detail, harnessGuestUntested) {
+		t.Errorf("the check of a guest's work: %+v", got)
 	}
 }
 

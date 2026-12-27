@@ -149,6 +149,9 @@ func (self *harnessAgent) checkCheckout(ctx context.Context, report string) harn
 	if self.spec.Test == "" && self.repositoryTest == "" {
 		return harnessOutcome{status: "none", detail: "No configured repository test."}
 	}
+	if self.worksForGuest() {
+		return harnessOutcome{status: "none", detail: harnessGuestUntested}
+	}
 	checks := self.outcome(ctx, report)
 	if self.spec.Test == "" && len(self.amplifier.commands) == 0 && len(self.amplifier.files) == 0 && !harnessTestClaim.MatchString(report) && checks.status != "failed" {
 		checks = self.testOutcome(ctx, self.repositoryTest)

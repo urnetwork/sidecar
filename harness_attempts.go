@@ -124,7 +124,7 @@ func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudge
 	if self.parent != nil || self.spec.SingleAttempt || self.profile != HarnessProfileEnclave || self.enclaveDir != harnessAttemptSource || self.memory.task.id == "" || self.spec.Test == "" && self.repositoryTest == "" {
 		return 0, nil
 	}
-	if _, _, ok := self.toolSet.tool(HarnessToolAgentLaunch); !ok {
+	if _, _, ok := self.toolSet.tool(HarnessToolAgentLaunch); !ok || self.worksForGuest() {
 		return 0, nil
 	}
 	worker, err := self.harness.modelEntry(ctx, self.currentModel())
