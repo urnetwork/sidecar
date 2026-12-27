@@ -8,7 +8,8 @@
 //	          nothing and asks for no unlock
 //	keep      nothing is deleted, and this computer doesn't ask about it again. It takes no unlock
 //	delete    all of a row for good, once the person unlocked the computer for it. The prompt names the device. A row
-//	          that changed since it was shown is refused, before the prompt and after it
+//	          that changed since it was shown is refused, before the prompt and after it. One that was cut off with no
+//	          answer is told as neither done nor refused (mailSecretAct)
 
 package sidecar
 
@@ -50,6 +51,7 @@ func (self *mailSecretDaemon) uncheckedAnswer(ctx context.Context, call *DaemonC
 		})
 		return err
 	}
+	act := &mailSecretAct{}
 	if params.Answer == MailUncheckedKeep {
 		err = answer(ctx)
 	} else {
@@ -68,10 +70,10 @@ func (self *mailSecretDaemon) uncheckedAnswer(ctx context.Context, call *DaemonC
 				device = params.SidecarId.String()[:8]
 			}
 			return &PersonUnlockPrompt{Purpose: PersonUnlockRemovedDelete, Device: device}, nil
-		}, answer)
+		}, act.of(answer))
 	}
 	switch {
-	case errors.Is(err, ErrMailUncheckedChanged):
+	case errors.Is(err, ErrMailUncheckedChanged) || errors.Is(act.err, ErrMailUncheckedChanged):
 		return &DaemonMailUncheckedReply{Refused: PersonUnlockChanged}, nil
 	case reply.Answered != nil:
 		// it was done, whatever became of the app meanwhile
@@ -79,6 +81,9 @@ func (self *mailSecretDaemon) uncheckedAnswer(ctx context.Context, call *DaemonC
 		self.log.Infof("[mail]the person answered about what a removed device had deleted: %s, %d logins and %d messages deleted",
 			params.Answer, reply.Answered.LoginCount, reply.Answered.MessageCount)
 		return reply, nil
+	case act.lost(reply.Refused):
+		self.log.Infof("[mail]deleting what a removed device had deleted was cut off: what became of it isn't known here")
+		return &DaemonMailUncheckedReply{}, nil
 	case err != nil:
 		return nil, err
 	}

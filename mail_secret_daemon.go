@@ -305,6 +305,28 @@ func (self *mailSecretDaemon) unlocked(ctx context.Context, call *DaemonCall, sc
 	return "", err
 }
 
+// An act that deletes once the person unlocked for it, for unlocked's use: whether it began, and its own error, which
+// unlocked drops for PersonUnlockEnded where the app or ur was gone by the end.
+type mailSecretAct struct {
+	begun bool
+	err   error
+}
+
+// run as unlocked's use.
+func (self *mailSecretAct) of(run func(ctx context.Context) error) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		self.begun = true
+		self.err = run(ctx)
+		return self.err
+	}
+}
+
+// Whether nobody knows what became of an act that answered nothing: it was cut off, and where another device does it, that
+// one may have gone on. Its reply then has neither an answer nor a refusal, and never says that nothing was done.
+func (self *mailSecretAct) lost(refused PersonUnlockReason) bool {
+	return self.begun && (refused == PersonUnlockEnded || errors.Is(self.err, context.DeadlineExceeded) || errors.Is(self.err, context.Canceled))
+}
+
 // See the file header's generate row.
 func (self *mailSecretDaemon) generate(ctx context.Context, call *DaemonCall) (any, error) {
 	params := &DaemonMailPasswordGenerateParams{}
