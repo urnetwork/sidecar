@@ -37,10 +37,10 @@
 //	          progress; none once the call returns (§16.10's async row)
 //	status    per repo the engine's status (§18.5's SidecarSearchStatus), no requester and no query
 //
-// Not built yet, each refused with constant text rather than narrowed in silence: scope all, which fans out over every
-// network the daemon hosts (daemon_search_all.go, the daemon's); a named ref; and remote serving counters in
-// search_status, which wait on SEARCH-M10-32's served record. verify none checks as local does, since the engine checks
-// only text this host already holds.
+// scope all fans out over every network the daemon hosts, for a person's terminal alone (daemon_search_all.go), and is
+// refused here, where every call is one network's. search_status gives no remote serving counters. verify none checks as
+// local does, since the engine checks only text this host already holds; a check that opens files is the terminal's
+// (search_verify.go).
 //
 // The search tools are R: they file no request, sign nothing and are never evidence. Queries, hits and cursors are
 // never logged (I-13). Safe for concurrent use as the engine is.
@@ -65,7 +65,7 @@ var (
 	// A search tool's argument outside what §16.10 takes. Constant text: it never echoes an argument.
 	ErrSearchToolArguments = errors.New("search: an argument that search doesn't take: a query or filters, and scope, group_by, sort, verify, untrusted, limit and wait_ms within their ranges")
 	// A network-bound tool was asked to search every network the daemon hosts.
-	ErrSearchToolUnbuilt = errors.New("search: all-network scope requires a host-wide search session")
+	ErrSearchToolUnbuilt = errors.New("search: one network at a time here; a person can search all of them with ur search --scope all")
 )
 
 // What a search tool call holds to (§16.10's search in row).
@@ -126,33 +126,37 @@ type SearchToolFilters struct {
 
 // search's arguments, the MCP tool's and the control method's alike.
 type SearchToolArgs struct {
-	Query     string             `json:"query,omitempty"`
-	Scope     string             `json:"scope,omitempty"`
-	Repos     []string           `json:"repos,omitempty"`
-	Ref       string             `json:"ref,omitempty"`
-	Filters   *SearchToolFilters `json:"filters,omitempty"`
-	GroupBy   string             `json:"group_by,omitempty"`
-	Sort      string             `json:"sort,omitempty"`
-	Latest    bool               `json:"latest,omitempty"`
-	More      bool               `json:"more,omitempty"`
-	Verify    string             `json:"verify,omitempty"`
-	Untrusted string             `json:"untrusted,omitempty"`
-	Fuzzy     bool               `json:"fuzzy,omitempty"`
-	Regex     bool               `json:"regex,omitempty"`
-	Limit     int                `json:"limit,omitempty"`
-	WaitMs    *int               `json:"wait_ms,omitempty"`
-	Cursor    string             `json:"cursor,omitempty"`
+	Query   string             `json:"query,omitempty"`
+	Scope   string             `json:"scope,omitempty"`
+	Repos   []string           `json:"repos,omitempty"`
+	Ref     string             `json:"ref,omitempty"`
+	Filters *SearchToolFilters `json:"filters,omitempty"`
+	GroupBy string             `json:"group_by,omitempty"`
+	Sort    string             `json:"sort,omitempty"`
+	Latest  bool               `json:"latest,omitempty"`
+	More    bool               `json:"more,omitempty"`
+	Verify  string             `json:"verify,omitempty"`
+	// spam and trash: the mail that a search leaves out unless asked (search_include.go).
+	Include   []string `json:"include,omitempty"`
+	Untrusted string   `json:"untrusted,omitempty"`
+	Fuzzy     bool     `json:"fuzzy,omitempty"`
+	Regex     bool     `json:"regex,omitempty"`
+	Limit     int      `json:"limit,omitempty"`
+	WaitMs    *int     `json:"wait_ms,omitempty"`
+	Cursor    string   `json:"cursor,omitempty"`
 }
 
 // search_agents' arguments.
 type SearchAgentsToolArgs struct {
-	Task      string   `json:"task,omitempty"`
-	Since     string   `json:"since,omitempty"`
-	Until     string   `json:"until,omitempty"`
-	Repos     []string `json:"repos,omitempty"`
-	Untrusted string   `json:"untrusted,omitempty"`
-	Limit     int      `json:"limit,omitempty"`
-	WaitMs    *int     `json:"wait_ms,omitempty"`
+	Task  string   `json:"task,omitempty"`
+	Since string   `json:"since,omitempty"`
+	Until string   `json:"until,omitempty"`
+	Repos []string `json:"repos,omitempty"`
+	// Also the older index, all, fetching what this device lacks of it; with no since, from the start.
+	More      bool   `json:"more,omitempty"`
+	Untrusted string `json:"untrusted,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	WaitMs    *int   `json:"wait_ms,omitempty"`
 }
 
 // search_status' arguments.
@@ -519,6 +523,9 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 		request.Scope = SearchAll
 	}
 	var err error
+	if request.IncludeSpam, request.IncludeTrash, err = searchToolIncludeMail(args.Include); err != nil {
+		return nil, err
+	}
 	if request.Repos, err = searchToolRepoIds(args.Repos); err != nil {
 		return nil, err
 	}
@@ -1007,6 +1014,7 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	request := &SearchAgentsRequest{
 		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret,
 		Admit: env.Admit, Visible: env.Visible, ExcludeMail: env.ExcludeMail, Wait: wait, Fold: self.agentsFold, allowRepo: self.allowRepo,
+		More: args.More,
 	}
 	if request.Since, err = searchToolParseTime(args.Since); err != nil {
 		return nil, err
