@@ -34,6 +34,7 @@ func TestQuotaTwinEncodesAsOperatorCoresDoes(t *testing.T) {
 		`RetryAfterMs uint32 json:"retry_after_ms"`,
 		`Upgrade bool json:"upgrade"`,
 		`CaseId string json:"case_id,omitempty"`,
+		`UntilMs int64 json:"until_ms,omitempty"`,
 	}
 	if fields := quotaTwinFields(reflect.TypeFor[QuotaRefusal]()); !slices.Equal(fields, refusalFields) {
 		t.Errorf("QuotaRefusal's fields are %q, want %q", fields, refusalFields)
@@ -51,6 +52,8 @@ func TestQuotaTwinEncodesAsOperatorCoresDoes(t *testing.T) {
 		`Move *QuotaStorageMove json:"move,omitempty"`,
 		`BilledOutsideEeaUk bool json:"billed_outside_eea_uk,omitempty"`,
 		`StorageMoveOpen bool json:"storage_move_open,omitempty"`,
+		`DevicesConnected *int64 json:"devices_connected,omitempty"`,
+		`FirstDaysEndTime *time.Time json:"first_days_end_time,omitempty"`,
 	}
 	if fields := quotaTwinFields(reflect.TypeFor[QuotaLimits]()); !slices.Equal(fields, limitsFields) {
 		t.Errorf("QuotaLimits's fields are %q, want %q", fields, limitsFields)
