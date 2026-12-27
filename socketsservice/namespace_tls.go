@@ -246,8 +246,8 @@ type TlsListenFacts struct {
 	// and its own host take one endpoint together, whether the page is live or not (owner decision 1544).
 	TlsEndpointHostNames []string `json:"tls_endpoint_host_names,omitempty"`
 	// What a new endpoint past TlsEndpoints is refused with: the limit as its person reads it, whose Used is what counts
-	// toward it beside the live names and TlsEndpointHostNames, an own host after a page's first under a standing's cap.
-	// nil from a source that does not say it, and then the refusal is the limit and the names alone.
+	// toward it beside the live names and TlsEndpointHostNames, a further own host of one page in the network's first
+	// days. nil from a source that does not say it, and then the refusal is the limit and those names alone.
 	TlsEndpointsRefusal *sidecar.QuotaRefusal `json:"tls_endpoints_refusal,omitempty"`
 	// Whether the network has a mail_network row (§15.15), which §13.9's system publish needs.
 	MailNetwork bool `json:"mail_network"`
