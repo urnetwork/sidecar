@@ -337,7 +337,10 @@ func (self *Sidecar) fillTeamAgentPage(ctx context.Context, state *teamAgentsSta
 	if err != nil {
 		return err
 	}
-	page.Answers = slices.DeleteFunc(answers, func(answer *TeamAgentWaitingAnswer) bool { return answer.AgentId != page.AgentId })
+	// an answer of an earlier session of this name has no other page
+	page.Answers = slices.DeleteFunc(answers, func(answer *TeamAgentWaitingAnswer) bool {
+		return answer.AgentId != page.AgentId && answer.AgentName != page.Name
+	})
 	return nil
 }
 
@@ -357,8 +360,9 @@ func (self *Sidecar) namedHarnessAgent(name string) *harnessAgent {
 	return nil
 }
 
-// Fills the page of a session that isn't open in this device's Harness, from its card, a retired one on this device last,
-// or from an answer of it that waits.
+// Fills the page of a session that isn't open in this device's Harness, from the card of its name. A retired one is no
+// page once nobody may use it. An answer that waits here has one too, whatever became of its session's card: another
+// device's session may have the name by now, and the answer can be sent only here.
 func (self *Sidecar) teamAgentElsewhere(ctx context.Context, state *teamAgentsState, page *TeamAgentPage) error {
 	client, err := self.AgentsClient()
 	if err != nil {
@@ -368,42 +372,37 @@ func (self *Sidecar) teamAgentElsewhere(ctx context.Context, state *teamAgentsSt
 	if err != nil {
 		return err
 	}
-	var found *AgentCard
+	answers, err := self.TeamAgentAnswers(ctx)
+	if err != nil {
+		return err
+	}
+	var card *AgentCard
 	for _, row := range read.Agents {
-		card := row.Card.Card
-		if card == nil || card.Person() || string(card.Name) != page.Name || card.IsRetired() && card.SidecarId != state.own {
-			continue
-		}
-		if found == nil || found.IsRetired() && !card.IsRetired() {
-			found = card
+		if each := row.Card.Card; each != nil && !each.Person() && string(each.Name) == page.Name {
+			card = each
 		}
 	}
-	if found != nil && found.SidecarId != state.own {
-		page.AgentId, page.HarnessName, page.DeviceName = found.AgentId, teamAgentHarnessOf(found), state.names.devices[found.SidecarId]
-		page.Shown = self.shownTeamAgents()[TeamAgentRef{DeviceId: found.SidecarId, AgentId: found.AgentId}] != nil
+	at := slices.IndexFunc(answers, func(answer *TeamAgentWaitingAnswer) bool { return answer.AgentName == page.Name })
+	switch {
+	case card != nil && card.SidecarId == state.own:
+		page.AgentId, page.HarnessName = card.AgentId, teamAgentHarnessOf(card)
+	case 0 <= at:
+		card, page.AgentId, page.HarnessName = nil, answers[at].AgentId, HarnessRunHarnessName
+	case card == nil || card.IsRetired():
+		return ErrTeamAgentGone
+	default:
+		page.AgentId, page.HarnessName, page.DeviceName = card.AgentId, teamAgentHarnessOf(card), state.names.devices[card.SidecarId]
+		page.Shown = self.shownTeamAgents()[TeamAgentRef{DeviceId: card.SidecarId, AgentId: card.AgentId}] != nil
 		return nil
 	}
-	page.HarnessName, page.Here, page.Offered, page.NotShown = HarnessRunHarnessName, true, runtime.GOOS != "js", TeamAgentNotShownClosed
-	if found != nil {
-		page.AgentId, page.HarnessName = found.AgentId, teamAgentHarnessOf(found)
-		if page.HarnessName != HarnessRunHarnessName {
-			page.NotShown = TeamAgentNotShownHarness
-		}
-	} else {
-		answers, err := self.TeamAgentAnswers(ctx)
-		if err != nil {
-			return err
-		}
-		at := slices.IndexFunc(answers, func(answer *TeamAgentWaitingAnswer) bool { return answer.AgentName == page.Name })
-		if at < 0 {
-			return ErrTeamAgentGone
-		}
-		page.AgentId = answers[at].AgentId
+	page.Here, page.Offered, page.NotShown = true, runtime.GOOS != "js", TeamAgentNotShownClosed
+	if page.HarnessName != HarnessRunHarnessName {
+		page.NotShown = TeamAgentNotShownHarness
 	}
 	if err := self.fillTeamAgentPage(ctx, state, page, nil); err != nil {
 		return err
 	}
-	if found != nil && found.IsRetired() && len(page.Access) == 0 && len(page.Answers) == 0 {
+	if card != nil && card.IsRetired() && len(page.Access) == 0 && len(page.Answers) == 0 {
 		return ErrTeamAgentGone
 	}
 	return nil
