@@ -34,6 +34,22 @@ type InferRemoteRouterForTestArgs struct {
 	Ctx context.Context
 }
 
+// event as a shipped remote path emits it for the call it drew requestId for (§6.8): the attestation, a direct call's
+// start and the usage carry that id, by which the call's record names its charge. A scripted path of another package names
+// its call so.
+func InferEventOfRequestForTest(event *InferEvent, requestId Id) *InferEvent {
+	named := *event
+	switch event.Kind {
+	case InferEventStart, InferEventAttestation:
+		named.requestId = requestId
+	case InferEventUsage:
+		usage := *event.Usage
+		usage.requestId = requestId
+		named.Usage = &usage
+	}
+	return &named
+}
+
 // The broker's catalog as a test's function gives it.
 type inferCatalogFetcherForTest func(ctx context.Context) (*protocol.InferCatalogAnswer, error)
 
