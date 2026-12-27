@@ -176,6 +176,47 @@ func TestMeasuredEnclaveBridgeTakesItsDaemonsMode(t *testing.T) {
 	}
 }
 
+// No mode takes an enclave's packet to what is no internet: not auto's public exit, which would report the person for it, and
+// not an exit's own local network. An ordinary bridge leaves that to its exit, as before.
+func TestMeasuredEnclaveBridgeNeverSendsInside(t *testing.T) {
+	inside := [][]byte{
+		routeTestIpv6Udp("fd00::2", "fe80::1", 53), routeTestIpv6Udp("fd00::2", "fd12::1", 53),
+		routeTestIpv6Udp("fd00::2", "64:ff9b::a9fe:a9fe", 80), routeTestIpv6Udp("fd00::2", "::ffff:169.254.169.254", 80),
+	}
+	for _, address := range []string{
+		"169.254.169.254", "168.63.129.16", "10.9.8.7", "172.16.0.1", "192.168.1.1", "100.100.100.200", "127.0.0.1", "198.18.0.1", "192.0.0.192",
+		"224.0.0.251", "255.255.255.255", "0.0.0.0",
+	} {
+		inside = append(inside, routeTestUdp(routeTestSource, address, 80))
+	}
+	inside = append(inside, inside[0][:8])
+	for _, mode := range []bridge.BridgeEgressMode{bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS} {
+		measured := newRouteTest(t, egressSpecTestFixture(mode), func(settings *device.BridgeSettings) {
+			settings.EnclaveEgressNone = true
+		})
+		if err := measured.bridge.SetEnclaveEgress(mode); err != nil {
+			t.Fatal(err)
+		}
+		for i, packet := range inside {
+			if _, ok := measured.bridge.Route(packet).(*device.BridgeRejectClient); !ok {
+				t.Errorf("under %s packet %d was not rejected", mode, i)
+			}
+		}
+		if mode == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO {
+			if client := measured.bridge.Route(routeTestIpv6Udp("fd00::2", "2001:db8::1", 443)); client != nil {
+				t.Errorf("a public address went to %T", client)
+			}
+		}
+		if link := measured.awaitLink(routeTestUdp(routeTestSource, "100.80.1.4", 9)); link.Target != sidecartest.BridgeFixtureClientId(4) {
+			t.Errorf("under %s the network's own device reached %v", mode, link.Target)
+		}
+	}
+	ordinary := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO), nil)
+	if client := ordinary.bridge.Route(routeTestUdp(routeTestSource, "192.168.1.1", 80)); client != nil {
+		t.Errorf("an ordinary device's packet went to %T", client)
+	}
+}
+
 // The daemon's own fetches have the exits that its agents have, whatever exit they are asked for, and only while exits
 // is in force.
 func TestMeasuredEnclaveBridgeFetchesByItsEgress(t *testing.T) {
