@@ -127,30 +127,8 @@ func (self *Sidecar) storageWholeGkmSource(source StorageStoreRef) (storageHeldG
 // The confirmed, independently anchored log of a whole move's source, verified by this device's follower, which must
 // be an Owner's device in it.
 func (self *Sidecar) storageWholeSourceState(source StorageStoreRef) (*ConfigState, error) {
-	identity := self.currentIdentity()
-	if identity == nil {
-		return nil, ErrStorageRefused
-	}
-	anchor, err := self.LogAnchor()
+	state, identity, err := self.storageAnchoredState(source)
 	if err != nil {
-		return nil, err
-	}
-	follower := self.ConfigFollower()
-	if follower == nil {
-		return nil, ErrStorageRefused
-	}
-	client := follower.Client()
-	if client == nil {
-		return nil, ErrStorageRefused
-	}
-	if len(source.GenesisSha256) != sha256.Size || !bytes.Equal(client.args.GenesisChain[:], source.GenesisSha256) {
-		return nil, ErrSidecarAnchorMismatch
-	}
-	state := client.State()
-	if state == nil {
-		return nil, fmt.Errorf("%w: the source's current policy has not been verified", ErrStorageMigrationIncomplete)
-	}
-	if err := anchor.Check(source.GenesisSha256, state.Pin()); err != nil {
 		return nil, err
 	}
 	signer := ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: identity.SidecarId}
@@ -161,6 +139,37 @@ func (self *Sidecar) storageWholeSourceState(source StorageStoreRef) (*ConfigSta
 		return nil, ErrStorageRefused
 	}
 	return state, nil
+}
+
+// The confirmed, independently anchored log of source, verified by this device's follower, whoever's device it is.
+func (self *Sidecar) storageAnchoredState(source StorageStoreRef) (*ConfigState, *SidecarIdentity, error) {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil, nil, ErrStorageRefused
+	}
+	anchor, err := self.LogAnchor()
+	if err != nil {
+		return nil, nil, err
+	}
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return nil, nil, ErrStorageRefused
+	}
+	client := follower.Client()
+	if client == nil {
+		return nil, nil, ErrStorageRefused
+	}
+	if len(source.GenesisSha256) != sha256.Size || !bytes.Equal(client.args.GenesisChain[:], source.GenesisSha256) {
+		return nil, nil, ErrSidecarAnchorMismatch
+	}
+	state := client.State()
+	if state == nil {
+		return nil, nil, fmt.Errorf("%w: the source's current policy has not been verified", ErrStorageMigrationIncomplete)
+	}
+	if err := anchor.Check(source.GenesisSha256, state.Pin()); err != nil {
+		return nil, nil, err
+	}
+	return state, identity, nil
 }
 
 // Reads one small GKM metadata object and verifies it against the held snapshot.

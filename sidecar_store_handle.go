@@ -858,6 +858,9 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 			if keepSelection && moved {
 				record.StoreFollowed, record.StoreMovedUp = followed, movedUp
 				record.StoreFollowOver, record.StoreFollowedHeardMs = nil, 0
+				if identity := sidecar.currentIdentity(); identity != nil {
+					record.noteStoreLeft(storageStateStoreRef(previous.clone()), kept, identity.SidecarId, sidecar.clock.Now())
+				}
 				record.NetworkStoreUsed = nil
 				if previous.Mode == StorageModeNetwork && storageRefHosted(inUse) {
 					used := true

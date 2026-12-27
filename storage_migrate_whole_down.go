@@ -52,6 +52,8 @@ type storageWholeDown struct {
 	from        *EvsClient
 	to          *EvsClient
 	log         storageLogReleaser
+	// The log's state by which this device moves a repo, an Owner's where it is nil.
+	state func(source StorageStoreRef) (*ConfigState, error)
 }
 
 // Opens both stores of a whole move down into access, which has the switch.
@@ -365,7 +367,11 @@ func (self *storageWholeDown) giveBack(ctx context.Context, migrationId Id, conf
 
 // The repo's arrival after its cut: placed, bound to the stopped source, its key objects copied.
 func (self *storageWholeDown) arrive(ctx context.Context, migrationId Id, arrivalId Id, repoId Id) error {
-	state, err := self.sidecar.storageWholeSourceState(self.source)
+	stateOf := self.state
+	if stateOf == nil {
+		stateOf = self.sidecar.storageWholeSourceState
+	}
+	state, err := stateOf(self.source)
 	if err != nil {
 		return err
 	}

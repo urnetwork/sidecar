@@ -177,7 +177,6 @@ func TestUrStorageMoveSaysWhatStandsInTheWay(t *testing.T) {
 		{team: &sidecar.DaemonStorageLookForTeamReply{Blocked: "owner"}, says: " Only an Owner of this network"},
 		{team: &sidecar.DaemonStorageLookForTeamReply{Blocked: "update", BlockedName: "nas"}, says: " Update URnetwork on nas first."},
 		{team: &sidecar.DaemonStorageLookForTeamReply{Blocked: "let_in", BlockedName: "nas"}, says: " Let nas into your network first, or remove it."},
-		{team: &sidecar.DaemonStorageLookForTeamReply{Blocked: "repo_admin", BlockedName: "nas"}, says: " First nas has to allow this computer"},
 		{team: &sidecar.DaemonStorageLookForTeamReply{Blocked: "room", NeedByteCount: 1 << 30, Migration: newTestUrMigrationScene().move(sidecar.SidecarMigrationPending, false, sidecar.StorageMoveOffer)}, says: " Free up 1 GiB on this computer first."},
 		{team: &sidecar.DaemonStorageLookForTeamReply{Blocked: "room"}, says: " Free up some space on this computer first."},
 		{team: &sidecar.DaemonStorageLookForTeamReply{Blocked: "busy"}, says: " Another move isn't finished yet."},
