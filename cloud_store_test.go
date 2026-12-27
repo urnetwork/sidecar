@@ -47,7 +47,8 @@ func TestDaemonCloudOffersNoStoreWhileFilesCannotFollow(t *testing.T) {
 }
 
 // Once the files can follow, the store is offered and made as before. A making that was begun so isn't gone on with once
-// they can't, as long as the cloud has made nothing.
+// they can't, as long as this device was told of nothing that the cloud has made. It stays listed as unfinished, and can be
+// deleted.
 func TestCloudOffersTheStoreOnceFilesCanFollow(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
 	offered := func(want bool) {

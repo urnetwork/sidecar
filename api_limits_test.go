@@ -14,7 +14,7 @@ import (
 )
 
 func TestSidecarApiLimitsReadsItsBody(t *testing.T) {
-	transport := answerWith(http.StatusOK, `{"tier":"pro","limits":{"storage":21474836480,"sidecar_clients":200,"directory_requests_per_day":50,"tls_endpoints":-1,"acl_groups":1}}`)
+	transport := answerWith(http.StatusOK, `{"tier":"pro","limits":{"storage":21474836480,"concurrent_clients":2000,"directory_requests_per_day":50,"tls_endpoints":-1,"acl_groups":1}}`)
 	api := newTestSidecarApi(t, transport)
 	limits, err := api.Limits(context.Background())
 	if err != nil {
@@ -24,7 +24,7 @@ func TestSidecarApiLimitsReadsItsBody(t *testing.T) {
 		Tier: "pro",
 		Limits: map[string]int64{
 			"storage":                    20 * 1024 * 1024 * 1024,
-			"sidecar_clients":            200,
+			"concurrent_clients":         2000,
 			"directory_requests_per_day": 50,
 			"tls_endpoints":              -1,
 			"acl_groups":                 1,
@@ -140,8 +140,8 @@ func TestSidecarApiErrorCarriesItsQuotaRefusal(t *testing.T) {
 		},
 		{
 			status: http.StatusPaymentRequired,
-			body:   `{"limit_key":"sidecar_clients","limit":20,"used":20,"retry_after_ms":0,"upgrade":true}`,
-			want:   &QuotaRefusal{LimitKey: "sidecar_clients", Limit: 20, Used: 20, Upgrade: true},
+			body:   `{"limit_key":"concurrent_clients","limit":4,"used":4,"retry_after_ms":0,"upgrade":true}`,
+			want:   &QuotaRefusal{LimitKey: "concurrent_clients", Limit: 4, Used: 4, Upgrade: true},
 		},
 		{
 			status: http.StatusPaymentRequired,

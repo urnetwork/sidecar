@@ -436,7 +436,10 @@ func (self *CalendarTransport) DiscoverCaldav(ctx context.Context, args *Calenda
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
-	private := egress.overlay != nil && egress.overlay.PrivateName(name)
+	private, err := self.typedPrivateName(ctx, egress, name)
+	if err != nil {
+		return nil, err
+	}
 	plainHttp := target.Scheme == calendarLinkHttpScheme
 	switch {
 	case plainHttp && !private:

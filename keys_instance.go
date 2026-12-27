@@ -488,6 +488,9 @@ func (self *SidecarInstance) commitCheckedNetworkRecord(record SidecarNetworkRec
 					// the same device's next generation goes on in its own storage
 					record.StorePlaceId = other.StorePlaceId
 				}
+				if other.NetworkId == record.NetworkId && record.NetworkName == "" {
+					record.NetworkName = other.NetworkName
+				}
 			}
 			if hash := stateMachineIdHash(document.InstanceId, self.machineId); hash != "" {
 				document.MachineIdHash = hash

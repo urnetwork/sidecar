@@ -69,6 +69,8 @@ type EnclaveLaunchReview struct {
 	NeedsDisclosure   bool   `json:"needs_disclosure"`
 	// Its pill (§59.2). A review is refused where that tier is off or the tiers' page isn't accepted.
 	Tier ModelTier `json:"tier,omitempty"`
+	// Who reads the network's mail there, said before the yes: the mail indexer's alone (§11.10, owner decision 1499).
+	MailAccess string `json:"mail_access,omitempty"`
 }
 
 // Local services provided by the host. Quote must check the current shape, price,
@@ -115,6 +117,8 @@ var (
 	ErrEnclaveIndexerAdmin = errors.New("an indexer enclave requires an Owner or Admin")
 	// Another review is needed before anything can be charged.
 	ErrEnclaveLaunchChanged = errors.New("the enclave or its terms changed, review it again")
+	// The balance doesn't cover the 30 days that the network's mail indexer sets aside in advance.
+	ErrEnclaveCreditFirst = errors.New("the balance doesn't cover the 30 days to set aside: add credit, or start it without setting them aside")
 	// No successful outcome has been recorded yet.
 	ErrEnclaveLaunchPending = errors.New("the enclave launch is awaiting confirmation")
 )
@@ -505,6 +509,9 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	}
 	review.Store, review.RegionClaim = quote.Store, quote.RegionClaim
 	review.Provider, review.Label, review.HourNanoUsd = quote.Provider, quote.Label, quote.HourNanoUsd
+	if review.Role == "indexer" {
+		review.MailAccess = enclaveIndexerMailAccess(review.Provider)
+	}
 	if err := self.cathedralPolicy(review); err != nil {
 		return nil, err
 	}
@@ -520,8 +527,11 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 			return nil, err
 		}
 		if offer.Store != review.Store || offer.Quote.Shape != review.Shape || offer.Quote.HourNanoUsd != review.HourNanoUsd ||
-			offer.Quote.ReserveNanoUsd != review.ReserveNanoUsd || offer.CreditFirst {
+			offer.Quote.ReserveNanoUsd != review.ReserveNanoUsd {
 			return nil, ErrEnclaveLaunchChanged
+		}
+		if offer.CreditFirst {
+			return nil, ErrEnclaveCreditFirst
 		}
 	}
 	disclosure := "enclave:" + quote.Provider

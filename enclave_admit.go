@@ -87,13 +87,20 @@ type EnclaveAdminCommandRunner interface {
 	RunAdminCommand(ctx context.Context, command *AdminCommand) ([]byte, error)
 }
 
+// Mints the one auth key of an indexer's incarnation, with the enclave's two tags. The server finds for itself that an Owner
+// or Admin approved that enclave and let that incarnation in, so nothing but its names is sent.
+type EnclaveIndexerKeyMinter interface {
+	MintIndexerKey(ctx context.Context, enclaveId Id, incarnation uint64, lifetime time.Duration) (*AuthKey, error)
+}
+
 // What an admitter runs on.
 type EnclaveAdmitterArgs struct {
 	// The device that verified the evidence: it signs the admission as an act.
 	Sidecar *Sidecar
 	// The newest verified config state; an error admits nothing.
 	State func() (*ConfigState, error)
-	// The admin command runner for the auth key; nil mints none.
+	// The admin command runner for the auth key; nil mints none. One that is an EnclaveIndexerKeyMinter too mints an
+	// indexer's key itself.
 	AdminCommands EnclaveAdminCommandRunner
 	// Nil is DefaultEnclaveSettings.
 	Settings *EnclaveSettings
@@ -337,6 +344,14 @@ func (self *EnclaveAdmitter) MintAuthKey(ctx context.Context, bootstrapBytes []b
 	}
 	if self.args.AdminCommands == nil {
 		return nil, fmt.Errorf("%w: no admin command runner", ErrEnclaveAuthKey)
+	}
+	if minter, ok := self.args.AdminCommands.(EnclaveIndexerKeyMinter); ok && place.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+		authKey, err := minter.MintIndexerKey(ctx, place.enclaveId, place.bootstrap.GetIncarnation(), max(self.settings.AuthKeyDuration, 0))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrEnclaveAuthKey, err)
+		}
+		testHookSecret("enclave_auth_key", []byte(authKey.Bearer()))
+		return authKey, nil
 	}
 	command, err := self.authKeyCommand(place)
 	if err != nil {

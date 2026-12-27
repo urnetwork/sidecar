@@ -4,7 +4,7 @@
 // 1151, 1178). The first pass over ur's keys has no older one to ask for, so a program of the person's that sent the
 // confirmation could lock the person out of their own keys, or hold a pass of its own to them. The computer asks for the
 // person first, where it has an unlock to ask for. A headless computer or an install without the helper has none, and
-// there the confirmation stands alone.
+// there the confirmation stands alone. Letting in another device asks too, by a stricter rule (person_unlock_device.go).
 //
 // What this doesn't stop: a program of the same person can end the session's polkit agent and so make this computer one
 // without an unlock, and one that reads ur's memory or key store needs no pass at all.
@@ -15,12 +15,6 @@ import (
 	"context"
 	"errors"
 )
-
-// The refusals that say that this computer has nothing to ask with, and not that the person said no.
-var personUnlockNone = map[PersonUnlockReason]bool{
-	PersonUnlockNoDisplay: true, PersonUnlockNoAgent: true, PersonUnlockNotSetUp: true, PersonUnlockNotInstalled: true,
-	PersonUnlockNeverAsks: true, PersonUnlockUnsupported: true,
-}
 
 // Asks the person at this computer before the call sets the first pass over ur's keys. Nil once they unlocked, and where
 // this computer has no unlock to ask for, which the log says. A *PersonUnlockRefusal otherwise, PersonUnlockEnded for a

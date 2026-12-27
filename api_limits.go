@@ -71,7 +71,7 @@ func (self *SidecarApi) Limits(ctx context.Context) (*QuotaLimits, error) {
 	if answer.GraceEndTime != nil && answer.GraceKind == "" {
 		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 	}
-	if answer.StoredByteCount < 0 {
+	if answer.StoredByteCount < 0 || answer.DevicesConnected != nil && *answer.DevicesConnected < 0 {
 		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 	}
 	for limitKey, limit := range answer.Limits {
@@ -92,6 +92,8 @@ func decodeSidecarApiQuotaRefusal(body []byte) *QuotaRefusal {
 		Used         *int64  `json:"used"`
 		RetryAfterMs *uint32 `json:"retry_after_ms"`
 		Upgrade      *bool   `json:"upgrade"`
+		CaseId       *string `json:"case_id"`
+		UntilMs      *int64  `json:"until_ms"`
 	}{}
 	if json.Unmarshal(body, &fields) != nil {
 		return nil
@@ -109,6 +111,14 @@ func decodeSidecarApiQuotaRefusal(body []byte) *QuotaRefusal {
 	}
 	if fields.Upgrade != nil {
 		refusal.Upgrade = *fields.Upgrade
+	}
+	if fields.CaseId != nil {
+		if caseId, err := ParseId(*fields.CaseId); err == nil {
+			refusal.CaseId = caseId.String()
+		}
+	}
+	if fields.UntilMs != nil {
+		refusal.UntilMs = max(0, *fields.UntilMs)
 	}
 	return refusal
 }

@@ -17,7 +17,8 @@ import (
 
 // Windows' calls as a test answers them, one answer an asking.
 type testUrCredentialCalls struct {
-	hidden  bool
+	hidden, locked bool
+
 	answers []testUrCredentialAnswer
 	// each asking's "again"
 	asked []bool
@@ -40,7 +41,7 @@ func (self *testUrCredentialCalls) answer() *testUrCredentialAnswer {
 	return &self.answers[len(self.asked)-1]
 }
 
-func (self *testUrCredentialCalls) onScreen() bool { return !self.hidden }
+func (self *testUrCredentialCalls) onScreen() (bool, bool) { return !self.hidden, self.locked }
 
 func (self *testUrCredentialCalls) ownAccount() (string, error) { return "S-1-5-21-1", nil }
 
@@ -63,12 +64,16 @@ func (self *testUrCredentialCalls) account(credential *urCredential) (string, er
 }
 
 // Only this account's own credential unlocks. A wrong one and another account's are asked for again, three times at
-// most, an empty password and a dialog the person closed end it, and no credential is left in memory.
+// most, and so is an empty password where the account has one, or whoever presses Enter would make this a computer that
+// can't ask. An account that has none and a dialog the person closed end it, and no credential is left in memory.
 func TestUrCredentialUnlockTakesOnlyThisAccount(t *testing.T) {
 	own := testUrCredentialAnswer{text: "right", account: "S-1-5-21-1"}
 	other := testUrCredentialAnswer{text: "right", account: "S-1-5-21-2"}
 	wrong := testUrCredentialAnswer{text: "wrong", accountErr: errUrCredentialWrong}
 	empty := testUrCredentialAnswer{account: "S-1-5-21-1"}
+	emptyAway := testUrCredentialAnswer{accountErr: errUrCredentialRestricted}
+	pressedEnter := testUrCredentialAnswer{accountErr: errUrCredentialWrong}
+	restricted := testUrCredentialAnswer{text: "right", accountErr: errUrCredentialRestricted}
 	broken := testUrCredentialAnswer{text: "right", accountErr: errors.New("a system's error")}
 	for name, unlock := range map[string]struct {
 		calls  testUrCredentialCalls
@@ -81,6 +86,10 @@ func TestUrCredentialUnlockTakesOnlyThisAccount(t *testing.T) {
 		"another account's":      {calls: testUrCredentialCalls{answers: []testUrCredentialAnswer{other, other, other}}, reason: sidecar.PersonUnlockDeclined, asked: []bool{false, true, true}},
 		"closed":                 {calls: testUrCredentialCalls{answers: []testUrCredentialAnswer{{err: errUrCredentialCancelled}}}, reason: sidecar.PersonUnlockDeclined, asked: []bool{false}},
 		"an empty password":      {calls: testUrCredentialCalls{answers: []testUrCredentialAnswer{empty}}, reason: sidecar.PersonUnlockNotSetUp, asked: []bool{false}},
+		"none, away from here":   {calls: testUrCredentialCalls{answers: []testUrCredentialAnswer{emptyAway}}, reason: sidecar.PersonUnlockNotSetUp, asked: []bool{false}},
+		"Enter alone":            {calls: testUrCredentialCalls{answers: []testUrCredentialAnswer{pressedEnter, pressedEnter, pressedEnter}}, reason: sidecar.PersonUnlockDeclined, asked: []bool{false, true, true}},
+		"no sign-in allowed":     {calls: testUrCredentialCalls{answers: []testUrCredentialAnswer{restricted}}, reason: sidecar.PersonUnlockFailed, asked: []bool{false}},
+		"a locked screen":        {calls: testUrCredentialCalls{locked: true}, reason: sidecar.PersonUnlockEnded},
 		"nobody's screen":        {calls: testUrCredentialCalls{hidden: true}, reason: sidecar.PersonUnlockNoDisplay},
 		"no dialog":              {calls: testUrCredentialCalls{answers: []testUrCredentialAnswer{{err: errors.New("a system's error")}}}, reason: sidecar.PersonUnlockFailed, asked: []bool{false}},
 		"no sign-in to judge it": {calls: testUrCredentialCalls{answers: []testUrCredentialAnswer{broken}}, reason: sidecar.PersonUnlockFailed, asked: []bool{false}},

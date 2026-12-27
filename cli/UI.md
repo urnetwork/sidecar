@@ -472,6 +472,13 @@ ur mail waiting [--json] [--network=<net>]
                                     this person's mail that has not gone out yet, the newest first
 ur mail cancel <send_id> [--network=<net>]
                                     takes one of them back, asked on /dev/tty
+ur mail deletions [--json] [--network=<net>]
+                                    the logins and mail that removed devices had deleted, which nobody can check: all of
+                                    it is still there, a line for each device
+ur mail deletions delete <device> [--network=<net>]
+                                    deletes one device's for good, asked on /dev/tty and then by the computer's unlock
+ur mail deletions keep <device> [--network=<net>]
+                                    keeps them, asked on /dev/tty; this computer doesn't ask about them again
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail tls [--network=<net>]       the domains that mail goes to from this device although their mail server can't be
