@@ -541,3 +541,25 @@ message BridgeLedgerAliasRow {
   uint64 released_at = 4;                // a release: draining until released_ms + its drain
   int64  released_ms = 5;
 }
+
+// What a device of the person signs for api alone, in the body of the request that it proves (§7.10): SIGNED_MEMBER_ACT,
+// purpose member-act, never in the log. It rides the same act as the log's own statement where there is one, so the
+// person confirms both at once.
+message MemberAct {
+  bytes  network_id = 1;
+  bytes  sidecar_id = 2;                 // the signer
+  MemberActKind kind = 3;
+  bytes  member_id = 4;                  // whom; empty for REMOVE_CLIENTS
+  bytes  clients_sha256 = 5;             // REMOVE_CLIENTS alone: SHA-256 over the clients' 16-byte ids, sorted, none twice
+  uint32 client_count = 6;               // and how many they are
+  bytes  nonce = 7;                      // 16 B: api takes a statement once
+  int64  not_after_ms = 8;               // ms since the epoch, minutes after it was signed
+}
+
+enum MemberActKind {
+  MEMBER_ACT_KIND_UNSPECIFIED = 0;
+  MEMBER_ACT_KIND_REMOVE = 1;
+  MEMBER_ACT_KIND_SUSPEND = 2;
+  MEMBER_ACT_KIND_RESTORE = 3;
+  MEMBER_ACT_KIND_REMOVE_CLIENTS = 4;
+}

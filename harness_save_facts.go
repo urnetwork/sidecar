@@ -91,6 +91,8 @@ const (
 	HarnessSaveFactStopUntil   = "stop_until"
 	// What this device alone has of the files, and never stored, that goes too.
 	HarnessSaveFactUnsent = "unsent"
+	// How many devices and proxies of other people lose their connection.
+	HarnessSaveFactClients = "clients"
 	// What a device's removal makes unreadable for good (identity_revoke_loses.go): that it does, and how many of each.
 	HarnessSaveFactFilesLost    = "files_lost"
 	HarnessSaveFactLostProjects = "lost_projects"
@@ -117,6 +119,7 @@ const (
 	HarnessSaveWordMemberInvited     = "member_invited"
 	HarnessSaveWordMemberSuspended   = "member_suspended"
 	HarnessSaveWordMemberRestored    = "member_restored"
+	HarnessSaveWordClientsRemoved    = "clients_removed"
 	HarnessSaveWordRoleChanged       = "role_changed"
 	HarnessSaveWordRightsChanged     = "rights_changed"
 	HarnessSaveWordOwnRolesOn        = "own_roles_on"
@@ -422,6 +425,10 @@ func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*Approv
 	}
 	facts.ownId, _ = self.OwnMemberId()
 	for _, statement := range statements {
+		if statement.forApi && 1 < len(statements) {
+			// the log's own statement beside it says the same
+			continue
+		}
 		read = facts.statement(view, names, statement.purpose, statement.signedType, statement.body) || read
 	}
 	if !read {
@@ -441,6 +448,9 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 		name := strings.ToLower(strings.TrimPrefix(signedType.String(), "SIGNED_"))
 		self.part(name, name).unread(ApprovalLineDetails)
 		return false
+	}
+	if signedType == bridge.SignedType_SIGNED_MEMBER_ACT {
+		return self.memberAct(view, body) || unknown()
 	}
 	message, err := ParseConfigStatement(purpose, signedType, body)
 	if err != nil {
@@ -511,6 +521,40 @@ func (self *harnessSaveFacts) stateOf(view *TeamAccessView) *ConfigState {
 		return self.state
 	}
 	return &ConfigState{}
+}
+
+// Adds what api is asked to do by a statement of its own (identity_member_act.go): to whom, by the address that the signed
+// policy has for them and not by a page's, with the role that they hold in the Team, and what they lose.
+func (self *harnessSaveFacts) memberAct(view *TeamAccessView, body []byte) bool {
+	act := &protocol.MemberAct{}
+	if proto.Unmarshal(body, act) != nil {
+		return false
+	}
+	if act.GetKind() == protocol.MemberActKind_MEMBER_ACT_KIND_REMOVE_CLIENTS {
+		self.part(HarnessSaveWordClientsRemoved, "devices or proxies of other people lose their connection to the Team")
+		self.add(HarnessSaveFactClients, HarnessSaveFactClients, &ApprovalNoteValue{Id: HarnessSaveFactClients, Kind: ApprovalValueCount, Number: int64(act.GetClientCount())})
+		return true
+	}
+	memberId, err := IdFromBytes(act.GetMemberId())
+	if err != nil {
+		return false
+	}
+	switch act.GetKind() {
+	case protocol.MemberActKind_MEMBER_ACT_KIND_REMOVE:
+		self.part(HarnessSaveWordMemberRemoved, "a person is removed").person(view, memberId)
+		return true
+	case protocol.MemberActKind_MEMBER_ACT_KIND_SUSPEND:
+		self.part(HarnessSaveWordMemberSuspended, "a person's access to the Team ends for now")
+	case protocol.MemberActKind_MEMBER_ACT_KIND_RESTORE:
+		self.part(HarnessSaveWordMemberRestored, "a person gets their access to the Team back")
+	default:
+		return false
+	}
+	self.person(view, memberId).role(HarnessSaveFactRole, teamAccessRoleName(self.stateOf(view).members[memberId].GetRole()))
+	if act.GetKind() == protocol.MemberActKind_MEMBER_ACT_KIND_SUSPEND {
+		self.word(ApprovalLineDetails, ApprovalLineDetails, HarnessSaveWordAccessEnds, "it ends now, on all their devices, and can be given back")
+	}
+	return true
 }
 
 // Adds what a statement does that itself names its device, person, key or agent, which takes no policy to say. False for

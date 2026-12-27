@@ -69,11 +69,20 @@ func (self *sidecarAct) checkStop(signedType bridge.SignedType, atFork bool) err
 	return nil
 }
 
+// The type that a stopped log judges the statement by. One for api (identity_member_act.go) is judged as the log's own
+// that it stands for: what takes access away goes out all the same.
+func (self *sidecarActStatement) stopType() bridge.SignedType {
+	if self.forApi && self.atFork {
+		return bridge.SignedType_SIGNED_MEMBER_REVOKE
+	}
+	return self.signedType
+}
+
 // checkStop for the act's statements, asked again as they are signed and as a held act is filed, since the log can stop
 // while the person confirms or while the act waits.
 func (self *sidecarAct) checkStops() error {
 	for _, statement := range self.statements {
-		if err := self.checkStop(statement.signedType, statement.atFork); err != nil {
+		if err := self.checkStop(statement.stopType(), statement.atFork); err != nil {
 			return err
 		}
 	}
