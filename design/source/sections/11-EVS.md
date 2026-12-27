@@ -5251,11 +5251,12 @@ confirm   hosts with the document's text (a desktop or indexer mirroring the ref
           answering a remote search, whose verified hits the phone labels "verified by <device>") verify each
           candidate, decrypted, normalized and checked for every term and phrase, lazily in rank order until a
           page (50) is full, the count reading "about n" until all are checked, with a snippet around the first
-          match; other hosts confirm a hit whose display fields contain the query, or, for mail, whose i/ address or
-          200 B snippet does (§15.7), or whose body they already cache, and show the rest as possible matches from
-          subject, from and date, fetching no body to check them, opening one confirming or rejecting it (owner
-          decision 155); a desktop without a document's text shows it as possible; on 20 Newsgroups, headers alone
-          confirmed 11% of true rare-word matches, headers and the snippet 26%
+          match; other hosts verify a hit whose body they already cache in the same way, naming no other device,
+          confirm one whose display fields contain the query, or, for mail, whose i/ address or 200 B snippet does
+          (§15.7), and show the rest as possible matches from subject, from and date, fetching no body to check them,
+          opening one confirming or rejecting it (owner decision 155); a desktop without a document's text shows it as
+          possible; on 20 Newsgroups, headers alone confirmed 11% of true rare-word matches, headers and the snippet
+          26%
 rank      1 matches (verified and confirmed), newest first, or by term density on hosts with the text; 2 possible
           matches by trigram overlap J = |T(q)| / n_d (n_d the row's trigram count), fewest distinct trigrams first,
           ties newest first, the app able to switch to newest first; 3 near hits (typos, below) by J against the

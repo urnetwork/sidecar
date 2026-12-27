@@ -1620,7 +1620,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v107; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v108; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2062,6 +2062,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # keeps, for at most an hour, that a request was served, with no nonce.
 # v107, updated 2026-12-26 for a session's claim over a store's read-only period (§11.9; DESIGN-COMPUTE §7.10), adds no row:
 # evs-9 tells a network's own devices for how long the store has taken its writes, and remembers for 1 h when it began to.
+# v108, updated 2026-12-26 for what an overwrite replaced on a drive whose answer was lost (§19.6; D-OPS-20), adds no row:
+# evs-10 names the copy an overwrite keeps of the version it replaces, in the place and within the time of a DELETE's.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2341,10 +2343,10 @@ evs-9:
   owner: §11.13
 evs-10:
   service: "the file cluster (MinIO: the metadata clusters and the segment cluster); taskworker's write-budget governor"
-  store: every object in every bucket, and D-OPS-20's settle bookkeeping on each drive (each version's xl.meta, a DELETE's copy under .minio.sys/settle/); Redis {nvb_<set>} and {nvb_<cluster>}
-  sees: every evs, gkm, place/, proj/, projrows/, rev/ and hold/ object key with its size, checksum, times and access pattern, and no object metadata but an idx/ entry's state while its head lists sources (evs-11) and a slot/ object's origin (evs-5), on an NVMe metadata cluster (one 8-drive PM9A3 set at EC:4, owner decisions 116, 136-139; a repo's objects on the cluster its place/ names, owner decision 145) or the HDD segment cluster (EC:8; owner decision 116); requests come only from evs, gkm, api and taskworker over the LAN, never from clients (D-OPS-4); per metadata set, the write budget's bucket level, floored at zero, calibration, allowance and accounts, its prepaid P2 wallet, each process's 5 s report (queued P1 and P2 priced bytes, priced bytes issued by class (P1, unfunded P2, funded P2) and in flight, the funded backlog by P2 rank, credit moved and spent, P0 bytes by kind), a per-cluster at_limit flag the budget loop sets at 80% summed raw use or 70% inodes, and the P0 figures, P0's forgiven excess among them, and liabilities §19.8 exports, and per segment cluster, its drive operations a second and measured capacity (§19.6's hdd row) and each evs process's 5 s count of the segments stored for it since its start, which the hdd loop sums into §19.8's hdd_puts (owner decision 257), all from drive counters and process totals, with no network or repo id; in each version's xl.meta its write's settle id (x-minio-internal-settle-id, the key lock's random id, linked to nothing outside the cluster), and for each DELETE what it took, ciphertext and xl.meta, in .minio.sys/settle/<id>-<hash of the key>/ on each drive, as a revert needs (§19.6's settle row)
+  store: every object in every bucket, and D-OPS-20's settle bookkeeping on each drive (each version's xl.meta, a DELETE's or an overwrite's copy under .minio.sys/settle/); Redis {nvb_<set>} and {nvb_<cluster>}
+  sees: every evs, gkm, place/, proj/, projrows/, rev/ and hold/ object key with its size, checksum, times and access pattern, and no object metadata but an idx/ entry's state while its head lists sources (evs-11) and a slot/ object's origin (evs-5), on an NVMe metadata cluster (one 8-drive PM9A3 set at EC:4, owner decisions 116, 136-139; a repo's objects on the cluster its place/ names, owner decision 145) or the HDD segment cluster (EC:8; owner decision 116); requests come only from evs, gkm, api and taskworker over the LAN, never from clients (D-OPS-4); per metadata set, the write budget's bucket level, floored at zero, calibration, allowance and accounts, its prepaid P2 wallet, each process's 5 s report (queued P1 and P2 priced bytes, priced bytes issued by class (P1, unfunded P2, funded P2) and in flight, the funded backlog by P2 rank, credit moved and spent, P0 bytes by kind), a per-cluster at_limit flag the budget loop sets at 80% summed raw use or 70% inodes, and the P0 figures, P0's forgiven excess among them, and liabilities §19.8 exports, and per segment cluster, its drive operations a second and measured capacity (§19.6's hdd row) and each evs process's 5 s count of the segments stored for it since its start, which the hdd loop sums into §19.8's hdd_puts (owner decision 257), all from drive counters and process totals, with no network or repo id; in each version's xl.meta its write's settle id (x-minio-internal-settle-id, the key lock's random id, linked to nothing outside the cluster), and for each DELETE what it took, and for each overwrite what it replaced, ciphertext and xl.meta, in .minio.sys/settle/<id>-<hash of the key> on each drive, as a revert needs (§19.6's settle row)
   why: durable ciphertext storage (X13; owner decisions 18, 21, 94, 116); drive endurance (owner decision 140; §11.13)
-  ttl: each object's own row; deletes and overwrites keep no prior version (unversioned buckets); no off-site copy (owner decision 94); request logs as ops-1; {nvb_} 15 s, but the write budget's saved bucket level, wallet and counter readings 48 h after the loop's last write; a settle id with its version; a DELETE's settle copy from the DELETE until the sweep removes it, at least 2 min after and longer while the key is held, never past §11.12's 10 min stragglers' pass, which §19.6 checks the sweep's interval against
+  ttl: each object's own row; deletes and overwrites keep no prior version (unversioned buckets); no off-site copy (owner decision 94); request logs as ops-1; {nvb_} 15 s, but the write budget's saved bucket level, wallet and counter readings 48 h after the loop's last write; a settle id with its version; an overwrite's settle copy of the version it replaced until the write has taken effect, and a DELETE's, or an overwrite's on a drive whose answer was lost, until the sweep removes it, at least 2 min after and longer while the key is held, never past §11.12's 10 min stragglers' pass, which §19.6 checks the sweep's interval against, but for as long as a lock server or a drive the sweep must ask of the key's set does not answer
   owner: §19.6
 evs-11:
   service: evs; taskworker's path-epoch copy and marker collection (§11.6, §11.7)
@@ -17375,11 +17377,12 @@ confirm   hosts with the document's text (a desktop or indexer mirroring the ref
           answering a remote search, whose verified hits the phone labels "verified by <device>") verify each
           candidate, decrypted, normalized and checked for every term and phrase, lazily in rank order until a
           page (50) is full, the count reading "about n" until all are checked, with a snippet around the first
-          match; other hosts confirm a hit whose display fields contain the query, or, for mail, whose i/ address or
-          200 B snippet does (§15.7), or whose body they already cache, and show the rest as possible matches from
-          subject, from and date, fetching no body to check them, opening one confirming or rejecting it (owner
-          decision 155); a desktop without a document's text shows it as possible; on 20 Newsgroups, headers alone
-          confirmed 11% of true rare-word matches, headers and the snippet 26%
+          match; other hosts verify a hit whose body they already cache in the same way, naming no other device,
+          confirm one whose display fields contain the query, or, for mail, whose i/ address or 200 B snippet does
+          (§15.7), and show the rest as possible matches from subject, from and date, fetching no body to check them,
+          opening one confirming or rejecting it (owner decision 155); a desktop without a document's text shows it as
+          possible; on 20 Newsgroups, headers alone confirmed 11% of true rare-word matches, headers and the snippet
+          26%
 rank      1 matches (verified and confirmed), newest first, or by term density on hosts with the text; 2 possible
           matches by trigram overlap J = |T(q)| / n_d (n_d the row's trigram count), fewest distinct trigrams first,
           ties newest first, the app able to switch to newest first; 3 near hits (typos, below) by J against the
@@ -27445,10 +27448,16 @@ settle    a PUT or DELETE must take effect before every later request on its key
           as committed and moves the stamp; (3) releases the key's lock once N/2 + 1 drives have committed the
           write (success; a later commit of it only adds a copy), or, once no more of its commits can begin
           (every drive answered, or its deadline passed), reverting every committed drive to its previous
-          xl.meta, or a DELETE's stash in .minio.sys/settle/<id>-<hash of the key>/, ciphertext and xl.meta, which
-          nothing wipes and the settle sweep keeps at least 2 min and while any lock server or local write holds
-          the key, its interval checked to stay inside
-          §11.12's 10 min stragglers' pass (§2.8 evs-10), each version's xl.meta naming its write by
+          xl.meta, or from its stash in .minio.sys/settle/<id>-<hash of the key>, ciphertext and xl.meta: of what a
+          DELETE took, or, with .previous at its end, of the version an overwrite replaced, which the coordinator
+          removes on every drive that committed once the write has taken effect; nothing wipes a stash, and the settle
+          sweep takes what is left of one, which it keeps at least 2 min and while any lock server or local write holds
+          the key or a revert on the drive may need it, its interval checked to stay inside
+          §11.12's 10 min stragglers' pass (§2.8 evs-10; before it takes an overwrite's, it settles an overwrite
+          nobody answers for any more, whose coordinator died or whose drive was away past the 5 min of reverts: under
+          the key's lock, let go after 5 s, the overwrite stays where a read quorum of the drives holds it, and the
+          version it replaced is put back where fewer than one can, the stash staying while a drive that does not
+          answer could decide it, a pass of the sweep ending after 2 min), each version's xl.meta naming its write by
           x-minio-internal-settle-id, the key lock's random id, by (2)'s check, as the deployed build undoes a
           write short of quorum on every drive that took it (cmd/erasure-object.go:1059-1079), once the drives
           that may still hold it, committed and not yet reverted or still committing, number under N/2, so that
@@ -35751,7 +35760,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v107, updated 2026-12-26 for a session's claim over a store's read-only period), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v108, updated 2026-12-26 for what an overwrite replaced on a drive whose answer was lost), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 
