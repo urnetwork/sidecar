@@ -17372,6 +17372,16 @@ components:
           items:
             type: string
             format: byte
+        quota_refusals:
+          description: |
+            One per entry, in the page's order, as `statuses`: the plan's limit
+            that denied the entry, null for any other status and for an entry
+            denied for another reason. Absent when no limit denied one.
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/QuotaRefusal"
+            nullable: true
         urnetwork_edge:
           description: udid. The `urnetwork-edge` network's id, which a listener compares a ticket's dialer network to.
           type: string
