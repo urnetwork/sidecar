@@ -17,6 +17,8 @@
 //	           that holds a credential, and one of sign-in mail unless the person's switch allows it. Such a hit is
 //	           confirmed or dropped all the same
 //	session    a hit opens for the session whose search gave it, while that search's cursor lives
+//	time       a call answers within Wait: hits past it are left out of the answer, for the caller to ask again, and one
+//	           that alone takes longer stays possible
 //
 // The set of files a call opens shows evs what a query matched, which is why no other search does this and the terminal
 // says so before it starts. Queries, hits and texts are never logged (I-13). Safe for concurrent use as the engine is.
@@ -27,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -48,6 +51,7 @@ const (
 	SearchUnopenedText      = "it holds no text that a search reads"
 	SearchUnopenedRefused   = "this program may not open it"
 	SearchUnopenedAway      = "the store can't be reached"
+	SearchUnopenedSlow      = "reading it takes too long"
 	SearchUnopenedFailed    = "it could not be read"
 )
 
@@ -57,11 +61,13 @@ type SearchVerifySettings struct {
 	HitMaxCount int
 	// The most of a file or a message a check reads: a larger one stays possible, and no byte of it is fetched. Positive.
 	FileMaxByteCount int64
+	// How long a call reads, inside the daemon's own bound on a call. Positive.
+	Wait time.Duration
 }
 
 // The defaults, the only source of their values. A fresh value each call.
 func DefaultSearchVerifySettings() *SearchVerifySettings {
-	return &SearchVerifySettings{HitMaxCount: 20, FileMaxByteCount: 64 * 1024 * 1024}
+	return &SearchVerifySettings{HitMaxCount: 20, FileMaxByteCount: 64 * 1024 * 1024, Wait: 20 * time.Second}
 }
 
 // Which hits to open, by the ids a search of the same session gave.
@@ -84,7 +90,7 @@ type SearchVerifyHit struct {
 	Withheld bool   `json:"withheld,omitempty"`
 }
 
-// The answers, in the order asked.
+// The answers, in the order asked: fewer than were asked where the call's time ended, and at least one.
 type SearchVerifyResult struct {
 	Hits []*SearchVerifyHit `json:"hits"`
 	// The files and messages read from the store for this.
@@ -168,10 +174,17 @@ func (self *SearchTools) Verify(ctx context.Context, env *SearchToolEnv, args *S
 		return nil, ErrSearchToolInclude
 	}
 	allowed := searchToolSignInAllowed(ctx, env)
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := self.engine.clock.AfterFunc(settings.Wait, cancel)
+	defer stop()
 	result := &SearchVerifyResult{Hits: []*SearchVerifyHit{}}
-	for _, hitId := range args.Hits {
+	for index, hitId := range args.Hits {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if 0 < index && readCtx.Err() != nil {
+			break
 		}
 		hit := &SearchVerifyHit{HitId: hitId, State: SearchVerifyUnopened}
 		result.Hits = append(result.Hits, hit)
@@ -196,10 +209,19 @@ func (self *SearchTools) Verify(ctx context.Context, env *SearchToolEnv, args *S
 			}
 			result.Tainted = true
 		}
-		opened, err := open(ctx, &held.ref)
+		opened, err := open(readCtx, &held.ref)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
+			}
+			if readCtx.Err() != nil {
+				if 0 < index {
+					// it has a call's whole time when it is asked for again
+					result.Hits = result.Hits[:index]
+					break
+				}
+				hit.Reason = SearchUnopenedSlow
+				continue
 			}
 			hit.Reason = searchUnopenedReason(err)
 			continue
