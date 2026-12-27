@@ -159,11 +159,7 @@ func (self *Sidecar) movedStorageCopy() *storageCopyAnswer {
 
 func (self *Sidecar) mayDeleteMovedStorageCopy(thisId Id) bool {
 	record, err := self.storageCopiesRecord()
-	if err != nil {
-		return false
-	}
-	state, err := self.verifiedConfigState()
-	return err == nil && self.mayDeleteStorageCopy(record, state, thisId)
+	return err == nil && self.mayDeleteStorageCopy(record, thisId)
 }
 
 // The page's one row while the network's storage is on our servers: the copy that stays on this device.
