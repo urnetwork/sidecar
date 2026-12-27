@@ -108,6 +108,24 @@ type urMemberRolePlanReply struct {
 	// The admin inbox where its keys may go with the role, and the repos that may lose what was moved into them, none in
 	// most changes.
 	Inboxes []*urMemberRevokeInbox `json:"inboxes,omitempty"`
+	// What refuses a role that takes a paid seat where the Team has none free (§20.9), left out of every other plan.
+	Seats *urMemberSeats `json:"seats,omitempty"`
+}
+
+// The Team's paid seats where a change of roles needs more of them than are free.
+type urMemberSeats struct {
+	LimitKey string `json:"limit_key"`
+	Limit    int64  `json:"limit"`
+	Used     int64  `json:"used"`
+	// The limit's sentence, for the person.
+	Notice string `json:"notice"`
+}
+
+func urMemberSeatsOf(refusal *sidecar.QuotaRefusal) *urMemberSeats {
+	if refusal == nil {
+		return nil
+	}
+	return &urMemberSeats{LimitKey: refusal.LimitKey, Limit: refusal.Limit, Used: refusal.Used, Notice: sidecar.LimitSentence(refusal)}
 }
 
 // One member's role as a proposal changes it; an empty new_role removes the member.
@@ -134,6 +152,8 @@ type urMemberProposalReply struct {
 	// The shared inboxes that may lose their keys once it lands, and the repos what was moved into them, as the reading
 	// device sees them.
 	Inboxes []*urMemberRevokeInbox `json:"inboxes,omitempty"`
+	// What refuses a change that takes a paid seat where the Team has none free, as urMemberRolePlanReply's.
+	Seats *urMemberSeats `json:"seats,omitempty"`
 	// What admin.members.cosign takes back.
 	Effect string `json:"effect"`
 }
@@ -180,7 +200,7 @@ func urMemberProposalReplyOf(proposal *sidecar.MemberProposal) *urMemberProposal
 		AdminCount: proposal.AdminCount, AdminThreshold: proposal.AdminThreshold,
 		SignedBy: append([]sidecar.Id{}, proposal.SignedBy...), Signatures: proposal.Signatures, Windowed: proposal.Windowed,
 		ProposedAt: proposal.ProposedAt, NotAfterMs: proposal.NotAfter.UnixMilli(),
-		MaySign: proposal.MaySign, Presence: proposal.Presence, Effect: proposal.Effect, Inboxes: urMemberRevokeInboxesOf(proposal.Inboxes),
+		MaySign: proposal.MaySign, Presence: proposal.Presence, Effect: proposal.Effect, Inboxes: urMemberRevokeInboxesOf(proposal.Inboxes), Seats: urMemberSeatsOf(proposal.Seats),
 	}
 	for _, move := range proposal.Moves {
 		reply.Moves = append(reply.Moves, &urMemberRoleMove{
@@ -222,7 +242,7 @@ func urAdminMemberRoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return &urMemberRolePlanReply{
 					MemberId: plan.MemberId, Role: urMemberRoleWord(plan.Role), NewRole: urMemberRoleWord(plan.NewRole),
 					AdminSet: plan.AdminSet, Signatures: plan.Signatures, AdminCount: plan.AdminCount, AdminThreshold: plan.AdminThreshold,
-					Inboxes: urMemberRevokeInboxesOf(plan.Inboxes),
+					Inboxes: urMemberRevokeInboxesOf(plan.Inboxes), Seats: urMemberSeatsOf(plan.Seats),
 				}, nil
 			},
 		},
@@ -294,6 +314,11 @@ func urMemberAdminsLine(adminCount int, adminThreshold int) string {
 // A role change nothing was done for: the plan's line says what to do first.
 var errUrMemberRoleInboxHeld = errors.New("nothing changed: the admin inbox or the Team's record would lose its keys with the role, or a repo what was moved into it, as a line above says; do what it says and run this again, or change the role all the same with --lose-inboxes")
 
+// A change of roles that needs a paid seat where the Team has none free: nobody is asked, and nothing is signed.
+func urMemberSeatsRefused(seats *urMemberSeats) error {
+	return fmt.Errorf("nothing changed: %s", seats.Notice)
+}
+
 // The role change's plan, as the terminal shows it before the person answers.
 func urMemberRolePlanLines(plan *urMemberRolePlanReply) []string {
 	lines := []string{fmt.Sprintf("change member %s from %s to %s", plan.MemberId, plan.Role, plan.NewRole)}
@@ -322,6 +347,9 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 	plan := &urMemberRolePlanReply{}
 	if err := cli.callDaemon(ctx, urMethodAdminMemberRolePlan, params, false, plan); err != nil {
 		return err
+	}
+	if plan.Seats != nil {
+		return urMemberSeatsRefused(plan.Seats)
 	}
 	tty, err := cli.openTty()
 	if err != nil {
@@ -431,6 +459,9 @@ func runUrApproveMemberProposal(ctx context.Context, cli *urCli, network string,
 	}
 	if !proposal.MaySign {
 		return true, sidecar.ErrMemberProposalSigner
+	}
+	if proposal.Seats != nil {
+		return true, urMemberSeatsRefused(proposal.Seats)
 	}
 	tty, err := cli.openTty()
 	if err != nil {

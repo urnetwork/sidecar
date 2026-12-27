@@ -496,7 +496,7 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 		// pending until a verified route is available, without using the reply as a route. No 409 refuses a bundle's
 		// admission, which nobody can sign again (bundleAdmissionRefused).
 		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() && (bundleAdmissionRefused(err) || !ownBundleAdmission(pending, self.currentIdentity())) &&
-			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
+			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest || apiErr.refusesSeats()) {
 			if dropErr := self.dropRefusedStatement(pending); dropErr != nil {
 				return nil, dropErr
 			}

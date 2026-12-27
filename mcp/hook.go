@@ -475,6 +475,14 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 		return err
 	}
 	self.noteHookStatus(network, hello, adapter, event)
+	if reply != nil && len(reply.Saves) > 0 {
+		if _, err := self.floorAtHook(ctx, hello, network, networkId, caller); err != nil {
+			// under TEE only or a Team's floor a hook brings work in and hands nothing out (DESIGN-COMPUTE §47.6): the
+			// saves are told at the session's first prompt after it may read again
+			reply.takeBack()
+			reply.Saves = nil
+		}
+	}
 	// a hook that takes the session's task stays for it; any other has HookExitTimeout, and the daemon goes on without it
 	attachedWait := self.settings.Ingest.HookExitTimeout
 	if params.Attached != nil && HookTakesTask(event) {

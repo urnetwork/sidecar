@@ -23,6 +23,7 @@ type testUrMemberRolesTarget struct {
 	signatures int
 	pending    bool
 	inboxes    []*sidecar.InboxKeys
+	seats      *sidecar.QuotaRefusal
 	loses      []bool
 	changes    []sidecar.MemberRoleMove
 	proposals  []*sidecar.MemberProposal
@@ -39,7 +40,7 @@ func (self *testUrMemberRolesTarget) planMemberRole(ctx context.Context, network
 	return &sidecar.MemberRolePlan{
 		MemberId: memberId, Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, NewRole: role,
 		AdminSet: role == bridge.MemberRole_MEMBER_ROLE_ADMIN, Signatures: self.signatures, AdminCount: 3, AdminThreshold: 2,
-		Inboxes: self.inboxes,
+		Inboxes: self.inboxes, Seats: self.seats,
 	}, nil
 }
 
@@ -167,6 +168,32 @@ func TestAdminMembersRoleIsHeldForTheAdminInboxsKeys(t *testing.T) {
 	if code := cli.main(t.Context(), append(words, "--lose-inboxes")); code != urExitOk || !slices.Equal(target.loses, []bool{true, true, true}) ||
 		!strings.Contains(tty.written.String(), "lose what the lines above name?") {
 		t.Fatalf("a change by a person who read which repo loses what: exit %d, %v, shown %q", code, target.loses, tty.written.String())
+	}
+}
+
+// A role or an approval that needs a paid seat where the Team has none free: the terminal says so in the refused join's
+// words, and nobody is asked for a yes.
+func TestAdminMembersRoleNeedsAFreeSeat(t *testing.T) {
+	refusal := &sidecar.QuotaRefusal{LimitKey: sidecar.QuotaLimitKeyTeamSeats, Limit: 3, Used: 3, Upgrade: true}
+	memberId := sidecar.NewId()
+	target := &testUrMemberRolesTarget{signatures: 1, seats: refusal, proposals: []*sidecar.MemberProposal{{
+		ProposalId: bytes.Repeat([]byte{0xcd}, 32), AdminCount: 4, AdminThreshold: 2, SignedBy: []sidecar.Id{sidecar.NewId()}, Signatures: 2,
+		Moves:   []sidecar.MemberRoleMove{{MemberId: memberId, Role: bridge.MemberRole_MEMBER_ROLE_AUDITOR, NewRole: bridge.MemberRole_MEMBER_ROLE_ADMIN}},
+		MaySign: true, Effect: "synthetic-effect", Seats: refusal,
+	}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"yes", "yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), []string{"ur", "admin", "members", "role", memberId.String(), "admin"}); code != urExitFailed ||
+		!strings.Contains(stderr.String(), "nothing changed: "+sidecar.LimitSentence(refusal)) {
+		t.Errorf("a role change: exit %d: %s", code, stderr)
+	}
+	if found, err := runUrApproveMemberProposal(t.Context(), cli, "", strings.Repeat("cd", 32)); !found || err == nil || !strings.Contains(err.Error(), sidecar.LimitSentence(refusal)) {
+		t.Errorf("an approval: found %t: %v", found, err)
+	}
+	if tty.written.String() != "" || len(target.changes) != 0 || len(target.cosigned) != 0 {
+		t.Errorf("shown %q, changed %v, cosigned %v", tty.written.String(), target.changes, target.cosigned)
 	}
 }
 

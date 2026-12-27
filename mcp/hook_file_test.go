@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,6 +52,7 @@ func TestFileEditorHookPrompt(t *testing.T) {
 	env.install()
 	network := &testFilePromptNetwork{fakeMcpToolNetwork: newFakeMcpToolNetwork(env.network), folder: env.cwd, saved: sidecar.FilePromptSave{FileId: sidecar.NewId(), Path: "committed.txt", Sequence: 1, Added: 2, Removed: 1, Hour: 14, Minute: 5}}
 	network.identity.NetworkId = env.networkId
+	env.daemon.hostNetwork(env.networkId, network)
 	var reply *HookFileReply
 	harness := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, sidecartest.FakeHarnessClaudeCode, env.cwd, func(hello *sidecar.DaemonHello, payload []byte) error {
 		reply = &HookFileReply{}
@@ -120,6 +122,7 @@ func TestFileEditorHookPromptIsNotHeld(t *testing.T) {
 	env.install()
 	network := &testFilePromptNetwork{fakeMcpToolNetwork: newFakeMcpToolNetwork(env.network), folder: env.cwd, saved: sidecar.FilePromptSave{FileId: sidecar.NewId(), Path: "committed.txt", Sequence: 1, Added: 2, Removed: 1, Hour: 14, Minute: 5}}
 	network.identity.NetworkId = env.networkId
+	env.daemon.hostNetwork(env.networkId, network)
 	reply := &HookFileReply{}
 	harness := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, sidecartest.FakeHarnessClaudeCode, env.cwd, func(hello *sidecar.DaemonHello, payload []byte) error {
 		return env.server.handleHook(t.Context(), hello, env.networkId, network, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))}, reply)
@@ -170,4 +173,55 @@ func TestFileEditorHookCaller(t *testing.T) {
 			t.Fatal("invalid path entered the prompt")
 		}
 	}
+}
+
+// Under TEE only or a Team's floor a hook brings work in and hands nothing out (DESIGN-COMPUTE §47.6), so a session
+// without the gateway's handle hears nothing of the person's save, its file's name included. The save is told once, at
+// the first prompt after the rule lets the session read.
+func TestMcpFloorHoldsAPersonsSave(t *testing.T) {
+	restore := newRestoreTestEnv(t)
+	env := newIngestTestEnv(t)
+	env.cwd = restore.dir
+	env.restore = NewRestorePoints(&RestorePointsArgs{Clock: env.clock, Ingest: env.server.settings.Ingest})
+	env.install()
+	network := &testFilePromptNetwork{fakeMcpToolNetwork: newFakeMcpToolNetwork(env.network), folder: env.cwd, saved: sidecar.FilePromptSave{FileId: sidecar.NewId(), Path: "committed.txt", Sequence: 1, Added: 2, Removed: 1, Hour: 14, Minute: 5}}
+	network.identity.NetworkId = env.networkId
+	env.daemon.hostNetwork(env.networkId, network)
+	reply := &HookFileReply{}
+	harness := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, sidecartest.FakeHarnessClaudeCode, env.cwd, func(hello *sidecar.DaemonHello, payload []byte) error {
+		reply = &HookFileReply{}
+		return env.server.handleHook(t.Context(), hello, env.networkId, network, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))}, reply)
+	})
+	if err := harness.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.ToolCall("s1", false, "Read", map[string]any{"file_path": filepath.Join(env.cwd, "committed.txt")}); err != nil {
+		t.Fatal(err)
+	}
+	prompt := func(when string, told bool) {
+		t.Helper()
+		if err := harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "next"})); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if lines := reply.Lines(); told != (len(reply.Saves) == 1) || told != strings.Contains(lines, "committed.txt at 14:05") || !told && lines != "" {
+			t.Fatalf("%s: the session is told %q", when, lines)
+		}
+	}
+	process, none := harness.Process().Identity, sidecar.Id{}
+	network.saved.Sequence++
+	network.setReadFloor(sidecar.ComputeModelRuleTeeOnly, process, none, nil)
+	prompt("TEE only", false)
+	network.setReadFloor(sidecar.ComputeModelRuleFloor, process, none, nil)
+	prompt("a Team's floor", false)
+	network.setReadFloor("", process, sidecar.NewId(), errors.New("unreadable"))
+	prompt("a rule not known", false)
+	network.setReadFloor(sidecar.ComputeModelRuleTeeOnly, process, sidecar.NewId(), nil)
+	prompt("TEE only through the gateway", true)
+	prompt("a save already told", false)
+	network.saved.Sequence++
+	network.setReadFloor(sidecar.ComputeModelRuleTeeOnly, process, none, nil)
+	prompt("TEE only with the handle gone", false)
+	network.setReadFloor("", process, none, nil)
+	prompt("TEE only off", true)
+	prompt("that save already told", false)
 }
