@@ -136,11 +136,11 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 		}
 	}
 	if reader, ok := s.provider.(programTemplateTeachProvider); ok {
-		repo.TeachOffer = func(library string) (ProgramTemplateTeachOffer, error) {
+		repo.TeachOffer = func(library, model string) (ProgramTemplateTeachOffer, error) {
 			if err := held.current(ctx); err != nil {
 				return ProgramTemplateTeachOffer{}, err
 			}
-			found, err := reader.TemplateLibrary(ctx, s.owner, v.Revision, task, library)
+			found, err := reader.TemplateLibrary(ctx, s.owner, repository, v.Base, task, library, model)
 			if err != nil {
 				return ProgramTemplateTeachOffer{}, err
 			}

@@ -59,7 +59,7 @@ type ProgramTemplateRepository struct {
 	DraftQuote func(model string) (ProgramTemplateDraftQuote, error)
 	// Resolves what the enclave's reader found of a library, at this
 	// commit. Nil where nobody can look for it.
-	TeachOffer func(library string) (ProgramTemplateTeachOffer, error)
+	TeachOffer func(library, model string) (ProgramTemplateTeachOffer, error)
 	// Looks up the verified release's platform-specific artifact. Never reads the repository.
 	ReleaseTool        func(tool, version string) (ProgramSha256, bool)
 	Base               string
@@ -819,7 +819,7 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	if err := preview.includeDrafts(quote, ceilings.RunNanoUsd); err != nil {
 		return nil, err
 	}
-	preview.Teach, err = self.previewTeach(snapshot, library, preview.RunNanoUsd)
+	preview.Teach, err = self.previewTeach(snapshot, library, draftModel, preview.RunNanoUsd)
 	if err != nil {
 		return nil, err
 	}

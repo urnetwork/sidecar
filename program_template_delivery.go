@@ -373,7 +373,7 @@ func (self *ProgramTemplateDeliveredFinding) line() string {
 		text = "ignore `" + self.Rule + "` at `" + self.Place + "`"
 	case ProgramTemplateChangeOff:
 		text = "turn off `" + self.Rule + "` in " + text
-	case ProgramTemplateChangeRemove, ProgramTemplateChangeDraft:
+	case ProgramTemplateChangeRemove, ProgramTemplateChangeDraft, ProgramTemplateChangeAdd:
 		text = self.evalLine()
 	default:
 		if self.Rule != "" && self.Rule != self.Check {

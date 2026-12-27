@@ -674,32 +674,32 @@ func TestSko8TeachPreview(t *testing.T) {
 		templateOwnTasksPath + "/any.yml": "task: Fix the build.\ncheck: make\n", templateOwnTasksPath + "/other.yaml": "task: Other.\ncheck: make\nlibrary: other\n",
 		templateOwnTasksPath + "/bad.yaml": "task: No check.\n", templateOwnTasksPath + "/notes.md": "Notes."}
 	offer := ProgramTemplateTeachOffer{Library: "widgetkit", Used: true, MinedCount: 22, RunNanoUsd: 200_000_000, DraftNanoUsd: 500_000_000}
-	snapshot := &ProgramTemplateRepository{Files: files, TeachOffer: func(string) (ProgramTemplateTeachOffer, error) { return offer, nil }}
-	teach, err := standing.previewTeach(snapshot, "widgetkit", 20_000_000_000)
+	snapshot := &ProgramTemplateRepository{Files: files, TeachOffer: func(string, string) (ProgramTemplateTeachOffer, error) { return offer, nil }}
+	teach, err := standing.previewTeach(snapshot, "widgetkit", "scripted", 20_000_000_000)
 	if err != nil || teach.Reason != "" || teach.Mined != 22 || teach.Own != 2 || teach.DraftedFrom != 6 || teach.MeasuredOn != 18 || teach.Runs != 126 ||
 		teach.NanoUsd != 25_700_000_000 || teach.AsksOverNanoUsd != 20_000_000_000 || !slices.Equal(teach.Paths, []string{".agents/skills/widgetkit/SKILL.md"}) ||
 		!slices.Equal(teach.UnreadTasks, []string{templateOwnTasksPath + "/bad.yaml"}) {
 		t.Fatalf("24 tasks: %+v, %v", teach, err)
 	}
-	if teach, err := standing.previewTeach(snapshot, "widgetkit", 30_000_000_000); err != nil || teach.AsksOverNanoUsd != 0 {
+	if teach, err := standing.previewTeach(snapshot, "widgetkit", "scripted", 30_000_000_000); err != nil || teach.AsksOverNanoUsd != 0 {
 		t.Errorf("within the budget: %+v, %v", teach, err)
 	}
 	offer.MinedCount = 8
-	if teach, err := standing.previewTeach(snapshot, "widgetkit", 20_000_000_000); err != nil || teach.Reason != templateTeachFew || teach.MeasuredOn != 8 || teach.Needed != 9 || teach.Runs != 0 || teach.NanoUsd != 0 {
+	if teach, err := standing.previewTeach(snapshot, "widgetkit", "scripted", 20_000_000_000); err != nil || teach.Reason != templateTeachFew || teach.MeasuredOn != 8 || teach.Needed != 9 || teach.Runs != 0 || teach.NanoUsd != 0 {
 		t.Errorf("ten tasks: %+v, %v", teach, err)
 	}
 	offer.Used, offer.MinedCount = false, 0
-	if teach, err := standing.previewTeach(snapshot, "widgetkit", 20_000_000_000); err != nil || teach.Reason != templateTeachNotUsed {
+	if teach, err := standing.previewTeach(snapshot, "widgetkit", "scripted", 20_000_000_000); err != nil || teach.Reason != templateTeachNotUsed {
 		t.Errorf("a library nobody uses: %+v, %v", teach, err)
 	}
 	offer.Used, offer.MinedCount = true, 22
 	files[".claude/skills/kits/SKILL.md"] = testTeachSkill
-	if teach, err := standing.previewTeach(snapshot, "widgetkit", 20_000_000_000); err != nil || teach.Reason != templateTeachHasSkill {
+	if teach, err := standing.previewTeach(snapshot, "widgetkit", "scripted", 20_000_000_000); err != nil || teach.Reason != templateTeachHasSkill {
 		t.Errorf("a skill that is there: %+v, %v", teach, err)
 	}
 	delete(files, ".claude/skills/kits/SKILL.md")
 	files[".claude/skills/verify/SKILL.md"] = "---\nname: verify\n---\n\nVerify it.\n"
-	if teach, err := standing.previewTeach(snapshot, "widgetkit", 20_000_000_000); err != nil || !slices.Equal(teach.Paths, []string{".claude/skills/widgetkit/SKILL.md"}) {
+	if teach, err := standing.previewTeach(snapshot, "widgetkit", "scripted", 20_000_000_000); err != nil || !slices.Equal(teach.Paths, []string{".claude/skills/widgetkit/SKILL.md"}) {
 		t.Errorf("the repository's own skill folder: %+v, %v", teach, err)
 	}
 	for library, skill := range map[string]string{"github.com/acme/widgetkit/v2": "widgetkit", "@acme/Widget_Kit": "widget-kit", "kubectl": "kubectl", "make release": "make-release", "sidecar": "use-sidecar", "…": "library"} {
