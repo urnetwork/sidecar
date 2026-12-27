@@ -282,7 +282,7 @@ func (self *Sidecar) openStorageBackSource(ctx context.Context, record *storageB
 
 // The repo that part comes into, made where it isn't yet: see the file header.
 func (self *Sidecar) makeStorageBackRepo(ctx context.Context, compare *storageBackCompare, part *storageBackPart, from *ConfigState, fromId Id, isGone bool) (*EvsRepo, error) {
-	readerIds, err := storageBackReaders(from, fromId, compare.own, compare.sidecarId, self.clock.Now())
+	readerIds, err := storageBackReaders(from, fromId, compare.own, compare.apart, compare.sidecarId, self.clock.Now())
 	if err != nil {
 		return nil, err
 	}
