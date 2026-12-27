@@ -129,6 +129,13 @@ func (self *EvsEngine) moveSource(request *EvsRequest, protected bool) {
 					return nil, err
 				}
 			}
+			if body.GetTo() == protocol.EvsRepoState_EVS_REPO_MOVED && !self.settings.LocalStoreRoutes &&
+				current.Object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING {
+				// a repo leaves the hosted store for one of the network's own, or by a merge's own cut, whatever moved_to says
+				if err := evsMoveProven(current.Object, migrationId, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
+					return nil, err
+				}
+			}
 			return decideSourceCut(current, decide, body, migrationId, cut, protected)
 		})
 	if !self.answerTransition(request, err) {
