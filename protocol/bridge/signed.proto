@@ -166,7 +166,8 @@ enum SignedType {
   SIGNED_HUMAN_INPUT = 0x180C;
 
   // 0x19xx §17: 17.8's statements in row order (purpose bridge), then WindowDelegation and ShareCert
-  // (purpose window-delegation).
+  // (purpose window-delegation), and what a network says of a share it gives or takes (purpose bridge), which is no
+  // statement of a log and never folds into one.
   SIGNED_BRIDGE_BLOCK = 0x1901;
   SIGNED_BRIDGE_ADDRESS = 0x1902;
   SIGNED_BRIDGE_ROUTE = 0x1903;
@@ -176,4 +177,5 @@ enum SignedType {
   SIGNED_BRIDGE_WITHDRAW = 0x1907;
   SIGNED_WINDOW_DELEGATION = 0x1908;
   SIGNED_SHARE_CERT = 0x1909;
+  SIGNED_SHARE_STATEMENT = 0x190A;
 }

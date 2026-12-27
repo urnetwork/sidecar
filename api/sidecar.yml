@@ -1824,8 +1824,7 @@ paths:
         "403":
           description: |
             Not a sidecar's client token, a plan without network shares (code
-            share_plan), a network whose own devices hold its log (code
-            share_own_storage), or a standing that allows no outbound share (code
+            share_plan), or a standing that allows no outbound share (code
             share_standing).
 
             An agent key is refused with 403 too, with the plain text
@@ -1881,8 +1880,7 @@ paths:
         "403":
           description: |
             Not a sidecar's client token, a plan without network shares (code
-            share_plan), a network whose own devices hold its log (code
-            share_own_storage), or, for a claim, a sharing network whose standing
+            share_plan), or, for a claim, a sharing network whose standing
             allows no outbound share.
 
             An agent key is refused with 403 too, with the plain text
@@ -2011,6 +2009,55 @@ paths:
         "503":
           description: Shares are not available on this server yet, or the network's verified state is not loaded; ask again.
 
+  /network/bridge/share/{shareId}/statement:
+    put:
+      tags:
+        - Approvals
+      summary: File what a network signed of its side of a cross-network share
+      description: |
+        Which of the caller's network's devices have a part in the share now, and
+        until when: a statement that the calling device signs with its identity
+        key. Where a network's own devices hold its log, the server goes by it when
+        two devices connect over the share. It replaces the one before, and goes
+        with the share. It names ids and times alone, never what is shared. Only a
+        device of an Owner or Admin of the caller's network, never an agent's or a
+        worker's. A sidecar's client token only, on the sidecar allowlist.
+      operationId: putNetworkBridgeShareStatement
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/NetworkBridgeShareId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutNetworkShareStatementArgs"
+      responses:
+        "200":
+          description: The statement stands. The same bytes again answer the same.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PutNetworkShareStatementResult"
+        "400":
+          description: The share id is invalid.
+        "403":
+          description: |
+            Not a sidecar's client token, or not a device of an Owner or Admin.
+
+            An agent key is refused with 403 too, with the plain text
+            message of `AgentKeyRefused`.
+        "404":
+          description: No such share, or none of the caller's network.
+        "409":
+          description: |
+            With the code `share_statement_refused`: not a statement of the calling
+            device about its network's side of the share as it stands. With
+            `share_statement_old`: one read from a later state is there already.
+        "503":
+          description: Shares are not available on this server, or the network's verified state is not loaded; ask again.
+
   /network/bridge/shares:
     get:
       tags:
@@ -2023,6 +2070,14 @@ paths:
       operationId: getNetworkBridgeShares
       security:
         - BearerAuth: []
+      parameters:
+        - name: statements
+          in: query
+          required: false
+          description: "`false` leaves out what the networks signed of each share."
+          schema:
+            type: boolean
+            default: true
       responses:
         "200":
           description: OK.
@@ -16653,7 +16708,7 @@ components:
           items:
             $ref: "#/components/schemas/NetworkBridgeShareListItem"
         cut:
-          description: There are more shares, or more granted hosts of one network, than an answer holds.
+          description: There are more shares, or more signed of them, than an answer holds.
           type: boolean
 
     NetworkBridgeShareListItem:
@@ -16698,34 +16753,44 @@ components:
         use_count:
           description: To the sharing network, the uses left of an open invite.
           type: integer
-        granted:
+        given_statement:
           description: |
-            To the invited network, the sharing network's hosts that let it in
-            now, empty for none. Absent while that is not known.
-          type: array
-          items:
-            $ref: "#/components/schemas/NetworkBridgeShareGrantedHost"
+            What the sharing network signed of the share: which of its hosts serve
+            it, and until when. Absent while it said nothing.
+          type: string
+          format: byte
+        taken_statement:
+          description: |
+            To the invited network alone, what it signed itself: which of its
+            devices use the share. Absent while it said nothing.
+          type: string
+          format: byte
         paused:
           description: |
             Why the share carries nothing now, though it stands: the caller's own
-            plan, its own standing, its own devices holding its log, or the other
-            network, whose reason is not told. Absent while it is not paused.
+            plan, its own standing, or the other network, whose reason is not told.
+            Absent while it is not paused.
           type: string
-          enum: [own_plan, own_storage, own_standing, other_network]
+          enum: [own_plan, own_standing, other_network]
 
-    NetworkBridgeShareGrantedHost:
+    PutNetworkShareStatementArgs:
       type: object
       required:
-        - sidecar_id
-        - expires_ms
+        - statement
       properties:
-        sidecar_id:
+        statement:
+          description: The signed statement (sidecar's protocol/bridge/share_statement.proto), at most 128 KiB.
+          type: string
+          format: byte
+
+    PutNetworkShareStatementResult:
+      type: object
+      required:
+        - share_id
+      properties:
+        share_id:
           type: string
           format: uuid
-        expires_ms:
-          description: When its access ends, in milliseconds since the epoch; 0 for never.
-          type: integer
-          format: int64
 
     NetworkBridgeShareResult:
       type: object

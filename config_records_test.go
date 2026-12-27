@@ -219,6 +219,7 @@ func TestConfigStatementPurposeIsTheOneEachSectionWrites(t *testing.T) {
 		bridge.SignedType_SIGNED_EVS_PUSH,
 		bridge.SignedType_SIGNED_WINDOW_DELEGATION,
 		bridge.SignedType_SIGNED_SHARE_CERT,
+		bridge.SignedType_SIGNED_SHARE_STATEMENT,
 		bridge.SignedType(0x12FF),
 		bridge.SignedType(-1),
 	} {

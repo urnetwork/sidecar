@@ -277,7 +277,7 @@ func TestAnAcceptIsHeldToWhatWasShown(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sealed, err := seal.Seal(BridgeShareLabelTargets, Id{}, 1, testBridgeShareTargets(24, 24), mathrand.NewChaCha8([32]byte{0x2a}))
+		sealed, err := seal.Seal(BridgeShareLabelTargets, Id{}, 1, testBridgeShareInviteTargets(24, 24), mathrand.NewChaCha8([32]byte{0x2a}))
 		if err != nil {
 			t.Fatal(err)
 		}

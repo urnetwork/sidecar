@@ -86,6 +86,8 @@ type sidecarPendingStatement struct {
 	// read back from the pending records, so an earlier post of it may have landed; false for an act's own statement
 	// on its first post
 	stored bool
+	// its act waits for the storage's device (withSidecarActWaits). In memory alone: one read back waits anyway
+	waits bool
 }
 
 // How many of its own landed statements the sidecar keeps in memory: far more than land between two reads of the log.
@@ -731,9 +733,10 @@ func (self *Sidecar) dropStoreNamings(subjectId []byte) error {
 }
 
 // Whether a post that met the holder away keeps pending (the file header's holder rows): a revocation and every
-// statement of an act that signed one, a statement read back from the records, and one after the first of its act.
+// statement of an act that signed one, a statement read back from the records, one after the first of its act, and every
+// statement of an act that waits.
 func (self *Sidecar) keepsWhileAway(pending *sidecarPendingStatement) (bool, error) {
-	if pending.stored || (pending.act != nil && pending.act.index != 0) || pending.revokes() {
+	if pending.stored || pending.waits || (pending.act != nil && pending.act.index != 0) || pending.revokes() {
 		return true, nil
 	}
 	if pending.act == nil {
