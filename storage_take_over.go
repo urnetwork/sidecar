@@ -165,7 +165,7 @@ func (self *storageTakeDrive) clone() *storageTakeDrive {
 
 // The refusals. None names a device or a repository.
 var (
-	errStorageTakenAlready = &StorageRefusalError{Code: StorageRefusalRefused, Message: "another full copy has taken the storage over: this device goes over to it by itself"}
+	errStorageTakenAlready = &StorageRefusalError{Code: StorageRefusalRefused, Message: "another full copy has taken the storage over, so this one can't any more"}
 	errStorageTakeOverRuns = &StorageRefusalError{Code: StorageRefusalRefused, Message: "a full copy is taking the storage over already"}
 	errStorageHolderHere   = &StorageRefusalError{Code: StorageRefusalRefused, Message: "the network's storage is on this device"}
 	errStorageHolderStands = &StorageRefusalError{Code: StorageRefusalRefused, Message: "the device that keeps the network's storage answers"}
@@ -545,7 +545,7 @@ func (self *Sidecar) stepStorageTake(ctx context.Context, take *storageTake) (ti
 	case storageTakeAsked, storageTakeLog:
 		err := error(nil)
 		if take.Stage == storageTakeAsked {
-			err = self.checkStorageTakeAlone(ctx, take)
+			err = self.checkStorageTakeAlone(ctx, take, false)
 		}
 		if err == nil {
 			err = self.extendStorageCopy(ctx, take)
@@ -627,6 +627,13 @@ func (self *Sidecar) extendStorageCopy(ctx context.Context, take *storageTake) (
 			err = copied.cutLog(ctx, state)
 		}
 		return errors.Join(err, refusal)
+	}
+	if err := self.checkStorageTakeAlone(ctx, take, true); err != nil {
+		var refusal *StorageRefusalError
+		if errors.As(err, &refusal) {
+			return refuse(refusal)
+		}
+		return err
 	}
 	if err := self.extendStorageCopyLog(ctx, sequencer, networkId, take); err != nil {
 		if storageTakeLogRefused(err) {
