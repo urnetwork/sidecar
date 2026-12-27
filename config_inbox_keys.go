@@ -153,6 +153,8 @@ type InboxKeysAnswer struct {
 	RepoId Id `json:"repo_id"`
 	// InboxKeys.Kind: group or admin, record for the Team's record, or moved for a repo
 	Inbox string `json:"inbox"`
+	// a moved repo's name, where this device knows it
+	Name string `json:"name,omitempty"`
 	// waiting, nobody or others, and of a moved repo unread
 	Keys   string `json:"keys"`
 	Notice string `json:"notice"`
@@ -164,7 +166,7 @@ type InboxKeysAnswer struct {
 func InboxKeysAnswersOf(inboxes []*InboxKeys) []*InboxKeysAnswer {
 	answers := []*InboxKeysAnswer{}
 	for _, inbox := range inboxes {
-		answers = append(answers, &InboxKeysAnswer{RepoId: inbox.RepoId, Inbox: inbox.Kind(), Keys: inbox.Keys, Notice: inbox.Notice(), Holds: inbox.Holds()})
+		answers = append(answers, &InboxKeysAnswer{RepoId: inbox.RepoId, Inbox: inbox.Kind(), Name: inbox.Name, Keys: inbox.Keys, Notice: inbox.Notice(), Holds: inbox.Holds()})
 	}
 	return answers
 }
