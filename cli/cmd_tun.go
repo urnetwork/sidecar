@@ -54,9 +54,10 @@ var errUrTunIpUnfiled = errors.New("this daemon files nothing for the network's 
 // A claim nobody confirmed: an address is a person's to choose, never an agent's (§17.4).
 var errUrTunIpPerson = errors.New("claiming an address takes your own ur tun ip command")
 
-// ur tun ip auto while §22.9's check has not passed.
-var errUrTunIpAuto = errors.New("ur tun ip auto waits for the check that no browser leaks an overlay address " +
-	"through WebRTC; claim one with ur tun ip <ip>")
+// ur tun ip auto, which §22.9's browsers check keeps off: run on 2026-12-27 with Chromium 149 on Linux, it found that a
+// page's WebRTC lists the address of every interface that is up, a tun's too.
+var errUrTunIpAuto = errors.New("ur tun ip auto is off, because a web page can read this address through WebRTC, at least " +
+	"in Chromium browsers; if you want one all the same, choose it with ur tun ip <ip>")
 
 func init() {
 	registerUrCommand(&urCommand{

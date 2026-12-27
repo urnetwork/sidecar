@@ -550,7 +550,7 @@ func TestUrDirectoryFlagsParse(t *testing.T) {
 		t.Fatalf("admin directory: %+v %v", admin, err)
 	}
 	// a socket's request refuses, filing nothing; the explicit kinds resolve with no listing
-	if _, err := (&urDirectoryRequestParams{Target: "sock:build/cache"}).Ask(nil, now); !errors.Is(err, sidecar.ErrDaemonDirectoryUnbuilt) {
+	if _, err := (&urDirectoryRequestParams{Target: "sock:build/cache"}).Ask(nil, now); !errors.Is(err, sidecar.ErrDirectorySocketKey) {
 		t.Fatalf("a socket request: %v", err)
 	}
 	ask, err := (&urDirectoryRequestParams{Target: "worker:" + repoId.String(), Ports: []uint32{8080}, Subject: "member"}).Ask(nil, now)

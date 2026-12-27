@@ -398,7 +398,7 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	savedLfsAgent := len(args) == 3 && args[1] == "lfs-agent" && strings.HasPrefix(args[2], "--repo=")
 	if base := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe"); base == urGitRemoteName && !savedLfsAgent {
 		if urGitRemoteEntry == nil {
-			fmt.Fprintln(self.stderr, "git-remote-ur: the git remote helper is not built yet")
+			fmt.Fprintln(self.stderr, "git-remote-ur: this ur was built without its git remote helper")
 			return urExitFailed
 		}
 		return urGitRemoteEntry(ctx, self, args[1:])
@@ -468,7 +468,7 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 // Parses args with command's usage and runs it.
 func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []string) int {
 	if command == nil {
-		fmt.Fprintln(self.stderr, "ur: that command is not built yet")
+		fmt.Fprintln(self.stderr, "ur: this ur was built without that command")
 		return urExitFailed
 	}
 	// The bare picker has no argument. The explicit --template=<name>
