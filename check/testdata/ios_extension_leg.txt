@@ -260,6 +260,7 @@ gkm_moved_ladder.go
 gkm_moved_peer.go
 gkm_moved_vouch.go
 gkm_paths.go
+gkm_pin_wait.go
 gkm_pinned_read.go
 gkm_pins.go
 gkm_recovery.go
