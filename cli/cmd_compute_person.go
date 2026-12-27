@@ -111,7 +111,7 @@ func (self *urComputePerson) checkout(ctx context.Context, cli *urCli, review *s
 		return nil, errors.New("the plan or its price changed since it was shown. Nothing was bought: run it again to see it as it is now")
 	}
 	var refused *sidecar.SidecarApiError
-	if err != nil && sent && self.sale.args.Tier != 0 && (!errors.As(err, &refused) || refused.Code == "") {
+	if err != nil && sent && self.sale.args.Tier != 0 && !self.sale.args.AtRenewal && (!errors.As(err, &refused) || refused.Code == "") {
 		// a plan in force is changed at once, on the card that pays for it
 		return nil, fmt.Errorf("the answer got lost. If you already pay for a plan by card, it may have changed and the card may have been charged: run `ur compute plan` to see it before you try again (%w)", err)
 	}

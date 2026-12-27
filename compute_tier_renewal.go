@@ -34,12 +34,9 @@ func (self *ComputePeriod) RenewsTier() string {
 	return self.Tier
 }
 
-// From when the next plan holds, zero where none waits: what api says, or the end of the month that was paid for.
-func (self *ComputePeriod) nextStart() time.Time {
-	if self == nil || self.NextTier == "" {
-		return time.Time{}
-	}
-	if 0 < self.NextStartMs {
+// When the plan that renews next begins: what api says of one that waits, or the end of the month that was paid for.
+func (self *ComputePeriod) RenewTime() time.Time {
+	if self.NextTier != "" && 0 < self.NextStartMs {
 		return time.UnixMilli(self.NextStartMs)
 	}
 	return time.UnixMilli(self.EndMs)
@@ -47,15 +44,14 @@ func (self *ComputePeriod) nextStart() time.Time {
 
 // The change that waits for the renewal, "Compute Mini starts on Jan 3, 2027", empty for none.
 func (self *ComputePeriod) NextLine() string {
-	start := self.nextStart()
-	next, ok := ComputeTier(0), false
-	if self != nil {
-		next, ok = ParseComputeTier(self.NextTier)
-	}
-	if !ok || start.IsZero() {
+	if self == nil || self.NextTier == "" || self.RenewsTier() != self.NextTier {
 		return ""
 	}
-	return next.Name() + " starts on " + computeDayText(start)
+	next, ok := ParseComputeTier(self.NextTier)
+	if !ok {
+		return ""
+	}
+	return next.Name() + " starts on " + computeDayText(self.RenewTime())
 }
 
 func computeDayText(at time.Time) string {
@@ -133,7 +129,7 @@ func (self *ComputeTierReview) AtRenewalLine() string {
 	if !self.AtRenewal || !ok {
 		return ""
 	}
-	day, price := computeDayText(time.UnixMilli(self.Current.EndMs)), ComputeMoneyText(self.MonthNanoUsd)+" a month"
+	day, price := computeDayText(self.Current.RenewTime()), ComputeMoneyText(self.MonthNanoUsd)+" a month"
 	switch next, _ := ParseComputeTier(self.Current.NextTier); {
 	case self.Keeps():
 		return current.Name() + " stays, at " + price + ", and renews on " + day + ". The change to " + next.Name() + " is taken back. Nothing is charged now."
@@ -151,7 +147,7 @@ func (self *ComputeTierReview) AtRenewalDoneLine(start time.Time) string {
 	if self.Tier.String() == self.Current.Tier {
 		line = self.Tier.Name() + " stays and renews on " + day + ". Nothing was charged."
 	}
-	if time.UnixMilli(self.Current.EndMs).Before(start.Add(-computeRenewalDayGap)) {
+	if self.Current.RenewTime().Before(start.Add(-computeRenewalDayGap)) {
 		line += " A renewal was already under way, so this holds from the one after it."
 	}
 	return line

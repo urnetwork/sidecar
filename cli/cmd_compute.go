@@ -4,6 +4,7 @@
 //  ur compute status   balance, reservations, expiry and purchase rights
 //  ur compute buy <usd> [--crypto <coin>] Stripe checkout or payment instructions
 //  ur compute plan [mini|pro|ultra] [--prices] the six plans and one price list
+//  ur compute plan <tier> --at-renewal, --keep another plan from the next renewal, and taking that back
 //  ur compute paygo   this month's meter, with its setup page
 //  ur compute paygo (on | off), ur compute billing   what a card pays by itself (cmd_compute_billing.go)
 //	ur compute redeem <code>                  a promotion code: confirmed on /dev/tty, a Confirm method, refused to a
@@ -142,7 +143,9 @@ func init() {
 		{words: []string{"status"}, usage: "  ur compute status [--json] [--network=<net>]", run: runUrComputeStatus},
 		{words: []string{"buy"}, usage: "  ur compute buy <usd> [--crypto=<coin>] [--network=<net>]\n" +
 			"  ur compute buy --tier=<tier> [--network=<net>]", run: runUrComputeBuy},
-		{words: []string{"plan"}, usage: "  ur compute plan [<tier>] [--prices] [--json] [--network=<net>]", run: runUrComputePlan},
+		{words: []string{"plan"}, usage: "  ur compute plan [<tier>] [--prices] [--json] [--network=<net>]\n" +
+			"  ur compute plan <tier> --at-renewal [--network=<net>]\n" +
+			"  ur compute plan --keep [--network=<net>]", run: runUrComputePlan},
 		{words: []string{"paygo"}, usage: "  ur compute paygo [--json] [--network=<net>]", run: runUrComputePaygo},
 		{words: []string{"redeem"}, usage: "  ur compute redeem <code> [--network=<net>]", run: runUrComputeRedeem},
 		{words: []string{"charges"}, usage: "  ur compute charges [--cursor=<cursor>] [--json] [--network=<net>]", run: runUrComputeCharges},
@@ -224,6 +227,12 @@ func urComputeRefusalFix(code string) string {
 		return "Not available yet."
 	case "agent_sales_closed":
 		return "Agents and other programs can't buy credit yet: for now it pays only for web search, whose terms a person has to accept. A person can buy it with ur compute buy"
+	case sidecar.ComputeRefusalPlanMoved:
+		return "the plan changed since it was shown, and nothing changed now. See it as it is: ur compute plan"
+	case sidecar.ComputeRefusalPlanInStore:
+		return "a store bills this plan: change it there"
+	case sidecar.ComputeRefusalPlanPayer:
+		return "another member's card pays for this plan, and only they can change it"
 	case "own_storage":
 		return "this network's settings and files are kept on your own devices, and a plan needs them with URnetwork. Whether they can move there: ur storage migrate"
 	case "code_unknown":
