@@ -30,10 +30,13 @@ func (self *testUrHarnessListTarget) harnessList(ctx context.Context, call *side
 	if self.devicesDeniedBy != "" {
 		return &sidecar.RemoteHarnessList{Harnesses: []*sidecar.RemoteHarnessListEntry{}, NotBuilt: []string{}, DevicesDeniedBy: self.devicesDeniedBy}, nil
 	}
+	work := sidecar.Id{1}
 	return &sidecar.RemoteHarnessList{Harnesses: []*sidecar.RemoteHarnessListEntry{{
 		RemoteHarnessView: sidecar.RemoteHarnessView{Id: "enclave:studio", Name: "studio", Kind: "enclave", State: "running", Reach: "allowed"},
-		Agents:            []sidecar.HarnessManageAgent{{Name: "work\x1b[2J", Model: "fixture/model"}},
-		Live:              request.Live,
+		Agents: []sidecar.HarnessManageAgent{{Name: "work\x1b[2J", Model: "fixture/model", Id: work, Status: sidecar.AgentStateIdle},
+			{Name: "helper", Model: "fixture/model", Id: sidecar.Id{2}, Parent: &work, Status: sidecar.AgentStateWorking},
+			{Name: "other", Model: "fixture/model", Id: sidecar.Id{3}, Status: sidecar.AgentStateIdle}},
+		Live: request.Live,
 	}}}, nil
 }
 
@@ -49,6 +52,11 @@ func TestUrHarnessListCurrentAndLive(t *testing.T) {
 	if request := <-target.requests; request != (urHarnessListRequest{Enclave: "studio"}) || strings.Contains(stdout.String(), "\x1b") || !strings.Contains(stdout.String(), "fixture/model") || !strings.Contains(stdout.String(), "local view") {
 		t.Fatal(request, stdout.String())
 	}
+	// a session is one line, with what the busiest of its agents does; a helper has none of its own
+	if shown := stdout.String(); !strings.Contains(shown, "local view  2 sessions\n") || strings.Count(shown, "\n  ") != 2 || strings.Contains(shown, "helper") ||
+		!strings.Contains(shown, `status "working"  2 agents  run`) || !strings.Contains(shown, `"other"  model "fixture/model"  status "idle"  1 agent  run`) {
+		t.Fatal(shown)
+	}
 	cli, stdout, stderr = newTestUrCli(daemon.socketPath)
 	if code := cli.main(t.Context(), []string{"ur", "harness", "ls", "--network=team", "--enclave=studio", "--live", "--json"}); code != urExitOk {
 		t.Fatal(code, stderr.String())
@@ -57,7 +65,7 @@ func TestUrHarnessListCurrentAndLive(t *testing.T) {
 		t.Fatal(request)
 	}
 	var result sidecar.RemoteHarnessList
-	if json.Unmarshal(stdout.Bytes(), &result) != nil || len(result.Harnesses) != 1 || !result.Harnesses[0].Live || len(result.Harnesses[0].Agents) != 1 || result.Harnesses[0].Agents[0].Name != "work\x1b[2J" {
+	if json.Unmarshal(stdout.Bytes(), &result) != nil || len(result.Harnesses) != 1 || !result.Harnesses[0].Live || len(result.Harnesses[0].Agents) != 3 || result.Harnesses[0].Agents[0].Name != "work\x1b[2J" {
 		t.Fatal(stdout.String())
 	}
 }
