@@ -63,6 +63,9 @@ func (self *storageMigrationRun) homeFetch(ctx context.Context) error {
 		home.Stage, home.Committed = StorageHomeStageArrive, true
 		return self.save()
 	}
+	if home.Enclave != nil {
+		return self.enclaveArrives(ctx)
+	}
 	for _, again := range []bool{false, true} {
 		for _, repo := range self.migration.Repos {
 			row := home.repo(repo.RepoId)
@@ -123,10 +126,13 @@ func (self *storageMigrationRun) homeFetchRepo(ctx context.Context, repo *Sideca
 // How much is copied between two records of a repo's progress.
 const storageHomeProgressByteCount = 32 << 20
 
-// Whether repo waits here, closed and proven, for the others.
+// Whether repo waits for the others: closed and proven, or, in an enclave, open there and still kept here.
 func (self *storageMigrationRun) homeHolds(repo *SidecarMigrationRepo) bool {
-	home := self.home()
-	return home != nil && home.Stage != StorageHomeStageClear && repo.Step == SidecarMigrationStepVerified
+	home, holds := self.home(), SidecarMigrationStepVerified
+	if self.homeKeeps() {
+		holds = SidecarMigrationStepActivated
+	}
+	return home != nil && home.Stage != StorageHomeStageClear && repo.Step == holds
 }
 
 // The step to verified: the copy's comparison, and for a move into a device's store the source's word on it.
@@ -163,7 +169,7 @@ func (self *storageMigrationRun) homeClears(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	for _, repo := range self.migration.Repos {
-		if repo.Finished() || repo.Step == SidecarMigrationStepVerified && home.repo(repo.RepoId).Proven {
+		if repo.Finished() || self.homeHolds(repo) && home.repo(repo.RepoId).Proven {
 			continue
 		}
 		return false, errors.Join(errStorageMigrateRetryPending, fmt.Errorf("%w: a repo at %q", ErrStorageMigrationState, repo.Step))
@@ -195,6 +201,9 @@ func (self *SidecarMigration) homeEnded(err error, save func() error) (bool, err
 	switch {
 	case self.removesStoreHere():
 		return false, nil
+	case errors.Is(err, errStorageEnclaveRestart):
+		// the runner says what it waits for
+		return true, errors.Join(err, save())
 	case errors.Is(err, ErrStorageMigrationHandoverRefused):
 		// the source goes on as before, and what was fetched stays for the person's next try
 		home.Stage, home.Committed = StorageHomeStageFetch, false

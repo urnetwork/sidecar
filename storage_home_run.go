@@ -159,7 +159,7 @@ func (self *StorageMoves) Cancel(ctx context.Context, migrationId Id, origin Sid
 // The next step of such a move, or what it waits for.
 func (self *StorageMoves) stepHome(job *storageMoveJob, engine *StorageMigrationEngine, migration *SidecarMigration) (wait StorageMoveWait, needNanoUsd int64, err error) {
 	// from the change-over on a connection that costs stops nothing: nobody could write for as long as it waited
-	files := !migration.Home.Committed && !migration.Home.Elsewhere || migration.Home.part() && !migration.partClosed()
+	files := !migration.Home.Committed && !migration.Home.Elsewhere && !migration.pushedInto().stopped() || migration.Home.part() && !migration.partClosed()
 	if files && self.waitsForUnmetered(job.migrationId) {
 		return StorageMoveWaitUnmetered, 0, nil
 	}

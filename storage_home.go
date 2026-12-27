@@ -77,6 +77,8 @@ type SidecarMigrationHome struct {
 	Elsewhere bool `json:"elsewhere,omitempty"`
 	// With Elsewhere, the log was read naming that device: a naming of another one since ends this move.
 	Named bool `json:"named,omitempty"`
+	// The enclave that the storage goes into (storage_push_enclave.go), nil for any other move.
+	Enclave *SidecarMigrationEnclave `json:"enclave,omitempty"`
 	// What this device fetched of each repo and what it proved, by repo.
 	Repos []*SidecarMigrationHomeRepo `json:"repos,omitempty"`
 }
@@ -105,6 +107,7 @@ func (self *SidecarMigrationHome) clone() *SidecarMigrationHome {
 		repoCopy := *repo
 		copied.Repos = append(copied.Repos, &repoCopy)
 	}
+	copied.Enclave = self.Enclave.clone()
 	return &copied
 }
 
@@ -143,7 +146,7 @@ func (self *SidecarMigration) HomeProgress() (repoCount int64, byteCount int64) 
 
 // Whether Cancel takes the move back with nothing changed for anybody.
 func (self *SidecarMigration) HomeCancels() bool {
-	return self.Home != nil && !self.Home.Committed && self.State != SidecarMigrationDone
+	return self.Home != nil && !self.Home.Committed && self.State != SidecarMigrationDone && !self.pushedInto().opens()
 }
 
 // Whether the person can still call the move off, whichever way it goes: one to our servers only while it waits for a
@@ -157,12 +160,14 @@ func (self *SidecarMigration) Cancels() bool {
 type StorageHomePlace struct {
 	// How the network's log names it.
 	sidecarId Id
-	ClientId  Id
-	Name      string
-	This      bool
-	Phone     bool
-	Browser   bool
-	Enclave   bool
+	// What an enclave's every start is admitted with, zero for any other device.
+	enclaveTagId Id
+	ClientId     Id
+	Name         string
+	This         bool
+	Phone        bool
+	Browser      bool
+	Enclave      bool
 	// The move makes it an admin of repos that only the person's other devices administer, for good. The person is told
 	// before the yes.
 	JoinsAdmins bool
@@ -237,5 +242,5 @@ func (self *SidecarMigration) home() bool {
 // Whether the source has stopped for everybody and this device alone can open it again: the run goes on after a failure
 // too, as it does for a repo that a move up has closed here (owner decision 1396).
 func (self *SidecarMigration) homeStopped() bool {
-	return self.home() && self.Home.Committed && !self.Home.Elsewhere && self.State != SidecarMigrationDone
+	return self.home() && (self.Home.Committed || self.pushedInto().stopped()) && !self.Home.Elsewhere && self.State != SidecarMigrationDone
 }

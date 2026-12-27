@@ -9,8 +9,9 @@
 //	device    the storage that a device of the network holds, into another one. The yes names that device in the log, and
 //	          the device named pulls the storage by itself, from the one that has it: it asks nobody again (takeNamed).
 //	          A record here says how far that is (goOnElsewhere)
-//	enclave   no place for it: an enclave of the network's own administers no folder, so it can't pull one, and a move
-//	          there would never begin. Only a network that has no holder yet names one (config_indexer.go)
+//	enclave   an enclave of the network's own administers no folder, so it can't pull one: the device that has the storage
+//	          brings it there (storage_push_enclave.go). It is a place on a device that has the enclave's cloud, since the
+//	          enclave restarts once on the way and a person confirms that there
 //	phone     an app's or a browser's role holds the network's store too where the person chose it: it answers the other
 //	          devices while its app is open (StorageStateRecord.StoreHere). No other way makes it a holder
 //	taken     before the change-over a move goes back with nothing lost (Cancel). The log goes on naming the device that
@@ -118,9 +119,12 @@ func (self *storageHomeMover) Look(ctx context.Context, direction StorageHomeDir
 		return nil, errors.Join(ErrStorageMoveAway, err)
 	}
 	for _, place := range look.Places {
-		held := repos
-		if !place.This {
-			if held, err = self.sidecar.storageWholeReposOf(standing.state, place.sidecarId); err != nil {
+		held, moverId := repos, place.sidecarId
+		if place.Enclave {
+			moverId = *standing.inUse.HolderId
+		}
+		if moverId != standing.identity.SidecarId {
+			if held, err = self.sidecar.storageWholeReposOf(standing.state, moverId); err != nil {
 				return nil, errors.Join(ErrStorageMoveAway, err)
 			}
 		}
@@ -232,7 +236,9 @@ func (self *storageHomeMover) places(ctx context.Context, standing *storageHomeS
 			continue
 		}
 		if _, enclave := ConfigRowEnclaveAdmission(row); enclave {
-			// it pulls nothing, so a move there would wait for a device that never begins it
+			if place := self.enclavePlace(ctx, standing, sidecarId, names[sidecarId]); place != nil {
+				places = append(places, place)
+			}
 			continue
 		}
 		place := &StorageHomePlace{sidecarId: sidecarId, ClientId: sidecarId, Name: names[sidecarId]}
@@ -311,6 +317,9 @@ func (self *storageHomeMover) Agree(ctx context.Context, look *StorageHomeLook, 
 		// an island that is given away is the network's store from the naming on, at the device that had it
 		source.Mode = StorageModeNetwork
 	}
+	if place.Enclave && self.sidecar.pushesFrom(source) {
+		return self.sidecar.beginStorePush(ctx, standing.engine, standing.state, standing.inUse, place.sidecarId, place.enclaveTagId, look.Repos)
+	}
 	if place.This {
 		if err := self.sidecar.takeStoreHere(standing.state, destination); err != nil {
 			return nil, err
@@ -325,6 +334,9 @@ func (self *storageHomeMover) Agree(ctx context.Context, look *StorageHomeLook, 
 	}
 	return standing.engine.beginWhole(migration.MigrationId, place.sidecarId, func(home *SidecarMigrationHome) {
 		home.Direction, home.Elsewhere = storageHomeDirectionTo(source, place.Enclave), !place.This
+		if place.Enclave {
+			home.Enclave = &SidecarMigrationEnclave{TagId: place.enclaveTagId, FirstId: place.sidecarId}
+		}
 	})
 }
 
@@ -459,6 +471,9 @@ func (self *storageHomeMover) named(ctx context.Context, migration *SidecarMigra
 // Looks how far the device is that makes the move: done once this device's clients use its store, and past the point where
 // it goes back once the source's log has stopped for it.
 func (self *storageHomeMover) goOnElsewhere(ctx context.Context, engine *StorageMigrationEngine, migration *SidecarMigration) error {
+	if migration.Home.Enclave != nil {
+		return self.goOnPushedElsewhere(ctx, engine, migration)
+	}
 	holderId := storageMigrateHolder(*migration.Destination)
 	if inUse, initialized := self.sidecar.storageJoinInUse(); initialized && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && *inUse.HolderId == holderId {
 		migration.State, migration.Home.Stage, migration.Home.Committed = SidecarMigrationDone, StorageHomeStageClear, true
@@ -520,11 +535,19 @@ func (self *storageHomeMover) Cancel(ctx context.Context, migrationId Id) error 
 	if !migration.HomeCancels() {
 		return ErrStorageHomeCommitted
 	}
+	if migration.Home.Enclave != nil {
+		if err := self.takeBackPush(ctx, engine, migration); err != nil {
+			return err
+		}
+	}
 	if !storageRefHosted(migration.Source) {
 		// the device that has the storage is its holder again by name, or the other one would go on
 		designation := &IndexerDesignation{SidecarId: storageMigrateHolder(migration.Source), home: true}
 		if err := self.sidecar.designateStoreHolder(ctx, designation, nil); err != nil && !errors.Is(err, ErrSidecarActPending) {
 			return err
+		} else if err != nil && migration.pushedInto() != nil {
+			// the log names the enclave until another admin has signed too: the record says that it is taken back, and goes then
+			return nil
 		}
 	}
 	if migration.Home.Elsewhere {
@@ -541,6 +564,10 @@ func (self *storageHomeMover) Cancel(ctx context.Context, migrationId Id) error 
 	}
 	if err := engine.cancelHome(client.args.Store, migrationId); err != nil {
 		return err
+	}
+	if migration.Home.Enclave != nil {
+		// the store was this device's all the time
+		return nil
 	}
 	// a device that gives the store back to the one that had it goes on using that one's
 	return self.sidecar.leaveStoreHere()

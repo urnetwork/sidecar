@@ -23,6 +23,10 @@ var (
 	// Whether a move into enclaveId's enclave stands and the old holder still has everything, so that a delete of the
 	// machine loses nothing of the network's.
 	enclaveStoreMoveWaits func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error)
+	// Whether the storage left enclaveId's enclave and a part of it is still on that disk alone: its log is at the new
+	// holder, and the rest is fetched from there. The enclave restarts then as any other, by the log that goes on, and a
+	// delete of the machine loses that part.
+	enclaveStoreLeaves func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error)
 	// Says that enclaveId's machine and its disk are deleted, so that its log can't go on there.
 	enclaveStoreGone func(ctx context.Context, sidecar *Sidecar, enclaveId Id) error
 )
@@ -32,10 +36,12 @@ var (
 	// Keeps the enclave's stack record on this device before the storage moves into it (CloudWizard.KeepEnclaveHolder).
 	KeepEnclaveHolder func(ctx context.Context, sidecar *Sidecar, stackId Id) error
 	// Starts the enclave again for its restart, in the background. The storage opens with the person's own unlock, which
-	// this never stands for: CloudWizard.EnclaveStore says when it waits for it.
+	// this never stands for: CloudWizard.EnclaveStore says when it waits for it. One that the storage leaves starts in the
+	// ordinary way, let in by the log at the new holder.
 	ReopenEnclaveStore func(ctx context.Context, sidecar *Sidecar, stackId Id) error
-	// The stack of enclaveId's enclave, false where this device can't see one of the person's.
-	enclaveHolderStackOf func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (Id, bool, error)
+	// The stack of the enclave whose every start is admitted with tagId (EnclaveIdTagAtom), which is all that a log says of
+	// it. False where this device can't see one of the person's.
+	enclaveHolderStackOf func(ctx context.Context, sidecar *Sidecar, tagId Id) (Id, bool, error)
 )
 
 // The standings that a reopening goes with: the store is this enclave's, or has arrived and waits for its one restart.

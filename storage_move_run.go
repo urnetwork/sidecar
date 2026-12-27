@@ -110,6 +110,8 @@ const (
 	// The person's answer about a device that was removed here and still stands in the network's list
 	// (StorageMoves.AnswerRemovedDevice).
 	StorageMoveWaitRemovedDevice StorageMoveWait = "removed_device"
+	// The person's yes to the one restart of the enclave that the storage goes into, on a device with its cloud.
+	StorageMoveWaitEnclaveRestart StorageMoveWait = "enclave_restart"
 )
 
 // Why a move to a Team's storage can't be made from this device now (StorageTeamLook.Blocked).
@@ -1440,6 +1442,8 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 		return StorageMoveWaitNone, 0, err
 	case errors.Is(err, ErrStorageMoveApproval):
 		return StorageMoveWaitApproval, 0, nil
+	case errors.Is(err, errStorageEnclaveRestart):
+		return StorageMoveWaitEnclaveRestart, 0, nil
 	case errors.Is(err, ErrStorageMoveUnpaid):
 		return StorageMoveWaitPayment, 0, nil
 	case errors.Is(err, ErrStorageDiskFull), errors.Is(err, syscall.ENOSPC):
