@@ -575,6 +575,41 @@ func TestLocalEvsTurnOnPassWaitsForAnUnsureClock(t *testing.T) {
 
 // A store at home that starts again while a version replaced just now waits for its readers has lost the pass queued for
 // it, and its purge's queue. The pass of its next open leaves that version too, and has one queued again.
+// A store held by an app closes at once though a file was replaced just now, on a clock nobody moves. The replaced version
+// is still there: the pass at the next open deletes it (TestLocalEvsPassesAgainAfterARestartInsideTheReadersAllowance).
+func TestLocalEvsClosesInsideTheReadersAllowance(t *testing.T) {
+	fixture := newPurgeFixture(t, nil)
+	host := fixture.host.ServiceHost()
+	host.Gates = sidecar.NewStorageGates(fixture.networkId, nil)
+	var err error
+	if host.Budget, err = NewLocalWriteOrder(fixture.clock, nil); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(fixture.ctx, host, nil, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+	id := fixture.segment("replaced", 10)
+	evs.purger.Certain(fixture.commit(checkTestPath("x"), fixture.clock.Now().Add(-time.Hour), [][]byte{id}, nil, nil))
+	if evs.purger.QueuedIdCount() != 1 {
+		t.Fatal("the replaced version isn't queued for its deletion")
+	}
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		evs.Drain()
+	}()
+	select {
+	case <-drained:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a store that closes waits for the readers' allowance")
+	}
+	if !fixture.segmentStored(id) {
+		t.Fatal("a store that closes deleted a version that a reader may still read")
+	}
+}
+
 func TestLocalEvsPassesAgainAfterARestartInsideTheReadersAllowance(t *testing.T) {
 	fixture := newEvacuateFixture(t, nil)
 	ref := newRecomputeRef(fixture)
