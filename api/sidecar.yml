@@ -893,6 +893,68 @@ paths:
         "503":
           description: Teams or the authorization log are not available.
 
+  /sidecar/directory-groups:
+    get:
+      tags:
+        - Devices
+      summary: The groups at the team's sign-in provider, for the devices that give or end a role by them
+      description: |
+        The groups that the team's identity provider told of, by its directory
+        sync or by people's own sign-ins, each with the members in it and
+        those who left it, in `group_id` order, at most `limit` (200 when
+        absent or larger) at a time: `more` says others follow, and `after`
+        reads from the last one. A person of a group who is no member of the
+        team is counted in `outside_count` and not named.
+
+        The server says what the provider told it and gives nobody a role by
+        it. Which role follows which group is in the team's signed access
+        policy, which the server doesn't read. A device of an Owner or Admin
+        gives a role after a person confirmed each member by name, and ends
+        one of somebody who left, by its own signature. So a breached server
+        can have a role ended that follows a group, and can't give one.
+
+        Only the current client token of a standing device of an Owner or
+        Admin reads it, and that of the sidecar that
+        `ServiceSettings.scim_signer` names, by the newest authorization log
+        rows. Every other credential is refused 403. No tier is asked. 503
+        while teams or the authorization log are not available.
+      operationId: sidecarDirectoryGroups
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: udid. The `group_id` to read after.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: The most groups to answer, at most 200.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SidecarDirectoryGroupsResult"
+        "400":
+          description: "`after` is not a group id, or `limit` is not a positive count."
+        "403":
+          description: |
+            The caller is not the current client of a standing device of an
+            Owner or Admin, nor of the sidecar `ServiceSettings.scim_signer`
+            names.
+
+            An agent key is refused with 403 too, with the plain text
+            message of `AgentKeyRefused`.
+        "503":
+          description: Teams or the authorization log are not available.
+
   /sidecar/push-token:
     post:
       tags:
@@ -16026,6 +16088,54 @@ components:
               create_time:
                 type: string
                 format: date-time
+        more:
+          type: boolean
+    SidecarDirectoryGroupsResult:
+      type: object
+      properties:
+        connected:
+          description: A provider or the directory sync is connected.
+          type: boolean
+        sync_on:
+          type: boolean
+        domain:
+          description: A domain that the team has proved, absent for none.
+          type: string
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              group_id:
+                description: udid
+                type: string
+              name:
+                description: As the provider calls it.
+                type: string
+              source:
+                description: sync or sign_in.
+                type: string
+              outside_count:
+                description: How many of its people are no members of the team.
+                type: integer
+                format: int64
+              people:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    member_id:
+                      description: udid
+                      type: string
+                    email:
+                      type: string
+                    in:
+                      description: false for a member who left the group.
+                      type: boolean
+                    since_millis:
+                      description: When the provider said so, ms since the epoch.
+                      type: integer
+                      format: int64
         more:
           type: boolean
     SidecarWaitingRefuseArgs:
