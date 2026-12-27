@@ -4,7 +4,7 @@ Decision 1423: a person who has only one of our apps can use all of Sidecar from
 
 **A row** is one thing that a person or their agent does. *Design* names the rows of DESIGN-UI.md that show it, *Cases* those of INTEGRATION.md. *Pages* are the sdk's Open...ViewController, *Kinds* the numbers of sidecar_gate.go's actions that a person approves, *Settings* the rows of Account and Settings.
 
-**Journeys** are the TestJourney functions in sdk/cgo/alone that prove the row, without "TestJourney". Each runs in all seven apps: iPhone and iPad, Android, the browser, Windows, Linux, Mac and `ur`, with the real sdk and core against our own server's code. An empty cell is a row that nothing proves. A journey stands here only for what it really does: a page that opens isn't yet the thing done on it, and a "no, because" isn't the thing either.
+**Journeys** are the TestJourney functions in sdk/cgo/alone that prove the row, without "TestJourney". Each runs as all nine builds that people get: iPhone and iPad, Android from our own site and from Google Play, the browser, Windows, Linux, the Mac from our own site and from the App Store, and `ur`. It has the real sdk and core, opened with that app's own settings, against our own server's code; no app's screens are in it. An empty cell is a row that nothing proves. A journey stands here only for what it really does: a page that opens isn't yet the thing done on it, and a "no, because" isn't the thing either.
 
 An app that can't do a row stays red. "Can't" needs the design's sentence or the platform's own documentation, quoted under "Why an app can't". It frees the app of the button alone: the row's journey still passes in that app, and shows there what the person has instead, the same thing on their computer or a plain word.
 
@@ -28,7 +28,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 |---|---|---|---|---|---|---|---|
 | device-in | Let a second device of one's own in, by the number that both show | TM3 | START-2 | WaitingDevices TeamWaiting Waiting Approvals OtherDevices |  | other_devices | LetsASecondDeviceIn LetsNobodyInWithoutTheComputersUnlock |
 | device-refuse | Turn a strange device away | TM3 | START-2 | WaitingDevices Approvals |  |  | TurnsAStrangeDeviceAway |
-| limit-devices | Be told how many devices the plan connects at once, and what helps, where one more is refused |  | START-2 | SidecarShell |  |  | IsToldTheLimitOfDevices |
+| limit-devices | Be told how many devices the plan connects at once, and what helps, where one more is refused |  | START-2 | SidecarShell |  |  | IsToldTheLimitOfDevices ReachesTheStorageAtTheLimitOfDevices |
 | device-remove | Remove a lost or stolen device | D2 | START-4 | OtherDevices ManageDevices |  | other_devices | RemovesADevice |
 | device-settings | Keep what a removed device had set, or confirm it afterwards: a limit that it set holds until then |  | START-4 | SettingsToConfirm OtherDevices |  | other_devices | KeepsWhatARemovedDeviceSet ConfirmsWhatARemovedDeviceSet |
 | words-back | Lose the only device, and come back with the 12 words alone |  | START-5 | SetUp Waiting |  |  | ComesBackWithTheWords |
