@@ -25,7 +25,7 @@ import (
 
 var errUrMailSpamAnswer = errors.New("the daemon did not answer: ur mail spam shows what is chosen")
 
-// What a report sends, as every app says it (mail_report_notice in the localizations).
+// What a report sends, as every app says it (burner_spam_report_notice in the localizations).
 const urMailSpamReportWords = "When you report spam that was sent through URnetwork, this device sends URnetwork the message's headers, never its text or attachments. Headers name the sender, the subject, your address and the servers the message passed through. URnetwork uses them only to find the network that sent the message, then deletes them, your address included. The report is not linked to your account."
 
 // The same of a report to the sender's provider.

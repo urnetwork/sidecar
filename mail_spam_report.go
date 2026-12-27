@@ -147,11 +147,14 @@ func (self *MailClient) reportSpam(ctx context.Context) (time.Duration, error) {
 			return 0, err
 		}
 		for _, entry := range page.Entries {
-			if entry.Entry == nil || entry.Waiting || entry.Flags == nil || !entry.Flags.VerdictSpam {
+			if entry.Entry == nil || entry.Waiting {
 				continue
 			}
 			if entry.Entry.GetTime() < cutoff {
 				return wait, nil
+			}
+			if entry.Flags == nil || !entry.Flags.VerdictSpam {
+				continue
 			}
 			said := int64(entry.Flags.VerdictSpamTimeMillis)
 			mayReport := reports && choice.ReportsSince <= said && !entry.Flags.HasLabel(MailLabelSpamReported)
