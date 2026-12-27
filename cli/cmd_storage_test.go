@@ -276,10 +276,8 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		t.Errorf("this device's network store: %q", this)
 	}
 	// a device that goes on with its own storage says so here and in ur status, whatever its network's storage is
-	for apart, want := range map[string]string{
-		sidecar.StorageApartKeeps:   "This device keeps its own storage. Its files can't move to your network's storage yet, so your other devices don't show them.",
-		sidecar.StorageApartOutside: "This device keeps its own storage. It can't join your network's storage yet, so your other devices don't show what you save here.",
-	} {
+	want := "This device keeps its own storage, so your other devices don't show its files. To bring them in: ur storage join"
+	for _, apart := range []string{sidecar.StorageApartKeeps, sidecar.StorageApartOutside} {
 		for _, mode := range []string{"island", "hosted"} {
 			state := &sidecar.DaemonStorageState{Mode: mode, HolderThis: mode == "island", Apart: apart}
 			if lines := urStorageStatusLines(state); !slices.Contains(lines, "apart:      "+want) {
