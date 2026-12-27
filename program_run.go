@@ -66,42 +66,8 @@ const (
 	ProgramRunRefusedBudget = "budget_limit"
 )
 
-// A run in an enclave's Harness (§29.12, `ur program run --enclave`): PROG-M14-01's.
-var ErrProgramRunNotBuilt = errors.New("not_built: running a program in an enclave is not built in this release")
-
 // The first prompt of a run whose program asks for no input: the entry agent's instructions say what to do.
 const programRunStartText = "Run the program as your instructions describe."
-
-// A run refused before any agent started: the agent of the manifest, or the input, it names, its code and why.
-type ProgramRunRefusedError struct {
-	// The manifest's agent the refusal names, "" for none.
-	Agent string `json:"agent,omitempty"`
-	// The input the refusal names, "" for none.
-	Input   string `json:"input,omitempty"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	// disclosure_required's disclosure and version.
-	DisclosureId      string `json:"disclosure_id,omitempty"`
-	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
-	// The refusal under it, where one is: the router's *InferError, the tool set's error.
-	Err error `json:"-"`
-}
-
-// The code, what it names and why.
-func (self *ProgramRunRefusedError) Error() string {
-	switch {
-	case self.Agent != "":
-		return fmt.Sprintf("%s: agent %s: %s", self.Code, self.Agent, self.Message)
-	case self.Input != "":
-		return fmt.Sprintf("%s: input %s: %s", self.Code, self.Input, self.Message)
-	}
-	return fmt.Sprintf("%s: %s", self.Code, self.Message)
-}
-
-// The refusal under it.
-func (self *ProgramRunRefusedError) Unwrap() error {
-	return self.Err
-}
 
 // What a run starts with.
 type ProgramRunArgs struct {
@@ -166,7 +132,7 @@ type ProgramRunCeilings struct {
 	MonthNanoUsd uint64
 }
 
-// Only the verified native transport can open a named remote entry.
+// Only a verified management link can open a named remote entry.
 type programEnclaveLauncher interface {
 	runProgramInEnclave(context.Context, *ProgramVersion, *ProgramRunArgs) (*ProgramRunResult, error)
 	// A person's Run of a template they installed, in the enclave its schedule names.
@@ -214,7 +180,7 @@ func (self *ProgramRun) Start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	result, err := self.start(ctx, args)
 	if err != nil {
 		var refused *ProgramRunRefusedError
-		if errors.As(err, &refused) || errors.Is(err, ErrProgramRunNotBuilt) {
+		if errors.As(err, &refused) {
 			self.log.Event(SupportLogCodeProgramsRunRefused)
 		}
 		return nil, err
@@ -237,7 +203,7 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		return nil, fmt.Errorf("%w: a manual deadline cannot be sent to an enclave", ErrProgramInvalid)
 	}
 	if args.Enclave != "" && self.sources.enclave == nil {
-		return nil, ErrProgramRunNotBuilt
+		return nil, programRunNoPlace(args.Enclave)
 	}
 	version, err := self.sources.Program(ctx, args.Program)
 	if err != nil {
@@ -247,8 +213,8 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		return nil, ErrProgramNotFound
 	}
 	program := version.Program
-	if program.Kind == ProgramKindImport {
-		return nil, ErrProgramRunNotBuilt
+	if err := programImportRunRefusal(program); err != nil {
+		return nil, err
 	}
 	if program.Kind == ProgramKindTemplate || program.Template != nil {
 		// A template uses the checked worktree and a fresh signed runner
@@ -259,7 +225,8 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		if self.sources.enclave == nil || origin != nil || args.recheck != nil || len(args.Inputs) != 0 || !args.Deadline.IsZero() {
 			return nil, ErrProgramTemplateUnavailable
 		}
-		return self.sources.enclave.runTemplateInEnclave(ctx, version, args)
+		result, err := self.sources.enclave.runTemplateInEnclave(ctx, version, args)
+		return result, programTemplateRunRefusal(err)
 	}
 	if err := checkProgramPlans(program); err != nil {
 		return nil, err
@@ -300,10 +267,11 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		for _, agent := range program.Agents {
 			if agent.Spec.Profile != "" && agent.Spec.Profile != HarnessProfileEnclave {
 				return nil, &ProgramRunRefusedError{Agent: agent.Spec.Name, Code: ProgramRunRefusedProfile,
-					Message: "a local profile cannot run on the selected enclave"}
+					Place: args.Enclave, Message: "a local profile cannot run on the selected enclave"}
 			}
 		}
-		return self.sources.enclave.runProgramInEnclave(ctx, version, args)
+		result, err := self.sources.enclave.runProgramInEnclave(ctx, version, args)
+		return result, programRunPlaceRefusal(args.Enclave, err)
 	}
 	harness, err := self.sources.Harness()
 	if err != nil {
@@ -494,7 +462,7 @@ func (self *ProgramRun) check(ctx context.Context, harness *Harness, program *Pr
 // any other error is this Harness's own (no skill, closed).
 func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSpec) error {
 	refuse := func(code string, message string, err error) *ProgramRunRefusedError {
-		return &ProgramRunRefusedError{Agent: spec.Name, Code: code, Message: message, Err: err}
+		return &ProgramRunRefusedError{Agent: spec.Name, Model: spec.Model, Code: code, Message: message, Err: err}
 	}
 	// The same profile check governs the entry and each prospective child.
 	// An empty profile takes the receiving Harness's own environment.

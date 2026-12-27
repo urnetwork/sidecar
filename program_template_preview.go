@@ -162,10 +162,6 @@ type ProgramTemplatePreview struct {
 // Missing provider evidence must never turn into a local shell or a guessed host.
 var ErrProgramTemplateUnavailable = errors.New("template repository or agents' enclave unavailable")
 
-// A model that drafts changes, or that writes a first skill for a library, was asked for while ProgramSettings.EvalDrafts
-// is off. The template installs and measures without one.
-var ErrProgramTemplateDraftsNotYet = errors.New("this version of Sidecar can't have a model draft changes or teach it a library yet: choose no model for drafts (leave out --drafts and --teach)")
-
 // The CI gate waits for the jobs of the repository's own workflow, which a phone app doesn't read (§15.3).
 var ErrProgramTemplateComputer = errors.New("this repository has workflows of its own, which the CI gate goes into: set it up on a computer")
 

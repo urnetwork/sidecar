@@ -73,11 +73,16 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if enclave != "" && !deadline.IsZero() {
 		return fmt.Errorf("%w: --deadline cannot be sent to an enclave", sidecar.ErrProgramInvalid)
 	}
-	// Check the same inputs for both entries. A remote run names the enclave at confirmation.
+	// Check the same inputs for both entries. A remote run names the enclave at confirmation. An import says where it is
+	// talked to before anything is asked.
 	page := &sidecar.ProgramPage{}
 	show := &sidecar.DaemonProgramParams{Network: network, Program: id.String()}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramShow, show, false, page); err != nil {
 		return err
+	}
+	if page.Import != "" {
+		return urProgramRunRefusal(&sidecar.ProgramRunRefusedError{Code: sidecar.ProgramRunRefusedImport, Import: page.Import,
+			Message: "a skill's import has no ordinary run"}, id)
 	}
 	if inputs, err = urProgramRunInputs(cli, page.Inputs, inputs); err != nil {
 		return err
@@ -99,7 +104,7 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 		done, err = callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramRun, params, fmt.Sprintf("Run program %s?", id), result)
 	}
 	if err != nil {
-		return err
+		return urProgramRunRefusal(err, id)
 	}
 	if !done {
 		cli.printf("Nothing started.\n")

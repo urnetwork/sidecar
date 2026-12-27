@@ -280,7 +280,7 @@ func TestProgramListScheduledPausedFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(view.Scheduled) != 0 || !slices.Contains(view.Unavailable, ProgramListUnavailable{Source: "schedules", Reason: "not_built"}) {
+	if len(view.Scheduled) != 0 || !slices.Contains(view.Unavailable, ProgramListUnavailable{Source: "schedules", Reason: "unavailable"}) {
 		t.Fatalf("unbuilt schedules: %+v", view)
 	}
 	world.schedules = []*ProgramListSchedule{
@@ -605,7 +605,7 @@ func TestProgramListNamesUnavailableSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ProgramListUnavailable{
-		{Source: "agents", Reason: "unavailable"}, {Source: "schedules", Reason: "not_built"},
+		{Source: "agents", Reason: "unavailable"}, {Source: "schedules", Reason: "unavailable"},
 	}
 	if !slices.Equal(view.Unavailable, want) || len(view.All) != 1 {
 		t.Fatalf("unavailable = %+v", view.Unavailable)
