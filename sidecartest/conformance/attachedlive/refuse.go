@@ -96,7 +96,7 @@ func (self *check) refusals(ctx context.Context) error {
 	self.saw("refused, wrong executable: the same harness under another program's name did a turn, and the phone was offered nothing")
 
 	self.computer.stop()
-	if err := self.computer.install(self.config.UrReleased); err != nil {
+	if err := self.computer.install(self.config.UrOpen); err != nil {
 		return err
 	}
 	if err := self.computer.start(ctx); err != nil {
@@ -106,8 +106,8 @@ func (self *check) refusals(ctx context.Context) error {
 		return err
 	}
 	if err := self.neverOffered(ctx, self.request.Harness); err != nil {
-		return fmt.Errorf("the released list: %w", err)
+		return fmt.Errorf("the open list: %w", err)
 	}
-	self.saw("refused, the commit's own list: with ur as the commit has it, every row open, the pinned harness did a turn, and the phone was offered nothing")
+	self.saw("refused, the commit's own list: with every row open, as the commit has them, the pinned harness did a turn, and the phone was offered nothing")
 	return nil
 }

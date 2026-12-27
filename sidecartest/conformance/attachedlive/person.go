@@ -19,6 +19,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -153,25 +155,33 @@ type computer struct {
 	home        string
 	environment []string
 	ur          string
+	socketPath  string
 	daemon      *exec.Cmd
 	ended       chan struct{}
 	unlock      string
 }
 
-const urInstance = "check"
-
-// A copy of the ur at program is what this computer runs, so that it can be another one later at the same place.
-func newComputer(name string, directory string, program string, trust string, unlock string) (*computer, error) {
+// A copy of the ur at program is what this computer runs, so that it can be another one later at the same place. The computer with
+// the harness has the places that a login gives a person and nothing set beside them, since Codex starts ur's MCP server without
+// most of its own environment. The other one stands beside it under the same Linux user, so it has places of its own.
+func newComputer(name string, directory string, program string, trust string, unlock string, beside bool) (*computer, error) {
 	home := filepath.Join(directory, name)
 	for _, folder := range []string{home, filepath.Join(home, "bin"), filepath.Join(home, "tmp")} {
 		if err := os.Mkdir(folder, 0o700); err != nil {
 			return nil, err
 		}
 	}
-	made := &computer{name: name, home: home, ur: filepath.Join(home, "bin", "ur"), unlock: unlock,
+	instance, err := sidecar.SidecarInstanceName("")
+	if err != nil {
+		return nil, err
+	}
+	runtime := fmt.Sprintf("/run/user/%d", os.Getuid())
+	if beside {
+		runtime = home
+	}
+	made := &computer{name: name, home: home, ur: filepath.Join(home, "bin", "ur"), unlock: unlock, socketPath: filepath.Join(runtime, "ur", instance+".sock"),
 		environment: []string{"HOME=" + home, "TMPDIR=" + filepath.Join(home, "tmp"), "PATH=" + filepath.Join(home, "bin") + ":/usr/bin:/bin", "LANG=C.UTF-8", "TERM=xterm-256color",
-			"XDG_RUNTIME_DIR=" + home, "XDG_STATE_HOME=" + home, "XDG_CONFIG_HOME=" + home, "XDG_CACHE_HOME=" + home,
-			"UR_INSTANCE=" + urInstance, "URNETWORK_CONNECT_EXTRA_ROOT_CA_FILE=" + trust, "SSL_CERT_FILE=" + trust}}
+			"XDG_RUNTIME_DIR=" + runtime, "URNETWORK_CONNECT_EXTRA_ROOT_CA_FILE=" + trust, "SSL_CERT_FILE=" + trust}}
 	return made, made.install(program)
 }
 
@@ -216,6 +226,31 @@ func (self *computer) stop() {
 	self.daemon = nil
 }
 
+// The processes that run with this computer's home, whoever started them.
+func (self *computer) processes() []int {
+	found := []int{}
+	entries, _ := os.ReadDir("/proc")
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		environment, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "environ"))
+		if err == nil && slices.Contains(strings.Split(string(environment), "\x00"), "HOME="+self.home) {
+			found = append(found, pid)
+		}
+	}
+	return found
+}
+
+// Ends the daemon, and what a harness left running behind its window.
+func (self *computer) close() {
+	self.stop()
+	for _, pid := range self.processes() {
+		syscall.Kill(pid, syscall.SIGKILL)
+	}
+}
+
 // One ur command, answered at its terminal.
 func (self *computer) run(ctx context.Context, answers []typed, args ...string) (string, error) {
 	return answer(ctx, self.home, self.environment, answers, self.ur, args...)
@@ -234,7 +269,7 @@ type urStatus struct {
 func (self *computer) status(ctx context.Context) (*urStatus, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	client, err := sidecar.DialDaemon(ctx, filepath.Join(self.home, "ur", urInstance+".sock"), &sidecar.DaemonHello{
+	client, err := sidecar.DialDaemon(ctx, self.socketPath, &sidecar.DaemonHello{
 		UrLocal: 1, Version: sidecar.Version, Mode: sidecar.DaemonModeControl, Pid: int64(os.Getpid()), Cwd: self.home,
 	})
 	if err != nil {

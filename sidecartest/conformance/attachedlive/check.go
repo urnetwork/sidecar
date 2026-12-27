@@ -49,13 +49,12 @@ type checkTranscript struct {
 
 // Beside this program, since the test gives it an empty environment.
 type checkConfig struct {
-	// ur with the one row as passed, and ur as the release has it
-	Ur         string `json:"ur"`
-	UrReleased string `json:"ur_released"`
-	World      string `json:"world"`
-	Trust      string `json:"trust"`
-	Unlock     string `json:"unlock"`
-	Report     string `json:"report"`
+	// ur with the one row as passed, and ur with every row open, as the commit has them
+	Ur     string `json:"ur"`
+	UrOpen string `json:"ur_open"`
+	World  string `json:"world"`
+	Unlock string `json:"unlock"`
+	Report string `json:"report"`
 }
 
 const (
@@ -194,20 +193,20 @@ func (self *check) run(ctx context.Context, home string) (*checkTranscript, erro
 		return nil, fmt.Errorf("the sign-up: %w", err)
 	}
 
-	if self.phone, err = newComputer("phone", home, self.config.Ur, self.config.Trust, self.config.Unlock); err != nil {
+	if self.phone, err = newComputer("phone", home, self.config.Ur, at.CaFile, self.config.Unlock, true); err != nil {
 		return nil, err
 	}
-	defer self.phone.stop()
+	defer self.phone.close()
 	if err := self.phone.join(ctx, self.person); err != nil {
 		return nil, err
 	}
 	if err := self.phone.awaitOnline(ctx); err != nil {
 		return nil, err
 	}
-	if self.computer, err = newComputer("computer", home, self.config.Ur, self.config.Trust, self.config.Unlock); err != nil {
+	if self.computer, err = newComputer("computer", home, self.config.Ur, at.CaFile, self.config.Unlock, false); err != nil {
 		return nil, err
 	}
-	defer self.computer.stop()
+	defer self.computer.close()
 	if err := self.computer.join(ctx, self.person); err != nil {
 		return nil, err
 	}
@@ -254,6 +253,11 @@ func (self *check) deliver(ctx context.Context) ([]*checkObservation, error) {
 		return nil, err
 	}
 	self.saw("ready: session %s of the harness is open, the person's own message is with its model, and the model works on it", opened.session)
+	running, err := self.runningImages(self.request.Image)
+	if err != nil {
+		return nil, err
+	}
+	self.saw("the pinned program is what runs: %d of its processes, each with that sha256", running)
 
 	asked, shown := time.Now(), ""
 	if err := until(ctx, waitTimeout, "offer of the session on the phone", func() (offered bool, err error) {
@@ -355,6 +359,27 @@ func (self *check) deliver(ctx context.Context) ([]*checkObservation, error) {
 		{Event: "submitted", Session: opened.session, Operation: "Stop", Marker: marker},
 		{Event: "received", Session: opened.session, Marker: marker},
 	}, nil
+}
+
+// How many processes of the harness run on the computer. Each must be the program with this digest: Codex keeps its sessions in a
+// process of its own, which it starts from a copy.
+func (self *check) runningImages(image string) (int, error) {
+	running := 0
+	for _, pid := range self.computer.processes() {
+		program, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+		if err != nil || filepath.Base(program) != filepath.Base(self.request.Harness) {
+			continue
+		}
+		digest, err := digestOf(fmt.Sprintf("/proc/%d/exe", pid))
+		if err != nil || digest != image {
+			return 0, fmt.Errorf("the harness runs %s with the digest %s (%v)", program, digest, err)
+		}
+		running++
+	}
+	if running == 0 {
+		return 0, errors.New("no process of the harness runs")
+	}
+	return running, nil
 }
 
 // Waits until text is with the model, and learns there which session the window holds. It is another one than not.

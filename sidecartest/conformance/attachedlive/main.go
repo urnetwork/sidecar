@@ -29,17 +29,11 @@ func randomText(length int) string {
 }
 
 func main() {
-	front := flag.String("front", "", "stand for the release's hosts at this address: <the test server's list of hosts> <its certificates> <file for the certificates to trust>")
 	names := flag.Bool("names", false, "stand for the internet's name servers at these addresses, with what /etc/hosts says")
 	flag.Parse()
 	var err error
 	if *names {
 		err = serveNames(flag.Args())
-	} else if *front != "" {
-		var hosts map[string]string
-		if hosts, err = frontHosts(flag.Arg(0)); err == nil {
-			err = serveFront(*front, hosts, flag.Arg(1), flag.Arg(2))
-		}
 	} else {
 		err = drive()
 	}
