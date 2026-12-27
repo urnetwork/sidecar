@@ -64,8 +64,11 @@ func (self *Sidecar) StorageStaysDeleteTime(source StorageStoreRef) *time.Time {
 	return &deleteTime
 }
 
-// The other member whose own device moves the repo of row, nil for one that sidecarId's person may answer for: their own,
-// the network's, and one that nobody's device administers any more.
+// The member who alone may have the repo of row moved, where that isn't sidecarId's person: nil for one that this person
+// answers for, which is their own by its owner or by a device of theirs that administers it, and for the network's. Where no
+// standing device of a person's administers it, the devices that did say whose it is, parked and removed ones among them,
+// and a repo that another member had a part in stays that one's: but for the Team's own mail (storageTeamMail), which would
+// stay for everybody. The zero id is nobody known: only a machine administers it.
 func storageRepoStays(state *ConfigState, row *protocol.AclRepo, sidecarId Id) *Id {
 	thisId, member := configRowMember(state.SidecarRow(sidecarId))
 	if !member || row == nil {
@@ -91,7 +94,38 @@ func storageRepoStays(state *ConfigState, row *protocol.AclRepo, sidecarId Id) *
 			otherId = &memberId
 		}
 	}
-	return otherId
+	if otherId != nil {
+		return otherId
+	}
+	if storageTeamMail(row) {
+		return nil
+	}
+	own := false
+	for _, admin := range slices.Backward(row.GetAdmins()) {
+		adminId, err := IdFromBytes(admin.GetSidecarId())
+		if err != nil || !AclRepoAdminStands(admin) {
+			continue
+		}
+		switch memberId, member := configRowMember(state.SidecarRow(adminId)); {
+		case !member:
+		case memberId != thisId:
+			return &memberId
+		default:
+			own = true
+		}
+	}
+	if own {
+		return nil
+	}
+	return &Id{}
+}
+
+// Whether the repo of row is the whole network's by what it is: its mail settings, its admin inbox or its Team inbox. A
+// removal hands them to nobody, the log takes another Owner's or Admin's device as an admin of them, and there is one of
+// each, so a new one can't be made in its place. A group's inbox is its members'.
+func storageTeamMail(row *protocol.AclRepo) bool {
+	return row.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG && !aclRepoRowOwnerBound(row) || AclRepoIsTeamInbox(row) ||
+		AclRepoIsInbox(row) && row.GetInbox() == protocol.RepoInbox_REPO_INBOX_ADMIN
 }
 
 // The members whose standing devices administer the repo of row, in the rows' order.
@@ -130,7 +164,7 @@ func (self *Sidecar) storageStays(state *ConfigState, repos []*SidecarMigrationR
 			continue
 		}
 		who := StorageStaysMember{MemberId: *repo.Stays, Name: names[*repo.Stays]}
-		if who.MemberId == thisId {
+		if who.MemberId == thisId && thisId != (Id{}) {
 			who.Device, who.Name = true, ""
 			if repo.AdminDeviceId != nil {
 				who.Name = devices[*repo.AdminDeviceId]

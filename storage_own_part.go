@@ -166,60 +166,36 @@ func (self *SidecarMigrationRepo) partClosed() bool {
 	return false
 }
 
-// Ends a part that can't go on: the network's storage went elsewhere, or it failed with nothing closed, and a later look
-// finds what is left. Any other is the runner's.
+// Ends a part that can't go on: the network's storage went elsewhere, it failed with nothing closed, or its repos go back. A
+// later look finds what is left. Any other is the runner's.
 func (self *Sidecar) settlePart(ctx context.Context, engine *StorageMigrationEngine, part *SidecarMigration, inUse StorageStoreRef) error {
-	if storageSameStore(inUse, *part.Destination) && (part.State != SidecarMigrationFailed || part.partClosed()) {
+	goesOn := part.State != SidecarMigrationFailed || part.partClosed() && !part.Home.GivesBack
+	if storageSameStore(inUse, *part.Destination) && goesOn {
 		return nil
 	}
-	release, err := engine.claimRun(part.MigrationId)
-	if err != nil {
-		// it runs at this moment, and stops by itself where it can't go on
-		return err
-	}
-	defer release()
-	if part, err = engine.Get(part.MigrationId); err != nil || part.State == SidecarMigrationDone {
-		return err
-	}
-	for _, repo := range part.Repos {
-		if !repo.partClosed() {
-			continue
-		}
-		if err := self.openPartAgain(ctx, part, repo.RepoId); err != nil {
-			return err
-		}
-	}
-	for _, repo := range part.Repos {
-		store, err := evsMigrationMirrorStore(self.EvsClient().args.Store, repo.RepoId, part.MigrationId)
+	stores := &StoragePartStores{}
+	for _, each := range []struct {
+		client **EvsClient
+		store  StorageStoreRef
+	}{{&stores.From, part.Source}, {&stores.To, *part.Destination}, {&stores.InUse, inUse}} {
+		client, err := self.storageMigrationClient(ctx, each.store)
 		if err != nil {
 			return err
 		}
-		if err := store.Forget(); err != nil {
-			return err
-		}
+		*each.client = client
 	}
-	return engine.forget(part.MigrationId)
-}
-
-// Has the repo in use at one place again: freed at its source where the other store opened it, and else open at its
-// source. Neither before the other store has said which.
-func (self *Sidecar) openPartAgain(ctx context.Context, part *SidecarMigration, repoId Id) error {
-	from, err := self.storageMigrationClient(ctx, part.Source)
+	state, err := self.verifiedConfigState()
 	if err != nil {
 		return err
 	}
-	to, err := self.storageMigrationClient(ctx, *part.Destination)
+	acl, err := state.Acl()
 	if err != nil {
 		return err
 	}
-	there, err := to.Repo(repoId).object(ctx)
-	switch {
-	case storageUpgradeGone(err) || err == nil && there.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE:
-		return storageMigrateMove(ctx, from, part.MigrationId, repoId, protocol.EvsRepoState_EVS_REPO_MOVED, storageMigrateStoreMode(part.Destination.Mode))
-	case err != nil:
-		return err
-	}
-	return storageMigrateMove(ctx, from, part.MigrationId, repoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED)
+	return engine.SettlePart(ctx, self.EvsClient().args.Store, part.MigrationId, stores, func(repoId Id) bool {
+		row := acl.Repo(repoId)
+		return row != nil && aclRepoRowStands(row)
+	})
 }
 
 // The part of the move from left to inUse that is this device's; nil for none now. settled says that
@@ -253,49 +229,18 @@ func (self *Sidecar) lookForPart(ctx context.Context, engine *StorageMigrationEn
 	if err != nil {
 		return nil, false, err
 	}
-	repos := []*SidecarMigrationRepo{}
-	settled = !wait
-	for _, repo := range mine {
-		there, err := to.Repo(repo.RepoId).object(ctx)
-		if err != nil && !storageUpgradeGone(err) {
-			return nil, false, err
-		}
-		if there.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE || there.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING {
-			continue
-		}
-		here, err := from.Repo(repo.RepoId).object(ctx)
-		if storageUpgradeGone(err) {
-			continue
-		}
-		if err != nil {
-			if ctx.Err() != nil || StoreUnanswered(err) {
-				return nil, false, err
-			}
-			// that store's log says nothing of this device's right: another device of the person's brings it
-			settled = false
-			continue
-		}
-		switch here.GetState() {
-		case protocol.EvsRepoState_EVS_REPO_ACTIVE:
-			settled = false
-			repos = append(repos, repo)
-		case protocol.EvsRepoState_EVS_REPO_MOVING:
-			settled = false
-			heldId, err := IdFromBytes(here.GetMigrationId())
-			if err != nil || len(repos) != 0 || self.clock.Now().Sub(time.UnixMilli(here.GetStateMs())) < storagePartLeftTime {
-				continue
-			}
-			if _, err := engine.Get(heldId); err == nil {
-				continue
-			}
-			// another device of the person's closed it and never came back: its move goes on here, alone and under its id
-			return &storagePart{migrationId: heldId, source: source, destination: destination, repos: []*SidecarMigrationRepo{repo}}, false, nil
-		}
+	takenId, repos, remains, err := LookAtStoragePart(ctx, &StoragePartStores{From: from, To: to}, mine, self.clock.Now(), func(migrationId Id) bool {
+		_, err := engine.Get(migrationId)
+		return err == nil
+	})
+	if err != nil || len(repos) == 0 {
+		return nil, !wait && !remains && err == nil, err
 	}
-	if len(repos) == 0 {
-		return nil, settled, nil
+	migrationId := NewId()
+	if takenId != nil {
+		migrationId = *takenId
 	}
-	return &storagePart{migrationId: NewId(), source: source, destination: destination, repos: repos}, false, nil
+	return &storagePart{migrationId: migrationId, source: source, destination: destination, repos: repos}, false, nil
 }
 
 // A part that a look found due, before it is recorded.

@@ -426,7 +426,7 @@ func (self *urStorageWizard) offerMove(ctx context.Context, reply *sidecar.Daemo
 		}
 	}
 	if migration.JoinsAdmins {
-		lines = append(lines, "  The move makes this computer an admin of what your other devices made, too, for good.")
+		lines = append(lines, "  The move makes this computer an admin of what your other devices made, too, for good. So it does for the Team's mail settings, if nobody else is one any more.")
 	}
 	for _, line := range urStorageStaysLines(migration, migration.Stays, "this computer") {
 		lines = append(lines, "  "+line)

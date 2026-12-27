@@ -79,6 +79,10 @@ type SidecarMigrationHome struct {
 	Named bool `json:"named,omitempty"`
 	// The enclave that the storage goes into (storage_push_enclave.go), nil for any other move.
 	Enclave *SidecarMigrationEnclave `json:"enclave,omitempty"`
+	// A member's own part whose repos open at their source again, since it can't go on (storage_part_stores.go).
+	GivesBack bool `json:"gives_back,omitempty"`
+	// The person's yes was to our servers, and this device is only on the way there: the move up follows by itself.
+	ThenUp bool `json:"then_up,omitempty"`
 	// What this device fetched of each repo and what it proved, by repo.
 	Repos []*SidecarMigrationHomeRepo `json:"repos,omitempty"`
 }
@@ -242,5 +246,6 @@ func (self *SidecarMigration) home() bool {
 // Whether the source has stopped for everybody and this device alone can open it again: the run goes on after a failure
 // too, as it does for a repo that a move up has closed here (owner decision 1396).
 func (self *SidecarMigration) homeStopped() bool {
-	return self.home() && (self.Home.Committed || self.pushedInto().stopped()) && !self.Home.Elsewhere && self.State != SidecarMigrationDone
+	return self.home() && (self.Home.Committed || self.pushedInto().stopped()) && !self.Home.Elsewhere && !self.Home.GivesBack &&
+		self.State != SidecarMigrationDone
 }

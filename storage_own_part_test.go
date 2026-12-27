@@ -6,6 +6,7 @@ package sidecar
 // (storage_stays.go, storage_own_part.go, storage_upgrade_people.go). Synthetic values only.
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -98,6 +99,123 @@ func TestAMoveLeavesToEachMemberWhatIsTheirs(t *testing.T) {
 		if repo := testStorageRepo(t, up, repoId); !repo.JoinsAdmins() || repo.Stays != nil {
 			t.Fatalf("the person's own folder on the way up: %+v", repo)
 		}
+	}
+}
+
+// A folder whose only device is parked or removed is still its member's: no device of an Owner joins its admins in a move,
+// which says that nobody's device can move it. What the person's own lost device made stays theirs to answer for, unless
+// another member had a part in it, and a folder that only a machine administers is nobody's to take without a word.
+func TestAMoveTakesNoFolderWhoseDeviceIsGone(t *testing.T) {
+	stays := newStorageStaysTestNet(t)
+	instance, _, _ := enrolledInstance(t)
+	running := newTestStorageSidecar(t, instance, stays.next.sidecarId)
+	now := time.UnixMilli(stays.net.timeMs)
+	check := func(label string, state *ConfigState, repoId Id, memberId Id) {
+		t.Helper()
+		home, err := storageMigrationWholeReposFrom(state, stays.next.sidecarId, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, err := storageMigrationReposFrom(state, stays.next.sidecarId, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := storageUpgradeRights(state, stays.next.sidecarId, up, now); err != nil {
+			t.Fatal(err)
+		}
+		for _, repos := range [][]*SidecarMigrationRepo{home, up} {
+			if repo := testStorageRepo(t, repos, repoId); repo.JoinsAdmins() || repo.Stays == nil || *repo.Stays != memberId {
+				t.Fatalf("%s: %+v", label, repo)
+			}
+			if said := running.storageStays(state, repos); !slices.ContainsFunc(said, func(member *StorageStaysMember) bool {
+				return member.MemberId == memberId && member.NoDevice && !member.Device
+			}) {
+				t.Fatalf("%s isn't said: %+v", label, said)
+			}
+		}
+	}
+	// a state of its own for each, whose row of the device says what became of it
+	with := func(sidecarId Id, change func(row *bridge.SidecarRow)) *ConfigState {
+		t.Helper()
+		state := stays.net.log.State()
+		next := newConfigStateBuilder(state, state.n, state.chain, state.timeMs)
+		change(next.sidecarForWrite(sidecarId))
+		return next.finish()
+	}
+	check("parked", with(stays.member.sidecarId, func(row *bridge.SidecarRow) { row.ParkedAt = 1 }), stays.folderId, stays.memberId)
+	stays.net.revokeLost(stays.net.owner, stays.member.sidecarId)
+	state := stays.net.log.State()
+	check("removed", state, stays.folderId, stays.memberId)
+
+	stands := func(admins ...Id) *protocol.AclRepo {
+		row := &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_GENERAL}
+		for _, adminId := range admins {
+			row.Admins = append(row.Admins, &protocol.AclRepoAdminRow{SidecarId: adminId.Bytes()})
+		}
+		return row
+	}
+	lost := with(stays.holder.sidecarId, func(row *bridge.SidecarRow) { row.RevokedAt = 1 })
+	if memberId := storageRepoStays(lost, stands(stays.holder.sidecarId), stays.next.sidecarId); memberId != nil {
+		t.Fatalf("what the person's own lost device made stays: %s", *memberId)
+	}
+	if memberId := storageRepoStays(lost, stands(stays.member.sidecarId, stays.holder.sidecarId), stays.next.sidecarId); memberId == nil || *memberId != stays.memberId {
+		t.Fatalf("a folder that another member had a part in: %v", memberId)
+	}
+	for label, row := range map[string]*protocol.AclRepo{
+		"the admin inbox": {Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN},
+		"the Team inbox":  {Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_TEAM},
+	} {
+		row.Admins = stands(stays.member.sidecarId).Admins
+		if memberId := storageRepoStays(state, row, stays.next.sidecarId); memberId != nil {
+			t.Fatalf("%s stays with whoever left: %s", label, *memberId)
+		}
+	}
+	group := stands(stays.member.sidecarId)
+	group.Inbox = protocol.RepoInbox_REPO_INBOX_GROUP
+	if memberId := storageRepoStays(state, group, stays.next.sidecarId); memberId == nil || *memberId != stays.memberId {
+		t.Fatalf("a group's inbox: %v", memberId)
+	}
+	machine := with(stays.holder.sidecarId, func(row *bridge.SidecarRow) { row.MemberId, row.TagIds = nil, [][]byte{NewId().Bytes()} })
+	if memberId := storageRepoStays(machine, stands(stays.holder.sidecarId), stays.next.sidecarId); memberId == nil || *memberId != (Id{}) {
+		t.Fatalf("a folder that only a machine administers: %v", memberId)
+	}
+}
+
+// The network's mail settings go along though the colleague who made them has left: the way up says before the yes that
+// this device becomes an admin of them, and the way home asks. While that colleague's device stands they stay with it.
+func TestAMoveTakesTheTeamsMailOfWhoeverLeft(t *testing.T) {
+	stays := newStorageStaysTestNet(t)
+	net := stays.net
+	colleagueId := testConfigId("a colleague")
+	net.admitMember(net.owner, colleagueId, bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	colleague := net.device("the colleague's device", colleagueId)
+	net.admitDevice(net.owner, colleague, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	mailcfgId, now := NewId(), time.UnixMilli(net.timeMs)
+	net.mustPost(colleague, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: mailcfgId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILCFG,
+	})
+	look := func() (home *SidecarMigrationRepo, up *SidecarMigrationRepo) {
+		t.Helper()
+		state := net.log.State()
+		homeRepos, err := storageMigrationWholeReposFrom(state, stays.next.sidecarId, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		upRepos, err := storageMigrationReposFrom(state, stays.next.sidecarId, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := storageUpgradeRights(state, stays.next.sidecarId, upRepos, now); err != nil {
+			t.Fatal(err)
+		}
+		return testStorageRepo(t, homeRepos, mailcfgId), testStorageRepo(t, upRepos, mailcfgId)
+	}
+	if home, up := look(); home.Stays == nil || *home.Stays != colleagueId || up.Stays == nil || *up.Stays != colleagueId {
+		t.Fatalf("with the colleague's device: %+v, %+v", home, up)
+	}
+	net.revokeLost(net.owner, colleague.sidecarId)
+	if home, up := look(); home.Stays != nil || !home.Joins || up.Stays != nil || !up.JoinsAdmins() {
+		t.Fatalf("once the colleague has left: %+v, %+v", home, up)
 	}
 }
 
@@ -198,5 +316,61 @@ func TestAStoreThatWasLeftIsKeptToLookAt(t *testing.T) {
 	record.noteStoreLeft(second, hosted, thisId, now)
 	if len(record.StoresLeft) != 1 || !storageSameStore(StorageStoreRef(record.StoresLeft[0].Store), StorageStoreRef(first)) {
 		t.Fatalf("with our servers again it keeps %+v", record.StoresLeft)
+	}
+}
+
+// A store that is left after a move up waits as long as another member's folder is in use there, with no error, and is
+// empty once that one has gone. A folder that nobody knows of is told as before.
+func TestAStoreIsNotEmptyWhileAFolderStays(t *testing.T) {
+	storageFs, err := NewStorageOsFs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, err := OpenStorageBackend(storageFs, "store", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	cluster, err := backend.BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoId, etag := NewEvsRepoId(), ""
+	put := func(state protocol.EvsRepoState, frees protocol.EvsMovedFrees) {
+		t.Helper()
+		repo := &protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, State: state, Format: EvsRepoFormat1}
+		if state == protocol.EvsRepoState_EVS_REPO_MOVED {
+			repo.MigrationId, repo.MovedTo, repo.MovedFrees = NewId().Bytes(), protocol.EvsStoreMode_EVS_STORE_HOSTED, frees
+		}
+		body, err := MarshalEvsRepoObject(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if etag == "" {
+			etag, err = cluster.PutIfNoneMatch(t.Context(), EvsRepoObjectKey(repoId), body, nil)
+		} else {
+			etag, err = cluster.PutIfMatch(t.Context(), EvsRepoObjectKey(repoId), etag, body, nil)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	stays := func(known bool) (bool, error) {
+		return storageHomeEmpty(t.Context(), cluster, func(asked Id) (bool, error) { return known && asked == repoId, nil })
+	}
+	put(protocol.EvsRepoState_EVS_REPO_ACTIVE, 0)
+	if empty, err := stays(true); empty || err != nil {
+		t.Fatalf("with a member's folder in use: %t, %v", empty, err)
+	}
+	if empty, err := stays(false); empty || !errors.Is(err, ErrStorageMigrationState) {
+		t.Fatalf("with a folder that nobody knows of: %t, %v", empty, err)
+	}
+	put(protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED)
+	if empty, err := stays(true); empty || err != nil {
+		t.Fatalf("before it is freed: %t, %v", empty, err)
+	}
+	put(protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE)
+	if empty, err := stays(true); !empty || err != nil {
+		t.Fatalf("once it has gone: %t, %v", empty, err)
 	}
 }
