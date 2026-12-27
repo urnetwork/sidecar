@@ -96,8 +96,9 @@ func TestAclCheckGrantActivateQuotaReadsTheWritersLimits(t *testing.T) {
 
 // The writer applies tls_endpoints only while its limits' enforced is true (owner decision 520): enforced, a
 // Community network's second endpoint is refused as api's verifier refuses it; dark, the writer signs what the
-// verifier then passes, a key a dark answer lacks refusing nothing either. No answer at all refuses, and an
-// activation whose action does not read is an error, whatever the switch.
+// verifier then passes, a key a dark answer lacks refusing nothing either. No answer at all, or an enforced one
+// without the key, refuses nothing here, since the verifier counts (owner decision 1496), and an activation whose
+// action does not read is an error, whatever the switch.
 func TestAclCheckGrantActivateQuotaFollowsEnforced(t *testing.T) {
 	state := testingRowsState(testingPublishRule(0, "tls/443/a.example"))
 	activate := newAclTestGrant(t, NewId().Bytes(), NewId(), []string{"sock:tls/443/b.example"}, []string{"publish"}, 0).activate()
@@ -114,8 +115,15 @@ func TestAclCheckGrantActivateQuotaFollowsEnforced(t *testing.T) {
 	if refusal, err := AclCheckGrantActivateQuota(state, activate, nowMs, &QuotaLimits{Tier: "team", Limits: map[string]int64{}}); err != nil || refusal != nil {
 		t.Errorf("dark with no tls_endpoints key: refusal %+v, %v", refusal, err)
 	}
-	if refusal, err := AclCheckGrantActivateQuota(state, activate, nowMs, nil); err != nil || refusal == nil || refusal.Limit != 0 || !refusal.Upgrade {
+	if refusal, err := AclCheckGrantActivateQuota(state, activate, nowMs, nil); err != nil || refusal != nil {
 		t.Errorf("no answer: refusal %+v, %v", refusal, err)
+	}
+	if refusal, err := AclCheckGrantActivateQuota(state, activate, nowMs, &QuotaLimits{Tier: "free", Limits: map[string]int64{}, Enforced: true}); err != nil || refusal != nil {
+		t.Errorf("enforced with no tls_endpoints key: refusal %+v, %v", refusal, err)
+	}
+	none := &QuotaLimits{Tier: "free", Limits: map[string]int64{AclTlsEndpointsLimitKey: 0}, Enforced: true}
+	if refusal, err := AclCheckGrantActivateQuota(state, activate, nowMs, none); err != nil || refusal == nil || refusal.Limit != 0 {
+		t.Errorf("a plan with none: refusal %+v, %v", refusal, err)
 	}
 	for _, limits := range []*QuotaLimits{nil, community, {Tier: "free", Limits: map[string]int64{}, Enforced: true}} {
 		if _, err := AclCheckGrantActivateQuota(state, &protocol.GrantActivate{}, nowMs, limits); err == nil {
