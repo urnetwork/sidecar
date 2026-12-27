@@ -73,6 +73,22 @@ func (self *ConfigState) aclMailEnclave() (Id, bool) {
 	return Id{}, false
 }
 
+// Whether the enclave's designation stands, whether or not a computer of it does.
+func (self *ConfigState) enclaveIndexerNamed(enclaveId Id) bool {
+	return self.indexers[configIndexerKey{enclaveId: enclaveId, scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK}] != nil
+}
+
+// Whether a computer of the enclave was ever let in, revoked ones too, but for exceptId.
+func (self *ConfigState) enclaveEverLetIn(enclaveId Id, exceptId Id) bool {
+	tagId := EnclaveIdTagAtom(enclaveId)
+	for sidecarId, row := range self.sidecars {
+		if admission, ok := ConfigRowEnclaveAdmission(row); ok && admission.EnclaveTagId == tagId && sidecarId != exceptId {
+			return true
+		}
+	}
+	return false
+}
+
 // The rules that the mail enclave's incarnations hold at this state, none where the network has no such enclave. They name
 // no atom in their src: indexSidecars gives them to the incarnations themselves.
 func (self *AclState) mailEnclaveRules() []*protocol.AclRule {
