@@ -18,6 +18,9 @@
 //	          candidate is named by that owner device, which founded the log. A pre-approved key's bundle admits this
 //	          device to no hosted log here
 //	admission a device of the hosted log admits this one by an ordinary SidecarAdmit (`ur approve device`)
+//	named     an island that the hosted log names as a storage still to come, by the yes of the network's first device, is
+//	          brought in by its own page (storage_upgrade_second.go), which says what that changes and asks for a yes.
+//	          The join leaves it alone, so the two never record one island twice. Once that naming ended it joins here
 //	complete  the island's repos are recorded as a merge into the hosted store (proposeIslandMerge), then InUse moves to
 //	          the hosted store under the Genesis compared, whose verified pin the device keeps as the anchor of that log
 //	          (movedStorageAnchor). The island stands as the merge's source until the person moves it
@@ -72,6 +75,11 @@ func (self *Sidecar) storageJoinHostedList(ctx context.Context, settings *Sideca
 		return self.storageJoinListFailed(ctx, now, "the hosted store's log was not read: "+storageJoinRefusal(err), err, settings, device)
 	}
 	kept := map[Id]*StorageJoinCandidate{}
+	if verified != nil && hostedStorageComesFrom(verified.state, identity.SidecarId) {
+		// the network's first device named this one's storage as still to come
+		verified = nil
+		self.wakeStorageMoves()
+	}
 	if verified != nil {
 		founderId, err := IdFromBytes(verified.genesis.GetOwnerSidecarId())
 		if err != nil {
