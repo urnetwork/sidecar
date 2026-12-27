@@ -4,7 +4,7 @@
 // Claude and ChatGPT (DESIGN-MCP.md §51.9; owner decisions 1593, 1596 and 1597), and the one rule for who may serve them:
 //
 //	the network's MCP enclave   mcp.<net>.<root>, under its Team plan (computeservice's enclave_mcp.go)
-//	a person's own computer     mcp-<h>.<net>.<root>, on every plan, once its person turned it on there. <h> is the first
+//	a person's own computer     assistant-<h>.<net>.<root>, on every plan, once its person turned it on there. <h> is the first
 //	                            assistantHostHashCharCount characters of the lowercase, unpadded base32 SHA-256 of the
 //	                            network and the device, so a device can take its own host and no other, and nobody finds
 //	                            one by trying names
@@ -26,7 +26,7 @@ import (
 )
 
 // Prefix of the host at which a computer serves its person's assistants.
-const assistantHostPrefix = "mcp-"
+const assistantHostPrefix = "assistant-"
 
 // 80 bits: a host isn't found by trying.
 const assistantHostHashCharCount = 16
@@ -38,7 +38,7 @@ const assistantHostContext = "urnetwork-sidecar-v1/assistant-host"
 const AssistantMcpPath = "/mcp"
 
 // Whether label belongs to the hosts of this file, well formed or not, so that no other listener, DNS record or Team scope
-// takes one. The enclave's own label, mcp, isn't among them.
+// takes one. The enclave's own label, mcp, is another one.
 func AssistantLabelReserved(label string) bool {
 	return strings.HasPrefix(label, assistantHostPrefix)
 }

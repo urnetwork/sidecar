@@ -1,10 +1,10 @@
 //go:build !sidecar_http && !ios_extension
 
 // The registration and the front of a computer's own address for outside assistants (assistant_server.go): §13.9's third
-// system publish, tls/443/mcp-<h>[.<scope>], beside the mail receiver's and the program shares'. It takes no tls/ grant
+// system publish, tls/443/assistant-<h>[.<scope>], beside the mail receiver's and the program shares'. It takes no tls/ grant
 // and asks no approval, since it lets nobody in: the person's switch opens it, held asks that again for the registration,
 // each stream and each connection, and each assistant needs a yes of its own. The sockets service holds the host to the
-// device that registers it (AssistantEvidence). Listen refuses every mcp- host, so nothing else reaches one.
+// device that registers it (AssistantEvidence). Listen refuses every assistant- host, so nothing else reaches one.
 
 package sidecar
 
