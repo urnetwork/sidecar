@@ -125,6 +125,7 @@ const (
 	HarnessSaveWordApprovalsOn       = "automatic_approvals"
 	HarnessSaveWordVersionsDeleted   = "versions_deleted"
 	HarnessSaveWordDeletionStopped   = "deletion_stopped"
+	HarnessSaveWordEverythingCopied  = "everything_copied"
 	// A deletion that begins at once and can't be stopped.
 	HarnessSaveWordAtOnce = "at_once"
 	// What somebody loses whose access ends for now.
