@@ -75,6 +75,9 @@ const (
 	PersonUnlockDeviceAdmit PersonUnlockPurpose = "device_admit"
 	// This device's first approval key in the network that the prompt names, which a program brings (person_unlock_device.go).
 	PersonUnlockKeyAdd PersonUnlockPurpose = "key_add"
+	// An auth key whose devices are let into the network that the prompt names without a question to anybody (owner
+	// decision 1611; person_unlock_device.go).
+	PersonUnlockAuthKey PersonUnlockPurpose = "auth_key"
 	// A recovery code of the network that the prompt names, which takes the place of the one before it (owner decision 1151).
 	PersonUnlockRecoveryCode PersonUnlockPurpose = "recovery_code"
 	// The first set-up of the network that the prompt names, on this computer (daemon_network_start.go).
@@ -117,8 +120,10 @@ type PersonUnlockPrompt struct {
 	Agent string
 	Code  string
 	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's, PersonUnlockStorageMove's, PersonUnlockDeviceAdmit's,
-	// PersonUnlockKeyAdd's and a takeout's: the network's name.
+	// PersonUnlockKeyAdd's, PersonUnlockAuthKey's and a takeout's: the network's name.
 	Network string
+	// PersonUnlockAuthKey's: how many devices the key lets in.
+	DeviceCount int
 	// A takeout's: the whole path of the folder that the copy goes into.
 	Folder string
 	// PersonUnlockStorageMoveLeave's: how many folders the yes puts in the trash, the names of as many as a person reads at a
@@ -161,6 +166,8 @@ func (self *PersonUnlockPrompt) whole() bool {
 	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove,
 		self.Purpose == PersonUnlockKeyAdd:
 		return mailSecretLine(self.Network) != ""
+	case self.Purpose == PersonUnlockAuthKey:
+		return mailSecretLine(self.Network) != "" && 0 < self.DeviceCount
 	case self.takeout():
 		return mailSecretLine(self.Network) != "" && promptLine(self.Folder) != ""
 	case self.Purpose == PersonUnlockStorageMoveWithout, self.Purpose == PersonUnlockRemovedDelete:
@@ -307,6 +314,13 @@ func (self *PersonUnlockPrompt) Words() string {
 	case PersonUnlockKeyAdd:
 		return "add an approval key on this computer for the network " + self.network() +
 			". Whoever has the key can approve as you here, and let in other devices"
+	case PersonUnlockAuthKey:
+		devices := "1 device"
+		if self.DeviceCount != 1 {
+			devices = fmt.Sprintf("%d devices", self.DeviceCount)
+		}
+		return "make a key that lets " + devices + " into the network " + self.network() +
+			" without asking anybody. Whoever has the key can bring a device in"
 	case PersonUnlockRecoveryCode:
 		return "make a recovery code for the network " + self.network() +
 			", in the place of any older one. Whoever has the code can sign a device in as you"

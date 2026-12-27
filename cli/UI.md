@@ -1129,7 +1129,8 @@ ur admin auth-keys revoke <auth_key_id> [--network=<net>]
   it brings in still waits for approval. `revoke` ends a key; the devices that it brought in stay.
 - `--role` and `--tag` make the key's devices a role's or a tag's, not a person's. The person has to own the tag.
   `--pre-approved` lets them in without a question. This device signs that, for as many devices and as long as the key says,
-  and `revoke` ends it first. A network whose storage is on one device has no such keys.
+  once the person confirmed it with their approval key or, on a computer without one, unlocked the computer for it.
+  `revoke` ends it first. A network whose storage is on one device has none.
 - `--name` is what the key is called in the network's encrypted config. The server doesn't know it. The list shows the
   names, and how many devices each key still lets in, where `ur` runs on a device of that network. `ur devices` says of
   each device what let it in: another device of the same person, somebody of the Team, or a key by its name, its maker and

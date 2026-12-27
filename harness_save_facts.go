@@ -469,6 +469,9 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 	if view == nil {
 		return unknown()
 	}
+	if delegation, ok := message.(*protocol.Delegation); ok {
+		return self.keyLetsIn(view, delegation) || unknown()
+	}
 	state := view.source.State
 	statement, needed, needsOwner := &configStatement{signedType: signedType, purpose: purpose, body: message}, 1, false
 	switch message := message.(type) {
@@ -607,6 +610,26 @@ func (self *harnessSaveFacts) named(view *TeamAccessView, names map[Id]string, m
 		self.undoneFrom(sidecarId, revoke.GetSinceN())
 		self.filesLost(revoke)
 	}
+	return true
+}
+
+// Adds an auth key whose devices are let in without a question: their role, how many, and until when. False for any other
+// Delegation, and for a role that the policy doesn't name.
+func (self *harnessSaveFacts) keyLetsIn(view *TeamAccessView, delegation *protocol.Delegation) bool {
+	tags := []string{}
+	for _, tagBytes := range delegation.GetTagIds() {
+		key := view.tagKey(tagBytes)
+		if key == "" {
+			return false
+		}
+		tags = append(tags, key)
+	}
+	if len(tags) == 0 || delegation.GetForward() != nil || len(delegation.GetGoApp()) != 0 {
+		return false
+	}
+	self.part(HarnessSaveWordKeyLetsIn, "devices that show a new auth key are let in without a question").names(ApprovalLineTag, tags)
+	self.number(HarnessSaveFactKeyDevices, HarnessSaveFactKeyDevices, int64(delegation.GetMaxAdmits()))
+	self.until(delegation.GetNotAfter())
 	return true
 }
 
