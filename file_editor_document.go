@@ -32,7 +32,9 @@ type fileEditorChange struct {
 // The defaults, with what this Sidecar knows of files that aren't text.
 func (self *Sidecar) fileEditorSettings() *FileEditorSettings {
 	settings := DefaultFileEditorSettings()
-	settings.Documents = self.settings.FileDocuments
+	if self.settings != nil {
+		settings.Documents = self.settings.FileDocuments
+	}
 	return settings
 }
 
