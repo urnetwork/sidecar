@@ -330,16 +330,19 @@ func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {
 // A request that this device filed itself says what it is and what it holds where the person's key approves it.
 func TestAnOwnRequestIsSaidBeforeTheKeyApprovesIt(t *testing.T) {
 	world := newTestApproverWorld(t)
+	world.sidecar.SetHarnessSavePresence(func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck { return nil })
 	own := world.put(world.sidecar.Identity().SidecarId, testApproverDnsSet(t, "198.51.100.7"), "")
+	decision := testShownApproval(own)
+	decision.OwnRequest = true
 	said := []string{}
 	refused := func(message []byte) (*bridge.WebAuthnEvidence, error) {
 		said = testFactTexts(world.sidecar.presenceSigns.factsOf(message))
 		return nil, errors.New("the person said no")
 	}
-	if err := world.approver.ForHost(ApprovalHostAppLocal).Decide(t.Context(), own.ApprovalId(), testShownApproval(own), SidecarActConfirmed, refused); !errors.Is(err, ErrSidecarActPresence) {
+	if err := world.approver.ForHost(ApprovalHostAppLocal).Decide(t.Context(), own.ApprovalId(), decision, SidecarActConfirmed, refused); !errors.Is(err, ErrSidecarActPresence) {
 		t.Errorf("on a refused check: %v", err)
 	}
-	if len(said) < 2 || said[0] != "act: "+approvalKindName(SidecarActionDnsSet) || !strings.Contains(strings.Join(said, "\n"), "198.51.100.7") {
+	if len(said) < 2 || said[0] != "act: "+harnessSaveWordKind+approvalKindName(SidecarActionDnsSet) || !strings.Contains(strings.Join(said, "\n"), "198.51.100.7") {
 		t.Errorf("the sheet says %q", said)
 	}
 }

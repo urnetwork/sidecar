@@ -7834,7 +7834,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1206. **How does ur.io's page program stay under its size limit?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: After the build, the bytes that Go never reads are left out of the file. A check stops the build if Go's layout has changed. No feature is cut.
-    - The limit of 151,136,471 bytes isn't raised without the owner.
+    - The limit then was 151.1 MB. The owner raised it to 200 MB on 2026-12-26 (1492). Only the owner raises it.
     - Not joined yet (2026-12-24).
 
 1207. **Where can a tuning run?**

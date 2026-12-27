@@ -2,10 +2,9 @@
 
 // make size's sidecar_page js leg (§18.10, §4.9; owner decision 794): ur.io's page Worker's main, sdk's
 // cmd/sidecarwasm built GOOS=js -tags sidecar_page, stripped and packed as a release serves it (sdk's cmd/packwasm
-// builds it and leaves out what a page doesn't read), against its gate, the size spike's measured stripped size
-// plus its margin, and against the number of data segments a browser takes. Unlike the sidecar_http leg's probe, which
-// keeps the root's whole exported surface alive and reads high, this builds the main itself, since the spike measured
-// the main and the gate stands on that figure. The verdict and the spike's record are read here, which make check runs;
+// builds it and leaves out what a page doesn't read), against the owner's limit (decision 1492), and against the number of
+// data segments a browser takes. Unlike the sidecar_http leg's probe, which keeps the root's whole exported surface alive
+// and reads high, this builds the main itself, since the limit is for the main. The verdict and the spike's record are read here, which make check runs;
 // the build is make size's (size_gate_test.go), and the spike's own run is make page-leg-spike's
 // (page_leg_spike_test.go).
 
@@ -21,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -56,9 +56,6 @@ type pageLegSpike struct {
 	Turn *pageLegSpikeTurn `json:"turn"`
 	// which client the page leg takes, and why
 	Choice string `json:"choice"`
-	// the gate: the full build's stripped size plus the margin, rounded up
-	GateMarginPercent int64 `json:"gate_margin_percent"`
-	GateByteCount     int64 `json:"gate_byte_count"`
 }
 
 // One build the spike measured.
@@ -99,6 +96,11 @@ func (self *pageLegSpike) build(name string) *pageLegSpikeBuild {
 		}
 	}
 	return nil
+}
+
+// A size as a person reads it, to the byte: 200 MB, or 200.000001 MB.
+func megabytes(byteCount int64) string {
+	return strconv.FormatFloat(float64(byteCount)/1e6, 'f', -1, 64) + " MB"
 }
 
 // The gate a stripped size and a margin set: the size plus margin percent of it, rounded up.
@@ -143,8 +145,8 @@ func (self *sidecarPageSize) hasFunction(start string) bool {
 func (self *checkSettings) sidecarPageSizeFindings(size *sidecarPageSize) []string {
 	findings := []string{}
 	if size.byteCount > self.sidecarPageMaxByteCount {
-		findings = append(findings, findingf("the sidecar_page js leg's main is %d B stripped and packed, over its %d B gate, the size spike's measured stripped size plus %d%% (§18.10; owner decision 794)",
-			size.byteCount, self.sidecarPageMaxByteCount, self.sidecarPageGateMarginPercent))
+		findings = append(findings, findingf("the sidecar_page js leg's main is %s stripped and packed, over its limit of %s, which only the owner raises (§18.10; owner decision 1492)",
+			megabytes(size.byteCount), megabytes(self.sidecarPageMaxByteCount)))
 	}
 	if size.segmentCount > self.sidecarPageMaxSegmentCount {
 		findings = append(findings, findingf("the sidecar_page js leg's main has %d data segments, and a browser refuses a program with more than %d (§18.10)",
@@ -153,15 +155,17 @@ func (self *checkSettings) sidecarPageSizeFindings(size *sidecarPageSize) []stri
 	return findings
 }
 
-// A program that ur.io loads beside the page Worker's main once it needs it (§18.10): the key origin's loader starts it, and
-// sdk's js/Makefile builds it as it builds the main.
+// A program that ur.io loads beside the page Worker's main, or in its place, once it needs it (§18.10): the key origin's
+// loader starts it, and sdk's js/Makefile builds it as it builds the main.
 type sidecarPageProgram struct {
 	// the file that the key origin serves
 	name string
 	// what sdk's js/Makefile builds it by
 	target string
-	// what it weighed when it was cut from the main, packed. Its gate is that plus sidecarPageGateMarginPercent
+	// what it weighed when it was cut from the main, packed
 	measuredByteCount int64
+	// whether it is the main itself with more in it, which runs in the main's place. It has the main's limit then
+	replacesMain bool
 	// how the names begin of functions that it has and the main must not have: what it was cut from the main for
 	ownFunctions []string
 }
@@ -171,6 +175,9 @@ type sidecarPageProgram struct {
 func (self *checkSettings) sidecarPageSlipFindings(main *sidecarPageSize) []string {
 	findings := []string{}
 	for _, program := range self.sidecarPagePrograms {
+		if program.replacesMain {
+			continue
+		}
 		for _, start := range program.ownFunctions {
 			if main.hasFunction(start) {
 				findings = append(findings, findingf("the sidecar_page js leg's main has %s, which %s is there for (§18.10): find the call that links it, and ask that program instead",
@@ -192,12 +199,26 @@ func sidecarPageOwnFunctionFindings(program *sidecarPageProgram, size *sidecarPa
 	return findings
 }
 
+// The most that such a program may weigh: the main's own limit in its place, and beside it what it measured plus
+// sidecarPageGateMarginPercent, by which what doesn't belong in it shows.
+func (self *checkSettings) sidecarPageProgramMaxByteCount(program *sidecarPageProgram) int64 {
+	if program.replacesMain {
+		return self.sidecarPageMaxByteCount
+	}
+	return pageLegGateByteCount(program.measuredByteCount, self.sidecarPageGateMarginPercent)
+}
+
 // Such a program's gate, and a browser's limit on its segments.
 func (self *checkSettings) sidecarPageProgramFindings(program *sidecarPageProgram, size *sidecarPageSize) []string {
 	findings := []string{}
-	if gate := pageLegGateByteCount(program.measuredByteCount, self.sidecarPageGateMarginPercent); size.byteCount > gate {
-		findings = append(findings, findingf("%s is %d B packed, over its %d B gate, its measured size plus %d%% (§18.10): look for what it links that isn't its own, as a package's init does",
-			program.name, size.byteCount, gate, self.sidecarPageGateMarginPercent))
+	if gate := self.sidecarPageProgramMaxByteCount(program); size.byteCount > gate {
+		if program.replacesMain {
+			findings = append(findings, findingf("%s is %s packed, over its limit of %s, which only the owner raises (§18.10; owner decision 1492)",
+				program.name, megabytes(size.byteCount), megabytes(gate)))
+		} else {
+			findings = append(findings, findingf("%s is %s packed, over its limit of %s, its measured size plus %d%% (§18.10): look for what it links that isn't its own, as a package's init does",
+				program.name, megabytes(size.byteCount), megabytes(gate), self.sidecarPageGateMarginPercent))
+		}
 	}
 	if size.segmentCount > self.sidecarPageMaxSegmentCount {
 		findings = append(findings, findingf("%s has %d data segments, and a browser refuses a program with more than %d (§18.10)",
@@ -306,14 +327,19 @@ func readSidecarPageSize(t testing.TB, packedPath string, unpackedPath string) *
 	return &sidecarPageSize{byteCount: int64(len(module)), segmentCount: segmentCount, unpacked: unpacked}
 }
 
-// The verdict at its edges, and the gate's own figures: §18.10's margin over the spike's full build, which the record
-// states the same way.
-func TestPageLegGateIsTheSpikePlusItsMargin(t *testing.T) {
+// The verdict at the owner's limit (decision 1492), and what the size spike recorded of the leg.
+func TestPageLegLimitIsTheOwners(t *testing.T) {
 	repository, err := thisCheckout()
 	if err != nil {
 		t.Fatal(err)
 	}
 	settings := repository.settings
+	if settings.sidecarPageMaxByteCount != 200_000_000 {
+		t.Errorf("the page's program may weigh %s, and the owner's limit is 200 MB", megabytes(settings.sidecarPageMaxByteCount))
+	}
+	if settings.sidecarPageGateMarginPercent != 10 {
+		t.Errorf("a program beside it may grow by %d%%, and §18.10 sets 10%%", settings.sidecarPageGateMarginPercent)
+	}
 	wantFindings(t, settings.sidecarPageSizeFindings(&sidecarPageSize{byteCount: settings.sidecarPageMaxByteCount, segmentCount: settings.sidecarPageMaxSegmentCount}))
 	spike, err := repository.readPageLegSpike()
 	if err != nil {
@@ -322,14 +348,6 @@ func TestPageLegGateIsTheSpikePlusItsMargin(t *testing.T) {
 	full := spike.build("full")
 	if full == nil || full.StrippedByteCount <= 0 {
 		t.Fatalf("%s records no full build's stripped size", settings.sidecarPageSpikePath)
-	}
-	if settings.sidecarPageGateMarginPercent != 10 || spike.GateMarginPercent != settings.sidecarPageGateMarginPercent {
-		t.Errorf("the margin is %d%% here and %d%% in the record, and §18.10 sets 10%%", settings.sidecarPageGateMarginPercent, spike.GateMarginPercent)
-	}
-	gate := pageLegGateByteCount(full.StrippedByteCount, settings.sidecarPageGateMarginPercent)
-	if settings.sidecarPageMaxByteCount != gate || spike.GateByteCount != gate {
-		t.Errorf("the gate is %d B here and %d B in the record, and the spike's %d B stripped plus %d%% is %d B",
-			settings.sidecarPageMaxByteCount, spike.GateByteCount, full.StrippedByteCount, settings.sidecarPageGateMarginPercent, gate)
 	}
 	if spike.Goos != "js" || spike.Goarch != "wasm" || len(spike.Tags) != 1 || spike.Tags[0] != sidecarPageTag ||
 		spike.StrippedLinkerFlags != settings.sidecarPageLinkerFlags || !strings.HasSuffix(spike.Main, "/js/cmd/sidecarwasm") {
@@ -349,9 +367,9 @@ func TestPageLegGateIsTheSpikePlusItsMargin(t *testing.T) {
 func TestSizeFailsOnSidecarPageOverItsGate(t *testing.T) {
 	settings := defaultCheckSettings()
 	findings := settings.sidecarPageSizeFindings(&sidecarPageSize{byteCount: settings.sidecarPageMaxByteCount + 1})
-	wantFindings(t, findings, fmt.Sprintf("over its %d B gate", settings.sidecarPageMaxByteCount))
-	if len(findings) == 1 && !strings.Contains(findings[0], "owner decision 794") {
-		t.Errorf("the finding does not name the decision its gate stands on: %v", findings)
+	wantFindings(t, findings, "is 200.000001 MB stripped and packed, over its limit of 200 MB")
+	if len(findings) == 1 && !strings.Contains(findings[0], "owner decision 1492") {
+		t.Errorf("the finding does not name the decision its limit stands on: %v", findings)
 	}
 	if gate := pageLegGateByteCount(1000, 10); gate != 1100 {
 		t.Errorf("1000 B plus 10%% is %d B", gate)
@@ -361,17 +379,21 @@ func TestSizeFailsOnSidecarPageOverItsGate(t *testing.T) {
 	}
 }
 
-// The same for the programs beside it: each is held to its own measured size, and the finding names its file.
+// The same for the other programs: one beside it is held to its own measured size, one in its place to the main's limit, and
+// the finding names its file.
 func TestSizeFailsOnAPageProgramOverItsGate(t *testing.T) {
 	settings := defaultCheckSettings()
 	for _, program := range settings.sidecarPagePrograms {
 		gate := pageLegGateByteCount(program.measuredByteCount, settings.sidecarPageGateMarginPercent)
-		if program.measuredByteCount <= 0 || settings.sidecarPageMaxByteCount <= gate {
+		if program.replacesMain {
+			gate = settings.sidecarPageMaxByteCount
+		}
+		if program.measuredByteCount <= 0 || !program.replacesMain && settings.sidecarPageMaxByteCount <= gate {
 			t.Errorf("%s: a measured size of %d B is no reason for a program beside the main", program.name, program.measuredByteCount)
 		}
 		wantFindings(t, settings.sidecarPageProgramFindings(program, &sidecarPageSize{byteCount: gate, segmentCount: settings.sidecarPageMaxSegmentCount}))
 		wantFindings(t, settings.sidecarPageProgramFindings(program, &sidecarPageSize{byteCount: gate + 1}),
-			fmt.Sprintf("%s is %d B packed, over its %d B gate", program.name, gate+1, gate))
+			fmt.Sprintf("%s is %s packed, over its limit of %s", program.name, megabytes(gate+1), megabytes(gate)))
 		wantFindings(t, settings.sidecarPageProgramFindings(program, &sidecarPageSize{segmentCount: settings.sidecarPageMaxSegmentCount + 1}),
 			fmt.Sprintf("%s has %d data segments", program.name, settings.sidecarPageMaxSegmentCount+1))
 	}
@@ -386,6 +408,10 @@ func TestSizeFailsOnCodeOfAnotherProgramInTheMain(t *testing.T) {
 	for _, program := range settings.sidecarPagePrograms {
 		if len(program.ownFunctions) == 0 {
 			t.Errorf("%s: nothing says which code it is there for", program.name)
+		}
+		if program.replacesMain {
+			// what it has over the main is a program's beside the main too, which names it
+			continue
 		}
 		for _, start := range program.ownFunctions {
 			slipped := &sidecarPageSize{unpacked: append(bytes.Clone(main.unpacked), start+"Slipped\x00"...)}
