@@ -128,7 +128,8 @@ func (self *DaemonDirectoryRequestParams) Ask(client *DirectoryClient, now time.
 		kind, text = "", self.Target
 	}
 	if kind == "sock" {
-		return nil, fmt.Errorf("%w: a socket's name token needs the network's socket key, which ur directory does not reach yet; nothing was filed", ErrDaemonDirectoryUnbuilt)
+		// a caller that holds the network's key names it first (TokenSocketTarget)
+		return nil, ErrDirectorySocketKey
 	}
 	id, err := ParseId(text)
 	if err != nil {

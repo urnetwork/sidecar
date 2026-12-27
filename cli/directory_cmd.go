@@ -32,8 +32,8 @@
 //	         non-zero (plan-RECORD-small-readings #8)
 //
 // The person acts CORE-M6-02 registered (cmd_directory_confirm.go) run here through its helpers; the rest are this
-// file's methods over the call's Sidecar's DirectoryClient. A socket's name token needs the network's K_sock ring,
-// which this surface does not reach yet, so `ur directory request sock:<name>` refuses, filing nothing.
+// file's methods over the call's Sidecar's DirectoryClient. `ur directory request sock:<name>` asks for the socket's name
+// token, made with the K_sock ring this device holds (sidecar's daemon_directory_socket.go).
 
 package cli
 
@@ -363,6 +363,9 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				client, err := urDirectoryClientOf(call)
 				if err != nil {
+					return nil, err
+				}
+				if err := params.TokenSocketTarget(call.Sidecar.SocketKeyRing()); err != nil {
 					return nil, err
 				}
 				ask, err := params.Ask(client, time.Now())

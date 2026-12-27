@@ -10,7 +10,9 @@
 //	drop     files the mandatory dry run (EvsRepo.DropHistoryPreview), stops on a list mismatch, prints what frees and
 //	         what stays, then asks on the controlling terminal for the typed path, and the word now with --now, and
 //	         drops through a Confirm method (D-CORE-13), so only a control session a person answered for signs.
-//	         --dry-run prints the dry run and stops; --detach files the dry run and prints its id; --resume reads a
+//	         --follow adds the paths each file had before, as git pushes moved it (sidecar's evs_drop_follow.go): each
+//	         is printed with the rest before anybody is asked, and so is one that is left out, as when another file
+//	         has used it. --dry-run prints the dry run and stops; --detach files the dry run and prints its id; --resume reads a
 //	         dry run filed before, walking the lineages again and filing nothing, across a daemon restart; --confirm
 //	         answers the typed path for scripted use on a real terminal's behalf, where §5.8 allows a control session,
 //	         and never answers the word now; --json prints the daemon's answer as JSON, which holds no key
@@ -80,9 +82,18 @@ type urHistoryPreviewReply struct {
 	InlineBytes  uint64   `json:"inline_bytes"`
 	PackedBytes  uint64   `json:"packed_bytes"`
 	YoungBytes   uint64   `json:"young_bytes"`
+	// each path the drop takes old versions of
+	Paths []*urHistoryPreviewPath `json:"paths"`
 	// what the drop leaves, a sentence each
 	Stays []string `json:"stays"`
 	Lines []string `json:"lines"`
+}
+
+// One path of a dry run: for an earlier path of a followed file, with the path it had after it.
+type urHistoryPreviewPath struct {
+	Path         string `json:"path"`
+	LaterPath    string `json:"later_path,omitempty"`
+	VersionCount uint64 `json:"version_count"`
 }
 
 // What history.drop asks: the dry run by its first id, the typed path, and now with its word.
@@ -128,7 +139,11 @@ func urHistoryPreviewLines(preview *sidecar.EvsDropPreview) []string {
 		if lineage.DropPath.GetBoundary() == sidecar.EvsDropBoundaryRemoved {
 			boundary = "removed; its removal stays"
 		}
-		lines = append(lines, fmt.Sprintf("%s: %d older version(s) dropped, %s", lineage.Path, lineage.DropPath.GetCount(), boundary))
+		line := fmt.Sprintf("%s: %d older version(s) dropped, %s", lineage.Path, lineage.DropPath.GetCount(), boundary)
+		if lineage.LaterPath != "" {
+			line += fmt.Sprintf(" (an earlier path of %s)", lineage.LaterPath)
+		}
+		lines = append(lines, line)
 	}
 	lines = append(lines,
 		fmt.Sprintf("frees %d bytes; %d bytes stay shared with versions that are kept, %d bytes stay in small files",
@@ -232,6 +247,11 @@ func urHistoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					ConfirmText: sidecar.EvsDropConfirmText(preview), VersionCount: preview.VersionCount, FreedBytes: preview.FreedBytes,
 					SharedBytes: preview.SharedBytes, InlineBytes: preview.InlineBytes, PackedBytes: preview.PackedBytes,
 					YoungBytes: preview.YoungBytes, Stays: preview.Stays(), Lines: urHistoryPreviewLines(preview),
+				}
+				for _, lineage := range preview.Lineages {
+					reply.Paths = append(reply.Paths, &urHistoryPreviewPath{
+						Path: lineage.Path, LaterPath: lineage.LaterPath, VersionCount: uint64(lineage.DropPath.GetCount()),
+					})
 				}
 				for _, batch := range preview.Batches {
 					reply.PreviewIds = append(reply.PreviewIds, hex.EncodeToString(batch.PreviewId))

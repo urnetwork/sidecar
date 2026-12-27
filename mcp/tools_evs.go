@@ -228,7 +228,7 @@ var (
 	errMcpEvsVersioning  = NewMcpError(McpCodeFailedPrecondition, "versioning off is refused here: outside format 2, in a locked repo or on a git-mode ref every version is kept", false)
 	errMcpEvsCollected   = NewMcpError(McpCodeFailedPrecondition, "this version was replaced and is versionless, so evs keeps none of its content: read the path's newest version", false)
 	errMcpEvsDropped     = NewMcpError(McpCodeFailedPrecondition, "EVS_DROPPED: this version's history was dropped, so nothing of it is read", false)
-	errMcpEvsDropFollow  = NewMcpError(McpCodeInvalidArguments, "follow, a dry run through renames, is not built: preview the path alone", false)
+	errMcpEvsDropPath    = NewMcpError(McpCodeInvalidArguments, "a drop takes a file's old versions: this path is a folder, has no old version, or is one of the store's own files", false)
 	errMcpEvsDropLineage = NewMcpError(McpCodeFailedPrecondition, "the path's history cannot be previewed as one drop: evs cannot follow its lineage, or it is past one drop's bounds", false)
 	errMcpEvsDropScope   = NewMcpError(McpCodeRefused, "evs takes a drop's dry run only from the repo's admins", false)
 	errMcpEvsDropBudget  = NewMcpError(McpCodeRefused, "the repo's dry runs for today are spent: a person may preview it with ur history drop later", false)
@@ -664,7 +664,7 @@ var _ mcpEvsDropPreviewRepo = (*sidecar.EvsRepo)(nil)
 type mcpEvsDropPreviewIn struct {
 	Repo string `json:"repo"`
 	Path string `json:"path"`
-	// Through renames, by file_id: not built, refused.
+	// The paths the file had before too, as git pushes moved it.
 	Follow bool `json:"follow,omitempty"`
 }
 
@@ -684,13 +684,23 @@ type mcpEvsDropPreviewOut struct {
 	ListMatch bool `json:"list_match"`
 	// What a drop now would leave, a sentence each, as a person reads it before they agree.
 	Stays []string `json:"stays,omitempty"`
+	// Each path whose old versions a drop now would take.
+	Paths []*mcpEvsDropPreviewPath `json:"paths,omitempty"`
+}
+
+// One path of a dry run.
+type mcpEvsDropPreviewPath struct {
+	Path string `json:"path"`
+	// For an earlier path of the file, the path it had after this one.
+	LaterPath string `json:"later_path,omitempty"`
+	Versions  uint64 `json:"versions"`
 }
 
 // A dry run's error as evs_drop_preview answers it, by constant text.
 func mcpEvsDropPreviewError(err error) error {
 	switch {
 	case errors.Is(err, sidecar.ErrEvsDropPath):
-		return errMcpEvsDropFollow
+		return errMcpEvsDropPath
 	case errors.Is(err, sidecar.ErrEvsDropUnlinked), errors.Is(err, sidecar.ErrEvsDropTooLarge):
 		return errMcpEvsDropLineage
 	}
@@ -1394,7 +1404,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		Name: "evs_drop_preview",
 		Tier: McpTierRead,
 		Description: "Asks evs for a dry run of dropping a path's old history: how many versions a drop would list and the bytes it would free. " +
-			"It never drops: only a person drops history, at a device. It takes a repo admin's grant and counts against the repo's daily dry runs.",
+			"With follow it takes in the paths the file had before. It never drops: only a person drops history, at a device. It takes a repo admin's grant and counts against the repo's daily dry runs.",
 		// a dry run reads the path's history, so the guard's read rows hold: never a secret repo, the config's
 		// contents, the team directory, a mailbox's vault/ or rcpt/ families or the index's files
 		Targets: func(call *McpCall, in *mcpEvsDropPreviewIn) ([]McpTarget, error) {
@@ -1417,9 +1427,6 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			return mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_ADMIN), nil
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsDropPreviewIn, result *McpResult) (*mcpEvsDropPreviewOut, error) {
-		if in.Follow {
-			return nil, errMcpEvsDropFollow
-		}
 		repoId, _ := mcpEvsRepoId(in.Repo)
 		_, repo, err := mcpEvsRepoOf(call, repoId)
 		if err != nil {
@@ -1430,7 +1437,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			return nil, errMcpEvsUnavailable
 		}
 		result.SetSource("evs:" + repoId.String())
-		preview, err := previewer.DropHistoryPreview(ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{in.Path}})
+		preview, err := previewer.DropHistoryPreview(ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{in.Path}, Follow: in.Follow})
 		if errors.Is(err, sidecar.ErrEvsDropListMismatch) {
 			// the history moved under the walk: evs resolved another count, and nothing else is reported
 			return &mcpEvsDropPreviewOut{}, nil
@@ -1438,10 +1445,25 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, mcpEvsDropPreviewError(err)
 		}
+		// a path that was found is judged as the one that was named
+		found := []McpTarget{}
+		paths := []*mcpEvsDropPreviewPath{}
+		for _, lineage := range preview.Lineages {
+			paths = append(paths, &mcpEvsDropPreviewPath{Path: lineage.Path, LaterPath: lineage.LaterPath, Versions: uint64(lineage.DropPath.GetCount())})
+			found = append(found, mcpEvsTarget(call, repoId, McpRepoRead, lineage.Path))
+		}
+		for _, left := range preview.LeftOut {
+			if left.Path != "" {
+				found = append(found, mcpEvsTarget(call, repoId, McpRepoRead, left.Path))
+			}
+		}
+		if refusal := McpGuard(found); refusal != nil {
+			return nil, refusal
+		}
 		return &mcpEvsDropPreviewOut{
 			PreviewId: hex.EncodeToString(preview.PreviewId), Versions: preview.VersionCount, FreesBytes: preview.FreedBytes,
 			SharedBytes: preview.SharedBytes, InlineBytes: preview.InlineBytes, Young: preview.YoungBytes, ListMatch: true,
-			Stays: preview.Stays(),
+			Stays: preview.Stays(), Paths: paths,
 		}, nil
 	})
 
