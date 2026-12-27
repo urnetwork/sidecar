@@ -814,7 +814,7 @@ func (self *Fs130World) ExpectRefusedKept(device string, path string, mine []byt
 		if err != nil {
 			return err
 		}
-		if len(changes) != 1 || changes[0].Path != path || changes[0].Reason != reason || !slices.Equal(changes[0].Choices, []string{sidecar.EvsConflictDelete}) {
+		if len(changes) != 1 || changes[0].Path != path || changes[0].Reason != reason || !slices.Equal(changes[0].Choices, []string{sidecar.EvsConflictAgain, sidecar.EvsConflictDelete}) {
 			return fmt.Errorf("%s has %d changes to decide on: %+v", device, len(changes), changes)
 		}
 		read := &bytes.Buffer{}

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -306,12 +307,12 @@ func (self *evsQueueTestWriter) refused(t *testing.T, path string, status int, c
 }
 
 // A change the store refuses for good stays, with why, past a restart and the time an outcome is kept, also once the
-// repository is gone from this device's settings. It can be read and deleted and nothing else.
+// repository is gone from this device's settings. It can be read, sent again and deleted and nothing else.
 func TestEvsRefusedChangeStaysUntilDeleted(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	change := writer.refused(t, "share/plan.md", http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED)
 	if change.Reason != EvsUnsettledReasonRepositoryGone || change.Code != "REPO_DELETED" || change.Theirs != nil || change.TheirsErr != nil ||
-		change.Size != int64(len("mine")) || !slices.Equal(change.Choices, []string{EvsConflictDelete}) {
+		change.Size != int64(len("mine")) || !slices.Equal(change.Choices, []string{EvsConflictAgain, EvsConflictDelete}) {
 		t.Fatalf("the row: %+v", change)
 	}
 	writer.requireConflicts(t, 1)
@@ -436,6 +437,46 @@ func TestEvsConflictIsKeptForPeoplesFilesAlone(t *testing.T) {
 	}
 }
 
+// Two versions as files for a page that has no folder: a name for each, and what it says. The first that fails ends it.
+func TestCopyStorageConflict(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	change := writer.unsettled(t, phone, "docs/plan.md", []byte("mine"), []byte("theirs"))
+	instance, enrollment := newTestEnrolledInstance(t)
+	running := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	if _, err := running.AddComponent(NewEvsComponent(writer.test.client)); err != nil {
+		t.Fatal(err)
+	}
+	copied := []string{}
+	err := running.CopyStorageConflict(t.Context(), change.QueueId, func(name string, content func(out io.Writer) error) error {
+		if !strings.HasPrefix(name, "plan (") || !strings.HasSuffix(name, ").md") {
+			t.Errorf("a version is called %q", name)
+		}
+		out := &bytes.Buffer{}
+		err := content(out)
+		copied = append(copied, out.String())
+		return err
+	})
+	if err != nil || !slices.Equal(copied, []string{"mine", "theirs"}) {
+		t.Fatalf("copied %q, %v", copied, err)
+	}
+	if count, unread := running.UnsavedChangeCount(); count != 1 || unread {
+		t.Fatalf("a sign-out would lose %d changes, unread %v", count, unread)
+	}
+	full, count := errors.New("the page has no room"), 0
+	err = running.CopyStorageConflict(t.Context(), change.QueueId, func(name string, content func(out io.Writer) error) error {
+		count += 1
+		return full
+	})
+	if !errors.Is(err, full) || count != 1 {
+		t.Fatalf("after %d copies: %v", count, err)
+	}
+	var refused *StorageRefusalError
+	if err := running.CopyStorageConflict(t.Context(), NewId(), nil); !errors.As(err, &refused) || refused.Code != StorageRefusalConflictSettled {
+		t.Fatalf("a copy of nothing: %v", err)
+	}
+}
+
 // The daemon's three methods on a running Sidecar whose evs client met the conflict: the row, both versions as files that
 // replace none, and the choice, which only a confirmed call makes.
 func TestDaemonStorageConflicts(t *testing.T) {
@@ -541,7 +582,8 @@ func TestDaemonStorageConflicts(t *testing.T) {
 	refused := writer.refused(t, "docs/late.md", http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	reply, err = call(DaemonMethodStorageConflicts, &DaemonStorageConflictParams{}, false)
 	if err != nil || len(reply.Conflicts) != 1 || reply.Conflicts[0].Reason != EvsUnsettledReasonNotAllowed || reply.Conflicts[0].Code != "SCOPE" ||
-		reply.Conflicts[0].Theirs != nil || reply.Conflicts[0].HolderOffline || !slices.Equal(reply.Conflicts[0].Choices, []string{EvsConflictDelete}) {
+		reply.Conflicts[0].Theirs != nil || reply.Conflicts[0].HolderOffline || reply.Conflicts[0].Kind != EvsUnsettledKindFile || !reply.Conflicts[0].Readable ||
+		!slices.Equal(reply.Conflicts[0].Choices, []string{EvsConflictAgain, EvsConflictDelete}) {
 		t.Fatalf("the refused row: %+v, %v", reply, err)
 	}
 	if reply, err = call(DaemonMethodStorageConflictsSave, &DaemonStorageConflictParams{QueueId: refused.QueueId, Dir: directory}, false); err != nil || len(reply.Files) != 1 {

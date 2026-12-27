@@ -87,7 +87,7 @@ func (self *evsRecordQueueOwner) activate(writer *recordWriter, streams *RecordE
 	}
 	self.active = true
 	queue.recordWriter.Store(writer)
-	queue.wakeDelivery()
+	queue.retryHeld()
 	writer.signal()
 	return nil
 }

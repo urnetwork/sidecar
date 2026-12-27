@@ -1,13 +1,15 @@
 // ur storage conflicts: what was written on this device while the storage's device was away and didn't get there, because the
 // file changed there too or the storage refused it for good (storage_conflicts.go; DESIGN.md §11.11's queue row; owner
-// decision 1466). It stays on this device until the person decides:
+// decisions 1458 and 1466). It stays on this device until the person decides:
 //
-//	ur storage conflicts                 each such file with why, its versions, and the id the others take
+//	ur storage conflicts                 each such file, and each message, with why, its versions, and the id the others take
 //	ur storage conflicts save <id> <dir> the versions there are as files in a folder. Nothing changes
 //	ur storage conflicts take <id> mine|theirs|both
 //	                                     for a file that changed there too, asked y/N on the terminal with what it gives up:
 //	                                     mine writes this device's version over the other, theirs deletes this device's, both
 //	                                     writes this device's beside the other as a copy
+//	ur storage conflicts again <id>      for a refused one: sends it once more. It never writes over a newer version of a file,
+//	                                     and one that may arrive twice is asked about first
 //	ur storage conflicts delete <id>     for a refused one, asked the same way: deletes what was written here
 //
 // All of them are the person's alone: an agent's shell is refused each by its row (daemon_method_rules.go).
@@ -19,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,7 +32,7 @@ import (
 
 // Runs the part of ur storage conflicts its words name.
 func runUrStorageConflicts(ctx context.Context, cli *urCli, network string, options docopt.Opts) error {
-	if !urOptionBool(options, "save") && !urOptionBool(options, "take") && !urOptionBool(options, "delete") {
+	if !urOptionBool(options, "save") && !urOptionBool(options, "take") && !urOptionBool(options, "again") && !urOptionBool(options, "delete") {
 		reply, err := callUrStorageConflicts(ctx, cli, sidecar.DaemonMethodStorageConflicts, &sidecar.DaemonStorageConflictParams{Network: network}, false)
 		if err != nil {
 			return err
@@ -62,10 +65,9 @@ func runUrStorageConflicts(ctx context.Context, cli *urCli, network string, opti
 		}
 		return nil
 	}
-	if urOptionBool(options, "delete") {
-		return runUrStorageConflictTake(ctx, cli, network, queueId, sidecar.EvsConflictDelete)
-	}
-	for _, take := range []string{sidecar.EvsConflictMine, sidecar.EvsConflictTheirs, sidecar.EvsConflictBoth} {
+	for _, take := range []string{
+		sidecar.EvsConflictAgain, sidecar.EvsConflictDelete, sidecar.EvsConflictMine, sidecar.EvsConflictTheirs, sidecar.EvsConflictBoth,
+	} {
 		if urOptionBool(options, take) {
 			return runUrStorageConflictTake(ctx, cli, network, queueId, take)
 		}
@@ -88,13 +90,15 @@ func runUrStorageConflictTake(ctx context.Context, cli *urCli, network string, q
 		if err != nil {
 			return err
 		}
-		confirmed, err := confirmOnTty(cli, question)
-		if err != nil {
-			return err
-		}
-		if !confirmed {
-			cli.printf("nothing changed\n")
-			return nil
+		if question != "" {
+			confirmed, err := confirmOnTty(cli, question)
+			if err != nil {
+				return err
+			}
+			if !confirmed {
+				cli.printf("nothing changed\n")
+				return nil
+			}
 		}
 		params := &sidecar.DaemonStorageConflictParams{Network: network, QueueId: queueId, Take: take}
 		if conflict.Theirs != nil {
@@ -108,8 +112,12 @@ func runUrStorageConflictTake(ctx context.Context, cli *urCli, network string, q
 		switch {
 		case take == sidecar.EvsConflictTheirs, take == sidecar.EvsConflictDelete:
 			cli.printf("this device's version is deleted\n")
+		case reply.Queued && reply.Path == "":
+			cli.printf("it waits to be sent again\n")
 		case reply.Queued:
 			cli.printf("%s waits to be sent to the storage\n", urSearchSafe(reply.Path))
+		case take == sidecar.EvsConflictAgain && reply.Path == "":
+			cli.printf("it was sent\n")
 		case take == sidecar.EvsConflictBoth:
 			cli.printf("this device's version is now %s\n", urSearchSafe(reply.Path))
 		default:
@@ -138,28 +146,43 @@ func urStorageConflictLines(conflicts []*sidecar.DaemonStorageConflict) []string
 		return []string{"everything written here is in the storage, or waits to be sent there"}
 	}
 	lines := []string{}
-	changed, refused := false, false
+	changed, refused, again := false, false, false
 	for _, conflict := range conflicts {
 		where := "repository " + conflict.RepoId.String()
 		if conflict.Ref != "" {
 			where += ", " + urSearchSafe(conflict.Ref)
 		}
-		lines = append(lines, fmt.Sprintf("%s  %s  (%s)", conflict.QueueId, urSearchSafe(conflict.Path), where))
+		lines = append(lines, fmt.Sprintf("%s  %s  (%s)", conflict.QueueId, urStorageConflictName(conflict), where))
 		lines = append(lines, urStorageConflictVersions(conflict)...)
 		if conflict.Reason == sidecar.EvsUnsettledReasonChanged {
 			changed = true
 		} else {
 			refused = true
+			again = again || slices.Contains(conflict.Choices, sidecar.EvsConflictAgain)
 		}
 	}
 	lines = append(lines, "ur storage conflicts save <id> <dir> saves the versions there are as files")
 	if changed {
 		lines = append(lines, "ur storage conflicts take <id> mine, theirs or both chooses for a file with two versions")
 	}
+	if again {
+		lines = append(lines, "ur storage conflicts again <id> sends a refused one once more, and never over a newer version")
+	}
 	if refused {
 		lines = append(lines, "ur storage conflicts delete <id> deletes a refused one from this device, the only place that has it")
 	}
 	return lines
+}
+
+// What a conflict is of, by the file's name or in words.
+func urStorageConflictName(conflict *sidecar.DaemonStorageConflict) string {
+	switch conflict.Kind {
+	case sidecar.EvsUnsettledKindMail:
+		return "a message to send"
+	case sidecar.EvsUnsettledKindDeposit:
+		return "something left for somebody else"
+	}
+	return urSearchSafe(conflict.Path)
 }
 
 // A conflict's lines under its name: this device's version, then the store's or why it was refused.
@@ -184,6 +207,10 @@ func urStorageConflictRefused(conflict *sidecar.DaemonStorageConflict) string {
 		return "the storage can't hold a file with this name in this place"
 	case sidecar.EvsUnsettledReasonFailed:
 		return "it couldn't be sent, after several tries"
+	case sidecar.EvsUnsettledReasonUncertain:
+		return "it was sent, and whether it arrived can't be told any more"
+	case sidecar.EvsUnsettledReasonContentLost:
+		return "what was written couldn't be read on this device, after several tries"
 	}
 	if conflict.Code == "" {
 		return "the storage didn't take it"
@@ -204,6 +231,9 @@ func urStorageConflictMine(conflict *sidecar.DaemonStorageConflict) string {
 	}
 	if conflict.Removed {
 		return fmt.Sprintf("deleted %s, %s", by, urStorageConflictTime(conflict.MadeMs))
+	}
+	if conflict.Kind == sidecar.EvsUnsettledKindMail || conflict.Kind == sidecar.EvsUnsettledKindDeposit {
+		return fmt.Sprintf("written %s, %s, %s", by, urStorageConflictTime(conflict.MadeMs), urStorageSizeText(conflict.ByteCount))
 	}
 	return fmt.Sprintf("changed %s, %s, %s", by, urStorageConflictTime(conflict.MadeMs), urStorageSizeText(conflict.ByteCount))
 }
@@ -234,17 +264,27 @@ func urStorageConflictTheirs(conflict *sidecar.DaemonStorageConflict) string {
 	return fmt.Sprintf("%s by %s, %s", act, by, urStorageConflictTime(theirs.TimeMs))
 }
 
-// What the person is asked for take, with what it gives up; an error for a choice the two versions don't leave.
+// What the person is asked for take, with what it gives up, "" where it gives up nothing; an error for a choice the two
+// versions don't leave.
 func urStorageConflictQuestion(conflict *sidecar.DaemonStorageConflict, take string) (string, error) {
-	versions := urSearchSafe(conflict.Path) + "\n" + strings.Join(urStorageConflictVersions(conflict), "\n") + "\n"
+	versions := urStorageConflictName(conflict) + "\n" + strings.Join(urStorageConflictVersions(conflict), "\n") + "\n"
 	theirs := conflict.Theirs
-	if refused := conflict.Reason != sidecar.EvsUnsettledReasonChanged; refused != (take == sidecar.EvsConflictDelete) {
+	refused := conflict.Reason != sidecar.EvsUnsettledReasonChanged
+	if refused != (take == sidecar.EvsConflictDelete || take == sidecar.EvsConflictAgain) {
 		if refused {
-			return "", errors.New("the storage refused this change, so it can't be taken: ur storage conflicts save keeps it as a file, and ur storage conflicts delete deletes it")
+			return "", errors.New("the storage refused this change, so it can't be taken: ur storage conflicts save keeps it as a file, ur storage conflicts again sends it once more, and ur storage conflicts delete deletes it")
 		}
 		return "", errors.New("this file has two versions: ur storage conflicts take chooses mine, theirs or both")
 	}
 	switch take {
+	case sidecar.EvsConflictAgain:
+		if !slices.Contains(conflict.Choices, take) {
+			return "", errors.New("this one can't be sent again from here: ur storage conflicts save keeps it as a file")
+		}
+		if conflict.Reason == sidecar.EvsUnsettledReasonUncertain {
+			return versions + "Send it again? It may arrive twice.", nil
+		}
+		return "", nil
 	case sidecar.EvsConflictDelete:
 		if conflict.Removed {
 			return versions + "Forget that this device deleted the file?", nil

@@ -32,7 +32,7 @@ func (queue *evsQueue) installRecordWriter(writer *recordWriter) {
 		owner.stopWithLock()
 	}
 	queue.recordLock.Unlock()
-	queue.wakeDelivery()
+	queue.retryHeld()
 }
 
 // Select the source before writing the plan, including when the first upload cannot reach the holder.
@@ -139,11 +139,11 @@ func (self *evsQueueRecord) isPlanOf(writer *recordWriter, plan *recordPushPlan)
 		self.Record.Deposit == plan.Deposit && self.QueueId == plan.Order.QueueId && *self.Source == evsCacheStoreRef(plan.Order.Source)
 }
 
-// A partially acknowledged plan must still have its matching durable answer at the front of its source.
+// A partially acknowledged plan must still have its matching durable answer at the front of its log's changes.
 // This local check does not authorize dispatch, even when the active store has changed.
 func (self *RecordEvsStreams) confirmRecordAnswer(writer *recordWriter, plan *recordPushPlan) error {
 	source := evsCacheStoreRef(plan.Order.Source)
-	record, err := self.client.writeQueue().oldest(&source)
+	record, err := self.client.writeQueue().oldestOf(source, plan.LogId)
 	if err != nil {
 		return err
 	}
@@ -205,7 +205,7 @@ func (self *evsQueue) runRecord(ctx context.Context, streams *RecordEvsStreams, 
 	if err != nil {
 		return err
 	}
-	first, err := self.oldest(record.Source)
+	first, err := self.oldestBefore(*record.Source, record.RepoId)
 	if err != nil {
 		return err
 	}
@@ -268,7 +268,7 @@ func (self *evsQueue) runRecord(ctx context.Context, streams *RecordEvsStreams, 
 }
 
 // EVS can wake a dormant writer without owning its journal. A foreground pump may have finished after the
-// delivery round read its head, so recheck under the pump lock. A missing unacknowledged plan blocks delivery.
+// delivery round read its head, so recheck under the pump lock. A missing unacknowledged plan holds its log's lane.
 func (self *evsQueue) deliverRecord(ctx context.Context, selected *evsQueueRecord) error {
 	writer := self.recordWriter.Load()
 	if writer == nil {
@@ -286,7 +286,7 @@ func (self *evsQueue) deliverRecord(ctx context.Context, selected *evsQueueRecor
 		}
 		defer owner.leave()
 	}
-	record, err := self.oldest(selected.Source)
+	record, err := self.oldestOf(*selected.Source, selected.RepoId)
 	if err != nil || record == nil || record.QueueId != selected.QueueId {
 		return err
 	}

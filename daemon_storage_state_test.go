@@ -23,6 +23,8 @@ func TestDaemonStorageStateCarriesEveryField(t *testing.T) {
 		switch field := fields.Field(i).Addr().Interface().(type) {
 		case *string:
 			*field = "synthetic"
+		case *EvsQueueWaits:
+			*field = EvsQueueWaitsFull
 		case *bool:
 			*field = true
 		case *int:

@@ -24,6 +24,18 @@ import (
 	"time"
 )
 
+// Why the write queue's changes (§11.11) wait although the holder is there: one cause for all of them, since they go in the order made.
+type EvsQueueWaits string
+
+const (
+	// Nothing waits, the holder is away (HolderReachable says so), or the cause has no name of its own.
+	EvsQueueWaitsNone EvsQueueWaits = ""
+	// The network's storage or the holder's disk is full.
+	EvsQueueWaitsFull EvsQueueWaits = "storage_full"
+	// This device is locked.
+	EvsQueueWaitsLocked EvsQueueWaits = "locked"
+)
+
 // Where a network's content lives, as this device sees it (owner decision 816), which §18.5's Storage().Status() also
 // answers. Exactly §5.4's.
 type SidecarStorageState struct {
@@ -82,6 +94,8 @@ type SidecarStorageState struct {
 	// Pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync status, never the migration
 	// bar.
 	Queued int
+	// Why they wait although the holder is there: the storage is full, or this device is locked.
+	QueueWaits EvsQueueWaits
 	// Changes made here while the holder was away that didn't land, because the file changed there too or the store refused
 	// them for good, and that the person hasn't decided on yet (storage_conflicts.go).
 	Conflicts int

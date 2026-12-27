@@ -5157,7 +5157,8 @@ type SidecarEvent struct { // AddEventCallback, `ur status`, the sdk listener (�
 	                             // directory's erasure runner past 24 h, then done (§16.11); erasure: an erasure
 	                             // this device runs or may finish changed state (§11.12); mail_send: an internet
 	                             // send's outcome for a recipient domain changed (§14.5); evs_conflict: §11.11's
-	                             // restart row left a local conflict ref, an ordinary event; evs_alarm: storage
+	                             // restart row left a local conflict ref, or its kept row keeps a change the
+	                             // store didn't take, Outcome its reason, an ordinary event; evs_alarm: storage
 	                             // that fails a reader's or writer's check (EvsAlarm); evs_gap: a re-pin past
 	                             // §11.9's budget (VerifiedSince); record_alarm: the record's and the directory's
 	                             // reader alarms (RecordAlarm; §16); credential_store: an enrolled daemon found a
@@ -5268,6 +5269,8 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	CacheCapBytes   int64  // 0: unbounded
 	Queued          int    // pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync
 	                       // status, never the migration bar
+	QueueWaits      EvsQueueWaits // why they wait although the holder is there: storage_full, locked, or ""
+	Unsaved         int    // changes the holder didn't take, kept until the person decides (§11.11's kept row)
 	HolderReachable bool   // the holder answered within Storage.HolderRetryInterval
 	MigrationBytes  int64  // local content outside the current store, which the migration bar shows; 0: no bar
 	Migrations      int    // migrations listed (5.8's storage.migrations), the bar's count
@@ -5959,6 +5962,7 @@ unpair  ur login -> top-level client as the next generation -> remove C
 - **One daemon per instance.** `ur mcp`, and bare `ur` when stdin is not a terminal ([owner decision 57](#od-57)), relay to the daemon, where MCP runs (§16), never logging to stdout. If none answers, `ur` spawns `ur daemon` detached, which is R-SDK-9's local device that listens: §18.5's `NewSidecarRemote` with no daemon reports `offline` and embeds none. A flock on `<state>/lock` keeps one: a daemon gives it back only once every Sidecar it hosted has closed, and whatever starts the next waits for that, after 30 s saying what it waited for and starting none beside it. A killed one leaves the lock free at once. An auto-spawned daemon exits when idle for `LocalSettings.IdleExitTimeout` (10 minutes) unless mail, sockets or bridge is on, a store's `evs/store` listener counting as none of these while each open `evs/store` stream counts as a local request (D-CORE-21), or its device is an indexer (§3.6; [owner decision 150](#od-150)), which runs from its unit (below) and never idles out, nor while its Harness holds an open run, whose agent waits for its inbox, or while a gateway grant exists, whose port its unit holds by launchd's Sockets or a systemd socket unit where the OS offers one (owner decisions [736](#od-736), [744](#od-744); DESIGN-COMPUTE.md §20.7, §8.4); a unit-run daemon never counts it. It hosts a `Sidecar` per network, sharing the unlock key U (5.9) and MCP endpoint but no client, root key or identity key (Q-CORE-6). Where a network designates it for search (§7.9), it registers §6.11's SEARCH handler on that network's `Sidecar` and sets Hello feature bit 0 (§6.4) while `Search.RemoteServe` is on, and serves §11.14's remote searches in its search engine within D-CORE-17's budget, outside every MCP session and run, so serving taints none (I-9). In MCP mode the installed `--harness` word must match the session’s hooks to make an offer. A missing or mismatched word leaves ordinary MCP service available. `clientInfo` is a cross-check only (§16.7).
 - **Protocol.** After the hello, the socket carries newline-delimited JSON-RPC 2.0 or, after a `git` hello, raw pkt-line bytes for one repo of that `<net>`'s `Sidecar` (§11.11). A `git-hook` hello ([owner decision 293](#od-293)) carries `ur git-hook <name>`'s relay of a mount's pre-receive and proc-receive hooks: its `service` is the hook's name, and after the hello the relay sends one JSON header line `{session, object_directory, alternate_object_directories}`, the session being the one the daemon set in `UR_GIT_SESSION` when it started git-receive-pack; then both sides send frames of one channel byte, a 4-byte big-endian length and the bytes: stdin and stdin's end from the relay; stdout, stderr and the one-byte exit code from the daemon. That stream may stay open up to `ReceivePublishTimeout` (30 min), not `RequestTimeout`; the session id grants nothing, and a relay that cannot reach the daemon exits 1, so the push is refused, never taken unhooked. The daemon registers each mode on the control socket under the peer-uid check below. The mode selects a protocol, never a privilege (D-CORE-9): authority statements, admissions, a revocation of another of the member's devices (5.6, with its presence check), `OwnerConfirm`, `KeyRegister`, `IndexerSet` and `ServiceSettings.directory` (§7.9), acl and bridge statements other than §16.6's own-resource filings, and the acts of control mode's `ur directory` methods (§16.11: announcing a repo or revoking its announcement, approving or denying a request, erasing, a `claims` value wider than `.ur`'s) are signed only for a `ur` command confirmed on /dev/tty or in an app's UI (D-CORE-13); a directory request passes 5.4's gate as an `access_request`. Where an act signs a statement §7.9's presence row covers and the live presence key the daemon registered is a remote-mode app's, the app's call takes two: the first returns the act's countersigned bytes over the statements the daemon built, which the app signs by `SignWithPresence` and sends back in the second, and only then does the daemon sign them, each carrying the countersignature (5.6's approval and presence countersignature); `RevokeDevice`, `Decide`'s admissions, confirmations, cosigns and vetoes, and the app's `KeyRegister` take that path alike. Where every live presence key of this sidecar's is instead one the daemon host's own authenticator holds, the first call answers no bytes, which the app shows as the host's prompt, and the second runs the daemon's presence prompt over the act's bytes before signing, the person's wait outside the request bound; for the app's own `KeyRegister` beside a host-held live key, the app proves its new key and the daemon's prompt countersigns (5.6; [owner decision 290](#od-290)). The own-resource filings (a `GrantActivate` of this sidecar's own approved request, §8.8; a `GrantRevoke` of a grant whose subject it is; its own `BridgeAddress` for its first map as a host, §17.4; the `BridgeRoute`, `BridgeMap` and `BridgeWithdraw` of its own rules, §17.8) are signed from any mode, one for an outward action only through 5.4's gate. Version skew is refused; replies never carry tokens, keys, the pass or the recovery code, which a walk of each reply holds them to. One reply carries a secret of a login, `mail.secret.reveal`'s, after the computer's own unlock ([owner decision 1102](#od-1102), §15.8), and `mail.password.generate`'s a password that is no login's yet. A remote-mode `Sidecar` hears the daemon's events through the control method `events` ([owner decision 287](#od-287)), a method, not a mode: `{after: <cursor>, wait_ms}` answers the events past the cursor from a bounded per-daemon ring, each with its generation and kind and the ids §18.5 lists, never a secret, or `gap: true` when the ring has passed the cursor, after which the app reads `GetState` for where things stand; the ring's size and the longest wait are settings (`LocalSettings.EventRingEventCount`, `EventWaitTimeout`). The sdk's remote backend keeps one long-poll open on a second control session and feeds `AddEventListener` from it, so every event kind reaches a remote-mode app, and the native host's allow-list carries `events`, so the extension hears the alarms. Mail adds three methods to the core's table ([owner decision 288](#od-288)): `mail.check_send`, taking a draft's fields and answering §14.5's `SmtpSendCheck` as JSON (each recipient domain's mode, the encoded bytes, the DATA cap, the expected delay and the prediction), and `mail.send_result`, taking a `send_id` and answering `SmtpSendResult` (each domain's outcome), both plain reads that sign and send nothing and so need no confirmation (D-CORE-13); and `mail.send`, which goes through the daemon's gate like a submission, held for an I-8 approval (§15.10's step 1), and which, with `mail.list` and `mail.read`, an agent's shell is refused (§16.6). The sdk's remote backend calls each, so desktop apps on `ur daemon` get §18.5's `CheckSend`, `GetSendResult` and `Send`. TLS adds one Confirm method, `tls.edge_login.sign` ([owner decision 489](#od-489)), beside its `Sidecar.SignTlsEdgeLogin`: it signs the device's `TlsEdgeLogin` over an origin and a nonce for §13.7's members-device login only for a call confirmed on /dev/tty or in an app's UI (D-CORE-13), and an unconfirmed call is refused and signs nothing, so no same-user process, an agent's included, vouches as the device for a login the person never saw; the sdk's remote backend sends §18.5's `SignEdgeLogin` through it with `confirmed` set, the bound call being the person's act in the app's UI, as `AnnounceRepo` and `RevokeRepo` go. A control-mode `search` (§16.10) or `ur directory` listing (§16.11) returns untrusted text only when the call asks for it, as `ur search` and `ur directory` do by default only when stdout is a terminal, and first taints each run whose harness process is the caller's ancestor (§16.6; §16.7's pid ancestry). A confirmation that comes from such a caller counts for nothing: a Confirm method is refused to it before its handler runs (§16.6). The daemon reads the caller's process, its pid and its start time, as it takes the connection, and holds every later reading to that one process: a caller that has ended counts as an agent, whoever has its pid by then, and is given nothing that had to taint a run first.
 - **Storage methods ([owner decision 816](#od-816); D-CORE-22).** `ur storage` reaches the daemon by control methods beside the core's. `storage.status`, which answers 5.4's `SidecarStorageState` as JSON, the holder's disk figures included, with a boolean `owner_device` beside the state (absent means false, QD-1877), for `ur storage status` and the apps' bar; `storage.migrations`, which lists each migration with its id, `reason` (`designated`, `upgrade`, `downgrade` for a chosen one, `lapse` for a lapsed payment's, `store_moved`, `store_removed`, `holder_stopped`, `holder_lost` or `import`), the destinations it offers (`choices`), the device that drives it (`driver`), the sidecars it lists for re-admission (`readmit`), its inventory (repos, sizes, destination, time estimate), its clashes, each with its `choices`, its keep-both name and what a merge puts up for review, and its progress; `storage.export {dir}`, which has the holder write §11.12's sealed copy with its manifest; and `storage.pairings`, which lists this island's pairings ([owner decision 816](#od-816)'s answer 19), each with its peer's `sidecar_id` and device name, its `state` (`offered` by this device, `incoming` from the peer, `confirming`, `paired`, `ended` by either side or `retired` by a store indexer's designation), its pairing number while `confirming` (5.6's pairing row), whether this island has confirmed it and whether the peer is the mail receiver, beside the `candidates`, the network's other devices holding islands that §9.6's listeners list shows online, are plain reads that sign and move nothing, so need no confirmation, as `mail.check_send` needs none; `storage.cache {bytes|none}` sets this device's cache cap at once, since a cache only evicts clean content. `storage.cap {bytes|none}`; `storage.import {dir}`, which registers an export as a migration source and so raises the bar; `storage.migrate {migration, destination, clash, choice}`, which starts a migration, taking a destination where it lists `choices`, and answers one clash a call, `keep-both`, `merge` or `skip` (§11.12), with `storage.pause` and `storage.resume`; `storage.pair {peer, confirm}`, which opens pairing on this device and offers a pairing to a candidate or accepts the peer's offer over §7.9's pairing route (`POST /evs/v1/store/pair`), answering the pairing with its pairing number, and, called again with `confirm` `match` once the person has compared the two devices' numbers, signs this island's admission of the peer for reach alone (§7.9's pair row), or with `mismatch` cancels it on both; and `storage.unpair {peer}`, this island's `SidecarRevoke{reason: unpaired}` of the peer, which the route hands the peer so its island revokes this device in turn (§7.9's unpair row), act only for a call confirmed on /dev/tty or in an app's UI (D-CORE-13), never through MCP, since a cap refuses the network's writes, a move frees its source once the destination has verified every object, a merge signs config records, and a pairing admits a device on a comparison only the person can make (D-CORE-27). `ur storage status | cap <size>|none | cache <size>|none | export <dir> | import <dir> | migrate [--resolve <clash> keep-both|merge|skip]` maps onto them one to one, `migrate` with no option walking the wizard's four steps on the terminal, and `ur pair add [<device>] | rm <device> | ls` onto `storage.pair`, `storage.unpair` and `storage.pairings` (§7.9's pair row), `add` with no device listing the candidates, then printing the pairing number in 5.6's twelve groups and asking on /dev/tty whether the other device shows the same. A device whose store another holds sends a migration's methods on to the holder over `evs/store` (§9.9), under §11.12's rule for who may drive one, and the holder's daemon does the moving. A remote-mode app files a `store` designation, an indexer enclave's included, through the confirmed path every `IndexerSet` takes (D-CORE-13; §7.9); the sdk's remote backend calls each method, so desktop apps get §18.5's `Storage()` from the daemon, and the native host's allow-list carries the plain ones, `storage.status`, `storage.migrations`, `storage.pairings`, `storage.export` and `storage.cache`. The pairing methods answer `STORAGE_REFUSED` on a hosted store and a network store, and pairing rides §9's sockets, so it lands at M5 ([owner decision 816](#od-816)'s answer 19).
+- **Changes that aren't in the storage ([owner decision 816](#od-816); owner decisions 1458, 1466 and 1480; in the core, `ur` and the sdk, its tests not run yet, 2026-12-26).** `storage.conflicts` lists the changes made on this device that the store didn't take or that met a newer version (§11.11's kept row): files, messages and what was left for somebody else, each with its reason and the choices it has; its row refuses it to an agent's shell. `storage.conflicts.save {queue_id, dir}` writes each version there is as a new file in an absolute directory, never over one. `storage.conflicts.take {queue_id, take, version}` is a Confirm method: mine, theirs or both for two versions, again or delete for a refused change. "Again" never goes over a newer version: a file that meets one has two versions to choose from then. `ur storage conflicts [save <id> <dir> | take <id> (mine | theirs | both) | again <id> | delete <id>]` reaches them, and `network.unsaved_work`, what a sign-out's and an erase's question reads, counts what waits and what is kept in `change_count`, with `changes_unread` where there may be more than it could count.
 - **Restore methods ([owner decision 1271](#od-1271); in the core, its tests not run yet, 2026-12-25).** `ur storage restore` and the page of a desktop app whose own process runs the services call `storage.restore.*`, which bring an export back into empty storage (§11.13).
   - `status` says where a restore stands. `check` reads an export whole, and `start` begins its restore with the 12 words. `continue` takes them again: after a stop, or once this device is let in, to open the storage and remove every other device. They cross once for each act. Where the export held a recovery open by the same code, somebody else may know the words, and `status` then ends with `needs_new_code`: the storage serves this device alone until a new recovery code is made on it. That holds whether this device's admission closed that recovery (§7.9's team_roles) or left it open, since this device can't stop it by a veto when the same code let it in too ([owner decision 1405](#od-1405)); the new code closes it then.
   - `cancel` stops what runs, and the same export goes on with it later. `let_go` is for a page that closes: it ends a check and lets go of the export's files, and a restore that has begun goes on.
@@ -14703,18 +14707,49 @@ erased    what an ERASE names leaves the cache when its device next connects, an
           which no holder has yet (11.12's after row); the rest of the repo's cache reads offline again once that is
           done, and not while the device knows of an ERASE it has not applied
 queue     a push made while the holder is unreachable is accepted locally and kept in the journal, a shared ref's
-          update as an owned ref's is (the journal, the local ref, `ok`; the owned row), and all are delivered in the
-          order made once the holder answers, a revocation its device signed going ahead of every other write
+          update as an owned ref's is (the journal, the local ref, `ok`; the owned row), and all are delivered once
+          the holder answers, a repo's in the order made, a revocation its device signed going ahead of every other write
           (§7.10), and one that passes its 7-day not_after while it waits re-signed at expiry, the same body
           under the original confirmation, keeping its place first (QD-1564), a deposit and the outbox's
           writes (§14) among them, each sealed to the generation then current;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
           TIP and settle moves its commits to a conflict branch, a file write whose IfVersion a newer version passed
-          gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
-          device's own; in a repo where people keep files, what was written here and ended in a conflict, or was
-          refused for good, stays on this device, past the time an outcome is kept and past a share's end, until the
-          person decides: mine, theirs or both for a conflict, a deletion for a refused change, and either saved as a
-          file first (owner decision 1466; `ur storage conflicts`)
+          gets PATH_CONFLICT (11.20's Write) and is kept as the kept row says, and merges stay the device's own
+waits     what can pass ends no change (owner decision 1458): the holder or evs answering 503, 429 or 507, a cap or a
+          disk that is full, a payment that is due, a token or a key missing for the moment, a rotation that waits, a
+          stop of sealing, a locked device. The change waits, its rounds a growing pause apart, 30 s to 5 min, and a
+          round starts at once when the holder comes back, the device is unlocked or the holder says it has room again.
+          The status says why where one cause holds all of them up: the storage is full, or this device is locked.
+          Only a failure nothing explains is counted, and ends the change EVS_QUEUE_FAILED at the eighth
+behind    a change that waits holds up only what must come after it (owner decision 1464). What the whole store or the
+          device meets stops the round: the holder away, no room, 429 or 503 of the store itself, a locked device, no
+          token, another store in use, a revocation that goes first, a stop of the network's own log. Anything else,
+          as a key that is missing, a rotation, a closed write gate, a fork, a move, an attempt not yet resolved or an
+          answer that didn't come, holds up the later changes of its own repo, and the round goes on with the others. A
+          stop of one group's sealing holds that group's repos. Within a round a request that is asked to wait goes
+          again a few times at most, as a read does. Each held repo is tried again after a pause of its own,
+          and a new write to another repo goes to the store at once, neither waiting for it nor queued behind it. So
+          what a device writes to one repo can land before what it wrote earlier to another. One thing is written in
+          an order across repos: a built Go app's program goes to the project's repo, and the record that names it to
+          the person's vault after it. Where the record lands first, another device doesn't run the program until the
+          file is there: it takes no file but the one whose hash the record names
+kept      what was written here and ended in a conflict, or was refused for good (403 SCOPE, a repo that is gone, a
+          request the store never takes), stays on this device with its content until the person decides, over restarts,
+          past the time an outcome is kept and past a share's end (owner decisions 1458, 1466 and 1480): a file in a repo
+          where people keep files, a message to send that was refused, and a deposit. evs_conflict names it with the
+          reason, the storage status counts it, and one list has them all, on the app's Storage page and in
+          `ur storage conflicts`: mine, theirs or both for a file that changed there too, and for a refused one another
+          try or a deletion, each the person's own act, and either saved as a file first. Another try never writes over a
+          newer version: one that meets it becomes a file with two versions. A deposit that was sent and whose outcome
+          can't be told any more may arrive twice when it is sent again, which the list says beside it. Where opening a
+          file is recorded at the store (§9.8), no copy is offered. A content that doesn't read on this device ends
+          nothing at once: it is tried again as an unexplained failure is, and then kept with what there is of it. A
+          record's change waits until it lands, a git-mode update moves to its conflict branch, a message in a conflict
+          is planned again from the copy that MAIL has, and what a device writes by itself, as a setting or a listener's
+          file, is written anew and not kept
+room      what waits and what is kept count together against one limit, 8 GiB, on phones 4 GiB and in a browser 1 GiB.
+          A write past it is refused where it is made, EVS_QUEUE_FULL, and nothing of it is kept; a queue that holds
+          nothing takes one write of any size
 offline   while the holder is unreachable reads come from the cache, as verified when fetched and as of the device's
           pins; a read of uncached content waits for the holder, the apps showing it as "on <indexer>, offline",
           <indexer> the holder's name, and a caller that asks not to wait, an MCP tool among them (§16), gets at once
@@ -14729,8 +14764,9 @@ send      for internet delivery alone, a desktop queues its sent copy, o/ entry 
           as one change. Deliver them in one push. A conflict refuses the entire change (§14.5, QD-1885,
           QD-1897). For any same-network deposit require the copy at the holder first (§15.10, QD-2010).
 status    a quiet sync status counts the queue, "N changes waiting for <holder name>", in the apps, `ur storage
-          status` and §18's Storage().Status (its queued count and whether the holder is reachable); it is never the
-          migration bar, which shows only for 11.13.1's migrations
+          status` and §18's Storage().Status (its queued count, why they wait, how many weren't saved, and whether the
+          holder is reachable); it is never the migration bar, which shows only for 11.13.1's migrations. The question
+          before a sign-out counts both, since they go with this device's data
 ```
 
 ### 11.12 Repos: kinds, naming, grants, deposits, lifecycle, export
@@ -20896,7 +20932,9 @@ evs_drop_preview(repo, path, follow?) -> versions, frees_bytes, shared_bytes, in
 store            evs_repos' store, read-only (owner decision 816; D-MCP-37): mode (hosted, network or island),
                  holder (its config device name, an indexer enclave's with its provider; absent when hosted),
                  reachable, queued (this device's pushes waiting for the holder), full (the holder at its cap
-                 or its disk's reserve) and grace (a downgrade's or a lapse's, with its end, the hosted store
+                 or its disk's reserve), waiting_for (storage_full or locked, where one holds them up although the
+                 holder answers), unsaved (changes the holder didn't take, which wait no longer and are the
+                 person's to decide about, §11.11's kept row) and grace (a downgrade's or a lapse's, with its end, the hosted store
                  read-only meanwhile); no tool sets a cap, migrates, exports, imports, pairs or unpairs an
                  island or designates a store indexer, a person's acts in an app or at ur storage (16.6)
 offline          on Community every evs tool and ur://evs resource works against the network's current local store
@@ -20913,7 +20951,9 @@ offline          on Community every evs tool and ur://evs resource works against
                  conflict resolves as §11.11's queue row says, a git-mode update's commits moving to a conflict
                  branch and a file write that a newer version passed getting PATH_CONFLICT, which the daemon
                  keeps against its queue_id for the reads to show, raising evs_conflict (§5.4) and updating
-                 ur://evs, never rebased for the agent; while a downgrade's or a lapse's grace has named no
+                 ur://evs, never rebased for the agent; what the holder refuses for good or in conflict is kept
+                 for the person, and a write that names it as its base hears that it wasn't saved and that the
+                 person decides; a full queue refuses the write, UNAVAILABLE, and keeps nothing of it; while a downgrade's or a lapse's grace has named no
                  destination for the hosted store's content, writes queue the same way (§11.13.1); every other W
                  tool's push queues alike, a record entry, chained per writer (16.8), never conflicting; and a
                  tool whose effect files an authorization-log statement, a grant's or a bridge rule's, needs the
@@ -25249,7 +25289,8 @@ func (self *Sidecar) AddEventListener(listener SidecarEventListener) Sub // §5.
 	// search_alarm {mismatch or omission, indexer, repo}, index_mismatch and index_malformed (§11.14), erasure
 	// {repo_id, SidecarErasure: fenced|rewriting|waiting|done|stalled, objects and bytes left, unreached_ms, next
 	// try, finish}
-	// (§5.4, §11.12, §11.13's wait), evs_conflict {repo_id, ref_id, path}, evs_alarm {repo_id, ref_id, path,
+	// (§5.4, §11.12, §11.13's wait), evs_conflict {repo_id, ref_id, path, request_id: the kept
+	// change, outcome: why it wasn't saved}, evs_alarm {repo_id, ref_id, path,
 	// signer, reason}, evs_gap {repo_id, ref_id, verified_since_ms}, record_alarm {repo_id, sidecar_id, reason},
 	// credential_store (no path or value), ct_alarm, mail_receiver_alarm {sidecar_id, repo_id}, bridge_alarm
 	// {reason} and storage {§5.4's SidecarStorageState as it now stands, raised at each change: the bar coming or
@@ -25307,9 +25348,9 @@ func (self *SidecarEvs) Write(repoId *Id, path string, data []byte, versioning s
 // answering EVS_HOLDER_OFFLINE with the holder's name, which the app shows as on <holder>, offline, reading again
 // once a storage event says the holder is back; Write's push waits in the write queue (§11.11's journal), its
 // result's Value queued, and lands once the holder is back, a newer version there answering PATH_CONFLICT at
-// delivery, raised as evs_conflict, which the app resolves as it does a 409 online (§11.11's queue row), never
-// rebased unseen; what a person wrote and the holder refuses for good is listed beside the conflicts with why, to save
-// or delete (owner decision 1466); on a holder, and on a hosted store, these calls run as above
+// delivery, raised as evs_conflict, which the app resolves as it does a 409 online (§11.11's kept row), never
+// rebased unseen; what a person wrote and the holder refuses for good is listed beside the conflicts with why, to save,
+// send again or delete (owner decisions 1458 and 1466); on a holder, and on a hosted store, these calls run as above
 func (self *SidecarEvs) AddRepoChangeListener(repoId *Id, listener SidecarRepoChangeListener) Sub
 func (self *SidecarEvs) VerifiedSince(repoId *Id, refId *Id) int64 // ms: §5.4's evs_gap time for the ref, the newest
 	// re-pin past §11.9's budget; 0 when nothing was skipped; a seam for a later view, no UI (owner rule 6)
@@ -32992,11 +33033,11 @@ FS-130 §11    working away from the holder (owner decision 816): store indexer 
               counting them as "N changes waiting for I" with no bar (FS-141); I back: queued
               pushes deliver in order; D and P having changed one file-mode path from one
               base, the first lands and the second, a write whose IfVersion the first passed,
-              gets PATH_CONFLICT, which its caller resolves as online; disjoint paths land at
+              gets PATH_CONFLICT and is kept until the person decides; disjoint paths land at
               v+1 and v+2; on a git-mode ref the second, answered ok when it queued, gets 412
               TIP and settle moves its commits to a conflict branch that EvsConflict names
               (§11.11's queue and settle rows); a queued push whose repo I's config dropped
-              meanwhile is refused with its code; with ApplyThenDrop on each delivery, D
+              meanwhile is refused with its code and kept; with ApplyThenDrop on each delivery, D
               killed between queuing and each delivery, and I killed after a commit and before
               its answer, each push commits once and no statement is sent twice; P's cache at
               2 GiB: new reads evict least-recently-used clean content first, never a pinned

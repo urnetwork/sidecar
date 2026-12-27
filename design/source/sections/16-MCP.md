@@ -105,7 +105,9 @@ evs_drop_preview(repo, path, follow?) -> versions, frees_bytes, shared_bytes, in
 store            evs_repos' store, read-only (owner decision 816; D-MCP-37): mode (hosted, network or island),
                  holder (its config device name, an indexer enclave's with its provider; absent when hosted),
                  reachable, queued (this device's pushes waiting for the holder), full (the holder at its cap
-                 or its disk's reserve) and grace (a downgrade's or a lapse's, with its end, the hosted store
+                 or its disk's reserve), waiting_for (storage_full or locked, where one holds them up although the
+                 holder answers), unsaved (changes the holder didn't take, which wait no longer and are the
+                 person's to decide about, §11.11's kept row) and grace (a downgrade's or a lapse's, with its end, the hosted store
                  read-only meanwhile); no tool sets a cap, migrates, exports, imports, pairs or unpairs an
                  island or designates a store indexer, a person's acts in an app or at ur storage (16.6)
 offline          on Community every evs tool and ur://evs resource works against the network's current local store
@@ -122,7 +124,9 @@ offline          on Community every evs tool and ur://evs resource works against
                  conflict resolves as §11.11's queue row says, a git-mode update's commits moving to a conflict
                  branch and a file write that a newer version passed getting PATH_CONFLICT, which the daemon
                  keeps against its queue_id for the reads to show, raising evs_conflict (§5.4) and updating
-                 ur://evs, never rebased for the agent; while a downgrade's or a lapse's grace has named no
+                 ur://evs, never rebased for the agent; what the holder refuses for good or in conflict is kept
+                 for the person, and a write that names it as its base hears that it wasn't saved and that the
+                 person decides; a full queue refuses the write, UNAVAILABLE, and keeps nothing of it; while a downgrade's or a lapse's grace has named no
                  destination for the hosted store's content, writes queue the same way (§11.13.1); every other W
                  tool's push queues alike, a record entry, chained per writer (16.8), never conflicting; and a
                  tool whose effect files an authorization-log statement, a grant's or a bridge rule's, needs the

@@ -332,6 +332,12 @@ func (self *Sidecar) BindRecovery(ctx context.Context, binding *RecoveryBinding,
 				rotation.RewrapPending = completion.CompleteRecoveryBinding(ctx, rotation.KeySha256) != nil
 			}
 		}
+		// The copies for the new code are made once this device holds the entry. No hint says so on ur.io's page while it
+		// holds the storage itself, and the next look at the log can be an hour away. Asked for last, since the caller shows
+		// the new words only once this answers, and must not wait for every repo's copy.
+		if landed, ok := self.authority().(interface{ EntryLanded(n uint64) }); ok && rotation.Entry != nil {
+			landed.EntryLanded(rotation.Entry.GetVersion())
+		}
 	}
 	return rotation, runErr
 }

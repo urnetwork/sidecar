@@ -7846,6 +7846,12 @@
                   "queued": {
                     "type": "integer"
                   },
+                  "waiting_for": {
+                    "type": "string"
+                  },
+                  "unsaved": {
+                    "type": "integer"
+                  },
                   "full": {
                     "type": "boolean"
                   },
