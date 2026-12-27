@@ -4,8 +4,9 @@
 // shows, as it was received, attachments and all, and three tables. What a mailbox shows is asked of the view that the app
 // and IMAP read (mail_view.go), so what was erased isn't there, and a group's mail is there for those who are in it.
 //
-//	order      newest first, first what isn't in Trash, then Trash
+//	order      newest first, first what isn't in Trash, then Trash, then drafts
 //	elsewhere  a device whose mail another one of the person's keeps has none of it here, which the index says
+//	drafts     those of this device, which are kept nowhere else (takeout_drafts.go), wherever the mail is
 //	tables     messages.csv, addresses.csv and, from the vault, the logins' own (takeout_logins.go)
 
 package sidecar
@@ -71,15 +72,15 @@ func (self *takeoutMailSection) walk(ctx context.Context, walk takeoutWalk) erro
 	if err != nil || !present {
 		return err
 	}
+	if err := walk.visit(takeoutPartReadme(TakeoutPartMail)); err != nil {
+		return err
+	}
 	if elsewhere {
 		walk.leave(TakeoutLeftMailElsewhere, 1)
-		return nil
+		return takeoutDrafts(ctx, mail, walk)
 	}
 	view, err := mail.view()
 	if err != nil {
-		return err
-	}
-	if err := walk.visit(takeoutPartReadme(TakeoutPartMail)); err != nil {
 		return err
 	}
 	sum, count, unreadable := sha256.New(), int64(0), 0
@@ -91,7 +92,10 @@ func (self *takeoutMailSection) walk(ctx context.Context, walk takeoutWalk) erro
 		return err
 	}
 	if 0 < unreadable {
-		walk.unread(fmt.Sprintf("%d records of mail", unreadable), errors.New("they don't open on this device"))
+		walk.missing("", "messages that don't open on this device", int64(unreadable), errors.New("their records can't be read"))
+	}
+	if err := takeoutDrafts(ctx, mail, walk); err != nil {
+		return err
 	}
 	if err := walk.visit(&takeoutItem{
 		key: takeoutKey(TakeoutPartMail, "2/messages"), name: takeoutPartFolder(TakeoutPartMail) + "/messages.csv",
@@ -162,18 +166,24 @@ func takeoutMailFolderName(folder MailFolder) string {
 // The file of a message. Its id is in the name, so no two are alike, and its folder too: one that was moved is copied anew.
 func takeoutMailName(folder MailFolder, entry *protocol.IndexEntry) string {
 	at := time.UnixMilli(int64(entry.GetTime())).UTC()
-	subject := []rune(promptLine(entry.GetSubject()))
-	if takeoutMailSubjectCount < len(subject) {
-		subject = subject[:takeoutMailSubjectCount]
-	}
 	id := entry.GetId()
 	name := at.Format("2006-01-02 15.04")
-	if text := strings.Trim(takeoutPlainName(string(subject)), " ."); text != "" {
+	if text := takeoutMailSubject(entry.GetSubject()); text != "" {
 		name += " " + text
 	}
 	name += " " + fmt.Sprintf("%x", id[max(0, len(id)-5):]) + ".eml"
-	address := takeoutPlainName(cmp.Or(promptLine(entry.GetAddress()), "no address"))
-	return takeoutPartFolder(TakeoutPartMail) + "/" + takeoutNamePart(address) + "/" + takeoutMailFolderName(folder) + "/" + takeoutNamePart(name)
+	return takeoutPartFolder(TakeoutPartMail) + "/" + takeoutMailAddressFolder(entry.GetAddress()) + "/" + takeoutMailFolderName(folder) + "/" + takeoutNamePart(name)
+}
+
+// What a file's name has of a subject.
+func takeoutMailSubject(subject string) string {
+	chars := []rune(promptLine(subject))
+	return strings.Trim(takeoutPlainName(string(chars[:min(len(chars), takeoutMailSubjectCount)])), " .")
+}
+
+// The folder of an address.
+func takeoutMailAddressFolder(address string) string {
+	return takeoutNamePart(takeoutPlainName(cmp.Or(promptLine(address), "no address")))
 }
 
 // A text as a part of a file's name, without what no name can have. What index.csv or a table says in full needs no mark.
@@ -270,7 +280,7 @@ func takeoutMailTable(ctx context.Context, view *MailView, out io.Writer) error 
 }
 
 // addresses.csv: the person's own addresses with the category each stands for, and the groups they are in. A Team's other
-// groups are named as the Team's.
+// groups are named as left out.
 func (self *takeoutMailSection) addresses(ctx context.Context, mail *MailClient, walk takeoutWalk) error {
 	memberId, _, _, err := self.sidecar.takeoutRole()
 	if err != nil {
@@ -318,7 +328,7 @@ func (self *takeoutMailSection) addresses(ctx context.Context, mail *MailClient,
 		if slices.Contains(group.MemberIds, memberId) {
 			rows = append(rows, []string{takeoutTableText(group.Address), "group", "", "", "", ""})
 		} else {
-			walk.leaveNamed(TakeoutLeftTeam, group.Address)
+			walk.leaveNamed(TakeoutLeftGroups, group.Address)
 		}
 	}
 	slices.SortFunc(rows, func(a []string, b []string) int { return slices.Compare(a, b) })
