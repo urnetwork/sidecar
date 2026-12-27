@@ -1,0 +1,53 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The wire of a takeout over the daemon (daemon_takeout.go), for `ur takeout` and for the page of a desktop app whose own
+// process doesn't run the services.
+
+package sidecar
+
+// The methods. Each answers DaemonTakeoutReply.
+const (
+	// Plain: DaemonTakeoutParams.
+	DaemonMethodTakeoutStatus = "takeout.status"
+	// Plain: counts, and answers at once. DaemonTakeoutParams.
+	DaemonMethodTakeoutMeasure = "takeout.measure"
+	// Confirm, from the person's app or terminal alone, all below: DaemonTakeoutPlaceParams. The room of a directory.
+	DaemonMethodTakeoutRoom = "takeout.room"
+	// DaemonTakeoutStartParams. The computer asks for the person's unlock before the answer.
+	DaemonMethodTakeoutStart = "takeout.start"
+	DaemonMethodTakeoutGoOn  = "takeout.go_on"
+	// DaemonTakeoutParams.
+	DaemonMethodTakeoutCancel       = "takeout.cancel"
+	DaemonMethodTakeoutClearStopped = "takeout.clear_stopped"
+	DaemonMethodTakeoutClearDone    = "takeout.clear_done"
+)
+
+type DaemonTakeoutParams struct {
+	Network string `json:"network,omitempty"`
+}
+
+type DaemonTakeoutPlaceParams struct {
+	Network string `json:"network,omitempty"`
+	// An absolute directory. The copy gets a folder of its own in it.
+	Dir    string `json:"dir"`
+	Logins bool   `json:"logins,omitempty"`
+}
+
+// start's params, and go_on's, whose dir is "" for the stopped copy's own place and whose logins count for nothing.
+type DaemonTakeoutStartParams struct {
+	Network string `json:"network,omitempty"`
+	Dir     string `json:"dir,omitempty"`
+	Logins  bool   `json:"logins,omitempty"`
+	// What the person typed, where the standing asks for a word.
+	Word string `json:"word,omitempty"`
+}
+
+type DaemonTakeoutReply struct {
+	Takeout *TakeoutStanding `json:"takeout"`
+	// room's alone
+	Room *TakeoutRoom `json:"room,omitempty"`
+	// Why the act was refused, "" for one that was done.
+	Refusal TakeoutProblem `json:"refusal,omitempty"`
+	// With the refusal unlock: why the computer didn't unlock.
+	UnlockReason PersonUnlockReason `json:"unlock_reason,omitempty"`
+}

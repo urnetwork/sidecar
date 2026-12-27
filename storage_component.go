@@ -123,6 +123,8 @@ type storageComponent struct {
 	restoring bool
 	// the check and the restore of an export, as a person asked for them (storage_recover_alone_run.go)
 	restoreRun *StorageRestoreAloneRun
+	// the readable copy a person takes out (takeout.go)
+	takeout *Takeout
 	// what the store's last opening answered
 	openErr error
 	// the downgrade grace's source and warnings while the instance is open (storage_grace_status.go)
@@ -150,6 +152,7 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 		appHost:    sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker || sidecar.foregroundOnly(),
 
 		restoreRun: newStorageRestoreAloneRun(sidecar),
+		takeout:    newTakeout(sidecar),
 	}
 	if restricted, ok := any(sidecar).(storageRestrictedSessionsSwitch); ok {
 		component.restrictedSessions = restricted.SetRestrictedSessions
