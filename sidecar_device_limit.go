@@ -49,11 +49,16 @@ func (self *sidecarConnectGeneration) watchDeviceLimit() {
 			}
 		}
 		looked = true
-		select {
-		case <-self.generation.ctx.Done():
-			return
-		case <-changed:
-		case <-core.clock.After(core.settings.DeviceLimitRoomInterval):
+		// a second refusal moves the hold's end, and is no reason to look before the interval is over
+		for next := core.clock.After(core.settings.DeviceLimitRoomInterval); held && next != nil; {
+			select {
+			case <-self.generation.ctx.Done():
+				return
+			case <-changed:
+				_, held, changed = self.platformClient.DeviceLimitHold()
+			case <-next:
+				next = nil
+			}
 		}
 	}
 }
