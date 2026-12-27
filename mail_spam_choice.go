@@ -1,8 +1,9 @@
 //go:build !ios_extension
 
-// The person's choice of a model that helps to find spam, and of who is told of spam (DESIGN §15.9's mail tools 2 and
-// 3, §21.8; DESIGN-UI B18 and B20). It is one private file of the mailbox, vault/<h>/spam-choice, which only the
-// owner's consented devices read and MCP's tools refuse, so it is the same on all of the person's devices.
+// The person's choice of a model that helps to find spam (DESIGN §15.9's mail tool 2; DESIGN-UI B18 and B20). It is one
+// private file of the mailbox, vault/<h>/spam-choice, which only the owner's consented devices read and MCP's tools
+// refuse, so it is the same on all of the person's devices. Who is told of spam is mail_spam_report.go's, and a model's
+// word is never a report.
 //
 //	the model    off, a model on this device, or one of the catalog's: in a TEE, a provider's, or behind the person's own
 //	             key. It reads new mail of their inboxes and groups that the filter let through and they have not opened
@@ -11,9 +12,6 @@
 //	its verdict  a label of the message, spam-model:<model>, so every device and every mail app reads it alike. "Not
 //	             spam" outranks it, as it does the filter, and teaches the filter. What the model let through wears
 //	             spam-checked, so nothing is asked about twice.
-//	the reports  URnetwork is told of spam that was sent through it, by the message's headers alone, once the person has
-//	             read what a report sends, and unless they turned it off. The sender's provider is told only where they
-//	             turned that on, by a mail of theirs that asks as any other (mail_spam_report.go).
 
 package sidecar
 
@@ -21,7 +19,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,16 +29,12 @@ import (
 // is the filter alone.
 const MailSpamModelDevice = "device"
 
-// The labels of the spam model and of the reports (MAIL-FORMAT.md): never a person's own.
+// The labels of the spam model (MAIL-FORMAT.md): never a person's own.
 const (
 	// Before the name of the model that said spam.
 	mailLabelSpamModelPrefix = "spam-model:"
 	// The model read it and let it through.
 	mailLabelSpamChecked = "spam-checked"
-	// URnetwork was told of it.
-	MailLabelSpamReported = "spam-reported"
-	// A mail to its sender's provider was made, once: whether it goes out is the person's approval's to say.
-	mailLabelSpamProviderAsked = "spam-provider-asked"
 )
 
 var (
@@ -68,7 +61,7 @@ const (
 	MailSpamDayLimit = "day_limit"
 )
 
-// The bounds of the model's work and of the reports. Every device of the member goes by the same.
+// The bounds of the model's work. Every device of the member goes by the same.
 type MailSpamChoiceSettings struct {
 	// A message is asked about only this long after it came.
 	LookbackTime time.Duration
@@ -88,20 +81,7 @@ type MailSpamChoiceSettings struct {
 	// Most tokens of an answer: of this device's model, and of one that may think first.
 	AnswerMaxTokenCount       int
 	RemoteAnswerMaxTokenCount int
-	// How long after "Spam" it is reported, so that Undo is in time, and how long after that it still may be.
-	ReportDelay   time.Duration
-	ReportTimeout time.Duration
-	// Of the messages in Spam, those that came this long ago are looked at for a report.
-	ReportLookbackTime time.Duration
-	// Most bytes of a report: the route's own bound of one header block.
-	ReportHeaderMaxByteCount int
-	// Wait after URnetwork couldn't take a report.
-	ReportRetryInterval time.Duration
-	// Most reports in one look, and the wait before the next where there are more: the route takes 30 an hour.
-	ReportMaxCount int
-	// Most bytes of a message that goes to its sender's provider.
-	ProviderMessageMaxByteCount int64
-	ChoiceMaxByteCount          int
+	ChoiceMaxByteCount        int
 }
 
 // Fresh settings.
@@ -109,9 +89,7 @@ func DefaultMailSpamChoiceSettings() *MailSpamChoiceSettings {
 	return &MailSpamChoiceSettings{
 		LookbackTime: 48 * time.Hour, AskMaxCount: 20, DayMaxCount: 500, LeaseTimeout: 10 * time.Minute, AskTimeout: 2 * time.Minute,
 		RetryInterval: time.Minute, ModelCheckInterval: time.Hour, TextMaxByteCount: 2000, LineMaxByteCount: 200,
-		AnswerMaxTokenCount: 16, RemoteAnswerMaxTokenCount: 512, ReportDelay: time.Minute, ReportTimeout: 7 * 24 * time.Hour,
-		ReportLookbackTime: 30 * 24 * time.Hour, ReportHeaderMaxByteCount: 64 * 1024, ReportRetryInterval: 15 * time.Minute,
-		ReportMaxCount: 10, ProviderMessageMaxByteCount: 10 * 1024 * 1024, ChoiceMaxByteCount: 4 * 1024,
+		AnswerMaxTokenCount: 16, RemoteAnswerMaxTokenCount: 512, ChoiceMaxByteCount: 4 * 1024,
 	}
 }
 
@@ -134,11 +112,6 @@ type mailSpamChoice struct {
 	LeaseUntil  int64 `json:"lease_until,omitempty"`
 	DayStart    int64 `json:"day_start,omitempty"`
 	DayCount    int   `json:"day_count,omitempty"`
-	// When the person read what a report sends and left reports on: 0 for never, and nothing is reported before.
-	ReportsSince int64 `json:"reports_since,omitempty"`
-	ReportsOff   bool  `json:"reports_off,omitempty"`
-	// When they turned reports to the sender's provider on, 0 for off.
-	ProviderSince int64 `json:"provider_since,omitempty"`
 
 	version uint64
 }
@@ -152,7 +125,7 @@ type mailSpamJudge interface {
 	spam(ctx context.Context, model string, question string) (bool, string, error)
 }
 
-// The client's parts of the spam model and the reports beside the choice. Safe for concurrent use.
+// The client's parts of the spam model beside the choice. Safe for concurrent use.
 type mailSpamParts struct {
 	stateLock sync.Mutex
 	// a test's judge, nil for the chosen model
@@ -161,12 +134,6 @@ type mailSpamParts struct {
 	failure error
 	// messages that the fixed limits keep from the model, so their senders are looked up once
 	limited map[Id]bool
-	// when reports are looked for next, zero while nothing waits
-	reportsDue time.Time
-	// messages in Spam that weren't sent through URnetwork, or have nobody to tell, so they are read once
-	unreported map[Id]bool
-	// a mail to a sender's provider waits for the person's approval: one at a time
-	providerAsking bool
 }
 
 // The path of the choice.
@@ -247,12 +214,7 @@ func mailSpamModelOf(labels []string) string {
 	return ""
 }
 
-// Whether label is one of the spam model's or the reports'.
-func mailLabelOfSpamChoice(label string) bool {
-	return strings.HasPrefix(label, mailLabelSpamModelPrefix) || label == mailLabelSpamChecked || label == MailLabelSpamReported || label == mailLabelSpamProviderAsked
-}
-
-// labels as a person reads them, without those that only say what the model and the reports did.
-func mailLabelsShown(labels []string) []string {
-	return slices.DeleteFunc(append([]string{}, labels...), mailLabelOfSpamChoice)
+// Whether label is one of the spam model's.
+func mailLabelOfSpamModel(label string) bool {
+	return strings.HasPrefix(label, mailLabelSpamModelPrefix) || label == mailLabelSpamChecked
 }

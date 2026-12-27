@@ -212,9 +212,6 @@ type MailSendArgs struct {
 	// one from From to a subset of them spend its uses. A send that goes at once, W, asks for nothing. 0 or 1 is this
 	// mail alone. A template binds its agent's run, so one asked with no run in Action is refused.
 	Uses uint32
-	// The person decides on this very mail, whatever they approved before, and their yes approves its recipients for no
-	// other (mail_spam_report.go).
-	asksEach bool
 }
 
 // One recipient's outcome.
@@ -309,6 +306,9 @@ type mailSendContent struct {
 	// A submission's message as its client wrote it, read at offsets, which the submission holds still until the send
 	// has answered (MailClient.SubmitMessage); nil for a draft.
 	raw BlobSource
+	// The person decides on this very mail, whatever they approved before, and their yes approves its recipients for no
+	// other: a spam report (mail_spam_report.go), whose recipient the message named.
+	asksEach bool
 }
 
 // What a send is held to before anything is kept or deposited: the binding and its parts, the zone's row, the
@@ -560,7 +560,7 @@ func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, con
 		// the hosted outbox takes no writes in a downgrade's grace: its internet recipients wait, ungated (mail_grace.go)
 		return self.sendWaiting(ctx, plan, content, action, replan)
 	}
-	if content.draft != nil && content.draft.asksEach {
+	if content.asksEach {
 		return self.gatedSend(ctx, plan, content, action, replan)
 	}
 	if marker := ctx.Value(approvalScheduleContextKey{}); marker != nil {

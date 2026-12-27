@@ -179,13 +179,14 @@ type MailInboxMessage struct {
 	Archived bool `json:"archived"`
 	// The labels set: sent, spam, not-spam, archive and the person's own, sorted.
 	Labels []string `json:"labels"`
-	Spam   bool     `json:"spam"`
+	// The person's report of it as spam was sent, to URnetwork's spam controls or its sender's provider (B20,
+	// mail_spam_report.go).
+	Reported bool `json:"reported,omitempty"`
+	Spam     bool `json:"spam"`
 	// Why it is spam (MailInboxSpamReason...), "" for a message that is not.
 	SpamReason string `json:"spam_reason,omitempty"`
 	// The model that said it is spam, by its name in the catalog, for the reason model alone.
 	SpamModel string `json:"spam_model,omitempty"`
-	// URnetwork was told that it is spam.
-	SpamReported bool `json:"spam_reported,omitempty"`
 	// spam_score, parts per thousand: how sure the filter was.
 	SpamScore uint32 `json:"spam_score"`
 	// The person's verdict, spam or not_spam, "" for none.
@@ -410,8 +411,8 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		Flagged:         flags.Flagged,
 		Trash:           flags.Trash,
 		Archived:        flags.HasLabel(MailLabelArchive),
-		Labels:          mailLabelsShown(flags.Labels),
-		SpamReported:    flags.HasLabel(MailLabelSpamReported),
+		Labels:          mailInboxLabels(flags),
+		Reported:        flags.HasLabel(MailLabelReported) || flags.HasLabel(MailLabelReportedProvider),
 		Spam:            viewEntry.Spam,
 		SpamScore:       entry.GetSpamScore(),
 		Trust:           string(MailTrustMember),
@@ -450,6 +451,18 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		}
 	}
 	return message
+}
+
+// The labels a message's reader is shown: every one set but the reports' own, which Reported says, and the spam model's,
+// which SpamModel does.
+func mailInboxLabels(flags *MailFlags) []string {
+	labels := []string{}
+	for _, label := range flags.Labels {
+		if label != MailLabelReported && label != MailLabelReportedProvider && !mailLabelOfSpamModel(label) {
+			labels = append(labels, label)
+		}
+	}
+	return labels
 }
 
 // One page of a folder of the messages selection takes (the file header's select row): args' folder, label, cursor
@@ -837,9 +850,6 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 		self.invalidateMonth(mailboxId, month)
 	}
 	self.noteBlockMoves(mailboxId, entries, flags)
-	if after == MailSpamClassSpam {
-		self.noteSpamReports()
-	}
 	result := &MailInboxFlagsResult{}
 	if flags.Verdict == "" {
 		return result, nil

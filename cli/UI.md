@@ -581,17 +581,17 @@ ur mail rule off [--network=<net>]
 ur mail keep <sender> [--undo] [--network=<net>]
                                     keeps a list that the rule decided on, or lets the rule decide on it again
 ur mail spam [--json] [--network=<net>]
-                                    which model looks for spam, the ones that can be chosen, and who is told of spam
+                                    which model looks for spam, the ones that can be chosen, and whom a report tells
 ur mail spam model <model> [--network=<net>]
                                     off for the filter alone, device for this device's own, or a name from the list
 ur mail spam report (on | off) [--provider] [--network=<net>]
-                                    tells URnetwork of spam that was sent through it, or with --provider the sender's
-                                    provider of other spam
+                                    whether a report tells URnetwork of spam that was sent through it, or with
+                                    --provider the sender's provider of other spam
 ```
 
 - `ur mail spam model` names who reads the mail of a model off this device, and asks on /dev/tty. `ur mail spam report on`
-  shows what a report sends and asks. `off`, `device` and turning a report off ask nothing. Until the person has said yes
-  or no to reports, `ur mail mark --spam` says that one waits, and nothing is sent.
+  shows what a report sends and asks. `off`, `device` and turning a report off ask nothing. A report itself is a tap in an
+  app (§15.9): no command makes one, and `ur mail mark --spam` marks alone.
 
 - `ur mail cleanup` is on /dev/tty from end to end. A choice is saved at once and blocks nobody; `q`, or Enter under the
   summary, keeps the choices for the next time, on any device. The yes names the choices that stood there, so what

@@ -1,14 +1,15 @@
-// The person's spam model and spam reports from a terminal (§15.9), over mail.spam, which the daemon takes from the
-// person alone:
+// The person's spam model and the switches of their spam reports from a terminal (§15.9), over mail.spam and
+// mail.report_settings, which the daemon takes from the person alone. A report itself is a tap in an app: no command
+// makes one.
 //
 //	ur mail spam [--json] [--network=<net>]
-//	    which model reads new mail for spam, the models that can be chosen, and who is told of spam
+//	    which model reads new mail for spam, the models that can be chosen, and whom a report can tell
 //	ur mail spam model <model> [--network=<net>]
 //	    chooses it: off for the filter alone, device for this device's own model, or a name from the list. A model off
 //	    this device is confirmed on /dev/tty, with who reads what it gets
 //	ur mail spam report (on | off) [--provider] [--network=<net>]
-//	    tells URnetwork of spam that was sent through it, or with --provider the sender's provider of the rest. Turning
-//	    either on says what is sent and is confirmed on /dev/tty
+//	    whether a report tells URnetwork of spam that was sent through it, or with --provider the sender's provider of
+//	    the rest. Turning either on says what is sent and is confirmed on /dev/tty
 
 package cli
 
@@ -25,11 +26,11 @@ import (
 
 var errUrMailSpamAnswer = errors.New("the daemon did not answer: ur mail spam shows what is chosen")
 
-// What a report sends, as every app says it (burner_spam_report_notice in the localizations).
-const urMailSpamReportWords = "When you report spam that was sent through URnetwork, this device sends URnetwork the message's headers, never its text or attachments. Headers name the sender, the subject, your address and the servers the message passed through. URnetwork uses them only to find the network that sent the message, then deletes them, your address included. The report is not linked to your account."
+// What sidecar.MailSpamReportNotice leaves to say of a report to the sender's provider.
+const urMailSpamProviderWords = " You approve each of those reports before it goes."
 
-// The same of a report to the sender's provider.
-const urMailSpamProviderWords = "When you mark other spam, a mail to its sender's provider is made, with the whole message and from your address. You approve each before it goes."
+// When any of them goes, once a switch is on.
+const urMailSpamReportWhen = "a message is reported when you report it in an app, never by itself"
 
 // Why the chosen model doesn't answer on this device, or why one wasn't chosen (sidecar.MailSpamResult).
 var urMailSpamNotHereWords = map[string]string{
@@ -58,6 +59,21 @@ func callUrMailSpam(ctx context.Context, cli *urCli, request *sidecar.MailSpamRe
 	return result, nil
 }
 
+// What ur mail spam --json prints: the model's page and the switches of reports.
+type urMailSpamJson struct {
+	*sidecar.MailSpamResult
+	Reports *sidecar.MailSpamReportPreference `json:"reports,omitempty"`
+}
+
+// The switches as they stand.
+func callUrMailSpamReports(ctx context.Context, cli *urCli, network string) (*sidecar.MailSpamReportPreference, error) {
+	reports := &sidecar.MailSpamReportPreference{}
+	if err := cli.callDaemon(ctx, urMethodMailReportSettings, &urMailNetworkParams{Network: network}, true, reports); err != nil {
+		return nil, err
+	}
+	return reports, nil
+}
+
 // Who reads what a model of this entry gets, for a line beside its name.
 func urMailSpamReader(entry *sidecar.InferModelsEntry) string {
 	switch entry.Kind {
@@ -81,8 +97,14 @@ func runUrMailSpam(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err != nil {
 		return err
 	}
+	reports, err := callUrMailSpamReports(ctx, cli, network)
+	// a device that reads its mail through another has no switches: they are kept there
+	paired := err != nil && strings.Contains(err.Error(), sidecar.ErrMailSpamReportPaired.Error())
+	if err != nil && !paired {
+		return err
+	}
 	if urOptionBool(options, "--json") {
-		return printUrMailJson(cli, result)
+		return printUrMailJson(cli, &urMailSpamJson{MailSpamResult: result, Reports: reports})
 	}
 	switch result.Model {
 	case "":
@@ -115,11 +137,18 @@ func runUrMailSpam(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		return "off"
 	}
-	reports := onOff(result.Reports)
-	if result.Reports && !result.ReportsRead {
-		reports = "waits for you to read what a report sends: ur mail spam report on"
+	if paired {
+		cli.printf("reports: set on the device that receives your mail\n")
+		return nil
 	}
-	cli.printf("reports to URnetwork: %s\nreports to a sender's provider: %s\n", reports, onOff(result.Providers))
+	toNetwork := onOff(reports.ToNetwork)
+	if reports.ToNetwork && !reports.NoticeSeen {
+		toNetwork = "on, waits for you to read what a report sends: ur mail spam report on"
+	}
+	cli.printf("reports to URnetwork: %s\nreports to a sender's provider: %s\n", toNetwork, onOff(reports.ToProvider))
+	if reports.ToNetwork || reports.ToProvider {
+		cli.printf("  %s\n", urMailSpamReportWhen)
+	}
 	return nil
 }
 
@@ -170,13 +199,13 @@ func chooseUrMailSpam(ctx context.Context, cli *urCli, network string, model str
 }
 
 func reportUrMailSpam(ctx context.Context, cli *urCli, network string, on bool, provider bool) error {
-	request := &sidecar.MailSpamRequest{Network: network, Action: "reports"}
-	words, name := urMailSpamReportWords, "reports to URnetwork"
+	params := &urMailReportSettingsParams{Network: network}
+	words, name := sidecar.MailSpamReportNotice, "reports to URnetwork"
 	if provider {
-		words, name = urMailSpamProviderWords, "reports to a sender's provider"
-		request.Providers = &on
+		words, name = words+urMailSpamProviderWords, "reports to a sender's provider"
+		params.ToProvider = &on
 	} else {
-		request.Reports = &on
+		params.ToNetwork = &on
 	}
 	if on {
 		confirmed, err := confirmOnTty(cli, words+" Turn it on?")
@@ -187,14 +216,19 @@ func reportUrMailSpam(ctx context.Context, cli *urCli, network string, on bool, 
 			cli.printf("nothing changed\n")
 			return nil
 		}
+		// they stood above the question
+		params.NoticeSeen = true
 	}
-	result, err := callUrMailSpam(ctx, cli, request)
+	if err := cli.callDaemon(ctx, urMethodMailReportSettingsSet, params, true, &urMailDoneReply{}); err != nil {
+		return err
+	}
+	reports, err := callUrMailSpamReports(ctx, cli, network)
 	if err != nil {
 		return err
 	}
-	stands := result.Reports
+	stands := reports.ToNetwork
 	if provider {
-		stands = result.Providers
+		stands = reports.ToProvider
 	}
 	if stands != on {
 		return errUrMailSpamAnswer
@@ -204,23 +238,8 @@ func reportUrMailSpam(ctx context.Context, cli *urCli, network string, on bool, 
 		state = "on"
 	}
 	cli.printf("%s: %s, on all of your devices\n", name, state)
-	return nil
-}
-
-// Most messages of one mark that are looked at for whether a report waits for the person's word.
-const urMailSpamAsksMaxCount = 20
-
-// Says how URnetwork is told of the spam just marked, where that waits for the person to read what a report sends. The
-// mark is done whatever this answers.
-func sayUrMailSpamReport(ctx context.Context, cli *urCli, network string, ids []string) {
-	for _, id := range ids[:min(len(ids), urMailSpamAsksMaxCount)] {
-		result, err := callUrMailSpam(ctx, cli, &sidecar.MailSpamRequest{Network: network, Action: "asks", Message: id})
-		if err != nil {
-			return
-		}
-		if result.Asks {
-			fmt.Fprintf(cli.stderr, "this was sent through URnetwork: ur mail spam report on says what a report sends us, and turns reports on\n")
-			return
-		}
+	if on {
+		cli.printf("  %s\n", urMailSpamReportWhen)
 	}
+	return nil
 }

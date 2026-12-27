@@ -52,9 +52,6 @@ func runUrMailMark(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		cli.printf("%s: %d\n", mark.words, len(ids))
-		if mark.option == "--spam" {
-			sayUrMailSpamReport(ctx, cli, urOptionString(options, "--network"), ids)
-		}
 		return nil
 	}
 	return errors.New("say what the messages are marked as")

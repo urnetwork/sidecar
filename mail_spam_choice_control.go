@@ -1,8 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// The person's side of the spam model and the reports (mail_spam_choice.go): what is chosen, what can be, and the two
-// switches. The native and remote SDKs use the same operations over a confirmed app call, never as an agent's tool
-// (cli's mail.spam).
+// The person's side of the spam model (mail_spam_choice.go): what is chosen, and what can be. The native and remote SDKs
+// use the same operations over a confirmed app call, never as an agent's tool (cli's mail.spam).
 
 package sidecar
 
@@ -14,24 +13,20 @@ import (
 
 // One confirmed operation:
 //
-//	status   the choice, the models that can be chosen, and the switches
+//	status   the choice and the models that can be chosen
 //	choose   the model that reads new mail: "" for the filter alone, MailSpamModelDevice, or a model's name or alias.
 //	         One off this device is refused as the router would refuse its first call, so nothing is chosen that can't
 //	         be asked
-//	reports  turns the reports to URnetwork, to the sender's provider, or both, on or off. Turning the first on, or off,
-//	         says that the person has read what a report sends. Message is the one they were asked about, which is
-//	         reported too
-//	asks     whether the person has to be shown what a report sends before the message with id Message is reported
+//	asks     to whom the message with id Message could be reported now, if the person says so (AsksTo). It marks and
+//	         reports nothing: MailClient.ReportSpam does, on their tap
 type MailSpamRequest struct {
-	Network   string  `json:"network,omitempty"`
-	Action    string  `json:"action"`
-	Model     *string `json:"model,omitempty"`
-	Reports   *bool   `json:"reports,omitempty"`
-	Providers *bool   `json:"providers,omitempty"`
-	Message   string  `json:"message,omitempty"`
+	Network string  `json:"network,omitempty"`
+	Action  string  `json:"action"`
+	Model   *string `json:"model,omitempty"`
+	Message string  `json:"message,omitempty"`
 }
 
-// The answer to an operation: the page as it stands to status, choose and reports, Asks to asks.
+// The answer to an operation: the page as it stands to status and choose, AsksTo and NoticeSeen to asks.
 type MailSpamResult struct {
 	// The choice, as MailSpamRequest.Model names it.
 	Model string `json:"model"`
@@ -46,21 +41,31 @@ type MailSpamResult struct {
 	DeviceNotHere string            `json:"device_not_here,omitempty"`
 	// The models off this device that can be chosen, in the catalog's order, those refused now among them.
 	Models []*InferModelsEntry `json:"models"`
-	// URnetwork is told of spam that was sent through it, once the person has read what a report sends.
-	Reports     bool `json:"reports"`
-	ReportsRead bool `json:"reports_read"`
-	// The sender's provider is told of the rest.
-	Providers bool `json:"providers"`
-	// The person has to be shown what a report sends before this one goes out.
-	Asks bool `json:"asks,omitempty"`
+	// Who a report of the message would tell (MailSpamReportTo*), "" for nobody, and whether the person has read what a
+	// report sends (MailSpamReportNotice), which they must before one goes.
+	AsksTo     string `json:"asks_to,omitempty"`
+	NoticeSeen bool   `json:"notice_seen,omitempty"`
 }
+
+// Who a report of a message tells. One message has one of them.
+const (
+	// It was sent through URnetwork: our spam controls get its headers.
+	MailSpamReportToNetwork = "network"
+	// It was not, and the person turned these on: the sender's provider gets the whole message.
+	MailSpamReportToProvider = "provider"
+)
 
 // The one entry for the person's operations. Mixed or incomplete arguments are refused before anything is read.
 func (self *MailClient) SpamRequest(ctx context.Context, request *MailSpamRequest) (*MailSpamResult, error) {
-	if request == nil || (request.Action == "choose") != (request.Model != nil) || request.Action == "asks" && request.Message == "" ||
-		request.Message != "" && request.Action != "asks" && (request.Reports == nil || !*request.Reports) ||
-		(request.Action == "reports") != (request.Reports != nil || request.Providers != nil) {
+	if request == nil || (request.Action == "choose") != (request.Model != nil) || (request.Action == "asks") != (request.Message != "") {
 		return nil, ErrMailSpamInvalid
+	}
+	if request.Action == "asks" {
+		to, seen, err := self.spamReportAsks(ctx, request.Message)
+		if err != nil {
+			return nil, err
+		}
+		return &MailSpamResult{Models: []*InferModelsEntry{}, AsksTo: to, NoticeSeen: seen}, nil
 	}
 	vault, err := self.Vault()
 	if err != nil {
@@ -81,14 +86,6 @@ func (self *MailClient) SpamRequest(ctx context.Context, request *MailSpamReques
 			result.Refused, result.DisclosureId = refused, disclosureId
 			return result, nil
 		}
-	case "reports":
-		choice, err = self.setSpamReports(ctx, vault, request.Reports, request.Providers, request.Message)
-	case "asks":
-		asks, err := self.spamReportAsks(ctx, vault, request.Message)
-		if err != nil {
-			return nil, err
-		}
-		return &MailSpamResult{Models: []*InferModelsEntry{}, Asks: asks}, nil
 	default:
 		err = ErrMailSpamInvalid
 	}
@@ -135,74 +132,56 @@ func (self *MailClient) chooseSpamModel(ctx context.Context, vault *MailVault, m
 	return choice, nil
 }
 
-// Turns reports on or off, nil leaving one as it is. They count for what the person says is spam from now on, and for
-// message, which they were asked about.
-func (self *MailClient) setSpamReports(ctx context.Context, vault *MailVault, reports *bool, providers *bool, message string) (*mailSpamChoice, error) {
-	said := int64(0)
-	if message != "" {
-		ref, err := ParseMailMessageRef(message)
-		if err != nil {
-			return nil, err
-		}
-		entry, err := self.readEntry(ctx, &MailReadArgs{Month: ref.Month, Id: ref.Id})
-		if err != nil && !errors.Is(err, ErrMailViewEntryAbsent) {
-			return nil, err
-		}
-		if err == nil && entry.Flags != nil {
-			said = int64(entry.Flags.VerdictSpamTimeMillis)
-		}
-	}
-	choice, err := vault.changeSpamChoice(ctx, func(choice *mailSpamChoice) error {
-		now := self.clock.Now().UnixMilli()
-		if reports != nil {
-			if choice.ReportsOff || choice.ReportsSince == 0 {
-				choice.ReportsSince = now
-				if 0 < said && said < now {
-					choice.ReportsSince = said
-				}
-			}
-			choice.ReportsOff = !*reports
-		}
-		if providers != nil {
-			if !*providers {
-				choice.ProviderSince = 0
-			} else if choice.ProviderSince == 0 {
-				choice.ProviderSince = now
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	self.noteSpamReports()
-	return choice, nil
-}
-
-// Whether the message, which the person said is spam, would be reported to URnetwork had they read what that sends.
-func (self *MailClient) spamReportAsks(ctx context.Context, vault *MailVault, message string) (bool, error) {
+// Who ReportSpam would tell of the message now, by the same rules, "" for nobody, and whether the person has read what a
+// report sends. It writes nothing and sends nothing.
+func (self *MailClient) spamReportAsks(ctx context.Context, message string) (to string, noticeSeen bool, err error) {
 	ref, err := ParseMailMessageRef(message)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
-	choice, err := vault.spamChoice(ctx)
-	if err != nil || choice.ReportsOff || choice.ReportsSince != 0 {
-		return false, err
+	// a paired device refuses here
+	preference, err := self.SpamReportPreference(ctx)
+	if err != nil || !preference.ToNetwork && !preference.ToProvider {
+		return "", false, err
 	}
-	entry, err := self.readEntry(ctx, &MailReadArgs{Month: ref.Month, Id: ref.Id})
+	binding, parts, err := self.bound()
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
-	_, domains, err := self.spamHead(ctx, entry)
-	return err == nil && self.spamCarried(domains), err
+	view, _, _, err := self.inboxView(nil)
+	if err != nil {
+		return "", false, err
+	}
+	viewEntry, err := view.Entry(ctx, ref.Month, ref.Id)
+	if err != nil {
+		return "", false, err
+	}
+	shown := mailInboxMessageOf(viewEntry, self.inboxRoot(), self.inboxAddressKinds(ctx))
+	if shown.Reported || mailSpamReportScope(viewEntry, shown) != nil {
+		return "", preference.NoticeSeen, nil
+	}
+	content, _, err := parts.store(viewEntry.RepoId).ReadBlob(ctx, MailMessagePath(ref.Month, ref.Id), int64(self.settings.ReadMaxByteCount))
+	if err != nil {
+		return "", false, err
+	}
+	defer content.Close()
+	report, err := readMailSpamReport(content, viewEntry.Entry, self.inboxRoot(), self.inboxSettings().spamReportSettings())
+	if err != nil {
+		return "", false, err
+	}
+	_, routed := binding.Api.(MailSpamReportApi)
+	switch {
+	case report.carried && preference.ToNetwork && routed && 0 < len(report.received) && report.headers != nil:
+		to = MailSpamReportToNetwork
+	case !report.carried && preference.ToProvider && report.provider != "":
+		to = MailSpamReportToProvider
+	}
+	return to, preference.NoticeSeen, nil
 }
 
 // The page over choice, as this device's models stand.
 func (self *MailClient) spamResult(ctx context.Context, choice *mailSpamChoice) *MailSpamResult {
-	result := &MailSpamResult{
-		Model: choice.Model, Models: []*InferModelsEntry{},
-		Reports: !choice.ReportsOff, ReportsRead: choice.ReportsSince != 0, Providers: choice.ProviderSince != 0,
-	}
+	result := &MailSpamResult{Model: choice.Model, Models: []*InferModelsEntry{}}
 	deviceName := ""
 	deviceErr := ErrInferLocalNone
 	if self.sidecar != nil {

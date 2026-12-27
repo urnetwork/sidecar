@@ -17,6 +17,7 @@ import (
 // A mailbox that keeps what is asked of it, and does it.
 type testUrMailSpamClient struct {
 	*testUrMailInboxClient
+	testUrMailSpamReportClient
 	result   sidecar.MailSpamResult
 	refused  string
 	requests []*sidecar.MailSpamRequest
@@ -31,17 +32,27 @@ func (self *testUrMailSpamClient) SpamRequest(ctx context.Context, request *side
 		return &result, nil
 	case request.Model != nil:
 		self.result.Model = *request.Model
-	case request.Reports != nil:
-		self.result.Reports, self.result.ReportsRead = *request.Reports, true
-	case request.Providers != nil:
-		self.result.Providers = *request.Providers
 	}
 	result = self.result
-	result.Asks = request.Action == "asks" && !self.result.ReportsRead
 	return &result, nil
 }
 
+// Keeps the change, and makes it.
+func (self *testUrMailSpamClient) SetSpamReportPreference(ctx context.Context, update *sidecar.MailSpamReportPreferenceUpdate) error {
+	if update.ToNetwork != nil {
+		self.preference.ToNetwork = *update.ToNetwork
+	}
+	if update.ToProvider != nil {
+		self.preference.ToProvider = *update.ToProvider
+	}
+	self.preference.NoticeSeen = self.preference.NoticeSeen || update.NoticeSeen
+	return self.testUrMailSpamReportClient.SetSpamReportPreference(ctx, update)
+}
+
 func (self *testUrMailSpamClient) taken(action string) int {
+	if action == "reports" {
+		return len(self.updates)
+	}
 	count := 0
 	for _, request := range self.requests {
 		if request.Action == action {
@@ -68,11 +79,12 @@ func newTestUrMailSpamTarget() *testUrMailSpamTarget {
 	client := newTestUrMailTerminalClient()
 	return &testUrMailSpamTarget{testUrMailTerminalTarget: testUrMailTerminalTarget{client: client}, spam: &testUrMailSpamClient{
 		testUrMailInboxClient: &client.inbox, result: sidecar.MailSpamResult{
-			DeviceNotHere: sidecar.MailSpamNoModel, Reports: true, Models: []*sidecar.InferModelsEntry{
+			DeviceNotHere: sidecar.MailSpamNoModel, Models: []*sidecar.InferModelsEntry{
 				{Alias: "acme-reader", Provider: "acme", Kind: sidecar.InferCatalogKindDirect},
 				{Alias: "sealed-reader", Provider: "vault", Kind: sidecar.InferCatalogKindTee},
 			},
 		},
+		testUrMailSpamReportClient: testUrMailSpamReportClient{preference: &sidecar.MailSpamReportPreference{ToNetwork: true, Notice: sidecar.MailSpamReportNotice}},
 	}}
 }
 
@@ -89,18 +101,19 @@ func TestUrMailSpamSaysWhoReads(t *testing.T) {
 		asks    []string
 		action  string
 		taken   int
+		notice  bool
 	}{
-		{name: "status", says: []string{"spam model: off", "this device can't run a model", "acme-reader  acme can read it", "sealed-reader  sealed: nobody else", "waits for you to read"}},
+		{name: "status", says: []string{"spam model: off", "this device can't run a model", "acme-reader  acme can read it", "sealed-reader  sealed: nobody else", "waits for you to read", "never by itself"}},
 		{name: "off", args: "model off", action: "choose", taken: 1, says: []string{"spam model: off"}},
 		{name: "the device's", args: "model device", action: "choose", taken: 1, says: []string{"spam model: device"}},
 		{name: "a company's", args: "model acme-reader", yes: "y", action: "choose", taken: 1, says: []string{"spam model: acme-reader"}, asks: []string{"the start of new mail (acme can read it)"}},
 		{name: "a company's, no", args: "model acme-reader", yes: "n", action: "choose", says: []string{"nothing changed"}},
 		{name: "one that isn't offered", args: "model other-reader", yes: "y", action: "choose", exit: urExitFailed, says: []string{"no model that can read mail"}},
 		{name: "refused", args: "model sealed-reader", yes: "y", refused: sidecar.MailSpamNoBalance, action: "choose", taken: 1, exit: urExitFailed, says: []string{"not chosen: the balance"}},
-		{name: "reports", args: "report on", yes: "y", action: "reports", taken: 1, says: []string{"reports to URnetwork: on"}, asks: []string{"headers, never its text", "your address included"}},
+		{name: "reports", args: "report on", yes: "y", action: "reports", taken: 1, says: []string{"reports to URnetwork: on"}, asks: []string{"headers, never its text", "your address included"}, notice: true},
 		{name: "reports, no", args: "report on", yes: "n", action: "reports", says: []string{"nothing changed"}},
 		{name: "no reports", args: "report off", action: "reports", taken: 1, says: []string{"reports to URnetwork: off"}},
-		{name: "the provider", args: "report on --provider", yes: "y", action: "reports", taken: 1, says: []string{"a sender's provider: on"}, asks: []string{"the whole message and from your address"}},
+		{name: "the provider", args: "report on --provider", yes: "y", action: "reports", taken: 1, says: []string{"a sender's provider: on"}, asks: []string{"the whole message and your address", "You approve each"}, notice: true},
 	} {
 		target := newTestUrMailSpamTarget()
 		target.spam.refused = test.refused
@@ -112,28 +125,36 @@ func TestUrMailSpamSaysWhoReads(t *testing.T) {
 		}
 		checkTestUrAdminTeamText(t, test.name, stdout+stderr, test.says, nil)
 		checkTestUrAdminTeamText(t, test.name, terminal.tty.written.String(), test.asks, nil)
+		if target.spam.preference.NoticeSeen != test.notice || len(target.spam.args) != 0 {
+			t.Errorf("%s: the notice read %t, %d reported", test.name, target.spam.preference.NoticeSeen, len(target.spam.args))
+		}
 		if test.yes == "" && terminal.tty.written.Len() != 0 {
 			t.Errorf("%s asked %q", test.name, terminal.tty.written.String())
 		}
 	}
 }
 
-// Marking spam says once that a report waits for the person's word, and sends none by itself.
-func TestUrMailMarkSaysThatAReportWaits(t *testing.T) {
+// A device that reads its mail through another still shows the model, and says where the switches are.
+func TestUrMailSpamOnAPairedDevice(t *testing.T) {
 	target := newTestUrMailSpamTarget()
+	target.spam.err = sidecar.ErrMailSpamReportPaired
 	cli, terminal := startTestUrMailTerminalOn(t, target, nil)
-	first, second := testUrMailInboxMessage(1, "").Id, testUrMailInboxMessage(2, "").Id
-	exit := testUrRun(cli, "mail", "mark", first, second, "--spam")
-	_, stderr := terminal.output()
-	if exit != urExitOk || strings.Count(stderr, "ur mail spam report on") != 1 || target.spam.taken("reports") != 0 || target.spam.result.ReportsRead {
-		t.Fatalf("exit %d, asked %+v: %q", exit, target.spam.requests, stderr)
+	exit := testUrRun(cli, "mail", "spam")
+	stdout, stderr := terminal.output()
+	if exit != urExitOk || !strings.Contains(stdout, "spam model: off") || !strings.Contains(stdout, "set on the device that receives your mail") {
+		t.Fatalf("exit %d: %q %q", exit, stdout, stderr)
 	}
-	target.spam.result.ReportsRead = true
-	if exit := testUrRun(cli, "mail", "mark", first, "--spam"); exit != urExitOk {
-		t.Fatalf("exit %d", exit)
-	}
-	if _, stderr := terminal.output(); strings.Contains(stderr, "report on") {
-		t.Errorf("it says it again: %q", stderr)
+}
+
+// Marking spam marks alone: no command reports a message.
+func TestUrMailMarkReportsNothing(t *testing.T) {
+	target := newTestUrMailSpamTarget()
+	target.spam.preference.NoticeSeen = true
+	cli, terminal := startTestUrMailTerminalOn(t, target, nil)
+	exit := testUrRun(cli, "mail", "mark", testUrMailInboxMessage(1, "").Id, "--spam")
+	stdout, stderr := terminal.output()
+	if exit != urExitOk || len(target.spam.args) != 0 || len(target.spam.requests) != 0 || strings.Contains(stdout+stderr, "report") {
+		t.Fatalf("exit %d, %d reported, asked %+v: %q %q", exit, len(target.spam.args), target.spam.requests, stdout, stderr)
 	}
 }
 
