@@ -20,5 +20,7 @@ func (self *Sidecar) takeoutSections(ctx context.Context, logins bool, here bool
 		&takeoutGitSection{sidecar: self, byteCounts: map[string]int64{}},
 		&takeoutMailSection{sidecar: self},
 		&takeoutLoginsSection{sidecar: self, asked: logins, here: here},
+		&takeoutSessionsSection{sidecar: self},
+		&takeoutProgramsSection{sidecar: self},
 	}, nil
 }
