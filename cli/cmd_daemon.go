@@ -1668,7 +1668,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
 		}
-		// a mount an earlier daemon served over http and ssh is served again, with no ur mount add
+		// a mount that a person made, and that an earlier daemon served over http and ssh, is served again with no ur mount
+		// add; an agent's opens nothing (evs_local_daemon_networks.go)
+		// where the person said that git's listeners stand, before the first of them opens
+		if err := loadUrGitListen(daemon, stateDirectory); err != nil {
+			log.Warningf("[ur]git's http and ssh stay on this computer alone, since where they listen could not be read: %s", err)
+		}
 		urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) {
 			if _, err := daemon.GitHttp().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitHttpNoMount) {
 				log.Warningf("[ur]git's http did not start: %s", err)
