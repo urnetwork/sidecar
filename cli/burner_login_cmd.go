@@ -36,7 +36,7 @@ const urBurnerLoginUsage = "  ur burner rotate <burner> [--stop-now] [--network=
 	"  ur burner password <login> --new [--length=<n>] [--network=<net>]\n" +
 	"  ur burner done <login> [--network=<net>]\n" +
 	"  ur burner trash [--json] [--network=<net>]\n" +
-	"  ur burner put-back <login> [--network=<net>]"
+	"  ur burner put-back <login> [--network=<net>]" + urBurnerBrowsersUsage
 
 // The apps' length for a new password (sdk's PasswordLength).
 const urBurnerPasswordLength = 24
@@ -47,6 +47,8 @@ var urBurnerPasswordClasses = []string{"lowercase", "uppercase", "digits", "symb
 // Runs a command of urBurnerLoginUsage, false for any other.
 func runUrBurnerLogins(ctx context.Context, cli *urCli, options docopt.Opts) (bool, error) {
 	switch {
+	case urOptionBool(options, "browsers"):
+		return true, runUrBurnerBrowsers(ctx, cli, options)
 	case urOptionBool(options, "logins"):
 		return true, runUrBurnerLoginList(ctx, cli, options)
 	case urOptionBool(options, "password") && urOptionBool(options, "--new"):

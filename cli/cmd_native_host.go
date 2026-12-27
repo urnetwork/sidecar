@@ -3,8 +3,11 @@
 // and speaks native messaging's frames on its stdin and stdout (native_host_frame.go); it relays each request to the
 // daemon's control mode (§5.8), so the daemon's peer check, its version check and its reply walk hold as for any ur.
 //
-// It relays only what its allow-list names, a method the extension needs that signs nothing and takes no secret. A
-// method an area adds later is refused until it joins the list, so a new Confirm method can never pass by default.
+// It relays only what its allow-list names: what the extension's bar shows, which signs nothing and takes no secret, and
+// Burner in web pages (mail.browser.*, sidecar's mail_browser.go), where the daemon gives a paired browser one login's
+// secret for each unlock of this computer. A method an area adds later is refused until it joins the list, so a new
+// Confirm method can never pass by default. For Burner it tells the daemon which extension asks, by what the browser
+// started it with, whatever the extension says of itself.
 // It never sends ur_confirmed: no call §5.8 signs only on a person's confirmation crosses it, and a request that asks
 // for one is refused. A revocation, §5.6's or any call naming one, is answered REVOKE_NOT_CAPABLE here, since the
 // extension is alarms-only (§18.4) and not approval-capable (§16.6).
@@ -15,8 +18,14 @@
 // daemon, and its answer goes nowhere; any other call runs to its answer. A frame that cannot be read ends the session
 // once the requests before it are answered.
 //
+// A call that waits on the person's unlock ends with the browser's stream too, and takes its prompt back: the extension
+// gives each one a host of its own.
+//
 // stdout carries frames and nothing else: every log, refusal and error goes to stderr. A request's reply never holds a
 // token, a key or the pass, which the daemon's walk refuses before this process sees it.
+//
+// In a desktop app without ur the same relay runs in the app's own program (native_host_keep.go). It starts no daemon: with
+// the app closed, Burner's state says so, and host.open_app opens it.
 
 package cli
 
@@ -54,6 +63,22 @@ var nativeHostRelayedMethods = []string{
 	sidecar.DaemonMethodStoragePairings,
 }
 
+// The native host's own method: opens the desktop app whose program it is.
+const nativeHostOpenAppMethod = "host.open_app"
+
+// What host.open_app answers: false where no app is known.
+type nativeHostOpened struct {
+	Opened bool `json:"opened"`
+}
+
+// The relayed methods that wait for the person at the computer's own unlock.
+var nativeHostUnlockMethods = []string{
+	sidecar.DaemonMethodMailBrowserFill,
+	sidecar.DaemonMethodMailBrowserAddress,
+	sidecar.DaemonMethodMailBrowserPasskeyGet,
+	sidecar.DaemonMethodMailBrowserPasskeyCreate,
+}
+
 // The relayed methods whose call waits on the daemon for an event rather than runs to an answer: the stream's end
 // ends such a call at once and closes its session, which ends the wait at the daemon (QD-821), and its answer goes
 // nowhere. Every other call runs to its answer, which is written even once the stream has ended.
@@ -75,15 +100,23 @@ func init() {
 
 func runUrNativeHost(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	arguments, _ := options["<argument>"].([]string)
+	return serveNativeHost(ctx, cli, arguments, nil)
+}
+
+// Serves the browser that started this process with arguments, on cli's stdin and stdout. openApp opens the desktop app that
+// this program is; nil for ur.
+func serveNativeHost(ctx context.Context, cli *urCli, arguments []string, openApp func() error) error {
 	ids, err := cli.nativeHostIds()
 	if err != nil {
 		return err
 	}
-	if !ids.allowsCaller(arguments) {
+	extension := ids.caller(arguments)
+	if extension == "" {
 		// nothing reaches stdout: a browser that is not URnetwork's extension gets no frame
 		return errors.New("the native host serves only URnetwork's extension")
 	}
-	relay := newNativeHostRelay(cli, nativeHostRelayedMethods)
+	relay := newNativeHostRelay(cli, slices.Concat(nativeHostRelayedMethods, sidecar.MailBrowserMethods()))
+	relay.extension, relay.openApp = extension, openApp
 	defer relay.close()
 	return relay.serve(ctx, cli.stdin)
 }
@@ -96,6 +129,10 @@ type nativeHostRelay struct {
 	client *sidecar.DaemonClient
 	// ends once the browser's stream does, which a long poll's call ends with; nil before serve
 	streamCtx context.Context
+	// the extension that asks, by the browser's arguments, "" for one that asks for nothing of Burner's
+	extension string
+	// opens the app this program is, nil in ur
+	openApp func() error
 }
 
 // A relay of the methods relayed.
@@ -216,13 +253,48 @@ func (self *nativeHostRelay) answer(ctx context.Context, message []byte) (json.R
 	if strings.Contains(strings.ToLower(request.Method), "revoke") {
 		return refuse(request.Id, sidecar.DaemonRpcFailed, nativeHostRevokeNotCapable)
 	}
-	if !self.relays(request.Method) {
+	answerWith := func(result json.RawMessage) (json.RawMessage, []byte) {
+		if len(result) == 0 {
+			result = json.RawMessage("null")
+		}
+		encoded, err := json.Marshal(&nativeHostResponse{JsonRpc: "2.0", Id: request.Id, Result: result})
+		if err != nil {
+			return refuse(request.Id, -32603, "internal error")
+		}
+		return request.Id, encoded
+	}
+	if request.Method == nativeHostOpenAppMethod && self.extension != "" {
+		err := openUrApp(self.openApp)
+		if err != nil {
+			fmt.Fprintf(self.cli.stderr, "ur native-host: %s\n", err)
+		}
+		result, _ := json.Marshal(&nativeHostOpened{Opened: err == nil})
+		return answerWith(result)
+	}
+	browser := slices.Contains(sidecar.MailBrowserMethods(), request.Method)
+	if !self.relays(request.Method) || browser && self.extension == "" {
 		return refuse(request.Id, -32601, "the native host does not relay this method")
 	}
+	params := request.Params
+	if browser {
+		// the browser's word on which extension asks, in place of whatever the request says
+		asked := &sidecar.MailBrowserRequest{}
+		if 0 < len(params) {
+			if err := jsonUnmarshalStrict(params, asked); err != nil {
+				return refuse(request.Id, -32602, "invalid params")
+			}
+		}
+		asked.Extension = self.extension
+		encoded, err := json.Marshal(asked)
+		if err != nil {
+			return refuse(request.Id, -32603, "internal error")
+		}
+		params = encoded
+	}
 
-	result, err := self.call(ctx, request.Method, request.Params)
+	result, err := self.call(ctx, request.Method, params)
 	if err != nil {
-		if self.longPoll(request.Method) && self.streamCtx != nil && self.streamCtx.Err() != nil && ctx.Err() == nil {
+		if self.endsWithStream(request.Method) && self.streamCtx != nil && self.streamCtx.Err() != nil && ctx.Err() == nil {
 			// the stream ended under a long poll: nobody reads its answer
 			return nil, nil
 		}
@@ -231,16 +303,12 @@ func (self *nativeHostRelay) answer(ctx context.Context, message []byte) (json.R
 			return refuseWith(request.Id, rpcErr)
 		}
 		fmt.Fprintf(self.cli.stderr, "ur native-host: the daemon did not answer %s: %s\n", request.Method, err)
+		if browser {
+			return answerWith(self.browserAway(request.Method, err))
+		}
 		return refuse(request.Id, sidecar.DaemonRpcFailed, "the daemon did not answer")
 	}
-	if len(result) == 0 {
-		result = json.RawMessage("null")
-	}
-	encoded, err := json.Marshal(&nativeHostResponse{JsonRpc: "2.0", Id: request.Id, Result: result})
-	if err != nil {
-		return refuse(request.Id, -32603, "internal error")
-	}
-	return request.Id, encoded
+	return answerWith(result)
 }
 
 // Whether method is on the allow-list.
@@ -258,15 +326,44 @@ func (self *nativeHostRelay) longPoll(method string) bool {
 	return slices.Contains(nativeHostLongPollMethods, method)
 }
 
+// Whether method's call ends with the browser's stream: a long poll, or one that waits for the person.
+func (self *nativeHostRelay) endsWithStream(method string) bool {
+	return self.longPoll(method) || slices.Contains(nativeHostUnlockMethods, method)
+}
+
+// What a Burner method answers where no daemon did: the text of why, which the popup and the page show as any other.
+func (self *nativeHostRelay) browserAway(method string, err error) json.RawMessage {
+	text, action := "browser_fill_ur_stopped", ""
+	var refusal *sidecar.DaemonHelloRefusal
+	var none *urNoDaemonError
+	switch {
+	case errors.As(err, &refusal):
+		text = "browser_fill_other_release"
+	case self.openApp != nil && errors.As(err, &none):
+		text, action = "browser_fill_app_closed", sidecar.MailBrowserActionOpenApp
+	}
+	var reply any = &sidecar.MailBrowserFill{Refused: sidecar.MailBrowserRefusedNotReady, Text: text}
+	switch method {
+	case sidecar.DaemonMethodMailBrowserPair, sidecar.DaemonMethodMailBrowserState, sidecar.DaemonMethodMailBrowserUnpair:
+		reply = &sidecar.MailBrowserState{State: sidecar.MailBrowserNotReady, Text: text, Action: action}
+	}
+	encoded, _ := json.Marshal(reply)
+	return encoded
+}
+
 // Calls method on the daemon's control session, unconfirmed, dialing one, and spawning a daemon, when none is open. A
 // failure other than the daemon's own refusal drops the session, so the next request dials again; a long poll the
 // stream's end ended is such a failure, and the daemon's wait ends with the session it drops.
 func (self *nativeHostRelay) call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 	parent := ctx
-	if self.longPoll(method) && self.streamCtx != nil {
+	if self.endsWithStream(method) && self.streamCtx != nil {
 		parent = self.streamCtx
 	}
-	callCtx, cancel := context.WithTimeout(parent, self.cli.settings.CallTimeout)
+	timeout := self.cli.settings.CallTimeout
+	if slices.Contains(nativeHostUnlockMethods, method) {
+		timeout += sidecar.DefaultPersonUnlockSettings().PromptTimeout
+	}
+	callCtx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	if self.client == nil {
 		client, err := self.cli.connectDaemon(callCtx, self.cli.hello(sidecar.DaemonModeControl), nil)

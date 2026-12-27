@@ -1423,6 +1423,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	network.bridges = newUrBridgeDaemon(ctx, bridgeArgs)
 	defer network.bridges.close()
+	if !ephemeral {
+		// URnetwork's extension reaches this daemon through its own program (native_host_keep.go)
+		go cli.keepNativeHost(ctx, log)
+	}
 	// each hosted Sidecar's own wall-clock ends, its socket listeners' streams' grant ends among them, and ur share's
 	// expiries read the clock again beside the bridges' at each resume and at the desktop's cap (resume.go; sidecar's
 	// core_clock_check.go)

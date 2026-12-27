@@ -99,6 +99,11 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 		name, detail = prompt.Network, cmp.Or(prompt.DeviceNumber, prompt.DeviceShortId)
 	case sidecar.PersonUnlockTakeout, sidecar.PersonUnlockTakeoutLogins:
 		name, detail = prompt.Network, strings.Trim(prompt.FolderPath(), "\"")
+	case sidecar.PersonUnlockFillPassword, sidecar.PersonUnlockFillCode, sidecar.PersonUnlockFillPasskey,
+		sidecar.PersonUnlockFillPasskeyNew, sidecar.PersonUnlockFillAddress:
+		name, detail = prompt.Site, strings.ReplaceAll(prompt.Browser, "|", "?")+"|"+prompt.Account
+	case sidecar.PersonUnlockBrowserPair:
+		name, detail = prompt.Network, prompt.Code+" "+prompt.Browser
 	case sidecar.PersonUnlockStorageMoveWithout, sidecar.PersonUnlockRemovedDelete:
 		name, detail = prompt.Device, ""
 	case sidecar.PersonUnlockStorageMoveLeave:

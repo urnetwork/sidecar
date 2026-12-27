@@ -233,6 +233,9 @@ func (self *urDoctor) nativeHost(ctx context.Context) []urDoctorFinding {
 	if plan == nil {
 		return []urDoctorFinding{urDoctorNote("No native host configured for this instance.")}
 	}
+	// a browser that isn't here needs none, and the program of an app that ran the daemon last stays in the launcher
+	plan.keepForBrowsers(self.env.goos, fileExists)
+	plan.keepLauncherProgram()
 	files := []*urDoctorFile{}
 	preview := ""
 	for i, part := range plan.files {

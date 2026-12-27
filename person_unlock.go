@@ -89,6 +89,15 @@ const (
 	// same with their saved logins (daemon_takeout.go; owner decisions 1497, 1500).
 	PersonUnlockTakeout       PersonUnlockPurpose = "takeout"
 	PersonUnlockTakeoutLogins PersonUnlockPurpose = "takeout_logins"
+	// One use of a login in a web page (mail_browser.go), for the site and in the browser that the prompt names: its
+	// password, its one-time code, one sign-in with its passkey, a passkey made for it, and a new address with a password.
+	PersonUnlockFillPassword   PersonUnlockPurpose = "fill_password"
+	PersonUnlockFillCode       PersonUnlockPurpose = "fill_code"
+	PersonUnlockFillPasskey    PersonUnlockPurpose = "fill_passkey"
+	PersonUnlockFillPasskeyNew PersonUnlockPurpose = "fill_passkey_new"
+	PersonUnlockFillAddress    PersonUnlockPurpose = "fill_address"
+	// A web browser that may ask for those from then on, in the network that the prompt names.
+	PersonUnlockBrowserPair PersonUnlockPurpose = "browser_pair"
 )
 
 // How the person ends what PersonUnlockMailReceive allows, as its prompt says it beside the app, which not everybody has
@@ -126,6 +135,8 @@ type PersonUnlockPrompt struct {
 	FolderCount int
 	FolderNames string
 	ClosedCount int
+	// A fill's and PersonUnlockBrowserPair's: the web browser. The latter's Code is the number that the browser shows.
+	Browser string
 }
 
 // How many folders a prompt names, and how much of one's path.
@@ -149,6 +160,15 @@ func (self *PersonUnlockPrompt) takeout() bool {
 	return self.Purpose == PersonUnlockTakeout || self.Purpose == PersonUnlockTakeoutLogins
 }
 
+// Whether the prompt is for a web page, which takes Site and Browser, and Account where the login has one.
+func (self *PersonUnlockPrompt) fill() bool {
+	switch self.Purpose {
+	case PersonUnlockFillPassword, PersonUnlockFillCode, PersonUnlockFillPasskey, PersonUnlockFillPasskeyNew, PersonUnlockFillAddress:
+		return true
+	}
+	return false
+}
+
 // Whether the prompt says enough for a person to answer it.
 func (self *PersonUnlockPrompt) whole() bool {
 	switch {
@@ -163,6 +183,10 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Network) != ""
 	case self.takeout():
 		return mailSecretLine(self.Network) != "" && promptLine(self.Folder) != ""
+	case self.fill():
+		return mailSecretLine(self.Site) != "" && mailSecretLine(self.Browser) != ""
+	case self.Purpose == PersonUnlockBrowserPair:
+		return mailSecretLine(self.Network) != "" && mailSecretLine(self.Browser) != "" && mailBrowserCodeShaped(self.Code)
 	case self.Purpose == PersonUnlockStorageMoveWithout, self.Purpose == PersonUnlockRemovedDelete:
 		return mailSecretLine(self.Device) != "" && self.DeviceShortId == ""
 	case self.Purpose == PersonUnlockStorageMoveLeave:
@@ -255,6 +279,11 @@ func (self *PersonUnlockPrompt) device() string {
 	return name
 }
 
+// The web browser as a prompt names it.
+func (self *PersonUnlockPrompt) browser() string {
+	return strings.ReplaceAll(mailSecretLine(self.Browser), "\"", "?")
+}
+
 // The network as a prompt names it, in quotes that its name can't close.
 func (self *PersonUnlockPrompt) network() string {
 	return "\"" + strings.ReplaceAll(mailSecretLine(self.Network), "\"", "?") + "\""
@@ -325,8 +354,22 @@ func (self *PersonUnlockPrompt) Words() string {
 	case PersonUnlockStorageMoveLeave:
 		return "go on without the device " + self.device() + ", remove it from your network and " + self.FolderWords() + ". What only that device has is lost"
 	}
+	if self.Purpose == PersonUnlockBrowserPair {
+		return "let " + self.browser() + " ask for logins, addresses and passkeys from Burner in the network " + self.network() +
+			". It shows the number " + self.Code + ". Each one still takes an unlock"
+	}
 	words := "show a password"
 	switch self.Purpose {
+	case PersonUnlockFillPassword:
+		words = "fill in the password"
+	case PersonUnlockFillCode:
+		words = "fill in the one-time code"
+	case PersonUnlockFillPasskey:
+		words = "sign in with a passkey"
+	case PersonUnlockFillPasskeyNew:
+		words = "make a passkey"
+	case PersonUnlockFillAddress:
+		words = "make a new address and password"
 	case PersonUnlockCode:
 		words = "show a one-time code"
 	case PersonUnlockNotes:
@@ -339,6 +382,13 @@ func (self *PersonUnlockPrompt) Words() string {
 		words = "leave any mailing lists, burn the address for good and delete the login"
 	case PersonUnlockLoginTrash:
 		words = "delete the login"
+	}
+	if self.fill() {
+		words += " for " + mailSecretLine(self.Site)
+		if account := mailSecretLine(self.Account); account != "" {
+			words += ", account " + account + ","
+		}
+		return words + " in " + self.browser()
 	}
 	switch {
 	case self.Site != "" && self.Account != "":

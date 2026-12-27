@@ -657,6 +657,9 @@ ur burner rotate <burner> [--stop-now] [--network=<net>]
 ur burner done <login> [--network=<net>]
 ur burner trash [--json] [--network=<net>]
 ur burner put-back <login> [--network=<net>]
+ur burner browsers [--network=<net>]
+ur burner browsers (allow | refuse) <number> [--network=<net>]
+ur burner browsers remove <browser> [--network=<net>]
 ```
 
 - They call the daemon methods the apps call, so what a person may see and change is decided there.

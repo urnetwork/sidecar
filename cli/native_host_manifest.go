@@ -1,11 +1,13 @@
 // ur native-host's manifests (§18.8, §18.15): what lets URnetwork's extension reach the default instance's daemon by
-// connectNative, and nothing else. ur install-daemon writes them and uninstall-daemon removes them, for the default
+// connectNative, and nothing else. The daemon writes them at its start (native_host_keep.go), ur install-daemon writes
+// them for browsers to come as well, and uninstall-daemon removes them, for the default
 // instance alone, since a browser knows one host by its name: Chrome's, Chromium's, Edge's and Brave's in their
 // per-user NativeMessagingHosts directories and Firefox's in its own on darwin and linux, and on windows one file per
 // family under the instance's state with HKCU's registry key naming it, as each browser documents.
 //
 // A manifest names only URnetwork's extension ids: Chromium's family by allowed_origins, chrome-extension://<id>/,
-// Firefox by allowed_extensions. The ids are data, native_host_ids.json, that the release supplies; with none
+// Firefox by allowed_extensions. The ids are data, native_host_ids.json: the published extension's in Chrome's store, in
+// Edge's and in Firefox's, which a store gives once and never changes. With none
 // configured no manifest is written, and ur native-host refuses every caller. A manifest's path is a launcher in the
 // instance's state that runs this ur as `ur --instance <instance> native-host`, passing the browser's arguments,
 // since a manifest can name a program and no arguments.
@@ -75,18 +77,21 @@ func parseNativeHostIds(data []byte) (*nativeHostIds, error) {
 	return ids, nil
 }
 
-// Whether the browser that started this host is one of ids': Chromium's family passes chrome-extension://<id>/, and
-// Firefox the manifest's path and the add-on's id.
-func (self *nativeHostIds) allowsCaller(arguments []string) bool {
+// The extension that a browser started this host for, by its arguments, "" where it is none of ids': Chromium's family
+// passes chrome-extension://<id>/, and Firefox the manifest's path and the add-on's id.
+func (self *nativeHostIds) caller(arguments []string) string {
 	for _, argument := range arguments {
 		if rest, ok := strings.CutPrefix(argument, "chrome-extension://"); ok {
-			return slices.Contains(self.Chrome, strings.TrimSuffix(rest, "/"))
+			if id := strings.TrimSuffix(rest, "/"); slices.Contains(self.Chrome, id) {
+				return id
+			}
+			return ""
 		}
 	}
-	if 2 <= len(arguments) && strings.HasSuffix(arguments[0], ".json") {
-		return slices.Contains(self.Firefox, arguments[1])
+	if 2 <= len(arguments) && strings.HasSuffix(arguments[0], ".json") && slices.Contains(self.Firefox, arguments[1]) {
+		return arguments[1]
 	}
-	return false
+	return ""
 }
 
 // One file a plan writes.
@@ -117,6 +122,11 @@ type nativeHostManifest struct {
 
 // The manifests of env's OS for instance's state directory and executable, or nil when ids names no extension.
 func nativeHostPlanFor(env *unitEnv, stateDirectory string, instance string, executable string, ids *nativeHostIds) (*nativeHostPlan, error) {
+	return nativeHostPlanWith(env, stateDirectory, executable, "--instance "+instance+" native-host", ids)
+}
+
+// nativeHostPlanFor with what the launcher gives executable before the browser's own arguments.
+func nativeHostPlanWith(env *unitEnv, stateDirectory string, executable string, hostArguments string, ids *nativeHostIds) (*nativeHostPlan, error) {
 	if len(ids.Chrome) == 0 && len(ids.Firefox) == 0 {
 		return nil, nil
 	}
@@ -142,14 +152,14 @@ func nativeHostPlanFor(env *unitEnv, stateDirectory string, instance string, exe
 		launcher = join(directory, "ur-native-host.bat")
 		plan.files = append(plan.files, nativeHostFile{
 			path:    launcher,
-			content: []byte(fmt.Sprintf("@echo off\r\n\"%s\" --instance %s native-host %%*\r\n", executable, instance)),
+			content: []byte(fmt.Sprintf("@echo off\r\n\"%s\" %s %%*\r\n", executable, hostArguments)),
 			mode:    0o644,
 		})
 	} else {
 		launcher = join(directory, "ur-native-host")
 		plan.files = append(plan.files, nativeHostFile{
 			path:    launcher,
-			content: []byte(fmt.Sprintf("#!/bin/sh\nexec \"%s\" --instance %s native-host \"$@\"\n", executable, instance)),
+			content: []byte(fmt.Sprintf("#!/bin/sh\nexec \"%s\" %s \"$@\"\n", executable, hostArguments)),
 			mode:    0o755,
 		})
 	}
