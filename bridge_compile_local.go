@@ -158,6 +158,8 @@ func DefaultBridgeCompileSettings() *BridgeCompileSettings {
 // One sidecar's binding as a verifier accepted it: its signatures over the body api stored, the network and sidecar
 // the caller asked about, and an identity key the caller compares with the config's.
 type BridgeBinding struct {
+	// The network it was verified for: this device's own, or the sharing network of a share's host.
+	NetworkId         Id
 	SidecarId         Id
 	ClientId          Id
 	ClientPublicKey   []byte
@@ -199,6 +201,7 @@ func verifyBridgeBinding(signedBinding []byte, networkId Id, sidecarId Id, admit
 		return nil, fmt.Errorf("%w: a binding under another identity key than the config admits", ErrSidecarBindingInvalid)
 	}
 	return &BridgeBinding{
+		NetworkId:         networkId,
 		SidecarId:         sidecarId,
 		ClientId:          binding.ClientId,
 		ClientPublicKey:   bytes.Clone(binding.ClientPublicKey),

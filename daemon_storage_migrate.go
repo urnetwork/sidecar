@@ -227,6 +227,12 @@ type DaemonStorageMigration struct {
 	// (storage_migrate_remote.go).
 	Holder *Id `json:"holder,omitempty"`
 
+	// A move that the person chose, home from our servers or to another device (daemon_storage_home.go): which way it
+	// goes, what is done now, and whether storage.cancel_move takes it back.
+	Direction string `json:"direction,omitempty"`
+	Phase     string `json:"phase,omitempty"`
+	CanCancel bool   `json:"can_cancel,omitempty"`
+
 	// A move to a Team's storage alone (daemon_storage_move.go). Before its files: offer, account or unpaid, "" once they
 	// move.
 	LogStep string `json:"log_step,omitempty"`
@@ -659,8 +665,11 @@ func (self *daemonStorageJobs) listMigrations(ctx context.Context, running *Side
 	reply := &DaemonStorageMigrationsReply{Migrations: []*DaemonStorageMigration{}, HolderError: list.HolderError}
 	for _, state := range list.Migrations {
 		wire := newDaemonStorageMigration(state, driverId)
-		if state.HolderId == nil && self.showMove(running, wire) {
-			wire.Devices = running.StorageMoves().Devices(ctx, state.Migration)
+		if state.HolderId == nil {
+			self.showHome(running, state.Migration, wire)
+			if self.showMove(running, wire) {
+				wire.Devices = running.StorageMoves().Devices(ctx, state.Migration)
+			}
 		}
 		reply.Migrations = append(reply.Migrations, wire)
 	}
@@ -706,8 +715,8 @@ func (self *daemonStorageJobs) migrate(ctx context.Context, running *Sidecar, pa
 	return daemonStorageMigrateReply(running, state, err)
 }
 
-// storage.pause and storage.resume: moveAct on a move to a Team's storage that this device holds, act on every other
-// migration named.
+// storage.pause and storage.resume: moveAct on a move that StorageMoves drives here (to a Team's storage, home, or to
+// another device), act on every other migration named.
 func (self *daemonStorageJobs) migrationAct(
 	ctx context.Context,
 	running *Sidecar,
@@ -722,6 +731,10 @@ func (self *daemonStorageJobs) migrationAct(
 	}
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActRefused
+	}
+	if moves := running.StorageMoves(); moves.HoldsHome(migrationId) {
+		migration, err := moveAct(moves, migrationId, origin)
+		return self.homeReply(running, migration, err)
 	}
 	if moves := running.StorageMoves(); moves.Holds(migrationId) {
 		migration, err := moveAct(moves, migrationId, origin)

@@ -137,6 +137,35 @@ func TestSubkeyNotAfterAtMostThirtyDays(t *testing.T) {
 		}
 	}
 
+	// a new subkey also covers what was written up to a day before it was made, an agent's first entry and one that
+	// waited in the spool; for an older one it signs nothing, since every reader would refuse the signature
+	sidecar.settings.AgentSubkeys.Lifetime = DefaultSidecarAgentSubkeySettings().Lifetime
+	late := NewId()
+	for _, c := range []struct {
+		waited time.Duration
+		signed bool
+	}{
+		{waited: 0, signed: true},
+		{waited: time.Millisecond, signed: true},
+		{waited: 24 * time.Hour, signed: true},
+		{waited: 24*time.Hour + time.Millisecond, signed: false},
+	} {
+		entryTime := clock.Now().Add(-c.waited)
+		signature, err := sidecar.signProvenance(late, AgentProvenancePurposeRecord, message, entryTime.UnixMilli())
+		if !c.signed {
+			if !errors.Is(err, errAgentProvenanceTime) {
+				t.Errorf("an entry of %s before its subkey: %v", c.waited, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("an entry of %s before its subkey: %v", c.waited, err)
+		}
+		if provenance, err := VerifyAgentProvenance(agentTestCheck(sidecar, signature, entryTime, message)); err != nil || provenance != AgentProvenanceVerified {
+			t.Errorf("an entry of %s before its subkey reads %v, %v", c.waited, provenance, err)
+		}
+	}
+
 	// within RenewBefore of its end the next use draws a new subkey under a new certificate
 	sidecar.settings.AgentSubkeys.Lifetime = lifetime
 	clock.advance(lifetime - sidecar.settings.AgentSubkeys.RenewBefore + time.Second)

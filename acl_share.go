@@ -21,7 +21,8 @@
 // normalized to Network.
 //
 // A network whose policy is its own devices' (owner decision 816, D-ACL-26) has no half here to read: api holds none of
-// its rows. Its half is then api's share row, active once Y accepted X's invite and gone when either ends the share, and
+// its rows. Its half is then api's share row, active once Y accepted X's invite and gone when either ends the share, with
+// what that network's admin's device signed of the share, which names the device and an end (owner decision 1593), and
 // the half of the other network, where api holds its policy, still stands or falls by its rows (shareRowDecides). The
 // gate reads no Postgres, so its verdict says that the row decides (NeedsShareRow) and CreateContract reads it.
 //
@@ -75,24 +76,26 @@ func (self *AclContractGate) decideShare(request *AclContractRequest, sourceStat
 // verdict, the rule's own for a pair of two networks, marked where api's share row still has to say whether the pair is a
 // share's (NeedsShareRow). sourceState is the source network's state, nil where its policy is its own devices'.
 func (self *AclContractGate) withShareRow(request *AclContractRequest, sourceState *AclState, heads map[Id]uint64, nowMs int64, verdict AclContractVerdict) AclContractVerdict {
-	verdict.shareRow = self.shareRowDecides(request, sourceState, heads, nowMs)
+	verdict.shareRow, verdict.shareRowDestination = self.shareRowDecides(request, sourceState, heads, nowMs)
+	verdict.shareRowSource = verdict.shareRow && sourceState == nil
 	return verdict
 }
 
 // Whether api's share row alone can say that the pair is a share's (owner decision 816, D-ACL-26): the policy of one of
 // its networks, or of both, is its own devices', so api holds no half of theirs to read, and the half of the one whose
 // policy api does hold stands. The other checks are decideShare's: a non-companion toward a bound sidecar of another
-// network, both ends told and neither hard-denied.
-func (self *AclContractGate) shareRowDecides(request *AclContractRequest, sourceState *AclState, heads map[Id]uint64, nowMs int64) bool {
+// network, both ends told and neither hard-denied. destinationAtHome is whether the destination's network is one whose
+// half api doesn't hold.
+func (self *AclContractGate) shareRowDecides(request *AclContractRequest, sourceState *AclState, heads map[Id]uint64, nowMs int64) (decides bool, destinationAtHome bool) {
 	source, destination := &request.Source, &request.Destination
 	if request.Companion || !destination.Known || destination.SidecarId == (Id{}) || !destination.SidecarHeld ||
 		destination.NetworkId == (Id{}) || destination.NetworkId == source.NetworkId {
-		return false
+		return false, false
 	}
 	sourceSubject, sourceKnown := source.subject()
 	destinationSubject, destinationKnown := destination.subject()
 	if !sourceKnown || !destinationKnown || sourceSubject.Deny != 0 || destinationSubject.Deny != 0 {
-		return false
+		return false, false
 	}
 	var destinationState *AclState
 	if _, found := heads[destination.NetworkId]; found {
@@ -103,20 +106,22 @@ func (self *AclContractGate) shareRowDecides(request *AclContractRequest, source
 			self.states.Changed(destination.NetworkId)
 		case status != AclGateLoaded || snapshot == nil || snapshot.Acl == nil:
 			self.states.Changed(destination.NetworkId)
-			return false
+			return false, false
 		default:
 			destinationState = snapshot.Acl
 		}
 	}
 	if sourceState != nil && destinationState != nil {
 		// decideShare read both halves
-		return false
+		return false, false
 	}
 	if sourceState != nil && !sourceState.contractReach(&sourceSubject, &AclSubject{Kind: AclSubjectRemote, Id: destination.NetworkId}, false, nowMs).Allowed {
-		return false
+		return false, false
 	}
-	return destinationState == nil ||
-		destinationState.contractReach(&AclSubject{Kind: AclSubjectRemote, Id: source.NetworkId}, &destinationSubject, false, nowMs).Allowed
+	if destinationState == nil {
+		return true, true
+	}
+	return destinationState.contractReach(&AclSubject{Kind: AclSubjectRemote, Id: source.NetworkId}, &destinationSubject, false, nowMs).Allowed, false
 }
 
 // Whether the verdict stands only until CreateContract has asked whether api's share row binds the source's network, as
@@ -127,13 +132,19 @@ func (self AclContractVerdict) NeedsShareRow() bool {
 	return self.shareRow
 }
 
+// Whose half of a NeedsShareRow pair no policy at api holds, the source's network's or the destination's: what that
+// network signed of the share stands for it (protocol/bridge's share_statement.go; owner decision 1593).
+func (self AclContractVerdict) ShareRowHalves() (source bool, destination bool) {
+	return self.shareRowSource, self.shareRowDestination
+}
+
 // The verdict of NeedsShareRow once the row is read: a share where it binds the two networks, else the rule's own. Any
 // other verdict is itself.
 func (self AclContractVerdict) ShareRow(binds bool) AclContractVerdict {
 	if !self.shareRow {
 		return self
 	}
-	self.shareRow = false
+	self.shareRow, self.shareRowSource, self.shareRowDestination = false, false, false
 	if !binds {
 		return self
 	}

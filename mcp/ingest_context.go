@@ -429,7 +429,7 @@ func (self *Ingest) captureScanWithLock(ctx context.Context, run *ingestRun, red
 		return
 	}
 	// the run's worktree, watched for file events once its point holds one (ingest_fsevents.go)
-	self.watchRunRoot(ctx, run)
+	self.watchRunRoot(run)
 	if scan == nil {
 		return
 	}

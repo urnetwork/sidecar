@@ -206,6 +206,7 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 			case state == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 				next.State = protocol.EvsRepoState_EVS_REPO_MOVING
 				next.MigrationId = migrationId.Bytes()
+				next.MoveProof = nil
 				return next, nil
 			case state == protocol.EvsRepoState_EVS_REPO_MOVING && sameMigration:
 				return nil, nil
@@ -215,6 +216,9 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 		case protocol.EvsRepoState_EVS_REPO_MOVED:
 			switch {
 			case state == protocol.EvsRepoState_EVS_REPO_MOVING && sameMigration:
+				if err := evsMoveProven(object, migrationId, movedTo); err != nil {
+					return nil, err
+				}
 				next.State = protocol.EvsRepoState_EVS_REPO_MOVED
 				next.MovedTo = movedTo
 				return next, nil
@@ -234,7 +238,7 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 			case state == protocol.EvsRepoState_EVS_REPO_MOVING && sameMigration:
 				next.State = protocol.EvsRepoState_EVS_REPO_ACTIVE
 				next.MigrationId = nil
-				next.MigrationSourceCut = nil
+				next.MigrationSourceCut, next.MoveProof = nil, nil
 				return next, nil
 			case state == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 				return nil, nil
@@ -317,7 +321,7 @@ func decideArriveAgain(migrationId sidecar.Id, whole bool, at time.Time) repoDec
 			}
 			next.MigrationId = migrationId.Bytes()
 			next.MovedTo = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
-			next.MigrationSourceCut = nil
+			next.MigrationSourceCut, next.MoveProof = nil, nil
 			next.StateMs = at.UnixMilli()
 			return next, nil
 		}
@@ -349,6 +353,7 @@ func decideMergeArriveAgain(migration evsMigrationPlacement, at time.Time) repoD
 		next.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED
 		next.MovedTo = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
 		next.MigrationId = migration.id.Bytes()
+		next.MoveProof = nil
 		next.MigrationSourceGenesis = migration.sourceGenesis
 		next.StateMs = at.UnixMilli()
 		return next, nil

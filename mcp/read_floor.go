@@ -116,6 +116,9 @@ func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
 	default:
 		return mcpReadBinding{}, errMcpFloorUnknown
 	}
+	if mcpOutsideOf(call) != nil {
+		return mcpReadBinding{}, mcpOutsideFloor(rule)
+	}
 	process, found := call.Session.readProcess()
 	if !found {
 		return mcpReadBinding{}, refusal

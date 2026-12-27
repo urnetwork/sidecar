@@ -25,6 +25,15 @@ func testHarnessSaveFacts(text string) []*ApprovalLine {
 	return harnessSaveFact(func(facts *harnessSaveFacts) { facts.whole(HarnessSaveFactInstructions, text) })
 }
 
+// testFactTexts of each sheet.
+func testSheetTexts(sheets [][]*ApprovalLine) [][]string {
+	texts := [][]string{}
+	for _, facts := range sheets {
+		texts = append(texts, testFactTexts(facts))
+	}
+	return texts
+}
+
 // The lines as text, each value on its own: "2 role: role_admin" of the second thing.
 func testFactTexts(facts []*ApprovalLine) []string {
 	texts := []string{}
@@ -45,6 +54,15 @@ func testFactTexts(facts []*ApprovalLine) []string {
 			text = fmt.Sprintf("%d %s", line.Entry, text)
 		}
 		texts = append(texts, text)
+	}
+	return texts
+}
+
+// The texts of every sheet that a saver was shown, one entry for each.
+func testSheetTexts(sheets [][]*ApprovalLine) [][]string {
+	texts := make([][]string, 0, len(sheets))
+	for _, facts := range sheets {
+		texts = append(texts, testFactTexts(facts))
 	}
 	return texts
 }
@@ -100,7 +118,7 @@ func TestHarnessSaveFactsAreWhatIsWritten(t *testing.T) {
 			continue
 		}
 		if len(saver.facts) != 1 || !slices.Equal(testFactTexts(saver.facts[0]), current.want) {
-			t.Errorf("%s: the sheet says %q, not %q", name, saver.facts, current.want)
+			t.Errorf("%s: the sheet says %q, not %q", name, testSheetTexts(saver.facts), current.want)
 		}
 	}
 	if got := testFactTexts(inferModelsFacts(&InferModelsChange{Default: &model, Alternates: map[string][]string{model: {}}})); !slices.Equal(got,
@@ -151,7 +169,7 @@ func TestHarnessSaveFactsAreOfTheirOwnQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(saver.facts) != 2 || !slices.Equal(testFactTexts(saver.facts[0]), []string{"instructions: first"}) || !slices.Equal(testFactTexts(saver.facts[1]), []string{"instructions: second"}) {
-		t.Errorf("the sheets said %q", saver.facts)
+		t.Errorf("the sheets said %q", testSheetTexts(saver.facts))
 	}
 }
 

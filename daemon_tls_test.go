@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -384,5 +385,39 @@ func TestDaemonTlsPublishWaitsForApprovalThenServes(t *testing.T) {
 	if second.ApprovalId != nil || second.Publish == nil || !second.Publish.Serving ||
 		second.Publish.Name != "tls/443/blog" || second.Publish.GrantId == "" || len(backend.endpoints) != 1 {
 		t.Fatalf("after approval: %+v", second)
+	}
+}
+
+// What isn't known to be the person's own call asks for a month at most, as an agent does: an agent's shell doesn't say
+// that it is one. The person's own asks for longer.
+func TestDaemonTlsPublishForLongerIsThePersonsAlone(t *testing.T) {
+	running, backend, target := newDaemonTlsSignInSidecar(t)
+	month := time.Duration(aclRequestMaxExpiryMs) * time.Millisecond
+	person := WithPersonStart(t.Context(), SidecarActionPublish)
+	for name, c := range map[string]struct {
+		ctx     context.Context
+		expires time.Duration
+		refused bool
+	}{
+		"a month":            {ctx: t.Context(), expires: month},
+		"longer":             {ctx: t.Context(), expires: month + time.Hour, refused: true},
+		"no end":             {ctx: t.Context(), expires: AclMaxExpiryNone, refused: true},
+		"a program":          {ctx: withSidecarProgramCaller(person), expires: month + time.Hour, refused: true},
+		"the person, longer": {ctx: person, expires: month + time.Hour},
+		"the person, no end": {ctx: person, expires: AclMaxExpiryNone},
+	} {
+		params, err := json.Marshal(&DaemonTlsPublishParams{Host: "blog", Target: target, ExpiresMs: c.expires.Milliseconds()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		asked := len(backend.authorized)
+		reply, err := daemonTlsMethod(t, DaemonMethodTlsPublish).Handler(c.ctx, &DaemonCall{Sidecar: running, Params: params})
+		if c.refused {
+			if !errors.Is(err, ErrTlsPublishInvalid) || len(backend.authorized) != asked {
+				t.Errorf("%s: %+v, %v", name, reply, err)
+			}
+		} else if err != nil || reply.(*DaemonTlsPublishReply).ApprovalId == nil || len(backend.authorized) != asked+1 {
+			t.Errorf("%s: %+v, %v", name, reply, err)
+		}
 	}
 }

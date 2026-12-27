@@ -443,6 +443,7 @@ func TestMigratePlacesTheRepoArrivingAndActivatesIt(t *testing.T) {
 	if status := move(protocol.EvsRepoState_EVS_REPO_MOVING, 0); status != http.StatusOK {
 		t.Fatalf("moving: %d", status)
 	}
+	fixture.proveMove(repoId, admin, migrationId)
 	if status := move(protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsStoreMode_EVS_STORE_NETWORK); status != http.StatusOK {
 		t.Fatalf("moved: %d", status)
 	}

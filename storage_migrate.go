@@ -372,6 +372,9 @@ type SidecarMigration struct {
 	Whole bool `json:"whole,omitempty"`
 	// Where a move to a Team's storage is, "" for every other migration (storage_move_run.go).
 	Stage StorageMoveStage `json:"stage,omitempty"`
+	// A move of the storage that the person chose, home from our servers or to another device, nil for every other
+	// migration (storage_home.go).
+	Home *SidecarMigrationHome `json:"home,omitempty"`
 	// Such a move's own (storage_upgrade.go), nil for every other migration.
 	Upgrade *SidecarMigrationToHosted `json:"upgrade,omitempty"`
 	// What stays on this device because it couldn't be read or compared.
@@ -431,6 +434,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 	}
 	copied.Readmit = cloneStorageMigrateReadmit(self.Readmit)
 	copied.Upgrade = self.Upgrade.clone()
+	copied.Home = self.Home.clone()
 	copied.TrashNames, copied.ReconnectNames = slices.Clone(self.TrashNames), slices.Clone(self.ReconnectNames)
 	copied.DepositingNames = slices.Clone(self.DepositingNames)
 	copied.ReaderNames = slices.Clone(self.ReaderNames)
@@ -1195,6 +1199,7 @@ func (self *StorageMigrationEngine) Start(ctx context.Context, migrationId Id, d
 		}
 	}
 	migration.Destination = destination
+	migration.beginHome()
 	migration.State = SidecarMigrationRunning
 	migration.Error = ""
 	if err := self.save(migration); err != nil {
@@ -1707,6 +1712,9 @@ func (self *storageMigrationRun) save() error {
 func (self *storageMigrationRun) drive(ctx context.Context) error {
 	migration := self.migration
 	err := self.steps(ctx)
+	if handled, err := self.homeEnded(ctx, err); handled {
+		return err
+	}
 	switch {
 	case err == nil:
 		return nil
@@ -1838,6 +1846,9 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		return self.save()
 	}
 	if self.whole != nil {
+		if err := self.homeFetch(ctx); err != nil {
+			return err
+		}
 		// the destination holds no log of the network's, and so no repo to meet
 		if err := self.handOverLog(ctx); err != nil {
 			return err
@@ -1937,6 +1948,11 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 	if err := errors.Join(waitingForStore, waitingToMerge); err != nil {
 		return err
 	}
+	if clears, err := self.homeClears(ctx); err != nil {
+		return err
+	} else if clears {
+		return self.steps(ctx)
+	}
 	if self.whole != nil {
 		return self.switchStores(ctx)
 	}
@@ -2019,7 +2035,7 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 		return &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 	}
 	var copyStarted time.Time
-	for !repo.Finished() {
+	for !repo.Finished() && !self.homeHolds(repo) {
 		if repo.Step == SidecarMigrationStepPlaced {
 			// the copy rounds are next (storage_migrate_hook.go)
 			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
@@ -2045,6 +2061,9 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 				return err
 			}
 			err = fmt.Errorf("repo %s, toward %s: %w", repo.RepoId, next, err)
+			if roomErr := self.homeRoom(err); roomErr != nil {
+				return roomErr
+			}
 			if storageMigrateRoomRefusal(err) {
 				return self.waitForRoom(ctx, repo, err)
 			}

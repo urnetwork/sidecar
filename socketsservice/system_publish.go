@@ -54,6 +54,9 @@ func socketEntryListen(view SocketGateView, request *SocketGateRequest, name *so
 	if socketProgramShareReserved(name) {
 		return socketProgramShareListen(view, request, stored.AppMode, now)
 	}
+	if socketAssistantReserved(name) {
+		return socketAssistantListen(view, request, stored.AppMode, now)
+	}
 	if socketSystemPublish(name) {
 		return socketSystemPublishListen(view, request, stored.AppMode, now)
 	}

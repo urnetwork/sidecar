@@ -9,6 +9,9 @@ package sidecar
 import (
 	"context"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -51,11 +54,39 @@ func (self *Sidecar) revokeEnclave(ctx context.Context, target EnclaveLifecycleT
 		!admission.Agents && !configRoleAdmitsMembers(state.Member(memberId).GetRole()) {
 		return ErrSidecarGateDenied
 	}
+	return self.signEnclaveEnd(ctx, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{SidecarId: target.SidecarId.Bytes(), Reason: reason})
+}
+
+// Ends the designation of a removed enclave as the network's indexer, and waits as revokeEnclave does. Only the removal
+// does: a stop, whose revocation reads the same, leaves it for the next start. While it stands nobody can set up another
+// one. An act of its own: it takes no key of the person's, whose sheet then says the revocation alone.
+func (self *Sidecar) retireEnclaveIndexer(ctx context.Context, enclaveId Id) error {
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return err
+	}
+	if !state.enclaveIndexerNamed(enclaveId) {
+		return nil
+	}
+	identity := self.currentIdentity()
+	if identity == nil {
+		return ErrSidecarGateDenied
+	}
+	if _, _, allowed := enclaveIndexerAdministrator(state, identity.SidecarId, self.clock.Now().UnixMilli()); !allowed {
+		return ErrSidecarGateDenied
+	}
+	return self.signEnclaveEnd(ctx, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		EnclaveId: enclaveId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+}
+
+// Signs statement as the person's confirmed act and waits until this device's own verified state holds it.
+func (self *Sidecar) signEnclaveEnd(ctx context.Context, signedType bridge.SignedType, statement proto.Message) error {
 	act, err := self.newAct(SidecarActConfirmed)
 	if err != nil {
 		return err
 	}
-	if err := act.Add(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{SidecarId: target.SidecarId.Bytes(), Reason: reason}); err != nil {
+	if err := act.Add(signedType, statement); err != nil {
 		return err
 	}
 	check, _ := ctx.Value(enclavePresenceKey{}).(SidecarPresenceCheck)

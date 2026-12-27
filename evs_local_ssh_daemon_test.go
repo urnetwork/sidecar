@@ -197,7 +197,7 @@ func TestDaemonGitSshOpensForAKeyAndServesWhatItMay(t *testing.T) {
 	if _, err := front.Serve(running, receiver.mounts); !errors.Is(err, ErrDaemonGitSshNoMount) {
 		t.Fatalf("an implicit mount alone: %v", err)
 	}
-	mount, err := receiver.mounts.Add(t.Context(), evsTestId("a folder's repo"), &EvsMountArgs{Dir: receiver.clone(), AgentLabel: "agent one"})
+	mount, err := receiver.mounts.Add(t.Context(), evsTestId("a folder's repo"), &EvsMountArgs{Dir: receiver.clone(), AgentLabel: "agent one", Person: true})
 	if err != nil {
 		t.Fatal(err)
 	}

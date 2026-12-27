@@ -411,3 +411,22 @@ func (self *memoryRuns) Marks(runId sidecar.Id) ([]string, error) {
 	}
 	return slices.Clone(run.Marks), nil
 }
+
+func (self *memoryRuns) FlagAuto(_ context.Context, runId sidecar.Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run := self.runs[runId]
+	if run == nil {
+		return errNoRun
+	}
+	run.AutoFlagged = true
+	return nil
+}
+
+func (self *memoryRuns) AutoFlagged(runId sidecar.Id) (bool, error) {
+	run, err := self.Get(runId)
+	if err != nil {
+		return true, err
+	}
+	return run.AutoFlagged, nil
+}

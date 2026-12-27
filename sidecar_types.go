@@ -405,7 +405,9 @@ type SidecarAction struct {
 	// rule covers it (BridgeFileOrigin.AsksPerson): no standing grant, schedule or automatic decision counts. Only ever
 	// refuses.
 	asksPerson bool
-	Kind       SidecarActionKind
+	// The person took back what this very act did before; set by the gate from the effect (SidecarEffectTakenBack), nil for not.
+	takenBack *approvalTakenBack
+	Kind      SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.
@@ -553,6 +555,21 @@ func approvalRests(effect SidecarEffect) []byte {
 		return resting.RestsOn()
 	}
 	return nil
+}
+
+// When the person took an act back, the zero time where that isn't known (record_gate_taken_back.go).
+type approvalTakenBack struct {
+	at time.Time
+}
+
+// An effect whose very act the person may have taken back once it was done (owner decision 1562). The gate lets it be done
+// again only by a yes that the person gave to this act alone since: no standing grant, schedule or automatic decision, no
+// template and no older approval counts.
+type SidecarEffectTakenBack interface {
+	SidecarEffect
+	// Whether the person took it back with nothing done since, or that isn't known, and when; the zero time where that isn't
+	// known. Never for the person's own press.
+	TakenBack(ctx context.Context) (bool, time.Time)
 }
 
 // The signed fields a run needs for the note on an immediate device

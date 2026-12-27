@@ -44,6 +44,8 @@ type edgeWorld struct {
 	// Set by a change: start the engine with no store or no verifier.
 	storeOff    bool
 	verifierOff bool
+	// Set by a change: what the engine is given in the store's place.
+	storeOver func(store smtpedgeservice.SmtpEdgeStore) smtpedgeservice.SmtpEdgeStore
 	// Set by a change: the LAN splice's dial, and the domain preambles name in place of dest.example.
 	lanDial         smtpedgeservice.SmtpLanDial
 	recipientDomain string
@@ -109,6 +111,9 @@ func newEdgeWorld(t *testing.T, change func(world *edgeWorld)) *edgeWorld {
 		change(self)
 	}
 	var store smtpedgeservice.SmtpEdgeStore = self.store
+	if self.storeOver != nil {
+		store = self.storeOver(store)
+	}
 	if self.storeOff {
 		store = nil
 	}

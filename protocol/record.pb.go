@@ -213,6 +213,7 @@ const (
 	SidecarActionKind_SIDECAR_ACTION_KIND_THREADS_FINISH        SidecarActionKind = 32 // the person approves one plan or a repository policy (§36.12)
 	SidecarActionKind_SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE    SidecarActionKind = 33 // an agent's use of a repository on an outside git host (CO-191)
 	SidecarActionKind_SIDECAR_ACTION_KIND_GIT_PUSH              SidecarActionKind = 34 // one push to an outside git host (CO-191)
+	SidecarActionKind_SIDECAR_ACTION_KIND_ASSISTANT_USE         SidecarActionKind = 35 // an outside assistant's use of the private tools (owner decision 1597)
 )
 
 // Enum value maps for SidecarActionKind.
@@ -253,6 +254,7 @@ var (
 		32: "SIDECAR_ACTION_KIND_THREADS_FINISH",
 		33: "SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE",
 		34: "SIDECAR_ACTION_KIND_GIT_PUSH",
+		35: "SIDECAR_ACTION_KIND_ASSISTANT_USE",
 	}
 	SidecarActionKind_value = map[string]int32{
 		"SIDECAR_ACTION_KIND_UNSPECIFIED":              0,
@@ -290,6 +292,7 @@ var (
 		"SIDECAR_ACTION_KIND_THREADS_FINISH":           32,
 		"SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE":       33,
 		"SIDECAR_ACTION_KIND_GIT_PUSH":                 34,
+		"SIDECAR_ACTION_KIND_ASSISTANT_USE":            35,
 	}
 )
 
@@ -11936,7 +11939,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"#APPROVAL_EARLIER_EVIDENCE_NO_RESULT\x10\x01\x12'\n" +
 	"#APPROVAL_EARLIER_EVIDENCE_UNCERTAIN\x10\x02\x12)\n" +
 	"%APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY\x10\x03\x12\"\n" +
-	"\x1eAPPROVAL_EARLIER_EVIDENCE_DONE\x10\x04*\xd7\n" +
+	"\x1eAPPROVAL_EARLIER_EVIDENCE_DONE\x10\x04*\xfe\n" +
 	"\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
@@ -11974,7 +11977,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"#SIDECAR_ACTION_KIND_DELIVERY_REVIEW\x10\x1f\x12&\n" +
 	"\"SIDECAR_ACTION_KIND_THREADS_FINISH\x10 \x12*\n" +
 	"&SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE\x10!\x12 \n" +
-	"\x1cSIDECAR_ACTION_KIND_GIT_PUSH\x10\"*[\n" +
+	"\x1cSIDECAR_ACTION_KIND_GIT_PUSH\x10\"\x12%\n" +
+	"!SIDECAR_ACTION_KIND_ASSISTANT_USE\x10#*[\n" +
 	"\vSidecarRisk\x12\x1c\n" +
 	"\x18SIDECAR_RISK_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13SIDECAR_RISK_NORMAL\x10\x01\x12\x15\n" +

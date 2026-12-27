@@ -3,10 +3,11 @@
 // The daemon's git ssh listener (§11.11's Binding; owner decisions 84, 130; D-TRUST-8): one front, on
 // DaemonLocalGitSsh's port, for the mounts of every network the daemon hosts (evs_local_ssh.go).
 //
-//	opens     once a mount names a directory and another device of its network that may read the repo has a registered
-//	          SSH key: a port that could admit nobody stays closed. A daemon that waits for the first such key opens as
-//	          its follower applies the entry that brings it
-//	where     every interface unless --listen narrows it, as git's http; ssh carries its own encryption everywhere
+//	opens     once a person mounted a directory themselves and another device of its network that may read the repo has a
+//	          registered SSH key: a port that could admit nobody stays closed. A daemon that waits for the first such key
+//	          opens as its follower applies the entry that brings it. An agent's mount opens nothing and isn't served
+//	where     every interface unless --listen or ur mount listen narrows it, as git's http; ssh carries its own encryption
+//	          everywhere
 //	host key  the first served network's, which `ur mount` prints for the client's known_hosts
 //	who       a device's own SSH key as the verified config holds it (KeyRegister, purpose ssh; ssh_keys.go), live, of a
 //	          standing sidecar, never a member's sshsig key, which authenticates nothing. A fetch needs a device that may
@@ -32,8 +33,8 @@ import (
 )
 
 var (
-	// No hosted network has a mount that names a directory, so git's ssh listener stays closed.
-	ErrDaemonGitSshNoMount = errors.New("git ssh: no repo is mounted for a directory")
+	// No hosted network has a directory that its person mounted, so git's ssh listener stays closed.
+	ErrDaemonGitSshNoMount = errors.New("git ssh: nobody mounted a repo for a directory themselves")
 	// No other device that may read a mounted repo has a registered SSH key, so git's ssh listener stays closed.
 	ErrDaemonGitSshNoKey = errors.New("git ssh: no other device that may read a mounted repo has registered its SSH key")
 )
@@ -67,6 +68,10 @@ type DaemonGitSsh struct {
 	followed map[*EvsMounts]bool
 	// closed once the listener opened
 	opened chan struct{}
+	// ends the listener and what it serves
+	end func()
+	// SetGitListen's addresses, empty for the daemon's own
+	listen []string
 }
 
 // Where git's ssh serves.
@@ -91,31 +96,42 @@ func (self *Daemon) GitSsh() *DaemonGitSsh {
 	return held
 }
 
-// Serves running's mounts beside the other networks', opening the listener at the first mount that names a directory
+// Serves running's mounts beside the other networks', opening the listener at the first directory that a person mounted
 // and that another device could fetch with its registered key; a later call answers the listener already open.
-// ErrDaemonGitSshNoMount while no mount names one, and ErrDaemonGitSshNoKey while no device could, each leaving the
+// ErrDaemonGitSshNoMount while there is none, and ErrDaemonGitSshNoKey while no device could, each leaving the
 // port closed; after the second the front opens by itself once a key is registered.
 func (self *DaemonGitSsh) Serve(running *Sidecar, mounts *EvsMounts) (*DaemonGitSshStatus, error) {
 	self.startLock.Lock()
 	defer self.startLock.Unlock()
 	self.keep(running, mounts)
 	self.followKeys(running, mounts)
+	return self.serveWithLock()
+}
+
+// Serve, under startLock, for the networks kept.
+func (self *DaemonGitSsh) serveWithLock() (*DaemonGitSshStatus, error) {
 	if status := self.status(); status != nil {
 		return status, nil
 	}
-	if !self.anyMount() {
+	networks := self.standing()
+	if len(networks) == 0 || !self.anyMount() {
 		return nil, ErrDaemonGitSshNoMount
 	}
-	if !slices.ContainsFunc(self.standing(), func(network daemonGitNetwork) bool {
+	if !slices.ContainsFunc(networks, func(network daemonGitNetwork) bool {
 		return self.rights.expected(network.running, network.repoIds())
 	}) {
 		return nil, ErrDaemonGitSshNoKey
 	}
-	hostKey, err := mounts.SshHostKey()
-	if err != nil {
-		return nil, err
+	mounts := networks[0].mounts
+	// one that opens at other addresses keeps the host key that its clients know
+	hostKey := self.heldHostKey()
+	if hostKey == nil {
+		var err error
+		if hostKey, err = mounts.SshHostKey(); err != nil {
+			return nil, err
+		}
 	}
-	listener, err := self.daemon.LocalListen(&DaemonLocalListenArgs{Service: DaemonLocalGitSsh})
+	listener, err := self.daemon.LocalListen(&DaemonLocalListenArgs{Service: DaemonLocalGitSsh, Listen: self.listenAddresses()})
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +145,7 @@ func (self *DaemonGitSsh) Serve(running *Sidecar, mounts *EvsMounts) (*DaemonGit
 		connMaxCount:     self.daemon.settings.Local.GitSshConnCount,
 		sessionMaxCount:  self.daemon.settings.Local.GitSshSessionCount,
 	})
-	context.AfterFunc(self.ctx, func() {
+	stop := context.AfterFunc(self.ctx, func() {
 		front.Close()
 	})
 	go front.Serve(self.ctx)
@@ -137,9 +153,20 @@ func (self *DaemonGitSsh) Serve(running *Sidecar, mounts *EvsMounts) (*DaemonGit
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.listener, self.front, self.hostKey = listener, front, hostKey
+		self.end = func() {
+			stop()
+			front.Close()
+		}
 		close(self.opened)
 	}()
 	return self.status(), nil
+}
+
+// The host key of the listener that opened, nil before the first.
+func (self *DaemonGitSsh) heldHostKey() ssh.Signer {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.hostKey
 }
 
 // Where the open listener serves, nil while it is closed.

@@ -133,6 +133,7 @@ func (self *McpCatalog) Install(server *McpServer) {
 		}
 	}
 	server.setReleaseTools(releaseNames)
+	server.setToolTiers(tools)
 	server.Install(func(server *gomcp.Server) {
 		for _, tool := range tools {
 			server.AddTool(tool.tool, tool.handler)

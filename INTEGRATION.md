@@ -527,7 +527,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 23 | 253 |
+| `sidecare2e` | 23 | 254 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -8217,7 +8217,7 @@ work.
   the dump, which go unbilled (D-OPS-14).
 
 **Also:** A device that returns late holds an older fork. A record repo that no device mirrors: `ur status` had named
-it (not yet: no program keeps a full mirror, 2026-12-23; DESIGN §11.13). The restored database names a network that was deleted.
+it (DESIGN §11.13). The restored database names a network that was deleted.
 
 *Uses* sdk: `GetEvs`, `AddEventListener`; CLI: `ur evs repair`, `ur evs retry`, `ur status`; services: evs, gkm, api,
 sockets, quota, taskworker.
@@ -12605,8 +12605,8 @@ finding, gemini found and not set up.
 *P0 · second pass, on M5 · stack (store, island) · from CO-81, D816*
 
 A data problem `ur doctor` notices is named with the command that handles it, and never fixed: a path waiting for its
-repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data. No program keeps a full mirror yet (2026-12-23; DESIGN
-§11.13), so today every network is one that no indexer mirrors.
+repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data. A network has no indexer for mirrors by
+default (DESIGN §11.13), so most networks are ones that no indexer mirrors.
 
 **Who:** sam (Community, a desktop holding the network store, a laptop), a repo with a path its mirror journalled as
 ignored, a store indexer designation retired, and a harness entry to restore.

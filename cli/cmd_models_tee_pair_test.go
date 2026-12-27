@@ -106,7 +106,7 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 			t.Fatalf("wrong TEE labels or filter: %s", plain)
 		}
 		for _, row := range want {
-			line := row.name + "  AP  off|high  serving code measured: no\n" +
+			line := row.name + "  Privacy light  AP  off|high  serving code measured: no\n" +
 				"    harness: strong (not yet measured)\n" +
 				"    More structure for smaller models, less for strong ones.\n" +
 				"    " + holder + "\n    " + row.disclosure + "\n"
@@ -149,13 +149,13 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 				}
 				seen[row.Provider] = true
 				if row.Provider == "directtest" && !teeOnly {
-					if row.Kind != sidecar.InferCatalogKindDirect || row.HolderLine != "" || row.Remote.ProviderModelId != "test/model-35b" {
+					if row.Kind != sidecar.InferCatalogKindDirect || row.Tier != sidecar.ModelTierNotPrivate || row.HolderLine != "" || row.Remote.ProviderModelId != "test/model-35b" {
 						t.Fatalf("wrong Direct control: %+v", row)
 					}
 					continue
 				}
 				w, ok := want[row.Provider]
-				if !ok || row.Kind != sidecar.InferCatalogKindTee || row.Label != sidecar.ComputeLabelAp || row.HolderLine != holder ||
+				if !ok || row.Kind != sidecar.InferCatalogKindTee || row.Label != sidecar.ComputeLabelAp || row.Tier != sidecar.ModelTierLight || row.HolderLine != holder ||
 					row.HarnessStrength != sidecar.HarnessStrengthStrong || row.Measured || row.Frontier ||
 					row.Name != w.name || row.Remote.ProviderModelId != w.pin || !row.Remote.ServingCodeUnmeasured ||
 					!slices.Equal(row.Remote.Profiles, []string{w.profile}) || row.DisclosureLine != w.disclosure {
