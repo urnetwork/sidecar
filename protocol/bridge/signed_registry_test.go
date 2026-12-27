@@ -70,6 +70,8 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_RECOVERY_VETO, number: 0x1214},
 		{signedType: SignedType_SIGNED_PROJECTION_HEADER, number: 0x1215},
 		{signedType: SignedType_SIGNED_ROLE_RIGHTS, number: 0x1216},
+		{signedType: SignedType_SIGNED_ROLE_FOLLOW, number: 0x1217},
+		{signedType: SignedType_SIGNED_ROLE_LEAVE, number: 0x1218},
 		{signedType: SignedType_SIGNED_MEMBER_ACT, number: 0x1219},
 
 		{signedType: SignedType_SIGNED_GEN_ROTATE, number: 0x1301},
