@@ -668,7 +668,10 @@ func (self *MailBrowserDesk) Logins(ctx context.Context, request *MailBrowserReq
 	}
 	query := &MailFillQuery{Origin: page.origin, Max: self.settings.LoginMaxCount, WithCode: request.Field == MailBrowserCode}
 	logins, more, err := page.logins(ctx, query, func(login *MailFillLogin) bool {
-		return login.HasPassword && request.Field != MailBrowserCode || login.HasTotp
+		if request.Field == MailBrowserCode {
+			return login.HasTotp
+		}
+		return login.HasPassword
 	})
 	if err != nil {
 		return nil, err
