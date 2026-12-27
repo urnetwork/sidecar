@@ -22,5 +22,6 @@ func (self *Sidecar) takeoutSections(ctx context.Context, logins bool, here bool
 		&takeoutLoginsSection{sidecar: self, asked: logins, here: here},
 		&takeoutSessionsSection{sidecar: self},
 		&takeoutProgramsSection{sidecar: self},
+		&takeoutSettingsSection{sidecar: self},
 	}, nil
 }
