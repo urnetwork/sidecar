@@ -9,8 +9,7 @@
 //	          network store's would be listed: at a start, a foreground and a tier change, and every
 //	          Storage.Device.ListenersListInterval. The island's own log there is nothing to join, and neither is none
 //	first     while api holds no log, the listeners list says whether the network has a network store. That one moves up
-//	          first, since merges move islands alone, so this island's own whole move is offered only once a list named
-//	          none (proposeStoreUpgrade). A list that fails says nothing, and holds nothing back
+//	          first, since merges move islands alone. A list that fails says nothing, and holds nothing back
 //	read      the whole log is verified as a listed store's is (storage_join_verify.go), under the Genesis api served,
 //	          which names this network. api's word for it is no more than a listing's: the candidate waits for the
 //	          person
@@ -23,11 +22,9 @@
 //	          the hosted store under the Genesis compared, whose verified pin the device keeps as the anchor of that log
 //	          (movedStorageAnchor). The island stands as the merge's source until the person moves it
 //
-// This island's own whole move up, which api could no longer adopt, is withdrawn once another log verified there.
-//
 // Incomplete: a network store with devices of its own whose network's hosted log is another's, which happens where an
 // island moved up while no list named that store. §7.9's merge row moves islands alone, so such a store stays where it
-// is and its move up is refused with that reason (errStorageWholeOtherLog).
+// is and is offered no move up (storage_upgrade.go's Look).
 
 package sidecar
 
@@ -74,14 +71,6 @@ func (self *Sidecar) storageJoinHostedList(ctx context.Context, settings *Sideca
 	if err != nil {
 		return self.storageJoinListFailed(ctx, now, "the hosted store's log was not read: "+storageJoinRefusal(err), err, settings, device)
 	}
-	if verified != nil || networkEntries != 0 {
-		// this island is not the network's first store to move up
-		if engine := self.StorageMigrations(); engine != nil {
-			if err := engine.withdrawPending(SidecarMigrationUpgrade); err != nil {
-				self.log.Warningf("[storage]this island's own move up was not withdrawn: %s", err)
-			}
-		}
-	}
 	kept := map[Id]*StorageJoinCandidate{}
 	if verified != nil {
 		founderId, err := IdFromBytes(verified.genesis.GetOwnerSidecarId())
@@ -104,13 +93,13 @@ func (self *Sidecar) storageJoinHostedList(ctx context.Context, settings *Sideca
 	return self.storageJoinDecide(ctx, kept, false, networkEntries, islandEntries, now, settings, device)
 }
 
-// Whether this device's island may be the network's first store to move up: a list ran, and the last named no network
-// store of another device's, live or not.
-func (self *Sidecar) storageJoinIslandFirst() bool {
+// Whether the last list named a network store of another device's, live or not. That one moves up before this device's
+// island, which then merges into it, and until then the island's page offers no move of its own (storage_upgrade.go).
+func (self *Sidecar) storageJoinIslandWaits() bool {
 	join := self.storageJoin()
 	join.stateLock.Lock()
 	defer join.stateLock.Unlock()
-	return join.lists != 0 && join.networkEntries == 0
+	return join.networkEntries != 0
 }
 
 // The hosted log as api serves it, verified. Nil where it is the log of own, and nil and true where api holds none.

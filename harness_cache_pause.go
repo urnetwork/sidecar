@@ -69,7 +69,7 @@ func (self *inferCacheFanout) candidate(call *InferCall) *harnessCacheHead {
 	prefix = append(prefix, &InferMessage{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: "."}}})
 	request := InferRequest{
 		Model: call.Name, Reasoning: req.Reasoning, Messages: prefix, Tools: slices.Clone(req.Tools), ToolChoice: "none", MaxOutput: 1,
-		RunId: &runId, AgentId: &agentId, Budget: req.Budget, billingAgentId: req.billingAgentId, affinity: &affinity,
+		RunId: &runId, AgentId: &agentId, Budget: req.Budget, billingAgentId: req.billingAgentId, affinity: &affinity, planWork: req.planWork,
 		allowedTools: slices.Clone(req.allowedTools), cacheTaskType: req.cacheTaskType, cacheBypassFanout: true,
 	}
 	return &harnessCacheHead{key: key, quote: quote, policy: call.Policy, request: request,

@@ -20,7 +20,6 @@ func testPlanReviewLine(provider, families string) []byte {
 func TestPlanReviewFamilyDefinition(t *testing.T) {
 	const pair = `{"model_id":"Plain","family":"maker-1"}`
 	const valid = "[" + pair + "]"
-	const managed = `{"id":"google","on":true,"runtime":"agy","least_version":"1.5.22","text":"plan:google"}`
 	for _, provider := range []string{testPlanGrokDefinition, testPlanChatGptDefinition} {
 		set, err := ParsePlanDefinitions(testPlanReviewLine(provider, valid), testPlanPolicyVersion, nil)
 		if err != nil {
@@ -34,9 +33,6 @@ func TestPlanReviewFamilyDefinition(t *testing.T) {
 		if set.Get(row.Id).ModelFamilies[0].Family != "maker-1" {
 			t.Fatal("changed a signed mapping through its copy")
 		}
-	}
-	if _, err := ParsePlanDefinitions([]byte("["+managed+"]"), testPlanPolicyVersion, nil); err != nil {
-		t.Fatal(err)
 	}
 	refuse := func(line []byte) {
 		t.Helper()
@@ -54,8 +50,6 @@ func TestPlanReviewFamilyDefinition(t *testing.T) {
 		refuse(testPlanReviewLine(testPlanGrokDefinition, entries))
 	}
 	refuse(testPlanReviewLine(strings.Replace(testPlanGrokDefinition, `"on": true`, `"on": false`, 1), "[{}]"))
-	refuse(testPlanReviewLine(managed, "[]"))
-	refuse(testPlanReviewLine(managed, valid))
 	refuse(testPlanReviewLine(testPlanGrokDefinition, valid+`,"model_families":[]`))
 }
 
@@ -70,7 +64,6 @@ func TestPlanReviewFamilyIdentity(t *testing.T) {
 	definition := definitions.Get(PlanIdGrok)
 	policy := &ComputePolicy{Version: testPlanPolicyVersion, Plans: raw}
 	path := &planPath{settings: DefaultPlanSettings(), infer: DefaultInferSettings()}
-	path.settings.SignInOn = true
 	var repoId Id
 	for i := range repoId {
 		repoId[i] = byte(i)
@@ -109,7 +102,7 @@ func TestPlanReviewFamilyIdentity(t *testing.T) {
 		refuse(row, &ComputePolicy{Version: policy.Version, Plans: []byte(line)})
 	}
 	for _, change := range []func(*InferCatalogEntry){
-		func(entry *InferCatalogEntry) { entry.Provider = PlanIdGoogle },
+		func(entry *InferCatalogEntry) { entry.Provider = PlanIdChatGpt },
 		func(entry *InferCatalogEntry) { entry.Model = "another" },
 		func(entry *InferCatalogEntry) { entry.Label = ComputeLabelLocal },
 		func(entry *InferCatalogEntry) { entry.Family = "maker-1" },
@@ -195,7 +188,6 @@ func TestPlanReviewFamilyDispatch(t *testing.T) {
 	})
 	path := &planPath{settings: DefaultPlanSettings(), infer: world.settings, checker: world.checker.(*inferSourceChecker),
 		store: func() (*PlanStore, error) { return desktop.plans, nil }}
-	path.settings.SignInOn = true
 	rows := path.planLoginEntries(&planSelection{path: path, repoId: saved.RepoId, version: testPlanPolicyVersion}, definitions.Get(PlanIdGrok), current)
 	if len(rows) != 1 || rows[0].plan.review == "" {
 		t.Fatal("missing live reviewer")

@@ -876,6 +876,10 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 					record.StoreLeft = false
 				}
 				record.StoreArriving = nil
+				if home := record.StoreHome; home != nil && storageSameStore(StorageStoreRef(*home), inUse) {
+					// the person's move has come to its end
+					record.StoreHome = nil
+				}
 			}
 		})
 		if err != nil && !errors.Is(err, errStorageStateNoNetwork) {

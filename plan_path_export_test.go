@@ -77,9 +77,7 @@ func (self *PlanDeviceForTest) RouterForTest(t *testing.T, version uint64, signi
 	})
 	router := &PlanRouterForTest{InferRouter: world.router, world: world, Key: world.key.read.Key, Network: world.block.network}
 	world.router.remoteCatalog = router
-	settings := DefaultPlanSettings()
-	settings.SignInOn = true
-	path := &planPath{settings: settings, infer: world.settings, clock: self.Device.world.Clock(), checker: world.checker.(*inferSourceChecker),
+	path := &planPath{settings: DefaultPlanSettings(), infer: world.settings, clock: self.Device.world.Clock(), checker: world.checker.(*inferSourceChecker),
 		store:  func() (*PlanStore, error) { return self.Plans, nil },
 		tokens: func() (PlanTokenSource, error) { return self.Renewal, nil }, http: self.Renewal.http}
 	world.router.remotePaths.paths[InferCatalogKindPlan] = path

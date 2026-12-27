@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,7 @@ import (
 // invoked directly rather than through the daemon's mode dispatch.
 func TestPlanMethodsNotForMcpOrSocket(t *testing.T) {
 	methods := DaemonPlanMethods()
-	if len(methods) != 11 {
+	if len(methods) != 8 {
 		t.Fatalf("%d methods", len(methods))
 	}
 	for _, method := range methods {
@@ -33,17 +34,18 @@ func TestPlanMethodsNotForMcpOrSocket(t *testing.T) {
 	}
 }
 
-// Only the local grant decides which harness may make a call. Remote
-// reports are read-only and the absence of a local seal stays visible.
+// Only the local grant decides which harness may make a call, and a view names no account id, tenant or token.
 func TestPlanListNeverOpensAnAccount(t *testing.T) {
-	me, other := NewId(), NewId()
-	login := &PlanLogin{Id: PlanIdGrok, Egress: ModelEgressDevice, LimitedUntilMs: 1234, WaitAtLimit: true,
-		Reports: []PlanGatewayReport{{DeviceId: me, Harnesses: []string{HarnessModelsClaudeCode}}, {DeviceId: other, Harnesses: []string{HarnessModelsCodex}}}}
-	view := planViewOf(&Connection{Plan: login, Subject: "private-provider-id", State: ConnectionStateLimited, Account: &ConnectionAccount{Name: "Person", Tenant: "private-tenant"}}, me, nil)
+	login := &PlanLogin{Id: PlanIdGrok, Egress: ModelEgressDevice, LimitedUntilMs: 1234, LimitUnknown: true, WaitAtLimit: true}
+	connection := &Connection{Plan: login, Subject: "private-provider-id", State: ConnectionStateLimited, Account: &ConnectionAccount{Name: "Person", Tenant: "private-tenant"}}
+	view := planViewOf(connection, 1000, map[string][]string{PlanIdGrok: {HarnessModelsCodex}, PlanIdChatGpt: {HarnessModelsClaudeCode}})
 	raw, err := json.Marshal(view)
-	if err != nil || strings.Contains(string(raw), "private-") || len(view.Harnesses) != 0 || len(view.Reports) != 1 || view.Reports[0].DeviceId != other ||
-		view.Account != "Person" || view.Waiting != ErrPlanWaitingForDevice.Error() || view.Limit == nil || !view.Limit.Wait || view.Limit.ResetAtMs != 1234 {
+	if err != nil || strings.Contains(string(raw), "private-") || !slices.Equal(view.Harnesses, []string{HarnessModelsCodex}) || view.Account != "Person" ||
+		!view.WaitAtLimit || view.Limit == nil || view.Limit.ResetAtMs != 0 || view.Limit.RetryAtMs != 1234 {
 		t.Fatalf("view %s, %v", raw, err)
+	}
+	if after := planViewOf(connection, 1234, nil); after.State != ConnectionStateActive || after.Limit != nil {
+		t.Fatalf("a limit whose time has come: %+v", after)
 	}
 	if err := PlanControlError(errors.New("a provider text containing a credential")); err != ErrPlanSigninRefused {
 		t.Fatalf("unexpected control error %v", err)
@@ -73,7 +75,7 @@ func TestPlanControlErrorSaysThatTheVaultIsOutOfReach(t *testing.T) {
 func TestPlanControlErrorSaysWhatTheCompanyAnswered(t *testing.T) {
 	secret := errors.New("a provider text containing a credential")
 	for _, c := range []struct{ err, want error }{
-		{err: planRefusal(PlanCodeNotAllowed, PlanIdGrok, secret, "a tier"), want: ErrPlanTierRefused},
+		{err: planRefusal(PlanCodeNotAllowed, PlanIdGrok, secret, "a tier"), want: ErrPlanNotEligible},
 		{err: planRefusal(PlanCodeUnreachable, PlanIdGrok, secret, "no answer"), want: ErrPlanSigninUnanswered},
 		{err: fmt.Errorf("%w: another", ErrPlanAccountMismatch), want: ErrPlanAccountMismatch},
 		{err: planRefusal(PlanCodeOff, PlanIdGrok, secret, "off"), want: ErrPlanSigninRefused},

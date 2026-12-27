@@ -62,7 +62,7 @@ func openStorageWholeAcross(ctx context.Context, sidecar *Sidecar, source Storag
 	if identity == nil || storageMigrateHolder(destination) != identity.SidecarId {
 		return nil, errStorageWholeNotHolder
 	}
-	if component == nil || !component.holdsStores() || component.appHost {
+	if component == nil || !component.holdsStores() {
 		return nil, ErrStorageStoreUnreachable
 	}
 	if follower == nil || follower.Client() == nil {
@@ -116,7 +116,8 @@ func (self *storageWholeAcross) open(component *storageComponent, state *ConfigS
 		founded := bytes.Equal(state.Genesis().GetOwnerSidecarId(), identity.SidecarId.Bytes())
 		kept := storageStateStoreRef(self.destination.clone())
 		if err := self.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
-			record.StoreArriving = &kept
+			// the network's log names this device by a person's act, whatever kind of host it is
+			record.StoreArriving, record.StoreHere = &kept, true
 			if !founded && record.storeDirectoryGenesis(kept.GenesisSha256) == nil {
 				record.StoresBeside = append(record.StoresBeside, bytes.Clone(kept.GenesisSha256))
 			}
@@ -218,7 +219,7 @@ func (self *storageWholeAcross) stopRun(ctx context.Context, migrationId Id, con
 func (self *Sidecar) proposeStoreTake(ctx context.Context, engine *StorageMigrationEngine, identity *SidecarIdentity, inUse StorageStoreRef, initialized bool, state *ConfigState) (*SidecarMigration, error) {
 	component := self.storageComponent()
 	var proposal *StorageMigrationProposal
-	if component != nil && component.holdsStores() && !component.appHost && self.storageModeKnown() && !storageRefHosted(self.currentStoreRef()) &&
+	if component != nil && component.holdsStores() && self.storageModeKnown() && !storageRefHosted(self.currentStoreRef()) &&
 		storageMigrateDriverStanding(state, identity.SidecarId, identity.IdentityPublicKey, self.clock.Now()) {
 		proposal = storageMoveTakeProposal(identity.SidecarId, inUse, initialized, state)
 	}
@@ -254,7 +255,16 @@ func (self *Sidecar) proposeStoreTake(ctx context.Context, engine *StorageMigrat
 		return nil, err
 	}
 	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
-	return storageMoveProposeOnce(ctx, engine, proposal, true)
+	migration, err := storageMoveProposeOnce(ctx, engine, proposal, true)
+	if err != nil || migration.State != SidecarMigrationPending {
+		return migration, err
+	}
+	// the Owner's signed word in the log is the yes to it, on whichever device they gave it: nobody is asked here again
+	if migration, err = engine.beginWhole(migration.MigrationId, identity.SidecarId, nil); err != nil {
+		return nil, err
+	}
+	self.wakeStorageMoves()
+	return migration, nil
 }
 
 // The move's proposal: the network store another device holds, in use here, whose verified log state names thisId the
