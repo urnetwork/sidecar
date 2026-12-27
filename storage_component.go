@@ -240,6 +240,7 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	self.sidecar.installStorageJoinHolder()
 	migrations := self.sidecar.StorageMigrations()
 	self.sidecar.installStorageBring()
+	self.sidecar.installStorageBack()
 	self.openGrace()
 	self.reconcile()
 	// The local service announces its status when ready. A hosted device has no such source,
@@ -257,6 +258,7 @@ func (self *storageComponent) Identified() {
 
 // At Lock: closes the grace's source, then drains, fsyncs and closes the held store.
 func (self *storageComponent) Locked() {
+	self.sidecar.lockStorageBack()
 	self.stateLock.Lock()
 	self.networkId = nil
 	self.stateLock.Unlock()
@@ -270,6 +272,7 @@ func (self *storageComponent) Locked() {
 
 // At the Sidecar's close: as at Lock, and island pairing's hand-off retries end.
 func (self *storageComponent) Close() {
+	self.sidecar.closeStorageBack()
 	self.stateLock.Lock()
 	self.closed = true
 	self.networkId = nil

@@ -1,6 +1,6 @@
 //go:build !sidecar_http && !ios_extension
 
-// The pages of bringing files into the network's storage and of its full copies, over this device's own Sidecar: what an app
+// The page of the full copies of the network's storage, over this device's own Sidecar: what an app
 // in this process and ur.io's page Worker call, and what ur daemon answers with (daemon_storage_pages.go).
 
 package sidecar
@@ -8,16 +8,6 @@ package sidecar
 import (
 	"context"
 )
-
-// Bringing an export or a takeout back, now.
-func (self *Sidecar) StorageBringBackPage(ctx context.Context) (*StorageBringBackPage, error) {
-	return nil, errStorageNoEngines
-}
-
-// One act of the person's on that page.
-func (self *Sidecar) ActOnStorageBringBack(ctx context.Context, act *StorageBringBackAct, origin SidecarActOrigin) error {
-	return errStorageNoEngines
-}
 
 // The network's storage and its full copies, now.
 func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) {

@@ -6,8 +6,8 @@
 // the store in use with the wizard, a repo of a name the store has going by the export's date where both are kept.
 //
 //	import    storage_restore.go's, into store/<network_id>-<g8>/, with storage.state's row saying it merges. Refused
-//	          on a device that uses the hosted store, which takes no store of another log yet, and while a move of this
-//	          device's is not done, since one held store at a time is a move's source
+//	          while a move of this device's is not done, since one held store at a time is a move's source. The store in
+//	          use may be another device's, this device's own or the hosted one
 //	words     the member's 12 words, typed as at a recovery (RecoverWithCode), go to that store alone while it stands:
 //	          they file this device's admission in its log, which waits out Recovery's window as any does. What the
 //	          recovery keeps is the store's own, in its migration clients' namespace, so nothing this device does in
@@ -28,7 +28,9 @@
 //	          first of these: until then the log takes no entry
 //	move      the import recorded as a migration (SidecarMigrationImport) from the restored store into the one in use,
 //	          which the person starts and answers as any. From then on the store is that move's source and gives no
-//	          words a home. A kill at any step goes on at the next call, or at the next open once the move is recorded
+//	          words a home. A kill at any step goes on at the next call, or at the next open once the move is recorded.
+//	          An export that the page "Bring files back" picked stops before this row, for the person to choose what
+//	          moves (storage_back_other.go)
 //
 // Giving it up before its move is recorded deletes the copy, its clients' state and its keys (StorageRestoreGiveUp). The
 // export is never touched.
@@ -38,6 +40,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -71,8 +74,8 @@ func (self *Sidecar) storageImportsIntoUse() bool {
 	return into
 }
 
-// The store this device uses, and whether an export's repos move into it: the network's, at any device, as storage.state
-// keeps it until this run's first read of it.
+// The store this device uses, and whether an export's repos move into it: the network's, at any device or hosted, or this
+// device's own, as storage.state keeps it until this run's first read of it.
 func (self *Sidecar) storageImportsInto() (StorageStoreRef, bool) {
 	component, identity := self.storageComponent(), self.currentIdentity()
 	if component == nil || !component.holdsStores() || identity == nil {
@@ -83,6 +86,12 @@ func (self *Sidecar) storageImportsInto() (StorageStoreRef, bool) {
 		return StorageStoreRef{}, false
 	}
 	inUse := self.storageKeptInUse(record)
+	switch inUse.Mode {
+	case StorageModeHosted:
+		return inUse, inUse.HolderId == nil && self.storageModeKnown()
+	case StorageModeIsland:
+		return inUse, inUse.HolderId != nil && *inUse.HolderId == identity.SidecarId
+	}
 	return inUse, inUse.Mode == StorageModeNetwork && inUse.HolderId != nil
 }
 
@@ -122,7 +131,9 @@ func (self *Sidecar) checkImportMoves(genesisSha256 []byte, restored *storageSta
 	if err != nil {
 		return err
 	}
-	migrations = slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool { return storageImportOf(migration, restored) })
+	migrations = slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool {
+		return storageImportOf(migration, restored) || storageImportGone(migration, record)
+	})
 	for _, migration := range migrations {
 		if bytes.Equal(migration.Source.GenesisSha256, genesisSha256) {
 			return ErrStorageRestoreHere
@@ -134,9 +145,16 @@ func (self *Sidecar) checkImportMoves(genesisSha256 []byte, restored *storageSta
 	return nil
 }
 
-// Whether migration is the import of restored.
+// Whether migration is the import of restored. One that is done is an earlier one of the same storage.
 func storageImportOf(migration *SidecarMigration, restored *storageStateRestored) bool {
-	return restored != nil && migration.Reason == SidecarMigrationImport && bytes.Equal(migration.Source.GenesisSha256, restored.GenesisSha256)
+	return restored != nil && migration.Reason == SidecarMigrationImport && migration.State != SidecarMigrationDone &&
+		bytes.Equal(migration.Source.GenesisSha256, restored.GenesisSha256)
+}
+
+// Whether migration is an import that is done and whose restored store was deleted since (storage_back_other.go).
+func storageImportGone(migration *SidecarMigration, record *StorageStateRecord) bool {
+	return migration.Reason == SidecarMigrationImport && migration.State == SidecarMigrationDone &&
+		!slices.ContainsFunc(record.StoresBeside, func(beside []byte) bool { return bytes.Equal(beside, migration.Source.GenesisSha256) })
 }
 
 // Whether the import of restored is recorded as a move.
@@ -257,6 +275,7 @@ func (self *Sidecar) openImported(ctx context.Context, identity *SidecarIdentity
 		return err
 	}
 	source := storageImportedRef(identity.SidecarId, restored)
+	chooses, parts := self.storageBackTakes(restored), []*storageBackPart{}
 	repos, err := func() ([]*SidecarMigrationRepo, error) {
 		clients, err := self.openStorageMigrationStoreWith(ctx, *source, true, recovery)
 		if err != nil {
@@ -267,24 +286,37 @@ func (self *Sidecar) openImported(ctx context.Context, identity *SidecarIdentity
 		if err != nil {
 			return nil, fmt.Errorf("the imported store's repos: %w", err)
 		}
-		return repos, nil
+		if chooses {
+			parts, err = self.compareStorageBackOther(ctx, clients, repos)
+		}
+		return repos, err
 	}()
 	if err != nil {
 		return err
 	}
+	if chooses {
+		return self.chooseStorageBackOther(ctx, source, repos, parts)
+	}
+	_, err = self.proposeImported(ctx, identity, restored, repos)
+	return err
+}
+
+// The move row: repos of restored recorded as an import's migration, once.
+func (self *Sidecar) proposeImported(ctx context.Context, identity *SidecarIdentity, restored *storageStateRestored, repos []*SidecarMigrationRepo) (*SidecarMigration, error) {
+	source := storageImportedRef(identity.SidecarId, restored)
 	destination, err := self.importDestination()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	migration, err := storageMoveProposeOnce(ctx, self.StorageMigrations(), &StorageMigrationProposal{
 		Reason: SidecarMigrationImport, Source: *source, Destinations: []StorageStoreRef{destination}, Repos: repos,
 		SourceExportMillis: restored.ExportTimeMs, Count: true, LeaveEmptyVaults: true,
 	}, false)
 	if err != nil {
-		return fmt.Errorf("the imported store's move: %w", err)
+		return nil, fmt.Errorf("the imported store's move: %w", err)
 	}
 	if migration == nil {
-		return errStorageRestoreEmpty
+		return nil, errStorageRestoreEmpty
 	}
 	testHookBarrier("storage_restore.proposed", migration.MigrationId.String())
 	if component := self.storageComponent(); component != nil {
@@ -293,7 +325,7 @@ func (self *Sidecar) openImported(ctx context.Context, identity *SidecarIdentity
 		component.syncSource()
 	}
 	self.StorageChanged()
-	return nil
+	return migration, nil
 }
 
 // This device an admin, in the export's log, of each of its repos that log lets it administer, and the repos as the
@@ -348,8 +380,12 @@ func (self *Sidecar) forgetImported(restored *storageStateRestored) error {
 	if identity == nil || self.instance == nil {
 		return ErrSidecarNoIdentity
 	}
-	scope := storageMigrationScopeDigest(*storageImportedRef(identity.SidecarId, restored))
-	secrets := self.storageMigrationSecrets(identity.NetworkId, scope)
+	return self.forgetStorageClients(identity.NetworkId, storageMigrationScopeDigest(*storageImportedRef(identity.SidecarId, restored)))
+}
+
+// Deletes the state and the keys of the migration clients of scope, none of which are open.
+func (self *Sidecar) forgetStorageClients(networkId Id, scope [sha256.Size]byte) error {
+	secrets := self.storageMigrationSecrets(networkId, scope)
 	names, err := secrets.List("")
 	if err != nil {
 		return err
@@ -359,7 +395,7 @@ func (self *Sidecar) forgetImported(restored *storageStateRestored) error {
 			return err
 		}
 	}
-	store, err := self.instance.Store(&identity.NetworkId).Directory(storageMigrationClientsDirectoryName(scope), storageMigrationClientsClass)
+	store, err := self.instance.Store(&networkId).Directory(storageMigrationClientsDirectoryName(scope), storageMigrationClientsClass)
 	if err != nil {
 		return err
 	}
@@ -384,6 +420,9 @@ type storageImportRecovery struct {
 	// the member whose words are held to a store this device has the keys of already, nil where the words take them. No
 	// record is kept then, and no wrap is opened with them
 	heldBy *Id
+	// the store is a copy of the log this device follows, which its own keys open: nothing of it is anchored, and that it
+	// ends earlier is no fork (storage_back_own.go)
+	copied bool
 	// the recovery's record and where it is kept
 	records SidecarSecrets
 	record  *sidecarRecoveryRecord
@@ -397,7 +436,7 @@ type storageImportRecovery struct {
 // wrong is no alarm of the network this device follows.
 func (self *storageImportRecovery) bind(args *GkmGroupClientArgs) {
 	args.Alarm, args.ReportFork = nil, nil
-	if self.heldBy == nil {
+	if self.heldBy == nil && !self.copied {
 		args.AwaitingRecoveryAnchor = func() bool { return self.record.Phase != SidecarRecoveryAnchored }
 	}
 }
@@ -427,7 +466,7 @@ func (self *storageImportRecovery) anchorHeld(ctx context.Context, config *Confi
 
 // The anchor row's check, from the config log read without its key. Nothing where it passed before.
 func (self *storageImportRecovery) anchor(ctx context.Context, config *ConfigClient, gkm *storageMigrationGkm, evsArgs *EvsClientArgs) error {
-	if self.heldBy != nil {
+	if self.heldBy != nil || self.copied {
 		// its keys open the log first (anchorHeld)
 		return nil
 	}
@@ -465,6 +504,9 @@ func (self *storageImportRecovery) anchor(ctx context.Context, config *ConfigCli
 // The keys of every repo of the store this device reads, each from the member's recovery wrap, for the store's clients;
 // for a device that has them, the anchor row's check.
 func (self *storageImportRecovery) open(ctx context.Context, config *ConfigClient, gkm *storageMigrationGkm, evsArgs *EvsClientArgs) error {
+	if self.copied {
+		return nil
+	}
 	if self.heldBy != nil {
 		return self.anchorHeld(ctx, config, gkm, evsArgs)
 	}

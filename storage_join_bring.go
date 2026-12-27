@@ -9,7 +9,7 @@
 //	kind        goes into the one that is there, by that kind's merge
 //	settings    names of devices are taken. A rule or a tag of this device's says who may do what, so none is signed into
 //	            the network's rules by the way: the page lists each, and the person adds what they want there
-//	readers     asked of the person, a repo at a time (storage_bring_readers.go)
+//	readers     asked of the person, a repo at a time (storage_bring_readers.go). An export's repo stays out without asking
 //	can't       another person's, one this device may not administer, one the network's rules refuse, and one its kind's
 //	            merge can't put together stay in this device's own storage, whole, and the page says which and why
 //	room, away  wait and are tried again, for as long as it takes
@@ -309,6 +309,7 @@ func (self *Sidecar) storageBringPass(ctx context.Context) time.Duration {
 		}
 		if migration.State == SidecarMigrationDone {
 			self.endStorageBring(migration)
+			self.endStorageBackMove(migration)
 			waits = StorageBringWaitsNone
 			continue
 		}
@@ -454,6 +455,9 @@ func (self *Sidecar) answerStorageBring(ctx context.Context, engine *StorageMigr
 		case SidecarMigrationClashReaders:
 			answer := record.Readers[key]
 			switch {
+			case answer == nil && migration.Reason == SidecarMigrationImport:
+				// an export's page asks nobody: what somebody else could read there stays out of it
+				resolution, reason = SidecarMigrationSkip, StorageStaysReaders
 			case answer == nil, answer.Allow && slices.ContainsFunc(clash.ReaderIds, func(readerId Id) bool { return !slices.Contains(answer.ReaderIds, readerId) }):
 				waits = StorageBringWaitsReaders
 				continue

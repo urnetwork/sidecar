@@ -39,9 +39,9 @@
 // the export's store opens beside it, and its person's 12 words admit it there (storage_restore.go).
 //
 // Incomplete: the devices row's caller, so a network whose holder is lost while another of its devices lives: that
-// device's import is refused (daemonStorageRefusedImportNotBuilt), since its log is the export's and its own store is
-// the lost holder's; with it the wizard's half on the Owner's device, which names the new holder and drives it over
-// evs/store (storage_migrate_remote.go), and the IndexerSet's filing after the recovery, which the existing
+// device's import waits for the lost holder's store, to compare the export with (storage_bring_back.go); with it the
+// wizard's half on the Owner's device, which names the new holder and drives it over evs/store
+// (storage_migrate_remote.go), and the IndexerSet's filing after the recovery, which the existing
 // designation (DesignateStoreIndexer) makes once the lost holder is revoked; and a phone's island restored from its OS
 // backup, which restores no export.
 
