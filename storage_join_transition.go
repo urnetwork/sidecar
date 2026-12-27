@@ -192,6 +192,8 @@ func (self *storageJoin) switchingChanged() {
 	self.changed()
 	if sidecar := self.sidecar.Value(); sidecar != nil {
 		sidecar.StorageChanged()
+		// an enclave that has the storage opens for this device alone, perhaps
+		sidecar.tellOnlyDevice()
 	}
 }
 
