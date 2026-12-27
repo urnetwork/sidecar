@@ -239,6 +239,7 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 		return nil, err
 	}
 	var refused error
+	wentOver := false
 	migration, err := engine.updateRecordInTurn(ctx, migrationId, func(migration *SidecarMigration) {
 		enclave := migration.pushedInto()
 		if enclave == nil {
@@ -271,12 +272,7 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 		case StorageMigrateDriverEnclaveGone, StorageMigrateDriverEnclaveLost:
 			if migration.Home.Committed || enclave.ProvenId != nil {
 				// a mover that was cut off can have written both with the log still held here
-				held, err := sequencer.HeldFor(ctx, networkId)
-				if err != nil {
-					refused = err
-					return
-				}
-				if held == nil || held.MigrationId != migrationId {
+				if wentOver, refused = pushedLogWentOver(ctx, sequencer, networkId, migration); wentOver || refused != nil {
 					// the storage was in it. What is still whole here takes its place by a yes of its own (storage_take_left.go)
 					return
 				}
@@ -292,8 +288,15 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 			migration.State, migration.Error = SidecarMigrationFailed, ErrStorageEnclaveGone.Error()
 		}
 	})
-	if err = errors.Join(err, refused); err != nil || call.Method == StorageMigrateDriverEnclaveRestart || !migration.pushedInto().Stopped {
+	if err = errors.Join(err, refused); err != nil {
 		return migration, err
+	}
+	if wentOver && self.storeInUseOwn() {
+		// this device's clients go after its log, or the page would offer nothing in the lost one's place
+		return migration, self.followPushedStore(ctx, *migration.Destination)
+	}
+	if wentOver || call.Method == StorageMigrateDriverEnclaveRestart || !migration.pushedInto().Stopped {
+		return migration, nil
 	}
 	return migration, self.continuePushed(ctx, engine, migration)
 }
@@ -325,6 +328,18 @@ func (self *Sidecar) continuePushed(ctx context.Context, engine *StorageMigratio
 		}
 	}); err != nil {
 		return err
+	}
+	if held, err := sequencer.HeldFor(ctx, networkId); err != nil {
+		return err
+	} else if held != nil && held.MigrationId == migration.MigrationId {
+		// the settings' folder closes right before the log goes over (handOver), which it didn't
+		cluster, err := self.storageComponent().Service().backend.BlobStore().FirstCluster()
+		if err == nil {
+			_, err = openStorageFormerFolders(ctx, cluster, self.clock.Now(), &migration.MigrationId)
+		}
+		if err != nil {
+			return err
+		}
 	}
 	if err := sequencer.ContinueHeld(ctx, networkId, migration.MigrationId); err != nil {
 		return err

@@ -207,7 +207,7 @@ func (self *Sidecar) takeOverStorage(ctx context.Context, state *ConfigState, in
 	if *inUse.HolderId == identity.SidecarId {
 		return errStorageHolderHere
 	}
-	if !storageHolderGivenUp(record, state, *inUse.HolderId, self.clock.Now()) {
+	if !self.storageHolderGivenUp(ctx, record, state, *inUse.HolderId) {
 		return errStorageHolderLocked
 	}
 	if err := self.checkStorageHolderLost(ctx, state, *inUse.HolderId); err != nil {
@@ -475,6 +475,10 @@ func (self *Sidecar) takeStorageOver(ctx context.Context, askerId Id, ask *stora
 	designated, _ := self.storageCopyDevices(state)
 	if !ask.Left && (record.Own == nil || record.Own.Leaving || !bytes.Equal(record.Own.GenesisSha256, ask.GenesisSha256) || !slices.Contains(designated, identity.SidecarId)) {
 		return errStorageCopyNone
+	}
+	if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(ask.HolderId)); enclave && !ask.HolderEnded {
+		// no removal in the log ends its sign-in later
+		return errStorageHolderSignedIn
 	}
 	for _, statement := range ask.Statements {
 		if !storageTakeStatementOf(statement, askerId) {

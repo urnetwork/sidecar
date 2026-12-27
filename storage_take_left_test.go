@@ -155,7 +155,7 @@ func TestTheOldDeviceSaysWhatItStillHas(t *testing.T) {
 	if storageCopyMissingMark(&later, nil) != mark {
 		t.Error("the mark changes with the time alone")
 	}
-	if _, err := openStorageFormerFolders(t.Context(), take.cluster(), time.UnixMilli(9)); err != nil {
+	if _, err := openStorageFormerFolders(t.Context(), take.cluster(), time.UnixMilli(9), nil); err != nil {
 		t.Fatal(err)
 	}
 	if changed, _, err := sidecar.readStorageLeft(t.Context()); err != nil || storageCopyMissingMark(changed, nil) == mark {
@@ -177,7 +177,7 @@ func TestTheFoldersThatAMoveClosedOpenAgain(t *testing.T) {
 		before[repoId] = take.object(repoId)
 	}
 	for _, want := range []int{1, 0} {
-		if openedCount, err := openStorageFormerFolders(t.Context(), take.cluster(), time.UnixMilli(9)); err != nil || openedCount != want {
+		if openedCount, err := openStorageFormerFolders(t.Context(), take.cluster(), time.UnixMilli(9), nil); err != nil || openedCount != want {
 			t.Fatalf("%d opened, not %d: %v", openedCount, want, err)
 		}
 	}
@@ -265,6 +265,65 @@ func TestTheOldDeviceGoesOnWithTheStorageAcrossKills(t *testing.T) {
 	}
 }
 
+// Cut off between two folders, the store opens again with its gate on: one of the open ones may list a drop whose cancel a
+// device still brings.
+func TestTheGateIsOnAcrossAKillBetweenTwoFolders(t *testing.T) {
+	take := newStorageTakeTestLeft(t, false)
+	sidecar, log := take.device.sidecar, take.world.net
+	component := sidecar.storageComponent()
+	ask := take.askLeft()
+	if err := sidecar.takeStorageOver(t.Context(), log.owner.sidecarId, ask); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sidecar.stepStorageTake(t.Context(), take.record().Take); err != nil {
+		t.Fatal(err)
+	}
+	// the last folder by its key doesn't read, so the step ends after the first one opened
+	last := Id(bytes.Repeat([]byte{0xff}, len(Id{})))
+	if _, err := take.cluster().PutIfNoneMatch(t.Context(), EvsRepoObjectKey(last), []byte("no folder"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.placeStorageLeft(t.Context(), take.record().Take); err == nil {
+		t.Fatal("a folder that doesn't read was opened")
+	}
+	if take.object(take.closed).GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || take.record().Take.Placed {
+		t.Fatalf("the step wasn't cut off between two folders: %+v", take.record().Take)
+	}
+
+	if err := take.service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := sidecar.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	takeOverId, err := sidecar.storageTakeOverAt(stored, stored.storeDirectoryGenesis(ask.GenesisSha256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := component.keeper().OpenHeld(t.Context(), &StorageHeldArgs{
+		NetworkId: log.networkId, GenesisSha256: storageJoinTestGenesis(log), Settings: sidecar.storageSettings(), Network: true,
+		TakeOverId: takeOverId, Host: storageHeldHost{sidecar: sidecar},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	take.service = held.(*StorageService)
+	component.stateLock.Lock()
+	component.service = take.service
+	component.stateLock.Unlock()
+	if !take.service.gates.Reseed() || !slices.Equal(take.service.gates.InboundMigrations(), []Id{ask.TakeOverId}) {
+		t.Fatalf("the store opened with its gate on for %v", take.service.gates.InboundMigrations())
+	}
+
+	if err := take.cluster().Delete(t.Context(), EvsRepoObjectKey(last)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sidecar.stepStorageTake(t.Context(), take.record().Take); err != nil || !take.record().Take.Placed {
+		t.Fatalf("the next run: %+v, %v", take.record().Take, err)
+	}
+}
+
 // A yes that the log here doesn't take leaves the log stopped for the lost device, and the folders closed.
 func TestARefusedYesStopsTheOldDevicesLogAgain(t *testing.T) {
 	take := newStorageTakeTestLeft(t, true)
@@ -327,21 +386,19 @@ func TestAYesNeedsTheLostHolderGivenUp(t *testing.T) {
 	if !slices.Equal(ended, []Id{take.world.holder.sidecarId}) {
 		t.Fatalf("signed out: %v", ended)
 	}
-	now := sidecar.clock.Now()
-	if !storageHolderGivenUp(&storageCopiesRecord{}, state, take.world.holder.sidecarId, now) {
+	if !sidecar.storageHolderGivenUp(t.Context(), &storageCopiesRecord{}, state, take.world.holder.sidecarId) {
 		t.Error("a silent device isn't the person's to give up")
 	}
 
 	world := newTestReopenWorld(t)
 	enclaves, tagId, holderId := world.net.log.State(), EnclaveIdTagAtom(world.enclaveId), world.holder.sidecarId
-	at := time.UnixMilli(world.net.timeMs)
-	if storageHolderGivenUp(&storageCopiesRecord{}, enclaves, holderId, at) {
+	if sidecar.storageHolderGivenUp(t.Context(), &storageCopiesRecord{}, enclaves, holderId) {
 		t.Error("a locked enclave is taken for lost")
 	}
-	if !storageHolderGivenUp(&storageCopiesRecord{GoneTagIds: []Id{NewId(), tagId}}, enclaves, holderId, at) {
+	if !sidecar.storageHolderGivenUp(t.Context(), &storageCopiesRecord{GoneTagIds: []Id{NewId(), tagId}}, enclaves, holderId) {
 		t.Error("an enclave that is gone isn't lost")
 	}
-	if signIns := storageHolderSignIns(enclaves, holderId, world.net.timeMs); !slices.Equal(signIns, []Id{holderId}) {
+	if signIns := storageHolderSignIns(enclaves, holderId); !slices.Equal(signIns, []Id{holderId}) {
 		t.Errorf("the enclave's sign-ins: %v", signIns)
 	}
 	if err := errors.Join(sidecar.noteEnclaveGone(tagId), sidecar.noteEnclaveGone(tagId)); err != nil {
@@ -349,5 +406,45 @@ func TestAYesNeedsTheLostHolderGivenUp(t *testing.T) {
 	}
 	if record := take.record(); !slices.Equal(record.GoneTagIds, []Id{tagId}) {
 		t.Errorf("the enclaves that are gone: %v", record.GoneTagIds)
+	}
+}
+
+// An enclave whose admission is over can still open by another start: on a newer image where its cloud brings it there, or
+// on the same one where that is allowed for longer. It is given up only where this device knows that neither can be.
+func TestAnEnclavePastItsAdmissionMayStillBeLocked(t *testing.T) {
+	take, world := newStorageTakeTestLeft(t, false), newTestReopenWorld(t)
+	sidecar, state, holderId := take.device.sidecar, world.net.log.State(), world.holder.sidecarId
+	ends := time.UnixMilli(state.SidecarRow(holderId).GetNotAfter())
+	saved := EnclaveStoreEndOf
+	t.Cleanup(func() { EnclaveStoreEndOf = saved })
+	for _, one := range []struct {
+		name  string
+		past  time.Duration
+		end   *EnclaveStoreEnd
+		err   error
+		given bool
+	}{
+		{"at Google", time.Hour, &EnclaveStoreEnd{AtMs: ends.UnixMilli(), Renews: true, imageEndsMs: ends.UnixMilli()}, nil, false},
+		{"at Amazon", time.Hour, &EnclaveStoreEnd{AtMs: ends.UnixMilli(), imageEndsMs: ends.UnixMilli()}, nil, true},
+		{"at Amazon, within the hour", time.Hour - time.Minute, &EnclaveStoreEnd{AtMs: ends.UnixMilli(), imageEndsMs: ends.UnixMilli()}, nil, false},
+		{"at Amazon, with an image that is allowed for longer", time.Hour, &EnclaveStoreEnd{AtMs: ends.UnixMilli(), imageEndsMs: ends.Add(24 * time.Hour).UnixMilli()}, nil, false},
+		{"at Amazon, with an image whose end isn't known", time.Hour, &EnclaveStoreEnd{AtMs: ends.UnixMilli()}, nil, false},
+		{"a computer that isn't known here", time.Hour, nil, nil, false},
+		{"a computer that doesn't read", time.Hour, nil, errors.New("away"), false},
+	} {
+		sidecar.clock = &testCloudEnclaveClock{now: ends.Add(one.past + time.Second)}
+		EnclaveStoreEndOf = func(ctx context.Context, sidecar *Sidecar, sidecarId Id) (*EnclaveStoreEnd, error) {
+			if sidecarId != holderId {
+				t.Errorf("%s: asked for %s", one.name, sidecarId)
+			}
+			return one.end, one.err
+		}
+		if given := sidecar.storageHolderGivenUp(t.Context(), &storageCopiesRecord{}, state, holderId); given != one.given {
+			t.Errorf("%s: given up %t", one.name, given)
+		}
+	}
+	// its sign-in stands at our servers all the same, and goes with the yes
+	if signIns := storageHolderSignIns(state, holderId); !slices.Equal(signIns, []Id{holderId}) {
+		t.Errorf("the sign-ins that end: %v", signIns)
 	}
 }

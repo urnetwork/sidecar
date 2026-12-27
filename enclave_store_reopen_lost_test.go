@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -126,9 +127,19 @@ func TestAnEnclaveOpensUntilItsLastYesIsOver(t *testing.T) {
 	}
 }
 
-// At the device that has the storage, with the network's log really held: the word is refused while a yes counts, and while a
-// start that it allowed wasn't ended. Then the log is held no longer, and the move waits for the person.
-func TestALostEnclaveGivesTheNetworksLogBack(t *testing.T) {
+// A device with the storage whose log is really held for an enclave that a move goes into.
+type testHeldPush struct {
+	t           *testing.T
+	phone       *storageBackTestPhone
+	engine      *StorageMigrationEngine
+	sequencer   *ConfigSequencer
+	networkId   Id
+	tagId       Id
+	migrationId Id
+}
+
+func newTestHeldPush(t *testing.T) *testHeldPush {
+	t.Helper()
 	phone, ctx := newStorageBackTestPhone(t, nil), t.Context()
 	phone.ownExport()
 	device := phone.sidecar
@@ -142,7 +153,7 @@ func TestALostEnclaveGivesTheNetworksLogBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tagId, firstId, startId := NewId(), NewId(), NewId()
+	tagId, firstId := NewId(), NewId()
 	migration, err := device.beginStorePush(ctx, engine, state, storageHomeRef(state, phone.device.sidecarId), firstId, tagId,
 		[]*SidecarMigrationRepo{{RepoId: testConfigId("a folder"), Admin: true}})
 	if err != nil {
@@ -156,20 +167,36 @@ func TestALostEnclaveGivesTheNetworksLogBack(t *testing.T) {
 		func(context.Context) (Id, error) { return migration.MigrationId, nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := engine.updateRecordInTurn(ctx, migration.MigrationId, func(migration *SidecarMigration) {
+	push := &testHeldPush{t: t, phone: phone, engine: engine, sequencer: sequencer, networkId: networkId, tagId: tagId, migrationId: migration.MigrationId}
+	push.change(func(migration *SidecarMigration) {
 		migration.Home.Enclave.Ready, migration.Home.Enclave.HeldAtMs = true, device.clock.Now().UnixMilli()
-	}); err != nil {
-		t.Fatal(err)
+	})
+	return push
+}
+
+func (self *testHeldPush) change(change func(migration *SidecarMigration)) {
+	self.t.Helper()
+	if _, err := self.engine.updateRecordInTurn(self.t.Context(), self.migrationId, change); err != nil {
+		self.t.Fatal(err)
 	}
+}
+
+func (self *testHeldPush) requireHeld(step string, want bool) {
+	self.t.Helper()
+	if held, err := self.sequencer.HeldFor(self.t.Context(), self.networkId); err != nil || (held != nil) != want {
+		self.t.Fatalf("%s: the log is held for %+v, %v", step, held, err)
+	}
+}
+
+// At the device that has the storage, with the network's log really held: the word is refused while a yes counts, and while a
+// start that it allowed wasn't ended. Then the log is held no longer, and the move waits for the person.
+func TestALostEnclaveGivesTheNetworksLogBack(t *testing.T) {
+	push, ctx, startId := newTestHeldPush(t), t.Context(), NewId()
+	phone, engine, requireHeld := push.phone, push.engine, push.requireHeld
+	device := phone.sidecar
 	act := func(call *StorageMigrateDriverRequest) error {
-		_, err := device.takePushAct(ctx, engine, migration.MigrationId, call)
+		_, err := device.takePushAct(ctx, engine, push.migrationId, call)
 		return err
-	}
-	requireHeld := func(step string, want bool) {
-		t.Helper()
-		if held, err := sequencer.HeldFor(ctx, networkId); err != nil || (held != nil) != want {
-			t.Fatalf("%s: the log is held for %+v, %v", step, held, err)
-		}
 	}
 	if err := act(&StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveRestart}); !errors.Is(err, errInvalidSettings) {
 		t.Fatalf("a yes for no start: %v", err)
@@ -198,12 +225,83 @@ func TestALostEnclaveGivesTheNetworksLogBack(t *testing.T) {
 	if err := lost(startId); err != nil {
 		t.Fatalf("given again: %v", err)
 	}
-	ended, err := engine.Get(migration.MigrationId)
+	ended, err := engine.Get(push.migrationId)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if enclave := ended.pushedInto(); ended.State != SidecarMigrationFailed || enclave.opens() || enclave.held() || enclave.Ready || !enclave.Stopped || len(enclave.OpenIds) != 0 {
 		t.Fatalf("the move after it: %+v, %+v", ended, enclave)
+	}
+}
+
+// The same where the enclave had proven its restart and was lost before the log went over: each start that a yes was for and
+// the proven one lose their sign-in, each once, and the log is held no longer. The settings' folder, which closes right
+// before the log goes, opens again, and what another move closed stays closed.
+func TestAProvenEnclaveThatIsLostGivesTheLogBack(t *testing.T) {
+	for _, isAmongOpened := range []bool{true, false} {
+		push, ctx := newTestHeldPush(t), t.Context()
+		device, firstOpenId, provenId := push.phone.sidecar, NewId(), NewId()
+		settingsId, otherId := NewId(), NewId()
+		cluster, err := device.storageComponent().Service().backend.BlobStore().FirstCluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for repoId, migrationId := range map[Id]Id{settingsId: push.migrationId, otherId: NewId()} {
+			object := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_MOVING, "")
+			object.RepoId, object.NetworkId, object.MigrationId = repoId.Bytes(), push.networkId.Bytes(), migrationId.Bytes()
+			content, err := MarshalEvsRepoObject(object)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cluster.PutIfNoneMatch(ctx, EvsRepoObjectKey(repoId), content, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		push.change(func(migration *SidecarMigration) {
+			enclave := migration.Home.Enclave
+			enclave.allow(&StorageEnclaveOpening{StartId: firstOpenId}, device.clock.Now())
+			if isAmongOpened {
+				enclave.allow(&StorageEnclaveOpening{StartId: provenId}, device.clock.Now())
+			}
+			enclave.ProvenId, migration.Home.Committed = &provenId, true
+		})
+		ended, endErr := []Id{}, errEnclaveClientStands
+		device.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id) error {
+			ended = append(ended, signInIds...)
+			return endErr
+		}
+		if err := device.losePush(ctx, push.tagId); !errors.Is(err, errEnclaveClientStands) {
+			t.Fatalf("with the enclave signed in: %v", err)
+		}
+		push.requireHeld("the enclave is signed in", true)
+		ended, endErr = nil, nil
+		if err := device.losePush(ctx, push.tagId); err != nil {
+			t.Fatal(err)
+		}
+		push.requireHeld("the word counts", false)
+		if !slices.Equal(ended, []Id{firstOpenId, provenId}) {
+			t.Fatalf("signed out: %v", ended)
+		}
+		for repoId, want := range map[Id]protocol.EvsRepoState{settingsId: protocol.EvsRepoState_EVS_REPO_ACTIVE, otherId: protocol.EvsRepoState_EVS_REPO_MOVING} {
+			if object, _, err := ReadEvsRepoObject(ctx, cluster, repoId); err != nil || object.GetState() != want {
+				t.Errorf("the folder is %v, not %s: %v", object, want, err)
+			}
+		}
+		migration, err := push.engine.Get(push.migrationId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if enclave := migration.pushedInto(); migration.State != SidecarMigrationFailed || migration.Home.Committed || !enclave.Stopped || enclave.ProvenId != nil || len(enclave.OpenIds) != 0 {
+			t.Fatalf("the move after it: %+v, %+v", migration, enclave)
+		}
+
+		// with the log gone over, the word ends no sign-in: the enclave has the storage
+		push.change(func(migration *SidecarMigration) {
+			migration.Home.Enclave.ProvenId, migration.Home.Enclave.Stopped = &provenId, false
+		})
+		if went, err := pushedLogWentOver(ctx, push.sequencer, push.networkId, migration); err != nil || !went {
+			t.Fatalf("a log that is held for nobody: went over %t, %v", went, err)
+		}
 	}
 }
 

@@ -78,11 +78,44 @@ func (self *SidecarMigrationEnclave) opensUntil(committed bool) time.Time {
 	return time.UnixMilli(self.OpenUntilMs)
 }
 
+// Each start that a yes was given for, and the one that proved itself, which is one of them as a rule. Each once.
+func (self *SidecarMigrationEnclave) startIds() []Id {
+	startIds := slices.Clone(self.OpenIds)
+	if self.ProvenId != nil && !slices.Contains(startIds, *self.ProvenId) {
+		startIds = append(startIds, *self.ProvenId)
+	}
+	return startIds
+}
+
 // Whether nothing of the enclave can count any more, with the sign-ins of the starts endedIds ended.
 func (self *SidecarMigrationEnclave) isLost(endedIds []Id, now time.Time) bool {
-	stands := slices.ContainsFunc(self.OpenIds, func(startId Id) bool { return !slices.Contains(endedIds, startId) }) ||
-		self.ProvenId != nil && !slices.Contains(endedIds, *self.ProvenId)
+	stands := slices.ContainsFunc(self.startIds(), func(startId Id) bool { return !slices.Contains(endedIds, startId) })
 	return !stands && !now.Before(self.opensUntil(false))
+}
+
+// Whether the network's log went over from sequencer to the enclave that migration goes into, whose restart is proven. One
+// that has the enclave's entries, and was cut off before it was stopped, goes over now: its hold can't be taken back
+// (ErrConfigHeldPast).
+func pushedLogWentOver(ctx context.Context, sequencer *ConfigSequencer, networkId Id, migration *SidecarMigration) (bool, error) {
+	held, err := sequencer.HeldFor(ctx, networkId)
+	if err != nil {
+		return false, err
+	}
+	if held == nil || held.MigrationId != migration.MigrationId {
+		return true, nil
+	}
+	provenId := migration.pushedInto().ProvenId
+	if provenId == nil {
+		return false, nil
+	}
+	state, err := sequencer.State(ctx, networkId)
+	if err != nil || state == nil {
+		return false, errors.Join(ErrStorageStoreUnreachable, err)
+	}
+	if indexer, named := state.StoreIndexer(); !named || indexer.SidecarId != *provenId {
+		return false, nil
+	}
+	return true, sequencer.MoveHeld(ctx, networkId, migration.MigrationId, *provenId, nil)
 }
 
 // Ends the hold for the enclave of tagId by the person's word that it is gone (the file header). Nothing where no move into
@@ -92,39 +125,32 @@ func (self *Sidecar) losePush(ctx context.Context, tagId Id) error {
 	if err != nil || migration == nil {
 		return err
 	}
-	enclave, endedIds := migration.pushedInto(), []Id{}
-	if until := enclave.opensUntil(migration.Home.Committed); !until.IsZero() {
-		if self.clock.Now().Before(until) {
-			return ErrStorageEnclaveOpens
-		}
-		if err := self.endEnclaveStarts(ctx, enclave.OpenIds); err != nil {
-			return err
-		}
-		endedIds = enclave.OpenIds
-	} else if enclave.ProvenId != nil {
-		sequencer, networkId, err := self.pushedLog()
-		if err != nil {
-			return err
-		}
-		held, err := sequencer.HeldFor(ctx, networkId)
-		if err != nil {
-			return err
-		}
-		if held == nil || held.MigrationId != migration.MigrationId {
-			// it has the storage: who goes on with it, and that start's end, are the yes of a page of their own
-			return nil
-		}
-		// the start that proved itself was given a yes before, as a rule
-		startIds := slices.Clone(enclave.OpenIds)
-		if !slices.Contains(startIds, *enclave.ProvenId) {
-			startIds = append(startIds, *enclave.ProvenId)
-		}
-		if err := self.endEnclaveStarts(ctx, startIds); err != nil {
-			return err
-		}
-		endedIds = startIds
+	enclave := migration.pushedInto()
+	if self.clock.Now().Before(enclave.opensUntil(migration.Home.Committed)) {
+		return ErrStorageEnclaveOpens
 	}
-	return self.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveLost, EndedIds: endedIds})
+	if enclave.ProvenId != nil || migration.Home.Committed {
+		// Only the device with the log knows whether that went over: it refuses while it is held there, since no start is said
+		// to have ended. Where it went over the enclave has the storage: who goes on with it, and the end of that start's
+		// sign-in, are the yes of a page of their own
+		if err := self.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveLost}); !errors.Is(err, ErrStorageEnclaveOpens) {
+			return err
+		}
+	}
+	startIds := enclave.startIds()
+	if err := self.endSignIns(ctx, startIds); err != nil {
+		return err
+	}
+	// each of them is named, or the log stays held for good (isLost)
+	return self.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveLost, EndedIds: startIds})
+}
+
+// Has our servers end the sign-ins of startIds.
+func (self *Sidecar) endSignIns(ctx context.Context, startIds []Id) error {
+	if end := self.storageCopies().endSignIns; end != nil {
+		return end(ctx, startIds)
+	}
+	return self.endEnclaveStarts(ctx, startIds)
 }
 
 // Removes the clients of an enclave's starts at our servers, by a removal that this device signs and gives to them alone:

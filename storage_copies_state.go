@@ -924,7 +924,7 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 	}
 	holder := state.SidecarRow(holderId)
 	page.HolderRemoved = holder == nil || holder.GetRevokedAt() != 0
-	page.HolderLocked = page.AwaySinceMs != 0 && !storageHolderGivenUp(record, state, holderId, now)
+	page.HolderLocked = page.AwaySinceMs != 0 && !self.storageHolderGivenUp(ctx, record, state, holderId)
 	if page.TakeOver == StorageTakeOverWaits {
 		page.OldSignOut = self.takenOverSignOut(ctx, state, identity.SidecarId, record.Drive.Ask.HolderId)
 	}

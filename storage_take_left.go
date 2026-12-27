@@ -8,7 +8,7 @@
 //
 //	lost     a silent device counts as given up by the person's yes, which removes it. An enclave that is only locked is
 //	         silent too, and has everything: it counts once its cloud said that machine and disk are deleted, or the person
-//	         said that it is gone, on the device that says yes (noteEnclaveGone)
+//	         said that it is gone, on the device that says yes (noteEnclaveGone), or once nothing starts it again
 //	first    our servers end the lost one's sign-in, and have said so, before any device is told: it could serve nobody
 //	         then, and nobody could follow it. So there are never two stores that people write to
 //	log      this device's log was stopped for the lost one. It takes what the devices read since, and goes on. Where it is
@@ -115,10 +115,11 @@ func storageFormerFolders(ctx context.Context, cluster BlobCluster, visit func(o
 	return folders, nil
 }
 
-// Opens every folder that a move closed in the store at cluster and that is whole there. Again it does nothing.
-func openStorageFormerFolders(ctx context.Context, cluster BlobCluster, now time.Time) (openedCount int, err error) {
+// Opens every folder that a move closed in the store at cluster and that is whole there, or that migrationId's did alone.
+// Again it does nothing.
+func openStorageFormerFolders(ctx context.Context, cluster BlobCluster, now time.Time, migrationId *Id) (openedCount int, err error) {
 	_, err = storageFormerFolders(ctx, cluster, func(object *protocol.EvsRepoObject, etag string) error {
-		if object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVING {
+		if object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVING || migrationId != nil && !bytes.Equal(object.GetMigrationId(), migrationId[:]) {
 			return nil
 		}
 		repoId, err := IdFromBytes(object.GetRepoId())
@@ -250,14 +251,23 @@ func (self *Sidecar) storageLeftIsMore(left *storageCopyAnswer, own *storageCopy
 
 // Whether the network's storage can be taken from holderId by record: any device's, and an enclave's only once that is gone
 // for good. A locked one is silent as well, and it has everything.
-func storageHolderGivenUp(record *storageCopiesRecord, state *ConfigState, holderId Id, now time.Time) bool {
+func (self *Sidecar) storageHolderGivenUp(ctx context.Context, record *storageCopiesRecord, state *ConfigState, holderId Id) bool {
 	row := state.SidecarRow(holderId)
 	admission, enclave := ConfigRowEnclaveAdmission(row)
 	if !enclave || row.GetRevokedAt() != 0 || slices.Contains(record.GoneTagIds, admission.EnclaveTagId) {
 		return true
 	}
-	// no device takes a word of it any more, and its disk opens for none
-	return row.GetNotAfter() != 0 && time.UnixMilli(row.GetNotAfter()).Add(enclaveOpeningTime).Before(now)
+	if row.GetNotAfter() == 0 || !time.UnixMilli(row.GetNotAfter()).Add(enclaveOpeningTime).Before(self.clock.Now()) || EnclaveStoreEndOf == nil {
+		return false
+	}
+	// its admission is over, and yet another start may open the disk: one with a newer image where its cloud brings it there,
+	// or with the same image where that is allowed for longer
+	end, err := EnclaveStoreEndOf(ctx, self, holderId)
+	if err != nil {
+		self.log.Infof("[storage]whether the enclave with the storage can start again is not known: %s", err)
+		return false
+	}
+	return end != nil && !end.Renews && end.imageEndsMs != 0 && !self.clock.Now().Before(time.UnixMilli(end.imageEndsMs))
 }
 
 // Keeps that the enclave of tagId is gone, by its cloud's word or the person's.
@@ -273,12 +283,13 @@ func (self *Sidecar) noteEnclaveGone(tagId Id) error {
 	})
 }
 
-// The sign-ins of the lost holder that still stand by state: its own, or each start's of its enclave.
-func storageHolderSignIns(state *ConfigState, holderId Id, nowMs int64) []Id {
+// The sign-ins of the lost holder that no removal in state ended: its own, or each start's of its enclave. One whose
+// admission is over counts too, since our servers don't go by that.
+func storageHolderSignIns(state *ConfigState, holderId Id) []Id {
 	admission, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(holderId))
 	return slices.DeleteFunc(state.SidecarIds(), func(sidecarId Id) bool {
-		row, standing := state.standingSidecar(sidecarId, nowMs)
-		if !standing {
+		row := state.SidecarRow(sidecarId)
+		if row == nil || row.GetRevokedAt() != 0 {
 			return true
 		}
 		if sidecarId == holderId {
@@ -291,12 +302,7 @@ func storageHolderSignIns(state *ConfigState, holderId Id, nowMs int64) []Id {
 
 // Has our servers end the lost holder's sign-in before its storage goes on elsewhere. Any refusal leaves all as it was.
 func (self *Sidecar) endStorageHolder(ctx context.Context, state *ConfigState, holderId Id, check SidecarPresenceCheck) error {
-	signIns := storageHolderSignIns(state, holderId, max(state.timeMs, self.clock.Now().UnixMilli()))
-	end := self.storageCopies().endSignIns
-	if end == nil {
-		end = self.endEnclaveStarts
-	}
-	err := end(context.WithValue(ctx, enclavePresenceKey{}, check), signIns)
+	err := self.endSignIns(context.WithValue(ctx, enclavePresenceKey{}, check), storageHolderSignIns(state, holderId))
 	if errors.Is(err, errEnclaveClientStands) {
 		self.log.Infof("[storage]the lost holder of the storage was not signed out: %s", err)
 		return errStorageHolderSignedIn
@@ -467,19 +473,20 @@ func (self *Sidecar) placeStorageLeft(ctx context.Context, take *storageTake) er
 	if err != nil {
 		return err
 	}
-	// before the first of them opens: a job would delete what a drop here lists, whose cancel is still to come
+	// before the first of them opens, in the store that is open and for one that opens after a kill (storageTakeOverAt): a job
+	// would delete what a drop here lists, whose cancel is still to come
 	service.setTakeOver(take.Ask.TakeOverId)
-	openedCount, err := openStorageFormerFolders(ctx, cluster, self.clock.Now())
-	if err != nil {
-		return err
-	}
-	self.log.Infof("[storage]%d folders that a move had closed are open on this device again", openedCount)
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
 		// an app's own store stays one by the person's yes alone
 		record.StoreTakenAgain, record.StoreHere = true, record.StoreHere || self.storageComponent().appHost
 	}); err != nil {
 		return err
 	}
+	openedCount, err := openStorageFormerFolders(ctx, cluster, self.clock.Now(), nil)
+	if err != nil {
+		return err
+	}
+	self.log.Infof("[storage]%d folders that a move had closed are open on this device again", openedCount)
 	if err := self.changeStorageTake(take, func(record *storageCopiesRecord) { record.Take.Placed = true }); err != nil {
 		return err
 	}
