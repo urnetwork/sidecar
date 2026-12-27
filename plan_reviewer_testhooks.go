@@ -66,19 +66,15 @@ func (self *EnrolledDirectInferTest) ReviewPlansForTest(local ReviewPlanIssuerFo
 		}
 		return &http.Client{Transport: &planReviewFixtureExit{provider: id, local: transport}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 	}
-	client, err := device.ConnectionClient()
-	if err != nil {
-		return nil, err
-	}
 	renewal, err := newPlanRenewer(&planRenewerArgs{
-		Store: store, Notes: notes, Watch: client.watch, Http: httpSource, Choice: device.modelPlanChoice, Clock: device.clock,
+		Store: store, Notes: notes, Http: httpSource, Choice: device.modelPlanChoice, Clock: device.clock,
 	})
 	if err != nil {
 		return nil, err
 	}
 	settings := DefaultPlanSettings()
 	signin, err := newPlanSignin(&planSigninArgs{
-		Store: store, Settings: settings, Clock: device.clock, Http: httpSource, Notes: notes,
+		Store: store, Settings: settings, Clock: device.clock, Http: httpSource,
 		ApprovalCapable: device.connectApprovalCapable,
 		Disclosures:     func() (PlanConnectDisclosure, error) { return device.PlanDisclosureCheck() },
 	})
