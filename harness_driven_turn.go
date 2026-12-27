@@ -138,7 +138,7 @@ func (self *harnessDrivenTurn) closeWithLock() {
 	}
 	self.count += 1
 	self.message, self.results = message, nil
-	self.agent.emitCallEnd(message, self.driven.kind, nil)
+	self.agent.emitCallEnd(message, self.driven.kind, nil, Id{})
 	*self.newMessages = append(*self.newMessages, message)
 	for _, call := range message.ToolCalls() {
 		if open := self.calls[call.Id]; open != nil {
