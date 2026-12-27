@@ -12,5 +12,11 @@ import (
 // The sections in the parts' order. logins: with the saved logins in it; they are counted either way. here: this device can
 // ask for the unlock that they need.
 func (self *Sidecar) takeoutSections(ctx context.Context, logins bool, here bool) ([]takeoutSection, error) {
-	return []takeoutSection{}, nil
+	if _, _, _, err := self.takeoutRole(); err != nil {
+		return nil, err
+	}
+	return []takeoutSection{
+		&takeoutFilesSection{sidecar: self, oldCounts: map[string]int64{}},
+		&takeoutGitSection{sidecar: self, byteCounts: map[string]int64{}},
+	}, nil
 }
