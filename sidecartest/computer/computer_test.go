@@ -529,6 +529,20 @@ func TestComputerIsWindowsToAScript(t *testing.T) {
 	}
 }
 
+// A program that asks where the cursor is has a terminal's answer, whatever the pieces its request comes in.
+func TestComputerTerminalSaysWhereItsCursorIs(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	terminal, err := on.OpenTerminal(&computer.Command{Argv: []string{"/bin/sh", "-c",
+		`stty raw -echo; printf 'one\r\n\033[1mtwo\033[6n'; first=$(dd bs=1 count=6 2>/dev/null); printf '\033['; sleep 0.2; printf 6n; second=$(dd bs=1 count=6 2>/dev/null); stty sane; echo " at ${first#?} and ${second#?}"`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer terminal.Close()
+	if result, err := terminal.Wait(t.Context()); err != nil || !strings.HasSuffix(result.Stdout, " at [2;4R and [2;4R\n") {
+		t.Fatalf("got %+v and %v", result, err)
+	}
+}
+
 // Two people on one computer: each has their own home, name and sudo, neither reaches what the other keeps closed, and a
 // socket tells who is at its other end.
 func TestComputerHasOtherPeople(t *testing.T) {
