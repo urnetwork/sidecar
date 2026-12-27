@@ -15361,6 +15361,25 @@ components:
         acme_challenge_target:
           description: The name `<acme_token>.acme.<root>`, with no final dot.
           type: string
+        mail_zone:
+          description: |
+            The zone by which the domain hands every signing name over at
+            once, in place of `dkim_cnames`. Absent where the network's name
+            servers don't answer it.
+          type: object
+          required: [name, name_servers]
+          properties:
+            name:
+              description: The zone, with no final dot, which the customer delegates.
+              type: string
+            name_servers:
+              description: The value of each NS record, with no final dot.
+              type: array
+              items:
+                type: string
+            set:
+              description: The last check found the zone here.
+              type: boolean
         dkim_cnames:
           description: The per-selector DKIM CNAMEs the domain owes at this read; absent when it owes none.
           type: array
