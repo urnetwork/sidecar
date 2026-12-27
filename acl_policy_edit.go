@@ -219,21 +219,24 @@ var aclPolicyRuleFieldShared = []aclPolicyRuleField{
 	{name: "id", key: "id", value: func(fields *AclPolicyRuleFields) []byte { return aclPolicyFieldString(fields.Id) }},
 	{name: "src", key: "src", parse: aclPolicyFieldSelectors(aclPositionSrc), list: func(fields *AclPolicyRuleFields) []string { return fields.Src }},
 	{name: "dst", key: "dst", parse: aclPolicyFieldTexts(parseAclResource, AclResource.String), list: func(fields *AclPolicyRuleFields) []string { return fields.Dst }},
-	{name: "allow", key: "allow", list: func(fields *AclPolicyRuleFields) []string { return fields.Allow }, parse: func(text string) ([]string, error) {
-		if text == "*" {
-			names := []string{}
-			for name := range aclNameActions {
-				names = append(names, name)
-			}
-			slices.Sort(names)
-			return names, nil
+	{name: "allow", key: "allow", list: func(fields *AclPolicyRuleFields) []string { return fields.Allow }, parse: aclPolicyFieldActions},
+}
+
+// One text of a rule's allow as the actions it names, each of them for "*".
+func aclPolicyFieldActions(text string) ([]string, error) {
+	if text == "*" {
+		names := []string{}
+		for name := range aclNameActions {
+			names = append(names, name)
 		}
-		action, err := parseAclAction(text)
-		if err != nil {
-			return nil, err
-		}
-		return []string{aclActionName(action)}, nil
-	}},
+		slices.Sort(names)
+		return names, nil
+	}
+	action, err := parseAclAction(text)
+	if err != nil {
+		return nil, err
+	}
+	return []string{aclActionName(action)}, nil
 }
 
 // A rule's fields by list, in the order a new rule writes them.
