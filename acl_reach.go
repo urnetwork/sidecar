@@ -250,13 +250,17 @@ func (self *AclState) routeRules(source AclSubject, via AclSubject, nowMs int64)
 	return aclSortReachRules(reach)
 }
 
+// tag:enclave's atom, hashed once: the contract gate reads it for every subject and allocates nothing.
+var aclEnclaveTagAtom = EnclaveTagAtom()
+
 // The egress mode the rows' BridgeRows give a subject (§17.9's egress spec): the mode of the row naming its sidecar or
-// client id, else for an enclave's sidecar of tag:enclave's row, the network's policy for all of them (QD-1698), else of
-// the first row, in the rows' subject order, naming an atom it holds, which is the spec whose exits 12.2.4's step 7
-// takes; auto where no row names it. Every row is exits or none, since auto removes a subject's row
-// (bridge_rows.go), so a mode other than auto is what the contract gate refuses Public contracts on (§8.10). Bytes no
-// verifier folded, or a field this build cannot name, anywhere in the section, its route rows included, read as none,
-// the closed direction ParseBridgeRows takes. A hard-denied subject is answered too: every gate refuses it on its own.
+// client id, else the network's for tag:enclave where it holds that tag, which goes before the sponsor's for the
+// enclave's own tag (QD-1704), else of the first row, in the rows' subject order, naming an atom it holds, which is the
+// spec whose exits 12.2.4's step 7 takes; auto where no row names it. Every row is exits or none, since auto removes a
+// subject's row (bridge_rows.go), so a mode other than auto is what the contract gate refuses Public contracts on
+// (§8.10). Bytes no verifier folded, or a field this build cannot name, anywhere in the section, its route rows
+// included, read as none, the closed direction ParseBridgeRows takes. A hard-denied subject is answered too: every gate
+// refuses it on its own.
 func (self *AclState) EgressMode(subject AclSubject) bridge.BridgeEgressMode {
 	resolved := self.resolve(&subject, 0)
 	return self.egressMode(&resolved)
@@ -266,15 +270,11 @@ func (self *AclState) EgressMode(subject AclSubject) bridge.BridgeEgressMode {
 func (self *AclState) egressMode(resolved *aclResolved) bridge.BridgeEgressMode {
 	// whether a row's subject is an atom the subject holds: a tag, a group, a derived atom or an autogroup
 	holdsAtom := func(subject Id) bool {
-		index, found := self.atomIndexes[subject]
-		if !found {
-			return false
-		}
 		if resolved.sidecar != nil {
-			_, holds := slices.BinarySearch(resolved.sidecar.atoms, index)
-			return holds
+			return self.sidecarHoldsEgressSubject(resolved.sidecar, subject)
 		}
-		return self.holdsAtom(resolved, index)
+		index, found := self.atomIndexes[subject]
+		return found && self.holdsAtom(resolved, index)
 	}
 	if self.bridgeMalformed {
 		return bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
@@ -303,7 +303,7 @@ func (self *AclState) egressMode(resolved *aclResolved) bridge.BridgeEgressMode 
 		switch {
 		case direct == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED && resolved.subject.Id == subject:
 			direct = mode
-		case enclaves == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED && subject == EnclaveTagAtom() && holdsAtom(subject):
+		case subject == aclEnclaveTagAtom && holdsAtom(subject):
 			enclaves = mode
 		case held == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED && holdsAtom(subject):
 			held = mode
@@ -318,6 +318,21 @@ func (self *AclState) egressMode(resolved *aclResolved) bridge.BridgeEgressMode 
 		return held
 	}
 	return bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO
+}
+
+// Whether an egress row's subject is an atom the sidecar holds. The tags of its admission count by themselves: one that
+// no rule names has no index, as an enclave's own tag has none, and an agents' incarnation takes no rule's atoms at all,
+// while the network's row and its sponsor's still say how it leaves (QD-1704).
+func (self *AclState) sidecarHoldsEgressSubject(sidecar *aclSidecarState, subject Id) bool {
+	if sidecar.facts != nil && slices.Contains(sidecar.facts.TagIds, subject) {
+		return true
+	}
+	index, found := self.atomIndexes[subject]
+	if !found {
+		return false
+	}
+	_, holds := slices.BinarySearch(sidecar.atoms, index)
+	return holds
 }
 
 // One BridgeEgressRow's subject and mode, false for bytes CompileBridgeRows never writes.
