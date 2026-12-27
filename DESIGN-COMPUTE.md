@@ -16604,6 +16604,11 @@ saved     "Save to my vault" keeps it as a named secret, its name from the label
           run?", and a call to another destination asks afresh, naming the mismatch; its entry stays on the
           list as redact; a name that two devices saved at the same moment fills nothing until the person
           erases one of the two, which both lists show
+erase     erasing a saved value, or withdrawing a device's consent, ends its use at once in the runs that
+          were confirmed too: their sealed copy goes with it, on the other devices as soon as they hear of
+          it, and a call being filled just then is refused; a name saved again is another value, which each
+          run asks about anew; the 8 hours hold only for a value that still stands, and one typed for the
+          run and never saved keeps the run's rule
 manage    Settings › Privacy › Saved secrets lists each by name and destination, when saved and when last
           used, with Erase (DESIGN-UI.md T41); `ur secrets [ls]`, `ur secrets add <name>`, which reads the
           value from /dev/tty without echo, and `ur secrets rm <name>` each refuse a caller with a harness
