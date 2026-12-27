@@ -30,7 +30,7 @@ type CloudReleaseValues struct {
 	GoogleBrowserClientId string `json:"google_browser_client_id"`
 	// The project that holds the images each release publishes.
 	GoogleImageProject string `json:"google_image_project"`
-	// The bucket and its region that hold each release's template.
+	// The bucket and its region that hold each release's two templates.
 	AwsTemplateBucket string `json:"aws_template_bucket"`
 	AwsTemplateRegion string `json:"aws_template_region"`
 }
@@ -71,6 +71,7 @@ func (self *CloudReleaseValues) apply(settings *CloudSettings, version string) {
 	}
 	if self.AwsTemplateBucket != "" && self.AwsTemplateRegion != "" && version != "" {
 		settings.Aws.TemplateUrl = self.awsTemplateUrl("ur-cloud-aws", version)
+		settings.Aws.DeviceTemplateUrl = self.awsTemplateUrl("ur-cloud-aws-device", version)
 	}
 }
 

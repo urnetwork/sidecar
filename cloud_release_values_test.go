@@ -70,9 +70,12 @@ func TestCloudReleaseValues(t *testing.T) {
 	if want := "https://templates-example.s3.us-east-2.amazonaws.com/ur/2026.12.27-5/ur-cloud-aws-2026.12.27-5.json"; settings.Aws.TemplateUrl != want {
 		t.Errorf("the template: %s", settings.Aws.TemplateUrl)
 	}
+	if want := "https://templates-example.s3.us-east-2.amazonaws.com/ur/2026.12.27-5/ur-cloud-aws-device-2026.12.27-5.json"; settings.Aws.DeviceTemplateUrl != want {
+		t.Errorf("the template for another device: %s", settings.Aws.DeviceTemplateUrl)
+	}
 	settings = DefaultCloudSettings()
 	values.apply(settings, "")
-	if settings.Aws.TemplateUrl != "" {
+	if settings.Aws.TemplateUrl != "" || settings.Aws.DeviceTemplateUrl != "" {
 		t.Error("a test version names a template that no release published")
 	}
 	for _, data := range []string{``, `{}`, `{"format":2}`, `{"format":1,"another":""}`, `{"format":1} {}`} {

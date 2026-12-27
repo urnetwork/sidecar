@@ -148,7 +148,7 @@ func (self *cloudGcpApi) instanceBody(args *cloudGcpCreateArgs) (map[string]any,
 		"type":       "PERSISTENT",
 		"interface":  "NVME",
 		"initializeParams": map[string]any{
-			"sourceImage": image,
+			"sourceImage": cloudGcpImageOf(image, args.Bootstrap),
 			"diskType":    "zones/" + stack.Zone + "/diskTypes/" + bootDiskType,
 			"diskSizeGb":  strconv.FormatInt(self.settings.BootDiskGiB, 10),
 		},
