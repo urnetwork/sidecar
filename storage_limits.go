@@ -261,20 +261,40 @@ func (self *Sidecar) storageOpenRetryInterval() time.Duration {
 }
 
 // Asks api at once and then each refresh interval, until ctx ends, calling after, if any, once each answer is kept. A
-// failed ask keeps the last answer.
+// failed ask keeps the last answer. The follower's first use, a join and others ask too (learnStorageMode,
+// storageJoinPass): where this ask failed, the next answer that one of them has kept counts as this one's, or a new
+// network's first device would learn that it holds an island and leave its store closed until the next refresh.
 func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, after func()) {
-	for {
-		err := self.refreshStorageLimits(ctx, api)
-		self.storageLimitsAsked()
-		if err != nil && ctx.Err() == nil {
-			self.log.Infof("[storage]limits not refreshed: %s", err)
-		} else if err == nil && after != nil {
+	kept := func() {
+		if after != nil {
 			after()
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-self.clock.After(self.storageLimitsRefreshInterval()):
+	}
+	for {
+		// watched from before the ask, so an answer kept while it fails is not missed
+		_, answered := self.watchStorageTier()
+		err := self.refreshStorageLimits(ctx, api)
+		self.storageLimitsAsked()
+		if err == nil {
+			answered = nil
+			kept()
+		} else if ctx.Err() == nil {
+			self.log.Infof("[storage]limits not refreshed: %s", err)
+		}
+		next := self.clock.After(self.storageLimitsRefreshInterval())
+		for waits := true; waits; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-next:
+				waits = false
+			case <-answered:
+				answered = nil
+				// select takes any of its ready cases at random: an answer taken as the generation ended is the next one's
+				if ctx.Err() == nil {
+					kept()
+				}
+			}
 		}
 	}
 }

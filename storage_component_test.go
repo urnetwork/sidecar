@@ -15,10 +15,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/connect"
@@ -228,6 +232,80 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 	component.Close()
 	if component.Service() != nil {
 		t.Fatal("Close left the store open")
+	}
+}
+
+// The component's own ask of the limits fails, its answer lost on the way, and another part of the Sidecar asks and learns
+// that this device holds an island: the follower's first use once that ask ended, or a join while it was still under way.
+// The island opens on that answer, with no time passing, and its listeners hear a store they reach, which is what the
+// follower waits for (START-1).
+func TestStorageComponentOpensTheIslandOnAnothersAnswer(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			instance, _, _ := enrolledInstance(t)
+			thisId := NewId()
+			sidecar := newTestStorageSidecar(t, instance, thisId)
+			sidecar.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+			var asks atomic.Int32
+			lost := make(chan struct{})
+			api := newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+				if asks.Add(1) == 1 {
+					<-lost
+					return nil, io.EOF
+				}
+				return syntheticResponse(request, http.StatusOK, `{"tier": "free", "limits": {}}`, nil), nil
+			}})
+			sidecar.sidecarApi = api
+			sidecar.expectStorageLimits()
+			component := newTestStorageComponent(t, sidecar, true)
+			leg := &sidecarConnectLeg{sidecar: sidecar}
+			if err := leg.addComponent(component); err != nil {
+				t.Fatal(err)
+			}
+			sidecar.leg = leg
+			component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+			reached := 0
+			defer sidecar.AddStoreListener(func(handle *StorageStoreHandle) {
+				if handle.Err() == nil && handle.Ref().Mode == StorageModeIsland {
+					reached += 1
+				}
+			})()
+			ctx, cancel := context.WithCancel(t.Context())
+			ended := make(chan struct{})
+			go func() {
+				defer close(ended)
+				sidecar.runStorageLimits(ctx, api, component.limitsAnswered)
+			}()
+			defer func() {
+				cancel()
+				<-ended
+			}()
+			synctest.Wait()
+			if component.Service() != nil {
+				t.Fatal("a store opened before any answer said the mode")
+			}
+			if during {
+				if err := sidecar.refreshStorageLimits(t.Context(), api); err != nil {
+					t.Fatal(err)
+				}
+				close(lost)
+			} else {
+				close(lost)
+				if err := sidecar.learnStorageMode(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			synctest.Wait()
+			if mode := sidecar.StorageMode(); mode != StorageModeIsland || asks.Load() != 2 {
+				t.Fatalf("the mode is %s after %d asks", mode, asks.Load())
+			}
+			if component.Service() == nil {
+				t.Fatalf("the island stayed closed on another's answer, during the component's ask %t", during)
+			}
+			if reached == 0 {
+				t.Fatal("no listener heard that the island is served")
+			}
+		})
 	}
 }
 
