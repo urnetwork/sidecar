@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -71,6 +72,19 @@ func TestApprovalNameLines(t *testing.T) {
 			t.Errorf("%s: %+v", name, lines)
 		}
 	}
+	// a page on an own domain says that address first, and the name of ours only where it is made from it
+	own := &approvalName{host: "www-example-com.acme.example.net", own: "www.example.com", port: 8080, service: "vite"}
+	action.Host = "www-example-com"
+	stored = buildTestAction(t, action).Bytes
+	lines = render(func(request *protocol.ApprovalRequest) { request.Summary = own.summary() })
+	if lines[ApprovalLinePublicName] == nil || lines[ApprovalLinePublicName].Values[0].Text != own.own || lines[ApprovalLinePublicNameAlso] == nil ||
+		lines[ApprovalLinePublicNameAlso].Values[0].Text != own.host || lines[ApprovalLinePortProgram].Values[0].Text != "vite" || lines[ApprovalLineStrangers] == nil {
+		t.Fatalf("%+v", lines)
+	}
+	own.own = "shop.example.com"
+	if lines := render(func(request *protocol.ApprovalRequest) { request.Summary = own.summary() }); lines[ApprovalLinePublicName] != nil || lines[ApprovalLineAgentReason] == nil {
+		t.Fatalf("a name of ours that isn't the address's own is said as if it were: %+v", lines)
+	}
 	for audience, strangers := range map[protocol.AclAudience]bool{
 		protocol.AclAudience_ACL_AUDIENCE_MEMBERS: false, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE: false,
 		protocol.AclAudience_ACL_AUDIENCE_LINK: true, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS: true, protocol.AclAudience_ACL_AUDIENCE_INVITED: true,
@@ -78,6 +92,25 @@ func TestApprovalNameLines(t *testing.T) {
 	} {
 		if approvalNameStrangers(audience) != strangers {
 			t.Errorf("%s: strangers %v", audience, !strangers)
+		}
+	}
+}
+
+// The name of ours of an own address is one label, says the address and is the same on every device.
+func TestTlsNameOwnLabel(t *testing.T) {
+	long := strings.Repeat("a-long-label.", 9) + "example.com"
+	for host, label := range map[string]string{"www.example.com": "www-example-com", "example.com": "example-com"} {
+		if tlsNameOwnLabel(host) != label {
+			t.Errorf("%s: %s", host, tlsNameOwnLabel(host))
+		}
+	}
+	if label := tlsNameOwnLabel(long); 61 < len(label) || !tlsNameOwnLabelOf(long, label+"-2") || tlsNameOwnLabelOf("b."+long, label) {
+		t.Errorf("%s", label)
+	}
+	for label, is := range map[string]bool{"www-example-com": true, "www-example-com-2": true, "www-example-com-9.team": true, "www-example-com-10": false,
+		"www-example-com-02": false, "www-example-com-1": false, "www-example-com2": false, "www-example-com-": false, "www-example": false} {
+		if tlsNameOwnLabelOf("www.example.com", label) != is {
+			t.Errorf("%s: %v", label, !is)
 		}
 	}
 }
