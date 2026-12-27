@@ -7095,6 +7095,349 @@ paths:
         "503":
           description: The alias tables, the dns root or the network's standing are not available.
 
+  /network/name:
+    get:
+      tags:
+        - Names and certificates
+      summary: The network's name
+      description: |
+        The name as its network sees it: whether it is bound to an X account or
+        to a decision, the network's own claim, a claim of somebody else on it,
+        an earlier name that went, the address made from it, addresses that
+        end, and the cases in which the network has a side. `can_act` says
+        whether the caller's role may act (Owner or Admin).
+      operationId: networkName
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameResult"
+
+  /network/name/x-start:
+    post:
+      tags:
+        - Names and certificates
+      summary: Begin to prove an X account
+      description: |
+        Begins a sign-in at X for this network's name, bound to the person, the
+        network and this request: the answer's `url` opens in a browser, and only
+        the client that keeps the secret behind `secret_sha256` can finish it, once,
+        within 10 minutes. Nothing is claimed by it. URnetwork reads the account's
+        id, handle, age and whether it is a parody, and keeps no token of X.
+      operationId: networkNameXStart
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameXStartArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameXStartResult"
+
+  /network/name/x-finish:
+    post:
+      tags:
+        - Names and certificates
+      summary: Finish the proof of an X account
+      description: |
+        Reads the X account fresh and answers which network name goes with its
+        handle here, and what claiming it would do now (`outcome`), with the reason
+        where it can't be had. The proof stands for 10 minutes, for the same person
+        and network.
+      operationId: networkNameXFinish
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameXFinishArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameOfferResult"
+
+  /network/name/claim:
+    post:
+      tags:
+        - Names and certificates
+      summary: Take or claim a name
+      description: |
+        Does what the offer said: takes a free name now, or claims one that another
+        network has. That network is told at once and has 7 days to object or to
+        pick another name. A person decides where the design says so. Where the
+        offer changed since it was shown, nothing is done and the new one is
+        answered in `offer`.
+      operationId: networkNameClaim
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameClaimArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameClaimResult"
+
+  /network/name/claim-cancel:
+    post:
+      tags:
+        - Names and certificates
+      summary: Take a claim back
+      description: |
+        Ends the network's own claim while it waits.
+      operationId: networkNameClaimCancel
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameClaimIdArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameDoneResult"
+
+  /network/name/hand-over:
+    post:
+      tags:
+        - Names and certificates
+      summary: Pick another name and let the claimed one go
+      description: |
+        For the network that has a claimed name: renames it now, and the claimed
+        name moves to who claimed it, whose X account is read again first. Mail to
+        an address under it keeps reaching the network until `mail_until_ms`.
+      operationId: networkNameHandOver
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameHandOverArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameHandOverResult"
+
+  /network/name/object:
+    post:
+      tags:
+        - Names and certificates
+      summary: Object to a claim
+      description: |
+        For the network that has the name: nothing moves then until a person at
+        URnetwork decides. Answers the case.
+      operationId: networkNameObject
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameObjectArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameDoneResult"
+
+  /network/name/show-handle:
+    post:
+      tags:
+        - Names and certificates
+      summary: Show the X account beside the name
+      description: |
+        Whether others see the handle that the name is bound to.
+      operationId: networkNameShowHandle
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameShowHandleArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameDoneResult"
+
+  /names/addresses-moved:
+    get:
+      tags:
+        - Names and certificates
+      summary: Addresses that came to another network
+      description: |
+        The addresses made from a network's name that came to another network
+        by a claim, each with since when. A program that fills logins offers
+        none there that was saved before: it was for another site. The list is
+        whole and the same for everybody, so asking says nothing of a person.
+      operationId: namesAddressesMoved
+      security: []
+      parameters:
+        - name: after
+          in: query
+          description: The page's start, the last page's `next`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameMovedAddressesResult"
+        "503":
+          description: The dns root is not available.
+
+  /names/claim:
+    post:
+      tags:
+        - Names and certificates
+      summary: Claim a name by right
+      description: |
+        A registered mark, a mark in use, or a person's own name. No account is
+        needed; the case's link goes to `contact_email`. The claim is checked at its
+        source before the network that has the name hears of it, and a person at
+        URnetwork decides. `act_id` makes a repeat count once. Rate limited by
+        address.
+      operationId: namesClaim
+      security:
+        - BearerAuth: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameRightsArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameDoneResult"
+
+  /names/report:
+    post:
+      tags:
+        - Names and certificates
+      summary: Report a name
+      description: |
+        Impersonation, phishing, hate or something else about a network's name. A
+        person at URnetwork looks at it. `contact_email`, if given, gets the
+        decision and is deleted then. `act_id` makes a repeat count once. Rate
+        limited by address.
+      operationId: namesReport
+      security:
+        - BearerAuth: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameReportArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameDoneResult"
+
+  /names/case:
+    post:
+      tags:
+        - Names and certificates
+      summary: Read a case about a name
+      description: |
+        For the sides of a case: the network, by its credential, or somebody
+        without an account, by the key from their mail, which goes in the body and
+        never in a url. Each side reads only what concerns it.
+      operationId: namesCase
+      security:
+        - BearerAuth: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameCaseArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameCaseResult"
+
+  /names/case-act:
+    post:
+      tags:
+        - Names and certificates
+      summary: Act in a case about a name
+      description: |
+        `act` is `answer`, `extend` for 7 more days once, `withdraw`, `appeal`
+        within 6 months of the decision, or `take` for a claimant who now has a
+        network. `act_id` makes a repeat count once.
+      operationId: namesCaseAct
+      security:
+        - BearerAuth: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkNameCaseActArgs"
+      responses:
+        "200":
+          description: Done, or a refusal in `error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkNameCaseResult"
+
   /network/dns/alias-release:
     post:
       tags:
@@ -15359,6 +15702,533 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DnsCustomDomain"
+    NetworkNameError:
+      type: object
+      description: |
+        Why an act was refused, in the 200 answer itself. `message` is English,
+        for a program that does not know `code`: `failed`, `changed`, `not_allowed`, `x_off`,
+        `x_cancelled`, `x_failed`, `not_started_here`, `expired`,
+        `name_invalid`, `name_taken`, `name_same`, `settled`,
+        `limit`, `no_case`, `link`, `email`,
+        `missing`, `long`, `too_soon`, `unavailable`.
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          description: "In English, for a program that doesn't know the code."
+          type: string
+        retry_at_ms:
+          type: integer
+          format: int64
+    NetworkNameBindingResult:
+      type: object
+      required: [kind, show_handle, since_ms]
+      properties:
+        kind:
+          type: string
+        x_handle:
+          type: string
+        show_handle:
+          type: boolean
+        since_ms:
+          type: integer
+          format: int64
+    NetworkNameClaimView:
+      type: object
+      required: [claim_id, name, state, create_ms]
+      properties:
+        claim_id:
+          type: string
+        name:
+          type: string
+        x_handle:
+          description: "For the claimant alone."
+          type: string
+        state:
+          type: string
+        reason:
+          type: string
+        create_ms:
+          type: integer
+          format: int64
+        move_ms:
+          description: "When the name moves unless its holder objects, 0 where a person decides."
+          type: integer
+          format: int64
+        end_ms:
+          type: integer
+          format: int64
+        case_id:
+          type: string
+        next_name:
+          description: "For the holder alone: the name it gets when it picks none."
+          type: string
+        objected:
+          type: boolean
+    NetworkNameMovedResult:
+      type: object
+      required: [name, move_ms, free_rename]
+      properties:
+        name:
+          type: string
+        move_ms:
+          type: integer
+          format: int64
+        free_rename:
+          type: boolean
+    NetworkNameAddressResult:
+      type: object
+      required: [host, state]
+      properties:
+        host:
+          type: string
+        state:
+          type: string
+        until_ms:
+          type: integer
+          format: int64
+        no_mail:
+          type: boolean
+    NetworkNameCaseRow:
+      type: object
+      required: [case_id, kind, name, state, role, create_ms]
+      properties:
+        case_id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        state:
+          type: string
+        role:
+          type: string
+        answer_by_ms:
+          type: integer
+          format: int64
+        create_ms:
+          type: integer
+          format: int64
+    NetworkNameResult:
+      type: object
+      required: [network_name, can_act, x_ready]
+      properties:
+        error:
+          $ref: "#/components/schemas/NetworkNameError"
+        network_name:
+          type: string
+        can_act:
+          description: "An Owner or Admin, who may change the name."
+          type: boolean
+        x_ready:
+          description: "The server can send people to X."
+          type: boolean
+        label_host:
+          description: "The address that never changes."
+          type: string
+        binding:
+          $ref: "#/components/schemas/NetworkNameBindingResult"
+        claim:
+          $ref: "#/components/schemas/NetworkNameClaimView"
+        notice:
+          $ref: "#/components/schemas/NetworkNameClaimView"
+        moved:
+          $ref: "#/components/schemas/NetworkNameMovedResult"
+        address:
+          $ref: "#/components/schemas/NetworkNameAddressResult"
+        retiring:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkNameAddressResult"
+        cases:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkNameCaseRow"
+    NetworkNameXStartArgs:
+      type: object
+      required: [platform, secret_sha256, consent, disclosure_version]
+      properties:
+        platform:
+          type: string
+        return_port:
+          description: "`ur` alone: the port on the person's computer that the browser comes back to."
+          type: integer
+          format: int64
+        secret_sha256:
+          description: "SHA-256 in hex of the secret that stays with the app."
+          type: string
+        consent:
+          description: "The person read what X learns and what is kept."
+          type: boolean
+        disclosure_version:
+          type: integer
+          format: int64
+    NetworkNameXStartResult:
+      type: object
+      required: [flow_id, url, state, expire_ms]
+      properties:
+        error:
+          $ref: "#/components/schemas/NetworkNameError"
+        flow_id:
+          type: string
+        url:
+          type: string
+        state:
+          type: string
+        expire_ms:
+          type: integer
+          format: int64
+    NetworkNameXFinishArgs:
+      type: object
+      required: [flow_id, secret, code]
+      properties:
+        flow_id:
+          type: string
+        secret:
+          type: string
+        code:
+          type: string
+    NetworkNameOfferResult:
+      type: object
+      required: [proof_id, x_handle, name, outcome, expire_ms, current_name]
+      properties:
+        error:
+          $ref: "#/components/schemas/NetworkNameError"
+        proof_id:
+          type: string
+        x_handle:
+          type: string
+        name:
+          type: string
+        outcome:
+          type: string
+        reason:
+          type: string
+        move_ms:
+          type: integer
+          format: int64
+        retry_at_ms:
+          type: integer
+          format: int64
+        expire_ms:
+          type: integer
+          format: int64
+        current_name:
+          type: string
+        current_host_until_ms:
+          type: integer
+          format: int64
+    NetworkNameClaimArgs:
+      type: object
+      required: [proof_id, name, outcome]
+      properties:
+        proof_id:
+          type: string
+        name:
+          description: "What the person was shown and pressed on."
+          type: string
+        outcome:
+          type: string
+        reason:
+          type: string
+    NetworkNameClaimResult:
+      type: object
+      required: []
+      properties:
+        error:
+          $ref: "#/components/schemas/NetworkNameError"
+        claim:
+          $ref: "#/components/schemas/NetworkNameClaimView"
+        offer:
+          $ref: "#/components/schemas/NetworkNameOfferResult"
+    NetworkNameClaimIdArgs:
+      type: object
+      required: [claim_id]
+      properties:
+        claim_id:
+          type: string
+    NetworkNameDoneResult:
+      type: object
+      required: []
+      properties:
+        error:
+          $ref: "#/components/schemas/NetworkNameError"
+        case_id:
+          type: string
+    NetworkNameHandOverArgs:
+      type: object
+      required: [claim_id, name, new_name]
+      properties:
+        claim_id:
+          type: string
+        name:
+          description: "The name that goes, as the person saw it."
+          type: string
+        new_name:
+          type: string
+        check_only:
+          type: boolean
+    NetworkNameHandOverResult:
+      type: object
+      required: [network_name]
+      properties:
+        error:
+          $ref: "#/components/schemas/NetworkNameError"
+        network_name:
+          type: string
+        mail_until_ms:
+          type: integer
+          format: int64
+    NetworkNameObjectArgs:
+      type: object
+      required: [claim_id, text, disclosure_version]
+      properties:
+        claim_id:
+          type: string
+        text:
+          type: string
+        links:
+          type: array
+          items:
+            type: string
+        disclosure_version:
+          type: integer
+          format: int64
+    NetworkNameShowHandleArgs:
+      type: object
+      required: [show]
+      properties:
+        show:
+          type: boolean
+    NetworkNameRightsArgs:
+      type: object
+      required: [act_id, name, ground, claimant_name, contact_email, disclosure_version]
+      properties:
+        act_id:
+          type: string
+        name:
+          type: string
+        ground:
+          type: string
+        mark:
+          type: string
+        mark_office:
+          type: string
+        mark_number:
+          type: string
+        text:
+          type: string
+        links:
+          type: array
+          items:
+            type: string
+        claimant_name:
+          type: string
+        represents:
+          type: string
+        contact_email:
+          type: string
+        locale:
+          type: string
+        disclosure_version:
+          type: integer
+          format: int64
+    NetworkNameReportArgs:
+      type: object
+      required: [act_id, name, category, place, disclosure_version]
+      properties:
+        act_id:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+        text:
+          type: string
+        links:
+          type: array
+          items:
+            type: string
+        place:
+          type: string
+        contact_email:
+          type: string
+        locale:
+          type: string
+        disclosure_version:
+          type: integer
+          format: int64
+    NetworkNameCaseArgs:
+      type: object
+      required: [case_id]
+      properties:
+        case_id:
+          type: string
+        case_key:
+          description: "For somebody with no account here, from the link in their mail."
+          type: string
+    NetworkNameCaseEntry:
+      type: object
+      required: [entry_id, time_ms, by, kind]
+      properties:
+        entry_id:
+          type: string
+        time_ms:
+          type: integer
+          format: int64
+        by:
+          type: string
+        kind:
+          type: string
+        text:
+          type: string
+        links:
+          type: array
+          items:
+            type: string
+    NetworkNameDecisionResult:
+      type: object
+      required: [outcome, reason, time_ms]
+      properties:
+        outcome:
+          type: string
+        reason:
+          type: string
+        time_ms:
+          type: integer
+          format: int64
+        move_ms:
+          description: "When the name moves, 0 where it stays or has moved."
+          type: integer
+          format: int64
+    NetworkNameAppealResult:
+      type: object
+      required: [by, time_ms]
+      properties:
+        by:
+          type: string
+        text:
+          type: string
+        time_ms:
+          type: integer
+          format: int64
+        decision:
+          $ref: "#/components/schemas/NetworkNameDecisionResult"
+    NetworkNameCaseView:
+      type: object
+      required: [case_id, kind, name, role, state, create_ms, can_answer, can_extend, extended, can_appeal, can_withdraw]
+      properties:
+        case_id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+        state:
+          type: string
+        ground:
+          type: string
+        mark:
+          type: string
+        mark_office:
+          type: string
+        mark_number:
+          type: string
+        links:
+          type: array
+          items:
+            type: string
+        profile_token:
+          type: string
+        create_ms:
+          type: integer
+          format: int64
+        answer_by_ms:
+          type: integer
+          format: int64
+        decide_by_ms:
+          type: integer
+          format: int64
+        appeal_by_ms:
+          type: integer
+          format: int64
+        can_answer:
+          type: boolean
+        can_extend:
+          type: boolean
+        extended:
+          type: boolean
+        can_appeal:
+          type: boolean
+        can_withdraw:
+          type: boolean
+        take_by_ms:
+          type: integer
+          format: int64
+        can_take:
+          type: boolean
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkNameCaseEntry"
+        decision:
+          $ref: "#/components/schemas/NetworkNameDecisionResult"
+        appeal:
+          $ref: "#/components/schemas/NetworkNameAppealResult"
+    NetworkNameMovedAddress:
+      type: object
+      required: [host, since_ms]
+      properties:
+        host:
+          type: string
+        since_ms:
+          type: integer
+          format: int64
+    NetworkNameMovedAddressesResult:
+      type: object
+      required: [addresses]
+      properties:
+        addresses:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkNameMovedAddress"
+        next:
+          description: "The next page's after, left out on the last."
+          type: string
+    NetworkNameCaseResult:
+      type: object
+      required: []
+      properties:
+        error:
+          $ref: "#/components/schemas/NetworkNameError"
+        case:
+          $ref: "#/components/schemas/NetworkNameCaseView"
+    NetworkNameCaseActArgs:
+      type: object
+      required: [case_id, act, act_id]
+      properties:
+        case_id:
+          type: string
+        case_key:
+          type: string
+        act:
+          description: "Answer, extend, appeal, withdraw or take."
+          type: string
+        act_id:
+          description: "The press's own: sent again it does nothing twice."
+          type: string
+        text:
+          type: string
+        links:
+          type: array
+          items:
+            type: string
+        disclosure_version:
+          type: integer
+          format: int64
     DnsAliasClaimRequest:
       type: object
       required: [name]

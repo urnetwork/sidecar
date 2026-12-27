@@ -227,6 +227,8 @@ type MailVault struct {
 	log           Logger
 	settings      *MailVaultSettings
 	progress      func(erasure *SidecarErasure)
+	// the addresses that came to another network (mail_fill_moved.go), nil for none
+	fillMoved *mailFillMoved
 
 	stateLock sync.Mutex
 	// Each vault path a committed ERASE named, with that erasure's id, read through erasuresThrough of the erasure ref.

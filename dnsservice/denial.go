@@ -101,6 +101,9 @@ func (self *ZoneView) dataTypes(name string, healthy *HealthySet) []uint16 {
 	ownRrset := func(node *zoneNode, rrType uint16) *zoneRrset {
 		return node.rrset(rrType)
 	}
+	if lookup.noMail() {
+		types = append(types, dns.TypeMX)
+	}
 	if lookup.own != nil {
 		add(lookup.own, ownRrset)
 	}
