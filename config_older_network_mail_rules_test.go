@@ -179,4 +179,21 @@ func TestConfigOlderNetworkGoesOnAndItsOwnerTurnsMailRulesOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.standingAcl(afterUpdate, older|sidecar.AuthFeatureMailRules)
+
+	// a public name that stays until it's ended comes to it in the same way: one base, and one request beside the others
+	world.caughtUp(updated)
+	before = tip()
+	if err := sidecar.TurnOnAuthFeatureForTest(world.ctx, memberWriter, sidecar.AuthFeaturePublishUntilEnded, services); !errors.Is(err, sidecar.ErrServiceSettingsSigner) || tip() != before {
+		t.Fatalf("a Member's device: %v", err)
+	}
+	if err := sidecar.TurnOnAuthFeatureForTest(world.ctx, writer, sidecar.AuthFeaturePublishUntilEnded, services); err != nil || tip() != before+1 {
+		t.Fatalf("at %d of %d: %v", tip(), before+1, err)
+	}
+	readers["the device that updated later"] = afterUpdate
+	for name, client := range readers {
+		rows := world.standingAcl(client, older|sidecar.AuthFeatureMailRules|sidecar.AuthFeaturePublishUntilEnded)
+		if kept, rules, requests := testOlderNetworkRulesKept(first, rows); !kept || rules != 2 || requests != 2 {
+			t.Fatalf("%s: the rules from before stand %t, beside %d and %d requests", name, kept, rules, requests)
+		}
+	}
 }
