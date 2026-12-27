@@ -38,7 +38,7 @@ import (
 
 const (
 	testPublicName = "mcp.bringyour.test"
-	testInnerName  = "mcp.testnet.ur.network"
+	testInnerName  = "mcp.testnet.ur.example"
 	testMeasure    = "measurement-of-the-published-image"
 )
 

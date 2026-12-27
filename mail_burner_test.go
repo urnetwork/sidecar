@@ -502,8 +502,8 @@ func TestMailBurnerALabelShadowingAPublishedHostIsSkipped(t *testing.T) {
 }
 
 // No label a burner is given is longer than the default settings' bound, though most of the list's words are: a
-// replying burner's selector, under the longest of them at a network of ur.network, still answers within 512 bytes
-// without EDNS (§15.9.1).
+// replying burner's selector, under the longest of them at a network of a root as long as ur.network, still answers
+// within 512 bytes without EDNS (§15.9.1).
 func TestMailBurnerLabelsLeaveRoomForASelector(t *testing.T) {
 	settings := DefaultMailBurnerSettings()
 	labels, err := NewMailBurnerLabels(&MailBurnerLabelsArgs{
@@ -528,7 +528,7 @@ func TestMailBurnerLabelsLeaveRoomForASelector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := strings.Repeat("a", SmtpDkimSelectorLength) + "._domainkey." + longest + ".k7q2m9abcd.ur.network."
+	owner := strings.Repeat("a", SmtpDkimSelectorLength) + "._domainkey." + longest + ".k7q2m9abcd.ur.example."
 	value := "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(public)
 	answer := new(dns.Msg).SetReply(new(dns.Msg).SetQuestion(owner, dns.TypeTXT))
 	answer.Compress = true

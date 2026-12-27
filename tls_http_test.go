@@ -371,10 +371,10 @@ func TestTlsHttpStripsEverySpellingAServiceReadsAsOneName(t *testing.T) {
 		want []string
 	}{
 		{path: "/maybe", want: []string{"urgent.note", "x.forwarder.name"}},
-		{path: "/open/x", want: []string{"ur.network", "urgent.note", "ur~user", "x.forwarder.name"}},
+		{path: "/open/x", want: []string{"ur.user", "urgent.note", "ur~network", "x.forwarder.name"}},
 	} {
 		request := tlsAudienceTestRequest(t, c.path, "", false)
-		for _, name := range []string{"X.Forwarded.Host", "x.forwarded-proto", "X-Forwarded.Port", "X~Forwarded!For", "Ur.Network", "ur~user",
+		for _, name := range []string{"X.Forwarded.Host", "x.forwarded-proto", "X-Forwarded.Port", "X~Forwarded!For", "Ur.User", "ur~network",
 			"Urgent.Note", "X.Forwarder.Name"} {
 			request.Header[name] = []string{"visitor"}
 		}
