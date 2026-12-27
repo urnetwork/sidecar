@@ -1,0 +1,9 @@
+{
+  "id": "8420236099a15aee437e462acb1ed2e552fa0c7ba178110cf0f038da1762fc12",
+  "go_version": "go1.27.5",
+  "tool_sha256": "c3b1472d881aa6c514da15f7302a320cd122eba2e45afbf8363ac4c4748af88c",
+  "bridge_sum": "h1:kE4pK5KyC6T6/5rTWG0NyVpPhX8Iop3ObIg7otlBOBg=",
+  "byte_count": 43914547,
+  "sha256": "a2a92a67f7ab5fe6580c810442f09554b4d4491d19a1540005c038da7882c045",
+  "index_sha256": "ed141de9babeb9973772d42e12b837fbe5c7b30c7f384aab2a3ee7e81a24b10d"
+}
