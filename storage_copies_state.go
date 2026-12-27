@@ -365,7 +365,7 @@ func (self *storageCopiesRecord) clone() *storageCopiesRecord {
 // Whether this host can keep a full copy: a disk of its own and no store that lives in an app or an enclave.
 func (self *Sidecar) keepsStorageCopies() bool {
 	component := self.storageComponent()
-	if component == nil || !component.holdsStores() || component.appHost {
+	if component == nil || !component.holdsStores() || component.appHost || storagePagesLocal == nil {
 		return false
 	}
 	_, confined := component.fs.(storageIndexerVolume)
@@ -429,7 +429,10 @@ func (self *Sidecar) storageCopiesPass(ctx context.Context) time.Duration {
 			return min(wait, settings.LookInterval)
 		}
 	}
-	return min(self.keepStorageCopy(ctx), settings.LookInterval)
+	if storagePagesLocal == nil {
+		return settings.LookInterval
+	}
+	return min(storagePagesLocal.keepCopy(self, ctx), settings.LookInterval)
 }
 
 // Brings this device's copy up to date where one is due, begins one or takes one away. Answers the wait before the next look.

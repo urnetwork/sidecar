@@ -511,9 +511,9 @@ func (self *Sidecar) storageTakeOverPass(ctx context.Context) (wait time.Duratio
 		}
 		wait = min(wait, next)
 	}
-	if take := record.Take; take != nil {
+	if take := record.Take; take != nil && storagePagesLocal != nil {
 		busy = take.Stage != storageTakeOpen && take.Stage != storageTakeRefused
-		step("the full copy's taking over", func() (time.Duration, error) { return self.stepStorageTake(ctx, take) })
+		step("the full copy's taking over", func() (time.Duration, error) { return storagePagesLocal.stepTake(self, ctx, take) })
 	}
 	if drive := record.Drive; drive != nil {
 		step("the taking over asked here", func() (time.Duration, error) { return self.stepStorageDrive(ctx, drive) })
@@ -758,10 +758,11 @@ func (self *Sidecar) storageTakenOver(take *storageTake) *StorageService {
 	}
 	component.stateLock.Lock()
 	defer component.stateLock.Unlock()
-	if component.service == nil || !component.network || !bytes.Equal(component.directoryGenesis, take.Directory) {
+	if !component.network || !bytes.Equal(component.directoryGenesis, take.Directory) {
 		return nil
 	}
-	return component.service
+	service, _ := component.service.(*StorageService)
+	return service
 }
 
 // While the devices bring what the copy lacks, the store takes it (§11.13's re-seed row). It ends once each has, or after

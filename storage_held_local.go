@@ -27,6 +27,7 @@ var (
 // Package storageengines calls it: a program with no engines carries none of it.
 func LinkStorageService() {
 	storageLocalKeeperOf = newStorageLocalKeeper
+	linkStoragePages()
 }
 
 // See the file header.

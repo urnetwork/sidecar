@@ -196,7 +196,7 @@ func (self *Sidecar) openStorageBackClients(ctx context.Context, exportId Id, se
 	clientCtx, cancel := context.WithCancel(ctx)
 	opened, err := self.openStorageMigrationClients(
 		clientCtx, ref, true, handle, log, initial, identity, genesis, configRepoId, storageBackCopyScope(exportId),
-		&storageImportRecovery{sidecar: self, identity: identity, copied: true},
+		nil, &storageImportRecovery{sidecar: self, identity: identity, copied: true},
 	)
 	if err != nil {
 		cancel()

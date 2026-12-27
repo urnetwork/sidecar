@@ -63,6 +63,7 @@ type storageBackMailbox struct {
 	erasedPaths map[string]bool
 	notes       []*EvsErasure
 	flags       *MailFlagWriter
+	into        *mailMergeEvsDestination
 	// the names of the directories that were listed, by directory
 	held map[string]map[string]bool
 }
@@ -93,7 +94,15 @@ func (self *Sidecar) openStorageBackMailbox(ctx context.Context) (*storageBackMa
 	if mailbox.notes, err = mailbox.erased.refresh(ctx, mailbox.store.Erasures); err != nil {
 		return nil, err
 	}
+	mailbox.into = &mailMergeEvsDestination{
+		repo: mailbox.repo, store: mailbox.store, settings: settings, mergeSettings: DefaultMailMergeSettings(), sidecarId: identity.SidecarId,
+		// no waiting send comes
+		sendsFor: func(signerId Id) bool { return false },
+	}
 	for _, erasure := range mailbox.notes {
+		if erasure.Completion {
+			continue
+		}
 		for _, erasedPath := range mailVaultErasedPaths(erasure.Note) {
 			mailbox.erasedPaths[erasedPath] = true
 		}
@@ -139,15 +148,14 @@ func (self *storageBackMailbox) deposit(ctx context.Context, entry *protocol.Ind
 	if DefaultMailMergeSettings().DepositMaxByteCount < content.Size()+int64(len(tail)) {
 		return errStorageBackLeft
 	}
-	destination := &mailMergeEvsDestination{repo: self.repo, store: self.store}
-	return destination.Deposit(ctx, BlobConcat(content, bytes.NewReader(tail)))
+	return self.into.Deposit(ctx, BlobConcat(content, bytes.NewReader(tail)))
 }
 
 // An export's mailbox as the merge reads it: see the file header.
 type storageBackMailSource struct {
 	MailMergeSource
 	into *storageBackMailbox
-	// nothing of a message is read, since it is only counted
+	// no message is read, since they are only counted
 	dry bool
 }
 
@@ -177,7 +185,7 @@ func (self *storageBackMailSource) ReadBlob(ctx context.Context, filePath string
 	if !self.comes(filePath) {
 		return nil, 0, ErrEvsPathAbsent
 	}
-	if self.dry {
+	if self.dry && strings.HasPrefix(filePath, mailMessageFamily+"/") {
 		return BlobOf(nil), 0, nil
 	}
 	return self.MailMergeSource.ReadBlob(ctx, filePath, maxByteCount)
@@ -203,15 +211,12 @@ func (self *storageBackMailSource) Erasures(ctx context.Context, afterVersion ui
 	return append(slices.Clone(erasures), self.into.notes...), nil
 }
 
-// A merge's destination that is only counted against.
+// The mailbox as a merge's destination that is only counted against.
 type storageBackMailCount struct {
+	*mailMergeEvsDestination
 	into      *storageBackMailbox
 	count     int64
 	byteCount int64
-}
-
-func (self *storageBackMailCount) List(ctx context.Context, directory string) ([]string, error) {
-	return self.into.store.List(ctx, directory)
 }
 
 // The size is the row's: the message itself wasn't read.
@@ -233,18 +238,14 @@ func (self *storageBackMailCount) Deposit(ctx context.Context, plaintext BlobSou
 	return nil
 }
 
-func (self *storageBackMailCount) Create(ctx context.Context, filePath string, content []byte) (bool, error) {
+func (self *storageBackMailCount) Create(ctx context.Context, filePath string, content BlobSource) (bool, error) {
 	held, err := self.into.holds(ctx, filePath)
 	if err != nil || held {
 		return false, err
 	}
 	self.count += 1
-	self.byteCount += int64(len(content))
+	self.byteCount += content.Size()
 	return true, nil
-}
-
-func (self *storageBackMailCount) CreateOnce(ctx context.Context, filePath string, content BlobSource) (bool, error) {
-	return false, nil
 }
 
 func (self *storageBackMailCount) AppendFlags(ctx context.Context, month MailYearMonth, records [][]byte) (int, error) {
@@ -253,8 +254,10 @@ func (self *storageBackMailCount) AppendFlags(ctx context.Context, month MailYea
 
 // What of source isn't in the mailbox, and how much source has that isn't erased.
 func (self *storageBackMailbox) count(ctx context.Context, source MailMergeSource) (*storageBackCount, error) {
-	counted := &storageBackMailCount{into: self}
-	result, err := MailMerge(ctx, &MailMergeArgs{Source: &storageBackMailSource{MailMergeSource: source, into: self, dry: true}, Destination: counted})
+	counted := &storageBackMailCount{mailMergeEvsDestination: self.into, into: self}
+	result, err := MailMerge(ctx, &MailMergeArgs{
+		Source: &storageBackMailSource{MailMergeSource: source, into: self, dry: true}, Destination: counted, LeaveBehind: true,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -290,11 +293,15 @@ func (self *storageBackMailbox) eachErased(ctx context.Context, source MailMerge
 	if _, err := before.refresh(ctx, source.Erasures); err != nil {
 		return err
 	}
-	months, err := mailMergeMonths(ctx, source)
-	if err != nil {
+	months, err := source.List(ctx, mailIndexFamily)
+	if err != nil && !storageBackAbsent(err) {
 		return err
 	}
-	for _, month := range months {
+	for _, name := range months {
+		month, ok := ParseMailYearMonth(name)
+		if !ok {
+			continue
+		}
 		if err := mailMergeRows(ctx, source, month, func(entry *protocol.IndexEntry, id Id) error {
 			_, wasErased := before.erased(id)
 			if _, isErased := self.erased.erased(id); !isErased || wasErased {
@@ -305,7 +312,7 @@ func (self *storageBackMailbox) eachErased(ctx context.Context, source MailMerge
 			return err
 		}
 	}
-	return mailMergeFamily(ctx, source, mailVaultFamily, func(filePath string) error {
+	return storageBackMailFiles(ctx, source, mailVaultFamily, func(filePath string) error {
 		if !self.erasedPaths[filePath] {
 			return ctx.Err()
 		}
@@ -313,15 +320,43 @@ func (self *storageBackMailbox) eachErased(ctx context.Context, source MailMerge
 	})
 }
 
-// Brings source's messages and logins that aren't erased.
-func (self *storageBackMailbox) bring(ctx context.Context, source MailMergeSource, beganMs int64) error {
-	_, err := MailMerge(ctx, &MailMergeArgs{
-		Source: &storageBackMailSource{MailMergeSource: source, into: self},
-		Destination: &mailMergeEvsDestination{
-			repo: self.repo, store: self.store, settings: DefaultMailStoreSettings(),
-			merge: &StorageMergeArgs{Destination: self.repo, BeganMillis: beganMs},
-		},
+// Visits the path of every file under directory's own directories, one's names held at a time.
+func storageBackMailFiles(ctx context.Context, source interface {
+	List(ctx context.Context, directory string) ([]string, error)
+}, directory string, visit func(filePath string) error) error {
+	shards, err := source.List(ctx, directory)
+	if err != nil && !storageBackAbsent(err) {
+		return err
+	}
+	for _, shard := range shards {
+		names, err := source.List(ctx, directory+"/"+shard)
+		if err != nil && !storageBackAbsent(err) {
+			return err
+		}
+		for _, name := range names {
+			if err := visit(directory + "/" + shard + "/" + name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// The mailbox repo of an export, read.
+func newStorageBackMailSource(repo *EvsRepo) MailMergeSource {
+	store := newMailEvsStore(repo, nil, DefaultMailStoreSettings())
+	store.vaultReader = mailVaultReaderMerge
+	return &mailMergeEvsSource{mailEvsStore: store, deposits: &mailIngestEvsRepo{repo: repo}}
+}
+
+// Brings source's messages and logins that aren't erased. errStorageBackLeft where some can't come.
+func (self *storageBackMailbox) bring(ctx context.Context, source MailMergeSource) error {
+	result, err := MailMerge(ctx, &MailMergeArgs{
+		Source: &storageBackMailSource{MailMergeSource: source, into: self}, Destination: self.into, LeaveBehind: true,
 	})
+	if err == nil && result.Behind != 0 {
+		return errStorageBackLeft
+	}
 	return err
 }
 
@@ -500,7 +535,7 @@ func (self *storageBackMailbox) eachMessage(ctx context.Context, messages []*sto
 		month := MailYearMonthOf(message.row.GetTime())
 		if !months[month] {
 			months[month] = true
-			if err := mailMergeFamily(ctx, self.store, mailMessageFamily+"/"+month.String(), func(filePath string) error {
+			if err := storageBackMailFiles(ctx, self.store, mailMessageFamily+"/"+month.String(), func(filePath string) error {
 				if id, ok := parseMailVaultEntryName(path.Base(filePath)); ok {
 					tails[hex.EncodeToString(id[len(id)-storageBackMailTailCount/2:])] = true
 				}

@@ -364,7 +364,7 @@ func (self *storageBackCompare) mailParts(ctx context.Context, part *storageBack
 		part.State, part.Stayed = StorageBringBackClosed, StorageStaysOtherMember
 		return []*storageBackPart{part}, nil
 	}
-	count, err := mailbox.count(ctx, newMailEvsStore(self.source.repo(*part.SourceId), nil, DefaultMailStoreSettings()))
+	count, err := mailbox.count(ctx, newStorageBackMailSource(self.source.repo(*part.SourceId)))
 	if err != nil {
 		if ctx.Err() == nil && storageBackShut(err) {
 			part.State = StorageBringBackClosed

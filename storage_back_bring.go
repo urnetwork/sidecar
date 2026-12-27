@@ -225,11 +225,11 @@ func (self *storageBackBringing) part(ctx context.Context, key string) error {
 			}
 			return mailbox.bringMessages(ctx, self.takeout.files, messages, state, compare.client.args.Store, told)
 		}
-		source := newMailEvsStore(self.source.repo(*part.SourceId), nil, DefaultMailStoreSettings())
+		source := newStorageBackMailSource(self.source.repo(*part.SourceId))
 		if part.Erased {
 			return mailbox.bringErased(ctx, source)
 		}
-		return mailbox.bring(ctx, source, part.BeganMs)
+		return mailbox.bring(ctx, source)
 	case storageBackWayLogins:
 		logins, err := storageBackLogins(self.takeout.files, part.Folder)
 		if err != nil {
@@ -243,7 +243,10 @@ func (self *storageBackBringing) part(ctx context.Context, key string) error {
 // The picked export, opened from this device's disk.
 func (self *Sidecar) openStorageBackSource(ctx context.Context, record *storageBackRecord) (*storageBackSource, error) {
 	if record.Own {
-		return self.openStorageBackCopy(ctx, record)
+		if storagePagesLocal == nil {
+			return nil, errStorageNoEngines
+		}
+		return storagePagesLocal.openExport(self, ctx, record)
 	}
 	identity := self.currentIdentity()
 	restored, err := self.storageBackRestored(record)

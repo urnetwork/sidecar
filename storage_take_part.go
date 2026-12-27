@@ -62,7 +62,7 @@ func (self *Sidecar) followStoreTakenOver(ctx context.Context, settings *Sidecar
 		candidate.HolderId, candidate.head, candidate.networkId = identity.SidecarId, take.Head.pin(), *networkId
 		candidate.Verified, candidate.Admitted = true, true
 		candidate.joiningSidecarId, candidate.joiningKeySha256 = identity.SidecarId, sha256.Sum256(identity.IdentityPublicKey)
-		return self.startStorageJoinTransition(ctx, candidate, follower)
+		return self.startStorageJoinTransition(ctx, candidate, follower, nil)
 	}
 	asked := (*Id)(nil)
 	if record.Drive != nil && record.Drive.Stage == storageDriveAsked && bytes.Equal(record.Drive.Ask.GenesisSha256, inUse.GenesisSha256) {
@@ -116,7 +116,7 @@ func (self *Sidecar) followStoreTakenOver(ctx context.Context, settings *Sidecar
 		}
 		self.log.Infof("[storage]the network's storage goes on at another device, which has this device's log")
 		self.storageCopies().signal()
-		return self.startStorageJoinTransition(ctx, candidate, follower)
+		return self.startStorageJoinTransition(ctx, candidate, follower, nil)
 	}
 	return false
 }

@@ -457,7 +457,10 @@ func (self *Sidecar) checkStorageBack(ctx context.Context, picked StorageFolder,
 			if zips != nil {
 				folder = zips
 			}
-			return self.checkStorageBackExport(ctx, folder)
+			if storagePagesLocal == nil {
+				return errStorageNoEngines
+			}
+			return storagePagesLocal.checkExport(self, ctx, folder)
 		}
 		allByteCount := int64(0)
 		for _, byteCount := range takeout.sizes {
