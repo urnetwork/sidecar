@@ -153,13 +153,18 @@ type ComputePurchaseAnswer struct {
 	Allowed bool
 	// Every limit the purchase would pass, the network's first.
 	Breaches []*ComputeLimitBreach
+	// Why sales are closed to it, where they are (ComputeX402Check): no limit was read then.
+	Refusal ComputeCheckoutRefusal
 }
 
-// The refusal code the routes answer for a refused purchase: balance_cap where the cap stands in the way, else
+// The refusal code the routes answer for a refused purchase: Refusal's where sales are closed, balance_cap where the cap stands in the way, else
 // daily_limit; "" for an allowed one.
 func (self *ComputePurchaseAnswer) Code() string {
 	if self.Allowed {
 		return ""
+	}
+	if self.Refusal != "" {
+		return string(self.Refusal)
 	}
 	for _, breach := range self.Breaches {
 		if breach.Reason == ComputeLimitBalanceCap {

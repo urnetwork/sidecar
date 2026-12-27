@@ -217,6 +217,8 @@ func urComputeRefusalFix(code string) string {
 		return "the server failed: try again later"
 	case "sales_closed":
 		return "Credit isn't on sale right now."
+	case "agent_sales_closed":
+		return "Agents and other programs can't buy credit yet: for now it pays only for web search, whose terms a person has to accept. A person can buy it with ur compute buy"
 	case "own_storage":
 		return "this network's settings and files are kept on your own devices, and a plan needs them with URnetwork. Whether they can move there: ur storage migrate"
 	case "code_unknown":

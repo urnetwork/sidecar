@@ -22,6 +22,8 @@ type ComputeCheckoutRefusal string
 const (
 	// Credits are not sold yet: nothing the network may use can spend them (Q-BAL-13).
 	ComputeCheckoutRefusalSalesClosed ComputeCheckoutRefusal = "sales_closed"
+	// Credit is sold to people and not by x402: only web search can spend it, and its terms take a person.
+	ComputeCheckoutRefusalAgentSalesClosed ComputeCheckoutRefusal = "agent_sales_closed"
 	// The purchase would pass the $10,000 cap (§9.11).
 	ComputeCheckoutRefusalBalanceCap ComputeCheckoutRefusal = "balance_cap"
 	// The purchase would pass a day's load, a new account's limits among them (§9.11).
