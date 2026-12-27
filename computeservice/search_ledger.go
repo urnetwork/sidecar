@@ -93,6 +93,8 @@ type ComputeSearchPurged struct {
 // The ledger's search calls. See the file header.
 type ComputeSearchLedger interface {
 	ClauseAccepted(ctx context.Context, networkId sidecar.Id) (bool, error)
+	// Whether this build publishes the clause, so an Owner or Admin can accept it.
+	ClausePublished() bool
 	SearchCap(ctx context.Context, networkId sidecar.Id) (int64, error)
 	SearchCount(ctx context.Context, networkId sidecar.Id, since time.Time) (int64, error)
 	Hold(ctx context.Context, request *ComputeSearchHoldRequest) (*ComputeSearchHoldAnswer, error)
@@ -120,6 +122,11 @@ func NewComputeSearchLedger(env operator.Env, settings *model.ComputeLedgerSetti
 // acceptance the broker cannot read.
 func (self *envComputeSearchLedger) ClauseAccepted(ctx context.Context, networkId sidecar.Id) (bool, error) {
 	return controller.ComputeSearchClauseAccepted(self.env, ctx, networkId)
+}
+
+// See ComputeSearchLedger.
+func (self *envComputeSearchLedger) ClausePublished() bool {
+	return model.ComputeTermsWebSearchClause() != nil
 }
 
 // See ComputeSearchLedger.

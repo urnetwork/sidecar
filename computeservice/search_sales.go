@@ -1,6 +1,9 @@
 // Whether a network can spend credit on web search now (C§21.9; DESIGN-COMPUTE §9.5, Q-BAL-13), by the checks an
 // authorization passes before its claim (search_admit.go): the admissions' store, the signer, the signed policy's search
-// line, the catalog's price, and what the network's rules, its accepted clause and one of its devices' allow.
+// line, the catalog's price, and what the network's rules and one of its devices' allow. That the network hasn't accepted
+// the web search clause closes nothing while the clause is published: an Owner or Admin accepts it with the first search,
+// and on a day when web search alone is open no network could buy the credit for that search otherwise. A network that
+// isn't made yet has never accepted one.
 
 package computeservice
 
@@ -54,7 +57,7 @@ func computeSearchSales(question *computeSalesQuestion) computeSalesVerdict {
 	}
 	for caller := range question.callers {
 		_, _, refusal = admission.checkCaller(question.ctx, caller, engine.clock.Now())
-		if refusal == nil {
+		if refusal == nil || refusal.Reason == ComputeSearchOffReasonClause && admission.ledger().ClausePublished() {
 			return computeSalesOpenUntil(until)
 		}
 		if refusal.Reason != ComputeSearchOffReasonQuery {
