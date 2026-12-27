@@ -109,6 +109,7 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_DISCLOSURE_ACK, number: 0x1809},
 		{signedType: SignedType_SIGNED_ENCLAVE_SETUP, number: 0x180A},
 		{signedType: SignedType_SIGNED_HUMAN_INPUT, number: 0x180C},
+		{signedType: SignedType_SIGNED_ENCLAVE_STORE_REOPEN, number: 0x180D},
 
 		{signedType: SignedType_SIGNED_BRIDGE_BLOCK, number: 0x1901},
 		{signedType: SignedType_SIGNED_BRIDGE_ADDRESS, number: 0x1902},

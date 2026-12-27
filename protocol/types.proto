@@ -36,6 +36,10 @@ enum MessageType {
                                               // enclave asking a device of its sponsor (owner decision 1593)
   STORAGE_COPY = 0x140D; STORAGE_COPY_RESULT = 0x140E; // §11.13; peer RPC between a network's own devices about the full
                                               // copies of its storage; JSON bodies (storage_copy_peer.go)
+  ENCLAVE_STORE_LOOK = 0x140F; ENCLAVE_STORE_LOOK_RESULT = 0x1410; // owner decision 1620; peer RPC, the device that
+                                              // restarted the enclave that keeps the storage reading the log on its disk
+  ENCLAVE_STORE_OPEN = 0x1411; ENCLAVE_STORE_OPEN_RESULT = 0x1412; // owner decision 1620; peer RPC, that device
+                                              // opening the disk again
   TLS_EDGE_OPEN = 0x1501; TLS_HINT = 0x1502;  // §13; StreamOpen metadata; push tls
   TLS_CHARGE_BIND = 0x1503; TLS_CHARGE_BIND_RESULT = 0x1504; // §13.7; RPC listener to tlsedge (owner decision 812)
   SMTP_PREAMBLE = 0x1601; SMTP_PREAMBLE_RESULT = 0x1602; SMTP_OUTCOME = 0x1603; // §14; stream to smtpedge

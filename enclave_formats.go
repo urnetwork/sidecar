@@ -153,6 +153,8 @@ type EnclaveBootstrapArgs struct {
 	// An enclave in the person's own cloud: EnclaveProviderGcp or EnclaveProviderAws, BrokerUrl empty (§11.7's steps in
 	// the person's own cloud).
 	Cloud string
+	// The start of an indexer enclave whose disk holds the network's storage already (enclave_store_reopen.go).
+	ReopensStore bool
 }
 
 // A new enclave's id: 16 random bytes, not a ULID, so it orders nothing and says nothing of when it was made.
@@ -197,6 +199,7 @@ func NewEnclaveBootstrap(args *EnclaveBootstrapArgs, settings *EnclaveFormatSett
 		BrokerUrl:         args.BrokerUrl,
 		SidecarId:         args.SidecarId.Bytes(),
 		Cloud:             args.Cloud,
+		ReopensStore:      args.ReopensStore,
 	}
 	if err := enclaveBootstrapCheck(bootstrap, settings); err != nil {
 		return nil, err
@@ -264,6 +267,10 @@ func enclaveBootstrapCheck(bootstrap *protocol.EnclaveBootstrap, settings *Encla
 		return fmt.Errorf("%w: payload_root_sha256", ErrEnclaveBootstrapInvalid)
 	case settings.BrokerUrlMaxByteCount < len(bootstrap.GetBrokerUrl()):
 		return fmt.Errorf("%w: broker_url of %d bytes", ErrEnclaveBootstrapInvalid, len(bootstrap.GetBrokerUrl()))
+	case bootstrap.GetReopensStore() && (bootstrap.GetCloud() == "" || bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER ||
+		bootstrap.GetIncarnation() < 2):
+		// the first start of an enclave has no disk that holds anything, and a broker's enclave none of the person's
+		return fmt.Errorf("%w: reopens_store", ErrEnclaveBootstrapInvalid)
 	}
 	if bootstrap.GetCloud() != "" {
 		// the person's own cloud: no broker takes part, so a broker url would name one the device never chose
