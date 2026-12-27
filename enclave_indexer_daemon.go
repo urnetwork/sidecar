@@ -148,6 +148,11 @@ func (self *Sidecar) StartEnclaveIndexer(ctx context.Context, joined *EnclaveGue
 		removeGate()
 		return nil, err
 	}
+	// before the host can listen; a gate that stands already is kept
+	removeGate := self.installGate(&enclaveIndexerListenGate{host: host}, true)
+	if removeGate == nil {
+		removeGate = func() {}
+	}
 	remove, err := self.AddComponent(host)
 	if err != nil {
 		host.Close()
