@@ -121,6 +121,9 @@ func enclaveEgressReportOf(said *protocol.EnclaveEgressNow) *EnclaveEgressReport
 	return report
 }
 
+// The prefix of a choice that names an exit tag.
+const enclaveEgressTagPrefix = "tag:"
+
 // The sidecar or the tag that a state's exit names.
 func enclaveEgressExitId(exit string) (Id, bool) {
 	kind, text, ok := strings.Cut(exit, ":")

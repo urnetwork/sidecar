@@ -3,20 +3,37 @@
 package sidecar
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// A synthetic enclaves line, its one image expiring at expiresMs.
-func testEnclavePolicyLineUntil(expiresMs int64) string {
-	return `{"cathedral": {"host": "host-test-1", "amd_chip_id": "` + testAttestMeasured("chip", 32) + `", "images": [{"version": "1.4.0", "sha256": "` +
-		testAttestMeasured("image", 32) + `", "expires_ms": ` + strconv.FormatInt(expiresMs, 10) + `}]}}`
+// The name of an optional line that only these tests read.
+const testAttestOptionalLineName = "test_offer"
+
+// Has this build read an optional line, {"open": true}, until the test ends. This release reads none of its own.
+func testAttestOptionalReader(t *testing.T) (read func(policy *ComputePolicy) bool) {
+	t.Helper()
+	readers := computePolicyOptionalReaders
+	t.Cleanup(func() { computePolicyOptionalReaders = readers })
+	opened := map[*ComputePolicy]bool{}
+	computePolicyOptionalReaders = map[string]*computePolicyOptionalReader{testAttestOptionalLineName: {
+		refusedWithout: "what the tests offer",
+		read: func(policy *ComputePolicy, raw json.RawMessage, settings *AttestSettings) error {
+			line := struct {
+				Open bool `json:"open"`
+			}{}
+			if err := json.Unmarshal(raw, &line); err != nil || !line.Open {
+				return computePolicyFormatError("%s does not open", testAttestOptionalLineName)
+			}
+			opened[policy] = true
+			return nil
+		},
+	}}
+	return func(policy *ComputePolicy) bool { return opened[policy] }
 }
 
 // The vector policy with an optional member.
@@ -91,83 +108,40 @@ func TestComputePolicyOptionalReadersOnlyOffer(t *testing.T) {
 	}
 }
 
-// The enclaves line pins the host, the chip and the first image that hasn't expired; with no line, one that doesn't
-// read, a revoked chip or no image left, there are no pins, and the policy's other lines still stand.
-func TestComputePolicyEnclavePins(t *testing.T) {
-	line := testEnclavePolicyLineUntil(testAttestNow.Add(time.Hour).UnixMilli())
-	policy, err := testAttestVerifyDocument(t, testAttestPolicyOptional(t, `{"enclaves": `+line+`}`))
+// A line that this build reads takes effect, and one that its reader refuses leaves the policy without it: the device
+// names it among those it ignored, and the policy's other lines still stand.
+func TestComputePolicyReadsItsOptionalLine(t *testing.T) {
+	read := testAttestOptionalReader(t)
+	policy, err := testAttestVerifyDocument(t, testAttestPolicyOptional(t, `{"later_line": {}, "`+testAttestOptionalLineName+`": {"open": true}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pins, err := policy.EnclavePins(EnclaveProviderCathedral, testAttestNow)
-	if err != nil || pins.Host != "host-test-1" || pins.AmdChipId != testAttestMeasured("chip", 32) || pins.Image.Version != "1.4.0" {
-		t.Fatalf("%+v, %v", pins, err)
+	if !read(policy) || !slices.Equal(policy.IgnoredOptionalLines(), []string{"later_line"}) {
+		t.Errorf("read %t, ignored %q", read(policy), policy.IgnoredOptionalLines())
 	}
-	if root, err := pins.Image.PayloadRoot(); err != nil || hex.EncodeToString(root[:]) != testAttestMeasured("image", 32) {
-		t.Errorf("the payload root %x, %v", root, err)
-	}
-	if len(policy.IgnoredOptionalLines()) != 0 {
-		t.Errorf("ignored %q", policy.IgnoredOptionalLines())
-	}
-	for name, provider := range map[string]string{"another provider": "hippius", "no provider": ""} {
-		if _, err := policy.EnclavePins(provider, testAttestNow); !errors.Is(err, ErrEnclavePinsAbsent) {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	if _, err := policy.EnclavePins(EnclaveProviderCathedral, testAttestNow.Add(time.Hour)); !errors.Is(err, ErrEnclavePinsAbsent) {
-		t.Errorf("an expired image: %v", err)
-	}
-	policy.Revoked.Chips = append(policy.Revoked.Chips, &ComputePolicyChip{Kind: ComputePolicyChipAmdChipId, Id: testAttestMeasured("chip", 32)})
-	if _, err := policy.EnclavePins(EnclaveProviderCathedral, testAttestNow); !errors.Is(err, ErrEnclavePinsAbsent) {
-		t.Errorf("a revoked chip: %v", err)
-	}
-
-	later, err := testAttestVerifyDocument(t, testAttestPolicyOptional(t, `{"enclaves": {"later_provider": {"any": 1}, "cathedral": `+
-		strings.TrimSuffix(strings.TrimPrefix(line, `{"cathedral": `), "}")+`}}`))
+	broken, err := testAttestVerifyDocument(t, testAttestPolicyOptional(t, `{"`+testAttestOptionalLineName+`": {"open": false}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := later.EnclavePins(EnclaveProviderCathedral, testAttestNow); err != nil {
-		t.Errorf("beside a provider this build doesn't know: %v", err)
-	}
-
-	for name, broken := range map[string]string{
-		"not an object":     `[]`,
-		"an unknown member": strings.Replace(line, `"host"`, `"region": "x", "host"`, 1),
-		"another case":      strings.Replace(line, `"host"`, `"Host"`, 1),
-		"no host":           strings.Replace(line, `"host-test-1"`, `""`, 1),
-		"no chip":           strings.Replace(line, testAttestMeasured("chip", 32), "", 1),
-		"a short digest":    strings.Replace(line, testAttestMeasured("image", 32), "cd", 1),
-		"no version":        strings.Replace(line, `"1.4.0"`, `""`, 1),
-		"no expiry":         testEnclavePolicyLineUntil(0),
-	} {
-		policy, err := testAttestVerifyDocument(t, testAttestPolicyOptional(t, `{"enclaves": `+broken+`}`))
-		if err != nil {
-			t.Errorf("%s: the policy is refused: %v", name, err)
-			continue
-		}
-		if _, err := policy.EnclavePins(EnclaveProviderCathedral, testAttestNow); !errors.Is(err, ErrEnclavePinsAbsent) {
-			t.Errorf("%s: %v", name, err)
-		}
-		if !slices.Equal(policy.IgnoredOptionalLines(), []string{"enclaves"}) {
-			t.Errorf("%s: ignored %q", name, policy.IgnoredOptionalLines())
-		}
+	if read(broken) || !slices.Equal(broken.IgnoredOptionalLines(), []string{testAttestOptionalLineName}) {
+		t.Errorf("read %t, ignored %q", read(broken), broken.IgnoredOptionalLines())
 	}
 }
 
 // The pipeline puts, keeps and removes an optional line by its name, and signs none that this release has no reader for
 // or whose reader refuses it, in a build and in a document made elsewhere.
 func TestPolicyBuilderSignsOnlyOptionalLinesItReads(t *testing.T) {
+	read := testAttestOptionalReader(t)
 	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
-	line := testEnclavePolicyLineUntil(testAttestNow.Add(time.Hour).UnixMilli())
+	line := `{"open": true}`
 	changes := testAttestFirstChanges()
-	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(line)}
+	changes.Optional = ComputePolicyOptionalLines{testAttestOptionalLineName: json.RawMessage(line)}
 	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.Policy.EnclavePins(EnclaveProviderCathedral, testAttestNow); err != nil {
-		t.Error(err)
+	if !read(first.Policy) {
+		t.Error("the built policy's line isn't read")
 	}
 	if _, err := builder.CheckSignable(first.Document); err != nil {
 		t.Errorf("the document isn't signable: %v", err)
@@ -176,18 +150,18 @@ func TestPolicyBuilderSignsOnlyOptionalLinesItReads(t *testing.T) {
 	if err != nil || len(kept.Policy.Optional) != 1 {
 		t.Fatalf("a reissue: %v", err)
 	}
-	removed, err := builder.Build(&ComputePolicyBuildArgs{Previous: kept.Policy, Changes: &ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Optional: []string{EnclavePolicyLineName}}}})
+	removed, err := builder.Build(&ComputePolicyBuildArgs{Previous: kept.Policy, Changes: &ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Optional: []string{testAttestOptionalLineName}}}})
 	if err != nil || len(removed.Policy.Optional) != 0 {
 		t.Fatalf("a removal: %v", err)
 	}
-	if _, err := removed.Policy.EnclavePins(EnclaveProviderCathedral, testAttestNow); !errors.Is(err, ErrEnclavePinsAbsent) {
-		t.Errorf("after the removal: %v", err)
+	if read(removed.Policy) {
+		t.Error("read after its removal")
 	}
-	_, err = builder.Build(&ComputePolicyBuildArgs{Previous: removed.Policy, Changes: &ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Optional: []string{EnclavePolicyLineName}}}})
+	_, err = builder.Build(&ComputePolicyBuildArgs{Previous: removed.Policy, Changes: &ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Optional: []string{testAttestOptionalLineName}}}})
 	testAttestWantBuildRefused(t, "a removal of what isn't there", err, errComputePolicyBuildChange)
 	_, err = builder.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: &ComputePolicyChangeSet{
-		Optional: ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(line)},
-		Remove:   &ComputePolicyRemovals{Optional: []string{EnclavePolicyLineName}},
+		Optional: ComputePolicyOptionalLines{testAttestOptionalLineName: json.RawMessage(line)},
+		Remove:   &ComputePolicyRemovals{Optional: []string{testAttestOptionalLineName}},
 	}})
 	testAttestWantBuildRefused(t, "put and removed", err, errComputePolicyBuildChange)
 
@@ -196,7 +170,7 @@ func TestPolicyBuilderSignsOnlyOptionalLinesItReads(t *testing.T) {
 		reason   error
 	}{
 		"a line with no reader":     {optional: ComputePolicyOptionalLines{"later_line": json.RawMessage(`{}`)}, reason: errComputePolicyBuildOptional},
-		"a line its reader refuses": {optional: ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(`{"cathedral": {}}`)}, reason: errComputePolicyBuildFormat},
+		"a line its reader refuses": {optional: ComputePolicyOptionalLines{testAttestOptionalLineName: json.RawMessage(`{}`)}, reason: errComputePolicyBuildFormat},
 	} {
 		changes := testAttestFirstChanges()
 		changes.Optional = test.optional
@@ -278,7 +252,7 @@ func TestPolicyBuilderProductionReleaseStatesEveryAudit(t *testing.T) {
 	}
 
 	changes := testAttestReleaseChanges()
-	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(testEnclavePolicyLineUntil(testAttestNow.Add(time.Hour).UnixMilli()))}
+	changes.Enclaves = json.RawMessage(testEnclavePolicyLineUntil(testAttestNow.Add(time.Hour).UnixMilli()))
 	built, err := legacy.Build(&ComputePolicyBuildArgs{Changes: changes})
 	if err != nil {
 		t.Fatal(err)

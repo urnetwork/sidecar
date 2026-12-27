@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An installation that one of the person's devices opens in their agents' enclave: one stream over the connection that
 // admitted the enclave, on which the device asks and the enclave answers in turn. The stream's end closes the
@@ -272,8 +272,8 @@ type templateRoomRemote struct {
 var _ ProgramTemplateInstaller = (*templateRoomRemote)(nil)
 
 // Opens the installation in the room of the enclave that the runner names.
-func (self *enclaveRoomHost) openRemoteTemplateInstall(ctx context.Context, target ProgramTemplateCheckout, runner *templateRunner) (ProgramTemplateInstaller, error) {
-	link, clientId, err := self.RoomPeer(ctx, runner.target)
+func (self *templateRoomProvider) openRemoteTemplateInstall(ctx context.Context, target ProgramTemplateCheckout, runner *templateRunner) (ProgramTemplateInstaller, error) {
+	link, clientId, err := self.peer(ctx, runner.target)
 	if err != nil {
 		return nil, err
 	}

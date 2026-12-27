@@ -4,7 +4,8 @@
 // directory there, removed as it closes. A run's agent has one of its own that holds its tree alone, and the checks go
 // on in a new one after each of its attempts, since its commands are root's there and can write to any that stands:
 //
-//	bin     the release's pinned commands, first on every check's PATH and on nothing else's
+//	bin     the commands an archive pins, first on every check's PATH and on nothing else's. A tool of the enclave's
+//	        image comes before them, from its own folder under tools
 //	tools   the artifacts they come from, unpacked by the daemon, never by the container
 //	tree    the checkout an agent works in and an install's files are read back from
 //	check   a copy of one tree for one check, gone with it, so nothing a check writes is a change of the repository's
@@ -43,6 +44,10 @@ type programTemplateSandbox struct {
 	made       bool
 	closed     bool
 	checks     int
+	// The folders under the root that hold a tool of the enclave's image each, and of these the last check's, what it
+	// needs first (program_template_native_image.go).
+	imaged  []string
+	checked []string
 
 	// guards rooms and seeded, and the making of the directory where rooms are opened at the same time
 	roomLock sync.Mutex
@@ -89,6 +94,7 @@ func (self *programTemplateSandbox) renew(ctx context.Context) error {
 		return err
 	}
 	self.root, self.made, self.seeded = templateSandboxRoot(self.settings), false, false
+	self.imaged, self.checked = nil, nil
 	return nil
 }
 
@@ -113,7 +119,7 @@ func (self *programTemplateSandbox) exec(ctx context.Context, command *programTe
 	}
 	searchPath := self.searchPath
 	if command.check {
-		searchPath = path.Join(self.root, "bin") + ":" + searchPath
+		searchPath = self.checkSearchPath()
 	}
 	env := []string{"PATH=" + searchPath, "HOME=" + path.Join(self.root, "home"), "TMPDIR=" + path.Join(self.root, "tmp")}
 	for _, name := range slices.Sorted(maps.Keys(command.env)) {

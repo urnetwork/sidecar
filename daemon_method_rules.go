@@ -489,8 +489,6 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"enclave.kept":                      methodPlain,
 	"enclave.kept_by_indexer":           methodPlain,
 	"enclave.kept_end":                  methodAsksAncestry | methodConfirm,
-	"enclave.key":                       methodAsksAncestry | methodConfirm,
-	"enclave.key_wanted":                methodAsksAncestry | methodConfirm,
 	"enclave.launch":                    methodAsksAncestry | methodConfirm,
 	"enclave.launch_plan":               methodAsksAncestry | methodPersonOnly,
 	"enclave.list":                      methodPlain,

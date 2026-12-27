@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Reconcile only the branch observed on the trusted git pipe. Staging
 // needs no credentials. All external effects stay inside kind 26.

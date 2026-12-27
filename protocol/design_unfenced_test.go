@@ -74,10 +74,6 @@ message HeadCheckResult {
 // plan-SOCK-ksock-rotation #2's K_sock file, which the owner's answer gives with its numbers, and what its newest
 // rotation covered, which outlives the overlap so that no later head rotates again for the same departure.
 message SocketKeyFile { bytes current_key = 1; bytes previous_key = 2; int64 rotated_at_ms = 3; uint64 covered_n = 4; int64 covered_ms = 5; }
-// Whether the members' Go apps join the network (CO-201; DESIGN-COMPUTE.md §58.6).
-enum GoAppsMode { GO_APPS_MODE_UNSPECIFIED = 0; GO_APPS_MODE_ON = 1; GO_APPS_MODE_OFF = 2; }
-// Whether two devices of the network reach each other directly (owner decision 296; D-BRIDGE-5; §17.5).
-enum DirectLinksMode { DIRECT_LINKS_MODE_UNSPECIFIED = 0; DIRECT_LINKS_MODE_ON = 1; DIRECT_LINKS_MODE_OFF = 2; }
 // plan-TEAM-config-head-format #1's fold records, which the owner's answer gives with their numbers.
 message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kind = 4; bytes body = 5; }
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
@@ -1274,12 +1270,7 @@ var testFenceAdditions = []struct {
 	{message: "RecoveryBindingRow", field: testFenceField{name: "kept_at", number: 5, typeName: "uint64"}, question: "owner decision 1381"},
 	{message: "RecoveryBindingRow", field: testFenceField{name: "time_ms", number: 6, typeName: "int64"}, question: "owner decision 1381"},
 	{message: "RecoveryBindingRow", field: testFenceField{name: "contested_at", number: 7, typeName: "uint64"}, question: "owner decision 1381"},
-	// Go apps on the network, and a Go app's own Delegation (DESIGN-COMPUTE.md §58.6)
-	{message: "ServiceSettings", field: testFenceField{name: "go_apps", number: 14, typeName: "GoAppsMode"}, question: "CO-201"},
-	{message: "ProjectionSettings", field: testFenceField{name: "go_apps", number: 4, typeName: "uint32"}, question: "CO-201"},
-	// direct links between the network's own devices, on unless this says off
-	{message: "ServiceSettings", field: testFenceField{name: "direct_links", number: 15, typeName: "DirectLinksMode"}, question: "owner decision 296"},
-	{message: "ProjectionSettings", field: testFenceField{name: "direct_links", number: 5, typeName: "uint32"}, question: "owner decision 296"},
+	// a Go app's own Delegation (DESIGN-COMPUTE.md §58.6)
 	{message: "Delegation", field: testFenceField{name: "go_app", number: 8, typeName: "bytes"}, question: "CO-200"},
 	{message: "DelegationRow", field: testFenceField{name: "go_app", number: 17, typeName: "bytes"}, question: "CO-200"},
 	// the privacy tiers that a network's members may use (DESIGN-COMPUTE.md §59.5)

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // One folder in the agents' container for one check or one agent (DESIGN-COMPUTE §§41.8, 41.19). It has a user of its
 // own, a home and temporary files of its own, no network and no way to see the container's other folders: the agents

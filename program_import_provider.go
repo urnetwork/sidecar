@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A personal installation uses the same enrolled provider, price catalog,
 // approval host and admitted device as an ordinary agents' enclave.

@@ -8,8 +8,11 @@
 //	             very incarnation, and on nothing else
 //	the rule     one that every network has beside its document's, on every plan, with or without a document: it isn't in
 //	             the rows, and no document can name its id or take it away. An ask of this kind is matched with it alone
-//	who decides  the sponsor alone, with a key or presence. Not an admin, though the address is public: it lets nobody in by
-//	             itself, as a person's own computer's doesn't, and each assistant needs a yes of its own
+//	who decides  the sponsor, with a key or presence. Though the address is public it lets nobody in by itself, and each
+//	             assistant needs a yes of its own, so no admin is asked where the sponsor is one, as a person alone in their
+//	             network is, or holds a scope of their own, under which the address then is. Any other member's needs an
+//	             admin's yes beside theirs: a name right under the network's own brings its computer the certificate of the
+//	             whole network (§13.8), which only an admin gives, on a computer of the member's own too (§13.9)
 //	while        until it is revoked, by the person or by the incarnation, or until the incarnation's admission ends. The next
 //	             incarnation is another subject with another address, so it starts turned off
 //	the plan     it takes no address of the plan's (tls_endpoints), as a person's own computer's doesn't
@@ -91,6 +94,18 @@ func (self *AclState) takesAssistantAddress(ask *AclGrantAsk, nowMs int64) bool 
 		return false
 	}
 	return self.ownsAssistantHost(ask.Subject, host) && self.harnessEnclaveMember(AclSidecarSubject(ask.Subject), time.UnixMilli(nowMs)) != (Id{})
+}
+
+// Whether that ask is its sponsor's alone to answer (grantTouches): the address is under a scope, whose certificate is the
+// scope's, or the sponsor is an admin, who may give the network's. A scope that isn't the computer's own gives nothing: the
+// certificate and the sockets service hold it to its row.
+func (self *AclState) assistantAddressIsSponsors(ask *AclGrantAsk, nowMs int64) bool {
+	if !self.takesAssistantAddress(ask, nowMs) {
+		return false
+	}
+	host, _ := aclAssistantHost(ask.Dst)
+	_, scope, _ := ParseAssistantHost(host)
+	return scope != "" || self.memberAdmin(self.harnessEnclaveMember(AclSidecarSubject(ask.Subject), time.UnixMilli(nowMs)))
 }
 
 // Whether host is made of this network's id and sidecarId's.

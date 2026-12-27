@@ -273,9 +273,6 @@ func (self *EnclaveClient) endRoom(ctx context.Context, id Id, incarnation uint6
 	return v, nil
 }
 
-// Builds the device's own side of a brokered room (enclave_provision_broker.go); nil on a build that has none.
-var provisionEnclaveRooms func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error)
-
 // Initialization happens after all compute components have been made.
 // A read-only request may configure the local adapter, never authorize
 // work, ask for a decision or contact a VM.
@@ -291,10 +288,7 @@ func (self *EnclaveClient) provisionHost(device *Sidecar) error {
 	if registered || self.settings == nil {
 		return nil
 	}
-	provision, own := self.settings.Provision, false
-	if provision == nil && self.settings.Rooms && device != nil {
-		provision, own = provisionEnclaveRooms, true
-	}
+	provision := self.settings.Provision
 	if provision == nil {
 		return nil
 	}
@@ -306,7 +300,7 @@ func (self *EnclaveClient) provisionHost(device *Sidecar) error {
 	if err == nil {
 		remove, err = device.InstallEnclaveProvisioner(source, controls)
 	}
-	if own && errors.Is(err, ErrComputeComponentUnavailable) {
+	if errors.Is(err, ErrComputeComponentUnavailable) {
 		// this build or this device has no part a room needs, which leaves it without a provider
 		return nil
 	}
@@ -329,7 +323,7 @@ type EnclaveProviderParams struct {
 type EnclaveProviderAnswer struct {
 	// nobody provides an enclave yet
 	None bool `json:"none"`
-	// the person's own agents' enclave takes templates, whatever None says of imports
+	// the person's own agents' enclave takes templates (TemplatesProvided)
 	Templates bool `json:"templates,omitempty"`
 	// a skill or a program can be imported (ImportsProvided)
 	Imports bool `json:"imports,omitempty"`
@@ -340,10 +334,9 @@ func (self *Sidecar) EnclaveProvider() *EnclaveProviderAnswer {
 	return &EnclaveProviderAnswer{None: self.NoEnclaveProvider(), Templates: self.TemplatesProvided(), Imports: self.ImportsProvided()}
 }
 
-// Whether nobody provides an enclave for an import to this device yet: exactly while EnclaveClientSettings.Provision is
-// nil. It runs in an enclave of its own that its provider must also fill, which the device's own rooms (Rooms) don't do,
-// so until then none can be installed, and an app says so in place of the review (DESIGN-UI D-UI-131). A template needs
-// no such provider: see TemplatesProvided. It contacts no one, and says nothing of whether a provider answers.
+// Whether nobody provides an enclave to this device: exactly while EnclaveClientSettings.Provision is nil. Then nothing
+// that runs in one can be installed, and an app says so in place of the review (DESIGN-UI D-UI-131). It contacts no one,
+// and says nothing of whether a provider answers.
 func (self *Sidecar) NoEnclaveProvider() bool {
 	return self == nil || self.settings == nil || self.settings.Enclave == nil || self.settings.Enclave.Client == nil ||
 		self.settings.Enclave.Client.Provision == nil

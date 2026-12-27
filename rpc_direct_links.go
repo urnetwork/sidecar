@@ -7,6 +7,9 @@ type subprotocolDirectLinks interface {
 	DirectLinksOn() bool
 }
 
+// Without it every device would reach the others over the relay alone, and nothing would say so.
+var _ subprotocolDirectLinks = (*ConfigAuthority)(nil)
+
 // Whether the network's setting lets its devices reach each other directly, as this side's state stands now. A
 // dispatcher with no state behind it has its settings alone (§2.8 EX6), and an authority that shows none allows none.
 func (self *Subprotocol) directLinksOn() bool {

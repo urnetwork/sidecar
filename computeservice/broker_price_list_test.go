@@ -387,6 +387,35 @@ func TestComputePriceListReadOffersTakeTheNewestRead(t *testing.T) {
 	}
 }
 
+// A list offers no machine whose newest read says that its seller has none left, and offers it again once a read has some.
+func TestComputePriceListLeavesOutSoldOutMachines(t *testing.T) {
+	now := sidecartest.DefaultClockStart()
+	read := func(id string, age time.Duration, known bool, capacity int64) *ComputeProviderPriceRead {
+		return &ComputeProviderPriceRead{Provider: ComputeProviderIdCathedral, Item: ComputeProviderPriceItemShape, ItemId: id, ReadTime: now.Add(-age),
+			GammaNanoUsd: 1_000_000_000, HourNanoGamma: 1_000_000, Capacity: capacity, CapacityKnown: known}
+	}
+	reads := []*ComputeProviderPriceRead{
+		read("sold-out", 2*time.Hour, true, 3), read("sold-out", time.Hour, true, 0),
+		read("again", 2*time.Hour, true, 0), read("again", time.Hour, true, 1),
+		read("unknown", time.Hour, false, 0),
+		{Provider: ComputeProviderIdCathedral, Item: ComputeProviderPriceItemModel, ItemId: "sold-out", ReadTime: now, CapacityKnown: true},
+		nil,
+	}
+	listed := map[string]bool{}
+	for _, offer := range computePriceListReadOffers(computePriceListWithRoom(reads), now.Add(-25*time.Hour)) {
+		listed[offer.ShapeId] = true
+	}
+	if len(listed) != 2 || !listed["again"] || !listed["unknown"] {
+		t.Errorf("listed %v", listed)
+	}
+	if len(computePriceListWithRoom(reads)) != len(reads)-2 {
+		t.Error("a model's read or an unreadable one went with the machine's")
+	}
+	if renewal := computePriceListReadOffers(reads, now.Add(-25*time.Hour)); len(renewal) != 3 {
+		t.Errorf("a renewal reads %d machines", len(renewal))
+	}
+}
+
 // The plans, credits, pay as you go and storage the source lists are the broker settings' ledger's, the one the
 // charges and grants use: §48.12's $14.99, $29.99 and $99.99 with 5, 15 and 70 credits and storage at 0.05 by default,
 // and a deployment's changed figures where its ledger changes them; a ledger whose plans cannot be shown refuses the

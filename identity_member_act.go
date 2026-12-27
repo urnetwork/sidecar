@@ -13,8 +13,8 @@
 //	          what goes out first ends within minutes, where the log's own would hold for days
 //	judged    by ConfigState.VerifyMemberAct over the log that api holds, never by api's rows alone: they say which devices
 //	          enrolled, and a stolen sign-in can enroll one. Who may is the log's rule for the removal itself. Where a
-//	          store of the network's own holds the log, api can't ask it: CheckMemberActStatement, and api takes a device
-//	          that enrolled long enough ago (server's network_member_act_model.go)
+//	          store of the network's own holds the log, api can't ask it: LetInDevice.VerifyMemberAct, by what api keeps of
+//	          the devices that the network let in and of their presence keys (identity_let_in_api.go)
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret.
 
@@ -248,6 +248,7 @@ func (self *Sidecar) holdMemberRemoval(ctx context.Context, memberId Id, plan *M
 		}
 		return &HeldMemberRemoval{Statement: statement, NotAfter: notAfter}, nil
 	}
+	self.letInsNow(ctx)
 	removal, err := self.holdMemberRevoke(ctx, plan, check, func(act *sidecarAct) error {
 		act.ready = ready
 		return act.addMemberAct(subject)
@@ -302,6 +303,7 @@ func (self *Sidecar) memberActState() (*SidecarIdentity, *ConfigState, error) {
 
 // An act of the one statement, and until when it holds. ready is holdMemberRemoval's.
 func (self *Sidecar) signMemberAct(ctx context.Context, subject *MemberActSubject, check SidecarPresenceCheck, ready func() error) ([]byte, time.Time, error) {
+	self.letInsNow(ctx)
 	act, err := self.newAct(SidecarActConfirmed)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -368,23 +370,13 @@ func MemberActSigner(statement []byte) (Id, error) {
 	return signerId, nil
 }
 
-// Checks what statement says and that identityPublicKey signed it: expected.Subject and nothing else, in expected.NetworkId
-// and in time. Whether the signer stands, whose it is and what they may is not asked: VerifyMemberAct asks the log, and an
-// api that holds no log of the network asks its own rows. Answers the signer and the statement's id, which the caller takes
-// once.
-func CheckMemberActStatement(statement []byte, identityPublicKey []byte, expected *MemberActExpectation) (Id, [sha256.Size]byte, error) {
-	signerId, signed, err := checkMemberAct(statement, identityPublicKey, expected)
-	if err != nil {
-		return Id{}, [sha256.Size]byte{}, err
-	}
-	return signerId, memberActId(signed), nil
-}
-
 func memberActId(signed *bridge.Signed) [sha256.Size]byte {
 	return bridge.SignedBytesSha256(MemberActPurpose, bridge.SignedType_SIGNED_MEMBER_ACT, signed.GetBody())
 }
 
-// See CheckMemberActStatement.
+// Checks what statement says and that identityPublicKey signed it: expected.Subject and nothing else, in expected.NetworkId
+// and in time. Whether the signer stands, whose it is and what they may is not asked: VerifyMemberAct asks the log, and
+// LetInDevice.VerifyMemberAct what api knows where it holds no log of the network.
 func checkMemberAct(statement []byte, identityPublicKey []byte, expected *MemberActExpectation) (Id, *bridge.Signed, error) {
 	signerId, err := MemberActSigner(statement)
 	if err != nil {

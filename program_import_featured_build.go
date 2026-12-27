@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A release's featured list (DESIGN-COMPUTE §43.14, D-IMP-13, D-IMP-20, R-IMP-12; IMP-23), built from the review of each
 // repository put forward. `sidecarctl compute policy feature-skills` runs it as a release is cut:

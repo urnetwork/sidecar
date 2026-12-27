@@ -112,10 +112,12 @@ func TestEnclaveBrokerHostRetailQuote(t *testing.T) {
 	if enclaveSellerTerms(ctx, source, catalog, &shape, rate+1) {
 		t.Fatal("changed price")
 	}
-	// what the catalog lists is what a create is held to
-	if listed := computeEnclaveCatalogShapes(catalog, source.settings.ledger()); len(listed) != len(catalog.Shapes) || listed[0].GetShapeId() != shape.ShapeId || listed[0].GetHourNanoUsd() != rate {
-		t.Fatal("the listed price is not the accepted one", listed)
+	// what the price list shows is what a create is held to
+	offers = []*model.ComputePriceListShapeOffer{seller}
+	if listed, sold, err := source.EnclaveHourNanoUsd(ctx, shape.ShapeId); err != nil || !sold || listed != rate {
+		t.Fatal("the listed price is not the accepted one", listed, sold, err)
 	}
+	offers = []*model.ComputePriceListShapeOffer{seller, other}
 	shape.VcpuCount++
 	if enclaveSellerTerms(ctx, source, catalog, &shape, rate) {
 		t.Fatal("changed template")

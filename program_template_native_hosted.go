@@ -41,11 +41,11 @@ var _ programTemplateGitHost = (*programTemplateConnected)(nil)
 func (self *programTemplateNative) connectedHost(ctx context.Context, repository string) (programTemplateGitHost, error) {
 	component, err := self.device.ServiceComponent()
 	if err != nil {
-		return nil, templateRefusal(err, "This device has no connections, and a repository on a git host is read through one.")
+		return nil, templateRepositoryRefusal(err, ProgramTemplateRefusedConnect, nil, "This device has no connections, and a repository on a git host is read through one.")
 	}
 	store, err := component.store()
 	if err != nil {
-		return nil, templateRefusal(err, "This device has no connections, and a repository on a git host is read through one.")
+		return nil, templateRepositoryRefusal(err, ProgramTemplateRefusedConnect, nil, "This device has no connections, and a repository on a git host is read through one.")
 	}
 	entries, err := store.List(ctx)
 	if err != nil {
@@ -81,13 +81,14 @@ func (self *programTemplateNative) connectedHost(ctx context.Context, repository
 				continue
 			}
 			if host.Name != repository {
-				return nil, templateRefusal(nil, "The host calls this repository %s.", templateResultText(host.Name, self.settings.TemplateResultTextMaxCharCount))
+				name := templateResultText(host.Name, self.settings.TemplateResultTextMaxCharCount)
+				return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedRenamed, []string{name}, "The host calls this repository %s.", name)
 			}
 			if definition.ModelRule != ServiceModelAny {
-				return nil, templateRefusal(nil, "The connection %s lets only some models read what it answers, so a template can't work on its repositories.", connection.Label)
+				return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedModels, []string{connection.Label}, "The connection %s lets only some models read what it answers, so a template can't work on its repositories.", connection.Label)
 			}
 			if !templatePath(view.DefaultBranch) || GitCheckRefName(GitBranchPrefix+view.DefaultBranch) != nil {
-				return nil, templateRefusal(nil, "The repository has no default branch that a template can read.")
+				return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedEmpty, nil, "The repository has no default branch that a template can read.")
 			}
 			found = append(found, &programTemplateConnected{settings: self.settings, component: component, entry: entry, definition: definition, repository: host, target: view.DefaultBranch})
 			break
@@ -95,11 +96,12 @@ func (self *programTemplateNative) connectedHost(ctx context.Context, repository
 	}
 	switch len(found) {
 	case 0:
-		return nil, templateRefusal(nil, "None of your connections reads this repository. Connect its git host first.")
+		return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedConnect, nil, "None of your connections reads this repository. Connect its git host first.")
 	case 1:
 		return found[0], nil
 	}
-	return nil, templateRefusal(nil, "The connections %s and %s both read this repository. Turn one of them off for service calls first.", found[0].entry.Connection.Label, found[1].entry.Connection.Label)
+	names := []string{found[0].entry.Connection.Label, found[1].entry.Connection.Label}
+	return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedTwoConnections, names, "The connections %s and %s both read this repository. Turn one of them off for service calls first.", names[0], names[1])
 }
 
 // Whether the rules read git's own endpoint of a remote, nil for yes. Nothing is sent.
@@ -126,7 +128,7 @@ func (self *programTemplateConnected) actions() bool {
 // See programTemplateGitHost.
 func (self *programTemplateConnected) writable(ctx context.Context) error {
 	if api, err := url.Parse(self.repository.api); err != nil || strings.Trim(api.Path, "/") != "" || !self.repository.checkRuns {
-		return templateRefusal(err, "A template can't open a draft pull request on this repository's host yet.")
+		return templateRepositoryRefusal(err, ProgramTemplateRefusedHost, nil, "A template can't open a draft pull request on this repository's host.")
 	}
 	connection := self.entry.Connection
 	narrowed := self.definition.Narrow(connection.ApiHosts, connection.FeatureNames())
@@ -136,7 +138,7 @@ func (self *programTemplateConnected) writable(ctx context.Context) error {
 			return nil
 		}
 	}
-	return templateRefusal(nil, "The connection %s can't write to this repository. Allow it to write first.", connection.Label)
+	return templateRepositoryRefusal(nil, ProgramTemplateRefusedWrite, []string{connection.Label}, "The connection %s can't write to this repository. Allow it to write first.", connection.Label)
 }
 
 // What a host's failure is to the person: its status and words stay out of it.
@@ -145,9 +147,9 @@ func (self *programTemplateConnected) refused(ctx context.Context, err error) er
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case ServiceErrorCodeOf(err) == ServiceCodeTooLarge:
-		return templateRefusal(err, "The repository is larger than a template reads from a git host.")
+		return templateRepositoryRefusal(err, ProgramTemplateRefusedLarge, nil, "The repository is larger than a template reads from a git host.")
 	case threadHostRefused(err), errors.Is(err, ErrServiceGitPack):
-		return templateRefusal(err, "The connection %s can't read this repository's files.", self.entry.Connection.Label)
+		return templateRepositoryRefusal(err, ProgramTemplateRefusedRead, []string{self.entry.Connection.Label}, "The connection %s can't read this repository's files.", self.entry.Connection.Label)
 	}
 	return templatePassing(err, "The repository could not be read.")
 }

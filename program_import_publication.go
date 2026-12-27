@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A current vault entry and an independent local receipt are both
 // required for use. Neither a preview nor a cached listing can publish.

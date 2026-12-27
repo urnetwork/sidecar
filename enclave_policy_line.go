@@ -232,3 +232,12 @@ func (self *ComputePolicy) CathedralPins(settings *AttestSettings) (*EnclaveCath
 	}
 	return line.Cathedral, nil
 }
+
+// Whether this policy's enclaves line names provider, whatever became of its chip and images since.
+func (self *ComputePolicy) pinsRoomsAt(provider string) bool {
+	if self == nil || provider != EnclaveProviderCathedral || len(self.Enclaves) == 0 {
+		return false
+	}
+	line, err := ParseEnclavePolicyLine(self.Enclaves, nil)
+	return err == nil && line.Cathedral != nil
+}

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A signed kind 22 decision retires one admitted guest and its snapshot.
 // Losing a response or a vault append leaves the predecessor quarantined.

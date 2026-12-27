@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
@@ -95,6 +96,8 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 		name, detail = "", ""
 	case sidecar.PersonUnlockRecoveryCode, sidecar.PersonUnlockNetworkStart, sidecar.PersonUnlockStorageMove, sidecar.PersonUnlockStorageHome, sidecar.PersonUnlockKeyAdd:
 		name, detail = prompt.Network, ""
+	case sidecar.PersonUnlockAuthKey:
+		name, detail = prompt.Network, strconv.Itoa(prompt.DeviceCount)
 	case sidecar.PersonUnlockDeviceAdmit:
 		name, detail = prompt.Network, cmp.Or(prompt.DeviceNumber, prompt.DeviceShortId)
 	case sidecar.PersonUnlockTakeout, sidecar.PersonUnlockTakeoutLogins:

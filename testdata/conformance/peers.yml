@@ -518,13 +518,19 @@ compute:
 
   - row: Automatic approvals
     design:
-      - "in each language Prompt Guard 2's card lists"
+      - "the held-out half of URnetwork's injection corpus"
+      - "in English and in 25 languages"
     owners: [SAFE-M13-13]
     milestone: M13a
     tests: []
     peers:
-      - peer: Llama Prompt Guard 2, 22M and 86M
-        unpinned: "SAFE-M13-13's bench pins the model revisions the release's signed manifest names, per model and release"
+      - peer: Horizon Labs' prompt-injection-guard-small, on phones
+        pin: "2.7.2"
+        source: "DESIGN-COMPUTE.md 27.3 (Q-SAFE-1, owner decision 1593); the signed manifest names its revision and hashes"
+        runs: []
+      - peer: Horizon Labs' prompt-injection-guard-base, on desktops, Macs and enclaves
+        pin: "2.3"
+        source: "DESIGN-COMPUTE.md 27.3 (Q-SAFE-1, owner decision 1593); the signed manifest names its revision and hashes"
         runs: []
   - row: Models in attached harnesses
     design:
