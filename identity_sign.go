@@ -96,6 +96,9 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 	case bridge.SignedType_SIGNED_SMTP_OUTBOX:
 		// SmtpOutboxPurpose, which smtp_outbox.go holds off this file's legs
 		return "smtp-outbox", true
+	case bridge.SignedType_SIGNED_MEMBER_ACT:
+		// MemberActPurpose, which identity_member_act.go holds off this file's legs
+		return "member-act", true
 	case bridge.SignedType_SIGNED_MAIL_BURNED:
 		// MailBurnedPurpose, which mail_burned.go holds off this file's legs
 		return "mail-burned", true

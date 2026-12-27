@@ -448,6 +448,7 @@
         {"number":4628,"name":"SIGNED_RECOVERY_VETO"},
         {"number":4629,"name":"SIGNED_PROJECTION_HEADER"},
         {"number":4630,"name":"SIGNED_ROLE_RIGHTS"},
+        {"number":4633,"name":"SIGNED_MEMBER_ACT"},
         {"number":4865,"name":"SIGNED_GEN_ROTATE"},
         {"number":4866,"name":"SIGNED_READER_KEY"},
         {"number":4867,"name":"SIGNED_READER_WRAP"},
