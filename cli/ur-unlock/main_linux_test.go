@@ -255,6 +255,11 @@ func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 		{purpose: "storage_move_leave", name: `nas" now`, detail: "put 2 folders in the <trash>", answer: answerYes, details: map[string]string{"device": `"nas? now"`, "folders": "put 2 folders in the ?trash?"}},
 		{purpose: "storage_move_leave", name: "nas", answer: answerFailed},
 		{purpose: "storage_move_leave", detail: "put 2 folders in the trash", answer: answerFailed},
+		{purpose: "takeout", name: `acme" now`, detail: `/home/ada/a "copy" <b>`, answer: answerYes, details: map[string]string{"network": `"acme? now"`, "folder": `"/home/ada/a ?copy? ?b?"`}},
+		{purpose: "takeout", name: "acme", answer: answerFailed},
+		{purpose: "takeout", detail: "/home/ada/copy", answer: answerFailed},
+		{purpose: "takeout_logins", name: "acme", detail: "/" + strings.Repeat("d", actMaxCount), answer: answerYes, details: map[string]string{"network": `"acme"`, "folder": `"/` + strings.Repeat("d", actMaxCount-1) + `…"`}},
+		{purpose: "takeout_logins", name: "acme", detail: " ", answer: answerFailed},
 	} {
 		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
 		answer, _ := self.Ask(c.purpose, c.name, c.detail, ":1.9")
@@ -282,7 +287,9 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 	}
 	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
 		strings.Count(policy, "$(login). ") != 7 || strings.Count(policy, " the device $(device), remove it from your network and $(folders). ") != 1 || strings.Count(policy, "$(device). ") != 1 ||
-		strings.Count(policy, " the network $(network)") != 3 ||
+		strings.Count(policy, " the network $(network)") != 5 ||
+		strings.Count(policy, " into the folder $(folder), as files that any program on this computer can read. ") != 2 ||
+		strings.Count(policy, ", with all your saved logins and their passwords, into the folder ") != 1 ||
 		strings.Count(policy, " $(act), $(asker) (request $(code)). ") != len(requestPurposes) ||
 		strings.Count(policy, " Your key approves this, and it lasts until you take it back in the app. ") != 2 ||
 		strings.Count(policy, " Your key approves this: your network takes no approval by this computer's unlock alone. ") != 2 ||

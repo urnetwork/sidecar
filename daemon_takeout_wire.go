@@ -5,11 +5,11 @@
 
 package sidecar
 
-// The methods. Each answers DaemonTakeoutReply.
+// The methods, all of them the person's alone. Each answers DaemonTakeoutReply.
 const (
-	// Plain: DaemonTakeoutParams.
+	// Takes no confirmation: DaemonTakeoutParams.
 	DaemonMethodTakeoutStatus = "takeout.status"
-	// Plain: counts, and answers at once. DaemonTakeoutParams.
+	// Takes none either. Counts, and answers at once: DaemonTakeoutParams.
 	DaemonMethodTakeoutMeasure = "takeout.measure"
 	// Confirm, from the person's app or terminal alone, all below: DaemonTakeoutPlaceParams. The room of a directory.
 	DaemonMethodTakeoutRoom = "takeout.room"
@@ -43,6 +43,7 @@ type DaemonTakeoutStartParams struct {
 }
 
 type DaemonTakeoutReply struct {
+	// Its copy has no PlaceId here: go_on finds the place, and PlaceName is the whole path. Nil where the store is locked.
 	Takeout *TakeoutStanding `json:"takeout"`
 	// room's alone
 	Room *TakeoutRoom `json:"room,omitempty"`

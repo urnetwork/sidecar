@@ -1030,13 +1030,14 @@ func (self *Takeout) Cancel() {
 	}
 }
 
-// Waits until what runs has ended, and answers how: nil for a copy that is whole and where nothing runs.
+// Waits until what runs has ended, and answers how it did, or how the last one did where nothing runs: nil for a copy that
+// is whole.
 func (self *Takeout) Wait(ctx context.Context) error {
 	self.stateLock.Lock()
-	running := self.running
+	running, endedErr := self.running, self.endedErr
 	self.stateLock.Unlock()
 	if running == nil {
-		return nil
+		return endedErr
 	}
 	select {
 	case <-running.done:
@@ -1051,6 +1052,13 @@ func (self *Takeout) copies() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.running != nil && self.running.copies
+}
+
+// Whether a copy stopped and waits for GoOn, as far as this device's state was read.
+func (self *Takeout) stopped() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.state != nil && self.state.Copy != nil && (self.running == nil || !self.running.copies)
 }
 
 // Forgets the stopped copy. Its files stay where they are.
@@ -1116,7 +1124,7 @@ func (self *Takeout) locked() {
 	release := self.still()
 	defer release()
 	self.stateLock.Lock()
-	self.state, self.counted, self.countErr, self.asksWord = nil, nil, TakeoutProblemNone, false
+	self.state, self.counted, self.countErr, self.endedErr, self.asksWord = nil, nil, TakeoutProblemNone, nil, false
 	self.stateLock.Unlock()
 	self.tell()
 }
