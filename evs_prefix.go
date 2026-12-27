@@ -28,8 +28,9 @@
 //	events     a walked statement all of whose inline changes are ignored raises no change event (§11.10)
 //	replay     a reader that holds a push whole, the mirror and export, judges each change with its entry, a
 //	           directory's delta against the table its own fold holds
-//	journal    the mirror's ignored events, {ref, path, version, kind}, in the evs component's sealed store under
-//	           prefix_journal/<repo_id>, which EVS1-M6-05's repair consumes and `ur status` lists
+//	journal    the ignored events of the mirror and of head reads (evs_prefix_seen.go), {ref, path, version, kind}, in the
+//	           evs component's sealed store under prefix_journal/<repo_id>, which EVS1-M6-05's repair consumes and
+//	           `ur status` lists
 //	alarm      evs_alarm with reason prefix_rule (16.2.10): one event for each (repo, ref, signer) in AlarmInterval,
 //	           carrying the first path and the count of the changes it stands for. A batch judged inside the interval
 //	           of an event already raised is counted into the next one. set_void and set_newer are raised once a set
@@ -481,6 +482,8 @@ func (self *evsPrefixJudge) effective(ctx context.Context, repo *EvsRepo, path s
 		return self.client.pins.NoteAccepted(repo.repoId, refId, path, accepted, ignoredThrough)
 	}
 	ignoredCount := 0
+	seen := []*EvsPrefixIgnored{}
+	defer func() { self.noteSeen(repo.repoId, seen) }()
 	for {
 		verified := current.replies[0]
 		verdict, err := self.verdictOfPath(ctx, repo, refId, verified, nil)
@@ -499,6 +502,8 @@ func (self *evsPrefixJudge) effective(ctx context.Context, repo *EvsRepo, path s
 			ignoredThrough := uint64(0)
 			if 0 < ignoredCount {
 				ignoredThrough = newestVersion
+			} else if record != nil && 0 < record.IgnoredThrough {
+				self.dropSeen(repo.repoId, refId, path)
 			}
 			if err := note(accepted, ignoredThrough); err != nil {
 				return fail(err)
@@ -524,6 +529,7 @@ func (self *evsPrefixJudge) effective(ctx context.Context, repo *EvsRepo, path s
 		pushId, _ := IdFromBytes(verified.Statement.Push.GetPushId())
 		self.alarm(repo.repoId, refId, signerOf(verified), path, verified.CommitVersion, &pushId, SidecarEvsAlarmDetailIgnored, 1)
 		ignoredCount += 1
+		seen = append(seen, self.seenUnit(repo.repoId, refId, path, verified))
 		// what a write over it names (QD-833)
 		read.ignored = append(read.ignored, evsPrefixIgnoredPush{commitVersion: verified.CommitVersion, pushId: pushId})
 		if self.settings.WalkBackVersionCount < ignoredCount {

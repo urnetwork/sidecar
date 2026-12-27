@@ -99,11 +99,7 @@ func (self *EvsComponent) Client() *EvsClient {
 // the network's EVS client. Clients without the host binding keep their
 // explicit lookup registrations.
 func (self *EvsComponent) bindSidecar(running *Sidecar) error {
-	owner := func() *Sidecar {
-		self.client.stateLock.Lock()
-		defer self.client.stateLock.Unlock()
-		return self.client.effectLookupSidecar
-	}()
+	owner := self.client.lookupSidecar()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed || self.removeEffectLookups != nil {
@@ -258,7 +254,7 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go self.runMapper(env.Ctx)
 	// the hints of a store a device holds, into this generation's push feed
 	go self.runHolderHints(env)
-	// the prefix rules' repairs and owed pin pushes, on a device whose composition repairs (DESIGN-DETAILS 16.2.8)
+	// the prefix rules' repairs, owed pin pushes and roles (DESIGN-DETAILS 16.2.8, 16.2.9)
 	go self.runPrefixRepair(env.Ctx)
 	// the write queue's delivery, where a store another device holds is reached (evs_queue_deliver.go)
 	go self.client.runQueue(env.Ctx)
@@ -551,13 +547,14 @@ func (self *Sidecar) FilePrefixRules(ctx context.Context, client *EvsClient, req
 }
 
 // The prefix rules' loop until ctx ends (DESIGN-DETAILS 16.2.8, 16.2.9): every RepairPassInterval, on a device whose
-// composition repairs, one pass of the repair runner over each repo whose mirror journalled an ignored event, and the
-// pin pushes the journal owes. What a pass leaves waits for the next. No pass starts once ctx has ended, the interval's end taken as it
+// composition repairs, one pass of the repair runner over each repo with a journalled ignored event, then on every device
+// the pin pushes that it owes and the rules of roles whose people changed (evs_prefix_roles.go). What a pass leaves waits
+// for the next. No pass starts once ctx has ended, the interval's end taken as it
 // ended included, since a pass removes from the sealed journal what it settles with no read, whatever its reads meet,
 // and an ended ctx asks the clock for nothing.
 func (self *EvsComponent) runPrefixRepair(ctx context.Context) {
 	judge := self.client.prefixJudge()
-	if judge == nil || !judge.args.Repair || judge.settings.RepairPassInterval <= 0 {
+	if judge == nil || judge.settings.RepairPassInterval <= 0 {
 		return
 	}
 	for ctx.Err() == nil {
@@ -570,6 +567,9 @@ func (self *EvsComponent) runPrefixRepair(ctx context.Context) {
 			return
 		}
 		self.client.passPrefixRepair(ctx)
+		if running := self.client.lookupSidecar(); running != nil {
+			running.passPrefixRoles(ctx, self.client)
+		}
 	}
 }
 

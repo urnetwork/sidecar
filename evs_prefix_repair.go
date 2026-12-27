@@ -8,8 +8,8 @@
 // one again. A repair is an ordinary push, signed by its device and allowed by its rules, and it asserts nothing about
 // the breach.
 //
-//	who     a device whose own admission is not ephemeral, that mirrors the ref, since only a mirror journals an
-//	        ignored event, and that the rules allow every path the repair writes. On its own only one whose composition
+//	who     a device whose own admission is not ephemeral, that holds the event in its journal, from its mirror of the
+//	        ref or from a read of the path, and that the rules allow every path the repair writes. On its own only one whose composition
 //	        says it repairs (EvsPrefixRulesArgs.Repair: a desktop or the daemon); a phone or a browser repairs when its
 //	        person asks. The planner's AllowPrefixWrite refuses the rest before any request, so a device held to a
 //	        prefix repairs only under it and keeps the other units
@@ -567,6 +567,20 @@ type EvsPrefixRulesStatus struct {
 // set's position, a deleted one as held at its re-creation, a tag and a ref stopped on this device apart. Nothing is
 // sent.
 func (self *EvsClient) PrefixRulesStatus(ctx context.Context, repoId Id) (*EvsPrefixRulesStatus, error) {
+	status, err := self.PrefixRulesHeld(ctx, repoId)
+	if err != nil || status.NewestAt == 0 {
+		return status, err
+	}
+	refs, err := self.prefixRefs(ctx, self.prefixJudge(), repoId, status.NewestAt)
+	if err != nil {
+		return nil, err
+	}
+	status.Refs = refs
+	return status, nil
+}
+
+// PrefixRulesStatus without the refs, which evs lists: from this device's own copy of the log, with no server.
+func (self *EvsClient) PrefixRulesHeld(ctx context.Context, repoId Id) (*EvsPrefixRulesStatus, error) {
 	judge := self.prefixJudge()
 	if judge == nil {
 		return nil, &EvsPrefixRuleError{Detail: EvsPrefixDetailPending}
@@ -600,11 +614,6 @@ func (self *EvsClient) PrefixRulesStatus(ctx context.Context, repoId Id) (*EvsPr
 		}
 	}
 	status.NewestAt, _ = AclPrefixRulesNewestAt(repoRow)
-	refs, err := self.prefixRefs(ctx, judge, repoId, status.NewestAt)
-	if err != nil {
-		return nil, err
-	}
-	status.Refs = refs
 	return status, nil
 }
 
@@ -827,54 +836,40 @@ func (self *EvsClient) RetryPrefixPinPushes(ctx context.Context) error {
 // A subject `ur evs rules` cannot name: not one of 16.2.9's forms, or a name this device's config head does not hold.
 var ErrEvsPrefixSubject = errors.New("evs: no such prefix rule subject")
 
-// A group named as a subject (16.2.9): a group's members change and a reader that holds no state at a push's pin
-// cannot judge them (16.2.2), so the command files each member's user: subject instead, which Members lists.
-type EvsPrefixGroupSubjectError struct {
-	Group string
-	// Each member's subject, user:<email>, or member:<id> for one the head names no email for; sorted.
-	Members []string
-}
-
-// The group and that its members are filed instead, never the members themselves.
-func (self *EvsPrefixGroupSubjectError) Error() string {
-	return fmt.Sprintf("%s: group:%s names nobody in a prefix rule; file its %d members' user: subjects instead", ErrEvsPrefixSubject, self.Group, len(self.Members))
-}
-
-// ErrEvsPrefixSubject, so errors.Is finds it.
-func (self *EvsPrefixGroupSubjectError) Unwrap() error {
-	return ErrEvsPrefixSubject
-}
-
-// The autogroups a prefix rule's subject may name (16.2.2's names).
+// The autogroups a prefix rule may name (16.2.2's names), and the roles of a member, whose people the filer writes in
+// (acl_prefix_role.go).
 var evsPrefixAutogroups = map[string]protocol.AclAutogroup{
 	"sidecar":   protocol.AclAutogroup_ACL_AUTOGROUP_SIDECAR,
 	"member":    protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER,
 	"tagged":    protocol.AclAutogroup_ACL_AUTOGROUP_TAGGED,
 	"ephemeral": protocol.AclAutogroup_ACL_AUTOGROUP_EPHEMERAL,
+	"owner":     protocol.AclAutogroup_ACL_AUTOGROUP_OWNER,
+	"admin":     protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN,
+	"auditor":   protocol.AclAutogroup_ACL_AUTOGROUP_AUDITOR,
 }
 
 // The atom a subject's text names in a prefix rule (DESIGN-DETAILS 16.2.2, 16.2.9), read against a verified state's
 // members and rows and the names its config head's tables give their atoms (AclLocalPolicy.Names, nil where this
-// device opens no head): sidecar:<id>, user:<email> (the member's id, which names its untagged devices), tag:<name>
-// (the tag's atom id, which its devices carry), or autogroup:sidecar, member, tagged or ephemeral. group:<name> is an
-// *EvsPrefixGroupSubjectError listing its members' user: subjects. Any other form, and a name the head does not hold,
-// is ErrEvsPrefixSubject.
+// device opens no head): sidecar:<id>, member:<id>, user:<email> (the member's id, which names its untagged devices and its
+// agents' enclaves), tag:<name> (the tag's atom id, which its devices carry), group:<name> (the group's atom, whose people
+// the filer writes in), or autogroup:sidecar, member, tagged, ephemeral, owner, admin or auditor. Any other form, and a
+// name the head does not hold, is ErrEvsPrefixSubject.
 func evsPrefixSubjectOf(state *ConfigState, local *AclLocalPolicy, text string) (Id, error) {
 	kind, value, found := strings.Cut(text, ":")
 	if !found || value == "" {
-		return Id{}, fmt.Errorf("%w: a subject is sidecar:, user:, tag:, group: or autogroup: and a name", ErrEvsPrefixSubject)
+		return Id{}, fmt.Errorf("%w: a subject is user:, member:, group:, tag:, sidecar: or autogroup: and a name", ErrEvsPrefixSubject)
 	}
 	switch kind {
-	case "sidecar":
-		sidecarId, err := ParseId(value)
+	case "sidecar", "member":
+		id, err := ParseId(value)
 		if err != nil {
-			return Id{}, fmt.Errorf("%w: no sidecar id", ErrEvsPrefixSubject)
+			return Id{}, fmt.Errorf("%w: no %s id", ErrEvsPrefixSubject, kind)
 		}
-		return sidecarId, nil
+		return id, nil
 	case "autogroup":
 		autogroup, ok := evsPrefixAutogroups[value]
 		if !ok {
-			return Id{}, fmt.Errorf("%w: a rule names autogroup:sidecar, member, tagged or ephemeral", ErrEvsPrefixSubject)
+			return Id{}, fmt.Errorf("%w: a rule names autogroup:sidecar, member, tagged, ephemeral, owner, admin or auditor", ErrEvsPrefixSubject)
 		}
 		return AclAutogroupAtom(autogroup), nil
 	case "user", "tag", "group":
@@ -895,8 +890,6 @@ func evsPrefixSubjectOf(state *ConfigState, local *AclLocalPolicy, text string) 
 		return Id{}, fmt.Errorf("%w: the config head names no %s", ErrEvsPrefixSubject, kind)
 	}
 	switch kind {
-	case "tag":
-		return atomId, nil
 	case "user":
 		for _, memberId := range state.MemberIds() {
 			if AclDerivedAtom(AclDerivedAtomMember, memberId.Bytes()) == atomId {
@@ -905,23 +898,7 @@ func evsPrefixSubjectOf(state *ConfigState, local *AclLocalPolicy, text string) 
 		}
 		return Id{}, fmt.Errorf("%w: a user the state admits no member for", ErrEvsPrefixSubject)
 	}
-	groupErr := &EvsPrefixGroupSubjectError{Group: value, Members: []string{}}
-	acl, err := state.Acl()
-	if err != nil {
-		return Id{}, err
-	}
-	for _, atom := range acl.Rows().GetAtoms() {
-		if !bytes.Equal(atom.GetAtom(), atomId.Bytes()) {
-			continue
-		}
-		for _, memberBytes := range atom.GetMemberIds() {
-			if memberId, err := IdFromBytes(memberBytes); err == nil {
-				groupErr.Members = append(groupErr.Members, evsPrefixMemberText(local, memberId))
-			}
-		}
-	}
-	slices.Sort(groupErr.Members)
-	return Id{}, groupErr
+	return atomId, nil
 }
 
 // A member's subject text: user:<email> where the head names one, else member:<id>.
@@ -938,8 +915,8 @@ func evsPrefixMemberText(local *AclLocalPolicy, memberId Id) string {
 }
 
 // A rule's subject as `ur evs rules show` prints it, the inverse of evsPrefixSubjectOf where the head names it:
-// autogroup:<name>, sidecar:<id>, user:<email> (member:<id> with no email), tag:<name>, else id:<id>, which names
-// nobody this state holds.
+// autogroup:<name>, sidecar:<id>, user:<email> (member:<id> with no email), tag:<name>, group:<name>, else id:<id>, which
+// names nobody this state holds.
 func evsPrefixSubjectText(state *ConfigState, local *AclLocalPolicy, subject Id) string {
 	if autogroup, ok := aclAtomAutogroup(subject); ok {
 		for name, value := range evsPrefixAutogroups {
@@ -957,7 +934,7 @@ func evsPrefixSubjectText(state *ConfigState, local *AclLocalPolicy, subject Id)
 	}
 	if local != nil {
 		for _, name := range local.Names {
-			if name.Id == subject && strings.HasPrefix(name.Text, "tag:") {
+			if name.Id == subject && (strings.HasPrefix(name.Text, "tag:") || strings.HasPrefix(name.Text, "group:")) {
 				return name.Text
 			}
 		}
