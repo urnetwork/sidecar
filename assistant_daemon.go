@@ -6,14 +6,12 @@
 
 package sidecar
 
-import (
-	"context"
-	"errors"
-)
+import "context"
 
 // See the file header.
 func assistantDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
-	method := func(name string, confirm bool, act func(ctx context.Context, here assistantsHere) error) *DaemonMethod {
+	method := func(name string, act func(assistants *Assistants, ctx context.Context) (string, error)) *DaemonMethod {
+		confirm := act != nil
 		return &DaemonMethod{Name: name, Network: true, Confirm: confirm, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			if confirm && !call.Confirmed || source.underHarness == nil || source.underHarness(ctx, call) {
 				return nil, ErrHarnessPersonOnly
@@ -29,14 +27,9 @@ func assistantDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				return nil, err
 			}
 			reply := &DaemonAssistantsReply{}
-			if act != nil {
-				here := assistants.server()
-				if here == nil || assistants.Refusal() != AssistantServes {
-					reply.Refused = AssistantsRefusedDevice
-				} else if err := act(ctx, here); err != nil {
-					if reply.Refused = assistantsRefusalOf(err); reply.Refused == "" {
-						return nil, err
-					}
+			if confirm {
+				if reply.Refused, err = act(assistants, ctx); err != nil {
+					return nil, err
 				}
 			}
 			reply.View, err = assistants.View(ctx)
@@ -44,32 +37,9 @@ func assistantDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		}}
 	}
 	return []*DaemonMethod{
-		method(DaemonMethodAssistantsStatus, false, nil),
-		method(DaemonMethodAssistantsTurnOn, true, func(ctx context.Context, here assistantsHere) error {
-			ctx, cancel := context.WithTimeout(ctx, assistantTurnOnTimeout)
-			defer cancel()
-			return here.TurnOn(ctx)
-		}),
-		method(DaemonMethodAssistantsTurnOff, true, func(ctx context.Context, here assistantsHere) error {
-			if err := here.TurnOff(ctx); err != nil {
-				return errors.Join(errAssistantNotKept, err)
-			}
-			return nil
-		}),
-		method(DaemonMethodAssistantsConnect, true, func(ctx context.Context, here assistantsHere) error { return here.OpenWindow() }),
+		method(DaemonMethodAssistantsStatus, nil),
+		method(DaemonMethodAssistantsTurnOn, (*Assistants).TurnOn),
+		method(DaemonMethodAssistantsTurnOff, (*Assistants).TurnOff),
+		method(DaemonMethodAssistantsConnect, (*Assistants).Connect),
 	}
-}
-
-var errAssistantNotKept = errors.New("assistants: it is off, and this couldn't be kept")
-
-func assistantsRefusalOf(err error) string {
-	switch {
-	case errors.Is(err, errAssistantNotKept):
-		return AssistantsRefusedNotKept
-	case errors.Is(err, ErrAssistantOff):
-		return AssistantsRefusedOff
-	case errors.Is(err, ErrAssistantServe):
-		return AssistantsRefusedDevice
-	}
-	return ""
 }

@@ -113,6 +113,8 @@ const (
 	AssistantServeRefusedDevice AssistantServeRefusal = "device"
 	// It isn't signed in to a network, or its network has no name.
 	AssistantServeRefusedNetwork AssistantServeRefusal = "network"
+	// The computer could, and this app has no server in it: `ur` on the same computer serves.
+	AssistantServeRefusedApp AssistantServeRefusal = "app"
 )
 
 // The facts of the rule about one device.

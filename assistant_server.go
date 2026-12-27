@@ -89,9 +89,6 @@ func DefaultAssistantServerSettings() *AssistantServerSettings {
 }
 
 var (
-	// The computer can't serve; AssistantServeRefusal says why.
-	ErrAssistantServe = errors.New("assistants: this computer can't serve assistants")
-	ErrAssistantOff   = errors.New("assistants: this is turned off on this computer")
 	// It can't be told now whether an assistant is still let in.
 	ErrAssistantUnsure = errors.New("assistants: this computer can't check now whether you still allow this")
 )
@@ -428,6 +425,10 @@ func (self *AssistantServer) TurnOn(ctx context.Context) error {
 		if self.onWithLock() {
 			return nil
 		}
+		if errors.Is(self.book.load(), ErrAssistantBookInvalid) {
+			// what doesn't read allowed nobody, and is replaced
+			self.book.loaded, self.book.file = true, assistantBookFile{}
+		}
 		err := self.book.change(func(file *assistantBookFile) error {
 			*file = assistantBookFile{On: true, OnMs: self.args.Clock.Now().UnixMilli(), Key: key}
 			return nil
@@ -589,6 +590,11 @@ func (self *AssistantServer) Status() *AssistantServerStatus {
 		status.Reachable, status.Address = self.publish != nil, self.address
 		if now.Before(self.windowEnd) {
 			status.WindowEndMs = self.windowEnd.UnixMilli()
+		}
+		for _, ask := range self.asks {
+			if ask.state == assistantAskWaits {
+				status.Waiting += 1
+			}
 		}
 	}
 	return status

@@ -43,7 +43,9 @@ type AssistantServerStatus struct {
 	Address   string `json:"address,omitempty"`
 	// Asks are taken until then; 0 for not now.
 	WindowEndMs int64 `json:"window_end_ms,omitempty"`
-	// What this computer kept doesn't read: turning it off, and on again, starts anew.
+	// The requests that wait for the person's answer now.
+	Waiting int `json:"waiting,omitempty"`
+	// What this computer kept doesn't read, so it serves nobody: turning it on starts anew.
 	Unread bool `json:"unread,omitempty"`
 }
 
@@ -198,6 +200,8 @@ func (self *Assistants) View(ctx context.Context) (*AssistantsView, error) {
 	view := &AssistantsView{Here: &AssistantServerStatus{Refusal: self.Refusal()}}
 	if here := self.server(); here != nil {
 		view.Here = here.Status()
+	} else if view.Here.Refusal == AssistantServes {
+		view.Here.Refusal = AssistantServeRefusedApp
 	}
 	networkId := self.sidecar.enrolledNetworkId()
 	me, err := self.sealer.host.self()
@@ -309,8 +313,59 @@ func (self *Assistants) standing(selfId Id, clock Clock) *standingApprovalSource
 	}
 }
 
-// How long a daemon method waits for the address to stand.
+// How long TurnOn waits for the address to stand.
 const assistantTurnOnTimeout = 20 * time.Second
+
+var (
+	// The computer can't serve; AssistantServeRefusal says why.
+	ErrAssistantServe = errors.New("assistants: this computer can't serve assistants")
+	ErrAssistantOff   = errors.New("assistants: this is turned off on this computer")
+)
+
+// Turns this computer's serving on: the person's own confirmed act, which the caller holds it to. refused is an
+// AssistantsRefused* value where nothing was done.
+func (self *Assistants) TurnOn(ctx context.Context) (refused string, err error) {
+	return self.act(func(here assistantsHere) error {
+		ctx, cancel := context.WithTimeout(ctx, assistantTurnOnTimeout)
+		defer cancel()
+		return here.TurnOn(ctx)
+	})
+}
+
+// Turns it off and ends every assistant of this computer: the person's own confirmed act. AssistantsRefusedNotKept is that
+// it is off and may be on again after a restart.
+func (self *Assistants) TurnOff(ctx context.Context) (refused string, err error) {
+	return self.act(func(here assistantsHere) error {
+		if err := here.TurnOff(ctx); err != nil {
+			return errors.Join(errAssistantNotKept, err)
+		}
+		return nil
+	})
+}
+
+// Takes new assistants' requests from now on for a while: the person's own act.
+func (self *Assistants) Connect(ctx context.Context) (refused string, err error) {
+	return self.act(func(here assistantsHere) error { return here.OpenWindow() })
+}
+
+func (self *Assistants) act(act func(here assistantsHere) error) (string, error) {
+	here := self.server()
+	if here == nil || self.Refusal() != AssistantServes {
+		return AssistantsRefusedDevice, nil
+	}
+	err := act(here)
+	switch {
+	case errors.Is(err, errAssistantNotKept):
+		return AssistantsRefusedNotKept, nil
+	case errors.Is(err, ErrAssistantOff):
+		return AssistantsRefusedOff, nil
+	case errors.Is(err, ErrAssistantServe):
+		return AssistantsRefusedDevice, nil
+	}
+	return "", err
+}
+
+var errAssistantNotKept = errors.New("assistants: it is off, and this couldn't be kept")
 
 // The daemon's methods, for ur and the apps on this computer.
 const (
