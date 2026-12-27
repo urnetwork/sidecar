@@ -46,7 +46,9 @@ type urDeviceConsent struct {
 
 func runUrApproveLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	userCode := urOptionString(options, "<code>")
-	return runUrAsPerson(ctx, cli, "to see what the other terminal asks for", urOptionString(options, "--network"), func(person *urPersonSignIn) error {
+	// not by ur.io's page: who can open that one answers the other terminal there, and the server takes no answer from
+	// the sign-in it would give this one
+	return runUrAsPersonBy(ctx, cli, "to see what the other terminal asks for", urOptionString(options, "--network"), false, func(person *urPersonSignIn) error {
 		return answerUrDeviceConsent(ctx, cli, person, userCode)
 	})
 }

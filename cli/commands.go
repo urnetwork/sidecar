@@ -322,6 +322,8 @@ type urCli struct {
 	pid int
 	// the person's jj, from their PATH, which ur jj setup and ur mount add --jj run
 	lookJj func() (string, error)
+	// ur signup's: the sign-in page offers a new account first (urcli_where.go)
+	newAccount bool
 	// The desktop app whose process runs this daemon, nil in ur itself (in_app.go).
 	inApp *urInAppDaemon
 	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's

@@ -1024,6 +1024,55 @@ paths:
         "503":
           description: The network's state is not available.
 
+  /auth/terminal-sign-in:
+    post:
+      tags:
+        - Approvals
+      summary: Sign in for one command of `ur`
+      description: |
+        The person's own sign-in for one command of `ur`, whichever way they
+        sign in. `ur` can't show an identity provider's page or ask a wallet,
+        so the person signs in on the consent page, in a browser of the same
+        computer or of another device, and lets the terminal in there.
+
+        The caller is `ur`'s one-command admin token for this command, under
+        the scope `sign_in` alone. The person allowed it on the consent page,
+        where they had signed in minutes ago and compared the code that their
+        terminal shows. It is bound to that terminal's key and spent here,
+        once. Any other caller is refused with 403.
+
+        The sign-in is to the network that the person was signed in to, and
+        ends after `minutes` with no grace. It can't be renewed, and it is
+        refused a sign-in code, a client and the consent page itself, with
+        403 and the code `terminal_sign_in`.
+
+        The answer holds `error` with a `code`: `used` where the token was
+        spent before, since the answer is given once; `no_access` where the
+        person can't sign in to the network any more; and
+        `team_sso_required` where the team takes its identity provider alone
+        and the person signed in another way.
+      operationId: terminalSignIn
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TerminalSignInArgs"
+      responses:
+        "200":
+          description: The sign-in, or `error` says why there is none.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TerminalSignInResult"
+        "400":
+          description: The body names no minutes from 1 to 60.
+        "401":
+          description: The token doesn't verify, or is for another request.
+        "403":
+          description: The caller is not `ur` with this command allowed.
   /sidecar/waiting-refuse:
     post:
       tags:
@@ -15815,6 +15864,37 @@ components:
                 format: date-time
         more:
           type: boolean
+    TerminalSignInArgs:
+      type: object
+      required: [minutes]
+      properties:
+        minutes:
+          description: How long the sign-in lasts, from 1 to 60.
+          type: integer
+    TerminalSignInResult:
+      type: object
+      properties:
+        by_jwt:
+          description: The sign-in, a secret. `ur` keeps it in memory for its one command.
+          type: string
+        network_id:
+          type: string
+          description: udid
+        network_name:
+          type: string
+        end_time:
+          description: When it ends.
+          type: string
+          format: date-time
+        error:
+          type: object
+          required: [message, code]
+          properties:
+            message:
+              type: string
+            code:
+              type: string
+              enum: [used, no_access, team_sso_required]
     SidecarWaitingRefuseArgs:
       type: object
       required: [sidecar_id]
