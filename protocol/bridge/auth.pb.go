@@ -1873,7 +1873,7 @@ type IndexerRow struct {
 	// other row
 	EnclaveId     []byte `protobuf:"bytes,8,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`
 	TimeMs        int64  `protobuf:"varint,9,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
-	Mail          bool   `protobuf:"varint,10,opt,name=mail,proto3" json:"mail,omitempty"` // IndexerSet.mail: the named enclave receives the network's mail (decision
+	Mail          bool   `protobuf:"varint,10,opt,name=mail,proto3" json:"mail,omitempty"` // the services came as IndexerSet.sealed_mail_services: the named enclave
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

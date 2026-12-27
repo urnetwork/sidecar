@@ -5,10 +5,14 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"maps"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -57,10 +61,13 @@ func (self *testMailEnclaveNet) turnEnclaveMailOn() {
 
 // The network's indexer enclave named by an Owner's device, with or without its mail.
 func (self *testMailEnclaveNet) designation(enclaveId Id, mail bool) *protocol.IndexerSet {
-	return &protocol.IndexerSet{
-		Header: self.header(), EnclaveId: enclaveId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK,
-		SealedServices: []byte("sealed services"), Mail: mail,
+	designation := &protocol.IndexerSet{Header: self.header(), EnclaveId: enclaveId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK}
+	if mail {
+		designation.SealedMailServices = []byte("sealed services")
+	} else {
+		designation.SealedServices = []byte("sealed services")
 	}
+	return designation
 }
 
 func (self *testMailEnclaveNet) retirement(enclaveId Id) *protocol.IndexerSet {
@@ -253,7 +260,7 @@ func TestEnclaveMailEnds(t *testing.T) {
 	}
 }
 
-// The field stands in one form only, and only from the base that turns the feature on: before it every reader refuses the
+// The yes stands in one form only, and only from the base that turns the feature on: before it every reader refuses the
 // entry, one that implements the feature and one that doesn't.
 func TestEnclaveMailRefusals(t *testing.T) {
 	if AuthFeaturesImplemented()&AuthFeatureEnclaveMail == 0 {
@@ -275,14 +282,12 @@ func TestEnclaveMailRefusals(t *testing.T) {
 		t.Error("the entry from before the feature was taken later")
 	}
 
-	retirement := net.retirement(enclaveId)
-	retirement.Mail = true
-	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, retirement, ErrConfigRule)
+	// with no enclave named, the services in that field are none
 	laptop := net.indexerSet(net.owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false)
-	laptop.Mail = true
+	laptop.SealedServices, laptop.SealedMailServices = nil, laptop.SealedServices
 	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, laptop, ErrConfigRule)
 	own := net.indexerSet(net.sponsorDevice, protocol.IndexerScope_INDEXER_SCOPE_MEMBER, false)
-	own.Mail = true
+	own.SealedServices, own.SealedMailServices = nil, own.SealedServices
 	net.mustRefuse(net.sponsorDevice, bridge.SignedType_SIGNED_INDEXER_SET, own, ErrConfigRule)
 	// a second enclave gets it only once the first is retired
 	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.designation(testConfigId("another enclave"), true), ErrConfigRule)
@@ -291,5 +296,89 @@ func TestEnclaveMailRefusals(t *testing.T) {
 	if configIndexerRowMailFits(&bridge.IndexerRow{SidecarId: net.owner.sidecarId.Bytes(), Mail: true}) ||
 		!configIndexerRowMailFits(&bridge.IndexerRow{EnclaveId: enclaveId.Bytes(), Mail: true}) || !configIndexerRowMailFits(&bridge.IndexerRow{}) {
 		t.Error("the form of a base's row")
+	}
+}
+
+// A reader from before the field keeps it as unknown and judges the rest. It must come to what this one comes to, whatever
+// the form, before the base that turns the feature on: else one Admin's entry would split a network's devices. So the yes
+// is to it a designation of no service, refused, and every other form that holds the field is what it is without it.
+func TestEnclaveMailToAReaderFromBeforeIt(t *testing.T) {
+	// what that reader parses: the statement without the field's number, as unknown bytes
+	older := func(t *testing.T, designation *protocol.IndexerSet) *protocol.IndexerSet {
+		t.Helper()
+		older := proto.CloneOf(designation)
+		older.SealedMailServices = nil
+		unknown := protowire.AppendTag(nil, 9, protowire.BytesType)
+		older.ProtoReflect().SetUnknown(protowire.AppendBytes(unknown, designation.GetSealedMailServices()))
+		parsed, err := proto.MarshalOptions{Deterministic: true}.Marshal(older)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := &protocol.IndexerSet{}
+		if err := proto.Unmarshal(parsed, read); err != nil || !proto.Equal(read, designation) {
+			t.Fatalf("the same bytes: %v, %v", read, err)
+		}
+		return older
+	}
+	enclaveId := testConfigId("the mail enclave")
+	sealed := []byte("sealed services")
+	for name, c := range map[string]struct {
+		statement func(net *testMailEnclaveNet) *protocol.IndexerSet
+		// before the feature's base; nil where it's taken
+		refused error
+	}{
+		"the yes": {refused: ErrAuthFeatureOff, statement: func(net *testMailEnclaveNet) *protocol.IndexerSet { return net.designation(enclaveId, true) }},
+		"both fields": {statement: func(net *testMailEnclaveNet) *protocol.IndexerSet {
+			designation := net.designation(enclaveId, false)
+			designation.SealedMailServices = sealed
+			return designation
+		}},
+		"a device's, both fields": {statement: func(net *testMailEnclaveNet) *protocol.IndexerSet {
+			designation := net.indexerSet(net.owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false)
+			designation.SealedMailServices = sealed
+			return designation
+		}},
+		"a device's, that field alone": {refused: ErrConfigRule, statement: func(net *testMailEnclaveNet) *protocol.IndexerSet {
+			designation := net.indexerSet(net.owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false)
+			designation.SealedServices, designation.SealedMailServices = nil, sealed
+			return designation
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			net := newTestMailEnclaveNet(t)
+			net.letIn("mail incarnation", enclaveId)
+			statement := c.statement(net)
+			state := net.log.State()
+			for reader, body := range map[string]*protocol.IndexerSet{"this one": statement, "one from before": older(t, statement)} {
+				err := configCheckIndexerSet(state, &configStatement{
+					signedType: bridge.SignedType_SIGNED_INDEXER_SET, body: body, n: net.n + 1, timeMs: net.timeMs,
+					signers: []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: net.owner.sidecarId}},
+				})
+				if (err == nil) != (c.refused == nil) {
+					t.Errorf("%s: %v, want %v", reader, err, c.refused)
+				}
+			}
+			if c.refused != nil {
+				net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, statement, c.refused)
+				return
+			}
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, statement)
+			for _, row := range net.log.State().indexers {
+				if row.GetMail() || !bytes.Equal(row.GetSealedServices(), statement.GetSealedServices()) {
+					t.Errorf("the row %v holds what an older reader's doesn't", row)
+				}
+			}
+			net.everyReaderAgrees()
+		})
+	}
+	// a retirement with the field retires, at both
+	net := newTestMailEnclaveNet(t)
+	net.letIn("mail incarnation", enclaveId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.designation(enclaveId, false))
+	retirement := net.retirement(enclaveId)
+	retirement.SealedMailServices = sealed
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, retirement)
+	if len(net.log.State().indexers) != 0 {
+		t.Error("a retirement that holds the field left the designation standing")
 	}
 }

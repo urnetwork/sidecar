@@ -162,7 +162,7 @@ IndexerSet.retire: {number: 4, type: bool, row: api-7, sees: "indexer designatio
 IndexerSet.sealed_services: {number: 5, type: bytes, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
 IndexerSet.store: {number: 6, type: bool, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
 IndexerSet.merge: {number: 8, type: HostedMerge, row: api-7, sees: "one that gives a device's own store over with that store, the move, the sidecars that wrote there and the repos that came as in its row"}
-IndexerSet.mail: {number: 9, type: bool, row: api-7, pending: "owner decision 1543, for a design-records fold: api-7 gains that a designated enclave receives the network's mail, which its streams show the mail edge anyway", until: M14}
+IndexerSet.sealed_mail_services: {number: 9, type: bytes, row: api-7, pending: "owner decision 1543, for a design-records fold: api-7 gains that a designated enclave receives the network's mail, by the place its sealed services stand in; its streams show the mail edge that anyway", until: M14}
 
 RecoveryBind.header: {number: 1, type: StatementHeader, row: api-7, sees: "headers (signer's pin, nonce, expiry)"}
 RecoveryBind.member_id: {number: 2, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery signing keys' hashes)"}

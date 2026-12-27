@@ -1,6 +1,6 @@
 // The yes to the network's mail in one enclave (DESIGN-COMPUTE §11.10; owner decision 1543), a file of the config family as
 // config_enclave.go is. The IndexerSet by which an Owner or Admin makes an enclave the network's mail indexer is itself the
-// grant: with its mail field set, the enclave that it names, and nothing else, holds at every reader
+// grant: with its services in sealed_mail_services, the enclave that it names, and nothing else, holds at every reader
 //
 //	listen   on smtp/25/mx, the network's own receiver's socket, and so the mail edge's streams, a receiver key's record in
 //	         dns and the reserved MTA-STS name, which all stand on that listen
@@ -12,13 +12,16 @@
 //	         (checkEnclaveAdmission): so a restart, which is a new admission of the same enclave, goes on with it, and both
 //	         hold it while one hands over to the next. Another enclave, one that nobody named, an agents' enclave and a device
 //	         that is no enclave hold nothing by it
-//	until    the designation is retired, or replaced by one without the field, or the admission is revoked, parked, suspended
+//	until    the designation is retired, or replaced by one without the mail, or the admission is revoked, parked, suspended
 //	         or past its not_after: at that entry or time, as for any admission. An entry that takes the designation back
 //	         shrinks mailcfg's key holders (configAdvanceShrinks), so its next generation is closed to the enclave
-//	clear    the designation's services are sealed, and api and the gates open none, so the yes is said beside them in the
-//	         clear. That the enclave receives the network's mail shows at the mail edge anyway, whose streams it takes
-//	feature  enclave_mail (AuthFeatureEnclaveMail). An IndexerSet with the field is refused before the base that turns it on,
-//	         by every reader. One without it, from before or after, gives no right to mail, as it never did
+//	clear    the services are sealed, and api and the gates open none, so the yes is said in the clear by the field that
+//	         they stand in. That the enclave receives the network's mail shows at the mail edge anyway, whose streams it
+//	         takes
+//	feature  enclave_mail (AuthFeatureEnclaveMail). Such an IndexerSet is refused before the base that turns it on, by
+//	         every reader: by one that knows the field for the feature, by one from before it as a designation of no
+//	         service, since it keeps the field as unknown. In any other form the field counts for nothing at either. One
+//	         without it, from before or after, gives no right to mail, as it never did
 //
 // The rules are the state's own. No row, base or compile holds them: AclState makes them from the designation's row and the
 // repos of the same state, and puts them after the rows' rules, so that every check of a listen, a read and a deposit, on a
@@ -29,8 +32,6 @@
 package sidecar
 
 import (
-	"fmt"
-
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -39,18 +40,11 @@ func init() {
 	registerAuthFeature(AuthFeatureEnclaveMail, nil)
 }
 
-// Holds an IndexerSet's mail field to its one form: beside an enclave_id, in a designation that stands, under the feature.
-func configCheckEnclaveMail(state *ConfigState, statement *configStatement) error {
-	designation := statement.body.(*protocol.IndexerSet)
-	switch {
-	case !designation.GetMail():
-		return nil
-	case len(designation.GetEnclaveId()) == 0:
-		return fmt.Errorf("%w: mail is given to an enclave that is named by its id", ErrConfigRule)
-	case designation.GetRetire():
-		return fmt.Errorf("%w: a retirement gives no mail", ErrConfigRule)
-	}
-	return state.RequireAuthFeature(AuthFeatureEnclaveMail, statement.n)
+// Whether an IndexerSet gives the enclave that it names the network's mail, under the feature: it stands, names an enclave,
+// and has its services in sealed_mail_services alone. In every other form that field counts for nothing.
+func configDesignationGivesMail(designation *protocol.IndexerSet) bool {
+	return len(designation.GetEnclaveId()) != 0 && !designation.GetRetire() && len(designation.GetSealedServices()) == 0 &&
+		len(designation.GetSealedMailServices()) != 0
 }
 
 // What a view that knows the designations answers of the enclave that receives the network's mail (ConfigState's); a view
@@ -60,9 +54,12 @@ type aclMailEnclaveView interface {
 	aclMailEnclave() (Id, bool)
 }
 
-// The tag of the enclave whose standing designation gives it the network's mail, under the Owners' and Admins' claim.
+// The tag of the enclave whose standing designation gives it the network's mail, under the Owners' and Admins' claim. Only
+// one stands (configCheckEnclaveIndexerSet). A replay of the records alone, where a second may beside one that it doubts,
+// gives it to none: no statement's rule rests on a right of the enclave's, and a replay holds nobody to when a repo lost a
+// holder (configLogRepos).
 func (self *ConfigState) aclMailEnclave() (Id, bool) {
-	if !self.AuthFeatureOn(AuthFeatureEnclaves | AuthFeatureEnclaveMail) {
+	if self.unrecorded != nil || !self.AuthFeatureOn(AuthFeatureEnclaves|AuthFeatureEnclaveMail) {
 		return Id{}, false
 	}
 	for _, key := range self.indexerKeys() {

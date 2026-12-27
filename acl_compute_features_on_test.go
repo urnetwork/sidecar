@@ -217,7 +217,7 @@ func TestAdminSettingsFeatureRefused(t *testing.T) {
 		{name: "unconfirmed", state: state, core: core, sidecarId: team.owner.sidecarId, args: &AuthFeatureTurnOnArgs{Feature: AuthFeatureAgentRepos}, want: ErrAuthFeatureTurnOnUnconfirmed},
 		{name: "under a harness", state: state, core: core, sidecarId: team.owner.sidecarId, args: &AuthFeatureTurnOnArgs{Feature: AuthFeatureAgentRepos, Confirmed: true, HarnessAncestor: true}, want: ErrSidecarActMode},
 		{name: "two features", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeatureAgentRepos | AuthFeatureListeners), want: ErrAuthFeatureUnknown},
-		{name: "a bit the format does not name", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeature(1<<30)), want: ErrAuthFeatureUnknown},
+		{name: "a bit the format does not name", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeature(1 << 30)), want: ErrAuthFeatureUnknown},
 		{name: "no verified state", state: nil, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeatureAgentRepos), want: ErrSidecarActNoAuthority},
 		{name: "a Member's device", state: state, core: core, sidecarId: member.sidecarId, args: confirmed(AuthFeatureAgentRepos), want: ErrServiceSettingsSigner, names: true},
 		{name: "a bit this release lacks", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeatureListeners), want: ErrAuthFeatureUnsupported, names: true},

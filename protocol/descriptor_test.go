@@ -775,7 +775,7 @@ func TestSealedStatementsShowOnlyIds(t *testing.T) {
 		// of a sidecar's (compute-plan-enc-readings (4), QD-1243); and api-7 shows a Community network's store flag in the
 		// clear (owner decision 816; D-TEAM-35); and merge, a store given over: hashes, the move's random id and
 		// sidecar ids (owner decision 1347)
-		{message: "IndexerSet", fields: []string{"enclave_id", "header", "mail", "merge", "retire", "scope", "sealed_services", "sidecar_id", "store"}},
+		{message: "IndexerSet", fields: []string{"enclave_id", "header", "merge", "retire", "scope", "sealed_mail_services", "sealed_services", "sidecar_id", "store"}},
 		{
 			message: "RecoveryBind",
 			fields:  []string{"header", "member_id", "prev_sha256", "sealed_body", "signing_key_sha256"},

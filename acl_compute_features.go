@@ -93,8 +93,9 @@ const (
 	// level and its spending limit in the rule. Named here so that no other feature takes the bit; no build implements it
 	// yet, so none turns it on.
 	AuthFeatureAgentRequests AuthFeature = 128
-	// IndexerSet.mail: the Owner's or Admin's yes by which the one enclave that a designation names listens for the
-	// network's mail, reads its mailcfg and deposits into its mailboxes and vaults (config_enclave_mail.go).
+	// IndexerSet.sealed_mail_services: the Owner's or Admin's yes by which the one enclave that a designation names
+	// listens for the network's mail, reads its mailcfg and deposits into its mailboxes and vaults
+	// (config_enclave_mail.go).
 	AuthFeatureEnclaveMail AuthFeature = 256
 )
 
