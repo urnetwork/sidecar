@@ -45,6 +45,10 @@ type ConfigSequencerCheckpoint struct {
 	// Set while the log is stopped for its handoff (storage_log_handoff.go, storage_log_moved.go): another holder appends
 	// to it.
 	Moved *ConfigSequencerHandoff `json:"moved,omitempty"`
+	// Set while the log is held for a new holder that has a restart to prove (storage_log_held.go).
+	Held *ConfigSequencerHandoff `json:"held,omitempty"`
+	// With Arriving: the former holder holds the log for this one, whose restart is due.
+	Restarts bool `json:"restarts,omitempty"`
 }
 
 // Whether a restore is due or an adoption is half written. Appends answer
@@ -86,7 +90,8 @@ func (self *ConfigSequencer) checkpointRead(ctx context.Context, network *config
 		(checkpoint.Floor != nil && !validConfigAdoptionPin(checkpoint.Floor)) ||
 		(checkpoint.Writing != nil && !validConfigAdoptionPin(checkpoint.Writing)) ||
 		(checkpoint.Arriving != nil && !validConfigAdoptionPin(checkpoint.Arriving)) ||
-		(checkpoint.Moved != nil && !validConfigAdoptionPin(checkpoint.Moved.Tip)) {
+		(checkpoint.Moved != nil && !validConfigAdoptionPin(checkpoint.Moved.Tip)) ||
+		(checkpoint.Held != nil && !validConfigAdoptionPin(checkpoint.Held.Tip)) || (checkpoint.Restarts && checkpoint.Arriving == nil) {
 		return errors.New("malformed config recovery checkpoint")
 	}
 	network.checkpoint = checkpoint
@@ -1061,6 +1066,10 @@ func (self *ConfigSequencer) judgeRun(ctx context.Context, network *configSequen
 			return nil, checkpoint.refusal()
 		}
 	}
+	if checkpoint.Held != nil && (mode == configAdoptArriving || back != nil) {
+		// it goes on from here alone, or at the holder that it is held for
+		return nil, checkpoint.refusal()
+	}
 	// a log that this store holds as a copy of its holder's
 	copied := mode == configAdoptArriving && (checkpoint.Arriving != nil || checkpoint.Moved != nil)
 	if checkpoint.Floor != nil && !restore {
@@ -1197,13 +1206,13 @@ func (self *ConfigSequencer) commitRun(ctx context.Context, network *configSeque
 			}
 		}()
 	}
-	// What follows the end of a log that stopped here and is open is written entry by entry, each after its rows. A cut
-	// leaves that log, only shorter, which the next run goes on from: it stays open to reads.
-	if held.have == nil || checkpoint.Writing != nil || !checkpoint.atHosted() {
+	// What follows the end of a log that stopped here and is open, or that is held here, is written entry by entry, each
+	// after its rows. A cut leaves that log, only shorter, which the next run goes on from: it stays open to reads.
+	if held.have == nil || checkpoint.Writing != nil || !checkpoint.atHosted() && checkpoint.Held == nil {
 		checkpoint.Writing = tip
 	}
 	if mode == configAdoptArriving || checkpoint.Arriving != nil {
-		checkpoint.Arriving = tip
+		checkpoint.Arriving, checkpoint.Restarts = tip, false
 	}
 	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
 		return err
@@ -1235,7 +1244,7 @@ func (self *ConfigSequencer) commitRun(ctx context.Context, network *configSeque
 	}
 	committed := ConfigSequencerCheckpoint{Committed: tip}
 	if back == nil {
-		committed.Arriving, committed.Moved = checkpoint.Arriving, checkpoint.Moved
+		committed.Arriving, committed.Moved, committed.Held = checkpoint.Arriving, checkpoint.Moved, checkpoint.Held
 	}
 	if err := self.checkpointWrite(ctx, network, committed); err != nil {
 		return err
@@ -1264,7 +1273,7 @@ func (self *ConfigSequencer) dropCopiedLog(ctx context.Context, network *configS
 		return err
 	}
 	checkpoint := network.checkpoint
-	checkpoint.Writing, checkpoint.Arriving = tip, tip
+	checkpoint.Writing, checkpoint.Arriving, checkpoint.Restarts = tip, tip, false
 	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
 		return err
 	}

@@ -74,6 +74,8 @@ func (self ConfigSequencerCheckpoint) refusal() error {
 		return self.movedRefusal()
 	case self.restoring():
 		return configSequencerRestoreRequired()
+	case self.Held != nil:
+		return configSequencerUnavailable(self.Held.Tip, ErrConfigLogHeld)
 	case self.Arriving != nil:
 		return configSequencerUnavailable(self.Arriving, ErrConfigLogArriving)
 	}
@@ -116,6 +118,11 @@ func (self *ConfigSequencer) checkpointNow(ctx context.Context, id Id) (ConfigSe
 // (storage_log_hosted.go); a log that went elsewhere answers where it went. A holder's alone, since the stop lives in its
 // control files.
 func (self *ConfigSequencer) HandOff(ctx context.Context, id Id, holderId Id, tip *bridge.AuthPin, authorize func(*ConfigState) error, started func(context.Context) (Id, error)) error {
+	return self.stopFor(ctx, id, holderId, tip, false, authorize, started)
+}
+
+// HandOff, and Hold where holds says so (storage_log_held.go).
+func (self *ConfigSequencer) stopFor(ctx context.Context, id Id, holderId Id, tip *bridge.AuthPin, holds bool, authorize func(*ConfigState) error, started func(context.Context) (Id, error)) error {
 	if self.settings.Control == nil || authorize == nil || started == nil {
 		return errors.New("a log's handoff requires durable control and its judges")
 	}
@@ -131,7 +138,7 @@ func (self *ConfigSequencer) HandOff(ctx context.Context, id Id, holderId Id, ti
 		return configSequencerUnavailable(nil, err)
 	}
 	checkpoint := network.checkpoint
-	if checkpoint.Moved == nil {
+	if checkpoint.Moved == nil && (checkpoint.Held == nil || !holds) {
 		if err := checkpoint.refusal(); err != nil {
 			return err
 		}
@@ -159,6 +166,13 @@ func (self *ConfigSequencer) HandOff(ctx context.Context, id Id, holderId Id, ti
 		}
 		return checkpoint.refusal()
 	}
+	if held := checkpoint.Held; held != nil {
+		if held.HolderId != holderId || !equalConfigAdoptionPin(held.Tip, tip) {
+			return checkpoint.refusal()
+		}
+		// asked again, or the answer to the first ask was lost
+		return nil
+	}
 	migrationId, err := started(ctx)
 	if errors.Is(err, ErrConfigHandoffNotStarted) {
 		return &ConfigSequencerError{Status: http.StatusConflict, Code: configHandoffNotStartedCode, Err: err}
@@ -173,7 +187,12 @@ func (self *ConfigSequencer) HandOff(ctx context.Context, id Id, holderId Id, ti
 	if err := self.barrier(ctx, "handoff.before", id, held.GetVersion()); err != nil {
 		return configSequencerUnavailable(held, err)
 	}
-	checkpoint.Moved = &ConfigSequencerHandoff{MigrationId: migrationId, HolderId: holderId, Tip: proto.Clone(held).(*bridge.AuthPin)}
+	stopped := &ConfigSequencerHandoff{MigrationId: migrationId, HolderId: holderId, Tip: proto.Clone(held).(*bridge.AuthPin)}
+	if holds {
+		checkpoint.Held = stopped
+	} else {
+		checkpoint.Moved = stopped
+	}
 	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
 		return configSequencerUnavailable(held, err)
 	}
@@ -195,7 +214,7 @@ func (self *ConfigLogRoutes) PostConfigHandoff(ctx context.Context, caller Confi
 	if self.settings.HolderId != nil {
 		thisId = self.settings.HolderId()
 	}
-	return self.sequencer.HandOff(ctx, self.networkId, caller.SidecarId, tip, func(state *ConfigState) error {
+	return self.sequencer.stopFor(ctx, self.networkId, caller.SidecarId, tip, self.settings.HandoffHolds, func(state *ConfigState) error {
 		admitted, err := self.admitted(state, caller)
 		if err != nil {
 			return err
@@ -233,7 +252,7 @@ func (self *ConfigSequencer) finishArrival(ctx context.Context, id Id, tip *brid
 	if network.log == nil || checkpoint.Arriving == nil || !equalConfigAdoptionPin(checkpoint.Arriving, tip) || !equalConfigAdoptionPin(network.log.Pin(), tip) {
 		return nil, ErrConfigAdoptDisagrees
 	}
-	checkpoint.Arriving, checkpoint.Moved = nil, nil
+	checkpoint.Arriving, checkpoint.Restarts, checkpoint.Moved = nil, false, nil
 	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
 		return nil, err
 	}
@@ -257,6 +276,9 @@ type ConfigLogTakeOverArgs struct {
 	// Every Signed EvsPush of the config repo from its version 1 through the version base names, oldest first, which its
 	// head's descent is checked by. Required.
 	ConfigPushes func(ctx context.Context, base *bridge.ProjectionHeader) ([][]byte, error)
+	// The source holds the log for this store, whose restart is due (storage_log_held.go): it stays arriving, and
+	// FinishRestart goes on with it.
+	Restarts bool
 	// How often a tip that moved between the read and the ask is read again before the call gives up; 0 is 8.
 	AttemptCount int
 }
@@ -301,6 +323,9 @@ func (self *ConfigSequencer) TakeOverLog(ctx context.Context, id Id, args *Confi
 			continue
 		} else if err != nil {
 			return nil, err
+		}
+		if args.Restarts {
+			return self.awaitRestart(ctx, id, run.Tip())
 		}
 		return self.finishArrival(ctx, id, run.Tip())
 	}

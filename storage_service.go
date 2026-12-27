@@ -211,6 +211,8 @@ type StorageServiceArgs struct {
 	// The whole move to a device that the person started here and that waits for the log to go there
 	// (ConfigLogRouteSettings.HandoffTo); nil hands the log to nobody.
 	HandoffTo func(ctx context.Context, holderId Id) (migrationId Id, err error)
+	// As ConfigLogRouteSettings.HandoffHolds.
+	HandoffHolds bool
 	// api's word on whether the hosted store has the log of that Genesis, asked before the store's first append since it
 	// opened (ConfigSequencerHooks.Hosted); nil asks nothing.
 	HostedLog func(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error)
@@ -640,7 +642,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		logRouteSettings = &copied
 	}
 	logRouteSettings.HolderId = args.HolderId
-	logRouteSettings.HandoffTo = args.HandoffTo
+	logRouteSettings.HandoffTo, logRouteSettings.HandoffHolds = args.HandoffTo, args.HandoffHolds
 	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, logRouteSettings)
 	self.logRoutes.verifyPairedJoin = args.verifyPairedJoin
 	self.logRoutes.released = args.released
