@@ -7,9 +7,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The sender derives the one genuine measured destination. The fake
@@ -28,6 +33,18 @@ func testSshExecRequest(t *testing.T) (*testSshCommand, *sshCommandClient, *SshE
 		t.Fatal(err)
 	}
 	return test, client, cmd
+}
+
+// A command that brought no result back names its enclave to the agent, beside the refusal as it was (PAR-15).
+func TestSshExecFailureNamesItsEnclave(t *testing.T) {
+	_, _, cmd := testSshExecRequest(t)
+	run := &HarnessRun{runId: NewId(), agentId: NewId()}
+	cmd.host, cmd.tools = "build1", &EnclaveTools{run: run.runId, agent: run.agentId}
+	ctx := harnessCallContext(t.Context(), NewHarnessCall(&HarnessCallArgs{Run: run, ToolCallId: "call-1", ToolName: "ssh_exec"}))
+	result, err := cmd.harnessResult(ctx, &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: ErrSshCommandRefused})
+	if result != nil || !errors.Is(err, ErrSshCommandRefused) || !strings.HasPrefix(err.Error(), `enclave "build1": `) {
+		t.Fatalf("a command whose session was lost ended with %+v, %v", result, err)
+	}
 }
 
 // A tainted command goes outward even with Internet egress off when
@@ -67,6 +84,57 @@ func TestSshExecTaintedAutoEnclaveIsKind24(t *testing.T) {
 	lookup.origin = client.origin
 	if err := test.invoke(t, lookup, nil); err != nil || !lookup.claimed || test.backend.calls != 1 {
 		t.Fatal("claim only", err)
+	}
+}
+
+// PAR-15. A configuration that cannot be compared ends an approval still being asked, as any other change of what it
+// rests on does. It ends no command that started, and none that asks nothing, which are held to their reach alone.
+func TestSshExecRightsHoldAnApproval(t *testing.T) {
+	_, _, cmd := testSshExecRequest(t)
+	later := *cmd.reach
+	later.pin = &bridge.AuthPin{Version: 8, Chain: bytes.Repeat([]byte{8}, sha256.Size)}
+	if len(cmd.yesChanged(cmd.reach)) != 0 || !slices.Equal(cmd.yesChanged(&later), []string{harnessYesConfig}) {
+		t.Fatal("an approval outlived the configuration it was asked for")
+	}
+	cmd.started.Store(true)
+	if len(cmd.yesChanged(&later)) != 0 {
+		t.Fatal("a later configuration ended an approved command that started")
+	}
+	cmd.started.Store(false)
+	cmd.request = nil
+	if len(cmd.yesChanged(&later)) != 0 {
+		t.Fatal("a later configuration ended a command that needs no approval")
+	}
+}
+
+// A yes to a command may be spent by a later call of the same command, which read a later configuration. It is held to
+// what its own card rested on, and one whose card kept nothing holds for no command. A command whose yes no longer held
+// says so, and what changed.
+func TestSshExecIsHeldToItsOwnCard(t *testing.T) {
+	_, _, card := testSshExecRequest(t)
+	_, _, cmd := testSshExecRequest(t)
+	*cmd.reach = *card.reach
+	cmd.HeldTo(card.RestsOn())
+	if changed := cmd.yesChanged(cmd.reach); len(changed) != 0 {
+		t.Fatalf("nothing changed since the card, and it ended the yes: %q", changed)
+	}
+	cmd.reach.pin = &bridge.AuthPin{Version: 8, Chain: bytes.Repeat([]byte{8}, sha256.Size)}
+	if changed := cmd.yesChanged(cmd.reach); !slices.Equal(changed, []string{harnessYesConfig}) {
+		t.Fatalf("the later call's own configuration hid the change since its card: %q", changed)
+	}
+	if held := harnessYesRestsOf(cmd.RestsOn()); !slices.Equal(held, cmd.reach.facts()) {
+		t.Fatal("a new card would rest on the old one's facts")
+	}
+	for _, kept := range [][]byte{nil, []byte("null"), []byte("not a row")} {
+		cmd.HeldTo(kept)
+		if changed := cmd.yesChanged(cmd.reach); !slices.Contains(changed, harnessYesEnclave) || !slices.Contains(changed, harnessYesConfig) {
+			t.Errorf("a card that kept %q held for %q", kept, changed)
+		}
+	}
+	cmd.tools = &EnclaveTools{}
+	_, err := cmd.Finish(t.Context(), &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: &harnessYesChangedError{what: []string{harnessYesRules}}})
+	if !errors.Is(err, ErrSshCommandRefused) || !strings.Contains(err.Error(), harnessYesRules) {
+		t.Errorf("a command whose yes no longer held ended with %v", err)
 	}
 }
 
@@ -165,5 +233,113 @@ func TestSshExecTaintsRun(t *testing.T) {
 	}
 	if got, err := sshExecRelease(t.Context(), out, write, read, func(context.Context) bool { return false }); got != nil || err == nil {
 		t.Fatal("lost authority")
+	}
+}
+
+// A long command runs beside its run's other calls. What those read after the
+// guest confirmed its start costs it nothing. Before that it stops it.
+func TestSshExecGoesOnPastALaterTaint(t *testing.T) {
+	prepared := &RunFile{Harness: HarnessRunHarnessName, NativeHarness: true}
+	tainted := &RunFile{Harness: HarnessRunHarnessName, NativeHarness: true, Tainted: true, TaintReasons: []RunTaintReason{RunTaintUntrustedData}}
+	if !sshExecSameRun(prepared, prepared, false) || sshExecSameRun(prepared, tainted, false) || sshExecSameRun(prepared, nil, true) {
+		t.Fatal("a command that has not begun ran past a change of its run")
+	}
+	if !sshExecSameRun(prepared, tainted, true) {
+		t.Fatal("a running command was lost to what its run read meanwhile")
+	}
+	if sshExecSameRun(tainted, prepared, true) {
+		t.Fatal("a run lost its taint")
+	}
+	other := *tainted
+	other.Scheduled = true
+	if sshExecSameRun(prepared, &other, true) {
+		t.Fatal("another kind of run took the reply")
+	}
+}
+
+// What the run reads beside a command that started doesn't end it, with a kind 24 as its one exception: a command whose
+// private input its person submitted goes on, since to stop it would leave what the value began half done. Before the
+// guest confirmed the start, anything read ends each of them.
+func TestSshExecRunMoves(t *testing.T) {
+	prepared := &RunFile{Tainted: true, TaintReasons: []RunTaintReason{RunTaintUntrustedData}}
+	later := &RunFile{Tainted: true, TaintReasons: []RunTaintReason{RunTaintUntrustedData, RunTaintWebTool}, Marks: []string{"synthetic"}}
+	for _, test := range []struct {
+		name string
+		cmd  *SshExecTool
+		runs bool
+	}{
+		{name: "asks nothing", cmd: &SshExecTool{}, runs: true},
+		{name: "submitted", cmd: &SshExecTool{submitted: true}, runs: true},
+		{name: "kind 24", cmd: &SshExecTool{request: &StoredCanonicalAction{}}},
+	} {
+		test.cmd.run = prepared
+		if !test.cmd.sameRun(prepared) || test.cmd.sameRun(later) {
+			t.Errorf("%s: before its start", test.name)
+		}
+		test.cmd.begun.Store(true)
+		if !test.cmd.sameRun(prepared) || test.cmd.sameRun(later) != test.runs || test.cmd.sameRun(nil) || test.cmd.sameRun(&RunFile{Scheduled: true, Tainted: true}) {
+			t.Errorf("%s: after its start", test.name)
+		}
+	}
+}
+
+// The same over the whole check a command that runs is held to: its person's submitted value is half used by then, so what
+// the run reads beside it doesn't end it.
+func TestSshExecSubmittedCommandOutlivesWhatItsRunReads(t *testing.T) {
+	core, _, _ := newTestSshCommandCore(t)
+	route, err := core.sshCommandRouteNow(t.Context(), "studio", "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := route.reach(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the person acknowledged what the enclave's provider is told
+	disclosures, id := newTestDisclosureAckWorld(t), "enclave:"+view.enclave.Provider
+	policy := disclosures.source.policy
+	told := *policy.Disclosure("enclave:hippius")
+	told.Id = id
+	policy.Providers = append(policy.Providers, &ComputePolicyProvider{Id: view.enclave.Provider, Label: ComputeLabelAp})
+	policy.Disclosures = append(policy.Disclosures, &told)
+	disclosure, err := disclosures.registry.Disclosure(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := disclosures.acks.Ack(t.Context(), testDisclosureConfirmed(id, disclosure.Version())); err != nil {
+		t.Fatal(err)
+	}
+	components := core.compute.Load().(*sidecarComputeComponents)
+	components.entries = append(components.entries, testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{
+		registry: disclosures.registry, acks: disclosures.acks, check: disclosures.check,
+	}))
+
+	runs, err := core.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runId := NewId()
+	if err := runs.Create(t.Context(), &RunFile{RunId: runId}); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := core.EnclaveTools(t.Context(), runId, NewId(), func(context.Context) bool { return true },
+		func(context.Context, RunTaintReason) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := &SshExecTool{
+		tools: tools, route: route, reach: view, run: tools.current(t.Context()), disclosure: disclosure.Version(), submitted: true,
+		op: sshOperation{operation: "exec", user: "agent", exec: sshExecFields{Command: "synthetic command"}, egress: view.mode, dials: view.dials},
+	}
+	cmd.begun.Store(true)
+	if !cmd.current(t.Context()) {
+		t.Fatal("CONTROL FAILED: a command whose run read nothing doesn't stand")
+	}
+	if err := runs.Taint(t.Context(), runId, RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	if !cmd.current(t.Context()) {
+		t.Fatal("a submitted command that started ended for what its run read since")
 	}
 }

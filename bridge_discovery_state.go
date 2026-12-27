@@ -12,6 +12,9 @@
 //	          overlay address
 //	shares    each LAN device its person shared, by its mDNS host label: the address it was shared at, the /32 route
 //	          its share filed, or the approval that filing waits on, and when the gatherer last saw it
+//	owed      each /32 route whose share no longer holds it, unshared, moved or absent, until its withdrawal is filed:
+//	          written in the same commit that takes the route from its share, so neither a kill nor a filing that
+//	          fails leaves a device reachable that its person stopped sharing
 //
 // The file is JSON, local to the device and versioned; a file that does not read, or a version this build does not
 // know, is refused and kept, and the component runs from defaults with sharing stopped, the closed direction, until
@@ -61,6 +64,17 @@ type bridgeDiscoveryShare struct {
 	SeenMs int64 `json:"seen_ms,omitempty"`
 }
 
+// One /32 route a share filed and holds no more, which this host still has to withdraw.
+type bridgeDiscoveryWithdrawal struct {
+	// the route's rule id, hex
+	RuleId string `json:"rule_id"`
+	// the share that filed it: its device's host label, and the address the route serves
+	HostLabel string `json:"host_label"`
+	Address   string `json:"address"`
+	// when its share let it go, unix milliseconds
+	SinceMs int64 `json:"since_ms"`
+}
+
 // The state file.
 type bridgeDiscoveryState struct {
 	Version      int  `json:"version"`
@@ -73,6 +87,8 @@ type bridgeDiscoveryState struct {
 	// "<type>\x00<name>", the name lowercased in ASCII
 	HiddenInstances []string                `json:"hidden_instances,omitempty"`
 	Shares          []*bridgeDiscoveryShare `json:"shares,omitempty"`
+	// the withdrawals owed, oldest first
+	Withdrawals []*bridgeDiscoveryWithdrawal `json:"withdrawals,omitempty"`
 }
 
 // A state with nothing set.
@@ -90,7 +106,35 @@ func (self *bridgeDiscoveryState) clone() *bridgeDiscoveryState {
 		held := *share
 		clone.Shares = append(clone.Shares, &held)
 	}
+	clone.Withdrawals = make([]*bridgeDiscoveryWithdrawal, 0, len(self.Withdrawals))
+	for _, withdrawal := range self.Withdrawals {
+		held := *withdrawal
+		clone.Withdrawals = append(clone.Withdrawals, &held)
+	}
 	return &clone
+}
+
+// Owes the withdrawal of the route share filed, from now, and takes the route from share; nothing where it filed none,
+// where another share, of the device's other name, still holds the route, or where the route is owed already.
+func (self *bridgeDiscoveryState) oweWithdrawal(share *bridgeDiscoveryShare, nowMs int64) {
+	ruleId := share.RuleId
+	share.RuleId = ""
+	if ruleId == "" || self.holdsRoute(ruleId) || slices.ContainsFunc(self.Withdrawals, func(held *bridgeDiscoveryWithdrawal) bool { return held.RuleId == ruleId }) {
+		return
+	}
+	self.Withdrawals = append(self.Withdrawals, &bridgeDiscoveryWithdrawal{
+		RuleId: ruleId, HostLabel: share.HostLabel, Address: share.Address, SinceMs: nowMs,
+	})
+}
+
+// Whether a share holds the route of a rule id: two of one device's names share its address, and so its route.
+func (self *bridgeDiscoveryState) holdsRoute(ruleId string) bool {
+	return ruleId != "" && slices.ContainsFunc(self.Shares, func(held *bridgeDiscoveryShare) bool { return held.RuleId == ruleId })
+}
+
+// Strikes the withdrawal owed for a rule id, filed or no longer to be filed.
+func (self *bridgeDiscoveryState) strikeWithdrawal(ruleId string) {
+	self.Withdrawals = slices.DeleteFunc(self.Withdrawals, func(held *bridgeDiscoveryWithdrawal) bool { return held.RuleId == ruleId })
 }
 
 // An instance's hide key.
@@ -145,6 +189,11 @@ func readBridgeDiscoveryState(store SidecarStore) (*bridgeDiscoveryState, error)
 	for _, share := range state.Shares {
 		if share == nil {
 			return nil, errors.New("the discovery state holds an empty share")
+		}
+	}
+	for _, withdrawal := range state.Withdrawals {
+		if withdrawal == nil {
+			return nil, errors.New("the discovery state holds an empty withdrawal")
 		}
 	}
 	return state, nil

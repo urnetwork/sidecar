@@ -31,6 +31,9 @@ func TestSidecarRecordFailsClosedUntilBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if record.writer.signProvenance == nil {
+		t.Fatal("the record doesn't sign what agents file")
+	}
 	again, err := sidecar.Record()
 	if err != nil || again != record {
 		t.Fatalf("a second record: %v", err)

@@ -29,60 +29,6 @@ func connectIdOf(id Id) connect.Id {
 	return connect.Id(id)
 }
 
-// A logger that keeps every line, safe for concurrent use.
-type testLineLogger struct {
-	stateLock sync.Mutex
-	lines     []string
-}
-
-func (self *testLineLogger) add(line string) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.lines = append(self.lines, line)
-}
-
-func (self *testLineLogger) Info(args ...any) {
-	self.add(fmt.Sprint(args...))
-}
-
-func (self *testLineLogger) Infof(format string, args ...any) {
-	self.add(fmt.Sprintf(format, args...))
-}
-
-func (self *testLineLogger) Warningf(format string, args ...any) {
-	self.add(fmt.Sprintf(format, args...))
-}
-
-func (self *testLineLogger) Errorf(format string, args ...any) {
-	self.add(fmt.Sprintf(format, args...))
-}
-
-func (self *testLineLogger) V(level int32) Verbose {
-	return testLineVerbose{log: self}
-}
-
-func (self *testLineLogger) text() string {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return strings.Join(self.lines, "\n")
-}
-
-type testLineVerbose struct {
-	log *testLineLogger
-}
-
-func (self testLineVerbose) Enabled() bool {
-	return true
-}
-
-func (self testLineVerbose) Info(args ...any) {
-	self.log.Info(args...)
-}
-
-func (self testLineVerbose) Infof(format string, args ...any) {
-	self.log.Infof(format, args...)
-}
-
 // api's enrollment routes in memory: enroll mints a client of networkId, bind verifies the binding's signatures and
 // generation, and remove-client records what it removed. What a test sets changes the answers.
 type testEnrollApi struct {
@@ -92,25 +38,47 @@ type testEnrollApi struct {
 	stateLock sync.Mutex
 	// answers
 	adminRefused bool
-	// the close code an ephemeral key's answer carries, and the network's name in the token
-	closeCode     string
+	// the network's name in the token
 	networkName   string
 	removeRefusal *testApiRefusal
-	enrollRefusal *testApiRefusal
-	bindRefusal   *testApiRefusal
-	onBind        func()
+	// remove-client answers 200 with this error
+	removeError map[string]string
+	// remove-client answers 503 to this bearer alone, empty for none
+	removeRefusedBearer string
+	// remove-client answers this bearer once removeHeld is closed, or its request has ended
+	removeHeldBearer string
+	removeHeld       chan struct{}
+	enrollRefusal    *testApiRefusal
+	bindRefusal      *testApiRefusal
+	// the membership the enrolled client's token names, nil for a personal network's
+	memberId *Id
+	onBind   func()
+	// runs as remove-client answers a removal by id, with the client it removed
+	onRemoved     func(clientId Id)
 	generationsBy map[Id]int64
 	bindingsBy    map[Id][]byte
 	loseBindReply bool
-	// POST /network/config/delta's next answers, "ok", "lost" or "refused", ok when they run out; and its posts
+	// enroll mints its client and its next answer is lost, and the client each client_public_key enrolled, which api
+	// answers to the same request again
+	loseEnrollReply bool
+	enrolledBy      map[string]Id
+	// GET /sidecar/identity/<sidecar_id> answers with the newest binding instead of a 404
+	identities bool
+	// POST /network/config/delta's next answers, "ok", "lost", "refused" or "restoring", the 409 of a log being restored,
+	// ok when they run out; and its posts
 	deltaAnswers []string
 	deltaPosts   [][]byte
 	// GET /network/config/projection's answer; nil refuses it
 	projection *sidecarConfigProjectionReply
-	// the token POST /network/enroll answers for a new client; nil for testClientTokenOf's
+	// the token POST /network/enroll answers for a new client; nil for testMemberTokenOf's
 	mint func(clientId Id) string
 	// GET /network/config/projection's answer to a bearer while projection is nil; nil for a 404
 	onProjection func(bearer string) (*http.Response, error)
+	// GET /network/config/projection's log and the log POST /network/config/delta appends to, nil for a network that has
+	// none (identity_bundle_test.go)
+	log *testEnrollLog
+	// the close capability of an ephemeral key's client, empty for any other key's
+	closeCapability string
 	// what it saw
 	paths    []string
 	bodies   [][]byte
@@ -118,6 +86,17 @@ type testEnrollApi struct {
 	clients  []Id
 	removed  []Id
 	removers []string
+	// the signed removals of the caller's own client: nothing takes that client's token after one
+	signedRemovals [][]byte
+	// a signed removal is refused in its 200, as one api's rows do not admit
+	signedRemovalRefused bool
+	// a signed removal is applied and its answer lost
+	signedRemovalLost bool
+	// GET /auth/refresh answers with the token it came with, as for a client that stands
+	refreshes bool
+	// GET /auth/refresh answers 200 with this error
+	refreshError map[string]string
+	goneBearers  map[string]bool
 	// the bearers of GET /sidecar/limits, which every generation's storage component asks on its own (QD-1887): no
 	// act's request, so kept apart from paths, and answered 404
 	limitsBearers []string
@@ -130,7 +109,7 @@ type testApiRefusal struct {
 }
 
 func newTestEnrollApi(t *testing.T) *testEnrollApi {
-	return &testEnrollApi{t: t, networkId: NewId(), adminRefused: true, generationsBy: map[Id]int64{}, bindingsBy: map[Id][]byte{}}
+	return &testEnrollApi{t: t, networkId: NewId(), adminRefused: true, generationsBy: map[Id]int64{}, bindingsBy: map[Id][]byte{}, enrolledBy: map[string]Id{}}
 }
 
 // A JSON answer.
@@ -153,6 +132,21 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		request.Body.Close()
 	}
 	bearer := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
+	held := func() chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if request.URL.Path == "/network/remove-client" && self.removeHeldBearer != "" && bearer == self.removeHeldBearer {
+			return self.removeHeld
+		}
+		return nil
+	}()
+	if held != nil {
+		select {
+		case <-held:
+		case <-request.Context().Done():
+			return nil, request.Context().Err()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if request.Method == http.MethodGet && request.URL.Path == "/sidecar/limits" {
@@ -162,14 +156,29 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 	self.paths = append(self.paths, request.URL.Path)
 	self.bodies = append(self.bodies, body)
 	self.bearers = append(self.bearers, bearer)
+	if self.goneBearers[bearer] {
+		return testApiAnswer(http.StatusUnauthorized, map[string]string{"error": "Not authorized."})
+	}
 	switch request.URL.Path {
 	case "/network/enroll":
 		if self.enrollRefusal != nil {
 			return testApiAnswer(self.enrollRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.enrollRefusal.code})
 		}
-		clientId := NewId()
-		self.clients = append(self.clients, clientId)
-		byJwt := testClientTokenOf(self.networkId, clientId)
+		wire := &sidecarEnrollWire{}
+		if err := json.Unmarshal(body, wire); err != nil {
+			return testApiAnswer(http.StatusBadRequest, map[string]string{"error": "bad", "code": "bad_request"})
+		}
+		clientId, enrolled := self.enrolledBy[string(wire.ClientPublicKey)]
+		if !enrolled {
+			clientId = NewId()
+			self.clients = append(self.clients, clientId)
+			self.enrolledBy[string(wire.ClientPublicKey)] = clientId
+		}
+		if self.loseEnrollReply {
+			self.loseEnrollReply = false
+			return nil, errors.New("the enrollment's reply was lost")
+		}
+		byJwt := testMemberTokenOf(self.networkId, clientId, self.memberId)
 		if self.mint != nil {
 			byJwt = self.mint(clientId)
 		} else if self.networkName != "" {
@@ -182,7 +191,7 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			"client_id":      clientId,
 			"approval_state": "approved",
 			"admin_refused":  self.adminRefused,
-			"close":          self.closeCode,
+			"close":          self.closeCapability,
 		})
 	case "/sidecar/bind":
 		if self.onBind != nil {
@@ -215,6 +224,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		}
 		return testApiAnswer(http.StatusOK, map[string]int64{"generation": binding.Generation})
 	case "/network/config/projection":
+		if self.log != nil {
+			return self.log.projection(request.URL.Query().Get("after"))
+		}
 		if request.Method == http.MethodGet && self.projection != nil {
 			return testApiAnswer(http.StatusOK, self.projection)
 		}
@@ -237,23 +249,88 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			return nil, errors.New("the answer was lost")
 		case "refused":
 			return testApiAnswer(http.StatusForbidden, map[string]string{"error": "refused at the tip", "code": "config_refused"})
+		case "restoring":
+			return testApiAnswer(http.StatusConflict, map[string]string{"error": "the log is restored first", "code": "restore_required"})
+		}
+		if self.log != nil {
+			return self.log.append(wire.Signed)
 		}
 		chain := make([]byte, 32)
 		chain[0] = byte(len(self.deltaPosts))
 		return testApiAnswer(http.StatusOK, map[string]any{"n": 100 + len(self.deltaPosts), "chain": chain})
+	case "/auth/refresh":
+		if self.refreshError != nil {
+			return testApiAnswer(http.StatusOK, map[string]any{"error": self.refreshError})
+		}
+		if self.refreshes {
+			return testApiAnswer(http.StatusOK, map[string]string{"by_jwt": bearer})
+		}
 	case "/network/remove-client":
 		if self.removeRefusal != nil {
 			return testApiAnswer(self.removeRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.removeRefusal.code})
 		}
+		if self.removeError != nil {
+			return testApiAnswer(http.StatusOK, map[string]any{"error": self.removeError})
+		}
+		if self.removeRefusedBearer != "" && bearer == self.removeRefusedBearer {
+			return testApiAnswer(http.StatusServiceUnavailable, map[string]string{"error": "synthetic refusal", "code": "unavailable"})
+		}
 		wire := &struct {
-			ClientId Id `json:"client_id"`
+			ClientId Id     `json:"client_id"`
+			Signed   []byte `json:"signed"`
 		}{}
 		json.Unmarshal(body, wire)
+		if len(wire.Signed) != 0 {
+			self.signedRemovals = append(self.signedRemovals, wire.Signed)
+			if self.signedRemovalRefused {
+				return testApiAnswer(http.StatusOK, map[string]any{"error": map[string]string{"message": "Invalid client."}})
+			}
+			if self.goneBearers == nil {
+				self.goneBearers = map[string]bool{}
+			}
+			self.goneBearers[bearer] = true
+			if self.signedRemovalLost {
+				return nil, errors.New("the answer was lost")
+			}
+			return testApiAnswer(http.StatusOK, map[string]any{})
+		}
 		self.removed = append(self.removed, wire.ClientId)
 		self.removers = append(self.removers, bearer)
+		if self.onRemoved != nil {
+			self.onRemoved(wire.ClientId)
+		}
 		return testApiAnswer(http.StatusOK, map[string]any{})
 	}
+	if name, ok := strings.CutPrefix(request.URL.Path, "/sidecar/identity/"); ok && self.identities {
+		sidecarId, err := ParseId(name)
+		if err != nil {
+			return testApiAnswer(http.StatusBadRequest, map[string]string{"error": "bad", "code": "bad_request"})
+		}
+		if binding, err := VerifySidecarIdentityBinding(self.bindingsBy[sidecarId]); err == nil {
+			return testApiAnswer(http.StatusOK, map[string]any{
+				"sidecar_id":          sidecarId,
+				"identity_public_key": binding.IdentityPublicKey,
+				"identity_alg":        "mldsa65-ed25519",
+				"status":              "active",
+				"binding":             self.bindingsBy[sidecarId],
+			})
+		}
+	}
 	return testApiAnswer(http.StatusNotFound, map[string]string{"error": "not found"})
+}
+
+// The clients remove-client removed by id, in order.
+func (self *testEnrollApi) removedSoFar() []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.removed)
+}
+
+// Leaves each removal that byJwt asks for from now on without an answer, until its request ends.
+func (self *testEnrollApi) hangRemovalsOf(byJwt string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.removeHeldBearer, self.removeHeld = byJwt, make(chan struct{})
 }
 
 // The paths requested, in order.
@@ -290,6 +367,13 @@ type testEnrollWorld struct {
 	log      *testLineLogger
 }
 
+// A logout whose caller waits timeout for it, as a daemon's call does.
+func (self *testEnrollWorld) logoutWithin(t *testing.T, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	return self.sidecar.Logout(ctx)
+}
+
 func newTestEnrollWorld(t *testing.T) *testEnrollWorld {
 	t.Helper()
 	backend := NewSidecarMemoryBackend()
@@ -316,6 +400,24 @@ func newTestEnrollWorldOn(t *testing.T, backend SidecarStoreBackend) *testEnroll
 	world.sidecar.hostStores = func(bool) []SidecarHostCredentialStore { return nil }
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
 	return world
+}
+
+// Starts the device again on its files with settings and transport, nil for the world's api.
+func (self *testEnrollWorld) startAgain(t *testing.T, settings *SidecarSettings, transport http.RoundTripper) {
+	t.Helper()
+	if err := self.sidecar.CloseAndWait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	self.instance.Close()
+	self.instance = newInstanceOn(t, self.backend, newFakeKeyStore())
+	self.sidecar = newTestRunningSidecar(t, self.instance, &self.api.networkId, settings)
+	if transport == nil {
+		transport = self.api
+	}
+	self.sidecar.sidecarApi.setTransport(transport)
+	if err := self.instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // An enrollment with a plain auth key.
@@ -480,6 +582,32 @@ func TestRestoreReplacesOneRecordedClientAtATime(t *testing.T) {
 	}
 }
 
+// A daemon starts a network's mail as its enrollment returns, when only the keychain names the identity: mail takes that
+// one. Here the run loop has ended, so it never installs it. A restored copy's identity stays unused.
+func TestMailStartsBeforeTheRunLoopHoldsTheEnrollment(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	ctx := context.Background()
+	if err := world.enroll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	enrolled := world.sidecar.Identity()
+	if err := world.sidecar.CloseAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar.setIdentity(nil, nil)
+	if world.sidecar.Identity() != nil || world.sidecar.BoundGeneration() != 1 {
+		t.Fatal("the sidecar is not as an enrollment leaves it")
+	}
+	client, err := world.sidecar.Mail()
+	if err != nil {
+		t.Fatalf("mail right after the enrollment: %v", err)
+	}
+	if client.sidecarId != enrolled.SidecarId || client.networkId != enrolled.NetworkId {
+		t.Errorf("mail works as %s in %s", client.sidecarId, client.networkId)
+	}
+}
+
 // An enrollment starts the new client's generation: the request sends the bearer with both marks and no egress,
 // the binding names the new client at generation 1, and the keychain and sidecar.json hold the result.
 func TestEnrollRunsTheNewGeneration(t *testing.T) {
@@ -568,21 +696,31 @@ func TestEnrollRefusesUrnKey(t *testing.T) {
 	}
 }
 
-// A pre-approved key's bundle is refused whole until admission lands, and none of it reaches a request, a log or
-// the error: not the text, nor either seed as raw, hex or base64 bytes.
+// A pre-approved key's bundle that does not admit the device leaves none of itself in a request, a log or the error: not
+// the text, nor either seed as raw, hex or base64 bytes. Here the network's log is not the one the bundle names. Beside
+// another bundle or an invite's anchor nothing is sent at all.
 func TestBundleNeverSent(t *testing.T) {
 	world := newTestEnrollWorld(t)
+	world.api.log = newTestEnrollLog(t, world.api.networkId)
 	bundleText := encodeTestBundle(t, testBundleMessage())
-	err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer() + "#" + bundleText})
-	if !errors.Is(err, ErrSidecarEnrollBundle) {
-		t.Fatalf("%v", err)
-	}
-	err2 := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Bundle: testAuthKeyBundle()})
-	if !errors.Is(err2, ErrSidecarEnrollBundle) {
-		t.Fatalf("%v", err2)
+	for _, credential := range []*SidecarEnrollCredential{
+		{AuthKey: testAuthKeyBearer() + "#" + bundleText, Bundle: testAuthKeyBundle()},
+		{AuthKey: testAuthKeyBearer() + "#" + bundleText, Anchor: &SidecarEnrollAnchor{GenesisSha256: testAuthKeyBundle().GenesisSha256}},
+	} {
+		if err := world.sidecar.Enroll(context.Background(), credential); !errors.Is(err, ErrSidecarEnrollBundle) {
+			t.Fatalf("%v", err)
+		}
 	}
 	if paths := world.api.requestedPaths(); len(paths) != 0 {
 		t.Errorf("sent %v", paths)
+	}
+	err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer() + "#" + bundleText})
+	if !errors.Is(err, ErrSidecarAnchorMismatch) {
+		t.Fatalf("%v", err)
+	}
+	err2 := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Bundle: testAuthKeyBundle()})
+	if !errors.Is(err2, ErrSidecarAnchorMismatch) {
+		t.Fatalf("%v", err2)
 	}
 	bundle := testAuthKeyBundle()
 	everything := world.api.everythingSent() + world.log.text() + err.Error() + err2.Error()
@@ -678,6 +816,203 @@ func TestReenrollKeepsSidecarId(t *testing.T) {
 	if removerNetwork, removerClient, ok := sidecarJwtClient(world.api.removers[0]); !ok ||
 		removerNetwork != first.NetworkId || removerClient != first.ClientId {
 		t.Error("the old client was not removed with its own token")
+	}
+}
+
+// A re-enrollment whose removal of the old client api leaves unanswered keeps that removal, with the old client's own
+// token, until api answers it: it holds neither the new generation nor a queued write, and a refusal of the old token
+// ends it.
+func TestReenrollRemovesTheOldClientOnceApiAnswers(t *testing.T) {
+	for _, answer := range []*testApiRefusal{nil, {status: http.StatusUnauthorized, code: "unauthorized"}} {
+		world := newTestEnrollWorld(t)
+		refuse := func(refusal *testApiRefusal) {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.removeRefusal = refusal
+		}
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.platform.connected.Set(true)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+		first := world.sidecar.currentIdentity()
+		firstClient := world.platform.awaitOpened(t, 1)
+		world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+		<-firstClient.closed
+
+		refuse(&testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"})
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+		asked := func() int {
+			return len(slices.DeleteFunc(world.api.requestedPaths(), func(path string) bool { return path != "/network/remove-client" }))
+		}
+		<-world.sidecar.runningGeneration().replacedDone
+		before := asked()
+		if err := world.sidecar.postQueuedRevocations(t.Context()); err != nil || asked() != before {
+			t.Fatalf("a queued write waited for the old client's removal, asked %d times: %v", asked()-before, err)
+		}
+		if names, err := world.sidecar.currentCoreSecrets().List(sidecarPendingRemovePrefix); err != nil || len(names) != 0 {
+			t.Fatalf("a build that knows no replaced client reads %q as statements' removals: %v", names, err)
+		}
+		removes, err := world.sidecar.pendingReplacedRemoves()
+		if err != nil || len(removes) != 1 || removes[0].id != first.ClientId.String() {
+			t.Fatalf("%d removals kept while api answers none: %v", len(removes), err)
+		}
+		if network, client, ok := sidecarJwtClient(removes[0].replacedByJwt); !ok || network != first.NetworkId || client != first.ClientId {
+			t.Fatal("the kept removal does not hold the old client's own token")
+		}
+
+		refuse(answer)
+		if left, err := world.sidecar.postPendingRemoves(t.Context()); err != nil || left != 0 {
+			t.Fatalf("%d removals stay once api answers: %v", left, err)
+		}
+		if removes, err := world.sidecar.pendingReplacedRemoves(); err != nil || len(removes) != 0 {
+			t.Fatalf("%d removals kept once api answered: %v", len(removes), err)
+		}
+		removed := func() []Id {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			return slices.Clone(world.api.removed)
+		}()
+		if answer == nil && !slices.Equal(removed, []Id{first.ClientId}) || answer != nil && len(removed) != 0 {
+			t.Fatalf("removed %v, want the first client %s once api takes it", removed, first.ClientId)
+		}
+	}
+}
+
+// An api that takes its time over the removal of a replaced client holds up nothing of a generation's start: what was
+// pending goes to the log meanwhile, and the removal ends once api answers.
+func TestGenerationStartGoesOnBesideAReplacedClientsRemoval(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.platform.connected.Set(true)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	<-world.sidecar.runningGeneration().pendingDone
+	identity := world.sidecar.currentIdentity()
+	world.installAuthority(t, testAdmissionRow(identity.SidecarId, 0))
+	world.api.setDeltaAnswers("lost")
+	if err := world.sidecar.Logout(t.Context()); !errors.Is(err, ErrSidecarLogoutPending) {
+		t.Fatalf("a logout whose post's answer is lost: %v", err)
+	}
+	replacedId := NewId()
+	replaced := &sidecarPendingRemove{id: replacedId.String(), replacedByJwt: testMemberTokenOf(identity.NetworkId, replacedId, nil)}
+	if err := world.sidecar.keepPendingRemove(replaced); err != nil {
+		t.Fatal(err)
+	}
+	held := make(chan struct{})
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.removeHeldBearer, world.api.removeHeld = replaced.replacedByJwt, held
+	}()
+
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+	generation := world.sidecar.runningGeneration()
+	testAwait(t, generation.pendingDone, "the start's post of what was pending, while api has not answered the removal")
+	if count := world.api.deltaPostCount(); count != 2 {
+		t.Fatalf("%d posts of the pending statement, not the first and the start's", count)
+	}
+	if kept, err := world.sidecar.pendingReplacedRemoves(); err != nil || len(kept) != 1 {
+		t.Fatalf("%d removals kept while api answers none: %v", len(kept), err)
+	}
+	close(held)
+	testAwait(t, generation.replacedDone, "the removal once api answered")
+	if kept, err := world.sidecar.pendingReplacedRemoves(); err != nil || len(kept) != 0 {
+		t.Fatalf("%d removals kept once api answered: %v", len(kept), err)
+	}
+}
+
+// A replaced client's removal that api never answers is left after its own time, so the retry loop, which posts the
+// kept removals one after the other, comes back to those that a revocation waits for.
+func TestReplacedRemoveIsLeftWhereApiNeverAnswers(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestRunningGeneration(world.sidecar, 1)
+	<-world.sidecar.runningGeneration().pendingDone
+	<-world.sidecar.runningGeneration().replacedDone
+	replacedId := NewId()
+	replaced := &sidecarPendingRemove{
+		id: replacedId.String(), replacedByJwt: testMemberTokenOf(world.sidecar.currentIdentity().NetworkId, replacedId, nil),
+	}
+	if err := world.sidecar.keepPendingRemove(replaced); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar.settings.ReplacedRemoveTimeout = testScaled(200 * time.Millisecond)
+	world.api.hangRemovalsOf(replaced.replacedByJwt)
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(20*time.Second))
+	defer cancel()
+	if left, err := world.sidecar.postPendingRemoves(ctx); left != 1 || !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		t.Fatalf("%d removals stay: %v, the round's own time: %v", left, err, ctx.Err())
+	}
+}
+
+// Waits until the generation number runs, 0 for none.
+func awaitTestRunningGeneration(sidecar *Sidecar, number int64) {
+	for {
+		running, changed := sidecar.runningGenerationNumber.Get()
+		if running == number {
+			return
+		}
+		<-changed
+	}
+}
+
+// A replaced client's removal that an earlier build kept under the statements' prefix goes once api answers, and the
+// queued writes that waited for it go on.
+func TestReplacedRemoveKeptUnderTheStatementsPrefixEnds(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestRunningGeneration(world.sidecar, 1)
+	<-world.sidecar.runningGeneration().pendingDone
+	replacedId := NewId()
+	remove := &sidecarPendingRemove{
+		id: replacedId.String(), replacedByJwt: testMemberTokenOf(world.sidecar.currentIdentity().NetworkId, replacedId, nil),
+	}
+	if err := world.sidecar.currentCoreSecrets().Put(sidecarPendingRemovePrefix+remove.id, remove.encode()); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.postQueuedRevocations(t.Context()); err != nil {
+		t.Fatalf("a queued write still waits once api answered: %v", err)
+	}
+	if removes, err := world.sidecar.pendingRemoves(); err != nil || len(removes) != 0 {
+		t.Fatalf("%d removals kept: %v", len(removes), err)
+	}
+}
+
+// A replaced client's record that does not read holds up no removal that a revocation waits for.
+func TestUnreadReplacedRemoveHoldsUpNoRevocation(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestRunningGeneration(world.sidecar, 1)
+	<-world.sidecar.runningGeneration().pendingDone
+	secrets := world.sidecar.currentCoreSecrets()
+	if err := secrets.Put(sidecarPendingReplacedPrefix+NewId().String(), []byte{sidecarPendingRemoveVersion + 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.keepPendingRemove(&sidecarPendingRemove{id: "statement", signed: []byte("a synthetic statement")}); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := world.sidecar.postPendingRemoves(t.Context()); left != 0 || !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("%d removals stay beside the record that does not read: %v", left, err)
+	}
+	if removes, err := world.sidecar.pendingRemoves(); err != nil || len(removes) != 0 {
+		t.Fatalf("%d removals of revocations stay: %v", len(removes), err)
 	}
 }
 
@@ -853,6 +1188,55 @@ func TestEnrollRefusesALockedInstance(t *testing.T) {
 	}
 }
 
+// Unlock returns before the run loop has taken the Sidecar out of Locked. An enrollment made meanwhile, of a device, of
+// a host's child or by a pairing, waits for the loop instead of refusing a store that is open.
+func TestEnrollRightAfterUnlockWaitsForTheRunLoop(t *testing.T) {
+	for _, way := range []struct {
+		name   string
+		enroll func(ctx context.Context, world *testEnrollWorld) error
+	}{
+		{name: "a device", enroll: func(ctx context.Context, world *testEnrollWorld) error { return world.enroll(ctx) }},
+		{name: "a child", enroll: func(ctx context.Context, world *testEnrollWorld) error {
+			childId := NewId()
+			return world.sidecar.Enroll(ctx, &SidecarEnrollCredential{ParentClientId: NewId(),
+				MintChild: func(ctx context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error) {
+					return &SidecarAuthClientResult{ByClientJwt: testPairChildToken(world.api.networkId, childId, true), ClientId: childId, AdminRefused: true, StrictExp: true}, nil
+				}})
+		}},
+		{name: "a pairing", enroll: func(ctx context.Context, world *testEnrollWorld) error {
+			return world.sidecar.Pair(ctx, testPairChildToken(world.api.networkId, NewId(), true))
+		}},
+	} {
+		world := newTestEnrollWorld(t)
+		locked, release := make(chan struct{}), make(chan struct{})
+		remove := world.sidecar.AddEventCallback(func(event SidecarEvent) {
+			if event.Kind == SidecarEventState && event.State == SidecarStateLocked {
+				close(locked)
+				<-release
+			}
+		})
+		defer remove()
+		world.instance.Lock()
+		<-locked
+		if err := world.sidecar.Unlock(testPass); err != nil {
+			close(release)
+			t.Fatal(err)
+		}
+		ended, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := way.enroll(ended, world)
+		paths := world.api.requestedPaths()
+		close(release)
+		if !errors.Is(err, context.Canceled) || len(paths) != 0 {
+			t.Fatalf("%s while the run loop is behind: %v, sent %v", way.name, err, paths)
+		}
+		if err := way.enroll(context.Background(), world); err != nil {
+			t.Fatalf("%s right after the unlock: %v", way.name, err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	}
+}
+
 // The files under one network's directory.
 func networkFiles(t *testing.T, backend SidecarStoreBackend, networkId Id) []SidecarStoreEntry {
 	t.Helper()
@@ -904,6 +1288,37 @@ func TestLogoutRemovesTheClientAndWipes(t *testing.T) {
 	}
 }
 
+// A device that enrolled more than once in its life signs out and enrolls again: the new sidecar's first generation runs,
+// though the old one's count stood past it.
+func TestEnrollAfterTheLogoutOfALaterGeneration(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.platform.connected.Set(true)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+	identity := world.sidecar.currentIdentity()
+	world.installAuthority(t, nil)
+
+	if err := world.sidecar.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	if world.sidecar.currentIdentity().SidecarId == identity.SidecarId {
+		t.Error("an enrollment after logout kept the old sidecar_id")
+	}
+}
+
 // A refused removal wipes nothing, so the person can try again.
 func TestLogoutKeepsEverythingWhenRemovalFails(t *testing.T) {
 	world := newTestEnrollWorld(t)
@@ -913,16 +1328,219 @@ func TestLogoutKeepsEverythingWhenRemovalFails(t *testing.T) {
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	identity := world.sidecar.currentIdentity()
 	world.installAuthority(t, nil)
+	// an enrolled device's thread monitor makes the redaction list as it starts, which may be only now, and no logout writes
+	// it: made here, it is there before the files are read
+	if list := world.sidecar.activeRedactions(); list != nil {
+		if _, err := list.List(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	before := backendSnapshot(t, world.backend)
 	world.api.removeRefusal = &testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"}
 	if err := world.sidecar.Logout(context.Background()); err == nil {
 		t.Fatal("a refused removal logged out")
 	}
-	if after := backendSnapshot(t, world.backend); !snapshotsEqual(before, after) {
-		t.Error("a failed logout changed the disk")
-	}
+	requireSameBackend(t, before, world.backend)
 	if world.sidecar.currentIdentity() == nil || world.instance.Networks()[0].SidecarId != identity.SidecarId {
 		t.Error("a failed logout dropped the identity")
+	}
+}
+
+// A device its person signed out shows no reason, whatever ended its client on the way: api refuses the token of the
+// client the logout itself removes, and that refusal can reach the lifecycle before the logout is done.
+func TestLogoutLeavesNoReason(t *testing.T) {
+	for _, reason := range []SidecarStateReason{SidecarReasonParentLost, SidecarReasonRefused, SidecarReasonSessionEnded, SidecarReasonExpired} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.platform.connected.Set(true)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+		world.sidecar.runningGeneration().tokenManager.Load().end(reason)
+		awaitSidecarStatus(t, world.sidecar, func(status SidecarStatus) bool {
+			return status.State == SidecarStateUnenrolled && status.Reason == reason
+		})
+		if err := world.sidecar.Logout(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if status := world.sidecar.Status(); status.State != SidecarStateUnenrolled || status.Reason != "" {
+			t.Errorf("%s: a signed out device is %s, %q", reason, status.State, status.Reason)
+		}
+	}
+}
+
+// A logout asks for the removal of a client an enrollment here replaced, and goes on whatever comes of it: a person can
+// sign a device out while api has no answer for that client's token alone, a request that hangs included, or its kept
+// record does not read. An api that answers nothing refuses the logout by this device's own client, and the next one
+// leaves neither.
+func TestLogoutGoesOnPastAReplacedClient(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// what api answers 503 to at the first logout
+		refuseAll   bool
+		refuseFirst bool
+		// api takes the replaced client's removal and never answers it
+		hangFirst bool
+		damaged   bool
+		removed   int
+	}{
+		{name: "api answers", removed: 2},
+		{name: "api has no answer for the replaced client", refuseFirst: true, removed: 1},
+		{name: "api never answers the replaced client", refuseFirst: true, hangFirst: true, removed: 1},
+		{name: "the kept record does not read", damaged: true, removed: 1},
+		{name: "api answers nothing", refuseAll: true, removed: 2},
+	} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.platform.connected.Set(true)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+		first := world.sidecar.currentIdentity()
+		refuse := func(all bool, byJwt string) {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.removeRefusal, world.api.removeRefusedBearer = nil, byJwt
+			if all {
+				world.api.removeRefusal = &testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"}
+			}
+		}
+		firstByJwt, err := loadSidecarByJwt(world.sidecar.currentCoreSecrets())
+		if err != nil {
+			t.Fatal(err)
+		}
+		refuse(false, firstByJwt)
+		world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+		// the start's own post of the kept removal has run, so only the logouts post
+		<-world.sidecar.runningGeneration().replacedDone
+		second := world.sidecar.currentIdentity()
+		world.installAuthority(t, nil)
+		kept, err := world.sidecar.pendingReplacedRemoves()
+		if err != nil || len(kept) != 1 {
+			t.Fatalf("%s: %d removals kept: %v", c.name, len(kept), err)
+		}
+		if c.damaged {
+			if err := world.sidecar.currentCoreSecrets().Put(kept[0].recordName(), []byte{sidecarPendingRemoveVersion + 1}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.refuseAll {
+			refuse(true, "")
+			if err := world.sidecar.Logout(t.Context()); err == nil || world.sidecar.currentIdentity() == nil {
+				t.Fatalf("%s: signed out: %v", c.name, err)
+			}
+			if kept, err := world.sidecar.pendingReplacedRemoves(); err != nil || len(kept) != 1 {
+				t.Fatalf("%s: the refused logout left %d removals: %v", c.name, len(kept), err)
+			}
+		}
+		if !c.refuseFirst {
+			refuse(false, "")
+		}
+		if c.hangFirst {
+			world.sidecar.settings.ReplacedRemoveTimeout = testScaled(200 * time.Millisecond)
+			world.api.hangRemovalsOf(firstByJwt)
+		}
+		if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if files := networkFiles(t, world.backend, second.NetworkId); len(files) != 0 {
+			t.Errorf("%s: the logout left %d network files", c.name, len(files))
+		}
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			if want := []Id{first.ClientId, second.ClientId}[2-c.removed:]; !slices.Equal(world.api.removed, want) {
+				t.Errorf("%s: removed %v, want %v", c.name, world.api.removed, want)
+			}
+		}()
+	}
+}
+
+// Two clients an enrollment here replaced, and api leaves the removal of the one that goes first without an answer until it
+// has answered the other's: a logout removes both, for the wipe takes their tokens. One that waited for the first before it
+// asked for the other would lose the first one's time and then its removal.
+func TestLogoutRemovesAReplacedClientBesideOneThatHangs(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestRunningGeneration(world.sidecar, 1)
+	identity := world.sidecar.currentIdentity()
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	awaitTestRunningGeneration(world.sidecar, 0)
+	for range 2 {
+		replacedId := NewId()
+		replaced := &sidecarPendingRemove{id: replacedId.String(), replacedByJwt: testMemberTokenOf(identity.NetworkId, replacedId, nil)}
+		if err := world.sidecar.keepPendingRemove(replaced); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept, err := world.sidecar.pendingReplacedRemoves()
+	if err != nil || len(kept) != 2 {
+		t.Fatalf("%d removals kept: %v", len(kept), err)
+	}
+	world.api.hangRemovalsOf(kept[0].replacedByJwt)
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		held := world.api.removeHeld
+		world.api.onRemoved = func(clientId Id) {
+			if clientId.String() == kept[1].id {
+				close(held)
+			}
+		}
+	}()
+	if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if removed := world.api.removedSoFar(); len(removed) != 2 || removed[0].String() != kept[1].id || removed[1].String() != kept[0].id {
+		t.Errorf("removed %v, not %s and then %s", removed, kept[1].id, kept[0].id)
+	}
+	if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 {
+		t.Errorf("the logout left %d network files", len(files))
+	}
+}
+
+// A logout after a confirmed rejection signs nothing, so nothing at api ends a client an enrollment here replaced: its
+// kept removal goes before the wipe takes its token, and an api that never answers it holds the wipe up no longer than
+// its own time.
+func TestLogoutAfterRefusalRemovesAReplacedClient(t *testing.T) {
+	for _, hang := range []bool{false, true} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		awaitTestRunningGeneration(world.sidecar, 1)
+		identity := world.sidecar.currentIdentity()
+		world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+		awaitTestRunningGeneration(world.sidecar, 0)
+		replacedId := NewId()
+		replaced := &sidecarPendingRemove{id: replacedId.String(), replacedByJwt: testMemberTokenOf(identity.NetworkId, replacedId, nil)}
+		if err := world.sidecar.keepPendingRemove(replaced); err != nil {
+			t.Fatal(err)
+		}
+		want := []Id{replacedId}
+		if hang {
+			world.sidecar.settings.ReplacedRemoveTimeout = testScaled(200 * time.Millisecond)
+			world.api.hangRemovalsOf(replaced.replacedByJwt)
+			want = nil
+		}
+		if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
+			t.Fatalf("hang %t: %v", hang, err)
+		}
+		if removed := world.api.removedSoFar(); !slices.Equal(removed, want) {
+			t.Errorf("hang %t: removed %v, want %v", hang, removed, want)
+		}
+		if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 {
+			t.Errorf("hang %t: the logout left %d network files", hang, len(files))
+		}
 	}
 }
 

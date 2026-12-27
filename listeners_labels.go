@@ -194,8 +194,12 @@ func (self *ListenersLabels) commit(edit func(state *listenersLabelsState) error
 	growsPast := func(heldCount int, nextCount int) bool {
 		return heldCount < nextCount && self.settings.LabelMaxCount < nextCount
 	}
-	if growsPast(heldLabelCount, len(next.Labels)) || growsPast(heldHideCount, len(next.Hides)) {
-		return fmt.Errorf("%w: past %d", ErrListenersLabelRefused, self.settings.LabelMaxCount)
+	// each refusal says what makes room, since a person reads it
+	if growsPast(heldLabelCount, len(next.Labels)) {
+		return fmt.Errorf("%w: this device keeps its limit of %d labels; clear one first", ErrListenersLabelRefused, self.settings.LabelMaxCount)
+	}
+	if growsPast(heldHideCount, len(next.Hides)) {
+		return fmt.Errorf("%w: this device keeps its limit of %d hides; unhide one first", ErrListenersLabelRefused, self.settings.LabelMaxCount)
 	}
 	if err := self.writeWithLock(next); err != nil {
 		return err

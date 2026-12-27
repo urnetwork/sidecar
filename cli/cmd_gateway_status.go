@@ -37,7 +37,7 @@ func printUrGatewayStatus(ctx context.Context, cli *urCli) {
 		return
 	}
 	for _, line := range urGatewayStatusLines(status) {
-		fmt.Fprintf(cli.stdout, "%s\n", line)
+		cli.printf("%s\n", line)
 	}
 	grants := &sidecar.GatewayGrantsReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayGrants, &sidecar.GatewayGrantsParams{Action: sidecar.GatewayGrantsActionList}, false, grants); err != nil {
@@ -45,19 +45,19 @@ func printUrGatewayStatus(ctx context.Context, cli *urCli) {
 	}
 	for _, view := range grants.Grants {
 		if unbound := view.LiveTokenCount - view.BoundTokenCount; 0 < unbound {
-			fmt.Fprintf(cli.stdout, "gateway:    grant %s (%s, agent %s) has %d unbound token(s): a token binds its harness when the harness's credential command runs `%s`\n",
+			cli.printf("gateway:    grant %s (%s, agent %s) has %d unbound token(s): a token binds its harness when the harness's credential command runs `%s`\n",
 				view.Grant.GrantId, view.Grant.Harness, view.Grant.AgentLabel, unbound, view.BindCommand)
 		}
 	}
 	for _, unread := range grants.Unread {
-		fmt.Fprintf(cli.stdout, "gateway:    grants do not read: %s\n", unread)
+		cli.printf("gateway:    grants do not read: %s\n", unread)
 	}
 	fronts := &sidecar.GatewayFrontsStatus{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayFronts, struct{}{}, false, fronts); err != nil {
 		return
 	}
 	for _, line := range urGatewayFrontsLines(status, fronts) {
-		fmt.Fprintf(cli.stdout, "%s\n", line)
+		cli.printf("%s\n", line)
 	}
 }
 
@@ -219,7 +219,7 @@ func printUrGatewayHarnessVersions(ctx context.Context, cli *urCli) {
 			continue
 		}
 		for _, line := range urGatewayHarnessVersionLines(ctx, seal.Harness, settings) {
-			fmt.Fprintf(cli.stdout, "%s\n", line)
+			cli.printf("%s\n", line)
 		}
 	}
 }

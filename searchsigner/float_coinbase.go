@@ -154,7 +154,7 @@ func newCoinbaseSearchFloatFunder(secretFile func(name string) ([]byte, error), 
 	base, _ := url.Parse(settings.FloatFunderUrl)
 	return &coinbaseSearchFloatFunder{
 		base:        base,
-		client:      client,
+		client:      sidecar.HttpClientWithoutRedirects(client),
 		clock:       clock,
 		settings:    settings,
 		accessKey:   file.AccessKey,

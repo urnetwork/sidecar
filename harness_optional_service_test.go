@@ -20,7 +20,9 @@ func TestHarnessOptionalServices(t *testing.T) {
 	} {
 		router := newHarnessScriptedRouter(t)
 		failure := serviceRefusal(ServiceCodeUnreachable, errors.New("private transport URL"), "the service did not answer")
-		tools := map[string]*HarnessToolSpec{}
+		// the real tool, whose laptop has no enclave it can reach
+		tools := map[string]*HarnessToolSpec{"ssh_exec": {Name: "ssh_exec", BuiltIn: true, Profiles: []HarnessProfile{HarnessProfileLocal},
+			New: func(harness *Harness) (HarnessTool, error) { return &harnessSshExec{harness: harness}, nil }}}
 		calls := [][3]string{}
 		expected := map[string]string{}
 		for _, example := range []struct {
@@ -33,7 +35,6 @@ func TestHarnessOptionalServices(t *testing.T) {
 			{name: "evs_read", text: "store answer", err: nil},
 			{name: ServiceToolCall, text: "Google", err: serviceUnavailableError(failure, "work", "Google")},
 			{name: "calendar_list", text: "calendar answer", err: nil},
-			{name: "ssh_exec", text: "enclave", err: errors.New("the enclave is unavailable")},
 		} {
 			tools[example.name] = harnessLoopTool(example.name, "", HarnessToolTierRead, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
 				if example.err != nil {
@@ -45,6 +46,8 @@ func TestHarnessOptionalServices(t *testing.T) {
 			calls = append(calls, [3]string{id, example.name, "{}"})
 			expected[id] = example.text
 		}
+		calls = append(calls, [3]string{"call_ssh_exec", "ssh_exec", `{"host":"build1","command":"make check"}`})
+		expected["call_ssh_exec"] = `enclave "build1"`
 		world := newHarnessTestWorld(t, router, tools, nil)
 		router.script(harnessToolsCall(calls...), harnessTextCall("I used the repo and calendar. The remote checks are still open."))
 		agent := world.agent(t, nil)

@@ -4,6 +4,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,11 +21,6 @@ func (self *urHarnessLiveScreen) open(ctx context.Context, pill urHarnessConsole
 		}
 		return
 	}
-	if strings.HasPrefix(pill.subject, urHarnessHumanSubject) {
-		input.prompt()
-		input.beginHuman(input.privacy)
-		return
-	}
 	input.focus = urHarnessFocusTakeover
 	input.activePill = pill
 	self.title = pill.choice
@@ -39,7 +35,14 @@ func (self *urHarnessLiveScreen) open(ctx context.Context, pill urHarnessConsole
 		row.disabled = true
 		rows = []urHarnessConsoleChoice{row}
 	}
-	input.takeover = urHarnessConsoleTakeover{pill: pill, rows: rows, initial: rows[0].id}
+	initial := rows[0].id
+	if strings.HasPrefix(pill.subject, urHarnessApprovalSubject) {
+		// the action's own lines stand above its answers
+		if index := slices.IndexFunc(rows, func(row urHarnessConsoleChoice) bool { return !row.disabled }); 0 <= index {
+			initial = rows[index].id
+		}
+	}
+	input.takeover = urHarnessConsoleTakeover{pill: pill, rows: rows, initial: initial}
 	input.selection = input.takeover.initial
 }
 
@@ -89,14 +92,26 @@ func (self *urHarnessLiveScreen) rows(ctx context.Context, pill urHarnessConsole
 		if request := view.questions.request; request != nil {
 			question := request.Questions[len(view.questions.answers)]
 			self.title = question.Header + " · " + question.Question
-			for i, option := range question.Options {
-				add(strconv.Itoa(i+1), option.Label+" · "+option.Description, true)
+			for _, i := range question.ListedOptions() {
+				add(strconv.Itoa(i+1), question.ListedLabel(i)+" · "+question.Options[i].Description, true)
 			}
+			self.humanRows(add)
+			return rows, nil
+		}
+		if approval := view.approval(pill.subject); approval != nil {
+			self.approvalRows(ctx, approval, add)
+			self.humanRows(add)
 			return rows, nil
 		}
 		dialog := view.renderer.Dialog()
 		if dialog == nil {
-			return nil, nil
+			if provider, subject := self.overrunPending(); provider != nil && subject == pill.subject {
+				rows = self.overrunRows(pill, provider)
+			} else if pill.subject == self.humanSubject() {
+				self.title = "Private input goes to its call alone, never to an agent"
+			}
+			self.humanRows(add)
+			return rows, nil
 		}
 		self.title = strings.TrimSpace(dialog.Title + " " + dialog.Message)
 		if self.title == "" {
@@ -120,6 +135,7 @@ func (self *urHarnessLiveScreen) rows(ctx context.Context, pill urHarnessConsole
 		default:
 			add("device", "Approve in the app on this device", false)
 		}
+		self.humanRows(add)
 	case "Stop":
 		if view.running {
 			add("abort", "Stop the turn and its agents · "+view.agent.Name, true)
@@ -148,6 +164,15 @@ func (self *urHarnessLiveScreen) choose(ctx context.Context, target urHarnessCon
 			return view.call(ctx, sidecar.HarnessDaemonMethodPrompt, &sidecar.HarnessPromptParams{Network: view.network, Agent: view.agent.Agent, Mode: sidecar.HarnessPromptModeAbort}, &sidecar.HarnessPromptReply{})
 		}
 	case "Needs you":
+		if strings.HasPrefix(target.choice, urHarnessHumanRow) {
+			return self.humanOpen(ctx, target.choice)
+		}
+		if strings.HasPrefix(target.subject, urHarnessApprovalSubject) {
+			return self.decideApproval(ctx, target)
+		}
+		if strings.HasPrefix(target.subject, urHarnessOverrunSubject) {
+			return self.overrunChoose(ctx, pill, target.choice)
+		}
 		if self.pending != target.subject {
 			return nil
 		}

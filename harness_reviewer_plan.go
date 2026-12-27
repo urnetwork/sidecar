@@ -42,8 +42,9 @@ func harnessReviewWorker(selection *InferCatalogResolution, policy *ComputePolic
 	return &copy
 }
 
-// Keep ordinary public picker rows unsigned. Only a verified active
-// login's single-model row may be ranked for the private review task.
+// A plan's row proves no login, though the release's table may vouch for its
+// name. Only a verified active login's single-model row may be ranked for the
+// private review task.
 func harnessReviewPlanRow(row *InferPickerRow, task PickerTask) bool {
 	return row != nil && row.Worker != nil && row.Worker.Kind == InferCatalogKindPlan && planLoginIdKnown(row.Worker.Provider) &&
 		row.Worker.Attached == nil && row.Worker.Unavailable == "" && row.Mentor == nil && !row.WholeTask && row.Disabled == "" &&

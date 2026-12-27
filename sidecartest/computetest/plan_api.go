@@ -1,14 +1,16 @@
 // One plan API fixture for both issuer modes (CTEST-M12-08, DESIGN-COMPUTE §18
 // and §30.7–§30.9). The browser plan's answers as OpenAI documents its API for a
 // person's plan: its own list of models, by slug and visibility alone, functions
-// in a namespace, no output limit or sampling, system text as instructions, and a
+// in a namespace, no output limit or sampling, no system role, and a
 // limit that names no reset and can end an answer it had begun. The device plan's
 // takes the Responses API's usual form.
 
 package computetest
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -24,6 +26,8 @@ type FakePlanModel struct {
 	Id            string `json:"id"`
 	Visible       bool   `json:"visible"`
 	ContextWindow int64  `json:"context_window"`
+	// The reasoning efforts it lists, its default first; none where empty.
+	Efforts []string `json:"efforts,omitempty"`
 }
 
 // One function call emitted by the fixture.
@@ -39,16 +43,23 @@ type FakePlanToolCall struct {
 // status scripts a refusal instead of a stream; Failure ends the stream with a
 // refusal after what the turn wrote.
 type FakePlanTurn struct {
-	Model              string
+	Model string
+	// What the request's last input item must hold, so two runs calling at once
+	// each take their own turns; empty takes the next request of the model.
+	LastItem           string
 	TextDeltas         []string
 	Reasoning          string
 	EncryptedReasoning string
 	ToolCalls          []FakePlanToolCall
 	Usage              FakeInferenceUsage
-	Status             int
+	// Ends the answer as one cut at its output limit.
+	Cut    bool
+	Status int
 	// Zero names no reset, as the browser plan's company never does.
 	ResetAt time.Time
 	Failure string
+	// Holds the stream after its AfterDeltas text deltas until the test releases it or the client closes.
+	Stall *ScriptedStall
 }
 
 // The API's path on its host, before its endpoints'.
@@ -70,6 +81,10 @@ type FakePlanApiArgs struct {
 	Models []FakePlanModel
 	// Nil creates a recorder for this API alone.
 	Recorder *ExitRecorder
+	// A prompt cache of the provider's own (provider_cache.go): where set, each
+	// response's input and cached tokens are what it reads from the bytes sent,
+	// and the turn gives the output alone.
+	Cache *FakePrefixCache
 }
 
 // A plan API test server. The issuer owns the listener and bearer grants.
@@ -77,11 +92,15 @@ type FakePlanApi struct {
 	issuer   *FakePlanIssuer
 	host     string
 	recorder *ExitRecorder
+	cache    *FakePrefixCache
 
 	stateLock sync.Mutex
 	models    []FakePlanModel
 	turns     []FakePlanTurn
 	next      uint64
+	// the refusals still to come together (RefuseTogether), and what lets them go
+	refusals int
+	refused  chan struct{}
 }
 
 // NewFakePlanApi serves this plan's API under the same test authority as its issuer.
@@ -93,7 +112,7 @@ func NewFakePlanApi(args *FakePlanApiArgs) (*FakePlanApi, error) {
 	if recorder == nil {
 		recorder = &ExitRecorder{}
 	}
-	self := &FakePlanApi{issuer: args.Issuer, host: fakePlanApiHost(args.Issuer.kind), recorder: recorder}
+	self := &FakePlanApi{issuer: args.Issuer, host: fakePlanApiHost(args.Issuer.kind), recorder: recorder, cache: args.Cache}
 	if args.Models != nil {
 		if err := self.SetModels(args.Models); err != nil {
 			return nil, err
@@ -125,7 +144,11 @@ func (self *FakePlanApi) SetModels(models []FakePlanModel) error {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.models = append([]FakePlanModel{}, models...)
+	self.models = make([]FakePlanModel, 0, len(models))
+	for _, model := range models {
+		model.Efforts = slices.Clone(model.Efforts)
+		self.models = append(self.models, model)
+	}
 	return nil
 }
 
@@ -172,6 +195,41 @@ func (self *FakePlanApi) Requests() []FakePlanRequest {
 	return self.recorder.Requests()
 }
 
+// Holds the next count requests whose token is not honored until all of them have come, then refuses
+// them at once: callers that each presented a token as it lapsed, before any of them could renew it.
+func (self *FakePlanApi) RefuseTogether(count int) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if count < 1 || self.refusals != 0 {
+		return fmt.Errorf("%w: refusals come together one group at a time", ErrFakePlanArgs)
+	}
+	self.refusals, self.refused = count, make(chan struct{})
+	return nil
+}
+
+// Waits for the group's other requests, or for the end of this one.
+func (self *FakePlanApi) awaitRefusals(ctx context.Context) {
+	refused := func() chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.refusals == 0 {
+			return nil
+		}
+		self.refusals--
+		if self.refusals == 0 {
+			close(self.refused)
+		}
+		return self.refused
+	}()
+	if refused == nil {
+		return
+	}
+	select {
+	case <-refused:
+	case <-ctx.Done():
+	}
+}
+
 func (self *FakePlanApi) serveHttp(w http.ResponseWriter, incoming *http.Request) {
 	now := self.issuer.oauth.now()
 	request, body := self.recorder.read(w, incoming, now, self.issuer.settings.BodyMaxByteCount)
@@ -187,6 +245,7 @@ func (self *FakePlanApi) serveHttp(w http.ResponseWriter, incoming *http.Request
 	auth := strings.Fields(request.Header.Get("Authorization"))
 	if len(request.Header.Values("Authorization")) != 1 || len(auth) != 2 ||
 		!strings.EqualFold(auth[0], "bearer") || !self.issuer.CheckAccessToken(auth[1]) {
+		self.awaitRefusals(incoming.Context())
 		fakePlanApiError(w, http.StatusUnauthorized, FakeOauthInvalidToken, "computetest: the plan token is not active")
 		return
 	}
@@ -194,7 +253,7 @@ func (self *FakePlanApi) serveHttp(w http.ResponseWriter, incoming *http.Request
 		self.serveModels(w)
 		return
 	}
-	self.serveResponses(w, body, now)
+	self.serveResponses(incoming.Context(), w, body, now)
 }
 
 func (self *FakePlanApi) serveModels(w http.ResponseWriter) {
@@ -251,7 +310,7 @@ func FakePlanResponseFault(raw []byte) (string, string) {
 	}
 	for _, item := range request.Input {
 		if item.Role == "system" {
-			return "", "system text goes in instructions"
+			return "", "system text goes in instructions or a developer message"
 		}
 		if item.Type == "function_call" && item.Namespace == "" {
 			return "", "a function's call names its namespace"
@@ -272,12 +331,14 @@ func FakePlanResponseFault(raw []byte) (string, string) {
 	return namespace, ""
 }
 
-func (self *FakePlanApi) serveResponses(w http.ResponseWriter, raw []byte, now time.Time) {
+func (self *FakePlanApi) serveResponses(ctx context.Context, w http.ResponseWriter, raw []byte, now time.Time) {
 	request := struct {
 		Model  string `json:"model"`
 		Store  *bool  `json:"store"`
 		Stream bool   `json:"stream"`
-		Tools  []struct {
+		// Each item as sent, whatever its shape.
+		Input fakePlanInput `json:"input"`
+		Tools []struct {
 			Type string `json:"type"`
 		} `json:"tools"`
 	}{}
@@ -300,7 +361,11 @@ func (self *FakePlanApi) serveResponses(w http.ResponseWriter, raw []byte, now t
 			}
 		}
 	}
-	turn, sequence, ok := self.take(request.Model)
+	last := json.RawMessage{}
+	if len(request.Input) > 0 {
+		last = request.Input[len(request.Input)-1]
+	}
+	turn, sequence, ok := self.take(request.Model, last)
 	if !ok {
 		fakePlanApiError(w, http.StatusInternalServerError, "unscripted", ErrFakePlanUnscripted.Error())
 		return
@@ -325,25 +390,52 @@ func (self *FakePlanApi) serveResponses(w http.ResponseWriter, raw []byte, now t
 			"code": FakePlanLimit, "message": "computetest: plan limit reached", "reset_at": turn.ResetAt.Unix(),
 		}})
 	default:
+		if self.cache != nil {
+			cached, err := self.cache.Observe(FakePrefixCacheKey{Account: string(self.issuer.kind)}, raw)
+			if err != nil {
+				fakePlanApiError(w, http.StatusBadRequest, FakeOauthInvalidRequest, err.Error())
+				return
+			}
+			turn.Usage.InputTokens = uint64(cached.InputTokenCount)
+			turn.Usage.CachedInputTokens = uint64(cached.ReadTokenCount)
+		}
 		stream := &fakePlanResponseStream{
 			writer: w, id: "resp_fixture_" + strconv.FormatUint(sequence, 10), created: now,
-			output: []map[string]any{}, namespace: namespace,
+			output: []map[string]any{}, namespace: namespace, ctx: ctx, stall: turn.Stall,
 		}
 		stream.write(turn)
 	}
 }
 
-func (self *FakePlanApi) take(model string) (FakePlanTurn, uint64, bool) {
+// The first turn left whose LastItem the request's last input item holds. A turn
+// that names none is next in line for every request, so nothing passes it.
+func (self *FakePlanApi) take(model string, last []byte) (FakePlanTurn, uint64, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if len(self.turns) == 0 || self.turns[0].Model != model {
-		return FakePlanTurn{}, 0, false
+	for i, turn := range self.turns {
+		if turn.LastItem != "" && !bytes.Contains(last, []byte(turn.LastItem)) {
+			continue
+		}
+		if turn.Model != model {
+			break
+		}
+		self.turns = slices.Delete(self.turns, i, i+1)
+		self.next++
+		return turn, self.next, true
 	}
-	turn := self.turns[0]
-	self.turns[0] = FakePlanTurn{}
-	self.turns = self.turns[1:]
-	self.next++
-	return turn, self.next, true
+	return FakePlanTurn{}, 0, false
+}
+
+// A request's input as its items. The API also takes one text, which is no list.
+type fakePlanInput []json.RawMessage
+
+// Keeps the items as sent, none for an input that is one text.
+func (self *fakePlanInput) UnmarshalJSON(data []byte) error {
+	items := []json.RawMessage{}
+	if json.Unmarshal(data, &items) == nil {
+		*self = items
+	}
+	return nil
 }
 
 func fakePlanApiError(w http.ResponseWriter, status int, code string, message string) {
@@ -359,6 +451,8 @@ type fakePlanResponseStream struct {
 	output   []map[string]any
 	// what a function's call names it in; empty for none
 	namespace string
+	ctx       context.Context
+	stall     *ScriptedStall
 	err       error
 }
 
@@ -410,6 +504,11 @@ func (self *fakePlanResponseStream) write(turn FakePlanTurn) {
 		"input_tokens_details":  map[string]uint64{"cached_tokens": usage.CachedInputTokens},
 		"output_tokens_details": map[string]uint64{"reasoning_tokens": usage.ReasoningTokens},
 	}
+	if turn.Cut {
+		response["status"], response["incomplete_details"] = "incomplete", map[string]string{"reason": "max_output_tokens"}
+		self.frame("response.incomplete", map[string]any{"response": response})
+		return
+	}
 	self.frame("response.completed", map[string]any{"response": response})
 }
 
@@ -459,7 +558,10 @@ func (self *fakePlanResponseStream) text(deltas []string) {
 	self.frame("response.content_part.added", map[string]any{
 		"item_id": id, "output_index": len(self.output), "content_index": 0, "part": part,
 	})
-	for _, delta := range deltas {
+	for index, delta := range deltas {
+		if self.stall != nil && self.err == nil && index == self.stall.AfterDeltas {
+			self.err = self.stall.hold(self.ctx)
+		}
 		self.frame("response.output_text.delta", map[string]any{
 			"item_id": id, "output_index": len(self.output), "content_index": 0, "delta": delta, "logprobs": []any{},
 		})

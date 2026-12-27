@@ -66,7 +66,9 @@ func TestRecordWriterSignsALargeAgentSessionBodyAsItStreams(t *testing.T) {
 	content := testRecordBodyContent(t, store, contentByteCount)
 	signer := newTestRecordAgentSigner()
 	record := world.recordWith(t, store, func(args *SidecarRecordArgs) {
-		args.SignProvenance = signer.sign
+		args.SignProvenance = func(agentId Id, purpose string, message []byte, _ int64) (*AgentProvenanceSignature, error) {
+			return signer.sign(agentId, purpose, message)
+		}
 	})
 	draft := testRecordBodyDraft(content)
 	draft.AgentId = &signer.agentId

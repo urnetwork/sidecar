@@ -69,7 +69,10 @@ type MailSettings struct {
 	Draft *MailDraftSettings
 	// The header fields Read returns of a message, the most of each field's bytes, and the most fields.
 	ReadHeaderValueMaxByteCount int
-	ReadHeaderMaxCount          int
+	// The names SaveAttachment tries in a folder that holds the attachment's own, "report (2).pdf" after "report.pdf",
+	// before it refuses.
+	AttachmentNameTryMaxCount int
+	ReadHeaderMaxCount        int
 	// The most entries a list for one address reads through to fill a page (ur://mail/{alias}), so a mailbox of
 	// other mail costs a bounded read.
 	AddressScanMaxCount int
@@ -92,6 +95,16 @@ type MailSettings struct {
 	// How often it looks while the Sidecar holds nothing to bind yet, no evs component or no verified state, beside each
 	// time that the Sidecar tells of its config follower or replica (Sidecar.WatchMemberReplica).
 	UnboundCheckInterval time.Duration
+	// How long turning mail on waits for the first binding on a device that was just enrolled, and a send for the detail
+	// of the policy that names its From (awaitPolicyDetail). Nonpositive asks once.
+	EnableBindTimeout time.Duration
+	// How many times one approval to replace a mail key is taken up where the mail component bound the client again to the
+	// same network meanwhile, each a full look at the records and the person's authority: 3.
+	RecordReplaceAttemptCount int
+	// How long an act a person asks for on a device enrolled a moment ago waits in all for the first binding and for the
+	// first keys of mailcfg and the mailbox (mail_seat.go), before it answers that mail is not ready here.
+	// Nonpositive asks once.
+	SeatTimeout time.Duration
 	// The most group repos whose hints the component watches at once (mail_component_group.go). Each watch is a
 	// subscription to its repo's refs, and evs lets a device subscribe to 500 repos (§20.4's evs_repos_per_client), so
 	// groups take at most 64 of them and leave the rest to the config repo, the mailbox and what else the device
@@ -101,6 +114,10 @@ type MailSettings struct {
 	// generation they are sealed to, which its GkmClient may fetch (mail_indexer.go): past it that designation reads
 	// unknown for that look. 10 s, the config follower's own wait for a config key (RepoKeyTimeout).
 	IndexerKeyTimeout time.Duration
+	// A test's clock for the device's mail alone (SetClockForTest); nil for the device's.
+	clock Clock
+	// A test's reading of our server's time for the device's mail alone (SetServerTimeForTest); nil for api's answers'.
+	serverTime func() (time.Time, bool)
 }
 
 // The one default: a daemon's, and on the phone legs the iOS or the Android app's (owner decision 815).
@@ -128,6 +145,7 @@ func DefaultMailSettings() *MailSettings {
 		Profile:                     MailHostProfileDaemon,
 		ReadMaxByteCount:            int(ingest.DepositMaxByteCount),
 		ReadHeaderValueMaxByteCount: 4 * 1024,
+		AttachmentNameTryMaxCount:   1000,
 		ReadHeaderMaxCount:          32,
 		AddressScanMaxCount:         4096,
 		ApprovalPendingMaxCount:     8,
@@ -138,6 +156,9 @@ func DefaultMailSettings() *MailSettings {
 		IndexLookInterval:           time.Hour,
 		Guided:                      DefaultMailGuidedSettings(),
 		UnboundCheckInterval:        30 * time.Second,
+		EnableBindTimeout:           20 * time.Second,
+		RecordReplaceAttemptCount:   3,
+		SeatTimeout:                 20 * time.Second,
 		GroupWatchMaxCount:          64,
 		IndexerKeyTimeout:           10 * time.Second,
 	}
@@ -158,7 +179,7 @@ func (self *MailSettings) valid() bool {
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Vault.blockSettings().valid() && self.Codes.valid() && self.Burner.valid() &&
 		(self.Inbox == nil || self.Inbox.valid()) && (self.Sent == nil || self.Sent.valid()) && (self.Draft == nil || self.Draft.valid()) && (self.Find == nil || self.Find.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
 		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
-		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
+		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount && 0 < self.AttachmentNameTryMaxCount &&
 		0 < self.ApprovalPendingMaxCount && 0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
 		0 < self.IndexerKeyTimeout && 0 < self.TrashShredInterval && 0 < self.TrashRetryInterval && 0 < self.IndexLookInterval
 }
@@ -229,6 +250,9 @@ type MailOutboxSettings struct {
 	// to or/ it hears of before it reads or/ again anyway: the component's 5 min CheckInterval, since a change its
 	// subscription to or/ hears of, or a Resync, wakes it at once, and this only bounds one it missed.
 	SendWatchInterval time.Duration
+	// How soon the send watch asks again for a read of or/, or a subscription to it, that was refused, doubling to
+	// SendWatchInterval while it stays refused: 5 s, since a device just admitted waits seconds for its mailbox's key.
+	SendWatchRetryInterval time.Duration
 	// The most bytes of the send watch's last read of or/ kept in the component's sealed store, which a restart reads
 	// back so it raises only what changed since: a record's send and each domain's outcome take some 200 bytes, so 4 MiB
 	// holds about 20,000 records, past a member's 30 days of internet mail. Past it the read is kept on disk for its
@@ -248,6 +272,7 @@ func DefaultMailOutboxSettings() *MailOutboxSettings {
 		OutcomeKeepDuration:        30 * 24 * time.Hour,
 		OutcomeSweepInterval:       24 * time.Hour,
 		SendWatchInterval:          5 * time.Minute,
+		SendWatchRetryInterval:     5 * time.Second,
 		SendWatchStateMaxByteCount: 4 * 1024 * 1024,
 	}
 }
@@ -256,7 +281,8 @@ func DefaultMailOutboxSettings() *MailOutboxSettings {
 func (self *MailOutboxSettings) valid() bool {
 	return self != nil && 0 < self.OutboxSignedMaxByteCount && self.OutboxSignedMaxByteCount < self.OutboxFileMaxByteCount &&
 		0 < self.OutcomeRecordMaxByteCount && 0 < self.ProverRecordMaxByteCount && 0 < self.WriteRetryCount &&
-		0 < self.OutcomeKeepDuration && 0 < self.OutcomeSweepInterval && 0 < self.SendWatchInterval && 0 < self.SendWatchStateMaxByteCount
+		0 < self.OutcomeKeepDuration && 0 < self.OutcomeSweepInterval && 0 < self.SendWatchInterval &&
+		0 < self.SendWatchRetryInterval && 0 < self.SendWatchStateMaxByteCount
 }
 
 // What forwarding is held to (MAIL-M9-04; §15.10's forwarding, owner decision 53). Every value must be positive.
@@ -269,6 +295,18 @@ type MailForwardSettings struct {
 	// How many wrong codes a pending address takes before its code is spent and another must be sent: 5, so a guesser
 	// reaches at most 5 of the 10^6 codes a code sent.
 	CodeAttemptMaxCount int
+	// How long after a forward or a relay that could not be decided it is tried again (mail_forward_due.go): 1 minute, a
+	// failed read's usual end, doubling up to DueRetryMaxInterval.
+	DueRetryInterval time.Duration
+	// The longest wait between two tries: 4 h, as §14.4's sending waits.
+	DueRetryMaxInterval time.Duration
+	// How long a message stays due: §14.4's 5 days, past which its forward would be news to nobody.
+	DueLifetime time.Duration
+	// How long a message due that the mailbox does not hold stays so: 1 h, longer than a push takes. Its deposit stands
+	// if the push never committed, and is noted again with it.
+	DueAbsentTimeout time.Duration
+	// The most failed tries of one component pass: 16, so an outage that fails them all costs a pass 16 reads.
+	DueFailureMaxCount int
 }
 
 // The one default.
@@ -277,12 +315,19 @@ func DefaultMailForwardSettings() *MailForwardSettings {
 		CodeDigitCount:      6,
 		CodeLifetime:        time.Hour,
 		CodeAttemptMaxCount: 5,
+		DueRetryInterval:    time.Minute,
+		DueRetryMaxInterval: 4 * time.Hour,
+		DueLifetime:         5 * 24 * time.Hour,
+		DueAbsentTimeout:    time.Hour,
+		DueFailureMaxCount:  16,
 	}
 }
 
-// Whether every value is in range: a code of 4 to 9 digits, which a uint32 holds.
+// Whether every value is in range: a code of 4 to 9 digits, which a uint32 holds, and a retry within its bounds.
 func (self *MailForwardSettings) valid() bool {
-	return self != nil && 4 <= self.CodeDigitCount && self.CodeDigitCount <= 9 && 0 < self.CodeLifetime && 0 < self.CodeAttemptMaxCount
+	return self != nil && 4 <= self.CodeDigitCount && self.CodeDigitCount <= 9 && 0 < self.CodeLifetime && 0 < self.CodeAttemptMaxCount &&
+		0 < self.DueRetryInterval && self.DueRetryInterval <= self.DueRetryMaxInterval && self.DueRetryMaxInterval < self.DueLifetime &&
+		0 < self.DueAbsentTimeout && 0 < self.DueFailureMaxCount
 }
 
 // The receiver's wakes for the closed apps of the devices paired with it (mail_remote_wake.go; QD-1684). Every value

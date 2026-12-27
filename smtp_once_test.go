@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // A message goes to a mail server whole at most once without its answer (smtp_sender.go's once row; owner decision
 // 1214, whose proofs take seconds on a phone that can end the app at any moment): an attempt that ends earlier starts

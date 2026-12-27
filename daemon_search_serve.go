@@ -6,8 +6,8 @@
 // SearchRemoteServer.Handle) and sets Hello feature bit 0, so a requester's Hello learns it and a control contract
 // accepts SEARCH (rpc_contract_class.go); where it does not, neither. It rides a component of its own, search-serve,
 // so each client generation registers it with that generation's dispatcher, and it follows the verified config: at
-// each entry the installed authority applies, and every Search.ServeRecheckInterval besides for an authority installed
-// later, it registers or unregisters. The handler goes before bit 0 is set and after it is cleared, so no requester
+// each entry the installed authority applies, as another authority is installed, and every Search.ServeRecheckInterval
+// besides, it registers or unregisters. The handler goes before bit 0 is set and after it is cleared, so no requester
 // learns the bit while no handler answers.
 //
 // Each request is checked against the designation before the handler runs, PERMISSION_DENIED otherwise (DESIGN-DETAILS
@@ -111,10 +111,10 @@ type searchServeDispatcher interface {
 	SetFeatures(features uint64, asksSearch func(clientId Id) bool) error
 }
 
-// Registers or unregisters as the designation stands, at each entry the installed authority applies and every
-// Search.ServeRecheckInterval, until ctx ends, when it unregisters. No look starts once ctx has ended, an entry, a
-// follower's change or a timer taken as it ended included, so nothing registers or sets its bit on the dead
-// generation's dispatcher, and an ended ctx asks the clock for nothing.
+// Registers or unregisters as the designation stands, at each entry the installed authority applies, as another is
+// installed and every Search.ServeRecheckInterval, until ctx ends, when it unregisters. No look starts once ctx has
+// ended, an entry, a follower's or the authority's change or a timer taken as it ended included, so nothing registers or
+// sets its bit on the dead generation's dispatcher, and an ended ctx asks the clock for nothing.
 func (self *searchServeComponent) follow(ctx context.Context, dispatcher searchServeDispatcher) {
 	self.followRegistration(ctx, dispatcher, nil)
 }
@@ -140,7 +140,8 @@ func (self *searchServeComponent) followRegistration(ctx context.Context, dispat
 		if follower := self.sidecar.ConfigFollower(); follower != nil {
 			_, followerChanged = follower.state.Get()
 		}
-		if current := self.sidecar.authority(); current != authority {
+		current, authorityChanged := self.sidecar.watchAuthority()
+		if current != authority {
 			if removeCallback != nil {
 				removeCallback()
 				removeCallback = nil
@@ -164,6 +165,7 @@ func (self *searchServeComponent) followRegistration(ctx context.Context, dispat
 		case <-ctx.Done():
 		case <-entries:
 		case <-followerChanged:
+		case <-authorityChanged:
 		case <-self.sidecar.clock.After(self.sidecar.settings.Search.ServeRecheckInterval):
 		}
 	}

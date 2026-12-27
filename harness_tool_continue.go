@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -104,8 +105,10 @@ type harnessContinuationIntent struct {
 	reasons   []string
 	tier      string
 	review    string
-	fields    *protocol.ContextFields
-	body      []byte
+	// What the review is a digest of (harness_crossing_rights.go).
+	facts  []harnessYesFact
+	fields *protocol.ContextFields
+	body   []byte
 }
 
 // A run cannot grant itself a different agent's confirmed move.
@@ -158,8 +161,7 @@ func (self *harnessContinueTool) draft(ctx context.Context, call *HarnessCall, r
 			return nil, ErrSessionContinueRefused
 		}
 	}
-	intent.review, err = intent.fingerprint()
-	if err != nil {
+	if err := intent.fingerprint(); err != nil {
 		return nil, ErrSessionContinueRefused
 	}
 	return intent, nil
@@ -176,16 +178,23 @@ func harnessContinuationTier(reaches, tainted bool, plan *SessionContinuePlan) s
 
 // Match only the identical, still current review across K-30 and any
 // subsequent approval wait. The confirmation id is issued by the UI.
-func (self *harnessContinuationIntent) fingerprint() (string, error) {
+// A later configuration alone is no other review: the facts hold all of it that the person's yes rests on.
+func (self *harnessContinuationIntent) fingerprint() error {
 	plan := self.plan
 	plan.Enclave = &SessionEnclaveReview{Target: self.plan.Enclave.Target}
-	data, err := json.Marshal([]any{plan, self.requester, self.view.pin, self.view.enclave, self.view.read.Version,
-		self.view.read.WriterSidecarId, self.call.agentId, self.call.run.Id(), self.call.ToolCallId(), self.tier, self.reasons, self.fields, self.body})
+	run, err := json.Marshal([]any{plan, self.requester, self.call.agentId, self.call.run.Id(), self.call.ToolCallId(), self.tier, self.reasons,
+		self.fields, self.body})
 	if err != nil {
-		return "", err
+		return err
+	}
+	self.facts = append(self.view.facts(), newHarnessYesFact(harnessYesRun, run))
+	data, err := json.Marshal(self.facts)
+	if err != nil {
+		return err
 	}
 	digest := sha256.Sum256(data)
-	return hex.EncodeToString(digest[:]), nil
+	self.review = hex.EncodeToString(digest[:])
+	return nil
 }
 
 // The loop obtains the actual tier before a dialog or any effect.
@@ -210,7 +219,20 @@ func (self *harnessContinueTool) confirm(ctx context.Context, call *HarnessCall,
 	if tier == HarnessToolTierOutward {
 		message += " You will also need to approve on another device."
 	}
-	answer, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Continue in your enclave?", Message: message, continuationReview: draft.review})
+	told := call.changedFacts
+	if before := call.dialogAnswer; before != nil && before.request != nil && before.request.continuationReview != "" {
+		if before.request.continuationReview == draft.review {
+			// the question this person answered, in the words it was asked in
+			message, told = before.request.Message, nil
+		} else {
+			told = harnessYesChanged(before.request.continuationFacts, draft.facts)
+		}
+	}
+	if 0 < len(told) {
+		message = harnessYesAskedAgain(told) + " " + message
+	}
+	answer, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Continue in your enclave?", Message: message,
+		continuationReview: draft.review, continuationFacts: draft.facts})
 	if err != nil {
 		return nil, err
 	}
@@ -241,13 +263,22 @@ func (self *harnessContinueTool) Execute(ctx context.Context, callId string, raw
 		}
 		run = Id(outcome.EffectRef)
 	case HarnessToolTierWrite:
-		draft, err := self.confirm(ctx, call, raw, HarnessToolTierWrite)
-		if err != nil {
-			return nil, err
-		}
-		run, err = draft.send(ctx, nil)
-		if err != nil {
-			return nil, err
+		for asked := 1; ; asked += 1 {
+			draft, err := self.confirm(ctx, call, raw, HarnessToolTierWrite)
+			if err != nil {
+				return nil, err
+			}
+			run, err = draft.send(ctx, nil)
+			var changed *harnessYesChangedError
+			if errors.As(err, &changed) && ctx.Err() == nil && asked < self.owner.settings.Harness.ChangedAskCount {
+				// nothing was sent, so the person is asked again and told what changed
+				call.changedFacts = changed.what
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			break
 		}
 	default:
 		return nil, ErrHarnessToolUngated
@@ -267,11 +298,19 @@ func (self *harnessContinuationIntent) send(ctx context.Context, key []byte) (Id
 		(self.tier == HarnessToolTierOutward) != validContinuationEffectKey(key) || self.tier == HarnessToolTierWrite && key != nil {
 		return Id{}, ErrSessionEnclaveConfirm
 	}
+	// The last look before the command leaves: where it finds a change, nothing was sent.
+	var changed *harnessYesChangedError
 	guard := func() bool {
 		fresh, err := self.tool.draft(ctx, self.call, self.args)
-		return err == nil && fresh.review == self.review && ctx.Err() == nil
+		if err == nil && fresh.review != self.review {
+			changed = &harnessYesChangedError{what: harnessYesChanged(self.facts, fresh.facts)}
+		}
+		return err == nil && changed == nil && ctx.Err() == nil
 	}
 	if !guard() {
+		if changed != nil {
+			return Id{}, changed
+		}
 		return Id{}, ErrSessionEnclaveConfirm
 	}
 	life, cancel := context.WithCancel(owner.ctx)
@@ -280,6 +319,9 @@ func (self *harnessContinuationIntent) send(ctx context.Context, key []byte) (Id
 	defer stop()
 	link := &harnessContinueLink{owner: owner}
 	started, err := link.sendConfirmed(life, self.plan, key, guard)
+	if changed != nil {
+		return Id{}, changed
+	}
 	if err != nil {
 		return Id{}, err
 	}

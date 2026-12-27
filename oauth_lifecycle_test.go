@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -206,5 +207,86 @@ func TestConnectionLifecycleOfASidecar(t *testing.T) {
 	running.emitEvent(SidecarEvent{Kind: SidecarEventState, State: SidecarStateOffline})
 	if testConnectionLifecycleWoken(lifecycle) {
 		t.Fatal("a closed lifecycle hears the Sidecar's events")
+	}
+}
+
+// A lifecycle's host whose device stands, its log's revocations read as fails says.
+type testConnectionListingHost struct {
+	// each reading of the revocations, answered with the next of fails, then with none
+	read  chan struct{}
+	fails []error
+}
+
+// See connectionLifecycleHost.
+func (self *testConnectionListingHost) standing() (*connectionStanding, error) {
+	return &connectionStanding{SidecarId: testConfigId("the listing device"), Consented: true}, nil
+}
+
+// See connectionLifecycleHost.
+func (self *testConnectionListingHost) revokedDevices(after uint64) ([]*connectionRevokedDevice, error) {
+	var err error
+	if 0 < len(self.fails) {
+		err, self.fails = self.fails[0], self.fails[1:]
+	}
+	self.read <- struct{}{}
+	return nil, err
+}
+
+// What a stolen device could read is offered to the person though evs was out of reach at the revocation: the listing goes
+// again by itself, later and later, a wake brings it forward, and one that passed waits for the next revocation.
+func TestLostDevicesListingGoesAgain(t *testing.T) {
+	settings := DefaultOauthSettings()
+	clock := newHarnessTestClock()
+	away := errors.New("evs is away")
+	host := &testConnectionListingHost{read: make(chan struct{}, 8), fails: []error{away, away, away, nil}}
+	lifecycle, err := newConnectionLifecycle(&connectionLifecycleArgs{
+		Client:   func() (*ConnectionClient, error) { return nil, away },
+		Links:    func() (ConnectionCalendarLinks, error) { return nil, away },
+		Host:     host,
+		Notes:    func() (SidecarStore, error) { return nil, away },
+		Settings: settings,
+		Clock:    clock,
+		Ctx:      t.Context(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lifecycle.close()
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+	defer cancel()
+	listed := func() {
+		t.Helper()
+		select {
+		case <-host.read:
+		case <-ctx.Done():
+			t.Fatal("the listing did not go")
+		}
+	}
+	waits := func() {
+		t.Helper()
+		if err := clock.AwaitTimers(ctx, 1); err != nil {
+			t.Fatal("a listing that failed waits for no other try")
+		}
+	}
+	lifecycle.wake()
+	listed()
+	waits()
+	clock.Advance(settings.ReplaceListRetryWait)
+	listed()
+	waits()
+	// the second wait is twice the first
+	clock.Advance(2*settings.ReplaceListRetryWait - time.Nanosecond)
+	if clock.TimerCount() != 1 || len(host.read) != 0 {
+		t.Fatal("the second try came early")
+	}
+	lifecycle.wake()
+	listed()
+	waits()
+	clock.Advance(settings.ReplaceListRetryMaxWait)
+	listed()
+	lifecycle.wake()
+	listed()
+	if clock.TimerCount() != 0 {
+		t.Fatal("a listing that passed waits for another try")
 	}
 }

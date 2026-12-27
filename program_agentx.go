@@ -49,6 +49,7 @@ type agentxPreparedFile struct {
 type agentxWrittenManifest struct {
 	Deadline     uint64            `json:"deadline,omitzero"`
 	ItemDeadline uint64            `json:"item_deadline,omitzero"`
+	QuestionWait uint64            `json:"question_timeout,omitzero"`
 	Format       int               `json:"format"`
 	Id           string            `json:"id"`
 	Kind         ProgramKind       `json:"kind"`
@@ -277,6 +278,12 @@ func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers
 			return 0, 0, agentxRefusal("archive entry count")
 		}
 		memberCount += len(program.Template.Install)
+		if len(program.Template.Tools) != 0 {
+			if memberCount == settings.EntryMaxCount {
+				return 0, 0, agentxRefusal("archive entry count")
+			}
+			memberCount += 1
+		}
 	}
 	if prepared.schedule != nil {
 		if memberCount == settings.EntryMaxCount {
@@ -502,6 +509,7 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 	manifest := agentxWrittenManifest{
 		Deadline:     uint64(program.Deadline / time.Second),
 		ItemDeadline: uint64(program.ItemDeadline / time.Second),
+		QuestionWait: uint64(program.QuestionTimeout / time.Second),
 		Format:       1, Id: program.Id.String(), Kind: program.Kind, Name: program.Name,
 		Description: program.Description, Created: string(createdText), Source: program.Source,
 		Entry: program.Entry, Inputs: program.Inputs, Files: make(map[string]string, len(members)-1), Work: work,
@@ -515,6 +523,18 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 			}
 			members = append(members, member)
 			metadata.Install[i].Content = ""
+		}
+		pins, err := metadata.toolManifest()
+		if err != nil {
+			return agentxRefusal("archive tool manifest")
+		}
+		if pins != nil {
+			member, err := writer.member("install/"+templateToolManifest, bytes.NewReader(pins), int64(len(pins)))
+			if err != nil {
+				return err
+			}
+			members = append(members, member)
+			metadata.Tools = nil
 		}
 		manifest.Template, err = programCanonicalJson(metadata)
 		if err != nil {

@@ -41,6 +41,37 @@ func encode(value any) []byte {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
+// Refuses to cut a version that names a tool whose licence or terms the release left out (refused-tools.json), or one
+// with no recorded licence. The release reader checks the archives again.
+func checkLicences(id string, template map[string]any) {
+	data, err := os.ReadFile(filepath.Join("programtemplates", "refused-tools.json"))
+	check(err)
+	var refused []struct{ Tool, Why string }
+	check(json.Unmarshal(data, &refused))
+	for _, raw := range template["checks"].([]any) {
+		row := raw.(map[string]any)
+		if licence, _ := row["licence"].(string); licence == "" {
+			panic(fmt.Sprintf("%s: %s has no recorded licence", id, row["tool"]))
+		}
+		words := []string{row["tool"].(string)}
+		commands := []any{row["command"]}
+		if setup, ok := row["setup"].([]any); ok {
+			commands = append(commands, setup...)
+		}
+		for _, command := range commands {
+			for _, word := range command.([]any) {
+				tool, _, _ := strings.Cut(filepath.Base(word.(string)), "@")
+				words = append(words, tool)
+			}
+		}
+		for _, tool := range refused {
+			if slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, tool.Tool) }) {
+				panic(fmt.Sprintf("%s: %s can't be in a template: %s", id, tool.Tool, tool.Why))
+			}
+		}
+	}
+}
+
 // Packs one source with a fixed order and timestamp for reproducible builds.
 func pack(id string) entry {
 	data, err := os.ReadFile(filepath.Join("programtemplates", id+".json"))
@@ -51,12 +82,22 @@ func pack(id string) entry {
 	if template["id"] != id {
 		panic("template id mismatch")
 	}
+	checkLicences(id, template)
 	files := map[string][]byte{}
 	for _, raw := range template["install"].([]any) {
 		file := raw.(map[string]any)
 		files["install/"+file["path"].(string)] = []byte(file["content"].(string))
 		delete(file, "content")
 	}
+	if _, ok := files["install/manifest.json"]; ok {
+		panic(id + ": install/manifest.json is the tool pins'")
+	}
+	// The verified checksum of each tool's release artifact, recorded as the version is cut (§41.21). A version without
+	// them installs nowhere, and its preview names the tools that miss theirs.
+	if tools, ok := template["tools"].([]any); ok && len(tools) != 0 {
+		files["install/manifest.json"] = encode(tools)
+	}
+	delete(template, "tools")
 	names := []string{"fixer"}
 	if id == "evals" {
 		names = append(names, "runner")

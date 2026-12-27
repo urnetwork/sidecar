@@ -5,7 +5,11 @@
 
 package sidecar
 
-import "github.com/urnetwork/sidecar/protocol"
+import (
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
 
 // Optional fields of an evs_repos row. An unknown mode is absent even when the URL is known.
 type EvsRepoRemote struct {
@@ -59,6 +63,29 @@ func (self *Sidecar) EvsRepoRemotes(client *EvsClient, kinds map[Id]protocol.Rep
 		remotes[repoId] = remote
 	}
 	return remotes
+}
+
+// The address of a repo by its network's canonical id, empty before enrollment. A device that knows a label or an alias
+// of the network shows that name instead, and another of its devices may not know it yet, so an address by the id must
+// open wherever the repo does.
+func EvsRepoIdUrl(identity *SidecarIdentity, repoId Id) string {
+	if identity == nil || identity.NetworkId == (Id{}) {
+		return ""
+	}
+	return (&GitRemoteUrl{Network: identity.NetworkId.String(), RepoId: repoId}).String()
+}
+
+// Cuts a repo's address off the front of name: url, the one this device shows, or idUrl. root is the one that name has.
+func cutEvsRepoUrl(name, url, idUrl string) (root, rest string, ok bool) {
+	for _, root := range []string{url, idUrl} {
+		if root == "" {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(name, root); ok {
+			return root, rest, true
+		}
+	}
+	return "", "", false
 }
 
 // Whether evs_repos gives a repo of kind its url and ref mode: never the config repo, which evs_repos alone names, nor a

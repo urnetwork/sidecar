@@ -19,6 +19,8 @@
 //	lifetime   an entry lives Lifetime from its write, LongLifetime for a marker asking the longer one, and a read
 //	           renews it where ReadRenews; past EntryMaxCount a scope drops its least recently used entry, and a test
 //	           evicts a scope's entries as load would
+//	deferral   with DeferredOutsidePrefix, a Messages tool with defer_loading is no part of the prefix as listed, and
+//	           its definition is read after the first tool result that refers to it (a tool_reference block)
 //	usage      Chat Completions' prompt_tokens with prompt_tokens_details.cached_tokens; Responses' input_tokens with
 //	           input_tokens_details' cached_tokens and cache_write_tokens; Messages' three input fields, input_tokens
 //	           left uncached, cache_creation_input_tokens and cache_read_input_tokens, with cache_creation by lifetime
@@ -90,10 +92,18 @@ type FakePrefixCacheSettings struct {
 	MarkerMaxCount int
 	// The most entries a scope keeps before it drops its least recently used; 0 for no bound.
 	EntryMaxCount int
+	// Whether a Messages tool with defer_loading stays out of the prefix until a result refers to it, and is read there,
+	// as Anthropic's API has it. Off, the listed definition is read where it was sent, so a test that holds the whole
+	// list to the same bytes sees any that moves.
+	DeferredOutsidePrefix bool
 	// Whether a request's routing key (prompt_cache_key) splits a scope's entries, where the provider keys by it.
 	RoutingKeyScoped bool
-	// Whether Responses' instructions are billed as uncached input outside the prefix, as on GPT-6.2 and later.
+	// Whether Responses' instructions are billed as uncached input outside the prefix, as on GPT-6.2 and later; else they
+	// lead the input in it.
 	InstructionsUncached bool
+	// The tokens the provider's own template puts after a request's last block, where its answer opens: plain input, which
+	// no marker covers and no entry holds. 0; not negative.
+	OpeningTokenCount int64
 }
 
 // The defaults for form, the only place one is set: an automatic cache per account for Chat Completions and
@@ -114,10 +124,12 @@ func DefaultFakePrefixCacheSettings(form FakePrefixCacheForm) *FakePrefixCacheSe
 	}
 }
 
-// Where a call landed: the instance that served it and the account it was made from. The scope picks one.
+// Where a call landed: the instance that served it and the account it was made from. The scope picks one, and Model,
+// where a provider serves several, splits it, as no model reads another's cache.
 type FakePrefixCacheKey struct {
 	Instance string
 	Account  string
+	Model    string
 }
 
 // What one call read and wrote, in tokens. InputTokenCount is all the call's input, the others parts of it.
@@ -161,6 +173,78 @@ type fakePrefixCacheRequest struct {
 	markers             []fakePrefixCacheMarker
 	routingKey          string
 	uncachedInstruction []byte
+	// Messages' deferred tools: the block of each that no result has referred to yet, by name, and of each that one did,
+	// by the block of that result
+	deferred   map[string]int
+	references map[int][]int
+}
+
+// What a Messages tool says of its place in the prefix.
+type fakePrefixCacheTool struct {
+	Name         string `json:"name"`
+	DeferLoading bool   `json:"defer_loading"`
+}
+
+// The tools a Messages tool result refers to, among its content's blocks.
+type fakePrefixCacheResult struct {
+	Content []struct {
+		ToolName string `json:"tool_name"`
+	} `json:"content"`
+}
+
+// Notes that tool is deferred, where it is, its definition being the block at index.
+func (self *fakePrefixCacheRequest) noteTool(tool []byte, index int) {
+	named := &fakePrefixCacheTool{}
+	if json.Unmarshal(tool, named) == nil && named.DeferLoading {
+		self.deferred[named.Name] = index
+	}
+}
+
+// Notes the deferred tools the message block at index is the first to refer to.
+func (self *fakePrefixCacheRequest) noteReferences(block []byte, index int) {
+	result := &fakePrefixCacheResult{}
+	if len(self.deferred) == 0 || json.Unmarshal(block, result) != nil {
+		// a result whose content is one string refers to nothing
+		return
+	}
+	for _, part := range result.Content {
+		if tool, ok := self.deferred[part.ToolName]; ok {
+			self.references[index] = append(self.references[index], tool)
+			delete(self.deferred, part.ToolName)
+		}
+	}
+}
+
+// Has each deferred tool read after the result that first refers to it, under that result's marker, and one no result
+// refers to not at all.
+func (self *fakePrefixCacheRequest) placeDeferred() {
+	moved := map[int]bool{}
+	for _, tool := range self.deferred {
+		moved[tool] = true
+	}
+	for _, tools := range self.references {
+		for _, tool := range tools {
+			moved[tool] = true
+		}
+	}
+	blocks, ends := [][]byte{}, make([]int, len(self.blocks))
+	for index, block := range self.blocks {
+		if moved[index] {
+			continue
+		}
+		blocks = append(blocks, block)
+		for _, tool := range self.references[index] {
+			blocks = append(blocks, self.blocks[tool])
+		}
+		ends[index] = len(blocks) - 1
+	}
+	markers := []fakePrefixCacheMarker{}
+	for _, marker := range self.markers {
+		if !moved[marker.index] {
+			markers = append(markers, fakePrefixCacheMarker{index: ends[marker.index], long: marker.long})
+		}
+	}
+	self.blocks, self.markers = blocks, markers
 }
 
 // One kept entry: an automatic entry's whole prefix, or an explicit entry's prefix hash at a marked block.
@@ -202,7 +286,7 @@ func NewFakePrefixCache(settings *FakePrefixCacheSettings, clock sidecar.Clock) 
 	}
 	if settings.TokenByteCount <= 0 || settings.StepTokenCount <= 0 || settings.MinimumTokenCount < 0 ||
 		settings.Lifetime <= 0 || settings.LongLifetime <= 0 || settings.LookbackBlockCount <= 0 || settings.MarkerMaxCount <= 0 ||
-		settings.EntryMaxCount < 0 {
+		settings.EntryMaxCount < 0 || settings.OpeningTokenCount < 0 {
 		return nil, fmt.Errorf("%w: a cache setting out of range", ErrFakeProviderInvalid)
 	}
 	if clock == nil {
@@ -229,6 +313,9 @@ func (self *FakePrefixCache) scopeKey(key FakePrefixCacheKey, routingKey string)
 	if self.settings.Scope == FakePrefixCacheScopeInstance {
 		scope = "instance:" + key.Instance
 	}
+	if key.Model != "" {
+		scope += "|model:" + key.Model
+	}
 	if self.settings.RoutingKeyScoped && routingKey != "" {
 		scope += "|key:" + routingKey
 	}
@@ -238,9 +325,12 @@ func (self *FakePrefixCache) scopeKey(key FakePrefixCacheKey, routingKey string)
 // Reads body as the cache's form, then reads from the cache and writes to it at the clock's now, as the file header
 // says. The request and its usage are kept for Records.
 func (self *FakePrefixCache) Observe(key FakePrefixCacheKey, body []byte) (*FakePrefixCacheUsage, error) {
-	request, err := fakePrefixCacheRead(self.settings.Form, body)
+	request, err := fakePrefixCacheRead(self.settings.Form, self.settings.InstructionsUncached, body)
 	if err != nil {
 		return nil, err
+	}
+	if self.settings.DeferredOutsidePrefix {
+		request.placeDeferred()
 	}
 	if self.settings.MarkerMaxCount < len(request.markers) {
 		return nil, fmt.Errorf("%w: %d markers, past the provider's %d", ErrFakePrefixCacheRequest, len(request.markers), self.settings.MarkerMaxCount)
@@ -248,7 +338,7 @@ func (self *FakePrefixCache) Observe(key FakePrefixCacheKey, body []byte) (*Fake
 	prefix := bytes.Join(request.blocks, nil)
 	now := self.clock.Now()
 	usage := &FakePrefixCacheUsage{UncachedInstructionTokenCount: self.tokens(len(request.uncachedInstruction))}
-	usage.InputTokenCount = self.tokens(len(prefix)) + usage.UncachedInstructionTokenCount
+	usage.InputTokenCount = self.tokens(len(prefix)) + usage.UncachedInstructionTokenCount + self.settings.OpeningTokenCount
 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -376,7 +466,8 @@ func (self *FakePrefixCache) observeExplicitWithLock(request *fakePrefixCacheReq
 	return entries
 }
 
-// Drops every entry key's scope holds, as load evicts them; a routing key's split scopes go with it.
+// Drops every entry key's scope holds, as load evicts them; the scopes a model or a routing key splits it into go with
+// it.
 func (self *FakePrefixCache) Evict(key FakePrefixCacheKey) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -456,14 +547,16 @@ type fakePrefixCacheMessage struct {
 // The member a Messages block's marker is, a name of the format.
 const fakePrefixCacheMarkerMember = "cache_control"
 
-// object's bytes as sent without its top-level member name, the rest byte for byte; anything not an object, or that does
-// not read, as it is. Only a prefix's hash reads the result, so a comma left before the next member does no harm.
-func fakeWithoutMember(object []byte, name string) []byte {
+// object's bytes as sent without its top-level members names, the rest byte for byte; anything not an object, or that
+// does not read, as it is. The first member kept loses the comma before it, so an object reads the same whether a
+// member before it was left out or never sent: a marker goes from one request to the next, and may come first.
+func fakeWithoutMember(object []byte, names ...string) []byte {
 	decoder := json.NewDecoder(bytes.NewReader(object))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return object
 	}
 	out := slices.Clone(object[:decoder.InputOffset()])
+	kept := false
 	for decoder.More() {
 		start := decoder.InputOffset()
 		key, err := decoder.Token()
@@ -474,8 +567,13 @@ func fakeWithoutMember(object []byte, name string) []byte {
 		if err := decoder.Decode(&value); err != nil {
 			return object
 		}
-		if key != name {
-			out = append(out, object[start:decoder.InputOffset()]...)
+		if name, ok := key.(string); !ok || !slices.Contains(names, name) {
+			member := object[start:decoder.InputOffset()]
+			if !kept {
+				member = bytes.TrimLeft(member, ", \t\r\n")
+				kept = true
+			}
+			out = append(out, member...)
 		}
 	}
 	return append(out, object[decoder.InputOffset():]...)
@@ -489,8 +587,34 @@ type fakePrefixCacheBlockMarker struct {
 	} `json:"cache_control"`
 }
 
-// body read as form's request (see the file header's prefix row).
-func fakePrefixCacheRead(form FakePrefixCacheForm, body []byte) (*fakePrefixCacheRequest, error) {
+// A Messages block's inner blocks, a tool result's content, which take markers too; none where it is text.
+func fakePrefixCacheInnerBlocks(block []byte) []json.RawMessage {
+	parsed := struct {
+		Content json.RawMessage `json:"content"`
+	}{}
+	inner := []json.RawMessage{}
+	if json.Unmarshal(block, &parsed) != nil || json.Unmarshal(parsed.Content, &inner) != nil {
+		return nil
+	}
+	return inner
+}
+
+// A Messages block's bytes without its marker and those of its inner blocks.
+func fakePrefixCacheWithoutMarkers(block []byte) []byte {
+	inner := fakePrefixCacheInnerBlocks(block)
+	if len(inner) == 0 {
+		return fakeWithoutMember(block, fakePrefixCacheMarkerMember)
+	}
+	bare := fakeWithoutMember(block, fakePrefixCacheMarkerMember, "content")
+	for _, part := range inner {
+		bare = append(bare, fakeWithoutMember(part, fakePrefixCacheMarkerMember)...)
+	}
+	return bare
+}
+
+// body read as form's request (see the file header's prefix row), Responses' instructions outside its prefix where
+// instructionsUncached.
+func fakePrefixCacheRead(form FakePrefixCacheForm, instructionsUncached bool, body []byte) (*fakePrefixCacheRequest, error) {
 	parsed := &fakePrefixCacheBody{}
 	if err := json.Unmarshal(body, parsed); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrFakePrefixCacheRequest, err)
@@ -528,7 +652,11 @@ func fakePrefixCacheRead(form FakePrefixCacheForm, body []byte) (*fakePrefixCach
 			add(tool)
 		}
 		if 0 < len(parsed.Instructions) && !bytes.Equal(parsed.Instructions, []byte("null")) {
-			request.uncachedInstruction = slices.Clone(parsed.Instructions)
+			if instructionsUncached {
+				request.uncachedInstruction = slices.Clone(parsed.Instructions)
+			} else {
+				add(parsed.Instructions)
+			}
 		}
 		items := []json.RawMessage{}
 		if 0 < len(parsed.Input) && json.Unmarshal(parsed.Input, &items) != nil {
@@ -548,8 +676,11 @@ func fakePrefixCacheRead(form FakePrefixCacheForm, body []byte) (*fakePrefixCach
 		}
 	case FakePrefixCacheMessages:
 		// a marker is no part of what it marks: the provider keys its entries by the content alone
+		request.deferred, request.references = map[string]int{}, map[int][]int{}
 		for _, tool := range parsed.Tools {
-			mark(add(fakeWithoutMember(tool, fakePrefixCacheMarkerMember)), tool)
+			index := add(fakeWithoutMember(tool, fakePrefixCacheMarkerMember))
+			request.noteTool(tool, index)
+			mark(index, tool)
 		}
 		if 0 < len(parsed.System) {
 			blocks := []json.RawMessage{}
@@ -575,7 +706,13 @@ func fakePrefixCacheRead(form FakePrefixCacheForm, body []byte) (*fakePrefixCach
 				if i == 0 {
 					head = []byte(message.Role + ":")
 				}
-				mark(add(append(head, fakeWithoutMember(block, fakePrefixCacheMarkerMember)...)), block)
+				index := add(append(head, fakePrefixCacheWithoutMarkers(block)...))
+				request.noteReferences(block, index)
+				// an inner block's marker is counted at the block that holds it
+				for _, part := range fakePrefixCacheInnerBlocks(block) {
+					mark(index, part)
+				}
+				mark(index, block)
 			}
 		}
 	}

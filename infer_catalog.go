@@ -356,6 +356,7 @@ type inferCatalogPolicyModel struct {
 	frontier        bool
 	amplifiers      InferAmplifiers
 	benchCache      []InferBenchCache
+	probe           *HarnessProbe
 }
 
 // One entry of §6.3's catalog: a model, or a search endpoint.
@@ -404,6 +405,8 @@ type InferCatalogEntry struct {
 	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
+	// The Harness probe's newest result here (§31.4), nil where nobody probed it. A failure holds Harness runs back.
+	Probe *HarnessProbe `json:"probe,omitempty"`
 	// Whether it gives structured output.
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in.
@@ -422,7 +425,8 @@ type InferCatalogEntry struct {
 	NeedsConnection bool `json:"needs_connection,omitempty"`
 	// The signed remote selection. Never part of a catalog's JSON.
 	policyModel *inferCatalogPolicyModel
-	// The tiers' rule, where a list refused it by that one (limit). A surface then names the switch.
+	// The rule of the router's check that refused it, where a list refused it (limit). The person's lists show it
+	// (InferModelsEntry), and by the tiers' rule a surface names the switch.
 	refusedBy ComputeModelRule
 }
 
@@ -430,6 +434,7 @@ type InferCatalogEntry struct {
 func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	clone := *self
 	clone.BenchCache = slices.Clone(self.BenchCache)
+	clone.Probe = self.Probe.clone()
 	clone.Efforts = slices.Clone(self.Efforts)
 	clone.HarnessSettings = self.HarnessSettings.clone()
 	clone.Modalities = slices.Clone(self.Modalities)
@@ -453,7 +458,8 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
 		self.Remote.Weights == signed.weights && self.Family == signed.family && self.HarnessStrength == signed.harnessStrength && self.Measured == signed.measured &&
-		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort && self.Amplifiers == signed.amplifiers && slices.Equal(self.BenchCache, signed.benchCache)
+		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort && self.Amplifiers == signed.amplifiers && slices.Equal(self.BenchCache, signed.benchCache) &&
+		self.Probe.same(signed.probe)
 }
 
 // Discard every unverified claim, including the source of the strength.
@@ -469,6 +475,7 @@ func (self *InferCatalogEntry) clearHarnessStrength() {
 	self.Amplifiers = InferAmplifiers{}
 	self.HarnessSettings = nil
 	self.BenchCache = nil
+	self.Probe = nil
 	self.policyModel = nil
 }
 
@@ -544,7 +551,7 @@ func (self *InferCatalogEntry) DisclosureId() string {
 // the grammar.
 func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	if self.Kind == InferCatalogKindSearch {
-		if self.Amplifiers != (InferAmplifiers{}) || self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.Family != "" || self.HarnessSettings != nil || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
+		if self.Amplifiers != (InferAmplifiers{}) || self.Probe != nil || self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.Family != "" || self.HarnessSettings != nil || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
 			return "a search entry with other than a search's fields"
 		}
 		id := self.SearchId()
@@ -759,7 +766,7 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 			continue
 		}
 		entry.HarnessStrength = entry.HarnessStrength.effective()
-		if entry.remote() && !entry.matchesPolicyModel() {
+		if entry.remote() && !entry.matchesPolicyModel() && !entry.matchesPlanStrength() {
 			entry.clearHarnessStrength()
 		}
 		if !entry.HarnessSettings.valid() || !entry.HarnessSettings.supports(entry.Efforts) {
@@ -796,7 +803,7 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 // where the device lacks the memory, a build for its platform or an accelerator the model runs on. A platform with no
 // engine build, one the manifest pins no engine for, a device whose platform is unknown, or a manifest with no model
 // lists no local entry, and LocalUnavailable says which. A manifest that is not whole is refused, however it was
-// made, with ErrInferManifestInvalid.
+// made, with ErrInferManifestInvalid. A browser tab lists each model as one the person's computers run.
 func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabilities, settings *InferSettings) (*InferCatalog, error) {
 	if manifest == nil {
 		return nil, fmt.Errorf("%w: no manifest", ErrInferCatalogInvalid)
@@ -812,7 +819,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		localUnavailable = "this device's platform is unknown"
 	case slices.Contains(inferUnbuiltPlatforms, device.Platform):
 		localUnavailable = "no local engine is built for " + device.Platform + ", which gets remote models only"
-	case manifest.Engine(device.Platform) == nil:
+	case device.Platform != inferBrowserPlatform && manifest.Engine(device.Platform) == nil:
 		localUnavailable = "this build pins no local engine for this device's platform"
 	}
 	if localUnavailable != "" {
@@ -849,6 +856,8 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		})
 		unavailable := ""
 		switch {
+		case device.Platform == inferBrowserPlatform:
+			unavailable = inferBrowserUnavailable
 		case device.MemoryByteCount <= 0:
 			unavailable = "this device's memory is unknown"
 		case !device.holdsMemory(model.MinMemoryByteCount, settings):

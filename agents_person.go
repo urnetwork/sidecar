@@ -13,7 +13,9 @@
 //	          a notification's payload whose sender and subject this device read from the message and its push's
 //	          provenance (AgentNotification), never from a wake push (§20.7: "never carried in the push"); the person's
 //	          own words and support's notices notify nothing here
-//	changed   a card, status or summary changed, or the active count moved at a status's freshness deadline
+//	changed   a card, status or summary changed, or the active count moved at a status's freshness deadline; or a card
+//	          its store would not give is left out from now on, or given again (SkillSettings.CardUnreadTimeout): the
+//	          lists answer anew then, and so does the trust of its agent's messages told before
 //	baseline  a device's first view takes what stands as seen, telling none of it, so a new phone is not flooded
 //
 // Passes run at most once a SkillSettings.WatchPassMinInterval, and again after WatchRetryWait where one fails.
@@ -101,6 +103,9 @@ type AgentPersonWatch struct {
 
 	// Successful native control confirmations for the current directory, owned by the watch's goroutine.
 	seenControls agentsPersonSeenControls
+
+	// What the last passes went on without (noteWithout), owned by the watch's goroutine.
+	without map[agentsUnreadKey]bool
 
 	stateLock     sync.Mutex
 	subscriptions map[Id]*EvsSubscription
@@ -207,7 +212,12 @@ func (self *AgentPersonWatch) run() {
 		}
 	}
 	settings := self.client.settings
+	// ends the wait for the read after a pass that went on without a card its store would not give
+	stopAgain := func() bool { return false }
+	defer func() { stopAgain() }()
 	for self.wait(self.wake, nil) {
+		stopAgain()
+		started := self.client.clock.Now()
 		place, err := self.client.placeWithRepo()
 		leased := false
 		if self.args.Changed != nil {
@@ -218,6 +228,7 @@ func (self *AgentPersonWatch) run() {
 		}
 		// A failing inbox must still drain the member's repo changes and reconcile the startup snapshot.
 		changed := self.takeChanged()
+		changed = self.noteWithout(started, err == nil) || changed
 		if self.args.Changed != nil && (self.stateStarting || !leased || changed) && self.ctx.Err() == nil {
 			changed = self.refreshState(place, leased) || changed
 		}
@@ -237,6 +248,8 @@ func (self *AgentPersonWatch) run() {
 			if self.args.Changed != nil {
 				changes = self.wake
 			}
+		} else if 0 < len(self.without) {
+			stopAgain = self.client.clock.AfterFunc(settings.WatchRetryWait, self.signal)
 		}
 		if 0 < wait {
 			paused := make(chan struct{})
@@ -351,6 +364,31 @@ func (self *AgentPersonWatch) refreshState(place *agentsPlace, leased bool) bool
 	}
 	return previous.state.ActiveCount != observation.state.ActiveCount ||
 		(starting && !slices.Equal(previous.revisions, observation.revisions))
+}
+
+// Notes what the pass begun at started went on without, and whether that differs from before: a card its store gives no
+// more leaves the lists and its agent's messages read unverified, and both answer anew once it is given again. A whole
+// pass, one that did not fail, asks for each it still needs: one it did not ask for is waited for no more, as a card of a
+// repo the member left, since the watch would otherwise read again for as long as it runs.
+func (self *AgentPersonWatch) noteWithout(started time.Time, whole bool) bool {
+	changed := false
+	gone := self.client.goneWithout(started)
+	for key := range self.without {
+		if !self.client.isWithout(key) || (whole && !slices.Contains(gone, key)) {
+			delete(self.without, key)
+			changed = true
+		}
+	}
+	for _, key := range gone {
+		if !self.without[key] {
+			if self.without == nil {
+				self.without = map[agentsUnreadKey]bool{}
+			}
+			self.without[key] = true
+			changed = true
+		}
+	}
+	return changed
 }
 
 // Takes the outstanding repo change, leaving later changes for the next read.
@@ -1360,6 +1398,17 @@ func (self *AgentsClient) personContinue(ctx context.Context, place *agentsPlace
 	return self.Send(ctx, send)
 }
 
+// Whether read is a thread to every agent: one of the agents repo or the Team inbox, unless it was opened there to one
+// agent, as the person's to an agent with no repo is (personMessageRepo).
+func agentsThreadToAll(place *agentsPlace, read *AgentThreadRead) bool {
+	if read.RepoId != place.agentsRepoId && read.RepoId != place.teamInboxId {
+		return false
+	}
+	return !slices.ContainsFunc(read.Messages, func(message *AgentMessageRead) bool {
+		return message.Message.Seq == 1 && message.Message.To != nil
+	})
+}
+
 // What the person's inbox reads.
 type AgentPersonInboxArgs struct {
 	// One thread; empty for the person's threads.
@@ -1464,7 +1513,7 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 	pairs := []*pair{}
 	for _, read := range threads {
 		thread := &AgentPersonThread{Thread: read.Thread.String(), Repo: agentCardIdText(read.RepoId), Closed: read.Closed,
-			ToAll: read.RepoId == place.agentsRepoId || read.RepoId == place.teamInboxId, Messages: []*AgentInboxMessage{}}
+			ToAll: agentsThreadToAll(place, read), Messages: []*AgentInboxMessage{}}
 		for _, message := range read.Messages {
 			if message.Time.After(thread.latest) {
 				thread.latest = message.Time

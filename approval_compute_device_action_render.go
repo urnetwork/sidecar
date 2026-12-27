@@ -196,6 +196,8 @@ type ProgramStandingAgent struct {
 	Label             string `json:"label"`
 	DisclosureId      string `json:"disclosure_id,omitempty"`
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
+	// The model it moves to when its checks keep failing, where the program names one.
+	Fallback ProgramStandingFallback `json:"fallback,omitzero"`
 }
 
 // The outward scope (QD-1511's ProgramScopeFields): who the agents may mail, which calendars they may write, which
@@ -534,6 +536,9 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 		case (agent.DisclosureId != "") != (agent.DisclosureVersion != 0):
 			return fmt.Errorf("%w: a disclosure without its version", ErrProgramActionInvalid)
 		}
+		if err := agent.Fallback.check(agent.Model, settings); err != nil {
+			return err
+		}
 		if err := agent.Reviewer.check(settings); err != nil {
 			return err
 		}
@@ -765,6 +770,9 @@ func (self *ProgramStandingApproval) Lines() []string {
 			line += fmt.Sprintf(", acknowledging disclosure %s version %d for these runs alone", agent.DisclosureId, agent.DisclosureVersion)
 		}
 		lines = append(lines, line)
+		if fallback := agent.Fallback.line(agent.Name); fallback != "" {
+			lines = append(lines, fallback)
+		}
 		if review := agent.Reviewer.line(); review != "" {
 			lines = append(lines, review)
 		}
@@ -819,6 +827,9 @@ func (self *ProgramStandingAgent) widening() string {
 	line := fmt.Sprintf("agent %s with model %s, label %s", self.Name, self.Model, self.Label)
 	if self.DisclosureId != "" {
 		line += fmt.Sprintf(", acknowledging disclosure %s version %d", self.DisclosureId, self.DisclosureVersion)
+	}
+	if fallback := self.Fallback.line(self.Name); fallback != "" {
+		line += ". " + fallback
 	}
 	if review := self.Reviewer.line(); review != "" {
 		line += ". " + review
@@ -1145,6 +1156,7 @@ func (self *approvalComputeRenderer) deviceActionDisclosures(approval *ProgramSt
 	}
 	for _, agent := range approval.Agents {
 		render(agent.DisclosureId, agent.DisclosureVersion)
+		render(agent.Fallback.DisclosureId, agent.Fallback.DisclosureVersion)
 		render(agent.Reviewer.DisclosureId, agent.Reviewer.DisclosureVersion)
 	}
 	if approval.Template != nil && approval.Template.Drafts != nil {

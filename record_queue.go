@@ -14,6 +14,7 @@ import (
 	"net/http"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A restarted queue can load before RECORD binds. Leave its work waiting and wake delivery on binding.
@@ -44,8 +45,10 @@ func (self *RecordEvsStreams) newRecordOrder(ctx context.Context) (context.Conte
 	return ctx, &recordPlanOrder{QueueId: NewId(), Source: recordReceiptStore(*source)}, nil
 }
 
-// Check the source before reconciliation too. A plan from before queue admission can prove its origin only
-// through its saved EVS request. Never infer the origin of an old plan from the currently selected store.
+// Check the source before reconciliation too. A plan with no order was made before queue admission, or while this
+// device's clients used a store that nothing queues for: the device's own, or the hosted one. Its saved EVS request names
+// the store it was made for. Where none does, its pin does (checkPlanLog). Never infer the origin of such a plan from the
+// currently selected store.
 func (self *RecordEvsStreams) bindRecordOrder(ctx context.Context, plan *recordPushPlan) (context.Context, error) {
 	ctx, source, err := self.bindJournalSource(ctx)
 	if err != nil || plan == nil {
@@ -56,13 +59,18 @@ func (self *RecordEvsStreams) bindRecordOrder(ctx context.Context, plan *recordP
 		if err != nil {
 			return ctx, err
 		}
-		if journal == nil {
-			if source != nil {
-				return ctx, errEvsQueueStoreChanged
+		if source != nil && (journal == nil || journal.Source == nil) {
+			if err := self.checkPlanLog(plan, source); err != nil {
+				return ctx, err
 			}
+			if journal != nil {
+				journal.Source = source
+			}
+		}
+		if journal == nil {
 			return ctx, nil
 		}
-		if err := journal.checkSource(source); err != nil {
+		if err := self.checkJournal(ctx, journal, source); err != nil {
 			return ctx, err
 		}
 		if source != nil {
@@ -75,10 +83,33 @@ func (self *RecordEvsStreams) bindRecordOrder(ctx context.Context, plan *recordP
 		}
 		return ctx, nil
 	}
-	if source == nil || plan.Order.Source != recordReceiptStore(*source) || plan.Order.QueueId == (Id{}) {
+	// where this device took the store over itself, its clients have no source, and what waits for it is sent here
+	planned := evsCacheStoreRef(plan.Order.Source)
+	stands := source != nil && source.sameStore(planned) || source == nil && self.heldHere(ctx, planned)
+	if !stands || plan.Order.QueueId == (Id{}) {
 		return ctx, errEvsQueueStoreChanged
 	}
 	return ctx, nil
+}
+
+// Requires that plan was made on the log of the store source names: its pin lies on the verified log, whose Genesis is the
+// store's. A store that moved whole keeps its log, so what this device planned while it held the store itself is delivered
+// to the store's next holder (§11.11's queue row), and a plan of an island's own log never reaches another store.
+func (self *RecordEvsStreams) checkPlanLog(plan *recordPushPlan, source *evsCacheStoreRef) error {
+	state, err := self.client.verifier.config()
+	if err != nil {
+		return err
+	}
+	if !state.OnChain(&bridge.AuthPin{Chain: source.GenesisSha256[:]}) {
+		return errEvsQueueStoreChanged
+	}
+	if state.Pin().GetVersion() < plan.PinVersion {
+		return ErrEvsStreamPinBehind
+	}
+	if !state.OnChain(plan.authPin()) {
+		return errEvsQueueStoreChanged
+	}
+	return nil
 }
 
 // Install one waiting reference after the plan is durable and before its first network mutation. The plan id
@@ -136,7 +167,7 @@ func (self *evsQueue) admitRecord(writer *recordWriter, plan *recordPushPlan) (*
 func (self *evsQueueRecord) isPlanOf(writer *recordWriter, plan *recordPushPlan) bool {
 	return self.Kind == EvsQueueKindRecord && self.State == EvsQueueWaiting && self.Record != nil && self.Source != nil &&
 		plan != nil && plan.Order != nil && self.Record.WriterId == writer.sidecarId && self.RepoId == plan.LogId &&
-		self.Record.Deposit == plan.Deposit && self.QueueId == plan.Order.QueueId && *self.Source == evsCacheStoreRef(plan.Order.Source)
+		self.Record.Deposit == plan.Deposit && self.QueueId == plan.Order.QueueId && self.Source.sameStore(evsCacheStoreRef(plan.Order.Source))
 }
 
 // A partially acknowledged plan must still have its matching durable answer at the front of its log's changes.
@@ -176,9 +207,16 @@ func (self *RecordEvsStreams) dispatchRecord(ctx context.Context, writer *record
 		if order == nil {
 			return writer.sendDirect(ctx, plan)
 		}
-		// Preserve the original statement of a source-qualified pre-queue plan.
+		// Preserve the original statement of a plan that may have been sent. One with no saved request never was.
+		journal, err := self.readJournal(plan.LogId, plan.PushId)
+		if err != nil {
+			writer.backoff(plan.LogId)
+			return err
+		}
 		upgraded := *plan
-		order.Existing = &plan.PushId
+		if journal != nil {
+			order.Existing = &plan.PushId
+		}
 		upgraded.Order = order
 		if err := writer.installPlan(&upgraded); err != nil {
 			writer.backoff(plan.LogId)
@@ -274,6 +312,8 @@ func (self *evsQueue) deliverRecord(ctx context.Context, selected *evsQueueRecor
 	if writer == nil {
 		return ErrRecordStreamsUnavailable
 	}
+	// under the pump's lock no key is waited for, as in the pump
+	ctx = withoutGkmPinWait(ctx)
 	writer.pumpLock.Lock()
 	defer writer.pumpLock.Unlock()
 	streams, ok := writer.boundStreams().(*RecordEvsStreams)
@@ -348,6 +388,7 @@ func (self *evsQueue) rebuildRecord(
 		case plan.Deposit:
 			replacement.DepositId = placeId
 		case 0 < len(plan.Entries):
+			// a push of held bodies alone has no slot, and each body stays at its header's n
 			replacement.SlotId = placeId
 			if record.Record.Recount {
 				counter, err := RecordStreamCounter(ctx, writer.boundStreams(), plan.LogId, writer.sidecarId)
@@ -423,13 +464,17 @@ func (self *evsQueue) sendRecord(
 			return nil, ErrEvsQueueInvalid
 		}
 		attempt := record.Attempts[0]
+		source, err := self.answeringSource(ctx)
+		if err != nil {
+			return nil, err
+		}
 		reply, err := self.resumeRecord(ctx, writer, plan, record, attempt)
 		if err != nil {
 			return nil, recordEvsRefusal(err)
 		}
 		if plan.Deposit {
 			repo := self.client.Repo(plan.LogId)
-			if err := repo.keepDepositHeadAt(record.Source, attempt.RefId, reply.GetDepositHead()); err != nil {
+			if err := repo.keepDepositHeadAt(source, attempt.RefId, reply.GetDepositHead()); err != nil {
 				return nil, err
 			}
 		} else {
@@ -512,6 +557,21 @@ func (self *evsQueue) resumeRecord(
 	return self.postRecord(ctx, writer, plan, record, attempt, uncertain)
 }
 
+// The store this attempt is sent to. A deposit seals on the head kept of the store as the device that holds it now, so
+// the head an answer names is kept of that one: a plan made before the store moved whole still names its first holder. Nil
+// where that is this device itself, whose heads are kept as those of a deposit it makes there (evs_deposit.go).
+func (self *evsQueue) answeringSource(ctx context.Context) (*evsCacheStoreRef, error) {
+	_, endpoint := self.client.http.withQueueEndpoint(ctx)
+	if _, own := self.client.ownHolderOf(endpoint); own {
+		return nil, nil
+	}
+	source, err := self.client.queueSource(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	return &source, nil
+}
+
 // One POST per pump attempt. Do not let a new refusal close an earlier unanswered deposit: it may already have
 // been accepted and consumed. A pending revocation is never a refusal of the statement.
 func (self *evsQueue) postRecord(
@@ -522,6 +582,10 @@ func (self *evsQueue) postRecord(
 		return nil, ErrEvsQueueContent
 	}
 	store, err := self.store()
+	if err != nil {
+		return nil, err
+	}
+	source, err := self.answeringSource(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -562,7 +626,10 @@ func (self *evsQueue) postRecord(
 		return nil, err
 	}
 	refusal, refused := EvsErrorOf(err)
-	if uncertain || evsPushMayHaveCommitted(err) || refused && refusal.PushId != nil && *refusal.PushId != attempt.PushId {
+	// A depositor reads no history, so only evs's own answer ends an attempt it lost: without that, a deposit whose holder
+	// stayed away past the statement's time would be refused at each round, and hold every later change of this device.
+	if !evsRefusalSettlesPush(err, attempt.PushId) &&
+		(uncertain || evsPushMayHaveCommitted(err) || refused && refusal.PushId != nil && *refusal.PushId != attempt.PushId) {
 		return nil, &evsUnsettledPushError{cause: err}
 	}
 	if errors.Is(err, errEvsQueueFirst) || errors.Is(err, errEvsQueueStoreChanged) || !refused || refusal.RefusesNothing() ||
@@ -575,7 +642,7 @@ func (self *evsQueue) postRecord(
 	}
 	if record.Record.Deposit && refusal.DepositHead != nil {
 		repo := self.client.Repo(record.RepoId)
-		if saveErr := repo.keepDepositHeadAt(record.Source, attempt.RefId, refusal.DepositHead); saveErr != nil {
+		if saveErr := repo.takeDepositHeadAt(source, attempt.RefId, refusal.DepositHead); saveErr != nil {
 			return nil, saveErr
 		}
 	}

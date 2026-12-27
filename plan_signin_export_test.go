@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"time"
 )
 
 // Use the current acknowledgment in the test world's personal scope.
@@ -31,4 +32,26 @@ func (self *PlanDeviceForTest) TestSignin(settings *PlanSettings, clock Clock, e
 	}
 	lifecycle.lifecycle.leave.plans = func() (*PlanEnd, error) { return end, nil }
 	return signin, end
+}
+
+// Whether the device's network takes the versionless files a login is kept in.
+func (self *ConnectDeviceForTest) AdmitVersionlessForTest(admitted bool) {
+	self.repos.versionless = admitted
+}
+
+// What the device's wait for that answer gives.
+func (self *ConnectDeviceForTest) AwaitVersionlessForTest(await func(ctx context.Context, timeout time.Duration) (bool, error)) {
+	self.repos.awaitVersionless = await
+}
+
+// Runs then once this device's next Leave has held the person's logins against what it showed them, before it ends them.
+func (self *PlanDeviceForTest) AfterLeaveCheckForTest(then func()) {
+	lifecycle := self.Device.Lifecycle().lifecycle
+	plans, askCount := lifecycle.leave.plans, 0
+	lifecycle.leave.plans = func() (*PlanEnd, error) {
+		if askCount += 1; askCount == 2 {
+			then()
+		}
+		return plans()
+	}
 }

@@ -174,7 +174,10 @@ func (self *ConfigLog) applyRun(page *ConfigProjection, rowsSource ConfigRowsSou
 		return nil, nil
 	}
 	refuse := func(runError *ConfigRunError) error {
-		self.log.Errorf("[config]%s run refused at %d: %s", self.networkId, runError.N, runError.Reason)
+		if self.refusedRun != *runError {
+			self.refusedRun = *runError
+			self.log.Errorf("[config]%s run refused at %d: %s", self.networkId, runError.N, runError.Reason)
+		}
 		return runError
 	}
 

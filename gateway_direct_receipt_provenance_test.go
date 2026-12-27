@@ -57,6 +57,7 @@ func gate3DirectProvenanceFixture(t *testing.T, serial byte) (*inferDirectPlan, 
 	}
 }
 
+// No broker answers here, so each usage says its charge has not come, and says it to the device alone.
 func TestDirectCompletionCapturesPrivateReceiptReference(t *testing.T) {
 	call := &InferCall{Name: gate3DirectProvenanceModel}
 	path := &InferDirectPath{settings: DefaultInferSettings()}
@@ -91,12 +92,14 @@ func TestDirectCompletionCapturesPrivateReceiptReference(t *testing.T) {
 				t.Fatalf("unexpected completion result or events: %v, %d", err, len(events))
 			}
 			usage := inferEventEmitted(events[0]).Usage
-			wantUsage := InferUsage{InputTokens: 12, OutputTokens: 3}
+			wantUsage := InferUsage{InputTokens: 12, OutputTokens: 3, chargeUnknown: true}
 			if sample.streamOnly {
-				wantUsage = InferUsage{InputTokens: 99}
+				wantUsage = InferUsage{InputTokens: 99, chargeUnknown: true}
 			}
-			if *usage != wantUsage {
-				t.Fatal("the ordinary usage changed")
+			// it names the version the broker authorized the call under and the id it charges it under (DESIGN-COMPUTE 6.8)
+			wantUsage.catalogVersion, wantUsage.requestId = result.catalogVersion, plan.requestId
+			if usage.catalogVersion == 0 || *usage != wantUsage {
+				t.Fatalf("the ordinary usage changed: %+v, not %+v", *usage, wantUsage)
 			}
 			ref := inferDirectReceiptOf(recorderCtx)
 			if sample.streamOnly || failed {
@@ -144,11 +147,16 @@ func TestDirectReceiptKeepsPendingStreamBudget(t *testing.T) {
 			call := &InferCall{Name: gate3DirectProvenanceModel}
 			path := &InferDirectPath{settings: settings}
 			plan, result := gate3DirectProvenanceFixture(t, byte(serial))
-			wantUsage := InferUsage{InputTokens: 12, OutputTokens: 3}
+			wantUsage := InferUsage{InputTokens: 12, OutputTokens: 3, chargeUnknown: true}
 			if !sample.checked {
 				plan.policyModel.ZeroRetention = false
 				result.end.Receipt = nil
-				wantUsage = InferUsage{InputTokens: 99}
+				wantUsage = InferUsage{InputTokens: 99, chargeUnknown: true}
+			}
+			// it names the version the broker authorized the call under and the id it charges it under (DESIGN-COMPUTE 6.8)
+			wantUsage.catalogVersion, wantUsage.requestId = result.catalogVersion, plan.requestId
+			if wantUsage.catalogVersion == 0 {
+				t.Fatal("the authorized call has no catalog version")
 			}
 			recorderCtx := withInferDirectReceiptCapture(t.Context())
 			sourceCtx, cancel := context.WithCancel(recorderCtx)

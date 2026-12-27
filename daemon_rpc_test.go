@@ -3,11 +3,13 @@
 package sidecar
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -95,6 +97,51 @@ func TestModeGrantsNothing(t *testing.T) {
 	response := dispatchTest(daemon, DaemonModeHook, `{"jsonrpc":"2.0","id":6,"method":"synthetic.read","ur_confirmed":true}`)
 	if string(response.Result) != `{"confirmed":false}` {
 		t.Fatalf("hook's confirmation reached the handler: %s", response.Result)
+	}
+}
+
+// §9.9's away row: a request at the socket is somebody's, who waits for the store's holder, but for one whose caller says
+// that nobody does, as an app does of an open view's refresh by its own clock.
+func TestDaemonRequestSaysWhetherSomebodyWaits(t *testing.T) {
+	daemon := newDispatchTestDaemon(t)
+	if err := daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.read", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		return HolderWaited(ctx), nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	served, conn := net.Pipe()
+	defer served.Close()
+	go func() {
+		session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}}
+		lines := bufio.NewScanner(served)
+		for lines.Scan() {
+			encoded, err := json.Marshal(daemon.dispatch(lines.Bytes(), session, daemon.runBounded))
+			if err != nil {
+				return
+			}
+			if _, err := served.Write(append(encoded, '\n')); err != nil {
+				return
+			}
+		}
+	}()
+	client := &DaemonClient{settings: DefaultDaemonClientSettings(), conn: conn, reader: bufio.NewReader(conn)}
+	defer client.Close()
+	for _, c := range []struct {
+		ctx    context.Context
+		waited bool
+	}{
+		{ctx: t.Context(), waited: true},
+		{ctx: WithHolderWait(t.Context()), waited: true},
+		{ctx: WithoutHolderWait(WithHolderWait(t.Context())), waited: false},
+		{ctx: t.Context(), waited: true},
+	} {
+		waited := !c.waited
+		if err := client.Call(c.ctx, "synthetic.read", nil, false, &waited); err != nil {
+			t.Fatal(err)
+		}
+		if waited != c.waited {
+			t.Errorf("the daemon read %v of a request with %v", waited, c.waited)
+		}
 	}
 }
 
@@ -206,7 +253,8 @@ func TestNetworkMethodReadsItsArgument(t *testing.T) {
 	}
 }
 
-// §5.8's hello: every mode's fields, version skew refused, and a refusal that repeats nothing of the line.
+// §5.8's hello: every mode's fields, version skew refused but for a hook, whose hello then says so, and a refusal that
+// repeats nothing of the line.
 func TestDaemonHelloParse(t *testing.T) {
 	version := "synthetic-version"
 	accepted := []string{
@@ -219,12 +267,23 @@ func TestDaemonHelloParse(t *testing.T) {
 	}
 	helloByteCount := DefaultSidecarSettings().LocalSettings.HelloByteCount
 	for _, line := range accepted {
-		if _, code, err := parseDaemonHello([]byte(line), version, helloByteCount); err != nil {
+		if hello, code, err := parseDaemonHello([]byte(line), version, helloByteCount); err != nil || hello.otherVersion {
+			t.Errorf("%s: %s %v", line, code, err)
+		}
+	}
+	for _, line := range []string{
+		`{"ur_local":1,"mode":"hook","version":"other-version","harness":"synthetic","cwd":"/tmp/x","pid":1}`,
+		`{"ur_local":1,"mode":"hook","version":""}`,
+	} {
+		if hello, code, err := parseDaemonHello([]byte(line), version, helloByteCount); err != nil || !hello.otherVersion {
 			t.Errorf("%s: %s %v", line, code, err)
 		}
 	}
 	refused := map[string]string{
 		`{"ur_local":1,"mode":"control","version":"other-version"}`:                                             DaemonHelloErrorVersionSkew,
+		`{"ur_local":1,"mode":"hook","version":"other-version","repo":"a/b"}`:                                   DaemonHelloErrorMalformed,
+		`{"ur_local":1,"mode":"hook","version":"other-version","ur_confirmed":true}`:                            DaemonHelloErrorMalformed,
+		`{"ur_local":2,"mode":"hook","version":"other-version"}`:                                                DaemonHelloErrorMalformed,
 		`{"ur_local":2,"mode":"control","version":"synthetic-version"}`:                                         DaemonHelloErrorMalformed,
 		`{"ur_local":1,"mode":"admin","version":"synthetic-version"}`:                                           DaemonHelloErrorMode,
 		`{"ur_local":1,"mode":"control","version":"synthetic-version","extra":1}`:                               DaemonHelloErrorMalformed,

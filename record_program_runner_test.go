@@ -1,9 +1,10 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // A runner needs current sponsor-vault rights for both a claim and its outcome.
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"testing"
@@ -58,6 +59,78 @@ func TestProgramScheduleRunnerNeedsSponsorVault(t *testing.T) {
 		}
 		if _, _, ok := recordProgramRunnerVault(auth, net.sponsorDevice.sidecarId); ok {
 			t.Fatal(phase.name, "treated ordinary sponsor as an enclave")
+		}
+	}
+}
+
+// A vault's streams before anybody wrote one of them.
+type testProgramRunnerStreams struct {
+	RecordStreamsUnavailable
+}
+
+// No streams.
+func (self *testProgramRunnerStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
+	return []*RecordStreamHead{}, nil
+}
+
+// No versions.
+func (self *testProgramRunnerStreams) ReadStream(ctx context.Context, repoId Id, writerSidecarId Id, afterVersion uint64) ([]*RecordStreamVersion, error) {
+	return []*RecordStreamVersion{}, nil
+}
+
+// An admitted agents' enclave signs its claim in its own stream of its sponsor's vault, which no device consent opens
+// to it, at its first due time and not a retry later. A public draft of a program's kinds still has no route there, and
+// without its grant it signs nothing.
+func TestProgramScheduleRunnerSignsItsClaim(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	vault := testConfigId("claiming sponsor vault")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: vault.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	runner := net.incarnation("claiming runner")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.enclaveAdmission(runner, net.member, testConfigId("claiming enclave")))
+	state := net.log.State()
+	at := time.UnixMilli(state.TimeMs())
+	granted := newConfigRecordAuth(state, at)
+	if granted.Consented(vault, runner.sidecarId) {
+		t.Fatal("the enclave's grant became a device's consent")
+	}
+	_, _, claim, _ := testProgramRunnerChain()
+	claim.body.RunnerSidecarId = runner.sidecarId.Bytes()
+	for _, row := range []struct {
+		name string
+		auth RecordAuthView
+		sign bool
+	}{
+		{name: "granted", auth: granted, sign: true},
+		{name: "no write", auth: &testProgramRunnerAuth{RecordAuthView: granted, missing: "write"}, sign: false},
+		{name: "no read", auth: &testProgramRunnerAuth{RecordAuthView: granted, missing: "read"}, sign: false},
+	} {
+		if deposit, ok := recordLogMode(row.auth, runner.sidecarId, vault); deposit || ok != row.sign {
+			t.Fatal(row.name, "the vault's log mode", deposit, ok)
+		}
+		if _, ok := recordLogMode(row.auth, runner.sidecarId, testConfigId("another vault")); ok {
+			t.Fatal(row.name, "the enclave writes a log beside its sponsor's vault")
+		}
+		record, err := NewSidecarRecord(&SidecarRecordArgs{
+			SidecarId: runner.sidecarId, IdentityPublicKey: runner.publicKey(), Store: testRecordStore(t), Sign: testRecordSigner(runner.sidecarId, runner.key),
+			Streams: &testProgramRunnerStreams{}, Auth: func() RecordAuthView { return row.auth }, Clock: RealClock{},
+			Settings: defaultSidecarRecordSettings(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := record.PrepareDirectWrites(t.Context()); err != nil {
+			t.Fatal(row.name, err)
+		}
+		draft := &RecordDraft{Kind: RecordKindProgramSchedule, Source: RecordSourceObserved, NoSession: true, Body: claim.body, LogId: &vault}
+		if refs, err := record.writer.appendDraft(draft, &RecordChainHead{}, &vault); err == nil {
+			t.Fatal(row.name, "a public draft took the runner's route", refs)
+		}
+		refs, err := record.writer.appendScopedDraft(draft, &RecordChainHead{}, &vault, true)
+		if signed := err == nil && len(refs) == 1 && !refs[0].Spooled && refs[0].LogId == vault; signed != row.sign {
+			t.Fatal(row.name, "the claim", refs, err)
 		}
 	}
 }

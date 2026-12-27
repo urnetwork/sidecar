@@ -385,14 +385,18 @@ type ComputePaidLots struct {
 	LifetimeNanoUsd int64
 }
 
-// networkId's unreversed paid lots, in tx.
+// networkId's unreversed paid lots, in tx: its purchases and subscription grants, and the pay-as-you-go blocks whose
+// invoice was paid (§48.9). A block is credited before its payment, so one still to be paid shows no payment yet; one paid
+// after it was written off shows it by the lot that credits it again, its first lot being reversed (ComputePaygoRestoredRef).
 func ComputePaidLotsInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id) (*ComputePaidLots, error) {
 	paid := &ComputePaidLots{}
 	rows, err := tx.Query(ctx, `
-		SELECT min(create_time), coalesce(sum(amount_nano_usd - coalesce(refunded_nano_usd, 0)), 0)::bigint
-		FROM compute_lot
-		WHERE network_id = $1 AND kind IN ($2, $3) AND reversed_time IS NULL
-	`, networkId, int16(ComputeLotKindPurchase), int16(ComputeLotKindSubscription))
+		SELECT min(l.create_time), coalesce(sum(l.amount_nano_usd - coalesce(l.refunded_nano_usd, 0)), 0)::bigint
+		FROM compute_lot l
+		WHERE l.network_id = $1 AND l.reversed_time IS NULL AND (l.kind IN ($2, $3) OR l.kind = $4 AND EXISTS (
+			SELECT 1 FROM compute_paygo_usage u WHERE u.network_id = l.network_id
+				AND (u.reference = l.market_ref OR u.reference || $5::text = l.market_ref) AND u.paid))
+	`, networkId, int16(ComputeLotKindPurchase), int16(ComputeLotKindSubscription), int16(ComputeLotKindPaygoBlock), ComputePaygoRestoredRef(""))
 	if err != nil {
 		return nil, err
 	}

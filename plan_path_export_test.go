@@ -85,9 +85,52 @@ func (self *PlanDeviceForTest) RouterForTest(t *testing.T, version uint64, signi
 	self.Renewal.choice = func(ctx context.Context, planId string) (ModelEgress, error) {
 		return router.Key.modelEgressOnLeg(planId, true, false), nil
 	}
-	self.Renewal.page = modelEgressInPage
+	self.Renewal.page = func() bool { return modelEgressInPage }
 	if signin != nil {
 		signin.signedIn = path.signedIn
 	}
 	return router
+}
+
+// A device's tokens, with another device's act after each read.
+type planTokensForTest struct {
+	PlanTokenSource
+	then func()
+}
+
+// See PlanTokenSource.
+func (self *planTokensForTest) PlanToken(ctx context.Context, planId string) (*PlanAccess, error) {
+	access, err := self.PlanTokenSource.PlanToken(ctx, planId)
+	self.then()
+	return access, err
+}
+
+// Runs then between each token's read and the call that uses it.
+func (self *PlanRouterForTest) AfterEachToken(then func()) {
+	path := self.world.router.remotePaths.paths[InferCatalogKindPlan].(*planPath)
+	tokens := path.tokens
+	path.tokens = func() (PlanTokenSource, error) {
+		source, err := tokens()
+		if err != nil {
+			return nil, err
+		}
+		return &planTokensForTest{PlanTokenSource: source, then: then}, nil
+	}
+}
+
+// The picker over this router's catalog and table, as Sidecar.InferModels joins them.
+func (self *PlanRouterForTest) Picker(t *testing.T, table *PickerTable, all bool, selected string) *InferPicker {
+	t.Helper()
+	catalog, err := self.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing := InferModelsListingOf(catalog, nil, self.world.policy.policy, nil)
+	table.vouchPlans(listing)
+	listing.planOffers = self.world.router.remotePaths.paths[InferCatalogKindPlan].(*planPath).offers(t.Context(), table)
+	view, err := BuildInferPicker(listing, table, PickerFiles, all, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return view
 }

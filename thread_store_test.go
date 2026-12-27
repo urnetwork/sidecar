@@ -9,6 +9,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -98,6 +99,97 @@ func TestThreadRecordIsKind61SealedInTheMembersVault(t *testing.T) {
 	}
 }
 
+// Two of the person's devices may hold different work at the same path. A scan there speaks for its own device alone: it
+// closes no thread of the other's, and what it finds is a thread of its own.
+func TestThreadsOfTwoDevicesAtOnePath(t *testing.T) {
+	world := newTestRecordWorld(t)
+	first, second := world.device(true).open(), world.device(true).open()
+	laptop, studio := testThreadStore(t, first), testThreadStore(t, second)
+	const repository = "/example/app"
+	reconcile := func(store *sidecar.ThreadStore, record *sidecar.SidecarRecord, changed bool) *sidecar.ThreadReconcileResult {
+		t.Helper()
+		scan := &sidecar.ThreadScanResult{Repository: repository, DefaultBranch: "main", Worktrees: map[string]bool{repository: !changed}}
+		if changed {
+			scan.Findings = []*sidecar.Thread{{Kind: sidecar.ThreadKindWork, What: sidecar.ThreadWhatUncommitted, State: sidecar.ThreadStateOpen, Title: "app: 1 file not committed",
+				Where: sidecar.ThreadWhere{Repository: repository, Worktree: repository, Paths: []string{"notes.txt"}, Count: 1}}}
+		}
+		result, err := sidecar.ThreadReconcile(t.Context(), &sidecar.ThreadReconcileArgs{Store: store, Scan: scan,
+			Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceFolder, Folder: "/example"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(time.Second)
+		return result
+	}
+	filed := reconcile(laptop, first, true)
+	if len(filed.Filed) != 1 || !filed.Filed[0].Opened {
+		t.Fatalf("the laptop filed %+v", filed)
+	}
+	if clean := reconcile(studio, second, false); len(clean.Closed)+len(clean.Gone) != 0 {
+		t.Fatalf("the studio's clean folder closed the laptop's thread: %+v", clean)
+	}
+	own := reconcile(studio, second, true)
+	if len(own.Filed) != 1 || !own.Filed[0].Opened || own.Filed[0].Version.Thread.Id == filed.Filed[0].Version.Thread.Id {
+		t.Fatalf("the studio's own changes met the laptop's thread: %+v", own)
+	}
+	if clean := reconcile(laptop, first, false); len(clean.Closed) != 1 || clean.Closed[0].Thread.Id != filed.Filed[0].Version.Thread.Id {
+		t.Fatalf("the laptop's clean folder closed %+v, not its own thread", clean)
+	}
+	if held, err := laptop.Get(t.Context(), own.Filed[0].Version.Thread.Id); err != nil || held.Thread.State != sidecar.ThreadStateOpen {
+		t.Fatalf("the studio's thread is %+v, %v", held, err)
+	}
+}
+
+// A run's end and the person's next message wait for a vault that does not answer once, for RunSyncTimeout, and then
+// go by the threads this device holds, filing beside them (D-PAR-10).
+func TestThreadRunReadsWhileStoreSlow(t *testing.T) {
+	device := newTestRecordWorld(t).device(true)
+	record := device.open()
+	settings := sidecar.DefaultThreadSettings()
+	settings.RunSyncTimeout = time.Millisecond
+	store, err := sidecar.NewThreadStore(record, settings, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	question := func(title string) *sidecar.ThreadFileArgs {
+		return &sidecar.ThreadFileArgs{Thread: &sidecar.Thread{Kind: sidecar.ThreadKindQuestion, What: sidecar.ThreadWhatProse, Title: title,
+			Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceFolder, Folder: "/example"}}}
+	}
+	if _, err := store.File(t.Context(), question("Should I add the index?")); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// the reader takes it from the vault, so the device holds it past this store's own writes
+	if held, err := store.List(t.Context()); err != nil || len(held) != 1 {
+		t.Fatalf("with the store there: %d threads, %v", len(held), err)
+	}
+	device.tap.setStalled(true)
+	ctx := sidecar.ThreadRunContextForTest(t.Context(), settings)
+	if held, err := store.List(ctx); !errors.Is(err, context.DeadlineExceeded) || len(held) != 1 {
+		t.Fatalf("with the store slow: %d threads, %v", len(held), err)
+	}
+	if filed, err := store.File(ctx, question("Should I sort the cards?")); err != nil || !filed.Opened {
+		t.Fatalf("a question filed with the store slow: %+v, %v", filed, err)
+	}
+	if held, _ := store.List(ctx); len(held) != 2 {
+		t.Fatalf("the device shows %d threads with the store slow, want both", len(held))
+	}
+	ended, end := context.WithCancel(ctx)
+	end()
+	if held, err := store.List(ended); !errors.Is(err, context.Canceled) || held != nil {
+		t.Fatalf("a read whose run ended: %d threads, %v", len(held), err)
+	}
+	device.tap.setStalled(false)
+	if held, err := store.List(t.Context()); err != nil || len(held) != 2 {
+		t.Fatalf("with the store back: %d threads, %v", len(held), err)
+	}
+}
+
 // Refuse filing without member consent or a backing record.
 func TestThreadRecordRefusesADeviceThatIsNoConsentedMembers(t *testing.T) {
 	world := newTestRecordWorld(t)
@@ -171,6 +263,7 @@ func TestThreadBodyValuesKeepTheirNumbers(t *testing.T) {
 		{name: "evidence dropped", value: uint32(sidecar.ThreadEvidenceDropped), want: 10},
 		{name: "evidence finished", value: uint32(sidecar.ThreadEvidenceFinished), want: 11},
 		{name: "evidence cleared", value: uint32(sidecar.ThreadEvidenceCleared), want: 12},
+		{name: "evidence not open", value: uint32(sidecar.ThreadEvidenceNotOpen), want: 13},
 		{name: "waits on person", value: uint32(sidecar.ThreadWaitsOnPerson), want: 1},
 		{name: "waits on reviewer", value: uint32(sidecar.ThreadWaitsOnReviewer), want: 2},
 		{name: "waits on ci", value: uint32(sidecar.ThreadWaitsOnCi), want: 3}, {name: "waits on upstream", value: uint32(sidecar.ThreadWaitsOnUpstream), want: 4},

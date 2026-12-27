@@ -20,8 +20,10 @@ const (
 	SupportLogCodeInferTeeUsageUnsealed SupportLogCode = 24003
 	// infer.tee_charge_unchecked, degraded: tee_charge
 	SupportLogCodeInferTeeChargeUnchecked SupportLogCode = 24004
+	// infer.tee_instance_gone, info: no fields
+	SupportLogCodeInferTeeInstanceGone SupportLogCode = 24005
 	// infer.tee_seller_price, degraded: no fields
-	SupportLogCodeInferTeeSellerPrice SupportLogCode = 24005
+	SupportLogCodeInferTeeSellerPrice SupportLogCode = 24006
 )
 
 // The registry's enum tee_charge.
@@ -88,6 +90,7 @@ var supportLogRegistryPartInfer = supportLogRegistryPart{
 		SupportLogCodeInferTeeCapacity:        {component: SupportLogComponentInfer, name: "tee_capacity", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberCount}},
 		SupportLogCodeInferTeeUsageUnsealed:   {component: SupportLogComponentInfer, name: "tee_usage_unsealed", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{}},
 		SupportLogCodeInferTeeChargeUnchecked: {component: SupportLogComponentInfer, name: "tee_charge_unchecked", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberTeeCharge}},
+		SupportLogCodeInferTeeInstanceGone:    {component: SupportLogComponentInfer, name: "tee_instance_gone", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{}},
 		SupportLogCodeInferTeeSellerPrice:     {component: SupportLogComponentInfer, name: "tee_seller_price", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{}},
 	},
 }

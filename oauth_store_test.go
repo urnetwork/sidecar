@@ -28,6 +28,8 @@ type testConnectionRepos struct {
 	*testDeviceSealDevice
 	// whether the world's evs takes versionless files; true unless a test says otherwise
 	versionless bool
+	// what a wait for that answer gives in its place, nil for the answer
+	awaitVersionless func(ctx context.Context, timeout time.Duration) (bool, error)
 	// the repos this device created, and those it deleted
 	created []Id
 	deleted []Id
@@ -35,6 +37,30 @@ type testConnectionRepos struct {
 	writeErr error
 	// runs before a write answers writeErr; nil for none
 	beforeFailure func()
+	// what each read of a repo answers in place of its file, nil for the file; guarded by the world's stateLock
+	readErr func(repoId Id) error
+}
+
+// Fails where the test says, else the world's own read.
+func (self *testConnectionRepos) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
+	readErr := func() func(repoId Id) error {
+		self.world.stateLock.Lock()
+		defer self.world.stateLock.Unlock()
+		return self.readErr
+	}()
+	if readErr != nil {
+		if err := readErr(repoId); err != nil {
+			return nil, err
+		}
+	}
+	return self.testDeviceSealDevice.readFile(ctx, repoId, path, maxByteCount)
+}
+
+// Answers every read of the device by readErr, nil to read the files again.
+func (self *testConnectionRepos) failReads(readErr func(repoId Id) error) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	self.readErr = readErr
 }
 
 func (self *testConnectionRepos) createRepo(ctx context.Context, memberId Id, confirmed bool) (Id, error) {
@@ -64,6 +90,14 @@ func (self *testConnectionRepos) deleteRepo(ctx context.Context, repoId Id) erro
 
 func (self *testConnectionRepos) versionlessAdmitted() bool {
 	return self.versionless
+}
+
+// The test's answer where it set one, else whether versionless forms are admitted.
+func (self *testConnectionRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
+	if self.awaitVersionless != nil {
+		return self.awaitVersionless(ctx, timeout)
+	}
+	return self.versionless, nil
 }
 
 func (self *testConnectionRepos) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
@@ -241,6 +275,87 @@ func newTestConnectionWorld(t *testing.T) (*testDeviceSealWorld, Id, *testConnec
 	definitions := newTestConnectionDefinitions(t)
 	desktop := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, definitions, nil)
 	return world, member, definitions, desktop
+}
+
+// Another of the person's devices makes or deletes a secret repo while this one lists the connections and saves a new
+// one: a repo that can hold none is passed over, one that is settling is read again, and the sign-in stands. A repo that
+// stays unreadable ends both after the waits, since it may hold a connection, and no repo is made.
+func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
+	unformed, unkeyed, keying, deleted := testPlanRepoErrors()
+	for _, c := range []struct {
+		name string
+		// what each read of the other repo answers in turn, the last from then on
+		answers []error
+		// the waits a listing spends on it
+		waits int
+		fails bool
+	}{
+		{name: "no group yet", answers: []error{unformed}},
+		{name: "deleted", answers: []error{deleted}},
+		{name: "a repo the key client has not heard of", answers: []error{fmt.Errorf("%w: repo", ErrGkmNoRepo), unformed}, waits: 1},
+		{name: "a group whose key is on its way", answers: []error{unkeyed, unkeyed, nil}, waits: 2},
+		{name: "not activated yet", answers: []error{keying, nil}, waits: 1},
+		{name: "a key that never comes", answers: []error{unkeyed}, waits: 3, fails: true},
+	} {
+		world, member, _, desktop := newTestConnectionWorld(t)
+		world.clock.firesWaits = true
+		desktop.store.settings.ListRepoWaitCount = 3
+		if _, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "standing", []byte("renewal-1"))); err != nil {
+			t.Fatal(err)
+		}
+		created := len(desktop.repos.created)
+		other := world.newRepo(member)
+		// runs act while the other repo answers in turn, and checks the waits it spent
+		beside := func(act func() error) error {
+			reads := 0
+			desktop.repos.failReads(func(repoId Id) error {
+				if repoId != other {
+					return nil
+				}
+				answer := c.answers[min(reads, len(c.answers)-1)]
+				reads += 1
+				return answer
+			})
+			defer desktop.repos.failReads(nil)
+			waited := world.clock.waitCount.Value()
+			done := make(chan error, 1)
+			go func() {
+				done <- act()
+			}()
+			for wait := range c.waits {
+				world.clock.awaitWaitCount(waited + wait + 1)
+				world.clock.Advance(desktop.store.settings.ListRepoWait)
+			}
+			err := <-done
+			if waitCount := world.clock.waitCount.Value() - waited; waitCount != c.waits {
+				t.Fatalf("%s: %d waits, want %d", c.name, waitCount, c.waits)
+			}
+			return err
+		}
+
+		listed := 0
+		listErr := beside(func() error {
+			entries, err := desktop.store.List(t.Context())
+			listed = len(entries)
+			return err
+		})
+		saveErr := beside(func() error {
+			_, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "new", []byte("renewal-2")))
+			return err
+		})
+		if c.fails {
+			if !errors.Is(listErr, ErrGkmKeyMissing) || !errors.Is(saveErr, ErrGkmKeyMissing) || len(desktop.repos.created) != created {
+				t.Fatalf("%s: listed %v, saved %v, with %d repos made", c.name, listErr, saveErr, len(desktop.repos.created)-created)
+			}
+			continue
+		}
+		if listErr != nil || listed != 1 || saveErr != nil {
+			t.Fatalf("%s: %d connections listed, %v, then saved %v", c.name, listed, listErr, saveErr)
+		}
+		if entries, err := desktop.store.List(t.Context()); err != nil || len(entries) != 2 {
+			t.Fatalf("%s: %d connections stand, %v", c.name, len(entries), err)
+		}
+	}
 }
 
 // A member keeps at most ConnectionMaxCount connections, 16 by default: the 17th is refused before any repo is made,
@@ -424,6 +539,45 @@ func TestConnectionRotatingWriteBackAfterSevenDays(t *testing.T) {
 	world.clock.Advance(time.Hour)
 	if result := refresh("a token an hour later"); result.Outcome != ConnectionTokenKept {
 		t.Fatalf("the refresh after the write-back: %s", result.Outcome)
+	}
+}
+
+// A rotating token stored while the clock ran ahead is written back at the first refresh once the clock is right, not a
+// week past the date it showed, by which its service may have ended it for every device; the next refresh keeps that one.
+func TestConnectionWritesBackATokenOfAClockThatRanAhead(t *testing.T) {
+	world, _, _, desktop := newTestConnectionWorld(t)
+	ctx := context.Background()
+	const ahead = 400 * 24 * time.Hour
+	world.clock.Advance(ahead)
+	desktop.newReaderKey()
+	entry, err := desktop.store.Save(ctx, testConnectionMicrosoftSave(t, "work", []byte("the token of a wrong clock")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(-ahead)
+	desktop.newReaderKey()
+	for _, c := range []struct {
+		token string
+		want  ConnectionWriteTokenOutcome
+	}{
+		{token: "the token of the right clock", want: ConnectionTokenWritten},
+		{token: "a token an hour later", want: ConnectionTokenKept},
+	} {
+		standing, err := desktop.store.Read(ctx, entry.RepoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := standing.Connection.Tokens[0]
+		result, err := desktop.store.WriteToken(ctx, &ConnectionWriteTokenArgs{
+			RepoId: entry.RepoId, ClientId: token.ClientId, Generation: token.Generation, Source: ConnectionTokenRefreshed, RefreshToken: []byte(c.token),
+		})
+		if err != nil || result.Outcome != c.want {
+			t.Fatalf("a refresh to %q: %+v, %v; want %s", c.token, result, err, c.want)
+		}
+		if opened := desktop.openToken(t, entry.RepoId); string(opened) != "the token of the right clock" {
+			t.Fatalf("after %q the stored token is %q", c.token, opened)
+		}
+		world.clock.Advance(time.Hour)
 	}
 }
 
@@ -646,9 +800,9 @@ func TestConnectionScopesPerTokenEntry(t *testing.T) {
 	if opened := desktop.openToken(t, entry.RepoId); string(opened) != "the desktop's token" {
 		t.Fatalf("the desktop's token moved to %q", opened)
 	}
-	// each new token is sealed to its writer alone until the other device's ask is answered (QD-1659)
-	if connection.Token(iosClient).RefreshToken.Entry(desktop.id) != nil || connection.Tokens[0].RefreshToken.Entry(phone.id) != nil {
-		t.Error("a token sealed at its write to a device that holds no copy of it")
+	// each new token is sealed at its write for the member's other device too, whatever its platform (§25.6, QD-1659)
+	if connection.Token(iosClient).RefreshToken.Entry(desktop.id) == nil || connection.Tokens[0].RefreshToken.Entry(phone.id) == nil {
+		t.Error("a token sealed at its write for its writer alone")
 	}
 	scopes := append(slices.Clone(google.Identity.Scopes), google.Feature("calendar").Scopes...)
 	added, err := phone.store.WriteToken(ctx, &ConnectionWriteTokenArgs{
@@ -862,13 +1016,14 @@ func TestConnectionUpdateAndKeepExit(t *testing.T) {
 	}
 }
 
-// A second device of the member asks for its entry and the first seals it one at its next sync, through the kind
+// A device that joined as the connection was saved asks for its entry and the first seals it one at its next sync, through the kind
 // connection.json registers; a device of another platform asks for and holds a per_platform token too (QD-1659), though it
 // uses none, and a removed connection opens nothing.
 func TestConnectionKeeperSealsAnAsker(t *testing.T) {
 	world, member, definitions, desktop := newTestConnectionWorld(t)
 	laptop := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, definitions, nil)
 	phone := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformIos}, definitions, nil)
+	world.unseen(laptop.id, phone.id)
 	ctx := context.Background()
 	token := []byte("the desktops' token")
 	entry, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", token))
@@ -952,6 +1107,11 @@ func TestConnectionSaveRefusals(t *testing.T) {
 	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a token"))); !errors.Is(err, errConnectionVersionless) {
 		t.Errorf("outside format 2's gate: %v", err)
 	}
+	desktop.repos.awaitVersionless = func(context.Context, time.Duration) (bool, error) { return false, ErrEvsFormat2GateUnknown }
+	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a token"))); !errors.Is(err, ErrEvsFormat2GateUnknown) ||
+		errors.Is(err, errConnectionVersionless) {
+		t.Errorf("a save where the network's answer never came: %v", err)
+	}
 	for _, device := range []*testConnectionDevice{desktop, readOnly, tagged, empty, phone} {
 		if len(device.repos.created) != 0 {
 			t.Errorf("%s made a repo for a refused save", device.id)
@@ -1010,5 +1170,57 @@ func TestConnectionStoreSaveHoldsToItsMember(t *testing.T) {
 	args.MemberId = &member
 	if _, err := desktop.store.Save(t.Context(), args); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A login a service gave is not lost because this device has not heard yet whether its network can keep it: the save
+// waits for the answer, within its bound, where asking once would have refused it.
+func TestConnectionSaveWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
+	_, _, _, desktop := newTestConnectionWorld(t)
+	waits := 0
+	desktop.repos.versionless = false
+	desktop.repos.awaitVersionless = func(_ context.Context, timeout time.Duration) (bool, error) {
+		waits += 1
+		if timeout != DefaultOauthSettings().ConnectionGateWaitMax || timeout <= 0 {
+			t.Errorf("a save waits %v for the answer", timeout)
+		}
+		return true, nil
+	}
+	entry, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "personal", []byte("a token")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waits != 1 {
+		t.Errorf("the save waited for the answer %d times", waits)
+	}
+	if opened := desktop.openToken(t, entry.RepoId); string(opened) != "a token" {
+		t.Errorf("the saved login opened as %q", opened)
+	}
+}
+
+// An attempt is given up its wait after its time, and where its device's clock runs ahead, its wait after the reader's
+// own: a day ahead held a connection up for a day.
+func TestConnectionRefreshIsGivenUpWithinItsWait(t *testing.T) {
+	now, wait := time.UnixMilli(1_800_000_000_000), 30*time.Second
+	for _, row := range []struct {
+		what     string
+		at       time.Duration
+		lost     time.Duration
+		underWay bool
+	}{
+		{what: "just written", lost: wait, underWay: true},
+		{what: "a while ago", at: -10 * time.Second, lost: 20 * time.Second, underWay: true},
+		{what: "its wait ago", at: -wait},
+		{what: "long ago", at: -time.Hour, lost: wait - time.Hour},
+		{what: "by a clock a little ahead", at: 5 * time.Second, lost: wait, underWay: true},
+		{what: "by a clock a day ahead", at: 24 * time.Hour, lost: wait},
+	} {
+		refresh := &ConnectionRefresh{AtMs: now.Add(row.at).UnixMilli()}
+		if lost := refresh.lostAt(now, wait).Sub(now); lost != row.lost {
+			t.Errorf("written %s, given up after %v and not %v", row.what, lost, row.lost)
+		}
+		if underWay := refresh.underWay(now, wait); underWay != row.underWay {
+			t.Errorf("written %s, under way: %t", row.what, underWay)
+		}
 	}
 }

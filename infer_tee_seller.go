@@ -87,7 +87,7 @@ func (self *inferTeeSellerChoice) equivalent(picked, candidate inferTeeOffer) bo
 		candidate.name == "" || candidate.provider == "" || candidate.weights == "" || candidate.weights != picked.weights ||
 		!candidate.label.Meets(ComputeLabelAp) || !candidate.label.Meets(picked.label) || candidate.label == ComputeLabelLocal ||
 		picked.holder == inferTeeCustodian && candidate.holder != inferTeeCustodian ||
-		picked.custody != nil && candidate.custody == nil || candidate.custody != nil && !self.now.Before(candidate.custody.expires) {
+		picked.custody != nil && candidate.custody == nil || candidate.custody != nil && !clockBeforeEnd(self.now, candidate.custody.expires) {
 		return false
 	}
 	if candidate.provider != picked.provider || candidate.name != picked.name {

@@ -88,7 +88,7 @@ func (self *programImportOwner) installation(ctx context.Context, entryId, encla
 	if err := self.liveCurrent(ctx); err != nil {
 		return nil, err
 	}
-	view, err := self.store.DefinitionSnapshot(ctx)
+	view, err := self.definitions(ctx)
 	if err != nil || view == nil || view.Cursor.scope != self.scope {
 		return nil, ErrProgramImportChanged
 	}
@@ -112,16 +112,21 @@ func (self *programImportOwner) installation(ctx context.Context, entryId, encla
 	if selected == nil {
 		return nil, ErrProgramImportChanged
 	}
-	proof := &programDefinitionView{}
-	history, complete, err := self.store.readProgramHistory(ctx, self.scope.vaultId, nil, proof)
-	if err != nil || !complete || proof.log == nil || proof.revision != view.Cursor.revision {
+	// The record's place alone: view proved the history whole, and a read of the vault cut off since then moves nothing.
+	moved := false
+	if err := self.store.record.Reader().viewSynced(ctx, self.scope.vaultId, nil, func(log *recordReadLog) {
+		moved = log == nil || log.searchRevision != view.Cursor.revision
+	}); err != nil {
 		return nil, ErrProgramImportChanged
 	}
-	v, ids, err := importLineage(history, selected.EntryId)
+	if moved {
+		return nil, importMoved("its record", nil)
+	}
+	v, ids, err := importLineage(view.history, selected.EntryId)
 	if err != nil {
 		return nil, err
 	}
-	receipt, err := self.importReceipt(ctx, v)
+	receipt, err := self.importReceiptIn(ctx, v, view)
 	if err != nil || receipt == nil || receipt.installedEntryId != v.EntryId || receipt.programId != v.Program.Id ||
 		receipt.billingAgentId == (Id{}) || receipt.billingAgentId == receipt.programId || !receipt.Reference.installed() ||
 		receipt.Reference.Removed || receipt.Seal == (ProgramSha256{}) {
@@ -389,13 +394,27 @@ func (self *programImportOwner) ImportCharges(ctx context.Context, enclaveId Id,
 		return nil, err
 	}
 	budgets := ComputeBudgetsFor(call, self.member.settings.Budget, now)
-	charges.HeldNanoUsd, charges.limited, err = ledger.importHolds(now, charges.BillingAgentId, budgets, before.observation.holds)
+	other := false
+	charges.HeldNanoUsd, other, err = ledger.importHolds(now, charges.BillingAgentId, budgets, before.observation.holds)
 	if err != nil {
 		return nil, err
 	}
+	if other {
+		charges.limited = ErrProgramImportBudgetOther
+	}
+	if before.observation.silent {
+		// what a silent import's own calls hold is not known, so nothing more is paid from its budget
+		charges.limited = ErrProgramImportUnavailable
+	}
 	after, err := self.importFacts(ctx, receipt, charges.Period)
-	if err != nil || before.target != after.target || before.observation.revision != after.observation.revision ||
-		!maps.Equal(before.observation.holds, after.observation.holds) || self.importClock().Now().UTC().Format("2006-01") != charges.Period ||
+	if err != nil {
+		return nil, importMoved("its enclave, as its charges were read", err)
+	}
+	if before.target != after.target || before.observation.revision != after.observation.revision || before.observation.silent != after.observation.silent ||
+		!maps.Equal(before.observation.holds, after.observation.holds) {
+		return nil, importMoved(importReportMoved(before.observation.report(), after.observation.report()), nil)
+	}
+	if self.importClock().Now().UTC().Format("2006-01") != charges.Period ||
 		charges.Community != self.member.RestrictedSessions() {
 		return nil, ErrProgramImportChanged
 	}
@@ -472,7 +491,7 @@ func (self *programImportRaiseReview) action(ctx context.Context, gate *Approval
 		fields.Current != self.budget.LimitNanoUsd || fields.Amount != self.amount {
 		return nil, false, ErrProgramImportChanged
 	}
-	status := approvalStatusOf(state, req, gate.inbox.logCancelled(self.id), gate.args.Clock.Now())
+	status := gate.inbox.statusOf(state, req, gate.args.Clock.Now())
 	if status.State != ApprovalStatusPending && (status.State != ApprovalStatusApproved || status.Uses != 1) {
 		return nil, false, ErrApprovalRefused
 	}

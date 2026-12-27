@@ -42,14 +42,67 @@ func (self *harnessAgent) fileParkedThreads(ctx context.Context) {
 		if version.Thread.State == ThreadStateDropped {
 			pending.dropThread(version)
 		} else if entry == nil && version.Thread.State.Counted() {
-			pending.closeThread(id)
+			pending.closeThread(id, nil)
 		}
 	}
 }
 
-// A decision is evidence of settlement. It never claims successful execution. Answers the thread as it then stands, nil
-// where it can't be read.
-func (self *harnessParkedCalls) closeThread(id Id) *ThreadVersion {
+// Closes the threads of the run's calls that no longer wait, which a daemon that died as one was decided left open. It
+// runs before the calls a restart took up are watched, since a watched call's own end says what came of it.
+func (self *harnessAgent) closeSettledParks(ctx context.Context) {
+	// the threads first: a call is known before its thread is filed, so one that parks meanwhile keeps its own
+	versions, err := self.harness.threads.store.List(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			self.harness.log.Warningf("[harness]the decided actions' threads could not be read: %v", err)
+		}
+		return
+	}
+	waiting := map[string]bool{}
+	for _, view := range self.harness.ParkedCalls(self.run.Id()) {
+		waiting[view.Id.String()] = true
+	}
+	if ctx.Err() != nil {
+		// the agent closes, and its calls leave to wait for the next daemon
+		return
+	}
+	for _, version := range versions {
+		thread := version.Thread
+		if version.Flagged || !thread.State.Counted() || thread.What != ThreadWhatParkedCall || waiting[thread.Where.Message] ||
+			thread.Source.RunId == nil || *thread.Source.RunId != self.run.Id() ||
+			thread.Source.AgentId == nil || *thread.Source.AgentId != self.id {
+			continue
+		}
+		self.harness.parked.closeThread(thread.Id, nil)
+	}
+}
+
+// What settled a parked call, as its thread's evidence says it (§36.7: its Finish is the approval).
+func harnessParkedEvidence(call *HarnessParkedCall) string {
+	if call == nil {
+		return harnessParkedSettled
+	}
+	switch call.Outcome {
+	case HarnessParkedRan:
+		if call.ApprovalId != (Id{}) {
+			return "approved, and the action ran"
+		}
+		return "decided, and the action ran"
+	case HarnessParkedRefused:
+		return "the action was refused"
+	case HarnessParkedDenied:
+		return "the request was denied"
+	case HarnessParkedExpired:
+		return "the request expired"
+	case HarnessParkedWithdrawn:
+		return "the request was withdrawn"
+	}
+	return harnessParkedSettled
+}
+
+// A decision is evidence of settlement, with what came of it where the call is known. Answers the thread as it then
+// stands, nil where it can't be read.
+func (self *harnessParkedCalls) closeThread(id Id, call *HarnessParkedCall) *ThreadVersion {
 	if id == (Id{}) || self.harness.threads == nil {
 		return nil
 	}
@@ -57,7 +110,7 @@ func (self *harnessParkedCalls) closeThread(id Id) *ThreadVersion {
 	ctx, cancel := context.WithTimeout(context.Background(), store.Settings().EndCheckTimeout)
 	defer cancel()
 	close := &ThreadClose{By: ThreadCloserEvidence, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceSettled,
-		Text: harnessParkedSettled}
+		Text: harnessParkedEvidence(call)}
 	version, err := store.Close(ctx, id, ThreadStateFinished, close, RecordSourceObserved)
 	if err != nil {
 		self.harness.log.Warningf("[harness]the decided action's thread did not close: %v", err)
@@ -71,9 +124,15 @@ func (self *harnessParkedCalls) asked(view *HarnessParkedCall) []Id {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if entry := self.agents[view.AgentId][view.Id]; entry != nil {
-		return slices.Clone(entry.approvalIds)
+		return entry.askedWithLock()
 	}
 	return threadApprovalIds(nil, []Id{view.ApprovalId})
+}
+
+// The same of the call itself, never nil, with the registry's lock held. One read back after a restart knows its last
+// request alone (harness_wait_reopen.go).
+func (self *harnessParkedCall) askedWithLock() []Id {
+	return threadApprovalIds(append([]Id{}, self.approvalIds...), []Id{self.view.ApprovalId})
 }
 
 // Whether a call of the agent still waits on the request.
@@ -88,6 +147,25 @@ func (self *harnessParkedCalls) waitsOn(agentId, approvalId Id) bool {
 	return false
 }
 
+// The request a trusted thread's parked call waits on, false where the call no longer waits on one here.
+func (self *harnessParkedCalls) requestOf(version *ThreadVersion) (Id, bool) {
+	thread := version.Thread
+	if self == nil || version.Flagged || thread.What != ThreadWhatParkedCall || thread.Source.AgentId == nil {
+		return Id{}, false
+	}
+	id, err := ParseId(thread.Where.Message)
+	if err != nil {
+		return Id{}, false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entry := self.agents[*thread.Source.AgentId][id]
+	if entry == nil || entry.threadId != thread.Id || entry.executing || entry.view.ApprovalId == (Id{}) {
+		return Id{}, false
+	}
+	return entry.view.ApprovalId, true
+}
+
 // Withdraw an action still waiting. Answers every request it waited on, nil where no such call is held here, for the
 // caller to take back, and whether it is withdrawn, now or before. Cancel outside the registry lock.
 func (self *harnessParkedCalls) withdraw(agentId, runId, id Id) ([]Id, bool) {
@@ -97,7 +175,7 @@ func (self *harnessParkedCalls) withdraw(agentId, runId, id Id) ([]Id, bool) {
 		self.stateLock.Unlock()
 		return nil, false
 	}
-	approvalIds := append([]Id{}, entry.approvalIds...)
+	approvalIds := entry.askedWithLock()
 	if withdrawn := entry.view.Outcome == HarnessParkedWithdrawn; withdrawn || entry.executing ||
 		entry.view.Outcome != "" && entry.view.Outcome != HarnessParkedChanged {
 		self.stateLock.Unlock()
@@ -107,6 +185,8 @@ func (self *harnessParkedCalls) withdraw(agentId, runId, id Id) ([]Id, bool) {
 	view, cancel := entry.view, entry.cancel
 	self.stateLock.Unlock()
 	cancel()
+	// no message says so, and a restarted daemon must not take the call up
+	self.keep(entry, view, false)
 	self.emit(agentId, newHarnessParkedEvent(HarnessEventCallResumed, &view))
 	return approvalIds, true
 }

@@ -62,7 +62,7 @@ func TestHarnessMemoryRepairRedaction(t *testing.T) {
 	if strings.Contains(note.recallText(), text[start:end]) {
 		t.Fatal("the repair retained the credential")
 	}
-	note.boundRepair(start + 10)
+	note.boundRepair(start+10, store.cut)
 	if strings.Contains(note.recallText(), text[start:start+10]) {
 		t.Fatal("cut a secret before redaction")
 	}

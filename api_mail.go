@@ -3,7 +3,7 @@
 // §15.1's mail routes on SidecarApi (MAIL-M7-22, QD-478): POST /mail/enable, which creates the network's mailbox
 // records on the platform, and GET /mail/status, which a device reads before it offers mail and a sender reads for
 // the network's custom domains in strict mode (QD-1129), the set smtpedge derives envelope_domain from. Both carry
-// the client JWT, and a refusal of either is a *SidecarApiError as every route's is. An answer that is not the
+// the client JWT, and a refusal of any is a *SidecarApiError as every route's is. An answer that is not the
 // route's shape is refused whole (ErrSidecarApiReply), never taken in part: a strict domain that is not a name of
 // two or more lowercase LDH labels among them, since a sender would put it in MAIL FROM.
 //

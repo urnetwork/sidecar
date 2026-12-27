@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ func testAbuseAdmissions() []*testAbuseAdmission {
 	return []*testAbuseAdmission{
 		{route: ComputeRouteInfer, method: http.MethodPost, path: "/v1/infer"},
 		{route: ComputeRouteInferAuthorize, method: http.MethodPost, path: "/v1/infer/authorize"},
+		{route: ComputeRouteSearchAdmission, method: http.MethodGet, path: "/v1/search/admission"},
 		{route: ComputeRouteSearchAuthorize, method: http.MethodPost, path: "/v1/search/authorize"},
 		{route: ComputeRouteEnclaveCreate, method: http.MethodPost, path: "/v1/enclaves", headers: key},
 		{route: ComputeRouteEnclaveStart, method: http.MethodPost, path: "/v1/enclaves/" + enclaveId + "/start"},
@@ -99,7 +101,7 @@ func testComputeRefusalReason(recorder *httptest.ResponseRecorder) string {
 	return body.Reason
 }
 
-// A network an operator suspends is refused suspended at the infer, search authorize and enclave create and start
+// A network an operator suspends is refused suspended at the infer, search and enclave create and start
 // admissions of two broker instances sharing Redis, with no handler running; a resume admits again on both; routes
 // that admit nothing are left alone throughout; the balance and the records are never read or written.
 func TestAbuseHoldRefusesEveryAdmissionAcrossTwoBrokers(t *testing.T) {
@@ -164,6 +166,57 @@ func TestAbuseHoldReadsDesignTwentyOnesStanding(t *testing.T) {
 	requireAbuseAdmissions(t, fixture, counting, http.StatusForbidden, ComputeRefusalSuspended, ComputeSuspendedReasonStanding)
 	fixture.abuse.SetStanding(networkId, sidecar.AbuseStandingStandard)
 	requireAbuseAdmissions(t, fixture, counting, http.StatusOK, "", "")
+}
+
+// An AbuseGate that loads a network once a request waits for it, as model.NetworkAbuseGate does.
+type testAbuseLoadingGate struct {
+	*sidecartest.FakeAbuseGate
+	// what the load finds, "" for a load that does not end
+	loads sidecar.AbuseStanding
+	waits atomic.Int64
+}
+
+func (self *testAbuseLoadingGate) AwaitStanding(ctx context.Context, networkId connect.Id) (sidecar.AbuseStanding, bool) {
+	if standing, ok := self.Standing(networkId); ok {
+		return standing, ok
+	}
+	self.waits.Add(1)
+	if self.loads == "" {
+		<-ctx.Done()
+		return "", false
+	}
+	self.SetStanding(networkId, self.loads)
+	return self.Standing(networkId)
+}
+
+// The first admission a broker sees of a network, as after a deploy, waits for its standing to load and is then judged
+// by it, admitted or suspended. One that does not load in the settings' time answers unavailable, and a wait of 0 does
+// not wait.
+func TestAbuseHoldWaitsForAStandingNotLoadedYet(t *testing.T) {
+	settings := DefaultComputeEngineSettings()
+	fixture, counting := newTestAbuseBroker(t, nil, settings)
+	networkId := connect.Id(fixture.networkId)
+	gate := &testAbuseLoadingGate{FakeAbuseGate: fixture.abuse, loads: sidecar.AbuseStandingStandard}
+	fixture.host.Abuse = gate
+
+	fixture.abuse.Unload(networkId)
+	requireAbuseAdmissions(t, fixture, counting, http.StatusOK, "", "")
+	if waits := gate.waits.Load(); waits != 1 {
+		t.Fatalf("%d admissions waited for one load", waits)
+	}
+
+	gate.loads = sidecar.AbuseStandingSuspended
+	fixture.abuse.Unload(networkId)
+	requireAbuseAdmissions(t, fixture, counting, http.StatusForbidden, ComputeRefusalSuspended, ComputeSuspendedReasonStanding)
+
+	gate.loads = ""
+	settings.Abuse.StandingWait = time.Millisecond
+	fixture.abuse.Unload(networkId)
+	requireAbuseAdmissions(t, fixture, counting, http.StatusServiceUnavailable, ComputeRefusalUnavailable, "")
+
+	gate.loads = sidecar.AbuseStandingStandard
+	settings.Abuse.StandingWait = 0
+	requireAbuseAdmissions(t, fixture, counting, http.StatusServiceUnavailable, ComputeRefusalUnavailable, "")
 }
 
 // With no projection the first admission reads the row and projects it, and the next reads the projection alone; a

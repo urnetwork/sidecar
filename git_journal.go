@@ -14,7 +14,8 @@
 //	          hash under it alarms); the head past its base with another push there is dead, since the tip CAS lets it
 //	          commit never; a head still at its base is pending, which status names, until the statement's own time
 //	          bound (§11.8's 10 minutes, 30 for one in parts) and the client's JournalResolveMargin have passed and a
-//	          head read after that still shows none, which is dead
+//	          head read after that still shows none, which is dead. An attempt whose base an import or a site loss took
+//	          (EvsRepo.baseLost) is dead at once, as in the local tier: no history holds it
 //
 // Nothing is ever sent again from the journal: an attempt in the history committed, one the head has passed never
 // will, and one that is neither can land only until its time bound. A wrong dead moves no ref: a late attempt that
@@ -34,6 +35,8 @@ import (
 	"io/fs"
 	"slices"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The journal's file, and its format's version.
@@ -70,7 +73,7 @@ const (
 	GitJournalPending GitJournalOutcome = iota
 	// In the ref's history, at Version.
 	GitJournalCommitted
-	// The head passed its base with another push: it commits never.
+	// The head passed its base with another push, or its base went with a history evs lost: it commits never.
 	GitJournalDead
 )
 
@@ -322,10 +325,26 @@ func (self *GitRepository) judgeJournal(ctx context.Context) ([]*GitJournalResol
 }
 
 // One attempt against the verified head: a git-mode push on base b commits only at b + 1 (TIP), so the statement at
-// b + 1, walked from the attempt's base chain, says whether it did.
+// b + 1, walked from the attempt's base chain, says whether it did, and one whose base evs lost never did.
 func (self *GitRepository) judgeAttempt(ctx context.Context, repo *EvsRepo, head *EvsVerifiedHead, attempt *GitJournalAttempt, now time.Time) (*GitJournalResolution, error) {
 	resolution := &GitJournalResolution{Attempt: attempt, Outcome: GitJournalPending}
 	client := repo.client
+	version := attempt.BaseVersion + 1
+	var statements []*protocol.EvsReadStatement
+	if attempt.BaseVersion < head.Version {
+		var err error
+		if statements, err = client.readLog(ctx, repo.repoId, attempt.RefId, version, version); err != nil {
+			return nil, err
+		}
+	}
+	lost, err := repo.baseLost(ctx, head, attempt.BaseVersion, attempt.BaseChain, statements)
+	if err != nil {
+		return nil, err
+	}
+	if lost {
+		resolution.Outcome = GitJournalDead
+		return resolution, nil
+	}
 	if head.Version <= attempt.BaseVersion {
 		bound := self.settings.PushPostBound
 		if attempt.Parts {
@@ -336,11 +355,6 @@ func (self *GitRepository) judgeAttempt(ctx context.Context, repo *EvsRepo, head
 			resolution.Outcome = GitJournalDead
 		}
 		return resolution, nil
-	}
-	version := attempt.BaseVersion + 1
-	statements, err := client.readLog(ctx, repo.repoId, attempt.RefId, version, version)
-	if err != nil {
-		return nil, err
 	}
 	walked, err := client.verifier.walk(ctx, repo.repoId, attempt.RefId, attempt.BaseVersion, attempt.BaseChain, statements, version)
 	if err != nil {

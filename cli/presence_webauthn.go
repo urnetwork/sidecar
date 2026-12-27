@@ -122,23 +122,12 @@ func (self *urWebauthnProvider) Register(ctx context.Context) (*sidecar.Presence
 	if err != nil {
 		return nil, err
 	}
-	keyId, attestation, err := func() ([]byte, []byte, error) {
-		// a webauthn-rs256 registration carries no attestation
-		var attestation []byte
-		if credential.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
-			var err error
-			if attestation, err = urFidoNoneAttestation(authenticatorData, clientData); err != nil {
-				return nil, nil, err
-			}
-		}
-		keyId, err := self.credentials.keep(credential.credentialId)
-		return keyId, attestation, err
-	}()
+	keyId, err := self.credentials.keep(credential.credentialId)
 	if err != nil {
 		self.deleteCredential(credential.credentialId)
 		return nil, err
 	}
-	return &sidecar.PresenceKeyHandle{KeyId: keyId, Alg: credential.alg, PublicKey: credential.publicKey, Attestation: attestation}, nil
+	return &sidecar.PresenceKeyHandle{KeyId: keyId, Alg: credential.alg, PublicKey: credential.publicKey}, nil
 }
 
 // See PresenceProvider: whether this provider made the key. One that the person has since taken out of the system's own

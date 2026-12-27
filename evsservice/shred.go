@@ -14,7 +14,7 @@
 //	         4 under a preservation hold covering the repo, stop, queued again at the hold's end: the ciphertext stays,
 //	           and the keys are gone (owner decision 133)
 //	         5 delete idx/ head/ log/ pmap/ pidx/ spidx/ hp/ drops/ on the repo's cluster, its Redis families
-//	           {evsq_} {evsl_} {evsh_}, and seg/ pack/ dropscan/ on the segment cluster; its records in shared
+//	           {evsq_} {evsl_} {evsh_} {evsd_}, and seg/ pack/ dropscan/ on the segment cluster; its records in shared
 //	           batches go with their batches, at most 26 h on (§11.13), a moved repo's once its heads are gone.
 //	           Step 4's read of hold/ is held to its bound at
 //	           each of these deletes (owner decision 629): once it has aged past the bound it is read again
@@ -576,11 +576,11 @@ func (self *evsShredRun) holdsAtDelete(ctx context.Context) (bool, error) {
 // Step 5's families under <prefix><repo>/, on the repo's cluster and on the segment cluster: what deleteFamilies deletes
 // and what EvsMovedRepoLeft looks for.
 var (
-	evsShredFamilyPrefixes = []string{
+	evsShredMetadataFamilies = []string{
 		indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, migrationPathMapPrefix, pidxKeyPrefix, spidxKeyPrefix,
-		parcelKeyPrefix, reseedKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix,
+		parcelKeyPrefix, reseedKeyPrefix, reseedImportKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix,
 	}
-	evsShredSegmentFamilyPrefixes = []string{segmentKeyPrefix, packKeyPrefix, dropscanKeyPrefix}
+	evsShredSegmentFamilies = []string{segmentKeyPrefix, packKeyPrefix, dropscanKeyPrefix}
 )
 
 // Whether a moved repo still has an object its frees delete, gkm's GroupForms among them, which go in the final pass
@@ -599,7 +599,7 @@ func evsRepoLeft(ctx context.Context, blobs sidecar.BlobStore, cluster sidecar.B
 		return 0 < len(infos) && counts(infos[0]), err
 	}
 	prefixes := []string{evsGkmFormPrefix(repoId), slotKeyPrefix + repoKey, DropsKey(repoId)}
-	for _, prefix := range evsShredFamilyPrefixes {
+	for _, prefix := range evsShredMetadataFamilies {
 		prefixes = append(prefixes, prefix+repoKey)
 	}
 	for _, prefix := range prefixes {
@@ -611,7 +611,7 @@ func evsRepoLeft(ctx context.Context, blobs sidecar.BlobStore, cluster sidecar.B
 	if err != nil {
 		return false, err
 	}
-	for _, prefix := range evsShredSegmentFamilyPrefixes {
+	for _, prefix := range evsShredSegmentFamilies {
 		if left, err := stands(segmentCluster, prefix+repoKey); left || err != nil {
 			return left, err
 		}
@@ -623,7 +623,7 @@ func evsRepoLeft(ctx context.Context, blobs sidecar.BlobStore, cluster sidecar.B
 // segment cluster objects.
 func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 	repoKey := sidecar.EvsKeyId(self.repoId) + "/"
-	for _, prefix := range evsShredFamilyPrefixes {
+	for _, prefix := range evsShredMetadataFamilies {
 		if err := self.deletePrefix(ctx, self.cluster, prefix+repoKey); err != nil {
 			return err
 		}
@@ -647,6 +647,9 @@ func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 			func(ctx context.Context) error {
 				return self.host.Redis.Delete(ctx, []string{HeadCacheKey(self.repoId)})
 			},
+			func(ctx context.Context) error {
+				return self.host.Redis.Delete(ctx, []string{DropHintKey(self.repoId)})
+			},
 		} {
 			deleteCtx, err := sidecar.EvsRemovalDeleteContext(ctx)
 			if err != nil {
@@ -661,7 +664,7 @@ func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, prefix := range evsShredSegmentFamilyPrefixes {
+	for _, prefix := range evsShredSegmentFamilies {
 		if err := self.deletePrefix(ctx, segmentCluster, prefix+repoKey); err != nil {
 			return err
 		}

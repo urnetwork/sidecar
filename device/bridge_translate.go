@@ -16,7 +16,8 @@
 //	         and a fragment header becomes IPv4's fragment fields (RFC 7915 §5.1); on the way back an IPv4 fragment takes
 //	         an IPv6 fragment header (§4.1), an ICMP fragment and a UDP fragment with no checksum refused (§4.5)
 //	errors   the ICMPv6 errors this host's own stack sends an instance, unreachable, packet too big, time exceeded and
-//	         parameter problem, go as ICMPv4 with the packet they quote translated back too (§5.2, §5.3)
+//	         parameter problem, go as ICMPv4 with the packet they quote translated back too (§5.2, §5.3); one that comes
+//	         back grows by the quote's larger header, up to the 1,280 bytes an ICMPv6 error may hold
 //	never    every other IPv6 packet meets the router's rows as before; what does not translate is dropped and counted
 //
 // SetTranslator turns it on: ur tun calls it while it carries the network, once the platform holds the /48's own
@@ -37,9 +38,13 @@ import (
 	"github.com/urnetwork/connect/protocol"
 )
 
-// How many bytes a reply grows on its way back at most, IPv6's header past IPv4's and a fragment's header: what
-// TranslateReply's out holds beyond the packet. A format fact, so a constant.
-const BridgeTranslateReplyGrowth = bridgeIpv6HeaderByteCount - bridgeIpv4HeaderByteCount + bridgeFragmentByteCount
+// How many bytes a reply grows on its way back at most: IPv6's header past IPv4's, and as much again for the header of
+// the packet an ICMP error quotes, which is more than a fragment's header takes. What TranslateReply's out holds beyond
+// the packet. A format fact, so a constant.
+const BridgeTranslateReplyGrowth = bridgeTranslateHeaderGrowth + max(bridgeTranslateHeaderGrowth, bridgeFragmentByteCount)
+
+// IPv6's header past IPv4's.
+const bridgeTranslateHeaderGrowth = bridgeIpv6HeaderByteCount - bridgeIpv4HeaderByteCount
 
 // The layout's identifiers inside the device's /48 (RFC 6052 §2.2's /96 form): the subnet holding the instances' /96,
 // and the tun's own address in subnet 0.
@@ -92,6 +97,8 @@ type bridgeTranslator struct {
 	instance [12]byte
 	own      netip.Addr
 	mtu      int
+	// the most an ICMPv6 error may hold, IPv6's minimum MTU (RFC 4443 §2.4)
+	errorByteCount int
 }
 
 // The translator's counts.
@@ -127,7 +134,7 @@ func (self *Bridge) SetTranslator(ula netip.Prefix, mtu int) error {
 	if !ula.Addr().Is6() || ula.Addr().Is4In6() || ula.Bits() != 48 || octets[0] != 0xFD || mtu < self.settings.TranslatorMinMtu {
 		return ErrBridgeTranslatorInvalid
 	}
-	translator := &bridgeTranslator{ula: ula, mtu: mtu}
+	translator := &bridgeTranslator{ula: ula, mtu: mtu, errorByteCount: self.settings.TranslatorMinMtu}
 	copy(translator.instance[:6], octets[:6])
 	binary.BigEndian.PutUint16(translator.instance[6:8], bridgeTranslateInstanceSubnet)
 	own := octets
@@ -619,6 +626,10 @@ func bridgeTranslateBack(out []byte, packet []byte, translator *bridgeTranslator
 	if translator.mtu < outByteCount || len(out) < outByteCount {
 		return 0, false
 	}
+	if nextHeader == bridgeProtocolIcmpv6 && bridgeIcmpv4IsError(payload) {
+		// room for the quote's larger header, or a quote of the 28 bytes many routers send ends before its ports
+		outByteCount += max(0, min(bridgeTranslateHeaderGrowth, translator.errorByteCount-outByteCount, len(out)-outByteCount))
+	}
 	header := out[:bridgeIpv6HeaderByteCount]
 	clear(header)
 	header[0] = 0x60 | packet[1]>>4
@@ -646,7 +657,7 @@ func bridgeTranslateBack(out []byte, packet []byte, translator *bridgeTranslator
 	copy(segment, payload)
 	switch {
 	case nextHeader == bridgeProtocolIcmpv6:
-		if !bridgeTranslateIcmpBack(segment, header, translator) {
+		if !bridgeTranslateIcmpBack(segment, len(payload), header, translator) {
 			return 0, false
 		}
 	case fragmented && fragmentOffset != 0:
@@ -664,10 +675,16 @@ func bridgeTranslateBack(out []byte, packet []byte, translator *bridgeTranslator
 	return outByteCount, true
 }
 
-// Translates an ICMPv4 reply in place into ICMPv6 (RFC 7915 §4.2): echo replies, and the errors an instance's path may
-// send, whose quoted packet, one this host sent from <block>.0.46, it translates back too.
-func bridgeTranslateIcmpBack(segment []byte, header []byte, translator *bridgeTranslator) bool {
-	if len(segment) < 8 {
+// Whether an ICMPv4 message is one of the errors that quote a packet and are translated back.
+func bridgeIcmpv4IsError(message []byte) bool {
+	return 0 < len(message) && (message[0] == bridgeIcmpv4Unreachable || message[0] == bridgeIcmpv4TimeExceeded)
+}
+
+// Translates the ICMPv4 reply in segment's first messageByteCount bytes in place into ICMPv6 (RFC 7915 §4.2): echo
+// replies, and the errors an instance's path may send, whose quoted packet, one this host sent from <block>.0.46, it
+// translates back too, into the whole of segment, which is longer than the message as far as the quote may grow.
+func bridgeTranslateIcmpBack(segment []byte, messageByteCount int, header []byte, translator *bridgeTranslator) bool {
+	if messageByteCount < 8 {
 		return false
 	}
 	switch segment[0] {
@@ -693,12 +710,12 @@ func bridgeTranslateIcmpBack(segment []byte, header []byte, translator *bridgeTr
 		default:
 			return false
 		}
-		if !bridgeTranslateQuotedBack(segment, translator) {
+		if !bridgeTranslateQuotedBack(segment, messageByteCount, translator) {
 			return false
 		}
 	case bridgeIcmpv4TimeExceeded:
 		segment[0] = bridgeIcmpv6TimeExceeded
-		if !bridgeTranslateQuotedBack(segment, translator) {
+		if !bridgeTranslateQuotedBack(segment, messageByteCount, translator) {
 			return false
 		}
 	default:
@@ -710,11 +727,13 @@ func bridgeTranslateIcmpBack(segment []byte, header []byte, translator *bridgeTr
 	return true
 }
 
-// The packet an ICMPv4 error quotes, an IPv4 header this host's translator wrote and the start of its payload,
-// rewritten in place as the IPv6 one the host sent; the message keeps its length, so a quote with IPv4 options, which
-// the translator never writes, is refused, and the quoted payload is cut by the 20 bytes the larger header takes.
-func bridgeTranslateQuotedBack(segment []byte, translator *bridgeTranslator) bool {
-	quoted := segment[8:]
+// The packet the ICMPv4 error in segment's first messageByteCount bytes quotes, an IPv4 header this host's translator
+// wrote and the start of its payload, rewritten in place as the IPv6 one the host sent, into the rest of segment. A quote
+// with IPv4 options, which the translator never writes, is refused, and an ICMPv4 echo's type takes ICMPv6's as
+// bridgeTranslateQuotedOut has it the other way. The larger header takes 20 bytes: where the error had no room to grow by
+// them, the quoted payload is cut by the rest.
+func bridgeTranslateQuotedBack(segment []byte, messageByteCount int, translator *bridgeTranslator) bool {
+	quoted := segment[8:messageByteCount]
 	if len(quoted) < bridgeIpv4HeaderByteCount || quoted[0] != 0x45 {
 		return false
 	}
@@ -732,7 +751,15 @@ func bridgeTranslateQuotedBack(segment []byte, translator *bridgeTranslator) boo
 	copy(inner[24:36], translator.instance[:])
 	copy(inner[36:40], quoted[16:20])
 	copy(inner[bridgeIpv6HeaderByteCount:], quoted[bridgeIpv4HeaderByteCount:])
-	// the message keeps its length: the quote loses its last 20 bytes, a truncation RFC 4443 §2.4 allows
-	copy(quoted, inner[:len(quoted)])
+	if inner[6] == bridgeProtocolIcmpv6 && bridgeIpv6HeaderByteCount < len(inner) {
+		// the host's stack finds the ping an error answers by the echo it sent, whose type is ICMPv6's
+		switch inner[bridgeIpv6HeaderByteCount] {
+		case bridgeIcmpv4EchoRequest:
+			inner[bridgeIpv6HeaderByteCount] = bridgeIcmpv6EchoRequest
+		case bridgeIcmpv4EchoReply:
+			inner[bridgeIpv6HeaderByteCount] = bridgeIcmpv6EchoReply
+		}
+	}
+	copy(segment[8:], inner)
 	return true
 }

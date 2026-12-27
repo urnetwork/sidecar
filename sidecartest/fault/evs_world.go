@@ -18,6 +18,9 @@
 //	devices    each a sidecar of the network with its own identity key, client and store: every device reads the repo,
 //	           and writers write it. A device's waits answer at once, so a retry the client makes runs on at once and
 //	           never parks a schedule on the clock. A device's evs alarms are kept, and EvsWorldNoAlarms fails on one
+//	clock      the Net's, which stands still within a step, so the engines run with what only passing time would end
+//	           turned off: the flush window, the repo/ cache and the folds off the reply path. With ClockFollowInterval
+//	           set it follows real time, under production's settings, for a load that arrives in real time (FS-86's)
 //	ledger     every write a device starts is pending until its answer: committed at a version, refused, or unknown.
 //	           Verify reads a path through a device and takes only the newest committed content or a pending or
 //	           unknown write's, so readers verify at every barrier a schedule puts a Verify beside
@@ -172,6 +175,12 @@ type EvsWorldSettings struct {
 	// The HDD share's put report ttl on each instance while HddInterval is positive: 30,000 h, three of its
 	// intervals, as the share's own 15 s is three of its 5 s, so a report outlives the passes that read it.
 	HddPutReportTtl time.Duration
+	// How often the Net's clock takes real time's from Setup on (sidecartest.FakeClock.FollowRealTime), for a schedule
+	// that loads the world in real time and moves the clock by no Advance: its instances then keep production's flush
+	// window, repo/ cache and folds off the reply path, an instance answers before its step 8s are done, and a device's
+	// waits last as long as they say. Non-positive, the default: the clock stands still within a step and none of these
+	// holds, so a check after a step meets a store at rest.
+	ClockFollowInterval time.Duration
 	// Each instance's usage producer's bound on one ReportUsage (sidecar.QuotaUsageBatcherSettings.ReportTimeout):
 	// none, 0, since the fake Quota answers every call at once and the bound could only fire when a schedule's Advance
 	// passes it. The producer reports from a goroutine of its own once an Advance closes its window, racing the rest of
@@ -586,6 +595,10 @@ func (self *EvsWorld) creator() *EvsWorldDevice {
 
 // The schedule's first step: see the file header. Run it as the creator's actor, which is the first writer's name.
 func (self *EvsWorld) Setup(ctx context.Context, net *Net) error {
+	if self.followsRealTime() {
+		// until the Net has closed, since an engine's close may wait on the clock
+		go net.Clock().FollowRealTime(net.Context(), self.settings.ClockFollowInterval)
+	}
 	if err := self.setupLocal(net); err != nil {
 		return err
 	}
@@ -899,6 +912,11 @@ func (self *EvsWorld) currentView() *sidecartest.FakeGkmAuthView {
 	return self.view
 }
 
+// Whether the Net's clock keeps up with real time from Setup on (EvsWorldSettings.ClockFollowInterval).
+func (self *EvsWorld) followsRealTime() bool {
+	return 0 < self.settings.ClockFollowInterval
+}
+
 // Starts an instance's process, or starts it again after a Kill: an engine built from the stores alone.
 func (self *EvsWorld) StartInstance(instance string) error {
 	_, err := self.net.AddEngine(instance, func(ctx context.Context, host *sidecar.ServiceHost) (sidecar.Engine, error) {
@@ -915,14 +933,16 @@ func (self *EvsWorld) buildInstance(ctx context.Context, host *sidecar.ServiceHo
 	host = self.holderHost(host, instance)
 	settings := evsservice.DefaultEvsSettings()
 	settings.InstanceFormat = self.instanceFormat(instance)
-	settings.BatchFlushDelay = 0
-	settings.PushUnknownRereadInterval = 0
-	// the clock stands still between steps, so a cached repo/ would never lapse
-	settings.RepoCacheTtl = 0
-	// no fold off the reply path, so a check meets a store at rest: a schedule folds explicitly, and a page-out folds
-	// as it pages
-	settings.FoldUnfoldedTriggerCount = 0
-	settings.FoldIdleDelay = 0
+	if !self.followsRealTime() {
+		settings.BatchFlushDelay = 0
+		settings.PushUnknownRereadInterval = 0
+		// the clock stands still between steps, so a cached repo/ would never lapse
+		settings.RepoCacheTtl = 0
+		// no fold off the reply path, so a check meets a store at rest: a schedule folds explicitly, and a page-out
+		// folds as it pages
+		settings.FoldUnfoldedTriggerCount = 0
+		settings.FoldIdleDelay = 0
+	}
 	if self.settings.AdjustEngine != nil {
 		self.settings.AdjustEngine(instance, settings)
 	}
@@ -1102,7 +1122,7 @@ func (self *EvsWorld) InstanceHandler(instance string) http.Handler {
 			panic(http.ErrAbortHandler)
 		}
 		self.handlerOf(instance, host).ServeHTTP(writer, request)
-		if err := self.awaitStepEights(host.Engine()); err != nil {
+		if err := self.awaitAnswerable(host.Engine()); err != nil {
 			panic(http.ErrAbortHandler)
 		}
 	})
@@ -1117,7 +1137,7 @@ func (self *EvsWorld) Engine(instance string) (*evsservice.EvsEngine, error) {
 	return host.Engine(), nil
 }
 
-// A device's client over the lb, its waits answered at once.
+// A device's client over the lb, its waits answered at once, or on the clock while that follows real time.
 func (self *EvsWorld) startDevice(device *EvsWorldDevice, view *sidecartest.FakeGkmAuthView) error {
 	self.stateLock.Lock()
 	gkm := self.gkm
@@ -1164,7 +1184,7 @@ func (self *EvsWorld) startDevice(device *EvsWorldDevice, view *sidecartest.Fake
 			defer self.stateLock.Unlock()
 			self.deviceAlarms[device.Name] = append(self.deviceAlarms[device.Name], fmt.Sprintf("%s at %q", event.EvsAlarm, event.Path))
 		},
-		Clock:    &evsWorldDeviceClock{clock: self.net.Clock(), actors: self.net.Actors(), device: device.Name},
+		Clock:    &evsWorldDeviceClock{clock: self.net.Clock(), actors: self.net.Actors(), device: device.Name, waits: self.followsRealTime()},
 		Log:      sidecar.NewNoopLogger(),
 		Settings: settings,
 	})
@@ -1200,11 +1220,12 @@ func (self *EvsWorld) issueToken(device *EvsWorldDevice, scopes []string) (strin
 }
 
 // A device's clock: the Net's time as the device's actor reads it, offset where a schedule sets one (§22.8's skew rows,
-// skew.go), every wait answered at once, AfterFunc on the Net's clock.
+// skew.go), every wait answered at once, or, with waits set, on the Net's clock, as AfterFunc always is.
 type evsWorldDeviceClock struct {
 	clock  *sidecartest.FakeClock
 	actors *sidecartest.ActorTable
 	device string
+	waits  bool
 }
 
 func (self *evsWorldDeviceClock) Now() time.Time {
@@ -1215,6 +1236,9 @@ func (self *evsWorldDeviceClock) Now() time.Time {
 }
 
 func (self *evsWorldDeviceClock) After(timeout time.Duration) <-chan time.Time {
+	if self.waits {
+		return self.clock.After(timeout)
+	}
 	fired := make(chan time.Time, 1)
 	fired <- self.clock.Now()
 	return fired
@@ -1453,7 +1477,7 @@ func (self *EvsWorld) serveHelper(device *EvsWorldDevice, request *http.Request,
 		if !self.serveHelperOn(tried[len(tried)-1], host, recorder, served) {
 			return nil, fmt.Errorf("evs world lb: instance %s died serving a helper's request", tried[len(tried)-1])
 		}
-		if err := self.awaitStepEights(host.Engine()); err != nil {
+		if err := self.awaitAnswerable(host.Engine()); err != nil {
 			return nil, err
 		}
 		if recorder.Code == http.StatusServiceUnavailable && try+1 < max(1, self.settings.LbTries) {
@@ -1484,7 +1508,7 @@ func (self *EvsWorld) serve(ctx context.Context, instance string, request *http.
 			attempt = self.beginAttempt(*pushId, instance)
 		}
 		self.handlerOf(instance, host).ServeHTTP(recorder, served)
-		if err := self.awaitStepEights(host.Engine()); err != nil {
+		if err := self.awaitAnswerable(host.Engine()); err != nil {
 			return err
 		}
 		if pushId != nil {
@@ -1517,6 +1541,15 @@ func (self *EvsWorld) serve(ctx context.Context, instance string, request *http.
 		}
 	})
 	return recorder, ok
+}
+
+// What an instance's answer waits for before the lb hands it on: its step 8s, so a check meets a store at rest, or
+// nothing while the clock follows real time, when an answer leaves as production's does, ahead of them.
+func (self *EvsWorld) awaitAnswerable(engine *evsservice.EvsEngine) error {
+	if self.followsRealTime() {
+		return nil
+	}
+	return self.awaitStepEights(engine)
 }
 
 // The instance's step 8s, which run off the reply path, finished, so a check meets a store at rest. Real time bounds
@@ -1567,7 +1600,7 @@ func (self *EvsWorld) serveDuplicates(device *EvsWorldDevice, request *http.Requ
 			copied.Body = io.NopCloser(bytes.NewReader(body))
 			attempt := self.beginAttempt(pushId, instance)
 			self.handlerOf(instance, host).ServeHTTP(one.recorder, copied)
-			if err := self.awaitStepEights(host.Engine()); err != nil {
+			if err := self.awaitAnswerable(host.Engine()); err != nil {
 				return err
 			}
 			answer := evsWorldAnswerOf(instance, one.recorder)

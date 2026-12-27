@@ -1,5 +1,6 @@
 // Chutes' catalog read (provider_chutes_catalog.go) against a list in the members of Chutes' published answer of
-// 2026-06-18, its models and chutes synthetic, and what the catalog build makes of it.
+// 2026-06-18, its models and chutes synthetic, and what the catalog build makes of it; and its count of instances over
+// synthetic answers whose names are the test's own, so nothing here says what Chutes calls them.
 package computeservice
 
 import (
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -199,5 +201,287 @@ func TestComputeChutesCatalogBuildsUnderTheModelsName(t *testing.T) {
 	// 1.20 times the listed price, rounded up to $0.001 a million
 	if row.GetInputNanoUsdPerMillion() != 125_000_000 || row.GetOutputNanoUsdPerMillion() != 500_000_000 || row.GetCachedInputNanoUsdPerMillion() != 63_000_000 {
 		t.Fatalf("the prices are %d, %d and %d", row.GetInputNanoUsdPerMillion(), row.GetOutputNanoUsdPerMillion(), row.GetCachedInputNanoUsdPerMillion())
+	}
+}
+
+// The names these tests confirm for their own count of instances.
+func testChutesInstancesNames() ComputeChutesInstancesNames {
+	return ComputeChutesInstancesNames{Chutes: "test_chutes", ChuteId: "test_chute", InstanceCount: "test_active"}
+}
+
+const (
+	testChutesHarborChute = "chute-harbor"
+	testChutesLeaseChute  = "chute-lease"
+)
+
+// Two confidential models and a standard one.
+func testChutesCountedList() string {
+	standard := strings.Replace(testChutesListed("zai-org/Lease-5-Fast", "chute-fast"), `"confidential_compute":true`, `"confidential_compute":false`, 1)
+	return testChutesList(testChutesListed("Qwen/Harbor-27B-TEE", testChutesHarborChute), testChutesListed("zai-org/Lease-5-TEE", testChutesLeaseChute), standard)
+}
+
+// The two confidential models as a policy pins them.
+func testChutesCountedModels() []*sidecar.ComputePolicyModel {
+	return []*sidecar.ComputePolicyModel{
+		{Model: "harbor-27b-tee", ProviderModelId: testChutesHarborChute}, {Model: "lease-5-tee", ProviderModelId: testChutesLeaseChute},
+	}
+}
+
+// Chutes' two public addresses, answering what the test sets.
+type testChutesPublic struct {
+	models    string
+	instances string
+	// the status of either address, 200 where it has none
+	statuses map[string]int
+	requests []*http.Request
+}
+
+func (self *testChutesPublic) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.requests = append(self.requests, request)
+	bodies := map[string]string{computeChutesModelsUrl: self.models, DefaultComputeChutesInstancesSettings().Url: self.instances}
+	body, ok := bodies[request.URL.String()]
+	if !ok {
+		return nil, errors.New("no such address")
+	}
+	status := http.StatusOK
+	if other, ok := self.statuses[request.URL.String()]; ok {
+		status = other
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
+}
+
+// An adapter over public whose key nobody may read, under policy, or under one that pins both models for nil.
+func newTestChutesCounted(t *testing.T, public *testChutesPublic, policy *sidecar.ComputePolicy, log sidecar.Logger, change func(settings *ComputeChutesProviderSettings)) *chutesProvider {
+	t.Helper()
+	if policy == nil {
+		policy = &sidecar.ComputePolicy{Providers: []*sidecar.ComputePolicyProvider{{Id: string(ComputeProviderIdChutes), Models: testChutesCountedModels()}}}
+	}
+	settings := DefaultComputeChutesProviderSettings()
+	settings.Tee = testChutesTeeSettings()
+	settings.Instances.Names = testChutesInstancesNames()
+	if change != nil {
+		change(settings)
+	}
+	provider, err := newChutesProvider(&ComputeProviderArgs{
+		Id: ComputeProviderIdChutes, Settings: DefaultComputeProviderSettings(),
+		Policy: func() *sidecar.ComputePolicy { return policy },
+		Credentials: func() ([]byte, error) {
+			t.Error("the catalog read asked for a key")
+			return nil, errors.New("no key")
+		},
+		HttpClient: &http.Client{Transport: public}, Clock: sidecartest.NewFakeClock(sidecartest.DefaultClockStart()), Log: log,
+	}, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return provider
+}
+
+// Until a capture confirms every name of the count, none is asked for, and the models are priced with no count.
+func TestComputeChutesCountWaitsForACapture(t *testing.T) {
+	for _, clear := range []func(names *ComputeChutesInstancesNames){
+		func(names *ComputeChutesInstancesNames) { *names = DefaultComputeChutesInstancesSettings().Names },
+		func(names *ComputeChutesInstancesNames) { names.Chutes = "" },
+		func(names *ComputeChutesInstancesNames) { names.ChuteId = "" },
+		func(names *ComputeChutesInstancesNames) { names.InstanceCount = "" },
+	} {
+		public := &testChutesPublic{models: testChutesCountedList(), instances: `{"test_chutes": [{"test_chute": "chute-harbor", "test_active": 1}]}`}
+		provider := newTestChutesCounted(t, public, nil, nil, func(settings *ComputeChutesProviderSettings) { clear(&settings.Instances.Names) })
+		catalog, err := provider.Catalog(context.Background())
+		if err != nil || len(catalog.Models) != 2 || catalog.Models[0].CapacityKnown || catalog.Models[1].CapacityKnown || len(public.requests) != 1 {
+			t.Fatalf("an unconfirmed name read %+v over %d requests: %v", catalog, len(public.requests), err)
+		}
+	}
+}
+
+// The confidential models are listed by chute_id at the list's dollars, each with its count of active instances, and
+// the standard one is not. Both answers are read with no key.
+func TestComputeChutesCatalogCountsItsModelsInstances(t *testing.T) {
+	public := &testChutesPublic{models: testChutesCountedList(), instances: `{"test_chutes": [
+		{"test_chute": "CHUTE-harbor", "test_active": 65}, {"test_chute": "chute-lease", "test_active": 1}, {"test_chute": "chute-other", "test_active": 9}]}`}
+	catalog, err := newTestChutesCounted(t, public, nil, nil, nil).Catalog(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := computeProviderCheckCatalog(ComputeProviderIdChutes, catalog, DefaultComputeProviderSettings()); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Models) != 2 || catalog.GammaNanoUsd != 1_000_000_000 {
+		t.Fatalf("the list read %d models at %d", len(catalog.Models), catalog.GammaNanoUsd)
+	}
+	harbor, lease := catalog.Models[0], catalog.Models[1]
+	if harbor.ModelId != testChutesHarborChute || harbor.InputNanoGammaPerMillion != 104_000_000 || !harbor.CapacityKnown || harbor.Capacity != 65 {
+		t.Fatalf("the first model reads %+v", harbor)
+	}
+	if lease.ModelId != testChutesLeaseChute || !lease.CapacityKnown || lease.Capacity != 1 {
+		t.Fatalf("the second model reads %+v", lease)
+	}
+	if len(public.requests) != 2 {
+		t.Fatalf("the read made %d requests", len(public.requests))
+	}
+	for _, request := range public.requests {
+		if request.Method != http.MethodGet || request.Header.Get("Authorization") != "" {
+			t.Fatalf("%s %s carries %v", request.Method, request.URL, request.Header)
+		}
+	}
+}
+
+// A count that does not read leaves the prices standing and says nothing of any model's instances; one chute's bad
+// count says nothing of that chute alone.
+func TestComputeChutesCatalogCountsOnlyWhatReads(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		instances string
+		status    int
+		whole     bool
+		harbor    int64
+	}{
+		{name: "refused", instances: `{"test_chutes": []}`, status: http.StatusTooManyRequests},
+		{name: "no JSON", instances: `<html>`},
+		{name: "no list", instances: `{"test_chutes": {}}`},
+		{name: "a missing list", instances: `{}`},
+		{name: "a chute it does not name", instances: `{"test_chutes": [{"test_chute": "chute-lease", "test_active": 2}]}`},
+		{name: "a negative count", instances: `{"test_chutes": [{"test_chute": "chute-harbor", "test_active": -1}]}`},
+		{name: "a count in words", instances: `{"test_chutes": [{"test_chute": "chute-harbor", "test_active": "two"}]}`},
+		{name: "a null count", instances: `{"test_chutes": [{"test_chute": "chute-harbor", "test_active": null}]}`},
+		{name: "a chute named three times", instances: `{"test_chutes": [{"test_chute": "chute-harbor", "test_active": 1},
+			{"test_chute": "chute-harbor", "test_active": 2}, {"test_chute": "chute-harbor", "test_active": 3}]}`},
+		{name: "none active", instances: `{"test_chutes": [{"test_chute": "chute-harbor", "test_active": 0}]}`, whole: true},
+	} {
+		public := &testChutesPublic{models: testChutesCountedList(), instances: tc.instances}
+		if tc.status != 0 {
+			public.statuses = map[string]int{DefaultComputeChutesInstancesSettings().Url: tc.status}
+		}
+		catalog, err := newTestChutesCounted(t, public, nil, sidecar.NewNoopLogger(), nil).Catalog(context.Background())
+		if err != nil || len(catalog.Models) != 2 {
+			t.Fatalf("%s: the prices did not read: %v", tc.name, err)
+		}
+		if harbor := catalog.Models[0]; harbor.CapacityKnown != tc.whole || harbor.Capacity != tc.harbor {
+			t.Fatalf("%s: the count reads %d, known %t", tc.name, harbor.Capacity, harbor.CapacityKnown)
+		}
+	}
+	// the answer may be the list itself
+	public := &testChutesPublic{models: testChutesCountedList(), instances: `[{"test_chute": "chute-harbor", "test_active": 3}]`}
+	catalog, err := newTestChutesCounted(t, public, nil, nil, func(settings *ComputeChutesProviderSettings) {
+		settings.Instances.Names.Chutes = computeChutesWholeAnswer
+	}).Catalog(context.Background())
+	if err != nil || !catalog.Models[0].CapacityKnown || catalog.Models[0].Capacity != 3 {
+		t.Fatalf("a list alone does not count: %v", err)
+	}
+}
+
+// A fault of the answer never sells a model at a price nobody stated: a list that does not read is refused whole, so the
+// hour keeps the last one, and an entry that lacks what a sale needs leaves its own model out alone. A redirect is not
+// followed.
+func TestComputeChutesCatalogRefusesABrokenList(t *testing.T) {
+	whole := testChutesCountedList()
+	entry := func(change string, to string) string {
+		changed := strings.Replace(whole, change, to, 1)
+		if changed == whole {
+			t.Fatalf("the list holds no %s", change)
+		}
+		return changed
+	}
+	for name, tc := range map[string]struct {
+		models string
+		// the list reads, and only the model with the fault is left out
+		alone bool
+	}{
+		"no JSON":             {models: `<html>`},
+		"no list":             {models: `{"object": "list"}`},
+		"a chute not a word":  {models: entry(`"chute_id":"chute-harbor"`, `"chute_id":7`)},
+		"past the byte bound": {models: whole + strings.Repeat(" ", 4096)},
+		"a model with no id":  {models: entry(`"id":"Qwen/Harbor-27B-TEE",`, ``), alone: true},
+		"no chute":            {models: entry(`"chute_id":"chute-harbor"`, `"chute_id":null`), alone: true},
+		"no window":           {models: entry(`"context_length":131072`, `"context_length":0`), alone: true},
+		"no input price":      {models: entry(`,"prompt":0.104`, ``), alone: true},
+		"no output price":     {models: entry(`"completion":0.416,`, ``), alone: true},
+		"a negative price":    {models: entry(`"prompt":0.104`, `"prompt":-0.104`), alone: true},
+		"an exponent":         {models: entry(`"prompt":0.104`, `"prompt":1.04e-1`), alone: true},
+		"a cached word":       {models: entry(`"input_cache_read":0.052,`, `"input_cache_read":"free",`), alone: true},
+	} {
+		public := &testChutesPublic{models: tc.models, instances: `{"test_chutes": []}`}
+		catalog, err := newTestChutesCounted(t, public, nil, nil, func(settings *ComputeChutesProviderSettings) {
+			settings.CatalogMaxByteCount = 4096
+		}).Catalog(context.Background())
+		switch {
+		case tc.alone:
+			if err != nil || len(catalog.Models) != 1 || catalog.Models[0].ModelId != testChutesLeaseChute {
+				t.Errorf("%s: read %+v: %v", name, catalog, err)
+			}
+		case catalog != nil || !errors.Is(err, errComputeChutesProvider):
+			t.Errorf("%s: read %+v: %v", name, catalog, err)
+		}
+	}
+	public := &testChutesPublic{models: whole, statuses: map[string]int{computeChutesModelsUrl: http.StatusFound}}
+	if catalog, err := newTestChutesCounted(t, public, nil, nil, nil).Catalog(context.Background()); catalog != nil || err == nil || len(public.requests) != 1 {
+		t.Errorf("a redirect read %+v over %d requests: %v", catalog, len(public.requests), err)
+	}
+}
+
+// The defaults validate; an address that is not https and a bound that is not positive do not.
+func TestComputeChutesInstancesSettingsValidate(t *testing.T) {
+	if err := DefaultComputeChutesInstancesSettings().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	var none *ComputeChutesInstancesSettings
+	if none.Validate() == nil {
+		t.Error("no settings validate")
+	}
+	for i, change := range []func(settings *ComputeChutesInstancesSettings){
+		func(settings *ComputeChutesInstancesSettings) { settings.Url = "http://api.chutes.test/" },
+		func(settings *ComputeChutesInstancesSettings) { settings.Url = "" },
+		func(settings *ComputeChutesInstancesSettings) { settings.Url = "https://key@api.chutes.test/" },
+		func(settings *ComputeChutesInstancesSettings) { settings.AnswerMaxByteCount = 0 },
+		func(settings *ComputeChutesInstancesSettings) { settings.ReadTimeout = 0 },
+	} {
+		settings := DefaultComputeChutesInstancesSettings()
+		change(settings)
+		if settings.Validate() == nil {
+			t.Errorf("change %d validates", i)
+		}
+	}
+}
+
+// E7 from Chutes' own answers (§4.3): the hour its count finds one active instance of a model, that model alone is
+// marked and the page's gauge rises; an hour without a count keeps the mark, and two instances take it away.
+func TestCatalogChutesReadMarksAModelShortOfInstances(t *testing.T) {
+	policy := testCatalogPinnedPolicy(t, testChutesCountedModels()...)
+	job := newTestCatalogTeeJob(t, policy, nil)
+	public := &testChutesPublic{models: testChutesCountedList()}
+	provider := newTestChutesCounted(t, public, policy, job.log, nil)
+	for _, tc := range []struct {
+		name      string
+		instances string
+		short     bool
+	}{
+		{name: "two instances", instances: `{"test_chutes": [{"test_chute": "chute-harbor", "test_active": 2}, {"test_chute": "chute-lease", "test_active": 4}]}`},
+		{name: "one instance", instances: `{"test_chutes": [{"test_chute": "chute-harbor", "test_active": 1}, {"test_chute": "chute-lease", "test_active": 4}]}`, short: true},
+		{name: "no count", instances: `not a count`, short: true},
+		{name: "two instances again", instances: `{"test_chutes": [{"test_chute": "chute-harbor", "test_active": 2}, {"test_chute": "chute-lease", "test_active": 4}]}`},
+	} {
+		public.instances = tc.instances
+		catalog, err := provider.Catalog(context.Background())
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		job.run(testCatalogCheckedRead(t, ComputeProviderIdChutes, catalog.Models...))
+		answer := job.store.newest(t).Answer
+		harbor := testCatalogModel(answer, string(ComputeProviderIdChutes), "harbor-27b-tee")
+		lease := testCatalogModel(answer, string(ComputeProviderIdChutes), "lease-5-tee")
+		if harbor == nil || lease == nil || harbor.GetProviderModelId() != "chute-harbor" {
+			t.Fatalf("%s: the catalog lists %v", tc.name, answer.GetModels())
+		}
+		want, paging := testCatalogOk, 0.0
+		if tc.short {
+			want, paging = testCatalogFewInstances, 1
+		}
+		if harbor.GetUnavailable() != want || lease.GetUnavailable() != testCatalogOk {
+			t.Fatalf("%s: the models are marked %s and %s", tc.name, harbor.GetUnavailable(), lease.GetUnavailable())
+		}
+		if got := job.metrics.Value(computeCatalogUnavailableMetric, string(ComputeProviderIdChutes)); got != paging {
+			t.Fatalf("%s: the page's gauge reads %v", tc.name, got)
+		}
+		job.clock.Advance(time.Hour)
 	}
 }

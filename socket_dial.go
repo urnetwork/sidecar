@@ -49,7 +49,10 @@
 //
 // Sidecar.DialPinned is pairing's reach (storage-pair-route; §7.9's pair row): a blinded name dialed to one pinned
 // sidecar, whose verified Hello must name it, with no listen grant asked, since an island's pairing gives its paired
-// device no config to read it from. It lives here so the dialer has one owner.
+// device no config to read it from. The two islands' K_socks differ, so the name's token path is the one the paired
+// device's reach answer gives, asked at each dial (pairedTokenPath; §9.9's Pairing), never one of this island's own
+// key. dialShare goes the same way where the link's sharer is a device this island is paired with. It lives here so the
+// dialer has one owner.
 //
 // Each attempt waits AcceptTimeout (5 s). retry, busy and timeouts try the next ticket; denied stops at once; quota
 // waits retry_after_ms, at most DialQuotaMaxWait, then tries the next; invalid refetches once; a code of 0 or past
@@ -69,6 +72,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -176,14 +180,21 @@ type socketDialer struct {
 	find             *socketFindClient
 	opener           socketStreamOpener
 	policy           SocketPolicy
+	// this device judges its own dial on an application name before any Find (socket_own_policy.go), as sidecarId
+	ownPolicy bool
+	sidecarId Id
 	// ur share get's: the sidecar whose listener alone this Dial opens to, nil for any (§9.9)
 	listenerSidecarId *Id
-	// DialPinned's: no listen grant is asked of the pinned listener
+	// DialPinned's, and a paired sharer's: no listen grant is asked of the pinned listener
 	skipListenGrant bool
+	// the name's token path as a paired device's reach answer gave it, nil to blind the name under ring
+	pairedToken []byte
 	// DialStoreHolder's: the holder whose evs/store alone this Dial opens to, nil for any other dial
 	storeHolder *StorageHolder
 	// DialStoreHolder's: the StoreOpen header its OPEN carries as early data (storeOpenEarlyData)
 	storeOpen []byte
+	// whether this device has no connection to the platform now, nil for a dialer that does not know
+	offline func() bool
 }
 
 // How one ticket ended.
@@ -208,6 +219,8 @@ type socketAttempt struct {
 	kind       socketAttemptKind
 	conn       *SocketConn
 	retryAfter time.Duration
+	// why a ticket came to nothing, for the log (SocketCodeError.Cause)
+	cause error
 }
 
 // The Dial's target for address: see the file header's resolution. allowShare lets share/ through, for `ur share get`.
@@ -256,12 +269,14 @@ func (self *socketDialer) resolve(address *SocketAddress, allowShare bool) (*soc
 			return nil, &SocketCodeError{Err: ErrSocketDenied}
 		}
 	}
-	if self.ring == nil {
-		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
-	}
-	nameToken, err := self.ring.Current().TokenPath(name)
-	if err != nil {
-		return nil, err
+	nameToken := self.pairedToken
+	if nameToken == nil {
+		if self.ring == nil {
+			return nil, &SocketCodeError{Err: ErrSocketUnavailable}
+		}
+		if nameToken, err = self.ring.Current().TokenPath(name); err != nil {
+			return nil, err
+		}
 	}
 	return &socketDialTarget{
 		networkId:    self.networkId,
@@ -443,26 +458,28 @@ func (self *socketDialer) attemptStore(ctx context.Context, target *socketDialTa
 	identity, err := self.opener.verify(attemptCtx, listenerClientId)
 	if err != nil {
 		if attemptCtx.Err() != nil && ctx.Err() == nil {
-			return &socketAttempt{kind: socketAttemptTimeout}
+			return &socketAttempt{kind: socketAttemptTimeout, cause: err}
 		}
-		return &socketAttempt{kind: socketAttemptRefused}
+		return &socketAttempt{kind: socketAttemptRefused, cause: err}
 	}
 	// the holder the dial names, and its claim to the store the dial expects
 	if identity.SidecarId != holder.SidecarId {
-		return &socketAttempt{kind: socketAttemptRefused}
+		return &socketAttempt{kind: socketAttemptRefused, cause: errors.New("the ticket names another device than the holder")}
 	}
 	if err := checkSocketClaim(findTicket.Claim, identity, target, ticket, SocketStoreProtocol); err != nil {
-		return &socketAttempt{kind: socketAttemptRefused}
+		return &socketAttempt{kind: socketAttemptRefused, cause: err}
 	}
 	if err := checkSocketStoreClaim(findTicket.Claim, holder); err != nil {
-		return &socketAttempt{kind: socketAttemptRefused}
+		return &socketAttempt{kind: socketAttemptRefused, cause: err}
 	}
-	// no listen grant: evs/store takes none on any tier (D-SOCK-17); the StoreOpen header rides the OPEN (§9.9)
+	// no listen grant: evs/store takes none on any tier (D-SOCK-17); the StoreOpen header rides the OPEN (§9.9). A
+	// holder that restarted lost the stream, whose requests and hints the link sends again on a new one
 	stream, err := self.opener.open(attemptCtx, listenerClientId, &StreamOpenRequest{
-		Target:     target.streamTarget,
-		Ticket:     findTicket.Ticket,
-		EarlyData:  bytes.Clone(self.storeOpen),
-		Restricted: true,
+		Target:          target.streamTarget,
+		Ticket:          findTicket.Ticket,
+		EarlyData:       bytes.Clone(self.storeOpen),
+		Restricted:      true,
+		EndsWithSession: true,
 	})
 	return self.openAttempt(ctx, attemptCtx, stream, err, target, listenerClientId, ticket)
 }
@@ -557,7 +574,7 @@ func (self *socketDialer) openAttempt(ctx context.Context, attemptCtx context.Co
 	if errors.As(err, &rejectErr) {
 		switch SocketRejectCode(uint32(rejectErr.Code)) {
 		case protocol.StreamRejectCode_SR_RETRY:
-			return &socketAttempt{kind: socketAttemptRefused}
+			return &socketAttempt{kind: socketAttemptRefused, cause: err}
 		case protocol.StreamRejectCode_SR_BUSY:
 			return &socketAttempt{kind: socketAttemptBusy, retryAfter: rejectErr.RetryAfter}
 		case protocol.StreamRejectCode_SR_DENIED:
@@ -565,13 +582,13 @@ func (self *socketDialer) openAttempt(ctx context.Context, attemptCtx context.Co
 		case protocol.StreamRejectCode_SR_QUOTA:
 			return &socketAttempt{kind: socketAttemptQuota, retryAfter: rejectErr.RetryAfter}
 		}
-		return &socketAttempt{kind: socketAttemptInvalid}
+		return &socketAttempt{kind: socketAttemptInvalid, cause: err}
 	}
 	if timedOut() {
-		return &socketAttempt{kind: socketAttemptTimeout}
+		return &socketAttempt{kind: socketAttemptTimeout, cause: err}
 	}
 	// the open failed below the listener: its dispatcher's error, which the next ticket may not share
-	return &socketAttempt{kind: socketAttemptRefused}
+	return &socketAttempt{kind: socketAttemptRefused, cause: err}
 }
 
 // The busy backoff before Find number findIndex, the first being 0, after busyCount busy Finds: DialBusyBackoff
@@ -610,6 +627,9 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 	}
 	if err != nil {
 		return nil, err
+	}
+	if self.ownPolicyDenies(target) {
+		return nil, &SocketCodeError{Err: ErrSocketDenied}
 	}
 	args := &SocketFindArgs{
 		NameToken:   target.nameToken,
@@ -690,8 +710,12 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 				// every Find marks the network's tickets alike until a grant reopens it (§20.6), so none is asked again
 				return nil, &SocketCodeError{Err: ErrSocketQuota}
 			case socketAttemptTimeout:
+				if self.offline != nil && self.offline() {
+					// no other ticket's listener is reached either, and the listeners are not at fault
+					return nil, &SocketCodeError{Err: ErrSocketOffline}
+				}
 				reason = SocketFailedReasonTimeout
-				note(&SocketCodeError{Err: ErrSocketNoListener})
+				note(&SocketCodeError{Err: ErrSocketNoListener, Cause: attempt.cause})
 			case socketAttemptBusy:
 				busyThisFind = true
 				busyRetryAfter = max(busyRetryAfter, attempt.retryAfter)
@@ -702,13 +726,13 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 					return nil, &SocketCodeError{Err: ErrSocketUnavailable}
 				}
 			case socketAttemptInvalid:
-				note(&SocketCodeError{Err: ErrSocketNoListener})
+				note(&SocketCodeError{Err: ErrSocketNoListener, Cause: attempt.cause})
 				if !refetched {
 					refetched = true
 					refetch = true
 				}
 			default:
-				note(&SocketCodeError{Err: ErrSocketNoListener})
+				note(&SocketCodeError{Err: ErrSocketNoListener, Cause: attempt.cause})
 			}
 			failedTickets = append(failedTickets, &SocketFailedTicket{Ticket: findTicket.Ticket, Reason: reason})
 			if refetch {
@@ -758,11 +782,22 @@ func (self *SocketComponent) dialer() (*socketDialer, error) {
 		find:          newSocketFindClient(generation.sidecarApi.SocketFind),
 		opener:        &subprotocolSocketOpener{subprotocol: generation.subprotocol},
 		policy:        policy,
+		ownPolicy:     self.judgesOwnPolicy(),
+		sidecarId:     generation.identity.SidecarId,
+		offline:       self.offline,
 	}, nil
+}
+
+// Whether the host has no connection to the platform now; false for a component with no host.
+func (self *SocketComponent) offline() bool {
+	return self.host != nil && self.host.lifecycleState() == SidecarStateOffline
 }
 
 // A Dial on this component; allowShare lets share/ through for `ur share get` (SOCK-M5-15).
 func (self *SocketComponent) dial(ctx context.Context, address *SocketAddress, settings *SocketDialSettings, allowShare bool) (*SocketConn, error) {
+	if err := self.settings.Names.checkDial(address); err != nil {
+		return nil, err
+	}
 	_, namespace, parseErr := ParseSocketName(address.Name)
 	if parseErr != nil {
 		return nil, parseErr
@@ -789,8 +824,12 @@ func (self *SocketComponent) dial(ctx context.Context, address *SocketAddress, s
 }
 
 // `ur share get`'s Dial (SOCK-M5-15): share/ let through, and a listener whose verified sidecar_id is not
-// listenerSidecarId, the link's, refused before OPEN as a failed ticket (§9.9).
+// listenerSidecarId, the link's, refused before OPEN as a failed ticket (§9.9). A sharer on an island this one is paired
+// with is dialed by the token path its reach answer gives, with no listen grant asked, as DialPinned does.
 func (self *SocketComponent) dialShare(ctx context.Context, address *SocketAddress, listenerSidecarId Id) (*SocketConn, error) {
+	if err := self.settings.Names.checkDial(address); err != nil {
+		return nil, err
+	}
 	if err := self.prepareSocketNetwork(ctx, address.NetworkLabel); err != nil {
 		return nil, err
 	}
@@ -799,7 +838,54 @@ func (self *SocketComponent) dialShare(ctx context.Context, address *SocketAddre
 		return nil, err
 	}
 	dialer.listenerSidecarId = &listenerSidecarId
+	dialer.pairedToken, err = self.pairedTokenPath(ctx, listenerSidecarId, address.Name)
+	switch {
+	case err == nil:
+		dialer.skipListenGrant = true
+	case !errors.Is(err, ErrIslandPairingUnknown):
+		return nil, err
+	}
 	return dialer.dial(ctx, address, nil, true)
+}
+
+// The token path a device this island is paired with gives for name, from its reach answer asked now (§9.9's Pairing).
+// ErrIslandPairingUnknown where this device holds no island or is not paired with sidecarId, whose name is then blinded
+// under this network's own key. A peer that does not answer, or that listens on no such name this device may dial, has
+// no listener, whichever it was.
+func (self *SocketComponent) pairedTokenPath(ctx context.Context, sidecarId Id, name string) ([]byte, error) {
+	if self.host == nil || self.host.StorageMode() != StorageModeIsland {
+		return nil, ErrIslandPairingUnknown
+	}
+	reach, err := self.host.IslandPairReach(ctx, sidecarId)
+	if errors.Is(err, ErrIslandPairingUnknown) {
+		return nil, err
+	}
+	if err != nil {
+		// the dial's own error is the same for a peer that is off and one with no such name, so this device's log alone
+		// says which, and never the name
+		self.log.Infof("[sockets]the paired device %s gave no reach: %s\n", sidecarId, err)
+		return nil, &SocketCodeError{Err: ErrSocketNoListener}
+	}
+	token, err := socketPairedToken(reach, name)
+	if errors.Is(err, ErrSocketNoListener) {
+		self.log.Infof("[sockets]the paired device %s lets this one dial %d names, and the one asked is none of them\n", sidecarId, len(reach.Sockets))
+	}
+	return token, err
+}
+
+// The newest token path reach gives for name, which its listener registers through a rotation's overlap too.
+func socketPairedToken(reach *PairReach, name string) ([]byte, error) {
+	canonical, _, err := ParseSocketName(name)
+	if err != nil {
+		return nil, err
+	}
+	for _, socket := range reach.Sockets {
+		if socket != nil && socket.Name == canonical && 0 < len(socket.TokenPaths) &&
+			len(socket.TokenPaths[0]) == socketTokenByteCount*(1+strings.Count(canonical, "/")) {
+			return socket.TokenPaths[0], nil
+		}
+	}
+	return nil, &SocketCodeError{Err: ErrSocketNoListener}
 }
 
 // The store socket's Dial for holder (storage_dial.go's DialStoreHolder), a stream of kind: see the file header's
@@ -810,6 +896,10 @@ func (self *SocketComponent) dialStore(ctx context.Context, holder *StorageHolde
 	}
 	storeOpen, err := storeOpenEarlyData(kind)
 	if err != nil {
+		return nil, err
+	}
+	// a device's first dial is often its store's, before any other named the network's label
+	if err := self.prepareSocketNetwork(ctx, ""); err != nil {
 		return nil, err
 	}
 	dialer, err := self.dialer()
@@ -824,6 +914,9 @@ func (self *SocketComponent) dialStore(ctx context.Context, holder *StorageHolde
 // Pairing's reach (storage-pair-route): a Dial of address to sidecarId's listener alone, asking no listen grant. See the
 // file header.
 func (self *SocketComponent) dialPinned(ctx context.Context, address *SocketAddress, sidecarId Id, settings *SocketDialSettings) (*SocketConn, error) {
+	if err := self.settings.Names.checkDial(address); err != nil {
+		return nil, err
+	}
 	_, namespace, err := ParseSocketName(address.Name)
 	if err != nil {
 		return nil, err
@@ -839,14 +932,21 @@ func (self *SocketComponent) dialPinned(ctx context.Context, address *SocketAddr
 	if err != nil {
 		return nil, err
 	}
+	if dialer.pairedToken, err = self.pairedTokenPath(ctx, sidecarId, address.Name); errors.Is(err, ErrIslandPairingUnknown) {
+		return nil, &SocketCodeError{Err: ErrSocketDenied}
+	}
+	if err != nil {
+		return nil, err
+	}
 	dialer.listenerSidecarId = &sidecarId
 	dialer.skipListenGrant = true
 	return dialer.dial(ctx, address, settings, false)
 }
 
 // Pairing's reach (storage-pair-route; §7.9's pair row): a stream to sidecarId's listener of address, an application
-// name in this sidecar's network, whose verified Hello must name sidecarId, with no listen grant asked, since a paired
-// device holds no config of the island to read one from. Errors are Dial's.
+// name in this sidecar's network, by the token path that paired device's reach answer gives, whose verified Hello must
+// name sidecarId, with no listen grant asked, since a paired device holds no config of the island to read one from.
+// Errors are Dial's, denied for a device this island is not paired with.
 func (self *Sidecar) DialPinned(ctx context.Context, address string, sidecarId Id, settings *SocketDialSettings) (*SocketConn, error) {
 	opError := func(err error) error {
 		return &net.OpError{Op: "dial", Net: "ur", Err: err}

@@ -125,7 +125,7 @@ func (self *Sidecar) planPageSignIn(ctx context.Context) (*PlanSigninDeviceCode,
 	}
 	// the login saves the person's own choice; the calls of this sign-in leave by this leg's
 	choice, err := self.modelPlanChoice(ctx, PlanIdGrok)
-	if err != nil {
+	if err != nil || choice.onLeg(self.modelEgressPage()) == ModelEgressDevice {
 		return nil, ErrServiceEgressUnavailable
 	}
 	return signin.BeginDeviceCode(ctx, &PlanSigninArgs{Origin: SidecarActConfirmed, PlanId: PlanIdGrok, Egress: choice, NoticeAccepted: true})

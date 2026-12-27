@@ -8,7 +8,8 @@
 //	          (SidecarAuthorityProposals.PendingProposal): only an open k-of-n proposal of a SidecarRevoke is one, any
 //	          other, a closed or an expired one answering ErrSidecarRevokeProposalUnknown. The plan is the proposed
 //	          statement's own: its target, reason and since_n, the cascade a compromise one runs from since_n as this
-//	          device's state derives it, who signed so far, when it expires, and Presence, set from the log
+//	          device's state derives it, the shared inboxes and moved repos it takes along as this device sees them
+//	          (config_inbox_keys.go), who signed so far, when it expires, and Presence, set from the log
 //	          (SidecarAuthority.PresenceRequired over this device's cosign), never by the caller
 //	cosign    CosignRevokeProposal reads the row again, so a proposal that closed or expired since the preview signs
 //	          nothing, and signs AuthorityCosign{proposal_id} as an act: a person's confirmation alone reaches it
@@ -62,13 +63,16 @@ type DeviceRevokeProposal struct {
 	// compromise: where P starts, with its entry's time.
 	SinceN    uint64
 	SinceTime time.Time
-	// compromise: §7.9's cascade from since_n at this device's state.
+	// compromise: §7.9's cascade from since_n at this device's state; and the keys the revocation takes along as this device
+	// sees them, which its proposer read before signing (DeviceRevokeEffectLose).
 	Items []DeviceRevokeItem
 	// The entry that carried the proposal, and when it expires unsigned.
 	ProposedAt uint64
 	NotAfter   time.Time
 	// Who signed so far, the proposer first, in log order: each a sidecar_id's 16 bytes or a recovery key's hash.
 	Signers [][]byte
+	// The counted signatures it takes; 0 where the authority cannot say.
+	Signatures int
 	// Whether the target is suspended while cosigns are due.
 	Suspended bool
 	// Set from the log, never by the caller: this device's cosign needs its presence check.
@@ -92,7 +96,12 @@ func (self *Sidecar) PreviewRevokeProposal(proposalId []byte) (*DeviceRevokeProp
 	if authority == nil {
 		return nil, ErrSidecarActNoAuthority
 	}
-	return self.deriveRevokeProposal(authority, identity, proposalId)
+	plan, err := self.deriveRevokeProposal(authority, identity, proposalId)
+	if err != nil {
+		return nil, err
+	}
+	plan.Items = append(plan.Items, self.previewInboxKeys(self.ctx, &DeviceRevokePlan{SidecarId: plan.SidecarId, Items: plan.Items})...)
+	return plan, nil
 }
 
 // The proposal's plan at authority's newest state.
@@ -143,6 +152,7 @@ func (self *Sidecar) deriveRevokeProposal(authority SidecarAuthority, identity *
 	}
 	if revokes, ok := authority.(SidecarRevokeAuthority); ok {
 		plan.Suspended = revokes.Suspended(targetId)
+		plan.Signatures = revokes.RevokeSignatures(targetId)
 		if sinceTime, found := revokes.EntryTime(plan.SinceN); found && plan.SinceN != 0 {
 			plan.SinceTime = sinceTime
 		}

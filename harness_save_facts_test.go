@@ -25,6 +25,15 @@ func testHarnessSaveFacts(text string) []*ApprovalLine {
 	return harnessSaveFact(func(facts *harnessSaveFacts) { facts.whole(HarnessSaveFactInstructions, text) })
 }
 
+// testFactTexts of each sheet.
+func testSheetTexts(sheets [][]*ApprovalLine) [][]string {
+	texts := [][]string{}
+	for _, facts := range sheets {
+		texts = append(texts, testFactTexts(facts))
+	}
+	return texts
+}
+
 // The lines as text, each value on its own: "2 role: role_admin" of the second thing.
 func testFactTexts(facts []*ApprovalLine) []string {
 	texts := []string{}
@@ -45,15 +54,6 @@ func testFactTexts(facts []*ApprovalLine) []string {
 			text = fmt.Sprintf("%d %s", line.Entry, text)
 		}
 		texts = append(texts, text)
-	}
-	return texts
-}
-
-// The texts of every sheet that a saver was shown, one entry for each.
-func testSheetTexts(sheets [][]*ApprovalLine) [][]string {
-	texts := make([][]string, 0, len(sheets))
-	for _, facts := range sheets {
-		texts = append(texts, testFactTexts(facts))
 	}
 	return texts
 }

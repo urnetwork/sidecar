@@ -494,7 +494,8 @@ func (self *urUpdater) verifyStatement(ctx context.Context, version urUpdateVers
 }
 
 // The client every request goes through, made once for the update: the computer's own routes, HTTPS_PROXY for https
-// where it is set, no cookie jar, and at most RedirectCount redirects, each on its request's own scheme.
+// where it is set and NO_PROXY leaves the host to it, no cookie jar, and at most RedirectCount redirects, each on its
+// request's own scheme.
 func (self *urUpdater) httpClient() *http.Client {
 	if self.client != nil {
 		return self.client
@@ -508,13 +509,18 @@ func (self *urUpdater) httpClient() *http.Client {
 		if value == "" {
 			value = self.cli.getenv("https_proxy")
 		}
-		if value == "" {
+		if value == "" || urNoProxyCovers(urNoProxy(self.cli.getenv), request.URL.Hostname()) {
 			return nil, nil
 		}
 		if !strings.Contains(value, "://") {
 			value = "http://" + value
 		}
-		return url.Parse(value)
+		proxy, err := url.Parse(value)
+		if err != nil {
+			// the parser's own words repeat the value, which may hold a password
+			return nil, fmt.Errorf("%w: it names no proxy host", errUrHttpsProxy)
+		}
+		return proxy, nil
 	}
 	self.client = &http.Client{
 		Transport: transport,
@@ -605,9 +611,9 @@ func (self *urUpdater) download(ctx context.Context, address string, name string
 	if err != nil {
 		return err
 	}
-	count, err := io.Copy(file, io.LimitReader(response.Body, size+1))
+	over, err := urUpdateCopy(file, response.Body, size)
 	closeErr := file.Close()
-	if size < count {
+	if over {
 		os.Remove(path)
 		return stopped()
 	}
@@ -619,6 +625,18 @@ func (self *urUpdater) download(ctx context.Context, address string, name string
 		return fmt.Errorf("cannot download %s: %w", name, err)
 	}
 	return nil
+}
+
+// Copies body to file, never past size: whether body holds more is read, and not written.
+func urUpdateCopy(file io.Writer, body io.Reader, size int64) (bool, error) {
+	if _, err := io.Copy(file, io.LimitReader(body, size)); err != nil {
+		return false, err
+	}
+	count, err := io.ReadFull(body, make([]byte, 1))
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return 0 < count, err
 }
 
 // path's SHA-256 against sum and its size against size.

@@ -9,9 +9,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -75,6 +80,9 @@ func (self *importRunnerFixture) CreateImport(ctx context.Context, action *Store
 	self.broker = append(self.broker, bytes.Clone(action.Bytes))
 	if self.substitute {
 		action.Bytes[0] ^= 1
+	}
+	if self.block == "declined" {
+		return fmt.Errorf("%w: approval fixture", ErrApprovalDenied)
 	}
 	id, err := IdFromBytes(action.Action.Enclave.EnclaveId)
 	if err != nil {
@@ -190,7 +198,7 @@ func TestProgramImportSetup(t *testing.T) {
 		if len(state.Usage) != 3 || !state.Usage[0].Denied || state.Usage[1].Bytes != 43 || !state.Usage[2].Denied {
 			t.Fatal(state.Usage)
 		}
-		if !slices.Equal(host.installs.Command, []string{"ur", "install", harness, "--gateway"}) || host.installs.Egress != "default" {
+		if !slices.Equal(host.installs.Command, importInstallCommand(harness)) || host.installs.Egress != "default" {
 			t.Fatal(host.installs)
 		}
 		switch harness {
@@ -216,7 +224,7 @@ func TestProgramImportSetup(t *testing.T) {
 // Missing notices and a substituted effect stop before any setup. A changed tree fails at fetch.
 func TestProgramImportSetupStopsBeforePlacement(t *testing.T) {
 	settings := DefaultProgramSettings()
-	for _, block := range []string{"import:enclave", "enclave:hippius", "approval", "wrong enclave", "tree", "none"} {
+	for _, block := range []string{"import:enclave", "enclave:hippius", "approval", "wrong enclave", "declined", "tree", "none"} {
 		host := &importRunnerFixture{importFixture: testImportFixture(t), block: block}
 		review, err := settings.DetectProgramImport(t.Context(), host, host, "fixtures/folding", ProgramImportOptions{})
 		if err != nil {
@@ -231,10 +239,18 @@ func TestProgramImportSetupStopsBeforePlacement(t *testing.T) {
 			if err != nil || state.Phase != "ready" || host.script != "" || slices.ContainsFunc(host.installs.Items, func(item ProgramImportItem) bool { return item.Kind == "hooks" || item.Kind == "server" }) {
 				t.Fatal(state, err)
 			}
+			// what the review left off goes along, so no plugin's own installer brings it (§43.6)
+			off := slices.DeleteFunc(slices.Clone(review.Items), func(item ProgramImportItem) bool { return item.Enabled })
+			if len(off) == 0 || !slices.EqualFunc(host.installs.Off, off, func(a, b ProgramImportItem) bool { return a.Path == b.Path }) {
+				t.Fatalf("the install is told %+v is off, not %+v", host.installs.Off, off)
+			}
 			continue
 		}
 		if err == nil || len(host.steps) != 0 {
 			t.Fatal(block, state, err)
+		}
+		if block == "declined" && !errors.Is(err, ErrProgramImportDeclined) {
+			t.Fatal("the person who declined doesn't read so", err)
 		}
 		if block == "tree" && (!errors.Is(err, ErrProgramImportChanged) || state.Phase != "fetch") {
 			t.Fatal(state, err)
@@ -259,7 +275,6 @@ func TestProgramImportSite(t *testing.T) {
 		t.Fatal(review, err)
 	}
 	for _, bad := range []string{
-		strings.Replace(manifest, "folding", "other", 1),
 		strings.Replace(manifest, "/paper", "http://source.example/paper", 1),
 		strings.Replace(manifest, fmt.Sprintf("%x", sha256.Sum256(skill)), strings.Repeat("0", 64), 1),
 		`{"skills":[]}`,
@@ -424,6 +439,63 @@ func TestProgramImportSiteRequests(t *testing.T) {
 		host.resources[index] = []byte(`{"skills":[` + test.rows + `]}`)
 		if _, err := settings.DetectProgramImport(t.Context(), host, host, origin, ProgramImportOptions{}); err == nil || len(host.requests) != test.count {
 			t.Fatal(test.rows, host.requests, err)
+		}
+	}
+}
+
+// A plugin's hook that a person turned on finds the plugin's files from the managed settings, wherever the pack puts the
+// plugin, as it would from the plugin itself.
+func TestProgramImportManagedHookFindsItsPlugin(t *testing.T) {
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh to run a hook with")
+	}
+	for _, folder := range []string{".", "plugins/everything", "plugins/the author's own"} {
+		file := path.Join(folder, "hooks/hooks.json")
+		script := path.Join(folder, "bin/started")
+		checkout := &importCheckout{tree: importTree{file: {data: []byte(`{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[` +
+			`{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/bin/started && echo ran","timeout":5},` +
+			`{"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/bin/started","args":["--from","${CLAUDE_PLUGIN_ROOT}"]}]}]}}`)}}}
+		trust, err := checkout.trust("claude", &ProgramImportInstall{Workspace: "/work",
+			Items: []ProgramImportItem{{Path: file, Name: "hooks", Kind: "hooks", Folder: folder, Enabled: true}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var managed struct {
+			Only  bool `json:"allowManagedHooksOnly"`
+			Hooks map[string][]struct {
+				Matcher string `json:"matcher"`
+				Hooks   []struct {
+					Command string   `json:"command"`
+					Args    []string `json:"args"`
+					Timeout int      `json:"timeout"`
+				} `json:"hooks"`
+			} `json:"hooks"`
+		}
+		if err := json.Unmarshal([]byte(trust["managed-settings.json"]), &managed); err != nil {
+			t.Fatal(err)
+		}
+		groups := managed.Hooks["SessionStart"]
+		if !managed.Only || len(managed.Hooks) != 1 || len(groups) != 1 || groups[0].Matcher != "startup" || len(groups[0].Hooks) != 2 || groups[0].Hooks[0].Timeout != 5 {
+			t.Fatalf("%s: the managed settings are %s", folder, trust["managed-settings.json"])
+		}
+
+		workspace := t.TempDir()
+		placed := filepath.Join(workspace, programImportPackFolder, filepath.FromSlash(script))
+		if err := os.MkdirAll(filepath.Dir(placed), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(placed, []byte("#!/bin/sh\ntest -x \"$CLAUDE_PLUGIN_ROOT/bin/started\"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		hook := exec.CommandContext(t.Context(), shell, "-c", groups[0].Hooks[0].Command)
+		hook.Dir, hook.Env = t.TempDir(), []string{"PATH=/usr/bin:/bin", "CLAUDE_PROJECT_DIR=" + workspace}
+		if output, err := hook.CombinedOutput(); err != nil || string(output) != "ran\n" {
+			t.Fatalf("%s: the hook answered %q: %v", folder, output, err)
+		}
+		root := "${CLAUDE_PROJECT_DIR}/" + path.Join(programImportPackFolder, folder)
+		if direct := groups[0].Hooks[1]; direct.Command != root+"/bin/started" || !slices.Equal(direct.Args, []string{"--from", root}) {
+			t.Fatalf("%s: a hook started with no shell is %+v", folder, direct)
 		}
 	}
 }

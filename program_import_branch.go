@@ -18,9 +18,16 @@ import (
 // owned by that run since the branch was created. No host credential is
 // supplied to the caller or embedded in any object.
 type programImportBranch struct {
-	Version    *ProgramVersion
-	Run        Id
+	Version *ProgramVersion
+	Run     Id
+	// The repository in the person's store, as a ur:// remote names it.
 	Repository string
+	// The repository at the person's git host, where a pull request opens. Empty
+	// is the same name.
+	Host string
+	// The committer mail of a commit rewritten here, whose store takes a new
+	// commit only from the client that pushes it. Empty keeps the commit's own.
+	Committer string
 	// Optional pack proposal. Neither field grants publication.
 	Title   string
 	Body    string
@@ -30,6 +37,25 @@ type programImportBranch struct {
 	Tip     EvsGitOid
 	Commits []EvsGitOid
 	Objects EvsGitObjectSource
+	// Ends the use of Objects, nil for none.
+	release func()
+}
+
+// Lets the branch's objects go. The branch is not read after it.
+func (self *programImportBranch) close() {
+	if self.release != nil {
+		self.release()
+	}
+}
+
+// A repository of the store as a remote may name it: owner/name, or until the
+// config repo carries names the network and the repository's id (§13.4).
+func importStoreRepository(name string) bool {
+	if importRepository(name) {
+		return true
+	}
+	remote, err := ParseGitRemoteUrl(gitRemoteScheme + name)
+	return err == nil && remote.String() == gitRemoteScheme+name
 }
 
 // The trusted caller may only offer this literal fetch for the same EVS ref.
@@ -41,22 +67,24 @@ func (self *programImportBranch) fetch() (string, error) {
 	}
 	p := self.Version.Program
 	if p.Kind != ProgramKindImport || p.Trusted || !p.Import.installed() || p.Import.Removed || p.Import.Name != p.Name ||
-		!importRepository(self.Repository) || !strings.HasPrefix(self.Branch, "ur/"+p.Name+"/") || self.Branch == self.Target ||
+		!importStoreRepository(self.Repository) || !strings.HasPrefix(self.Branch, "ur/"+p.Name+"/") || self.Branch == self.Target ||
 		GitCheckRefName(GitBranchPrefix+self.Branch) != nil || GitCheckRefName(GitBranchPrefix+self.Target) != nil {
 		return "", errProgramPullParked
 	}
-	for _, part := range []string{self.Repository, self.Branch} {
-		for _, r := range part {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/.-_", r)) {
-				return "", errProgramPullParked
-			}
-		}
+	command := gitFetchCommand(gitRemoteScheme+self.Repository, self.Branch)
+	if command == "" {
+		return "", errProgramPullParked
 	}
-	return "git fetch ur://" + self.Repository + " " + GitBranchPrefix + self.Branch, nil
+	return command, nil
 }
 
+// The address each harness of an import credits itself at, by the word its trailer's name starts with: such a trailer also
+// names the model, "Claude Opus 4.5" for one, which no list here could keep up with.
+var importHarnessCredits = map[string]string{"claude": "noreply@anthropic.com", "codex": "noreply@openai.com", "openai": "noreply@openai.com",
+	"chatgpt": "noreply@openai.com", "gpt": "noreply@openai.com"}
+
 // A mail address is never sufficient by itself to classify a human name
-// as a tool. Signed additional model names are matched as whole names.
+// as a tool, nor a name's first word. Signed additional model names are matched as whole names.
 func importAttribution(line string, models []string) bool {
 	text := strings.ToLower(strings.TrimSpace(line))
 	if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(text, "🤖")), "generated with ") {
@@ -66,8 +94,13 @@ func importAttribution(line string, models []string) bool {
 	if !found {
 		return false
 	}
-	author, _, _ = strings.Cut(author, "<")
+	author, address, _ := strings.Cut(author, "<")
 	author = strings.TrimSpace(author)
+	address, _, _ = strings.Cut(address, ">")
+	tool, _, _ := strings.Cut(strings.ReplaceAll(author, "-", " "), " ")
+	if credit := importHarnessCredits[tool]; credit != "" && strings.TrimSpace(address) == credit {
+		return true
+	}
 	switch author {
 	case "claude", "claude code", "chatgpt", "codex", "openai codex", "github copilot", "copilot", "gemini", "gemini cli", "grok", "cursor":
 		return true
@@ -135,6 +168,10 @@ func (self *programImportBranch) prepare(ctx context.Context, request, connectio
 		self.Base == (EvsGitOid{}) || self.Tip == self.Base || len(self.Commits) == 0 || self.Commits[len(self.Commits)-1] != self.Tip {
 		return nil, nil, errProgramPullParked
 	}
+	repository := self.Host
+	if repository == "" {
+		repository = self.Repository
+	}
 	reader := importGitReader{source: self.Objects}
 	current, err := reader.commit(ctx, self.Base)
 	if err != nil {
@@ -146,7 +183,7 @@ func (self *programImportBranch) prepare(ctx context.Context, request, connectio
 	}
 	proposal := &programPullProposal{Request: request, Connection: connection, Program: self.Version.Program.Id, Run: self.Run,
 		ImportName: self.Version.Program.Name, ImportEntry: self.Version.EntryId.String(),
-		Repository: self.Repository, Target: self.Target, Branch: self.Branch, Base: self.Base.String(), Title: title, Body: body}
+		Repository: repository, Store: self.Repository, Target: self.Target, Branch: self.Branch, Base: self.Base.String(), Title: title, Body: body}
 	parent, rewritten := self.Base, self.Base
 	seen := map[EvsGitOid]bool{self.Base: true}
 	files := map[string]bool{}
@@ -180,6 +217,16 @@ func (self *programImportBranch) prepare(ctx context.Context, request, connectio
 					return nil, nil, errProgramPullParked
 				}
 				files[change.Path] = true
+			}
+		}
+		if self.Committer != "" && (message != string(next.Message) || rewritten != parent) {
+			committer, err := EvsGitIdentDecode(next.Committer)
+			if err != nil {
+				return nil, nil, err
+			}
+			committer.Email = []byte(self.Committer)
+			if next.Committer, err = committer.Encode(); err != nil {
+				return nil, nil, err
 			}
 		}
 		next.Message = []byte(message)

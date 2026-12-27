@@ -17,6 +17,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -176,7 +177,7 @@ func (self *testDirectoryWorld) admitReader() {
 	memberId := sidecar.NewId()
 	directoryId := self.directoryId
 	self.directoryFixture = &sidecartest.FakeDirectoryAuthFixture{
-		Sidecars: map[sidecar.Id]*sidecartest.FakeDirectorySidecar{self.readerId: {MemberId: &memberId}},
+		Sidecars: map[sidecar.Id]*sidecartest.FakeDirectorySidecar{self.readerId: {MemberId: &memberId, ConfigWriter: true}},
 		Repos: map[sidecar.Id]*sidecartest.FakeDirectoryRepo{directoryId: {
 			Kind: protocol.RepoKind_REPO_KIND_DIRECTORY, Admins: []sidecartest.FakeDirectoryRepoAdmin{{SidecarId: self.readerId, At: 1}},
 		}},
@@ -990,6 +991,61 @@ func TestDirectorySyncViewCoalesce(t *testing.T) {
 
 func TestDirectorySyncViewCoalesceOnEvs(t *testing.T) {
 	testDirectorySyncViewCoalesce(t, testDirectoryOnEvs)
+}
+
+// The directory's evs, whose first listing panics as a fold over a member's malformed entry would.
+type testPanickingCards struct {
+	sidecar.DirectoryCards
+	panicked atomic.Bool
+}
+
+func (self *testPanickingCards) Refs(ctx context.Context, repoId sidecar.Id, movedAfter uint64) (*sidecar.DirectoryRefListing, error) {
+	if !self.panicked.Swap(true) {
+		panic("a member's entry")
+	}
+	return self.DirectoryCards.Refs(ctx, repoId, movedAfter)
+}
+
+// A panic in a sync is a sync that failed: the process and its other networks run on, and the next one is made when it is
+// due, not at once.
+func TestDirectorySyncThatPanicsIsMadeAgain(t *testing.T) {
+	world := newTestDirectoryWorld(t, nil)
+	reader := world.reader(nil)
+	reader.client.Bind(&testPanickingCards{DirectoryCards: world.cardsFor(world.readerId)}, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reader.client.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	awaitSync := func() {
+		t.Helper()
+		select {
+		case <-reader.synced:
+		case <-time.After(sidecar.ScaledForTest(10 * time.Second)):
+			t.Fatal("no sync")
+		}
+	}
+	awaitSync()
+	if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reader.synced:
+		t.Fatal("a sync that panicked was made again at once")
+	default:
+	}
+	world.clock.Advance(sidecar.DefaultSidecarSettings().Directory.IdleSyncInterval)
+	awaitSync()
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
+	if len(reader.syncs) != 2 || reader.syncs[0] == nil || reader.syncs[1] != nil {
+		t.Fatalf("the syncs ended %v", reader.syncs)
+	}
 }
 
 // While a harness session is served the loop syncs every SessionSyncInterval.

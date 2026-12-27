@@ -24,22 +24,7 @@ package sidecar
 import (
 	"context"
 	"sync"
-	"time"
 )
-
-// The schedule's own times. The format's limits are IndexFormatSettings'.
-type IndexerSearchSettings struct {
-	// How often each ref is looked at: 1 min, a reading, §16.10's hint coalescing.
-	TickInterval time.Duration
-	// Where an indexer serves the repo for search, how long past a bucket's expiry another writer committing to the
-	// ref waits before it rolls the bucket itself: 24 h (§11.14's runner row, "a day past the expiry").
-	IndexerGrace time.Duration
-}
-
-// The schedule's defaults, a fresh value each call.
-func DefaultIndexerSearchSettings() *IndexerSearchSettings {
-	return &IndexerSearchSettings{TickInterval: time.Minute, IndexerGrace: 24 * time.Hour}
-}
 
 // What a device is to the index's upkeep (§11.14's devices row).
 type indexSearchDevice int

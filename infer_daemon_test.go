@@ -308,6 +308,26 @@ func TestDaemonModelsPullOutlastsTheRequestBound(t *testing.T) {
 	}
 }
 
+// A daemon that stops tells whoever follows a pull that it stopped, in the form a pull cut short has, and not that some
+// context was canceled.
+func TestDaemonModelsPullSaysTheDaemonStopped(t *testing.T) {
+	stopped, stop := context.WithCancel(context.Background())
+	pulls := NewInferPulls(context.Background(), func(ctx context.Context, name string, listener func(*InferPullProgress)) error {
+		stop()
+		<-ctx.Done()
+		return ctx.Err()
+	}, nil)
+	defer pulls.Close()
+	reply, err := daemonModelsPull(stopped, pulls, (&testInferDaemonFollower{}).call(), &DaemonModelsPullParams{Name: "local-test-model-off", Follow: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.Name != "local-test-model-off" || reply.State != DaemonModelsPullFailed || reply.Error == nil ||
+		reply.Error.Code != string(InferErrorCanceled) || reply.Error.Message != "the daemon stopped" {
+		t.Errorf("a follower whose daemon stopped heard %+v, %+v", reply, reply.Error)
+	}
+}
+
 // A chunk that fails its check every time stops the pull with download_corrupt naming it, which the reply carries.
 func TestDaemonModelsPullReportsCorruptChunk(t *testing.T) {
 	world := newTestInferDownloadWorld(t, 3*4096+5, 4096)

@@ -26,12 +26,14 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -51,6 +53,10 @@ const (
 	unitGatewaySocketName = "gateway"
 )
 
+// What schtasks /Query /HRESULT exits with where Task Scheduler has no such task: no file, or no folder, of that name.
+// Every other failure tells nothing, as where an administrator installed the task and this user may not read it.
+var unitTaskAbsent = []uint32{0x80070002, 0x80070003}
+
 // Where and as whom a unit is installed.
 type unitEnv struct {
 	goos string
@@ -64,6 +70,33 @@ type unitEnv struct {
 	headless bool
 	// the person's programs Windows starts at sign-in, nil elsewhere (app_daemon_sign_in.go)
 	runKey urRunKey
+}
+
+// Every place the instance's unit may stand in, this environment's first. Some programs move XDG_CONFIG_HOME for what they
+// run, as a snap's terminal does. The person's own, where the unit was installed, is then most likely the default.
+func (self *unitEnv) places() []*unitEnv {
+	places := []*unitEnv{self}
+	if self.goos == "linux" && self.xdgConfigHome != "" && self.home != "" {
+		home := *self
+		home.xdgConfigHome = ""
+		places = append(places, &home)
+	}
+	return places
+}
+
+// The place instance's unit stands in, this environment's where none holds one. What writes the unit writes it there: a
+// second one, in the folder a program moved for itself, systemd would never read.
+func (self *unitEnv) standing(instance string, executable string) *unitEnv {
+	for _, place := range self.places() {
+		plan, err := unitPlanFor(place, instance, executable, 0)
+		if err != nil || plan.path == "" {
+			return self
+		}
+		if _, err := os.Stat(plan.path); !errors.Is(err, fs.ErrNotExist) {
+			return place
+		}
+	}
+	return self
 }
 
 // Runs one command of a unit's install or removal, its output to the person's stderr.
@@ -85,6 +118,9 @@ type unitPlan struct {
 	reset [][]string
 	// Run in order to remove it, failures ignored where the unit may not be there, then the file goes.
 	uninstall [][]string
+	// Succeeds where the unit is installed, and exits with one of unitTaskAbsent where it isn't: for Windows, which has no
+	// file to look for.
+	installed []string
 	// After the file goes.
 	afterUninstall [][]string
 }
@@ -133,17 +169,20 @@ func unitPlanFor(env *unitEnv, instance string, executable string, gatewayPort i
 		socketPath := filepath.Join(configHome, "systemd", "user", socketUnit)
 		plan := &unitPlan{
 			path:           filepath.Join(configHome, "systemd", "user", unit+unitSystemdServiceSuffix),
-			content:        systemdUserUnit(executable, instance, false),
+			content:        systemdUserUnit(executable, instance, false, unitStopTimeout()),
 			install:        [][]string{{"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", "--now", unit}},
 			removePaths:    []string{socketPath},
 			uninstall:      [][]string{{"systemctl", "--user", "disable", "--now", socketUnit}, {"systemctl", "--user", "disable", "--now", unit}},
 			afterUninstall: [][]string{{"systemctl", "--user", "daemon-reload"}},
 		}
 		if 0 < gatewayPort {
-			// the socket first, so the service, started again after it, inherits its sockets by name
+			// both stopped first: a daemon that runs since before its first grant holds the port itself, and systemd starts
+			// no socket whose service is active. Then the socket, so the service, started after it, inherits its sockets
+			// by name
 			plan.socketPath, plan.socketContent = socketPath, systemdGatewaySocketUnit(instance, gatewayPort)
 			plan.install = [][]string{
 				{"systemctl", "--user", "daemon-reload"},
+				{"systemctl", "--user", "stop", socketUnit, unit},
 				{"systemctl", "--user", "enable", "--now", socketUnit},
 				{"systemctl", "--user", "enable", unit},
 				{"systemctl", "--user", "restart", unit},
@@ -162,6 +201,7 @@ func unitPlanFor(env *unitEnv, instance string, executable string, gatewayPort i
 				{"schtasks", "/Run", "/TN", task},
 			},
 			uninstall: [][]string{{"schtasks", "/End", "/TN", task}, {"schtasks", "/Delete", "/F", "/TN", task}},
+			installed: []string{"schtasks", "/Query", "/TN", task, "/HRESULT"},
 		}, nil
 	}
 	return nil, fmt.Errorf("no daemon unit on %s", env.goos)
@@ -246,9 +286,18 @@ WantedBy=sockets.target
 `)
 }
 
-// The systemd user unit: the daemon, restarted on failure, as the user. whileThere starts it only while executable is
-// there, for one that a package may take away with the unit left in the person's home.
-func systemdUserUnit(executable string, instance string, whileThere bool) []byte {
+// How long a stopping daemon has before its unit kills it: a planned restart's wait for the gateway's calls in flight
+// (DESIGN-COMPUTE §8.5), then the daemon's own close.
+func unitStopTimeout() time.Duration {
+	return sidecar.DefaultGatewaySettings().PlannedRestartWait + defaultUrSettings().UnitCloseTimeout
+}
+
+// The systemd user unit: the daemon, restarted on failure, as the user. A stop signals the daemon alone, not the local
+// engine a call in flight runs on, and gives it stopTimeout. The unit's cgroup is the daemon's to divide, and the daemon
+// runs in a subgroup of it, so a local engine gets a group of its own beside (DESIGN-COMPUTE §35.19). A systemd before
+// 254 leaves the daemon where it was, and the engine runs at its lowered priority alone. whileThere
+// starts it only while executable is there, for one that a package may take away with the unit left in the person's home.
+func systemdUserUnit(executable string, instance string, whileThere bool, stopTimeout time.Duration) []byte {
 	condition := ""
 	if whileThere {
 		condition = "ConditionFileIsExecutable=" + executable + "\n"
@@ -264,6 +313,10 @@ Description=URnetwork sidecar daemon, instance ` + instance + `
 Type=simple
 ExecStart=` + strings.Join(quoted, " ") + `
 Restart=on-failure
+KillMode=mixed
+Delegate=cpu memory
+DelegateSubgroup=daemon
+TimeoutStopSec=` + strconv.FormatInt(int64(stopTimeout/time.Second), 10) + `
 
 [Install]
 WantedBy=default.target
@@ -281,11 +334,11 @@ func unitDaemonArguments(executable string, instance string) []string {
 	return []string{executable, "daemon", "--instance", instance, "--unit"}
 }
 
-// Installs the unit, holding the gateway's port where gatewayPort is one: writes its files when their content
-// differs, takes away a socket unit an earlier install wrote when none is held now, then runs its reset and install,
-// so a second install changes nothing.
+// Installs the unit where it stands, else in env's place, holding the gateway's port where gatewayPort is one: writes its
+// files when their content differs, takes away a socket unit an earlier install wrote when none is held now, then runs
+// its reset and install, so a second install changes nothing.
 func installDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, instance string, executable string, gatewayPort int) error {
-	plan, err := unitPlanFor(env, instance, executable, gatewayPort)
+	plan, err := unitPlanFor(env.standing(instance, executable), instance, executable, gatewayPort)
 	if err != nil {
 		return err
 	}
@@ -330,7 +383,8 @@ func installDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, ins
 }
 
 // Stops and removes the unit, and succeeds when there is none. A command's failure is ignored, since the unit may
-// already be stopped or gone; the file's removal is not.
+// already be stopped or gone; the file's removal is not, in every place that daemonUnitInstalled looks in: a file left in
+// one of them would read as a unit that still holds this device up.
 func uninstallDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, instance string, executable string) error {
 	plan, err := unitPlanFor(env, instance, executable, 0)
 	if err != nil {
@@ -339,12 +393,18 @@ func uninstallDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, i
 	for _, command := range plan.uninstall {
 		runner(ctx, command[0], command[1:]...)
 	}
-	for _, path := range append([]string{plan.path}, plan.removePaths...) {
-		if path == "" {
-			continue
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, place := range env.places() {
+		placed, err := unitPlanFor(place, instance, executable, 0)
+		if err != nil {
 			return err
+		}
+		for _, path := range append([]string{placed.path}, placed.removePaths...) {
+			if path == "" {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	for _, command := range plan.afterUninstall {

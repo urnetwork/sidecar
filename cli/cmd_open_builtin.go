@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -24,11 +25,25 @@ import (
 type urFileCheckpoints struct {
 	updates chan string
 	done    chan error
+	// The daemon's editor of the file, another one after the daemon restarted.
+	session atomic.Pointer[string]
+}
+
+// Hands the newest text over. It takes the place of one that still waits.
+func (self *urFileCheckpoints) keep(session, text string) {
+	self.session.Store(&session)
+	select {
+	case <-self.updates:
+	default:
+	}
+	self.updates <- text
 }
 
 // The worker owns its copy of the latest text and coalesces keystrokes.
 func (self *urFileEditor) checkpoints(ctx context.Context) *urFileCheckpoints {
 	queue := &urFileCheckpoints{updates: make(chan string, 1), done: make(chan error, 1)}
+	session := self.opened.SessionId
+	queue.session.Store(&session)
 	go func() {
 		timer := time.NewTicker(sidecar.DefaultFileEditorSettings().DraftInterval)
 		defer timer.Stop()
@@ -38,7 +53,7 @@ func (self *urFileEditor) checkpoints(ctx context.Context) *urFileCheckpoints {
 			if !dirty {
 				return nil
 			}
-			_, err := self.call(context.WithoutCancel(ctx), "files.draft", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: text})
+			err := self.draft(context.WithoutCancel(ctx), *queue.session.Load(), text)
 			dirty = err != nil
 			return err
 		}
@@ -83,7 +98,9 @@ func (self *urFileEditor) builtin(ctx context.Context, text, choice string) erro
 			action, err := self.editKeys(ctx, reader, input, output, view, checkpoints)
 			close(checkpoints.updates)
 			if checkpointErr := <-checkpoints.done; checkpointErr != nil {
-				return "", checkpointErr
+				if err := self.rescue(ctx, string(view.text), checkpointErr); err != nil {
+					return "", err
+				}
 			}
 			return action, err
 		}()
@@ -96,7 +113,7 @@ func (self *urFileEditor) builtin(ctx context.Context, text, choice string) erro
 		case "save":
 			return self.save(ctx, string(view.text), choice)
 		case "export":
-			if err := self.export(ctx); err != nil {
+			if _, err := self.export(ctx); err != nil {
 				return err
 			}
 		default:
@@ -123,6 +140,9 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, in
 		}
 		if reader.Buffered() == 0 {
 			if time.Until(next) <= 0 {
+				if self.unkept.Load() && self.reattach(ctx) {
+					checkpoints.keep(self.opened.SessionId, string(view.text))
+				}
 				self.refresh(ctx, view)
 				next = time.Now().Add(interval)
 				continue
@@ -160,6 +180,7 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, in
 		case 25:
 			changed = view.history(true)
 		case 3:
+			self.clearPrompt(ctx)
 			if view.find {
 				view.query = nil
 				view.locate(false)
@@ -227,11 +248,7 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, in
 		}
 		if changed {
 			view.edited = true
-			select {
-			case <-checkpoints.updates:
-			default:
-			}
-			checkpoints.updates <- string(view.text)
+			checkpoints.keep(self.opened.SessionId, string(view.text))
 		}
 	}
 }
@@ -288,12 +305,15 @@ func urFilePaste(reader *bufio.Reader, limit int) ([]rune, error) {
 }
 
 // Write an explicit copy and report the disclosure only on completion.
-func (self *urFileEditor) export(ctx context.Context) error {
-	name := filepath.Base(filepath.FromSlash(self.opened.Path))
-	fmt.Fprintf(self.tty, "%s\nExport to [%s] ", sidecar.FileExportWarning, urSearchSafe(name))
-	selection, err := self.tty.readLine()
+// Answers the path of the copy, "" where none was made.
+func (self *urFileEditor) export(ctx context.Context) (string, error) {
+	name, err := filepath.Abs(filepath.Base(filepath.FromSlash(self.opened.Path)))
 	if err != nil {
-		return err
+		return "", err
+	}
+	selection, err := self.ask(ctx, fmt.Sprintf("%s\nExport to [%s] ", sidecar.FileExportWarning, urSearchSafe(name)))
+	if err != nil {
+		return "", err
 	}
 	if selection != "" {
 		name = selection
@@ -301,34 +321,44 @@ func (self *urFileEditor) export(ctx context.Context) error {
 	var expected os.FileInfo
 	if info, err := os.Lstat(name); err == nil {
 		if !info.Mode().IsRegular() {
-			return errors.New("select a regular file")
+			return "", errors.New("select a regular file")
 		}
-		fmt.Fprintf(self.tty, "Replace %s? [y/N] ", urSearchSafe(name))
-		consent, err := self.tty.readLine()
+		consent, err := self.ask(ctx, fmt.Sprintf("Replace %s? [y/N] ", urSearchSafe(name)))
 		if err != nil || !strings.EqualFold(consent, "y") {
-			return err
+			return "", err
 		}
 		expected = info
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return "", err
 	}
-	answer, err := self.call(ctx, "files.export", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Choice: "export"})
+	prepare := func() (*sidecar.FileEditorAnswer, error) {
+		return self.call(ctx, "files.export", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Choice: "export"})
+	}
+	answer, err := prepare()
+	if err != nil && self.reattach(ctx) {
+		// the daemon restarted while the person named the copy
+		answer, err = prepare()
+	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if answer.Export == nil || answer.Export.Ticket == "" {
-		return sidecar.ErrFileExportCanceled
+		return "", sidecar.ErrFileExportCanceled
 	}
 	report := &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Ticket: answer.Export.Ticket}
 	err = urFileWriteExport(name, answer.Export.Content, expected)
 	if err == nil {
+		// the folder's name, as an app's picker reports it
 		report.Destination = &sidecar.FileDestination{Kind: "folder"}
+		if folder, err := filepath.Abs(filepath.Dir(name)); err == nil {
+			report.Destination.Target = filepath.Base(folder)
+		}
 	}
 	_, recordErr := self.call(context.WithoutCancel(ctx), "files.disclose", report)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return recordErr
+	return name, recordErr
 }
 
 // A new path is create-only. Replacement requires the same file the
@@ -347,7 +377,11 @@ func urFileWriteExport(name string, content []byte, expected os.FileInfo) error 
 		return err
 	}
 	if expected == nil {
-		return os.Link(file.Name(), name)
+		err := urFileLink(file.Name(), name)
+		if err == nil || errors.Is(err, os.ErrExist) {
+			return err
+		}
+		return urFileCreateExport(name, content)
 	}
 	current, err := os.Lstat(name)
 	if err != nil || !os.SameFile(current, expected) || !current.ModTime().Equal(expected.ModTime()) || current.Size() != expected.Size() {
@@ -356,18 +390,47 @@ func urFileWriteExport(name string, content []byte, expected os.FileInfo) error 
 	return os.Rename(file.Name(), name)
 }
 
+// Gives the finished copy its name, and never replaces a file.
+var urFileLink = os.Link
+
+// The copy written under its own name, where the file system has no hard links, as a memory stick's often has none. It
+// never replaces a file, and a write that fails leaves none.
+func urFileCreateExport(name string, content []byte) error {
+	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(content)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(name)
+	}
+	return err
+}
+
 // A clean editor follows changes under the original route. Do not move
 // the save basis until a second, independently authorized open succeeds.
 // A dirty session only learns which agent is waiting for this file.
 func (self *urFileEditor) refresh(ctx context.Context, view *urFileView) {
 	current := self.opened
 	answer, err := self.call(ctx, "files.status", &sidecar.FileEditorCall{SessionId: current.SessionId})
-	if err != nil || answer == nil || answer.Editor == nil || answer.Editor.SessionId != current.SessionId {
+	if err == nil {
+		if answer == nil || answer.Editor == nil || answer.Editor.SessionId != current.SessionId {
+			return
+		}
+		status := answer.Editor
+		view.waiter = status.Waiter
+		if status.State != "changed" || status.Path != current.Path {
+			return
+		}
+	} else if strings.Contains(err.Error(), sidecar.ErrFileEditorBusy.Error()) || string(view.text) != current.Text {
+		// the daemon is at work on this editor, or the text is a merge that waits for the person, which the file has not
 		return
 	}
-	status := answer.Editor
-	view.waiter = status.Waiter
-	if view.edited || current.State != "opened" || status.State != "changed" || status.Path != current.Path {
+	// The file changed, or the daemon restarted and knows no editor of before, which would follow nothing any more.
+	if view.edited || current.State != "opened" || time.Now().Before(self.reopenTime) {
 		return
 	}
 	reopened, err := self.call(ctx, "files.open", &sidecar.FileEditorCall{FileOpenArgs: self.selection})
@@ -391,6 +454,9 @@ func (self *urFileEditor) refresh(ctx context.Context, view *urFileView) {
 			view.locate(false)
 			view.cursor = cursor
 		}
+	} else {
+		// each opening is told in the file's record, so one that brings nothing is not repeated with every look
+		self.reopenTime = time.Now().Add(sidecar.DefaultFileEditorSettings().RetryInterval)
 	}
 	self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: leave})
 }

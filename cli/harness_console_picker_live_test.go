@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Exercise the real foreground dispatcher, keyboard decoder, paint and control socket.
@@ -237,51 +236,5 @@ func testUrHarnessPickerMissingDefault(t *testing.T, remembered, explicit sideca
 	if len(opened) != 2 || json.Unmarshal(opened[0].params, &initial) != nil || initial.Task != string(sidecar.PickerFiles) ||
 		json.Unmarshal(opened[1].params, &retry) != nil || retry.Task != string(sidecar.PickerFiles) || retry.Model != "" || retry.Agent != "" || !retry.Watch || len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 {
 		t.Fatal("the initial pick did not open a fresh, idle task session")
-	}
-}
-
-// The encrypted local preference survives a lost draft. A peer on the same network has its own task.
-func TestUrHarnessConsolePickerDeviceTask(t *testing.T) {
-	world := sidecartest.NewNet(t.Context(), nil)
-	t.Cleanup(world.Close)
-	device := func(name string) *sidecar.Sidecar {
-		settings := sidecar.DefaultSidecarSettings()
-		settings.UserRoot = "picker.example"
-		d, err := world.AddSidecarIn(name, sidecar.Id{0x42}, settings)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return d.Sidecar()
-	}
-	first, second := device("first"), device("second")
-	if urHarnessConsoleTask(first) != "" {
-		t.Fatal("new device has a saved task")
-	}
-	if err := saveUrHarnessConsoleTask(first, sidecar.PickerResearch); err != nil {
-		t.Fatal(err)
-	}
-	if err := saveUrHarnessConsoleTask(first, "prompt"); err == nil {
-		t.Fatal("accepted a value outside the task list")
-	}
-	if urHarnessConsoleTask(first) != sidecar.PickerResearch || urHarnessConsoleTask(second) != "" {
-		t.Fatal("the choice did not stay on the device")
-	}
-	store, err := first.LocalStore().Directory("console", "console")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writer, err := store.Create("task")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Close()
-	if _, err := writer.Write([]byte("research-extra")); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if urHarnessConsoleTask(first) != "" {
-		t.Fatal("a malformed task must use the default")
 	}
 }

@@ -6,6 +6,9 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
+
+	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -76,5 +79,26 @@ func TestComputeOverrunChargeDetails(t *testing.T) {
 	charge.OverrunNanoUsd = 20
 	if body := computeChargeBodyOf(charge); body.BindingBudget != "" || body.DeclaredId != "" {
 		t.Fatalf("historical charge %+v", body)
+	}
+}
+
+// The next page starts at the last call's own time, so of calls settled within one millisecond none is left out.
+func TestComputeOverrunPagesLeaveNoCallOut(t *testing.T) {
+	settled := time.Date(2026, 12, 25, 1, 2, 3, 456789000, time.UTC)
+	items := []*model.ComputeOverrunItem{}
+	for i := range 3 {
+		at := settled.Add(-time.Duration(i) * 100 * time.Microsecond)
+		items = append(items, &model.ComputeOverrunItem{ChargeId: operator.Id{byte(3 - i)}, SettleTime: at, SettleTimeMs: at.UnixMilli()})
+	}
+	page, next := computeOverrunsPage(items, 2)
+	cursor, err := ParseComputeChargesCursor(next)
+	if err != nil || len(page) != 2 || cursor.ChargeId != page[1].ChargeId || !cursor.StartTime.Equal(page[1].SettleTime) {
+		t.Fatalf("a page of %d calls, its next %+v, %v; want the last call's %s", len(page), cursor, err, items[1].SettleTime)
+	}
+	if !items[2].SettleTime.Before(cursor.StartTime) {
+		t.Fatalf("the call at %s is on neither page", items[2].SettleTime)
+	}
+	if page, next := computeOverrunsPage(items, 3); len(page) != 3 || next != "" {
+		t.Fatalf("a last page of %d calls names a next one, %q", len(page), next)
 	}
 }

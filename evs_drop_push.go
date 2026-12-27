@@ -32,7 +32,8 @@
 //	           evs takes them beside the written lineages, each a rewrite of a standing index file within Padmé of the
 //	           length it replaces, naming the head's index_epoch (QD-1078; evsservice/check_drop.go), but an evs from
 //	           before that answer takes no change a written lineage does not name, so a push whose rewrites evs
-//	           refuses 409 DROP_BOUNDARY goes again without them too; no hook is set until SEARCH's composition sets one
+//	           refuses 409 DROP_BOUNDARY goes again without them too. SEARCH's composition sets the hook
+//	           (BindSearchWrites)
 //	quota      a DROP carrying index rewrites that evs refuses for an upload, with a QuotaRefusal at the storage limit
 //	           or while spent (QD-1088) or with 507 CLUSTER_FULL on a metadata cluster at §19.9's cohort limit, which
 //	           takes only what the storage limit accepts (D-OPS-22; QD-1099), at the upload or at the push, goes again
@@ -78,6 +79,8 @@ var (
 	// This device may not sign the DROP: not a repo admin, an owner-bound repo's other device, a locked repo for a
 	// drop, or a repo kind that takes none (§11.7's refused row; D-ACL-25).
 	ErrEvsDropRefused = errors.New("evs: this device may not sign the drop")
+	// ErrEvsDropRefused for the lock alone, which ends: this device may sign the drop but for that.
+	errEvsDropLocked = fmt.Errorf("%w: the repo is locked", ErrEvsDropRefused)
 )
 
 // The word a drop with now needs typed (§11.7's cli row).
@@ -93,6 +96,9 @@ type EvsDropHistoryArgs struct {
 	// be empty without it.
 	Now        bool
 	ConfirmNow string
+	// A file erasure's: the note its DROP's sealed metadata carries (evs_file_erase.go). Nil for any other drop, which
+	// carries none.
+	erasureNote []byte
 }
 
 // One committed DROP push of a drop.
@@ -174,8 +180,16 @@ type evsDropClient struct {
 	// drop (evs_drop_verify.go)
 	bodies *evsDropBodies
 	raised map[string]SidecarDropState
+	// what this device last committed about a drop, by its id, until evs's table says it (evs_drop_word.go)
+	dropIdWords map[Id]*evsDropWord
 	// the Sidecar's ApplyExecutedDrop, which a composition sets (evs_drop_apply.go)
 	applier func(ctx context.Context, drop *SidecarExecutedDrop) error
+	// the previews EraseFile may name (evs_file_erase.go)
+	fileErases evsFileErasePreviews
+	// the erasures this device has not finished (evs_file_erase_journal.go)
+	fileEraseJournal *evsFileEraseJournal
+	// each drop read for a file erasure's note, nil for one that carries none (evs_erase_holders.go)
+	dropIdErasures map[Id]*evsFileEraseDrop
 }
 
 // The client's drop state, made on first use.
@@ -264,7 +278,7 @@ func (self *EvsRepo) DropHistory(ctx context.Context, args *EvsDropHistoryArgs) 
 			result.Pushes = append(result.Pushes, batch.committed)
 			continue
 		}
-		pushed, err := self.dropPush(ctx, preview.RefName, batch, args.Now)
+		pushed, err := self.dropPush(ctx, preview.RefName, batch, args)
 		if err != nil {
 			return result, err
 		}
@@ -315,7 +329,7 @@ func (self *EvsRepo) dropSigner(cancel bool) error {
 	case aclRepoKindOwnerBound(repo.GetKind()) && !evsDropOwnerDevice(state, repo, signerId):
 		return fmt.Errorf("%w: an owner-bound repo's drop is its owner's consented device's", ErrEvsDropRefused)
 	case !cancel && repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED:
-		return fmt.Errorf("%w: the repo is locked", ErrEvsDropRefused)
+		return errEvsDropLocked
 	}
 	return nil
 }
@@ -330,8 +344,13 @@ func evsDropOwnerDevice(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id)
 }
 
 // One batch's DROP push: see the file header's push, retry and index rows.
-func (self *EvsRepo) dropPush(ctx context.Context, refName []byte, batch *EvsDropPreviewBatch, now bool) (*EvsDropPushResult, error) {
-	spec, err := newEvsDropSpec(batch.Lineages, batch.PreviewId, now)
+func (self *EvsRepo) dropPush(ctx context.Context, refName []byte, batch *EvsDropPreviewBatch, args *EvsDropHistoryArgs) (*EvsDropPushResult, error) {
+	spec, err := newEvsDropSpec(batch.Lineages, batch.PreviewId, args.Now)
+	if err != nil {
+		return nil, err
+	}
+	spec.erasureNote = args.erasureNote
+	refId, err := self.resolveRefId(ctx, refName, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -383,6 +402,10 @@ func (self *EvsRepo) dropPush(ctx context.Context, refName []byte, batch *EvsDro
 			for _, lineage := range batch.Lineages {
 				result.Paths = append(result.Paths, lineage.Path)
 			}
+			self.keepDropWord(&protocol.EvsDropStatus{
+				DropId: dropId.Bytes(), RefId: refId.Bytes(), PushId: pushId.Bytes(), Version: version, NotBeforeMs: body.GetNotBeforeMs(),
+				State: protocol.EvsDropState_EVS_DROP_PENDING, PreviewId: bytes.Clone(batch.PreviewId),
+			})
 			return result, nil
 		case rewritten && !rebuilt && (IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_INDEX_EPOCH) || errors.Is(err, errEvsDropRewritesMoved)):
 			// rebuilt and signed again once under the same confirmation (§11.14's drop row)
@@ -402,7 +425,7 @@ func (self *EvsRepo) dropPush(ctx context.Context, refName []byte, batch *EvsDro
 // Sends one DROP push of spec: its kept heads and rewrites through the write path, or a push of no change.
 func (self *EvsRepo) dropSend(ctx context.Context, refName []byte, spec *evsDropSpec, writes []*EvsPathWrite, rewrites *EvsDropIndexRewrites) (Id, uint64, error) {
 	all := slices.Clone(writes)
-	extras := &evsPushExtras{flags: uint32(protocol.EvsPushFlag_EVS_PUSH_DROP), scope: evsScopeAdmin, drop: spec}
+	extras := &evsPushExtras{flags: uint32(protocol.EvsPushFlag_EVS_PUSH_DROP), scope: evsScopeAdmin, drop: spec, erasureNote: spec.erasureNote}
 	spec.keptHeadsAlone = rewrites == nil || len(rewrites.Writes) == 0
 	if !spec.keptHeadsAlone {
 		all = append(all, rewrites.Writes...)
@@ -411,7 +434,7 @@ func (self *EvsRepo) dropSend(ctx context.Context, refName []byte, spec *evsDrop
 	if len(all) == 0 {
 		return self.dropChangeless(ctx, refName, spec)
 	}
-	result, plan, err := self.writePathsPlanned(ctx, &EvsWritePathsArgs{RefName: refName, Writes: all}, extras)
+	result, plan, err := self.writePathsPlanned(ctx, &EvsWritePathsArgs{RefName: refName, Writes: all, insists: true}, extras)
 	var conflict *EvsPathConflictError
 	switch {
 	case err != nil && rewrites != nil && evsDropRewritesMoved(evsWrittenConflict(err, all, plan), rewrites):
@@ -465,6 +488,7 @@ func (self *EvsRepo) dropChangeless(ctx context.Context, refName []byte, spec *e
 				return nil, err
 			}
 			plan.Flags, plan.scope, plan.drop = uint32(protocol.EvsPushFlag_EVS_PUSH_DROP), evsScopeAdmin, spec
+			plan.erasureNote = spec.erasureNote
 			return plan, nil
 		}()
 		if err != nil {
@@ -510,6 +534,8 @@ type evsDropSpec struct {
 	// whether the push goes without index rewrites, so that its uploads are its kept heads alone and go marked as the
 	// drop's own (evs_upload.go), which a full storage takes within a day's allowance; set before each send
 	keptHeadsAlone bool
+	// a file erasure's note, which each statement's sealed metadata carries; nil for any other drop
+	erasureNote []byte
 
 	stateLock sync.Mutex
 	// each statement's body by its push id, which the committed one's result names

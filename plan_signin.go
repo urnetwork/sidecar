@@ -72,10 +72,17 @@ var (
 	ErrPlanSigninFailed = errors.New("plans: the company refused the sign-in")
 	// The company takes no sign-in from this app.
 	ErrPlanCompanyRefused = errors.New("plans: the company takes no sign-in from this app")
-	// The company does not let the account's plan be used in another app.
-	ErrPlanNotEligible = errors.New("plans: the account's plan can't be used in another app")
+	// The company knows the account and does not let its plan be used in another app, which a new sign-in does not change
+	// (§30.3).
+	ErrPlanNotEligible = errors.New("plans: the company does not let your plan in, and signing in again does not change that")
 	// The person did not allow the use of the plan at the company's page: nothing was kept.
 	ErrPlanNoPermission = errors.New("plans: the use of the plan was not allowed at the company")
+	// The company could not be reached, or its answer never came. Nothing was kept.
+	ErrPlanSigninUnanswered = errors.New("plans: the company did not answer the sign-in: try again")
+	// The login kept moving under the act, or its renewal runs: nothing about who asked.
+	ErrPlanLoginChanged = errors.New("plans: the login is being renewed or was just changed: try again")
+	// The vault, or the key service it is read with, refused the act or gave no answer: nothing about who asked.
+	ErrPlanVaultUnanswered = errors.New("plans: your vault did not answer just now: check this device's connection and try again")
 )
 
 // A sign-in as another account than the person's standing login of the plan (§30.5): the person confirms replacing it,
@@ -210,6 +217,7 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPlanSigninRefused, err)
 	}
+	self.store.wantDefinitions()
 	definition, policyVersion, err := self.store.Definition(args.PlanId)
 	if err != nil {
 		return nil, err

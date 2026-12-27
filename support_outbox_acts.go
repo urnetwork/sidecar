@@ -215,6 +215,11 @@ func (self *SupportClient) Resend(ctx context.Context, clientRef string) (*Suppo
 			}
 			stored.WindowMillis = self.clock.Now().UnixMilli()
 			stored.Attempts = 0
+			if stored.Hold == SupportHoldSecret {
+				// told that it holds what they hid, the person sends it all the same; one given up for another reason is
+				// scanned as it leaves
+				stored.Hold, stored.SecretConfirmed = "", true
+			}
 			stored.NextMillis = 0
 			if 0 < len(stored.Canonical) && stored.Approved == "" {
 				// no one decided it in its window: the decision is asked again, never taken as given (§16.3)
@@ -243,7 +248,12 @@ func (self *SupportClient) Resend(ctx context.Context, clientRef string) (*Suppo
 			if err := owner.current(ctx); err != nil {
 				return nil, err
 			}
-			if approvalId, err = self.authorize(ctx, item); err != nil {
+			approvalId, err = self.authorize(ctx, item)
+			if supportDeclined(err) {
+				result.Outcome = SupportOutcomeDeclined
+				return result, nil
+			}
+			if err != nil {
 				return nil, err
 			}
 		}

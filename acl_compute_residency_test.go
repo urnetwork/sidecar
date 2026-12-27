@@ -92,7 +92,7 @@ func TestComputeResidencyCountriesAreTheLibrarys(t *testing.T) {
 	if countryCount != 285 {
 		t.Errorf("the library has %d countries, not the 285 the table was made from", countryCount)
 	}
-	for _, text := range []string{"", "D", "DEU", "276", "DE ", " DE", "DE\x00", "DE-BY", "EU/EEA", "\uff24\uff25"} {
+	for _, text := range []string{"", "D", "de", "De", "DEU", "ED EU", "276", "DE ", " DE", "DE\x00", "DE-BY", "EU/EEA", "\uff24\uff25"} {
 		if computeResidencyCountry(text) || testComputeResidencyLibraryCountry(text) {
 			t.Errorf("%q is a country", text)
 		}

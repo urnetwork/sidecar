@@ -20,6 +20,11 @@ import (
 
 var errProgramExportUnavailable = errors.New("program export unavailable")
 
+// The person's vault holds the record of what leaves before any of it does (§16.8), so a record that did not land, such
+// as one evs had no writes left for, keeps the whole file here. A refusal's words are all that the copy out of staging
+// carries, and these say why and what to do.
+const errProgramExportRecord = agentxRefusal("your vault did not take the record of what was to leave, so nothing left; try again")
+
 // Limits on one frozen definition, independent of the archive's history allowance.
 type programExportSettings struct {
 	// Retained text and quoted fields before and after replacement. Zero disables review.
@@ -63,43 +68,59 @@ type programExportReview struct {
 	version    Id
 }
 
-// Require this device's signed member admission and the member's own readable vault.
+// Require this device's signed member admission and the member's own readable vault. A keychain write or another check
+// that holds a lock this one reads is waited out for ReviewCheckTimeout, since the person may already have approved. For
+// the same reason a review outlives the configuration it was read under: any statement of the network moves the head
+// while the person decides, so what counts is that the enrollment, the admission and the vault stand under the newest.
 // The controller must also authorize its local caller and verify the selected record revision.
 func (self *programExportReview) current(ctx context.Context) bool {
 	scope := self.scope
 	if ctx.Err() != nil || scope == nil || scope.generation == nil || scope.generation.sidecar != scope.host ||
-		scope.generation.networkId != scope.NetworkId() || scope.generation.connectInstanceId != scope.network.ConnectInstanceId ||
-		!scope.Current() {
+		scope.generation.networkId != scope.NetworkId() || scope.generation.connectInstanceId != scope.network.ConnectInstanceId {
 		return false
 	}
-	live := func() bool {
-		host := scope.host
-		if !host.stateLock.TryLock() {
+	host := scope.host
+	settled, _, end := serviceCallContext(ctx, self.settings.ReviewCheckTimeout, host.settings.ClockOrReal())
+	defer end()
+	state := scope.state
+	if !scope.SettledCurrent(settled) {
+		if settled.Err() != nil {
 			return false
 		}
-		defer host.stateLock.Unlock()
-		return host.generation == scope.generation && host.lifecycle.generation == scope.generation.generation &&
-			(host.lifecycle.state == SidecarStateOnline || host.lifecycle.state == SidecarStateOffline)
-	}()
+		if state = scope.standing(); state == nil {
+			return false
+		}
+	}
+	if recordLockContext(settled, &host.stateLock) != nil {
+		return false
+	}
+	live := host.generation == scope.generation && host.lifecycle.generation == scope.generation.generation &&
+		(host.lifecycle.state == SidecarStateOnline || host.lifecycle.state == SidecarStateOffline)
+	host.stateLock.Unlock()
 	if !live {
 		return false
 	}
 	now := scope.host.settings.ClockOrReal().Now()
 	deviceId := scope.owner.identity.SidecarId
-	auth := newConfigRecordAuth(scope.state, now)
+	auth := newConfigRecordAuth(state, now)
 	memberId, ok := auth.Member(deviceId)
-	if !ok || configRowEnclave(scope.state.SidecarRow(deviceId)) || !now.Before(self.expires) {
+	if !ok || configRowEnclave(state.SidecarRow(deviceId)) || !now.Before(self.expires) {
 		return false
 	}
 	vaultId, ok := auth.Vault(memberId)
-	return ok && auth.Consented(vaultId, deviceId) && auth.Reads(vaultId, deviceId)
+	if !ok || !auth.Consented(vaultId, deviceId) || !auth.Reads(vaultId, deviceId) {
+		return false
+	}
+	reviewed, ok := newConfigRecordAuth(scope.state, now).Vault(memberId)
+	return ok && reviewed == vaultId
 }
 
 // Freeze the exact definition the person will be offered. No scratch or output is opened by review.
 func (self *Sidecar) reviewProgramExportDefinition(ctx context.Context, scope *MemberTeamScope, program *Program,
 	created time.Time, limits programExportSettings) (*programExportReview, *programExportSheet, error) {
 	if self == nil || scope == nil || scope.host != self || self.settings.Program == nil ||
-		self.settings.Program.ReviewTtl <= 0 || limits.matchMaxCount < 0 || created.IsZero() {
+		self.settings.Program.ReviewTtl <= 0 || self.settings.Program.ReviewCheckTimeout <= 0 ||
+		limits.matchMaxCount < 0 || created.IsZero() {
 		return nil, nil, errProgramExportUnavailable
 	}
 	review := &programExportReview{
@@ -175,7 +196,7 @@ func (self *programExportSink) Write(data []byte) (int, error) {
 	}
 	if self.receipt != nil {
 		if err := self.receipt.record(self.ctx); err != nil {
-			return 0, err
+			return 0, errProgramExportRecord
 		}
 		self.receipt = nil
 		if !self.review.current(self.ctx) {
@@ -222,7 +243,7 @@ func (self *programExportReview) scan(ctx context.Context, program *Program) (*P
 	remaining := self.limits.matchMaxCount
 	counts := map[string]int{}
 	clean := func(value string) bool {
-		return ctx.Err() == nil && !redactMarkerPattern.MatchString(value) && !matcher.Matches([]byte(value))
+		return ctx.Err() == nil && !redactMarkerPattern().MatchString(value) && !matcher.Matches([]byte(value))
 	}
 	redact := func(field *string) bool {
 		value, err := programExportText(ctx, matcher, *field, &remaining, counts)
@@ -290,7 +311,7 @@ func programExportPatterns(ctx context.Context, text []byte, limit int) ([]Redac
 	if len(matches) > limit {
 		return nil, errProgramExportUnavailable
 	}
-	markers := redactMarkerPattern.FindAllIndex(text, -1)
+	markers := redactMarkerPattern().FindAllIndex(text, -1)
 	if len(markers) == 0 {
 		return matches, nil
 	}
@@ -406,7 +427,7 @@ func programExportText(ctx context.Context, matcher *SecretMatcher, value string
 			return "", errProgramExportUnavailable
 		}
 	}
-	if redactMarkerPattern.Match(result) {
+	if redactMarkerPattern().Match(result) {
 		if _, err := programExportPatterns(ctx, result, 0); err != nil {
 			return "", errProgramExportUnavailable
 		}

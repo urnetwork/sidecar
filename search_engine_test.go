@@ -166,7 +166,7 @@ func TestSearchEngineScopeAndExclusions(t *testing.T) {
 	deposit := repo("deposit", protocol.RepoKind_REPO_KIND_GENERAL)
 	deposit.Readable, deposit.DepositOnly = false, true
 	parked := repo("parked", protocol.RepoKind_REPO_KIND_VAULT)
-	parked.ConsentPending = true
+	parked.Readable, parked.ConsentPending = false, true
 	unreadable := repo("unreadable", protocol.RepoKind_REPO_KIND_GENERAL)
 	unreadable.Readable = false
 	off := repo("off", protocol.RepoKind_REPO_KIND_GENERAL)
@@ -983,6 +983,9 @@ func TestSearchEngineDropCacheSyncsAgain(t *testing.T) {
 		if len(hits) != 0 || len(progress.Excluded) != 1 || progress.Excluded[0].Reason != SearchExcludedUnbuilt {
 			t.Fatalf("a search between the drop and the next round found %v, excluding %+v", testHitPaths(hits), progress.Excluded)
 		}
+		if status, err := world.engine.Status(&repoId); err != nil || len(status.Excluded) != 1 || status.Excluded[0].Reason != SearchExcludedUnbuilt {
+			t.Fatalf("the status between the drop and the next round is %+v, %v", status, err)
+		}
 		world.sync.round(t)
 		if len(world.sync.source.fetched()) == fetched {
 			t.Fatal("the round after a drop fetched nothing")
@@ -990,6 +993,28 @@ func TestSearchEngineDropCacheSyncsAgain(t *testing.T) {
 		if hits, _ := world.all(t, &SearchRequest{Text: "harbor"}); !slices.Equal(testHitPaths(hits), []string{"notes/harbor.md"}) {
 			t.Fatalf("after a drop and a round, hits %v", testHitPaths(hits))
 		}
+	}
+}
+
+// A search takes no hit from an index that is not the one its repo is searched by now, as a mailbox's of the build before
+// its extractor is, and the repo's status says so before anyone searches.
+func TestSearchEngineStatusNamesAnIndexNoSearchTakes(t *testing.T) {
+	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/harbor.md", "Harbor lights\nthe evening boat"))
+	repoId := world.sync.repoId
+	if status, err := world.engine.Status(&repoId); err != nil || len(status.Excluded) != 0 {
+		t.Fatalf("the status of an index in use is %+v, %v", status, err)
+	}
+	world.scope.repos[0].Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+	status, err := world.engine.Status(&repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, progress := world.all(t, &SearchRequest{Text: "harbor"})
+	if len(hits) != 0 || len(progress.Excluded) != 1 || progress.Excluded[0].Reason != SearchExcludedUnbuilt {
+		t.Fatalf("a search takes %v from it, excluding %+v", testHitPaths(hits), progress.Excluded)
+	}
+	if len(status.Excluded) != 1 || status.Excluded[0].RepoId != repoId || status.Excluded[0].Reason != SearchExcludedUnbuilt {
+		t.Fatalf("the status says nothing of it: %+v", status)
 	}
 }
 

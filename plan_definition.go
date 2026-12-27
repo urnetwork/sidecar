@@ -47,6 +47,9 @@ type PlanDefinition struct {
 	Errors        PlanErrorCodes    `json:"errors"`
 	Disclosure    string            `json:"disclosure"`
 	ModelFamilies []PlanModelFamily `json:"model_families,omitempty"`
+	// The strength and measured settings each listed model runs in (plan_strength.go). A model it does not list runs in a
+	// strong harness.
+	ModelStrengths []PlanModelStrength `json:"model_strengths,omitempty"`
 }
 
 // The public inputs for sign-in. Browser registration uses S256.
@@ -148,6 +151,7 @@ func (self *PlanDefinition) clone() *PlanDefinition {
 	clone.SignIn.Scopes = slices.Clone(self.SignIn.Scopes)
 	clone.ModelDefaults.Efforts = slices.Clone(self.ModelDefaults.Efforts)
 	clone.ModelFamilies = slices.Clone(self.ModelFamilies)
+	clone.ModelStrengths = clonePlanModelStrengths(self.ModelStrengths)
 	clone.Errors.Limit = slices.Clone(self.Errors.Limit)
 	clone.Errors.NotAllowed = slices.Clone(self.Errors.NotAllowed)
 	clone.Errors.Revoked = slices.Clone(self.Errors.Revoked)
@@ -271,6 +275,9 @@ func (self *PlanDefinition) check(settings *PlanSettings) (SupportLogPlanDefinit
 	if !self.validPlanReviewFamilies() {
 		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("an invalid or ambiguous plan model family")
 	}
+	if !self.validModelStrengths() {
+		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("an invalid or ambiguous plan model strength")
+	}
 	if slices.ContainsFunc(self.SignIn.Scopes, func(scope string) bool { return !serviceScopePattern.MatchString(scope) }) ||
 		computePolicyDuplicate(self.SignIn.Scopes) {
 		return SupportLogPlanDefinitionsRefusalScopes, errors.New("a sign-in scope is invalid or repeated")
@@ -348,11 +355,18 @@ func (self *PlanPolicyDefinitionSource) PlanDefinitions() (*PlanDefinitions, err
 	return definitions, err
 }
 
+// Has the device fetch newer policies from now on (ComputePolicyGate.Want): the next one may turn a plan off, or take the
+// place of one that expired.
+func (self *PlanPolicyDefinitionSource) WantPlanDefinitions() {
+	if self.gate != nil {
+		self.gate.Want()
+	}
+}
+
 // This Sidecar's plan definitions, read at each call from its newest verified policy through its remote-work gate, the
 // policy's own lifetime and clock floors and no ticket (QD-1742), each policy version's outcome written once to its
 // support log; or an error wrapping ErrComputeComponentUnavailable that says why there is none, and then no plan is
-// listed and none signs in. The source holds the plan defaults until the Sidecar's settings carry a PlanSettings
-// (settings.go is reserved; plan_settings.go).
+// listed and none signs in.
 func (self *Sidecar) PlanDefinitionSource() (PlanDefinitionSource, error) {
 	gate, err := self.ComputePolicyGate()
 	if err != nil {
@@ -362,5 +376,5 @@ func (self *Sidecar) PlanDefinitionSource() (PlanDefinitionSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newPlanPolicyDefinitionSource(gate, DefaultPlanSettings(), plans.report), nil
+	return newPlanPolicyDefinitionSource(gate, self.planSettings(), plans.report), nil
 }

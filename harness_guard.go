@@ -20,7 +20,8 @@
 //	mailbox vault   every evs and search call on a mailbox's vault/ family, its directory and shards as well as its
 //	                entries (QD-673)
 //	inbox settings  the member's private preferences in the mailbox (QD-1727)
-//	recipients      the rcpt/ family on a mailbox or a general repo mailcfg cannot rule out as a group inbox
+//	recipients      the rcpt/ family, and Block Wizard's bw/ (DESIGN §15.9.2, D-BW-14), on a mailbox or a general repo
+//	                mailcfg cannot rule out as a group inbox
 //	mail            every evs call but a naming on a mailbox's or a group inbox's m/, r/, i/ and f/ families
 //	                (MailAgentRefusedPath; DESIGN-COMPUTE §23.4): mail reaches an agent only through mail_list and
 //	                mail_read, which taint, and a search, which reads it through its index
@@ -222,9 +223,9 @@ func harnessGuardFamily(path string, family string) bool {
 	return path == family || strings.HasPrefix(path, family+"/")
 }
 
-// The approved recipients' directory, shards and records.
+// The approved recipients and Block Wizard's decisions, their directories and shards among them, as MCP's guard has it.
 func harnessGuardRecipientPath(path string) bool {
-	return harnessGuardFamily(path, harnessGuardRecipientFamily)
+	return harnessGuardFamily(path, harnessGuardRecipientFamily) || harnessGuardFamily(path, mailBlockFamily)
 }
 
 // An agents' inbox: the directory and everything under it (§20.4).

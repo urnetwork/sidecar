@@ -10,6 +10,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -42,6 +44,7 @@ type ProgramImportOptions struct {
 	Repo         string            `json:"repo,omitempty"`
 	Items        map[string]bool   `json:"items,omitempty"`
 	IdleStop     uint32            `json:"idle_stop,omitempty"`
+	SetupMinutes uint32            `json:"setup_minutes,omitempty"`
 	BudgetMonth  uint64            `json:"budget_month,omitempty"`
 }
 
@@ -52,6 +55,12 @@ type ProgramPackReview struct {
 	Items     []ProgramImportItem     `json:"items"`
 	Hosts     map[string]string       `json:"setup_host_reasons"`
 	Notices   []string                `json:"notices"`
+}
+
+// The minutes its setup has for all four phases together (K-122). An import signed before its values had them keeps the
+// unspecified ones, and its signed values stay as they are.
+func (self *ProgramImportReference) SetupMinutes() uint32 {
+	return cmp.Or(self.Fields.GetSetupMinutes(), DefaultProgramImportSettings().SetupMinutes)
 }
 
 // Carries a private, fully typed representation to kind 19. No field is duplicated in the clear.
@@ -108,6 +117,34 @@ func (self *ProgramImportSettings) importName(name string) string {
 	return strings.TrimSuffix(result.String(), "-")
 }
 
+// A link's own name, or where a featured skill has it, that name with the first number free of one.
+func (self *ProgramImportSettings) freeImportName(source string) string {
+	name := self.importName(source)
+	if !featuredNameReserved(name) {
+		return name
+	}
+	for number := 2; ; number++ {
+		suffix := fmt.Sprintf("-%d", number)
+		numbered := strings.TrimSuffix(name[:min(len(name), max(self.NameMaxByteCount-len(suffix), 0))], "-") + suffix
+		if !featuredNameReserved(numbered) {
+			return numbered
+		}
+	}
+}
+
+// A variable no import may set (§43.13).
+var ErrProgramImportEnv = errors.New("An import can't set this variable: a name holds only capitals, digits and underscores, is none that ur or the harness sets, and is no base URL, key, token, secret, proxy or loader variable; a value holds at most 256 bytes")
+
+// Names the variable only where the name can hold nothing but a name; its value is never repeated.
+func importEnvRefusal(name string) error {
+	if len(name) == 0 || len(name) > DefaultProgramImportSettings().EnvMaxByteCount || strings.IndexFunc(name, func(ch rune) bool {
+		return ch != '_' && (ch < '0' || ch > '9') && (ch < 'A' || ch > 'Z') && (ch < 'a' || ch > 'z')
+	}) >= 0 {
+		return ErrProgramImportEnv
+	}
+	return fmt.Errorf("%w: %s", ErrProgramImportEnv, name)
+}
+
 // The ordinary default and selected repository hosts are visible even if all setup scripts are off.
 func (self *importCheckout) setupHosts() map[string]string {
 	result := maps.Clone(self.hosts)
@@ -152,7 +189,7 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 		return nil, ErrProgramImportTree
 	}
 	settings := DefaultProgramImportSettings()
-	found, err := self.tree.detect(policy.ImageSkills(ctx))
+	found, err := self.detect(policy.ImageSkills(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -162,8 +199,8 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 		}
 	}
 	harness := cmp.Or(options.Harness, found.harness)
-	if !slices.Contains([]string{"codex", "claude"}, harness) {
-		return nil, ErrProgramImportTree
+	if err := importHarnessCheck(harness); err != nil {
+		return nil, err
 	}
 	if err := found.selectItems(harness, options.Items); err != nil {
 		return nil, err
@@ -177,16 +214,21 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 		Harness: harness, Model: model, Size: cmp.Or(options.Size, "cpu-2"), Egress: cmp.Or(options.Egress, "default"),
 		RuntimeHosts: slices.Clone(options.RuntimeHosts), Repo: cmp.Or(options.Repo, "ask"),
 		IdleStop: cmp.Or(options.IdleStop, settings.IdleMinutes), BudgetMonth: cmp.Or(options.BudgetMonth, settings.MonthNanoUsd),
+		SetupMinutes: cmp.Or(options.SetupMinutes, settings.SetupMinutes),
 	}
-	name := cmp.Or(options.Name, settings.importName(source.name))
-	review := &ProgramPackReview{Reference: &ProgramImportReference{Name: name, Task: "build", Fields: fields}, Items: found.items, Hosts: self.setupHosts()}
+	name := options.Name
+	if name == "" {
+		name = settings.freeImportName(source.name)
+	}
+	review := &ProgramPackReview{Reference: &ProgramImportReference{Name: name, Task: "build", Fields: fields}, Items: found.items, Hosts: self.setupHosts(),
+		Notices: importHarnessNotice(harness, model)}
 	if entry == nil {
 		near, err := featuredNameReview(name)
 		if err != nil {
 			return nil, err
 		}
 		if near != "" {
-			review.Notices = append(review.Notices, "This isn't the featured "+near+". It comes from "+source.address+".")
+			review.Notices = append(review.Notices, "This isn't the featured "+near+": it comes from "+source.label()+".")
 		}
 	} else {
 		fields.Featured, err = entry.reference()
@@ -196,6 +238,15 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 		review.Hosts = maps.Clone(self.hosts)
 		for _, host := range entry.Pin.Hosts {
 			review.Hosts[host] = "reviewed package source"
+		}
+	}
+	if entry == nil {
+		pulled, err := linkWithdrawal(policy, source.address, self.commit)
+		if err != nil {
+			return nil, err
+		}
+		if pulled != nil {
+			review.Notices = append(review.Notices, pulled.Line()+" "+pulled.Advice)
 		}
 	}
 	if options.SetupHosts != nil {
@@ -225,9 +276,10 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 			review.Notices = append(review.Notices, preset.Description+" disabled by "+preset.Key+"="+preset.Value+".")
 		}
 	}
-	for key, value := range options.Env {
-		if expected, required := env[key]; required && expected != value {
-			return nil, ErrProgramImportTree
+	for _, key := range slices.Sorted(maps.Keys(options.Env)) {
+		value := options.Env[key]
+		if expected, required := env[key]; required && expected != value || !settings.validEnv(key, value) {
+			return nil, importEnvRefusal(key)
 		}
 		env[key] = value
 	}
@@ -253,6 +305,8 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 		fields.Licences = append(fields.Licences, &protocol.ImportLicence{Path: folder, Spdx: identifier})
 		if identifier == "none" {
 			review.Notices = append(review.Notices, folder+": No licence: the author hasn't given others the right to use or copy this code. Import only if you have their permission.")
+		} else if terms := self.tree.licenceTerms(folder, source.label()); terms != "" {
+			review.Notices = append(review.Notices, terms)
 		}
 	}
 	if fields.Egress != "none" {
@@ -260,8 +314,11 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 	}
 	review.Notices = append(review.Notices, importReach(fields.Egress))
 	if entry != nil {
-		if len(fields.Licences) != len(entry.Pin.Folders) || entry.verifyCheckout(self, fields) != nil {
+		if len(fields.Licences) != len(entry.Pin.Folders) {
 			return nil, errFeaturedInvalid
+		}
+		if err := entry.verifyCheckout(self, fields); err != nil {
+			return nil, err
 		}
 	}
 	if err := CheckCanonicalActionDetail5(nil, review.Reference.detail()); err != nil {
@@ -276,7 +333,7 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 // Reconstructs the choices from the sealed data instead of trusting a sharer's item labels.
 func (self *ProgramImportReference) options() ProgramImportOptions {
 	fields := self.Fields
-	result := ProgramImportOptions{Name: self.Name, Harness: fields.Harness, Model: fields.Model, Size: fields.Size, SetupHosts: append([]string{}, fields.SetupHosts...), Egress: fields.Egress, RuntimeHosts: slices.Clone(fields.RuntimeHosts), Repo: fields.Repo, IdleStop: fields.IdleStop, BudgetMonth: fields.BudgetMonth, Items: map[string]bool{}, Env: map[string]string{}}
+	result := ProgramImportOptions{Name: self.Name, Harness: fields.Harness, Model: fields.Model, Size: fields.Size, SetupHosts: append([]string{}, fields.SetupHosts...), Egress: fields.Egress, RuntimeHosts: slices.Clone(fields.RuntimeHosts), Repo: fields.Repo, IdleStop: fields.IdleStop, SetupMinutes: fields.SetupMinutes, BudgetMonth: fields.BudgetMonth, Items: map[string]bool{}, Env: map[string]string{}}
 	for _, item := range fields.On {
 		result.Items[item] = true
 	}
@@ -296,6 +353,9 @@ func (self *ProgramSettings) ReviewSharedImport(ctx context.Context, reader Prog
 		return nil, ErrProgramImportShared
 	}
 	checkout, review, err := self.verifyImport(ctx, reader, policy, shared)
+	if unreached := importUnreached(err); unreached != nil {
+		return nil, unreached
+	}
 	if err != nil || checkout == nil {
 		return nil, ErrProgramImportShared
 	}
@@ -317,6 +377,9 @@ func (self *ProgramSettings) verifyImport(ctx context.Context, reader ProgramImp
 	}
 	source.ref = reference.Fields.Ref
 	checkout, err := self.fetchImport(ctx, reader, source, reference.Fields.Commit)
+	if unreached := importUnreached(err); unreached != nil {
+		return nil, nil, unreached
+	}
 	if err != nil || !bytes.Equal(reference.Fields.TreeSha256, checkout.digest[:]) {
 		return nil, nil, ErrProgramImportChanged
 	}
@@ -325,6 +388,10 @@ func (self *ProgramSettings) verifyImport(ctx context.Context, reader ProgramImp
 		return nil, nil, err
 	}
 	review.Reference.Fields.UpdateOf = reference.Fields.UpdateOf
+	if reference.Fields.SetupMinutes == 0 {
+		// signed before the values had a setup's minutes: it is checked as it was signed
+		review.Reference.Fields.SetupMinutes = 0
+	}
 	if !proto.Equal(reference.detail(), review.Reference.detail()) {
 		return nil, nil, ErrProgramImportChanged
 	}

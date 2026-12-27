@@ -4,8 +4,10 @@
 package mcp
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -127,5 +129,84 @@ func TestThreadRecordedSessionToolSource(t *testing.T) {
 	run.runLock.Unlock()
 	if _, ok := env.ingest.threadSource(env.networkId, runId); ok {
 		t.Fatal("ended run accepted")
+	}
+}
+
+// The tools' network with the Harness that thread_file files through.
+type testThreadToolNetwork struct {
+	*fakeMcpToolNetwork
+	harness *sidecar.Harness
+}
+
+// See ingestThreadHost.
+func (self *testThreadToolNetwork) Harness() (*sidecar.Harness, error) {
+	return self.harness, nil
+}
+
+// thread_file tells the store when its session began (THR-14): a thread that was open before then stands as it was, and
+// one found since takes the session's words.
+func TestThreadFileSaysWhenItsSessionBegan(t *testing.T) {
+	env := newIngestTestEnv(t)
+	recordArgs, _ := env.recordArgs(t)
+	record, err := sidecar.OpenSidecarRecord(t.Context(), recordArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := sidecar.NewThreadStore(record, nil, env.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness, err := sidecar.NewHarness(&sidecar.HarnessArgs{Router: struct{ sidecar.InferRouter }{}, Threads: store, Clock: env.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(harness.Close)
+	found := func(branch string) *sidecar.ThreadVersion {
+		now := env.clock.Now().UnixMilli()
+		filing, err := store.File(t.Context(), &sidecar.ThreadFileArgs{Source: sidecar.RecordSourceObserved, Thread: &sidecar.Thread{
+			Id: sidecar.NewId(), Kind: sidecar.ThreadKindWork, What: sidecar.ThreadWhatUnmerged, State: sidecar.ThreadStateOpen,
+			Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceFolder, Folder: env.cwd}, WaitsOn: sidecar.ThreadWaitsOnPerson,
+			Title: branch + " isn't merged", Where: sidecar.ThreadWhere{Repository: env.cwd, Branch: branch}, Found: true,
+			OpenedMillis: now, ActivityMillis: now,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filing.Version
+	}
+
+	before := found("rounding")
+	env.clock.Advance(time.Minute)
+	claude := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	env.writeTranscript("one", "")
+	if err := claude.SessionStart("one", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(time.Minute)
+	since := found("receipts")
+
+	call := env.call(env.server.newSession(claude.RelayHello("builder")))
+	call.Network = &testThreadToolNetwork{fakeMcpToolNetwork: newFakeMcpToolNetwork(env.network), harness: harness}
+	arguments, err := json.Marshal(&mcpThreadFile{Threads: []mcpThreadFiling{
+		{Kind: "work", Title: "mine now", Why: "I saw it", Next: "merge it", Where: &mcpThreadWhere{Repository: env.cwd, Branch: "rounding"}},
+		{Kind: "work", Title: "mine now", Why: "I saw it", Next: "merge it", Where: &mcpThreadWhere{Repository: env.cwd, Branch: "receipts"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := testToolHandle(t, NewDaemonMcpCatalog(env.server, nil), call, sidecar.HarnessToolThreadFile, arguments); err != nil || result.IsError {
+		t.Fatalf("thread_file answered %+v: %v", result, err)
+	}
+	for _, c := range []struct {
+		version *sidecar.ThreadVersion
+		kept    bool
+	}{
+		{version: before, kept: true},
+		{version: since, kept: false},
+	} {
+		held, err := store.Get(t.Context(), c.version.Thread.Id)
+		if err != nil || (held.EntryId == c.version.EntryId) != c.kept || (held.Thread.Title == "mine now") == c.kept {
+			t.Fatalf("%q reads %+v after the session filed the same thing: %v", c.version.Thread.Title, held, err)
+		}
 	}
 }

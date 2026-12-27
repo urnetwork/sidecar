@@ -198,6 +198,90 @@ func TestLongPollExpiredCursorResets(t *testing.T) {
 	}
 }
 
+// When Redis lost the client's keys and the stream made again holds its entries at or below the cursor, a read
+// past the cursor finds nothing, but n is no longer where the cursor left it: a held poll answers the hint that
+// woke it, a poll that starts afterwards one written between the two, each with a reset first and a cursor on
+// the new stream, from which the next hint follows on.
+func TestLongPollStreamMadeAgainBelowItsCursorResets(t *testing.T) {
+	env := newTestLongPollEnv(t, nil)
+	clientId := connect.NewId()
+	for version := uint64(1); version <= 3; version += 1 {
+		env.hint(t, clientId, sidecar.PushTopicTeam, version)
+	}
+	first, err := env.longPoll.Poll(t.Context(), clientId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// within the same millisecond, the keys go and a new stream starts below the last entry given
+	requireRestarted := func(what string, response *protocol.PollResponse, version uint64) {
+		t.Helper()
+		if response.Reset_ == nil || !response.Reset_.Complete || len(response.Reset_.Versions) != 1 ||
+			response.Reset_.Versions[0].Topic != sidecar.PushTopicDns || response.Reset_.Versions[0].Version != version {
+			t.Fatalf("%s: the reset is %v", what, response.Reset_)
+		}
+		if len(response.Hints) != 1 || response.Hints[0].Seq != 1 || response.Hints[0].Version != version {
+			t.Fatalf("%s: the hints are %v", what, response.Hints)
+		}
+	}
+	results := env.startHeldPoll(t, clientId, first.Cursor)
+	env.redis.LoseKeys(pushservice.HintTag(clientId))
+	env.hint(t, clientId, sidecar.PushTopicDns, 9)
+	held := awaitPoll(t, results)
+	requireRestarted("a held poll", held, 9)
+
+	results = env.startHeldPoll(t, clientId, held.Cursor)
+	env.hint(t, clientId, sidecar.PushTopicDns, 10)
+	next := awaitPoll(t, results)
+	if next.Reset_ != nil || len(next.Hints) != 1 || next.Hints[0].Seq != 2 || next.Hints[0].Version != 10 {
+		t.Fatalf("the hint after the reset: %v", next)
+	}
+
+	env.redis.LoseKeys(pushservice.HintTag(clientId))
+	env.hint(t, clientId, sidecar.PushTopicDns, 11)
+	started := make(chan testPollResult, 1)
+	go func() {
+		response, err := env.longPoll.Poll(context.Background(), clientId, next.Cursor)
+		started <- testPollResult{response: response, err: err}
+	}()
+	requireRestarted("a poll that starts afterwards", awaitPoll(t, started), 11)
+}
+
+// A hint written between a read that found nothing and n's read moves n, but its entry follows the cursor: the
+// poll reads again and answers it, with no reset.
+func TestLongPollHintBetweenAnEmptyReadAndNIsNoGap(t *testing.T) {
+	env := newTestLongPollEnv(t, nil)
+	clientId := connect.NewId()
+	env.hint(t, clientId, sidecar.PushTopicTeam, 1)
+	first, err := env.longPoll.Poll(t.Context(), clientId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redis := &testPublisherRedis{FakeRedis: env.redis, calls: make(chan string, 64)}
+	longPoll, err := pushservice.NewLongPoll(t.Context(), redis, env.clock, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(longPoll.Close)
+	hook := func() {
+		if _, err := env.writer.HintClient(context.Background(), clientId, &sidecar.ClientHint{Topic: sidecar.PushTopicTeam, Version: 2}); err != nil {
+			t.Errorf("the hint between the reads: %v", err)
+		}
+	}
+	redis.afterRange.Store(&hook)
+	results := make(chan testPollResult, 1)
+	go func() {
+		response, err := longPoll.Poll(context.Background(), clientId, first.Cursor)
+		results <- testPollResult{response: response, err: err}
+	}()
+	second := awaitPoll(t, results)
+	if second.Reset_ != nil || len(second.Hints) != 1 || second.Hints[0].Seq != 2 || second.Hints[0].Version != 2 {
+		t.Fatalf("the answer is %v", second)
+	}
+	if stats := longPoll.Stats(); stats.ResetCount != 0 {
+		t.Errorf("stats %+v", stats)
+	}
+}
+
 // A reset carries at most 48 versions, complete only when that is all of ver.
 func TestLongPollResetIsOnePart(t *testing.T) {
 	env := newTestLongPollEnv(t, nil)

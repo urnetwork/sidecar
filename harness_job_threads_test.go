@@ -7,6 +7,7 @@ package sidecar
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // A repeated close observation may update a thread, never file a second one.
@@ -39,6 +40,53 @@ func TestHarnessJobAndChildBranchThreads(t *testing.T) {
 	}
 	if jobs != 1 || branches != 1 {
 		t.Fatalf("jobs %d, branches %d", jobs, branches)
+	}
+}
+
+// A job that ends after the deadline's stop hands its result to a run that asks its model nothing more. The result is
+// filed then, once, and its thread closes when a later turn has read it.
+func TestHarnessJobResultAfterTheDeadlineStop(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	turn := func(prompt string) {
+		t.Helper()
+		harnessPromptIdle(t, agent, prompt)
+		log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.router.script(harnessTextCall("Stopped here."))
+	turn("Plan the market in 30 minutes.")
+	world.clock.Advance(31 * time.Minute)
+	id := NewId().String()
+	job := &harnessJob{id: id, agent: agent, call: &HarnessPiToolCall{Id: "long"}, result: &harnessCallResult{text: "The build passed.", keep: true}}
+	agent.jobs.stateLock.Lock()
+	agent.jobs.idJobs = map[string]*harnessJob{id: job}
+	agent.jobs.stateLock.Unlock()
+	job.deliverCompletion()
+	left := harnessThreadTestLeftOpen(t, log.until(t, HarnessEventAgentSettled))
+	if made := len(world.router.made()); made != 1 {
+		t.Fatalf("the stopped run made %d model calls", made)
+	}
+	if len(left) != 1 || left[0].What != "job result" || left[0].Message != id {
+		t.Fatalf("the stopped run left %+v", left)
+	}
+	threadId, err := ParseId(left[0].Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.router.script(harnessTextCall("The build passed, so the market is ready."))
+	turn("Go on.")
+	// a close files what is unread, and the read result is not
+	agent.fileParallelThreads()
+	if now := threadLeftoverTestState(t, store, threadId); now.State != ThreadStateFinished || now.Close.By != ThreadCloserEvidence || now.Close.Text != "the run read the result" {
+		t.Fatalf("the read result's thread is %+v", now)
 	}
 }
 

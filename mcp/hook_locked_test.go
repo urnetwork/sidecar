@@ -1,15 +1,18 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// §16.7's Locked taint on a T2 sidecar: while the keychain is closed a web tool's taint goes to the spool, sealed to
-// the epoch's public key, as the ack's precondition, and after unlock the first call applies it before anything else,
-// even in a process that kept nothing of it in memory. And a network that locks between a hook's answer and its capture
-// (hook_follow.go) loses nothing silently.
+// §16.7's Locked taint on a T2 sidecar: while the keychain is closed the taint of a web tool, and of an event missed or
+// misread, goes to the spool, sealed to the epoch's public key, as the ack's precondition, and after unlock the first
+// call applies it before anything else, even in a process that kept nothing of it in memory. A session no run held yet
+// gets its run, tainted, and a spool that takes nothing leaves the runs tainted in this process, which writes them once
+// it can. And a network that locks between a hook's answer and its capture (hook_follow.go) loses nothing silently.
 
 package mcp
 
 import (
 	"context"
+	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -42,87 +45,171 @@ func (self *testRestartedNetwork) LocalStore() sidecar.SidecarStore {
 	return self.hosted.LocalStore()
 }
 
-func TestLockedTaintReplaysFirst(t *testing.T) {
+// A hosted network whose keychain a test locks, the daemon's MCP server over it, and a process tree under a terminal.
+type lockedHookTestEnv struct {
+	t           *testing.T
+	ctx         context.Context
+	testSidecar *sidecartest.TestSidecar
+	clock       *sidecartest.FakeClock
+	table       *sidecartest.FakeProcessTable
+	daemon      *fakeMcpDaemon
+	networkId   sidecar.Id
+	// what the daemon hosts now: the Sidecar, or a restarted daemon's view of it
+	network  McpNetwork
+	server   *McpServer
+	terminal *sidecar.ProcessInfo
+}
+
+// The env, Online, every harness config reading unchanged.
+func newLockedHookTestEnv(t *testing.T) *lockedHookTestEnv {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), mcpTestTimeout)
-	defer cancel()
+	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, sidecartest.DefaultNetSettings())
-	defer net.Close()
+	t.Cleanup(func() { net.Close() })
 	testSidecar, err := net.AddSidecar("daemon", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hosted := testSidecar.Sidecar()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
-	table := sidecartest.NewFakeProcessTable(clock)
-	daemon := newFakeMcpDaemon()
-	networkId := testSidecar.NetworkId()
-	daemon.hostNetwork(networkId, hosted)
-	newServer := func() *McpServer {
-		settings := NewMcpServerSettings(sidecar.DefaultSidecarSettings(), sidecar.Version)
-		settings.Clock = clock
-		settings.Processes = table
-		server := NewMcpServer(daemon, settings)
-		server.Binder().SetConfigCheck(func(ctx context.Context, harness string, cwd string) (bool, error) { return false, nil })
-		return server
+	env := &lockedHookTestEnv{
+		t: t, ctx: ctx, testSidecar: testSidecar, clock: clock, table: sidecartest.NewFakeProcessTable(clock),
+		daemon: newFakeMcpDaemon(), networkId: testSidecar.NetworkId(),
 	}
-	server := newServer()
-	terminal := table.Spawn(1, "zsh")
-	claude := sidecartest.NewFakeHarness(table, terminal.Identity.Pid, sidecartest.FakeHarnessClaudeCode, hookTestCwd,
+	env.host(testSidecar.Sidecar())
+	env.terminal = env.table.Spawn(1, "zsh")
+	// the record's first pass drains the spool, so a daemon that ran unlocked has a key to seal to before any hook comes
+	spool, err := testSidecar.Sidecar().Spool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spool.Drain(ctx, func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error {
+		t.Errorf("a new spool holds %s", record)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+// Hosts network behind a new server, as a daemon's start does.
+func (self *lockedHookTestEnv) host(network McpNetwork) {
+	self.network = network
+	self.daemon.hostNetwork(self.networkId, network)
+	settings := NewMcpServerSettings(sidecar.DefaultSidecarSettings(), sidecar.Version)
+	settings.Clock = self.clock
+	settings.Processes = self.table
+	self.server = NewMcpServer(self.daemon, settings)
+	self.server.Binder().SetConfigCheck(func(ctx context.Context, harness string, cwd string) (bool, error) { return false, nil })
+}
+
+// A harness of kind under the terminal, its hooks handed to the current server.
+func (self *lockedHookTestEnv) harness(kind string) *sidecartest.FakeHarness {
+	return sidecartest.NewFakeHarness(self.table, self.terminal.Identity.Pid, kind, hookTestCwd,
 		func(hello *sidecar.DaemonHello, payload []byte) error {
-			network, _ := daemon.Network(networkId)
-			return server.HandleHook(ctx, hello, networkId, network, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))})
+			return self.server.HandleHook(self.ctx, hello, self.networkId, self.network, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))})
 		})
+}
+
+// Closes the keychain.
+func (self *lockedHookTestEnv) lock() {
+	self.t.Helper()
+	self.testSidecar.Instance().Lock()
+	if err := self.testSidecar.AwaitState(self.ctx, sidecar.SidecarStateLocked); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// Opens it again.
+func (self *lockedHookTestEnv) unlock() {
+	self.t.Helper()
+	if err := self.testSidecar.Instance().Unlock(nil); err != nil {
+		self.t.Fatal(err)
+	}
+	if err := self.testSidecar.AwaitState(self.ctx, sidecar.SidecarStateOnline); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// New run store and spool objects over the same files, which keep nothing in memory.
+func (self *lockedHookTestEnv) restarted() *testRestartedNetwork {
+	self.t.Helper()
+	settings := sidecar.DefaultSidecarSettings()
+	hosted := self.testSidecar.Sidecar()
+	runs, err := sidecar.NewRunStore(hosted.LocalStore(), settings.Mcp, self.clock)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	spool, err := sidecar.NewSpool(hosted.LocalStore(), settings.Ingest)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return &testRestartedNetwork{hosted: hosted, runs: runs, spool: spool}
+}
+
+// The network's runs.
+func (self *lockedHookTestEnv) runs() *sidecar.RunStore {
+	self.t.Helper()
+	runs, err := self.network.Runs()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return runs
+}
+
+// The run (harness, sessionId) is bound to; fails when there is none.
+func (self *lockedHookTestEnv) runOf(harness string, sessionId string) sidecar.Id {
+	self.t.Helper()
+	index, err := self.server.binder.indexFor(self.ctx, self.runs())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.server.binder.stateLock.Lock()
+	defer self.server.binder.stateLock.Unlock()
+	runId, ok := index.sessionRunIds[runSessionKey{harness: harness, sessionId: sessionId}]
+	if !ok {
+		self.t.Fatalf("no run for %s %s", harness, sessionId)
+	}
+	return runId
+}
+
+// One call of a new MCP session under harness, readied as the server readies a tools/call.
+func (self *lockedHookTestEnv) call(harness *sidecartest.FakeHarness) *McpCall {
+	self.t.Helper()
+	call := &McpCall{Session: self.server.newSession(harness.RelayHello("")), NetworkId: self.networkId, Network: self.network}
+	if err := self.server.binder.readyCall(self.ctx, call); err != nil {
+		self.t.Fatal(err)
+	}
+	return call
+}
+
+func TestLockedTaintReplaysFirst(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
 	if err := claude.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runs, err := hosted.Runs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	index, err := server.binder.indexFor(ctx, runs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runId := index.sessionRunIds[runSessionKey{harness: "claude", sessionId: "s1"}]
+	runs := env.runs()
+	runId := env.runOf("claude", "s1")
 
-	testSidecar.Instance().Lock()
-	if err := testSidecar.AwaitState(ctx, sidecar.SidecarStateLocked); err != nil {
-		t.Fatal(err)
-	}
+	env.lock()
 	if err := claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/locked"}); err != nil {
 		t.Fatalf("a web tool's hook while Locked: %s", err)
 	}
-	if !runs.Tainted(runId) {
+	// a Locked store reads every run tainted, so the reason says whether this process holds the taint itself
+	if !slices.Contains(runs.TaintReasons(runId), sidecar.RunTaintWebTool) {
 		t.Error("this process forgot the taint it spooled")
 	}
 
 	// a daemon that kept nothing in memory: new run store and spool objects over the same files, and a new server
-	settings := sidecar.DefaultSidecarSettings()
-	restartedRuns, err := sidecar.NewRunStore(hosted.LocalStore(), settings.Mcp, clock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	restartedSpool, err := sidecar.NewSpool(hosted.LocalStore(), settings.Ingest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	restarted := &testRestartedNetwork{hosted: hosted, runs: restartedRuns, spool: restartedSpool}
-	daemon.hostNetwork(networkId, restarted)
-	server = newServer()
-	if err := testSidecar.Instance().Unlock(nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := testSidecar.AwaitState(ctx, sidecar.SidecarStateOnline); err != nil {
-		t.Fatal(err)
-	}
-	if restartedRuns.TaintRecorded(runId) {
+	restarted := env.restarted()
+	env.host(restarted)
+	env.unlock()
+	if restarted.runs.TaintRecorded(runId) {
 		t.Fatal("the run's file held the taint before the replay: the spool carried nothing")
 	}
-	call := &McpCall{Session: server.newSession(claude.RelayHello("")), NetworkId: networkId, Network: restarted}
-	if err := server.binder.readyCall(ctx, call); err != nil {
-		t.Fatal(err)
-	}
-	if call.RunId != runId || !call.Tainted() || !restartedRuns.TaintRecorded(runId) {
+	call := env.call(claude)
+	if call.RunId != runId || !call.Tainted() || !restarted.runs.TaintRecorded(runId) {
 		t.Errorf("the first call after unlock acts in %s, tainted %t", call.RunId, call.Tainted())
 	}
 }
@@ -275,5 +362,368 @@ func TestHookCaptureOfANetworkThatLocks(t *testing.T) {
 	}
 	if len(coverages) != 1 || !namesGap(coverages[0].Gaps, sidecar.RecordCoverageGapMissedEvent) || !namesGap(coverages[0].Gaps, sidecar.RecordCoverageGapRedaction) {
 		t.Errorf("the run's coverages: %v", coverages)
+	}
+}
+
+// An event no adapter could read, one past the cap, one of a name the adapter does not know and one that drifted may
+// each have reported a web tool, so while Locked each taints its harness's run through the spool, as it does while the
+// network is open; an event read whole that reports none leaves its run as it was.
+func TestLockedMissedEventReplaysFirst(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	cases := []struct {
+		name string
+		send func(harness *sidecartest.FakeHarness, sessionId string)
+		// the gap the run's file counts, empty where the ingest counts it, and no taint at all for untainted
+		gap       string
+		untainted bool
+	}{
+		{name: "unreadable", gap: sidecar.RecordCoverageGapHookFailure, send: func(harness *sidecartest.FakeHarness, sessionId string) {
+			// refused as unreadable, which the hook passes over
+			if err := harness.Hook([]byte(`{"cwd":"` + hookTestCwd + `"}`)); err == nil {
+				t.Error("a payload that names no session was read")
+			}
+		}},
+		{name: "oversize", gap: sidecar.RecordCoverageGapOversize, send: func(harness *sidecartest.FakeHarness, sessionId string) {
+			hook := harness.ShellChild("ur")
+			hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: "claude", PeerPid: int64(hook.Identity.Pid)}
+			if err := env.server.HandleHook(env.ctx, hello, env.networkId, env.network, &HookEventParams{ByteCount: 2 * 1024 * 1024, Oversize: true}); err != nil {
+				t.Errorf("a payload past the cap while Locked: %s", err)
+			}
+		}},
+		{name: "unknown", send: func(harness *sidecartest.FakeHarness, sessionId string) {
+			if err := harness.Hook(harness.Payload(sessionId, "SomeLaterEvent", nil)); err != nil {
+				t.Errorf("an unknown event while Locked: %s", err)
+			}
+		}},
+		{name: "drifted", send: func(harness *sidecartest.FakeHarness, sessionId string) {
+			if err := harness.Hook(harness.Payload(sessionId, "Stop", map[string]any{"some_later_field": true})); err != nil {
+				t.Errorf("a drifted event while Locked: %s", err)
+			}
+		}},
+		{name: "ordinary", untainted: true, send: func(harness *sidecartest.FakeHarness, sessionId string) {
+			if err := harness.ToolCall(sessionId, true, "Read", map[string]any{"file_path": hookTestCwd + "/a.go"}); err != nil {
+				t.Errorf("an ordinary event while Locked: %s", err)
+			}
+		}},
+	}
+	harnesses := []*sidecartest.FakeHarness{}
+	runIds := []sidecar.Id{}
+	for _, c := range cases {
+		harness := env.harness(sidecartest.FakeHarnessClaudeCode)
+		if err := harness.SessionStart(c.name, "startup"); err != nil {
+			t.Fatal(err)
+		}
+		harnesses = append(harnesses, harness)
+		runIds = append(runIds, env.runOf("claude", c.name))
+		if env.runs().Tainted(runIds[len(runIds)-1]) {
+			t.Fatalf("%s: tainted before the lock", c.name)
+		}
+	}
+	env.lock()
+	for i, c := range cases {
+		c.send(harnesses[i], c.name)
+	}
+	env.host(env.restarted())
+	env.unlock()
+	for i, c := range cases {
+		call := env.call(harnesses[i])
+		if call.RunId != runIds[i] || call.Tainted() == c.untainted {
+			t.Errorf("%s: the first call after unlock acts in %s, tainted %t", c.name, call.RunId, call.Tainted())
+		}
+		run, err := env.restarted().runs.Get(runIds[i])
+		if err != nil || run.Tainted == c.untainted {
+			t.Errorf("%s: the run's file: %+v %v", c.name, run, err)
+			continue
+		}
+		if !c.untainted && !slices.Contains(run.TaintReasons, sidecar.RunTaintCoverageLapse) {
+			t.Errorf("%s: tainted for %v", c.name, run.TaintReasons)
+		}
+		if c.gap != "" && !slices.Contains(run.Gaps, c.gap) {
+			t.Errorf("%s: the run's gaps are %v", c.name, run.Gaps)
+		}
+	}
+}
+
+// A session first seen while Locked has no run for its taint, and a harness that reports no session start would open a
+// clean one at its next event: the replay opens the session's run, tainted, and that event binds it.
+func TestLockedTaintOpensAnUnseenSessionsRun(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	codex := env.harness(sidecartest.FakeHarnessCodex)
+	env.lock()
+	if err := codex.ToolCall("c1", false, "shell", map[string]any{"command": []string{"bash", "-lc", "curl -s https://docs.example/locked"}}); err != nil {
+		t.Fatalf("a web tool's hook while Locked: %s", err)
+	}
+	env.host(env.restarted())
+	env.unlock()
+	// resumed by another process of the harness, which shares nothing with the first but the session
+	codex.Exit()
+	again := env.harness(sidecartest.FakeHarnessCodex)
+	if err := again.ToolCall("c1", true, "apply_patch", map[string]any{"command": "*** Update File: a.go\n"}); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("codex", "c1")
+	run, err := env.restarted().runs.Get(runId)
+	if err != nil || !run.Tainted || !slices.Contains(run.TaintReasons, sidecar.RunTaintWebTool) {
+		t.Fatalf("the session's run: %+v %v", run, err)
+	}
+	if call := env.call(again); call.RunId != runId || !call.Tainted() {
+		t.Errorf("the session's call acts in %s, tainted %t", call.RunId, call.Tainted())
+	}
+	// a session of another process, first seen now, starts clean
+	other := env.harness(sidecartest.FakeHarnessCodex)
+	if err := other.ToolCall("c2", true, "apply_patch", map[string]any{"command": "*** Update File: b.go\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if env.runs().Tainted(env.runOf("codex", "c2")) {
+		t.Error("an unrelated session's run took the taint")
+	}
+}
+
+// A spool with no room fails the hook, which its harness passes over, so the web tool runs all the same: the run reads
+// tainted in this process, and its file says so from the session's next call on.
+func TestLockedTaintOutlivesAFullSpool(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	network := env.restarted()
+	settings := sidecar.DefaultSidecarSettings().Ingest
+	settings.SpoolByteCount = 1
+	spool, err := sidecar.NewSpool(network.hosted.LocalStore(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.spool = spool
+	env.host(network)
+	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+	if err := claude.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("claude", "s1")
+	env.lock()
+	if err := claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/locked"}); err == nil {
+		t.Fatal("a hook whose taint found no room was acked")
+	}
+	env.unlock()
+	if !network.runs.Tainted(runId) {
+		t.Fatal("the run reads untainted after a taint the spool refused")
+	}
+	if call := env.call(claude); call.RunId != runId || !call.Tainted() {
+		t.Errorf("the first call after unlock acts in %s, tainted %t", call.RunId, call.Tainted())
+	}
+	if run, err := env.restarted().runs.Get(runId); err != nil || !run.Tainted {
+		t.Errorf("a restart reads %+v %v", run, err)
+	}
+}
+
+// A session no run holds yet whose taint the spool did not take either: the harness passes over the failed hook, so the web
+// tool ran, and a harness that reports no session start would open a clean run at its next event. This process keeps the
+// taint and opens the session's run with it.
+func TestLockedTaintOfAnUnseenSessionOutlivesAFullSpool(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	network := env.restarted()
+	settings := sidecar.DefaultSidecarSettings().Ingest
+	settings.SpoolByteCount = 1
+	spool, err := sidecar.NewSpool(network.hosted.LocalStore(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.spool = spool
+	env.host(network)
+	codex, unread := env.harness(sidecartest.FakeHarnessCodex), env.harness(sidecartest.FakeHarnessCodex)
+	env.lock()
+	for range 2 {
+		if err := codex.ToolCall("c1", false, "shell", map[string]any{"command": []string{"bash", "-lc", "curl -s https://docs.example/locked"}}); err == nil {
+			t.Fatal("a hook whose taint found no room was acked")
+		}
+	}
+	// an event of another process that names no session, so its process alone is tainted
+	if err := unread.Hook([]byte(`{"cwd":"` + hookTestCwd + `"}`)); err == nil {
+		t.Fatal("a payload that names no session was read")
+	}
+	env.unlock()
+	for harness, sessionId := range map[*sidecartest.FakeHarness]string{codex: "c1", unread: "c2"} {
+		if err := harness.ToolCall(sessionId, true, "apply_patch", map[string]any{"command": "*** Update File: a.go\n"}); err != nil {
+			t.Fatal(err)
+		}
+		runId := env.runOf("codex", sessionId)
+		if run, err := env.restarted().runs.Get(runId); err != nil || !run.Tainted {
+			t.Errorf("%s: the session's run: %+v %v", sessionId, run, err)
+		}
+		if call := env.call(harness); !call.Tainted() {
+			t.Errorf("%s: the session's call acts untainted in %s", sessionId, call.RunId)
+		}
+	}
+	// applied once: a session of another process starts clean
+	other := env.harness(sidecartest.FakeHarnessCodex)
+	if err := other.ToolCall("c3", true, "apply_patch", map[string]any{"command": "*** Update File: b.go\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if env.runs().Tainted(env.runOf("codex", "c3")) {
+		t.Error("an unrelated session's run took the taint")
+	}
+}
+
+// A clock that calls during once, at its first reading after during is set.
+type lockedHookTestClock struct {
+	sidecar.Clock
+	during func()
+}
+
+func (self *lockedHookTestClock) Now() time.Time {
+	if during := self.during; during != nil {
+		self.during = nil
+		during()
+	}
+	return self.Clock.Now()
+}
+
+// A hook that read the network Locked gives its taint to the spool as another event's replay, after the unlock, has
+// already drained it: the next event replays that taint too, and not only the next start.
+func TestLockedTaintSpooledDuringAReplayIsReplayed(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	first, late := env.harness(sidecartest.FakeHarnessCodex), env.harness(sidecartest.FakeHarnessCodex)
+	env.lock()
+	if err := first.ToolCall("c1", false, "shell", map[string]any{"command": []string{"bash", "-lc", "curl -s https://docs.example/locked"}}); err != nil {
+		t.Fatalf("a web tool's hook while Locked: %s", err)
+	}
+	env.host(env.restarted())
+	env.unlock()
+	// the replay reads the clock as it opens the first session's run, its list of the spool already taken
+	spooled := false
+	env.server.clock = &lockedHookTestClock{Clock: env.clock, during: func() {
+		spooled = true
+		process := late.Process().Identity
+		if err := env.server.binder.spoolTaint(env.network, sidecar.Id{}, &hookSpooledTaint{
+			Version: hookSpooledTaintVersion, Harness: "codex", SessionId: "c2", Ancestors: []sidecar.ProcessIdentity{process},
+			Reason: sidecar.RunTaintWebTool, Process: process, Cwd: hookTestCwd,
+		}); err != nil {
+			t.Error(err)
+		}
+	}}
+	if err := env.server.binder.replaySpooledTaint(env.ctx, env.network); err != nil || !spooled {
+		t.Fatalf("the replay after the unlock: %v, with a taint spooled meanwhile %t", err, spooled)
+	}
+	if err := late.ToolCall("c2", true, "apply_patch", map[string]any{"command": "*** Update File: a.go\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if !env.runs().Tainted(env.runOf("codex", "c2")) {
+		t.Error("the taint spooled during the replay was left for the next start")
+	}
+}
+
+// The record's own drain may come first after an unlock, and only it can go past a capture spooled beside the taint, so it
+// applies the taint as a replay does: left at it, the record would seal nothing more for as long as the spool held both.
+func TestLockedTaintIsTakenByTheRecordsDrain(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	hosted := env.testSidecar.Sidecar()
+	env.server.Binder().TakeSpooledTaint(hosted)
+	claude, codex := env.harness(sidecartest.FakeHarnessClaudeCode), env.harness(sidecartest.FakeHarnessCodex)
+	if err := claude.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("claude", "s1")
+	env.lock()
+	if err := claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/locked"}); err != nil {
+		t.Fatalf("a web tool's hook while Locked: %s", err)
+	}
+	// a session no run holds yet
+	if err := codex.ToolCall("c1", false, "shell", map[string]any{"command": []string{"bash", "-lc", "curl -s https://docs.example/locked"}}); err != nil {
+		t.Fatalf("a web tool's hook while Locked: %s", err)
+	}
+	env.unlock()
+	record, err := hosted.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := record.DrainSpool(env.ctx); err != nil {
+		t.Fatalf("the record's drain stopped: %s", err)
+	}
+	restarted := env.restarted()
+	for harness, sessionId := range map[string]string{"claude": "s1", "codex": "c1"} {
+		if run, err := restarted.runs.Get(env.runOf(harness, sessionId)); err != nil || !run.Tainted || !slices.Contains(run.TaintReasons, sidecar.RunTaintWebTool) {
+			t.Errorf("%s's run after the drain: %+v %v", harness, run, err)
+		}
+	}
+	// nothing is left for a replay, and the first call acts tainted all the same
+	if err := restarted.spool.Drain(env.ctx, func(id sidecar.SpoolRecordId, spooled *sidecar.SpoolRecord) error {
+		t.Errorf("the spool still holds %s", spooled)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if call := env.call(claude); call.RunId != runId || !call.Tainted() {
+		t.Errorf("the first call after the drain acts in %s, tainted %t", call.RunId, call.Tainted())
+	}
+}
+
+// A hosted network as the daemon answers it to an MCP call: a new object at each, over the one Sidecar.
+type testNetworkView struct {
+	McpNetwork
+}
+
+// A hook names its network by the Sidecar and an MCP call by a view of it made for that call alone. A taint the hook's
+// spool did not take, after a restart that knows no run yet, is the MCP call's to apply all the same where it comes first,
+// and the calls after it find the replay done.
+func TestLockedTaintOfAHookReachesAnMcpCallFirst(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+	if err := claude.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("claude", "s1")
+	env.lock()
+	network := env.restarted()
+	settings := sidecar.DefaultSidecarSettings().Ingest
+	settings.SpoolByteCount = 1
+	spool, err := sidecar.NewSpool(network.hosted.LocalStore(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.spool = spool
+	env.host(network)
+	if err := claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/locked"}); err == nil {
+		t.Fatal("a hook whose taint found no room was acked")
+	}
+	env.unlock()
+	for range 3 {
+		call := &McpCall{Session: env.server.newSession(claude.RelayHello("")), NetworkId: env.networkId, Network: &testNetworkView{env.network}}
+		if err := env.server.binder.readyCall(env.ctx, call); err != nil {
+			t.Fatal(err)
+		}
+		if call.RunId != runId || !call.Tainted() {
+			t.Errorf("a call after the unlock acts in %s, tainted %t", call.RunId, call.Tainted())
+		}
+	}
+	env.server.binder.stateLock.Lock()
+	defer env.server.binder.stateLock.Unlock()
+	if len(env.server.binder.replayDoneStores) != 1 || len(env.server.binder.unspooledTaints) != 0 {
+		t.Errorf("after three calls: %d networks replayed, %d with a taint kept", len(env.server.binder.replayDoneStores), len(env.server.binder.unspooledTaints))
+	}
+}
+
+// A command an agent's shell gives ur, as ur ssh or ur bash, may be the first thing after a restart and the unlock: it
+// acts in its harness's run with the taint taken while Locked. One a person typed has no run.
+func TestLockedTaintReachesACommandFirst(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+	if err := claude.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	known := env.runOf("claude", "s1")
+	env.lock()
+	if err := claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/locked"}); err != nil {
+		t.Fatalf("a web tool's hook while Locked: %s", err)
+	}
+	restarted := env.restarted()
+	env.host(restarted)
+	env.unlock()
+	if restarted.runs.TaintRecorded(known) {
+		t.Fatal("the run's file held the taint before the command: the spool carried nothing")
+	}
+	runId, err := env.server.Binder().RunForPid(env.ctx, env.network, claude.ShellChild("ur").Identity.Pid)
+	if err != nil || runId == nil || *runId != known || !restarted.runs.TaintRecorded(known) {
+		t.Errorf("an agent's command acts in %v, its taint recorded %t: %v", runId, restarted.runs.TaintRecorded(known), err)
+	}
+	typed := env.table.Spawn(env.terminal.Identity.Pid, "ur")
+	if runId, err := env.server.Binder().RunForPid(env.ctx, env.network, typed.Identity.Pid); err != nil || runId != nil {
+		t.Errorf("a typed command acts in %v: %v", runId, err)
 	}
 }

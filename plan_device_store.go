@@ -288,6 +288,11 @@ func (self *planDeviceRepos) versionlessAdmitted() bool {
 	return true
 }
 
+// See connectionRepos: a file on this device waits for no network.
+func (self *planDeviceRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
+	return true, nil
+}
+
 // repoId as the seal's host states it; nil for none.
 func (self *planDeviceRepos) repo(repoId Id) (*deviceSealRepo, error) {
 	self.stateLock.Lock()

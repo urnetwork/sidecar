@@ -104,13 +104,17 @@ func mcpSearchOfNetwork(call *McpCall) (McpSearch, error) {
 var (
 	errMcpSearchUnavailable = NewMcpError(McpCodeUnavailable, "this daemon runs no search engine for the network yet: run ur search status in your own terminal", true)
 	errMcpSearchArguments   = NewMcpError(McpCodeInvalidArguments, "search takes a query or filters, and scope, group_by, sort, verify, untrusted, limit and wait_ms within their ranges", false)
+	errMcpSearchTooLong     = NewMcpError(McpCodeInvalidArguments, "a query is at most 512 bytes and 16 terms: send a shorter one", false)
+	errMcpSearchPattern     = NewMcpError(McpCodeInvalidArguments, "the query does not parse as a regex: correct it, or leave regex out to search for its words", false)
+	errMcpSearchLiteral     = NewMcpError(McpCodeInvalidArguments, "the index cannot narrow this regex: "+sidecar.ErrSearchRegexLiteral.Error(), false)
 	errMcpSearchUnbuilt     = NewMcpError(McpCodeInvalidArguments, "all-network scope requires a host-wide search session", false)
 	errMcpSearchBusy        = NewMcpError(McpCodeRateLimited, "this session's searches are busy: try again shortly", true)
 	errMcpSearchCursor      = NewMcpError(McpCodeInvalidArguments, "the cursor is not one this session holds", false)
 	errMcpSearchExpired     = NewMcpError(McpCodeFailedPrecondition, "cursor_expired: the search ended (an erasure, a drop or a lost read in its scope, or idle past its time); search again", false)
 )
 
-// A sidecar error as the tools answer it, by constant text.
+// A sidecar error as the tools answer it, by constant text; one that is not search's own is told as any tool's is
+// (mcpWireError).
 func mcpSearchError(err error) error {
 	var mcpError *McpError
 	switch {
@@ -124,6 +128,12 @@ func mcpSearchError(err error) error {
 		return errMcpSearchUnbuilt
 	case errors.Is(err, sidecar.ErrSearchToolArguments), errors.Is(err, sidecar.ErrSearchRequest), errors.Is(err, sidecar.ErrSearchToolInclude):
 		return errMcpSearchArguments
+	case errors.Is(err, sidecar.ErrSearchQueryTooLong):
+		return errMcpSearchTooLong
+	case errors.Is(err, sidecar.ErrSearchRegexPattern):
+		return errMcpSearchPattern
+	case errors.Is(err, sidecar.ErrSearchRegexLiteral):
+		return errMcpSearchLiteral
 	case errors.Is(err, sidecar.ErrSearchBusy):
 		return errMcpSearchBusy
 	case errors.Is(err, sidecar.ErrSearchCursorInvalid):
@@ -131,7 +141,7 @@ func mcpSearchError(err error) error {
 	case errors.Is(err, sidecar.ErrSearchCursorExpired):
 		return errMcpSearchExpired
 	}
-	return errMcpFailed
+	return err
 }
 
 // Takes one of the call's session's searches (McpSession.AdmitSearch) within the call's wait_ms, its default where
@@ -184,6 +194,8 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 		Taint:       result.Untrusted,
 		Fence:       result.Fence,
 		Secret:      matcher.Matches,
+		// mcpRunTool refuses a result that any of holds a secret
+		ScreenedWhole: true,
 		// Each hit passes the same path guard as an EVS read, including mailbox vaults and approved recipients.
 		Admit: func(repoId sidecar.Id, path string) bool {
 			target := mcpEvsTarget(call, repoId, McpRepoSearch, path)

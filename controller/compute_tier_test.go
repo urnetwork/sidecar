@@ -59,9 +59,20 @@ func TestComputeTierRowMovesOnlyForward(t *testing.T) {
 		"a downgrade at the renewal": {row(pro, stripe, "sub_a", start, end, active),
 			change(sidecar.ComputeTierMini, stripe, "sub_a", end, end.AddDate(0, 1, 0), active),
 			row(mini, stripe, "sub_a", end, end.AddDate(0, 1, 0), active)},
-		"a billing retry":         {current, stateOnly(stripe, "sub_a", retry), row(mini, stripe, "sub_a", start, end, retry)},
-		"auto-renew turned off":   {current, change(sidecar.ComputeTierMini, stripe, "sub_a", start, end, ending), row(mini, stripe, "sub_a", start, end, ending)},
-		"the same state again":    {current, stateOnly(stripe, "sub_a", active), nil},
+		"a billing retry":               {current, stateOnly(stripe, "sub_a", retry), row(mini, stripe, "sub_a", start, end, retry)},
+		"auto-renew turned off":         {current, change(sidecar.ComputeTierMini, stripe, "sub_a", start, end, ending), row(mini, stripe, "sub_a", start, end, ending)},
+		"the same state again":          {current, stateOnly(stripe, "sub_a", active), nil},
+		"cancelled at the period's end": {current, stateOnly(stripe, "sub_a", ending), row(mini, stripe, "sub_a", start, end, ending)},
+		"kept after all":                {row(mini, stripe, "sub_a", start, end, ending), stateOnly(stripe, "sub_a", active), row(mini, stripe, "sub_a", start, end, active)},
+		"an upgrade while it ends": {row(mini, stripe, "sub_a", start, end, ending),
+			change(sidecar.ComputeTierPro, stripe, "sub_a", upgraded, end, active),
+			row(pro, stripe, "sub_a", start, end, ending)},
+		"a period paid after its cancellation": {row(mini, stripe, "sub_a", start, end, ending),
+			change(sidecar.ComputeTierMini, stripe, "sub_a", end, end.AddDate(0, 1, 0), active),
+			row(mini, stripe, "sub_a", end, end.AddDate(0, 1, 0), ending)},
+		"a store's renewal turned on again": {row(mini, apple, "1000", start, end, ending),
+			change(sidecar.ComputeTierMini, apple, "1000", start, end, active),
+			row(mini, apple, "1000", start, end, active)},
 		"a retry of another plan": {current, stateOnly(apple, "1000", retry), nil},
 		"an ended tier's state":   {row(mini, stripe, "sub_a", start, end, ended), stateOnly(stripe, "sub_a", active), nil},
 		"an ended period's grant replayed": {row(mini, stripe, "sub_a", start, end, ended),
@@ -89,6 +100,66 @@ func TestComputeTierRowMovesOnlyForward(t *testing.T) {
 			if err := next.Check(); err != nil {
 				t.Errorf("%s: wrote a row §48.17 refuses: %v", name, err)
 			}
+		}
+	}
+}
+
+// A store's subscription keeps the device that first reported it through its renewals and upgrades (§48.6); another
+// subscription starts with none.
+func TestComputeTierKeepsTheStoresDevice(t *testing.T) {
+	networkId, phoneId := sidecar.NewId(), sidecar.NewId()
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, 0)
+	current := &model.ComputeTier{NetworkId: networkId, Tier: model.ComputeTierLevelMini, Market: model.ComputeMarketAppStore, MarketRef: "1000",
+		PeriodStart: start, PeriodEnd: end, State: model.ComputeTierStateActive, StoreSidecarId: &phoneId}
+	for name, c := range map[string]struct {
+		change *ComputeTierChange
+		kept   bool
+	}{
+		"a renewal": {change: &ComputeTierChange{NetworkId: networkId, Tier: sidecar.ComputeTierMini, Market: model.ComputeMarketAppStore, MarketRef: "1000",
+			PeriodStart: end, PeriodEnd: end.AddDate(0, 1, 0), State: model.ComputeTierStateActive}, kept: true},
+		"an upgrade": {change: &ComputeTierChange{NetworkId: networkId, Tier: sidecar.ComputeTierPro, Market: model.ComputeMarketAppStore, MarketRef: "1000",
+			PeriodStart: start, PeriodEnd: end, State: model.ComputeTierStateActive}, kept: true},
+		"a billing retry": {change: &ComputeTierChange{NetworkId: networkId, Market: model.ComputeMarketAppStore, MarketRef: "1000",
+			State: model.ComputeTierStateRetry}, kept: true},
+		"another subscription": {change: &ComputeTierChange{NetworkId: networkId, Tier: sidecar.ComputeTierPro, Market: model.ComputeMarketGooglePlay, MarketRef: "token-b",
+			PeriodStart: start, PeriodEnd: end, State: model.ComputeTierStateActive}},
+	} {
+		next := computeTierNext(current, c.change)
+		if next == nil || (next.StoreSidecarId != nil) != c.kept || (c.kept && *next.StoreSidecarId != phoneId) || next.Check() != nil {
+			t.Errorf("%s: wrote %+v", name, next)
+		}
+	}
+	stripe := *current
+	stripe.Market = model.ComputeMarketStripe
+	if stripe.Check() == nil {
+		t.Error("a Stripe tier with a store's device passed")
+	}
+}
+
+// A paid month takes the network's tier where it is the plan's own or no plan renews, and never from another plan.
+func TestComputePaidPeriodTakesTheTierOfItsOwnPlan(t *testing.T) {
+	stripeRef, storeRef := "sub_a", "1000"
+	stripePlan := func(enabled bool) *model.ComputeAutoRenew {
+		return &model.ComputeAutoRenew{Enabled: enabled, Market: model.ComputeMarketStripe, StripeSubscriptionId: &stripeRef}
+	}
+	storePlan := &model.ComputeAutoRenew{Enabled: true, Market: model.ComputeMarketAppStore, StoreRef: &storeRef}
+	for name, c := range map[string]struct {
+		monthly *model.ComputeAutoRenew
+		market  model.ComputeMarket
+		ref     string
+		want    bool
+	}{
+		"no plan yet":                      {nil, model.ComputeMarketAppStore, "1000", true},
+		"the App Store plan's own month":   {storePlan, model.ComputeMarketAppStore, "1000", true},
+		"another App Store subscription's": {storePlan, model.ComputeMarketAppStore, "2000", false},
+		"Stripe's beside an App Store one": {storePlan, model.ComputeMarketStripe, "sub_a", false},
+		"the Stripe plan's own month":      {stripePlan(true), model.ComputeMarketStripe, "sub_a", true},
+		"a store's beside a Stripe one":    {stripePlan(true), model.ComputeMarketAppStore, "1000", false},
+		"a store's after a Stripe one":     {stripePlan(false), model.ComputeMarketAppStore, "1000", true},
+	} {
+		if got := computeMonthlyLeavesTier(c.monthly, &ComputeTierChange{Market: c.market, MarketRef: c.ref}); got != c.want {
+			t.Errorf("%s: takes the tier %t, want %t", name, got, c.want)
 		}
 	}
 }

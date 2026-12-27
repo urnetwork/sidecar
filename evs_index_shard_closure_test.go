@@ -7,7 +7,6 @@ package sidecar
 import (
 	"bytes"
 	"errors"
-	"math/rand"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -16,7 +15,7 @@ import (
 // Shards near their cap: the largest a builder writes pads within 1 MiB, past the cap it answers errIndexShardFull,
 // and a 1 MiB file in one record of one padded segment fits one ?closure=1 upload (§11.12's 1,088 KiB).
 func TestFullShardFitsOneClosureUpload(t *testing.T) {
-	random := rand.New(rand.NewSource(9))
+	random := testIndexRandom(9)
 	documents := []*indexShardDocument{}
 	for index := range 120 {
 		documents = append(documents, testShardDocument("full", index, indexDocFile, testRandomKeys(random, 2000, 0, indexKeyMax+1)))

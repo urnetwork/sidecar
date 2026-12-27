@@ -276,6 +276,25 @@ type testWebSearchBroker struct {
 	reports  []*protocol.SearchOutcomes
 	// the nonces the signer issued, which it refuses again under another request
 	nonces map[string]string
+	// how often it was asked whether it takes the device's searches, what it answers, nil for yes, and how many of its
+	// next answers are lost
+	admissionChecks    int
+	admissionRefusal   *sidecar.ComputeServiceError
+	admissionLoseCount int
+}
+
+func (self *testWebSearchBroker) CheckAdmission(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.admissionChecks += 1
+	if 0 < self.admissionLoseCount {
+		self.admissionLoseCount -= 1
+		return errors.New("planted: the broker's answer was lost")
+	}
+	if self.admissionRefusal != nil {
+		return self.admissionRefusal
+	}
+	return nil
 }
 
 func (self *testWebSearchBroker) Authorize(ctx context.Context, request *protocol.ComputeSearchAuthorizeRequest) (*protocol.ComputeSearchAuthorizeResponse, error) {
@@ -464,7 +483,8 @@ type testWebSearchBudget struct {
 	agents    []*sidecar.Id
 }
 
-func (self *testWebSearchBudget) Hold(ctx context.Context, holdId sidecar.Id, agentId *sidecar.Id, priceNanoUsd int64) error {
+// Holds the price, or refuses as the test set.
+func (self *testWebSearchBudget) Hold(ctx context.Context, holdId sidecar.Id, agentId *sidecar.Id, runBudgets []*sidecar.ComputeBudget, priceNanoUsd int64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.refuse != nil {
@@ -913,6 +933,130 @@ func TestWebSearchClientBrokerRefusals(t *testing.T) {
 	received := world.broker.received(t)
 	if len(received) != 2 || received[0].CatalogVersion != 7 || received[1].CatalogVersion != 8 || world.policy.refreshes != 1 {
 		t.Fatalf("catalog_stale: %d requests, refreshed %d", len(received), world.policy.refreshes)
+	}
+}
+
+// A search refused for its money names what ran out: the balance, or whose budget and for how long.
+func TestWebSearchClientNamesWhatRanOut(t *testing.T) {
+	for _, refused := range []struct {
+		refusal *sidecar.ComputeServiceError
+		message string
+	}{
+		{&sidecar.ComputeServiceError{Reason: "balance"}, "the compute balance ran out"},
+		{&sidecar.ComputeServiceError{Reason: "budget", Budget: "agent", Period: "day"}, "the agent budget for the day ran out"},
+		{&sidecar.ComputeServiceError{Reason: "held"}, "the broker refused the authorization: held"},
+		{&sidecar.ComputeServiceError{}, "the broker refused the authorization"},
+	} {
+		world := newTestWebSearchWorld(t, nil)
+		refused.refusal.Route, refused.refusal.Status, refused.refusal.Code = "POST /v1/search/authorize", http.StatusTooManyRequests, "insufficient_quota"
+		world.broker.refusal = refused.refusal
+		_, err := world.client.Search(context.Background(), testWebSearchQuery())
+		if err == nil || err.Error() != "web search: insufficient_quota: "+refused.message {
+			t.Errorf("a refusal for %q reads %v", refused.refusal.Reason, err)
+		}
+	}
+}
+
+// A search the broker refuses until the terms' clause is accepted names the clause and who accepts it with what, having
+// asked the gateway its price unpaid; another switch that is off keeps the broker's plain words.
+func TestWebSearchClientNamesTheClause(t *testing.T) {
+	for reason, message := range map[string]string{
+		sidecar.WebSearchOffReasonClause: "the network has not accepted the compute terms' web search clause; an Owner or Admin accepts it with ur compute terms accept",
+		"policy":                         "the broker refused the authorization",
+	} {
+		world := newTestWebSearchWorld(t, nil)
+		world.broker.refusal = &sidecar.ComputeServiceError{Route: "POST /v1/search/authorize", Status: http.StatusForbidden, Code: "search_off", Reason: reason}
+		_, err := world.client.Search(context.Background(), testWebSearchQuery())
+		var refusal *sidecar.ComputeServiceError
+		if err == nil || err.Error() != "web search: search_off: "+message || !errors.As(err, &refusal) || refusal.Reason != reason {
+			t.Errorf("a search off for %q reads %v", reason, err)
+		}
+		if requests := world.parallel.Requests(); len(requests) != 1 || len(testWebSearchPaid(requests)) != 0 {
+			t.Errorf("a search off for %q sent %d requests", reason, len(requests))
+		}
+	}
+}
+
+// The unpaid question for a search's price carries the query, so a broker that takes none of this device's searches is
+// asked first: its refusal, the clause among them, ends the search before egress, with nothing sent and the hold
+// released, and the next search asks again.
+func TestWebSearchClientAsksTheBrokerBeforeTheQueryLeaves(t *testing.T) {
+	for _, c := range []struct {
+		refusal *sidecar.ComputeServiceError
+		message string
+	}{
+		{&sidecar.ComputeServiceError{Status: http.StatusForbidden, Code: "search_off", Reason: sidecar.WebSearchOffReasonClause},
+			"web search: search_off: the network has not accepted the compute terms' web search clause; an Owner or Admin accepts it with ur compute terms accept"},
+		{&sidecar.ComputeServiceError{Status: http.StatusForbidden, Code: "search_off", Reason: "policy"}, "web search: search_off: the broker refused the authorization"},
+		{&sidecar.ComputeServiceError{Status: http.StatusServiceUnavailable, Code: sidecar.ComputeRefusalPaused, RetryAfter: 15 * time.Minute},
+			"web search: paused: Paid search is paused. Continue without web search."},
+	} {
+		world := newTestWebSearchWorld(t, nil)
+		c.refusal.Route = "GET /v1/search/admission"
+		world.broker.admissionRefusal = c.refusal
+		_, err := world.client.Search(t.Context(), testWebSearchQuery())
+		var refusal *sidecar.ComputeServiceError
+		if err == nil || err.Error() != c.message || !errors.Is(err, sidecar.ErrWebSearchNotSent) || !errors.As(err, &refusal) || refusal != c.refusal {
+			t.Errorf("%s %s reads %v", c.refusal.Code, c.refusal.Reason, err)
+		}
+		if len(world.dialer.asked) != 0 || len(world.parallel.Requests()) != 0 || world.broker.requestCount() != 0 || world.budget.released != 1 || len(world.budget.holds) != 0 {
+			t.Errorf("%s %s: %d sessions, %d requests and %d authorizations, the hold released %d times", c.refusal.Code, c.refusal.Reason,
+				len(world.dialer.asked), len(world.parallel.Requests()), world.broker.requestCount(), world.budget.released)
+		}
+		// accepted, the next search asks again and runs
+		world.broker.admissionRefusal = nil
+		if _, err := world.client.Search(t.Context(), testWebSearchQuery()); err != nil || world.broker.admissionChecks != 2 {
+			t.Errorf("%s %s: the search after it ended %v over %d checks", c.refusal.Code, c.refusal.Reason, err, world.broker.admissionChecks)
+		}
+	}
+}
+
+// The broker's yes stands for its time and no longer, and ends with an authorization the broker refuses for the network.
+func TestWebSearchClientAsksTheBrokerAgain(t *testing.T) {
+	world := newTestWebSearchWorld(t, nil)
+	search := func(phase string, code string, checks int) {
+		t.Helper()
+		if _, err := world.client.Search(t.Context(), testWebSearchQuery()); sidecar.WebSearchErrorCode(err) != code || code == "" && err != nil {
+			t.Fatalf("%s: %v, want code %q", phase, err, code)
+		}
+		if world.broker.admissionChecks != checks {
+			t.Fatalf("%s: the broker was asked %d times, want %d", phase, world.broker.admissionChecks, checks)
+		}
+	}
+	search("the first search", "", 1)
+	world.clock.Advance(world.settings.AdmissionCheckRetention - time.Second)
+	search("within the yes", "", 1)
+	world.clock.Advance(time.Second)
+	search("past the yes", "", 2)
+	checks := 2
+	for _, code := range []string{sidecar.WebSearchCodeSearchOff, sidecar.WebSearchCodePayeeRefused, sidecar.WebSearchCodePaused} {
+		world.broker.refusals = []*sidecar.ComputeServiceError{{Route: "POST /v1/search/authorize", Status: http.StatusForbidden, Code: code}}
+		search("refused "+code, code, checks)
+		checks += 1
+		search("after "+code, "", checks)
+	}
+	world.broker.refusals = []*sidecar.ComputeServiceError{{Route: "POST /v1/search/authorize", Status: http.StatusTooManyRequests, Code: sidecar.WebSearchCodeRateLimited}}
+	search("over a rate", sidecar.WebSearchCodeRateLimited, checks)
+	search("after a rate", "", checks)
+}
+
+// A lost answer is asked for again; a broker that answers none leaves the search capacity, its query unsent.
+func TestWebSearchClientSendsNothingPastASilentBroker(t *testing.T) {
+	world := newTestWebSearchWorld(t, nil)
+	world.broker.admissionLoseCount = world.settings.BrokerRetryCount
+	if _, err := world.client.Search(t.Context(), testWebSearchQuery()); err != nil || world.broker.admissionChecks != world.settings.BrokerRetryCount+1 {
+		t.Fatalf("a broker whose last answer came: %v after %d checks", err, world.broker.admissionChecks)
+	}
+
+	world = newTestWebSearchWorld(t, nil)
+	world.broker.admissionLoseCount = world.settings.BrokerRetryCount + 2
+	_, err := world.client.Search(t.Context(), testWebSearchQuery())
+	if sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeCapacity || !errors.Is(err, sidecar.ErrWebSearchNotSent) {
+		t.Fatalf("a broker that never answers: %v", err)
+	}
+	if world.broker.admissionChecks != world.settings.BrokerRetryCount+1 || len(world.dialer.asked) != 0 || len(world.parallel.Requests()) != 0 || world.budget.released != 1 {
+		t.Fatalf("asked %d times, %d sessions, %d requests, the hold released %d times",
+			world.broker.admissionChecks, len(world.dialer.asked), len(world.parallel.Requests()), world.budget.released)
 	}
 }
 

@@ -180,7 +180,8 @@ func TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip(t *testing.T) {
 	}
 
 	// a release that lists the image's registers admits it, labeled A1 as the policy's line is, only by those very
-	// registers; no tool of ours writes them yet
+	// registers; no release of ours carries them yet
+	world.profile.PayloadRootSha256 = strings.Repeat("7", 64)
 	for _, listed := range []struct {
 		label    string
 		rtmr2    string
@@ -189,9 +190,9 @@ func TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip(t *testing.T) {
 		{label: "the registers", rtmr2: hex.EncodeToString(world.body.rtmrs[2][:]), admitted: true},
 		{label: "another image's RTMR2", rtmr2: strings.Repeat("66", 48)},
 	} {
-		listing := newTestCloudRelease(t, testCloudReleaseManifestWith(t, testCloudReleaseVersion, strings.Repeat("55", 48), &CloudReleaseTdxRegisters{
-			Rtmr1: hex.EncodeToString(world.body.rtmrs[1][:]), Rtmr2: listed.rtmr2,
-		}))
+		listing, measured := newTestCloudRelease(t, testCloudReleaseManifestText(strings.Repeat("55", 48))), *world.profile
+		measured.Rtmr2 = listed.rtmr2
+		listing.signWith(t, listing.files.Manifest, testCloudReleaseMeasurements(t, testCloudReleaseVersion, &measured, "c3-standard-4", 4))
 		args.Release, args.ReleaseKeys = listing.files, listing.keys
 		verified, err := VerifyCloudEnclaveEvidence(context.Background(), args)
 		switch {

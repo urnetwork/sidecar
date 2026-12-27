@@ -40,6 +40,11 @@ func TestFileLinkMentionsAndCalls(t *testing.T) {
 	if err := RecordBodyValidate(RecordKindToolCall, call); err != nil {
 		t.Fatal(err)
 	}
+	failed := &protocol.ToolCallBody{ToolName: "edit", Input: []byte(`{"path":"a/tax.md","command":"cat a/report.md"}`), Paths: []string{"a/tax.md"}, ExitCode: 1}
+	names.LinkToolCall(failed)
+	if len(failed.Links) != 1 || failed.Links[0].Kind != 1 || failed.Links[0].Path != "a/report.md" {
+		t.Fatalf("links of a call that failed %v", failed.Links)
+	}
 	call.Links[0].Sha256 = []byte("not a digest")
 	if err := RecordBodyValidate(RecordKindToolCall, call); err == nil {
 		t.Fatal("short digest accepted")

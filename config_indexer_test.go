@@ -507,6 +507,30 @@ func TestSearchIndexersForAnOwnerBoundRepoNeedsItsOwnersDevice(t *testing.T) {
 	net.everyReaderAgrees()
 }
 
+// A config writer's standing RepoRevoke ends a share for the indexers as it does for the store: the auditor's laptop,
+// which a share of Dana's vault with its member had the vault's indexer answer, still reads the vault by the audit
+// block and is answered by none, while the member's other device is answered on.
+func TestSearchIndexersLeaveOutARevokedShare(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	net := team.net
+	net.mustPost(team.danaLaptop, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{Header: net.header(), RepoId: team.danaVault.Bytes(), Subject: team.auditor.Bytes()})
+	testConfigExpectSearchIndexers(t, net, "a share of the auditor's member", team.auditorLaptop, team.danaVault, testConfigSearchServices, team.danaNas)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{
+		Header: net.header(), RepoId: team.danaVault.Bytes(), Subject: team.auditorLaptop.sidecarId.Bytes(),
+	})
+	team.mustRead(team.danaVault, team.auditorLaptop, team.auditorNas)
+	testConfigExpectSearchIndexers(t, net, "the revoked laptop", team.auditorLaptop, team.danaVault, testConfigSearchServices)
+	testConfigExpectSearchIndexers(t, net, "the member's other device", team.auditorNas, team.danaVault, testConfigSearchServices, team.danaNas)
+
+	// the owner's own share with the laptop lifts the revoke
+	net.mustPost(team.danaLaptop, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{
+		Header: net.header(), RepoId: team.danaVault.Bytes(), Subject: team.auditorLaptop.sidecarId.Bytes(),
+	})
+	testConfigExpectSearchIndexers(t, net, "the laptop shared with again", team.auditorLaptop, team.danaVault, testConfigSearchServices, team.danaNas)
+	net.everyReaderAgrees()
+}
+
 // E1 and E3: an indexer an active Suspend names serves nothing and is in no listing until its Unsuspend, a suspended
 // searcher is answered by none, an ephemeral searcher by none though it reads the repo and its member has an indexer,
 // and a tagged indexer past its not_after drops out.
@@ -735,6 +759,31 @@ func TestIndexerStoreAsksTheOwnersConsentOnlyFromTheFeatureOn(t *testing.T) {
 	net.everyVerifierAgrees()
 }
 
+// A revocation ends the store indexer's service and leaves the store on its disk, until another device's designation
+// says that it moved.
+func TestIndexerKeepsTheStorePastItsRevocation(t *testing.T) {
+	net := newTestConfigNet(t)
+	holder, next := net.device("holder", net.ownerMemberId), net.device("next", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	net.admitDevice(net.owner, next, 0)
+	keeps := func(what string, device testConfigDevice, want bool) {
+		t.Helper()
+		if net.log.State().keepsStore(device.sidecarId) != want {
+			t.Errorf("%s, the holder keeps the store: %t, or the next one: %t", what, net.log.State().keepsStore(holder.sidecarId), net.log.State().keepsStore(next.sidecarId))
+		}
+	}
+	keeps("before any designation", holder, false)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	keeps("designated", holder, true)
+	keeps("designated", next, false)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(holder, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	keeps("revoked", holder, true)
+	keeps("revoked", next, false)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(next))
+	keeps("moved", holder, false)
+	keeps("moved", next, true)
+}
+
 // IndexerSet.store naming an enclave (FS-142's reader clause): the indexer enclave's admission holds the store only with
 // bit 4, an agents' enclave's never, and a store designation by enclave_id is refused.
 func TestIndexerStoreNamesAnEnclaveOnlyWithPersistentDisk(t *testing.T) {
@@ -761,4 +810,36 @@ func TestIndexerStoreNamesAnEnclaveOnlyWithPersistentDisk(t *testing.T) {
 		t.Errorf("the enclave's store: %+v, %v", store, ok)
 	}
 	net.everyVerifierAgrees()
+}
+
+// The device a store hands itself out to whole (§11.12's store row): an Owner's own consented device while it stands,
+// and no other member's, no paired or read_only one, and none that is suspended or revoked.
+func TestOwnersConsentedDeviceAlone(t *testing.T) {
+	net := newTestConfigNet(t)
+	expect := func(what string, device testConfigDevice, at time.Time, want bool) {
+		t.Helper()
+		if got := net.log.State().OwnersConsentedDevice(device.sidecarId, at); got != want {
+			t.Errorf("%s: %t", what, got)
+		}
+	}
+	now := time.UnixMilli(net.timeMs)
+	expect("the owner's device", net.owner, now, true)
+	expect("a device the log does not hold", net.device("nobody's", net.ownerMemberId), now, false)
+	_, member := net.consentedMember("member")
+	expect("a member's consented device", member, now, false)
+	expect("the owner's paired device", net.admitPaired("the owner's paired laptop"), now, false)
+	frame := net.device("the owner's picture frame", net.ownerMemberId)
+	net.admitDevice(net.owner, frame, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	expect("the owner's read_only device", frame, time.UnixMilli(net.log.State().TimeMs()), false)
+	phone := net.device("the owner's phone", net.ownerMemberId)
+	net.admitDevice(net.owner, phone, 0)
+	now = time.UnixMilli(net.log.State().TimeMs())
+	expect("the owner's other device", phone, now, true)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: phone.sidecarId.Bytes(), SuspendId: NewId().Bytes()})
+	expect("the same suspended", phone, now, false)
+	tablet := net.device("the owner's tablet", net.ownerMemberId)
+	net.admitDevice(net.owner, tablet, 0)
+	expect("the owner's tablet", tablet, time.UnixMilli(net.log.State().TimeMs()), true)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(tablet, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	expect("the same revoked", tablet, time.UnixMilli(net.log.State().TimeMs()), false)
 }

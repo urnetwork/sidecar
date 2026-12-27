@@ -131,30 +131,38 @@ func (self *sidecarTlsPublishEndpoint) makeLink(address string, longest time.Dur
 	if grant == nil || grant.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK {
 		return "", fmt.Errorf("%w: the grant in force is no link's", ErrTlsPublishUnavailable)
 	}
-	for _, grantId := range grant.GrantIds {
+	// of several rules that grant the publish, the one that ends last
+	var grantId []byte
+	var until time.Time
+	for _, held := range grant.GrantIds {
 		// as the front checks it at each request (linkUntil)
-		own := front.policy.PublishGrantOf(front.sidecarId, grantId, target.Name, target.host(), now)
+		own := front.policy.PublishGrantOf(front.sidecarId, held, target.Name, target.host(), now)
 		if own == nil || own.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK {
 			continue
 		}
-		until := own.Expires
-		if until.IsZero() {
-			until = now.Add(longest)
+		end := own.Expires
+		if end.IsZero() {
+			end = now.Add(longest)
 		}
-		secret, link, err := newTlsFrontLink(grantId, target.ServerNames[0], until)
-		if err != nil {
+		if grantId == nil || until.Before(end) {
+			grantId, until = held, end
+		}
+	}
+	if grantId == nil {
+		return "", fmt.Errorf("%w: no grant of this device's own", ErrTlsPublishUnavailable)
+	}
+	secret, link, err := newTlsFrontLink(grantId, target.ServerNames[0], until)
+	if err != nil {
+		return "", err
+	}
+	if before != "" {
+		if secret, err = tlsLinkUrlSecret(before); err != nil {
 			return "", err
 		}
-		if before != "" {
-			if secret, err = tlsLinkUrlSecret(before); err != nil {
-				return "", err
-			}
-			link = tlsFrontLinkOf(secret, grantId, target.ServerNames[0], until)
-		}
-		front.setLink(link)
-		return tlsLinkUrlAt(address, secret), nil
+		link = tlsFrontLinkOf(secret, grantId, target.ServerNames[0], until)
 	}
-	return "", fmt.Errorf("%w: no grant of this device's own", ErrTlsPublishUnavailable)
+	front.setLink(link)
+	return tlsLinkUrlAt(address, secret), nil
 }
 
 // See tlsPublishLinkMaker.

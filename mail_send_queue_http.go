@@ -19,6 +19,11 @@ func (self *MailClient) queuedSend(ctx context.Context, plan *mailSendPlan, effe
 	return nil, nil
 }
 
+// No outbox on this leg, on any device.
+func (self *MailClient) holdsOutbox(plan *mailSendPlan) bool {
+	return false
+}
+
 // No queue on this leg: internet recipients wait for a leg that sends.
 func (self *MailClient) prepareQueue(ctx context.Context, plan *mailSendPlan) (mailSendQueue, MailSendOutcome, *QuotaRefusal) {
 	return nil, MailSendInternetWaits, nil

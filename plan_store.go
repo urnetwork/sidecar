@@ -43,6 +43,11 @@ var (
 	ErrPlanEnclave = errors.New("plans: this enclave serves no plan here")
 )
 
+// A definition source that reads a policy the device fetches only once it is wanted.
+type planDefinitionWanter interface {
+	WantPlanDefinitions()
+}
+
 // What builds a PlanStore.
 type planStoreArgs struct {
 	Connections *ConnectionStore
@@ -114,6 +119,13 @@ func (self *PlanStore) Definition(planId string) (*PlanDefinition, uint64, error
 	return definition, definitions.PolicyVersion, nil
 }
 
+// A plan in use, or about to be: this device keeps up with the policy that defines it.
+func (self *PlanStore) wantDefinitions() {
+	if source, ok := self.definitions.(planDefinitionWanter); ok {
+		source.WantPlanDefinitions()
+	}
+}
+
 // The person's logins, of every plan, sorted by plan, then by when each was connected, then by repo id: see the file
 // header.
 func (self *PlanStore) List(ctx context.Context) ([]*ConnectionEntry, error) {
@@ -129,6 +141,9 @@ func (self *PlanStore) list(ctx context.Context, memberId Id) ([]*ConnectionEntr
 	entries, err := self.connections.listKind(ctx, memberId, ConnectionKindPlan)
 	if err != nil {
 		return nil, err
+	}
+	if 0 < len(entries) {
+		self.wantDefinitions()
 	}
 	slices.SortFunc(entries, func(a *ConnectionEntry, b *ConnectionEntry) int {
 		return cmp.Or(
@@ -153,7 +168,11 @@ func planLoginOf(entries []*ConnectionEntry, planId string) *ConnectionEntry {
 // The person's login of planId: the first connected where two stand (see the file header). ErrPlanNotConnected for
 // none.
 func (self *PlanStore) Get(ctx context.Context, planId string) (*ConnectionEntry, error) {
-	entries, err := self.List(ctx)
+	_, memberId, err := self.member(false)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := self.list(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
@@ -274,9 +293,6 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 		return nil, err
 	}
 	store := self.connections
-	if !store.repos.versionlessAdmitted() {
-		return nil, errConnectionVersionless
-	}
 	definition, policyVersion, err := self.Definition(args.PlanId)
 	if err != nil {
 		return nil, err
@@ -342,6 +358,8 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 		}
 	}
 	if err != nil {
+		// the person is told only that the sign-in did not hold (PlanControlError)
+		store.log.Warningf("[plans]a new login in %s is not kept: %s", repoId, err)
 		undoCtx, end := store.saveContext(callerCtx)
 		defer end()
 		if deleteErr := store.repos.deleteRepo(undoCtx, repoId); deleteErr != nil {

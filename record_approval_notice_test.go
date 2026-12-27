@@ -614,3 +614,72 @@ func TestApprovalNoticeFormatAndDepositor(t *testing.T) {
 		t.Fatalf("a depositor's pass: %+v, %v", passed, err)
 	}
 }
+
+// The phone's approval rewrote the request's notice to decided. Once the requester says that the approval counts for
+// nothing any more, its next pass writes the notice pending again, once, which is what wakes the member's other devices,
+// over a decided one that it wrote itself too, and the tablet's approval rewrites it to decided. A device that did not
+// file the request writes none.
+func TestApprovalNoticePendingAgain(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, phone, tablet := world.device(true), world.device(true), world.device(true)
+	vault := newTestApprovalNoticeVault()
+	requesterRecord, requesterNotices := testApprovalNoticeRecord(requester, vault)
+	phoneRecord, phoneNotices := testApprovalNoticeRecord(phone, vault)
+	tabletRecord, tabletNotices := testApprovalNoticeRecord(tablet, vault)
+	request := testApprovalNoticeRequest(t, world, requester, "198.51.100.7")
+	ref, err := requesterRecord.Approvals().FileRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if passed, err := requesterNotices.Pass(t.Context()); err != nil || passed.Written != 1 {
+		t.Fatalf("the requester's pass: %+v, %v", passed, err)
+	}
+	stands := func(state sidecar.ApprovalNoticeState, writer *testRecordDevice) {
+		t.Helper()
+		notice, file := testApprovalNoticeAt(t, vault, request.ApprovalId())
+		if notice == nil || sidecar.ApprovalNoticeState(notice.GetState()) != state || file.signerId != writer.sidecarId || notice.GetEntrySeq() != ref.Seq {
+			t.Fatalf("the notice: %+v, %+v", notice, file)
+		}
+	}
+	approves := func(device *testRecordDevice, record *sidecar.SidecarRecord, notices *sidecar.ApprovalNotices) {
+		t.Helper()
+		if _, err := record.Approvals().FileDecision(t.Context(), world.vaultId, device.decide(request), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if passed, err := notices.Pass(t.Context()); err != nil || passed.Rewritten != 1 {
+			t.Fatalf("the approver's pass: %+v, %v", passed, err)
+		}
+		stands(sidecar.ApprovalNoticeStateDecided, device)
+	}
+	approves(phone, phoneRecord, phoneNotices)
+
+	if pending, err := tabletRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {
+		t.Fatalf("the tablet lists %d requests: %v", len(pending), err)
+	}
+	tabletRecord.Approvals().AskAgain(request.ApprovalId())
+	if passed, err := tabletNotices.Pass(t.Context()); err != nil || passed.Written != 0 || passed.Owed != 0 {
+		t.Fatalf("a device that did not file the request: %+v, %v", passed, err)
+	}
+	if _, err := requesterRecord.Approvals().Decision(t.Context(), request.ApprovalId()); err != nil {
+		t.Fatal(err)
+	}
+	_, decided := testApprovalNoticeAt(t, vault, request.ApprovalId())
+	for i, want := range []int{1, 0, 1} {
+		if i == 2 {
+			// the requester's own rewrite, as where it files the copy of an answer delivered to it
+			vault.force(testApprovalNoticePath(request.ApprovalId()), requester.sidecarId, decided.content)
+		}
+		requesterRecord.Approvals().AskAgain(request.ApprovalId())
+		if passed, err := requesterNotices.Pass(t.Context()); err != nil || passed.Written != want || passed.Owed != 0 {
+			t.Fatalf("asked again: %+v, want %d written: %v", passed, want, err)
+		}
+		stands(sidecar.ApprovalNoticeStatePending, requester)
+	}
+	approves(tablet, tabletRecord, tabletNotices)
+}

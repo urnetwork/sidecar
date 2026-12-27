@@ -8,7 +8,9 @@
 //	          available, the open holds left out, covers it whole; otherwise nothing moves and the answer says so,
 //	          which the device turns into the upsell sheet (§48.15), the start going on without a month only if the
 //	          person turns it off (ComputeEnclaveReserveMonth). One open month an enclave: a second ask answers the open
-//	          one, so nothing is reserved twice
+//	          one, so nothing is reserved twice. One month a period too: an ask in the interval a month began in, after
+//	          that month ended, opens the same month again, a stop and a start within one interval being one month, and
+//	          takes from the balance only what the end returned (computeEnclaveReserveAgain)
 //	draw      compute_settle's booking of an enclave_run or enclave_disk charge of that enclave, whose interval started
 //	          within the month's period, draws the month (computeEnclaveReserveBookInTx): only that enclave's charges,
 //	          whatever their incarnation (§11.4), so a restart keeps drawing it and a move to a pricier seller or shape
@@ -28,12 +30,19 @@
 //	          (ComputeEnclaveReserveEnd)
 //	renew     at the period's end the month ends, returning what it has left, and a month that renews begins the next
 //	          30 days from the balance where available covers them, else none: the enclave runs on the balance as one
-//	          with no month. MonthReserveWarning (3 days) before, a month that renews and that available can't cover
-//	          owes its notice to the billing contacts once, and a hint to the network's devices, which show "<name>'s
+//	          with no month. On a tier each renewal reserves the indexer enclave's month from its grant for the tier's
+//	          own period (compute_tier_reserve.go), and a month this makes for it within that period ends with it.
+//	          MonthReserveWarning (3 days) before, a month that renews and that available can't cover, a renewing
+//	          tier's grant counted, owes its notice to the billing contacts once, and a hint to the network's devices, which show "<name>'s
 //	          next month needs $4.32" with the upsell sheet behind it (ComputeEnclaveReserveRenewRun)
 //	defaults  on for the network's indexer enclave and an enclave with a keeper, off for an agents' enclave started for
 //	          a task; the caller that prepares a start decides, and the start's approval (kind 19) names it
 //	          (ComputeEnclaveReserveDefault)
+//	choice    the person's, at a signed start or by the route since, is kept with the enclave (compute_enclave's
+//	          month_off), apart from any month: off, no renewal reserves one until they turn it on
+//	          (ComputeEnclaveReserveOff); a stop, a failure or a suspension ends a month and leaves the choice, and an
+//	          on that available can't cover is still an on, which a tier's next period reserves. It waits for a change
+//	          of the enclave under way before it takes the fence (model.ComputeEnclaveMonthOffWait)
 //	cut       a chargeback's suspension (§9.11) takes what the balance lacks below zero from what isn't reserved first,
 //	          then from the reserves: the other enclaves' months, the hosted store's retention reserve, and the
 //	          network's indexer enclave's month last of all; a month the cut reaches runs on what is left of it, its
@@ -163,6 +172,11 @@ func ComputeEnclaveReserveMonth(env operator.Env, ctx context.Context, settings 
 	default:
 		return nil, fmt.Errorf("%w: %s makes no enclave's month", ErrComputeEnclaveReserveArgs, request.Source)
 	}
+	if request.Source == model.ComputeReserveSourcePerson {
+		if err := model.ComputeEnclaveMonthOffWait(env, ctx, settings.MonthReserveChoiceWait, request.NetworkId, request.EnclaveId, false); err != nil {
+			return nil, err
+		}
+	}
 	clock, err := env.Clock()
 	if err != nil {
 		return nil, err
@@ -189,6 +203,11 @@ func ComputeEnclaveReserveMonth(env operator.Env, ctx context.Context, settings 
 		*answer = ComputeEnclaveReserveAnswer{NeedNanoUsd: amount}
 		if err := model.ComputeFenceInTx(env, ctx, tx, request.NetworkId); err != nil {
 			return err
+		}
+		if request.Source == model.ComputeReserveSourcePerson {
+			if err := model.ComputeEnclaveMonthOffSetInTx(ctx, tx, request.NetworkId, request.EnclaveId, false); err != nil {
+				return err
+			}
 		}
 		open, err := model.ComputeEnclaveReserveOpenInTx(env, ctx, tx, request.NetworkId, request.EnclaveId, true)
 		if err != nil {
@@ -227,17 +246,31 @@ func computeEnclaveReserveFundInTx(
 		return err
 	}
 	answer.AvailableNanoUsd = available
-	if available < answer.NeedNanoUsd {
-		answer.Unfunded = true
-		return nil
-	}
 	enclaveId := request.EnclaveId
 	reserve := &model.ComputeReserve{
 		ReserveId: sidecar.NewId(), Kind: model.ComputeReserveKindEnclaveMonth, EnclaveId: &enclaveId,
 		PeriodStart: start, NetworkId: request.NetworkId, PeriodEnd: &end, AmountNanoUsd: answer.NeedNanoUsd,
 		Source: request.Source, Renew: request.Renew,
 	}
-	if err := model.ComputeEnclaveReserveInsertInTx(env, ctx, tx, reserve); err != nil {
+	ended, err := model.ComputeEnclaveReserveStartingInTx(ctx, tx, request.NetworkId, enclaveId, start)
+	if err != nil {
+		return err
+	}
+	if ended != nil {
+		if reserve, answer.NeedNanoUsd, err = computeEnclaveReserveAgain(ended, reserve); err != nil {
+			return err
+		}
+	}
+	if available < answer.NeedNanoUsd {
+		answer.Unfunded = true
+		return nil
+	}
+	if ended != nil {
+		err = model.ComputeEnclaveReserveReopenInTx(ctx, tx, reserve)
+	} else {
+		err = model.ComputeEnclaveReserveInsertInTx(env, ctx, tx, reserve)
+	}
+	if err != nil {
 		return err
 	}
 	// settled does not move: the version alone, so the projection takes the month out of what it admits on
@@ -247,6 +280,24 @@ func computeEnclaveReserveFundInTx(
 	answer.Reserve = reserve
 	answer.Made = true
 	return nil
+}
+
+// The month asked, whose period ended already began: ended again as asked, at asked's price, period's end, source and
+// renewal, keeping what its charges drew and with nothing returned; and what the balance gives for it, beyond what
+// ended paid and still owes its unbooked intervals. An ended that is still open is refused.
+func computeEnclaveReserveAgain(ended *model.ComputeReserve, asked *model.ComputeReserve) (*model.ComputeReserve, int64, error) {
+	if ended.EndTime == nil {
+		return nil, 0, fmt.Errorf("%w: month %s is open", ErrComputeEnclaveReserveArgs, ended.ReserveId)
+	}
+	kept := ended.DrawnNanoUsd + ended.LeftNanoUsd()
+	again := *ended
+	again.AmountNanoUsd = max(asked.AmountNanoUsd, kept)
+	again.PeriodEnd = asked.PeriodEnd
+	again.ReturnedNanoUsd = nil
+	again.EndTime = nil
+	again.Source = asked.Source
+	again.Renew = asked.Renew
+	return &again, again.AmountNanoUsd - kept, nil
 }
 
 // What ending a month came to.
@@ -262,8 +313,24 @@ type ComputeEnclaveReserveEndAnswer struct {
 
 // Ends networkId's enclaveId's open month at now (see the file header's "end"): what it hasn't paid for, beyond what
 // its unbooked intervals will still draw, returned to the balance, under the network's fence, the version raised, then
-// the projection and §9.9's states. An enclave with no open month ends nothing.
+// the projection and §9.9's states. An enclave with no open month ends nothing. The person's choice stands.
 func ComputeEnclaveReserveEnd(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, enclaveId operator.Id) (*ComputeEnclaveReserveEndAnswer, error) {
+	return computeEnclaveReserveEnd(env, ctx, settings, networkId, enclaveId, false)
+}
+
+// The person's off (see the file header's "choice"): the month ended as ComputeEnclaveReserveEnd does, and, whether or
+// not one was open, none reserved again until they turn it on.
+func ComputeEnclaveReserveOff(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, enclaveId operator.Id) (*ComputeEnclaveReserveEndAnswer, error) {
+	return computeEnclaveReserveEnd(env, ctx, settings, networkId, enclaveId, true)
+}
+
+// Both ends of a month, the choice recorded where the person made it.
+func computeEnclaveReserveEnd(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, enclaveId operator.Id, off bool) (*ComputeEnclaveReserveEndAnswer, error) {
+	if off {
+		if err := model.ComputeEnclaveMonthOffWait(env, ctx, settings.MonthReserveChoiceWait, networkId, enclaveId, true); err != nil {
+			return nil, err
+		}
+	}
 	clock, err := env.Clock()
 	if err != nil {
 		return nil, err
@@ -278,6 +345,11 @@ func ComputeEnclaveReserveEnd(env operator.Env, ctx context.Context, settings *m
 		*answer = ComputeEnclaveReserveEndAnswer{}
 		if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
 			return err
+		}
+		if off {
+			if err := model.ComputeEnclaveMonthOffSetInTx(ctx, tx, networkId, enclaveId, true); err != nil {
+				return err
+			}
 		}
 		reserve, err := model.ComputeEnclaveReserveOpenInTx(env, ctx, tx, networkId, enclaveId, true)
 		if err != nil {
@@ -320,7 +392,9 @@ func ComputeEnclaveReserveEnd(env operator.Env, ctx context.Context, settings *m
 // Ends reserve, open and locked, at endTime in tx: what it has left beyond its enclave's unbooked intervals in the
 // period returned, the version raised. What returned and what stays pending; reserve as it stands after.
 func computeEnclaveReserveEndInTx(env operator.Env, ctx context.Context, tx operator.DbTx, reserve *model.ComputeReserve, endTime time.Time) (int64, int64, error) {
-	settled, open, err := model.ComputeEnclaveReservePendingInTx(env, ctx, tx, reserve)
+	// only the intervals started before the end stay pending: a later one never draws this month, and its rest would wait
+	// for a booking that never comes
+	settled, open, err := model.ComputeEnclaveReserveEndPendingInTx(env, ctx, tx, reserve, endTime)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -426,7 +500,7 @@ func computeEnclaveReserveRoomInTx(env operator.Env, ctx context.Context, tx ope
 }
 
 // What an interval of the enclave may hold beyond the balance, read once before its hold: its month's room and, for
-// the network's indexer enclave, its grace at suspension.
+// the network's indexer enclave, its grace once the balance is spent.
 type computeIntervalReserveRoom struct {
 	reserveNanoUsd int64
 	graceNanoUsd   int64
@@ -551,6 +625,11 @@ func computeEnclaveReserveStands(facts *model.ComputeEnclaveReserveFacts) bool {
 	return facts.State < 7
 }
 
+// Whether a renewal reserves the enclave's next month: it still stands, and its person hasn't turned the month off.
+func computeEnclaveReserveNextWanted(facts *model.ComputeEnclaveReserveFacts) bool {
+	return computeEnclaveReserveStands(facts) && !facts.MonthOff
+}
+
 // End the due reserve and fund its successor in the same fenced transaction. Only publish the final balance,
 // so a competing hold cannot spend a transient refund and a stopped enclave cannot be renewed by a stale run.
 func computeEnclaveReserveRenew(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, reserve *model.ComputeReserve, now time.Time) (*computeEnclaveReserveRenewStep, error) {
@@ -589,7 +668,7 @@ func computeEnclaveReserveRenew(env operator.Env, ctx context.Context, settings 
 		if err != nil {
 			return err
 		}
-		if !computeEnclaveReserveStands(facts) {
+		if !computeEnclaveReserveNextWanted(facts) {
 			return model.ComputeEnclaveReserveRenewSetInTx(env, ctx, tx, current.ReserveId, false)
 		}
 		// Retry from the top-up's interval. The gap has already drawn from the ordinary balance.
@@ -597,7 +676,16 @@ func computeEnclaveReserveRenew(env operator.Env, ctx context.Context, settings 
 		if reserve.EndTime != nil || !at.After(now.Add(-settings.MonthReserveTime)) {
 			at = now
 		}
-		start, end := computeEnclaveReservePeriod(settings, at, nil)
+		var periodEnd *time.Time
+		if facts.Indexer() {
+			// within a tier's period the mail enclave's month ends with it, so the next renewal's grant takes it over
+			tier, err := model.ComputeTierGetInTx(env, ctx, tx, current.NetworkId, false)
+			if err != nil {
+				return err
+			}
+			periodEnd = computeTierMonthEnd(settings, tier, at)
+		}
+		start, end := computeEnclaveReservePeriod(settings, at, periodEnd)
 		amount, err := ComputeEnclaveReserveAmount(facts.PricePerHourNanoUsd, start, end)
 		if err != nil {
 			return err
@@ -634,6 +722,10 @@ func computeEnclaveReserveWarn(env operator.Env, ctx context.Context, settings *
 	if err != nil {
 		return false, err
 	}
+	renewal, err := computeTierRenewalBy(env, ctx, settings, reserve.NetworkId, *reserve.PeriodEnd)
+	if err != nil {
+		return false, err
+	}
 	owed := false
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		owed = false
@@ -644,30 +736,22 @@ func computeEnclaveReserveWarn(env operator.Env, ctx context.Context, settings *
 		if err != nil || open == nil || open.ReserveId != reserve.ReserveId || !open.Renew {
 			return err
 		}
-		facts, err := model.ComputeEnclaveReserveFactsInTx(env, ctx, tx, reserve.NetworkId, *reserve.EnclaveId)
-		if err != nil || !computeEnclaveReserveStands(facts) {
-			return err
-		}
-		next := reserve.PeriodEnd.Add(settings.MonthReserveTime)
-		need, err := ComputeEnclaveReserveAmount(facts.PricePerHourNanoUsd, *reserve.PeriodEnd, next)
-		if err != nil {
-			return err
-		}
 		available, err := computeEnclaveReserveAvailableInTx(env, ctx, tx, settings, reserve.NetworkId)
 		if err != nil {
 			return err
 		}
-		if need <= available {
-			return nil
+		month, err := computeEnclaveReserveNextInTx(env, ctx, tx, settings, open, available, renewal)
+		if err != nil || month == nil {
+			return err
 		}
-		periodEnd := *reserve.PeriodEnd
 		if err := computeNoticeInTx(env, ctx, tx, &ComputeNotice{
 			NetworkId: reserve.NetworkId, Kind: ComputeNoticeMonthReserveDue,
 			Key:              string(ComputeNoticeMonthReserveDue) + "/" + reserve.ReserveId.String(),
-			AmountNanoUsd:    need,
+			AmountNanoUsd:    month.NeedNanoUsd,
 			BalanceNanoUsd:   available,
-			RetryTime:        &periodEnd,
+			RetryTime:        &month.PeriodEnd,
 			AtRiskEnclaveIds: []operator.Id{*reserve.EnclaveId},
+			Indexer:          month.Indexer,
 		}); err != nil {
 			return err
 		}

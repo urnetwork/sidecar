@@ -22,6 +22,8 @@ type testPlanState struct {
 	hookLock sync.Mutex
 	// runs before each login's file is written; nil for none
 	beforeWrite func()
+	// what each write of a login's file answers in its place; nil for none
+	writeErr error
 	// how many times a login was written or deleted
 	changeCount int
 }
@@ -32,13 +34,16 @@ func newTestPlanState() *testPlanState {
 
 // See SidecarStore.
 func (self *testPlanState) Create(name string) (SidecarStoreWriter, error) {
-	hold := func() func() {
+	hold, err := func() (func(), error) {
 		self.hookLock.Lock()
 		defer self.hookLock.Unlock()
-		return self.beforeWrite
+		return self.beforeWrite, self.writeErr
 	}()
 	if hold != nil {
 		hold()
+	}
+	if err != nil {
+		return nil, err
 	}
 	return self.searchMemoryStore.Create(name)
 }
@@ -169,6 +174,13 @@ func (self *PlanDeviceForTest) HoldLoginWrites(hold func()) {
 	self.state.hookLock.Lock()
 	defer self.state.hookLock.Unlock()
 	self.state.beforeWrite = hold
+}
+
+// This device's state takes no write of a login, answering err, until err is nil.
+func (self *PlanDeviceForTest) FailLoginWrites(err error) {
+	self.state.hookLock.Lock()
+	defer self.state.hookLock.Unlock()
+	self.state.writeErr = err
 }
 
 // Every byte this device keeps of its plan logins, before its state seals them, and every file of the member's repos.

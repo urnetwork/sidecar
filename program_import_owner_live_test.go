@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An update keeps the prior enclave's running charge but a new copy
@@ -183,6 +185,167 @@ func TestProgramImportOwnerClaim(t *testing.T) {
 	replaced.Revision = NewId()
 	if !read(replaced).canStop || registry.attach(&programImportState{binding: original}) == nil {
 		t.Fatal("stale incarnation")
+	}
+}
+
+// A start this device undid makes its stopped incarnation a failed import with why and Retry, on every read, until the
+// next incarnation. Another entry's or incarnation's stop stays a stop.
+func TestProgramImportOwnerRefusedStart(t *testing.T) {
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}, programIdRefusedStarts: map[Id]*programImportRefusedStart{}}
+	before := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), EnclaveId: NewId(), BillingAgentId: NewId(),
+		Incarnation: 3, Revision: NewId(), Phase: "stopped"}
+	read := func(source programImportBinding) *programImportState {
+		t.Helper()
+		state := &programImportState{binding: source, canRetry: true}
+		if err := registry.attach(state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	registry.refuseStart(read(before).binding, 4, "snapshot")
+	if state := read(before); state.binding.Phase != "stopped" || state.failure != "" || registry.startRefused(state.binding) {
+		t.Errorf("the incarnation before the refused start reads %+v", state)
+	}
+	refused := before
+	refused.Incarnation, refused.Revision = 4, NewId()
+	stopping := refused
+	stopping.Phase = "stopping"
+	if state := read(stopping); state.binding.Phase != "stopping" || state.failure != "" {
+		t.Errorf("the refused start still stopping reads %+v", state)
+	}
+	first := read(refused)
+	if second := read(refused); second.binding != first.binding || second.binding.Phase != "failed" || second.failure != "snapshot" ||
+		!second.canRetry || !registry.startRefused(second.binding) {
+		t.Errorf("the refused start reads %+v, then %+v", first, second)
+	}
+	if err := registry.claim(first.binding, "start"); err != nil {
+		t.Fatal(err)
+	}
+	if state := read(refused); state.canRetry {
+		t.Error("two retries of one refused start")
+	}
+	another := before
+	another.EntryId, another.Incarnation = NewId(), 4
+	if state := read(another); state.binding.Phase != "stopped" || state.failure != "" {
+		t.Errorf("another entry's stop reads %+v", state)
+	}
+	next := refused
+	next.Incarnation, next.Revision = 5, NewId()
+	if state := read(next); state.binding.Phase != "stopped" || state.failure != "" {
+		t.Errorf("the stop after a start that held reads %+v", state)
+	}
+}
+
+// A start the broker refused gives its claim back, once: the person may ask again, with a fresh review. A claim of
+// another binding stays.
+func TestProgramImportOwnerReleasesRefusedStart(t *testing.T) {
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}
+	source := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), EnclaveId: NewId(), BillingAgentId: NewId(),
+		Incarnation: 3, Revision: NewId(), Phase: "stopped"}
+	state := &programImportState{binding: source}
+	if err := registry.attach(state); err != nil {
+		t.Fatal(err)
+	}
+	asked := state.binding
+	if err := registry.claim(asked, "start"); err != nil {
+		t.Fatal(err)
+	}
+	another := asked
+	another.EntryId = NewId()
+	registry.release(another)
+	state = &programImportState{binding: source}
+	if err := registry.attach(state); err != nil {
+		t.Fatal(err)
+	}
+	if registry.claim(state.binding, "start") == nil {
+		t.Fatal("another binding gave the claim back")
+	}
+	registry.release(asked)
+	state = &programImportState{binding: source}
+	if err := registry.attach(state); err != nil {
+		t.Fatal(err)
+	}
+	if registry.claim(asked, "start") == nil {
+		t.Fatal("the refused start's review was used again")
+	}
+	if err := registry.claim(state.binding, "start"); err != nil {
+		t.Fatal("no start after a refused one", err)
+	}
+}
+
+// A stop whose request was lost leaves the import with its Stop and its turns, since its enclave still runs and is charged.
+// One that was sent leaves nothing to press until the enclave says what came of it.
+func TestProgramImportOwnerStopFails(t *testing.T) {
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}
+	source := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), AgentId: NewId(), EnclaveId: NewId(), BillingAgentId: NewId(),
+		Incarnation: 3, Revision: NewId(), Phase: "ready"}
+	read := func() *programImportState {
+		t.Helper()
+		state := &programImportState{binding: source, canStop: true, session: NewId()}
+		if err := registry.attach(state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	lost := errors.New("the connection was lost")
+	for _, sent := range []error{lost, lost, nil} {
+		state := read()
+		if !state.canStop || state.session == (Id{}) {
+			t.Fatal("no Stop after a stop that was lost")
+		}
+		if err := registry.claim(state.binding, "stop"); err != nil {
+			t.Fatal(err)
+		}
+		if err := registry.stopClaimed(state.binding, func() error {
+			if registry.claim(read().binding, "stop") == nil {
+				t.Error("a second stop beside the first")
+			}
+			return sent
+		}); !errors.Is(err, sent) {
+			t.Fatal(err)
+		}
+	}
+	if state := read(); state.canStop || state.session != (Id{}) {
+		t.Fatal("a Stop beside the one that was sent")
+	}
+}
+
+// A start whose answer was lost gives its claim back once the enclave shows, stopped, that nothing started; not while it
+// cannot say so, and not where it runs.
+func TestProgramImportOwnerSettlesLostStart(t *testing.T) {
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}
+	source := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), EnclaveId: NewId(), BillingAgentId: NewId(),
+		Incarnation: 3, Revision: NewId(), Phase: "stopped"}
+	read := func(source programImportBinding) *programImportState {
+		t.Helper()
+		state := &programImportState{binding: source, canWake: true}
+		if err := registry.attach(state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	if registry.claimed(source.ProgramId) {
+		t.Fatal("a claim nobody made")
+	}
+	if err := registry.claim(read(source).binding, "start"); err != nil {
+		t.Fatal(err)
+	}
+	registry.settleStart(read(source), false)
+	if !registry.claimed(source.ProgramId) || read(source).canWake {
+		t.Fatal("a start that may be under way was offered again")
+	}
+	registry.settleStart(read(source), true)
+	if registry.claimed(source.ProgramId) || !read(source).canWake {
+		t.Fatal("a start that was lost cannot be asked for again")
+	}
+	running := source
+	running.Incarnation, running.Phase, running.Revision = 4, "ready", NewId()
+	if err := registry.claim(read(running).binding, "stop"); err != nil {
+		t.Fatal(err)
+	}
+	registry.settleStart(read(running), true)
+	if !registry.claimed(source.ProgramId) {
+		t.Fatal("a stop under way was taken for a lost start")
 	}
 }
 
@@ -389,6 +552,48 @@ func TestProgramImportOwnerGuest(t *testing.T) {
 	}
 }
 
+// An import's enclave is contained only while its settings and the mode in force at its guest both say so (§7.8,
+// QD-2062): an egress opened since the install and one the guest has not applied each reach out. The network's rules are
+// read by the same view (TestEnclaveDialsReadsDialAndListenerRules).
+func TestProgramImportContainedByLiveFacts(t *testing.T) {
+	const none, auto = EnclaveEgressNone, EnclaveEgressAuto
+	for _, test := range []struct {
+		name      string
+		settings  EnclaveEgressMode
+		applied   EnclaveEgressMode
+		contained bool
+	}{
+		{name: "nothing leaves", settings: none, applied: none, contained: true},
+		{name: "opened since the install", settings: auto, applied: auto},
+		{name: "opened and not applied yet", settings: auto, applied: none},
+		{name: "closed and not applied yet", settings: none, applied: auto},
+		{name: "a guest that says nothing", settings: none},
+	} {
+		net := newTestEnclaveNet(t)
+		enclaveId := testConfigId("import enclave")
+		guest := net.incarnation("import incarnation")
+		net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(guest, net.member, enclaveId))
+		facts := &programImportFacts{target: EnclaveLifecycleTarget{EnclaveId: enclaveId, Incarnation: 1, SidecarId: guest.sidecarId},
+			observation: &programImportObservation{memberId: net.member, egress: test.applied},
+			read: &EnclaveSettingsRead{EnclaveId: enclaveId, Version: 2, base: 2, File: &EnclaveSettingsFile{
+				Version: 1, EnclaveId: enclaveId, Name: "stackpack", Shape: "cpu-4", Role: "agents", Provider: "reference", Label: "AP", Egress: string(test.settings),
+				Incarnations: []*EnclaveProvisionState{{Incarnation: 1, Step: EnclaveStepRunning, SidecarId: &guest.sidecarId}},
+			}}}
+		now := time.UnixMilli(net.timeMs)
+		if contained := facts.contained(&Sidecar{}, net.log.State(), now); contained != test.contained {
+			t.Errorf("%s: contained %t", test.name, contained)
+		}
+		// what is not proved reaches out
+		if facts.contained(&Sidecar{}, nil, now) {
+			t.Errorf("%s: contained with no config", test.name)
+		}
+		facts.target.SidecarId = net.owner.sidecarId
+		if facts.contained(&Sidecar{}, net.log.State(), now) {
+			t.Errorf("%s: another guest's rules counted", test.name)
+		}
+	}
+}
+
 // Community and an absent approval policy cannot offer a raise at the
 // same exhausted limit that permits the ordinary personal review.
 func TestProgramImportOwnerRaiseUnavailable(t *testing.T) {
@@ -427,8 +632,10 @@ func TestProgramImportOwnerConcurrentRaise(t *testing.T) {
 	if err := registry.attach(old); err != nil {
 		t.Fatal(err)
 	}
-	pull := &programPullReview{}
-	registry.programIdControls[source.ProgramId].pull = pull
+	pull, draft := &programPullReview{}, &programImportDraft{execution: ProgramImportExecution{ProgramId: source.ProgramId, EntryId: source.EntryId}}
+	if !registry.takePull(draft) || !registry.offerPull(draft, pull) || registry.attach(old) != nil {
+		t.Fatal("no pull request waits")
+	}
 	start := make(chan struct{})
 	ready := make(chan struct{}, 2)
 	attempts := make(chan error, 2)
@@ -455,6 +662,105 @@ func TestProgramImportOwnerConcurrentRaise(t *testing.T) {
 	}
 	if err := registry.claim(old.binding, "raise"); !errors.Is(err, ErrProgramImportChanged) {
 		t.Fatal("old review accepted", err)
+	}
+}
+
+// A pull request waits for its person whatever the import does meanwhile, for they come to its card when they come to it:
+// a turn's end, an idle stop and the next start among it. Another version of the import has none of it, and what the
+// import itself does needs it at work (IMP-9; DESIGN-COMPUTE 43.12).
+func TestProgramImportPullOutlivesItsRun(t *testing.T) {
+	run, networkId := NewId(), NewId()
+	source := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), EnclaveId: NewId(), AgentId: NewId(),
+		Incarnation: 2, Revision: NewId(), Phase: "running"}
+	for name, change := range map[string]struct {
+		edit  func(state *programImportState, held *programImportControl)
+		waits bool
+	}{
+		"at rest":         {edit: func(state *programImportState, _ *programImportControl) { state.binding.Phase = "ready" }, waits: true},
+		"next turn":       {edit: func(*programImportState, *programImportControl) {}, waits: true},
+		"another run":     {edit: func(state *programImportState, _ *programImportControl) { state.runId = NewId() }, waits: true},
+		"stopped":         {edit: func(state *programImportState, _ *programImportControl) { state.binding.Phase = "stopped" }, waits: true},
+		"failed":          {edit: func(state *programImportState, _ *programImportControl) { state.binding.Phase = "failed" }, waits: true},
+		"another start":   {edit: func(state *programImportState, _ *programImportControl) { state.binding.Incarnation++ }, waits: true},
+		"after its stop":  {edit: func(_ *programImportState, held *programImportControl) { held.pending = true }, waits: true},
+		"another version": {edit: func(state *programImportState, _ *programImportControl) { state.binding.EntryId = NewId() }},
+	} {
+		held := &programImportControl{source: source, revision: NewId()}
+		registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{source.ProgramId: held}}
+		draft, pull := &programImportDraft{execution: ProgramImportExecution{ProgramId: source.ProgramId, EntryId: source.EntryId}}, &programPullReview{}
+		if !registry.takePull(draft) || !registry.offerPull(draft, pull) || registry.takePull(&programImportDraft{execution: draft.execution}) {
+			t.Fatalf("%s: the import's one place was not its first proposal's", name)
+		}
+		before := held.revision
+		state := &programImportState{binding: source, runId: run, session: run}
+		state.binding.Revision = NewId()
+		change.edit(state, held)
+		if err := registry.attach(state); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if waits := state.pull == pull && state.service == programPullHost(draft); waits != change.waits {
+			t.Errorf("%s: the proposal waits: %t", name, waits)
+		}
+		if state.binding.Revision == before {
+			t.Errorf("%s: the import's page kept its old revision", name)
+		}
+		registry.dropPull(draft)
+		if registry.pullWaits(draft) || !registry.takePull(&programImportDraft{execution: draft.execution}) {
+			t.Errorf("%s: a proposal that is over kept its place", name)
+		}
+	}
+	// no action is offered while a stop is under way
+	control := &programImportControl{source: source, revision: NewId(), pending: true}
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{source.ProgramId: control}}
+	draft := &programImportDraft{execution: ProgramImportExecution{ProgramId: source.ProgramId, EntryId: source.EntryId}}
+	registry.takePull(draft)
+	registry.offerPull(draft, &programPullReview{})
+	stopping := &programImportState{binding: source, runId: run, session: run}
+	if err := registry.attach(stopping); err != nil || stopping.pull != nil || !registry.pullWaits(draft) {
+		t.Errorf("an import that is stopping offers its pull request, or lost it: %v", err)
+	}
+
+	state := &programImportState{binding: source, runId: run, session: run}
+	for phase, acts := range map[string]bool{"running": true, "ready": false, "stopping": false, "stopped": false, "waking": false, "failed": false} {
+		state.binding.Phase = phase
+		acting, err := state.execution(networkId)
+		if (err == nil) != acts || err == nil && (acting.RunId != run || acting.NetworkId != networkId || !acting.Tainted) {
+			t.Errorf("%s: the import acts for %+v, %v", phase, acting, err)
+		}
+	}
+}
+
+// What the import does while its person's device proves it again, as a card passes its limit or a turn ends, starts the
+// proof over. What refuses it for good, or never stands still, refuses at once or after the last try.
+func TestProgramImportRuntimeProvesAMovedImportAgain(t *testing.T) {
+	run, networkId := NewId(), NewId()
+	state := &programImportState{runId: run, session: run, binding: programImportBinding{MemberId: NewId(), ProgramId: NewId(),
+		EntryId: NewId(), EnclaveId: NewId(), AgentId: NewId(), Incarnation: 1, Revision: NewId(), Phase: "running"}}
+	for name, test := range map[string]struct {
+		refusals []error
+		looks    int
+		runs     bool
+	}{
+		"still":        {looks: 1, runs: true},
+		"moved once":   {refusals: []error{importMoved("its card", nil)}, looks: 2, runs: true},
+		"always moves": {refusals: slices.Repeat([]error{importMoved("its card", nil)}, 9), looks: 3},
+		"changed":      {refusals: []error{ErrProgramImportChanged}, looks: 1},
+	} {
+		looks := 0
+		member := &Sidecar{clock: fixedClock{at: time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)}}
+		runtime := &programImportRuntime{owner: &programImportOwner{member: member, networkId: networkId,
+			settings: &ProgramSettings{ImportReadTryMaxCount: 3, ImportReadRetryWindow: time.Second}},
+			look: func(context.Context) (*programImportState, error) {
+				looks++
+				if looks <= len(test.refusals) {
+					return nil, test.refusals[looks-1]
+				}
+				return state, nil
+			}}
+		execution, err := runtime.CurrentImportRun(t.Context())
+		if runs := err == nil && execution != nil && execution.RunId == run; runs != test.runs || looks != test.looks || !runs && !errors.Is(err, ErrProgramImportHeld) {
+			t.Errorf("%s: %+v, %v after %d looks", name, execution, err, looks)
+		}
 	}
 }
 

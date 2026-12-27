@@ -46,16 +46,18 @@ const (
 )
 
 // Render a turn. In particular, never marshal the request itself: it also
-// names the run, agent, budget and gateway grant.
+// names the run, agent, budget and gateway grant. The system head is a
+// developer message, never instructions, which newer models bill uncached on
+// every request (D-CACHE-26). The effort is always the request's own: no
+// company names an item for its change on a plan (changesEffortInBand).
 //
-// OpenAI's route for plans takes less than its other one (Sign in with ChatGPT's limits): the system text goes in
-// instructions, a later one as the developer's, functions in a namespace, and no output limit or sampling at all, which
-// a plan's call then leaves to the company. xAI takes the usual form.
+// OpenAI's route for plans takes less than its other one (Sign in with ChatGPT's limits): no system role, functions in
+// a namespace, and no output limit or sampling at all, which a plan's call then leaves to the company. xAI takes the
+// usual form.
 func planResponseBody(call *InferCall) ([]byte, error) {
 	request := call.Request
 	limited := call.Entry.Provider == PlanIdChatGpt
 	input := []any{}
-	instructions := []string{}
 	for _, message := range request.Messages {
 		if message == nil {
 			return nil, planNotAllowed()
@@ -76,13 +78,7 @@ func planResponseBody(call *InferCall) ([]byte, error) {
 		case InferRoleAssistant:
 			input = message.planReasoning.appendTo(input, call.Entry.Provider)
 		case InferRoleSystem:
-			if limited && len(input) == 0 {
-				instructions = append(instructions, message.Text())
-				continue
-			}
-			if limited {
-				role = "developer"
-			}
+			role = "developer"
 		case InferRoleUser:
 		default:
 			return nil, planNotAllowed()
@@ -104,9 +100,6 @@ func planResponseBody(call *InferCall) ([]byte, error) {
 		}
 	}
 	body := map[string]any{"model": call.Entry.planModelId(), "input": input, "store": false, "stream": true, "include": []string{"reasoning.encrypted_content"}}
-	if len(instructions) > 0 {
-		body["instructions"] = strings.Join(instructions, "\n\n")
-	}
 	if request.MaxOutput > 0 && !limited {
 		body["max_output_tokens"] = request.MaxOutput
 	}
@@ -206,10 +199,13 @@ type planResponseFrame struct {
 	Code     string          `json:"code"`
 	Error    planCallRefusal `json:"error"`
 	Response struct {
-		Id     string            `json:"id"`
-		Status string            `json:"status"`
-		Store  bool              `json:"store"`
-		Error  planCallRefusal   `json:"error"`
+		Id     string          `json:"id"`
+		Status string          `json:"status"`
+		Store  bool            `json:"store"`
+		Error  planCallRefusal `json:"error"`
+		Cut    struct {
+			Reason string `json:"reason"`
+		} `json:"incomplete_details"`
 		Output []json.RawMessage `json:"output"`
 		Usage  planResponseUsage `json:"usage"`
 	} `json:"response"`
@@ -226,6 +222,9 @@ type planResponseUsage struct {
 		Reasoning uint64 `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
 }
+
+// The API's word for an answer that reached its output limit.
+const planCutByOutput = "max_output_tokens"
 
 // No provider body, JSON parse error or tool text in a failure message.
 var errPlanStream = errors.New("the plan returned an incomplete or invalid response")
@@ -315,6 +314,16 @@ func (self *planPath) responses(reader io.Reader, call *InferCall, emit InferEmi
 			}
 			done = frame
 		case "response.incomplete":
+			// The answer reached its output limit, which is an answer: the agent goes on from where it stopped (§31.5).
+			// Asking again would spend the plan on the same cut.
+			response := &frame.Response
+			if response.Id != id || response.Status != "incomplete" || response.Store || response.Cut.Reason != planCutByOutput {
+				return errPlanStream
+			}
+			if len(response.Output) == 0 {
+				response.Output = items
+			}
+			done = frame
 			return errPlanStream
 		}
 	}
@@ -331,13 +340,22 @@ func (self *planResponseFrame) finish(call *InferCall, text string, emit InferEm
 	if details.InputDetails.Cached > details.Input || details.OutputDetails.Reasoning > details.Output {
 		return errPlanStream
 	}
-	usage := &InferUsage{InputTokens: details.Input, OutputTokens: details.Output, CachedTokens: details.InputDetails.Cached, ReasoningTokens: details.OutputDetails.Reasoning, modelExit: call.Egress}
+	usage := &InferUsage{InputTokens: details.Input, OutputTokens: details.Output, CachedTokens: details.InputDetails.Cached, ReasoningTokens: details.OutputDetails.Reasoning, modelExit: call.Egress,
+		outputCut: self.Response.Cut.Reason == planCutByOutput}
 	tools := []*InferToolCall{}
 	ids := map[string]bool{}
 	var completed strings.Builder
+	// how many reasoning items something that goes back follows
+	followed := 0
+	reasoned := func() {
+		if usage.planReasoning != nil {
+			followed = len(usage.planReasoning.Items)
+		}
+	}
 	for _, raw := range self.Response.Output {
 		var item struct {
 			Type      string `json:"type"`
+			Status    string `json:"status"`
 			CallId    string `json:"call_id"`
 			Namespace string `json:"namespace"`
 			Name      string `json:"name"`
@@ -367,8 +385,15 @@ func (self *planResponseFrame) finish(call *InferCall, text string, emit InferEm
 				default:
 					return errPlanStream
 				}
+				if part.Text != "" || part.Refusal != "" {
+					reasoned()
+				}
 			}
 		case "function_call":
+			if usage.outputCut && item.Status != "completed" {
+				// the cut fell in it: a part of a call is none
+				continue
+			}
 			if item.Namespace != "" && item.Namespace != planToolNamespace || item.CallId == "" || ids[item.CallId] || !json.Valid([]byte(item.Arguments)) || !slices.ContainsFunc(call.Request.Tools, func(tool *InferTool) bool { return tool != nil && tool.Name == item.Name }) {
 				return errPlanStream
 			}
@@ -377,12 +402,20 @@ func (self *planResponseFrame) finish(call *InferCall, text string, emit InferEm
 			}
 			ids[item.CallId] = true
 			tools = append(tools, &InferToolCall{Id: item.CallId, Name: item.Name, Arguments: item.Arguments})
+			reasoned()
 		default:
 			return errPlanStream
 		}
 	}
 	if text != completed.String() {
 		return errPlanStream
+	}
+	if usage.outputCut && usage.planReasoning != nil {
+		// the reasoning the cut fell in, or whose call it cut, leads to nothing that goes back, and a company may refuse a
+		// request with reasoning that nothing follows
+		if usage.planReasoning.Items = usage.planReasoning.Items[:followed]; followed == 0 {
+			usage.planReasoning = nil
+		}
 	}
 	for _, tool := range tools {
 		emit(&InferEvent{Kind: InferEventToolCallStart, ToolCall: tool})

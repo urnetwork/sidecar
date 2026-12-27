@@ -24,7 +24,7 @@ func TestSidecarChecksHaveEveryRequiredSource(t *testing.T) {
 			t.Errorf("the marks of a binding that no gateway made: %v", err)
 		}
 	}
-	bound := &InferBinding{GrantId: NewId(), marks: func(ctx context.Context) ([]string, error) { return []string{inferMarkLimitedUse}, nil }}
+	bound := &InferBinding{GrantId: NewId(), Handle: "codex-1", gateway: &testInferMarks{bindings: map[string][]string{"codex-1": {inferMarkLimitedUse}}}}
 	if marks, err := checker.sources.Marks.BindingMarks(ctx, bound); err != nil || len(marks) != 1 || marks[0] != inferMarkLimitedUse {
 		t.Errorf("the marks of a bound call: %v %v", marks, err)
 	}

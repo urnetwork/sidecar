@@ -127,8 +127,14 @@ func daemonPlanAction(ctx context.Context, method string, call *DaemonCall, atte
 // A second confirmed call is required to replace an existing account.
 // The pending answer belongs to this network and expires with the caller.
 func (self *sidecarPlans) askPlanAccount(ctx context.Context, page *PlanPresentation, notify func(string, any) error) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, DefaultPlanSettings().DeviceCodeWaitMax)
+	settings := self.settings
+	if settings == nil {
+		settings = DefaultPlanSettings()
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.DeviceCodeWaitMax)
 	defer cancel()
+	// the person's time over the two accounts, which ends there, is none of the request's own work (§5.8)
+	defer pauseRequest(ctx)()
 	page.Confirmation = rand.Text()
 	key := page.Id + "/" + page.Confirmation
 	decision := make(chan bool, 1)

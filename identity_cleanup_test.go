@@ -41,6 +41,15 @@ type testCleanupApi struct {
 	limitsDown  bool
 	limitsReads int
 	posts       [][]byte
+	// how the next posts end instead of landing: "lost" or "refused"
+	answers []string
+}
+
+// Has the next posts end as answers say, none of them landing.
+func (self *testCleanupApi) answer(answers ...string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.answers = answers
 }
 
 func (self *testCleanupApi) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -69,7 +78,17 @@ func (self *testCleanupApi) RoundTrip(request *http.Request) (*http.Response, er
 		}
 		self.stateLock.Lock()
 		self.posts = append(self.posts, wire.Signed)
+		answer := ""
+		if 0 < len(self.answers) {
+			answer, self.answers = self.answers[0], self.answers[1:]
+		}
 		self.stateLock.Unlock()
+		switch answer {
+		case "lost":
+			return nil, errors.New("the answer was lost")
+		case "refused":
+			return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
+		}
 		net := self.world.net
 		verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, wire.Signed))
 		self.world.publish()
@@ -355,6 +374,63 @@ func TestCleanupListsAllButNewest(t *testing.T) {
 		}
 	}
 	world.net.everyReaderAgrees()
+}
+
+// The §6.4 state a cleanup's removals are handed to.
+type testCleanupTracker struct {
+	stateLock sync.Mutex
+	positions []uint64
+}
+
+func (self *testCleanupTracker) WitnessedAt() time.Time {
+	return time.Time{}
+}
+
+func (self *testCleanupTracker) Unverified() [][]byte {
+	return nil
+}
+
+func (self *testCleanupTracker) TrackRevocation(position uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.positions = append(self.positions, position)
+}
+
+// The Workers a cleanup removes are removals this device signed, as a device's is: each is tracked once it lands, so a
+// server that hides them from the network's other devices is seen (§6.4's revoker row).
+func TestCleanupTracksEachRemoval(t *testing.T) {
+	var memberM Id
+	var laptopM testConfigDevice
+	var workers []testConfigDevice
+	world := newTestCleanupWorld(t, 6, func(world *testCleanupWorld) {
+		memberM, laptopM, workers, _ = world.memberWithWorkers("m", 2)
+	})
+	world.refreshCap()
+	// a third Worker takes the count to the cap, and the two before it are listed
+	world.net.admitWorker(laptopM, "m worker c", memberM)
+	world.catchUp()
+	tracker := &testCleanupTracker{}
+	t.Cleanup(world.sidecar.InstallHeadCheckStatus(tracker))
+	item := world.cleanupItem()
+	if _, err := world.sidecar.PreviewCleanup(t.Context(), item.ApprovalId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.sidecar.RevokeCleanup(t.Context(), item.ApprovalId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.catchUp()
+	want := []uint64{}
+	for _, worker := range workers {
+		if row := world.net.log.State().SidecarRow(worker.sidecarId); row.GetRevokedAt() != 0 {
+			want = append(want, row.GetRevokedAt())
+		}
+	}
+	slices.Sort(want)
+	tracker.stateLock.Lock()
+	defer tracker.stateLock.Unlock()
+	if len(want) != 2 || !slices.Equal(tracker.positions, want) {
+		t.Fatalf("the removals stand at %v and %v are tracked", want, tracker.positions)
+	}
 }
 
 // Whether two lists name the same members and Workers with the same facts.
@@ -748,9 +824,10 @@ func (self *testCleanupLimitsApi) RoundTrip(request *http.Request) (*http.Respon
 	return self.deltaApi.RoundTrip(request)
 }
 
-// An AdminSet member's Worker at k = 2 goes as an AuthorityProposal of its own, which the revoke answers by its
-// proposal_id; another admin's cosign completes it, and the Worker is revoked.
-func TestCleanupAdminSetMembersWorkerGoesAsProposal(t *testing.T) {
+// A team whose AdminSet's k is 2 and whose admin's Workers fill the cap, so a cleanup lists them and its revocation of each
+// goes as a proposal that waits for another admin: the first Worker listed, and the open item.
+func newTestCleanupProposalWorld(t *testing.T) (*testCleanupWorld, *testConfigTeam, testConfigDevice, *SidecarApprovalItem) {
+	t.Helper()
 	var team *testConfigTeam
 	var workerB testConfigDevice
 	// 6 admissions before b's third Worker, 7 after: from 90% of 7
@@ -775,7 +852,13 @@ func TestCleanupAdminSetMembersWorkerGoesAsProposal(t *testing.T) {
 	// an AdminSet member's Worker at k = 2 is admitted by a proposal of its own: b's third takes the count to 7 of 7
 	team.admitWorkerByProposal(team.adminB, team.adminC, "admin b worker c")
 	world.catchUp()
-	item := world.cleanupItem()
+	return world, team, workerB, world.cleanupItem()
+}
+
+// An AdminSet member's Worker at k = 2 goes as an AuthorityProposal of its own, which the revoke answers by its
+// proposal_id; another admin's cosign completes it, and the Worker is revoked.
+func TestCleanupAdminSetMembersWorkerGoesAsProposal(t *testing.T) {
+	world, team, workerB, item := newTestCleanupProposalWorld(t)
 	ctx := context.Background()
 	list, err := world.sidecar.PreviewCleanup(ctx, item.ApprovalId)
 	if err != nil {
@@ -784,9 +867,13 @@ func TestCleanupAdminSetMembersWorkerGoesAsProposal(t *testing.T) {
 	if len(list.Members) != 1 || len(list.Members[0].Workers) != 2 || list.Members[0].Workers[0].Signatures != 2 {
 		t.Fatalf("listed %+v", list.Members)
 	}
-	revocation, err := world.sidecar.RevokeCleanup(ctx, item.ApprovalId, SidecarActConfirmed, nil)
-	if err != nil || len(revocation.Proposals) != 2 {
+	revocation, err := world.sidecar.DecideApprovalCleanup(ctx, item.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil)
+	if err != nil || len(revocation.Proposals) != 2 || len(revocation.ProposalIds()) != 2 {
 		t.Fatalf("the revoke: %v %+v", err, revocation)
+	}
+	if text := revocation.Text(); !strings.HasPrefix(text, "No page Worker is revoked yet. 2 page Workers wait for another Owner's or Admin's signature, and stay admitted until then.") ||
+		!revocation.NotAfter.After(world.sidecar.statementTime()) {
+		t.Fatalf("what the person reads: %s", text)
 	}
 	world.catchUp()
 	if !world.admitted(workerB) {
@@ -805,6 +892,28 @@ func TestCleanupAdminSetMembersWorkerGoesAsProposal(t *testing.T) {
 		if bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL || proto.Unmarshal(signed.GetBody(), proposal) != nil ||
 			proposal.GetStatementType() != uint32(bridge.SignedType_SIGNED_SIDECAR_REVOKE) {
 			t.Fatalf("a statement that is no proposal of a revocation: type %d", signed.GetType())
+		}
+	}
+}
+
+// A cleanup's revoke says how many Workers it revoked and how many wait for others, and nothing more where none waits.
+func TestACleanupsRevokeSaysWhatWaits(t *testing.T) {
+	a, b, c := NewId(), NewId(), NewId()
+	notAfter := time.Date(2026, 12, 31, 9, 30, 0, 0, time.UTC)
+	for _, test := range []struct {
+		revocation *SidecarCleanupRevocation
+		text       string
+	}{
+		{},
+		{revocation: &SidecarCleanupRevocation{Revoked: []Id{a}}},
+		{revocation: &SidecarCleanupRevocation{Revoked: []Id{a, b, c}, Proposals: map[Id][]byte{c: {1}}, NotAfter: notAfter},
+			text: "Revoked 2 page Workers. 1 page Worker waits for another Owner's or Admin's signature, and stays admitted until then. The request lapses on 2026-12-31 09:30 UTC."},
+		{revocation: &SidecarCleanupRevocation{Revoked: []Id{a, b, c}, Proposals: map[Id][]byte{c: {1}, b: {2}}, NotAfter: notAfter, Pending: true},
+			text: "Signed the revocation of 1 page Worker. 2 page Workers wait for another Owner's or Admin's signature, and stay admitted until then. The request lapses on 2026-12-31 09:30 UTC." +
+				" The network's answer was lost, so what was signed is sent again until it lands."},
+	} {
+		if text := test.revocation.Text(); text != test.text {
+			t.Errorf("%+v: %s", test.revocation, text)
 		}
 	}
 }

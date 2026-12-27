@@ -19,56 +19,60 @@ const mailWaitingKeepTimeout = time.Minute
 // The member's mailbox's waiting deposits (MailIngestor.Waiting) through its running ingestor: ErrMailNoMailbox before
 // the component has one.
 func (self *MailClient) WaitingMail(ctx context.Context) (*MailWaitingList, error) {
-	ingestor := func() *MailIngestor {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if run, ok := self.componentRun.(*mailComponentRun); ok {
-			return run.ingestor
-		}
-		return nil
-	}()
+	ingestor := self.waitingIngestor()
 	if ingestor == nil {
 		return nil, ErrMailNoMailbox
 	}
 	return ingestor.Waiting(ctx)
 }
 
-// What waits of the mail that a list of args' folder would show once it is written, newest first and by the mailbox's own
-// spam rule, and whether more waits than was read. None outside a grace that holds the mail repos, nor on a device that
-// runs no ingest for the mailbox. A read that fails holds no list back: what it read is shown, with more said to wait.
-func (self *MailClient) waitingEntries(ctx context.Context, args *MailListArgs) ([]*MailViewEntry, bool) {
+// The waiting mail a list shows now, nil outside a grace that holds the mail repos and on a device that runs no ingest
+// for the mailbox. A read that fails holds no list back: what it read is shown, with more said to wait.
+func (self *MailClient) waitingList(ctx context.Context) *MailWaitingList {
 	if !self.mailWaits() {
-		return nil, false
+		return nil
 	}
 	run, list := func() (*mailComponentRun, *MailWaitingList) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		run, ok := self.componentRun.(*mailComponentRun)
-		if !ok || run.waitingMail == nil || run.waitingMailTime.Add(mailWaitingKeepTimeout).Compare(self.clock.Now()) <= 0 {
+		if !ok || run == nil || run.waitingMail == nil || run.waitingMailTime.Add(mailWaitingKeepTimeout).Compare(self.clock.Now()) <= 0 {
 			return run, nil
 		}
 		return run, run.waitingMail
 	}()
-	if list == nil {
-		var err error
-		list, err = self.WaitingMail(ctx)
-		if errors.Is(err, ErrMailNoMailbox) || errors.Is(err, ErrMailNotIngester) {
-			return nil, false
-		}
-		if err != nil {
-			self.log.Warningf("[mail]the waiting mail was not read whole: %v", err)
-			list = &MailWaitingList{Waiting: list.Waiting, More: true}
-		} else if run != nil {
-			func() {
-				self.stateLock.Lock()
-				defer self.stateLock.Unlock()
-				run.waitingMail, run.waitingMailTime = list, self.clock.Now()
-			}()
-		}
+	if list != nil {
+		return list
 	}
-	entries := MailWaitingViewEntries(list)
-	for _, entry := range entries {
-		entry.Spam = self.settings.Store.SpamScoreThreshold <= entry.Entry.GetSpamScore()
+	list, err := self.WaitingMail(ctx)
+	if errors.Is(err, ErrMailNoMailbox) || errors.Is(err, ErrMailNotIngester) {
+		return nil
 	}
-	return slices.DeleteFunc(entries, func(entry *MailViewEntry) bool { return !mailFolderHolds(args, entry.Flags, entry.Spam) }), list.More
+	if err != nil {
+		self.log.Warningf("[mail]the waiting mail was not read whole: %v", err)
+		return &MailWaitingList{Waiting: list.Waiting, More: true}
+	}
+	if run != nil {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		run.waitingMail, run.waitingMailTime = list, self.clock.Now()
+	}
+	return list
+}
+
+// What waits of the mail that a list of args' folder would show once it is written (waitingViewEntries), and whether
+// more waits than was read.
+func (self *MailClient) waitingEntries(ctx context.Context, args *MailListArgs) ([]*MailViewEntry, bool) {
+	entries, more := self.waitingViewEntries(ctx)
+	return slices.DeleteFunc(entries, func(entry *MailViewEntry) bool { return !mailFolderHolds(args, entry.Flags, entry.Spam) }), more
+}
+
+// The running component's ingestor of the member's mailbox, nil before it has one.
+func (self *MailClient) waitingIngestor() *MailIngestor {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if run, ok := self.componentRun.(*mailComponentRun); ok && run != nil {
+		return run.ingestor
+	}
+	return nil
 }

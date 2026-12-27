@@ -7,6 +7,7 @@
 package device_test
 
 import (
+	"bytes"
 	"encoding/binary"
 	"net/netip"
 	"testing"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/connect/protocol"
+
+	"github.com/urnetwork/sidecar/device"
 )
 
 // Sends packet through the router and answers what the link carried for it.
@@ -114,6 +117,88 @@ func TestBridgeTranslatorCarriesTheHostsIcmpErrors(t *testing.T) {
 	test.bridge.Route(stray).SendPacket(connect.TransferPath{}, protocol.ProvideMode_Network, connect.MessagePoolCopy(stray), time.Second)
 	if _, _, dropped := test.bridge.TranslatorCounts(); dropped != droppedBefore+1 {
 		t.Fatalf("an error quoting another's packet: dropped %d", dropped-droppedBefore)
+	}
+}
+
+// The error a ping's way to the instance answers quotes the ping as the host's stack sent it, by which that stack finds
+// whose it was: an unreachable instance is then told to the person who pings it, not a silence that waits.
+func TestBridgeTranslatorTellsAPingItsError(t *testing.T) {
+	test := newTranslateTest(t)
+	own := netip.MustParseAddr("fd12:3456:789a::1")
+	instance := test.bridge.TranslatedAddress(netip.MustParseAddr("100.80.1.4"))
+	for _, echo := range []struct{ icmpv6, icmpv4 byte }{{icmpv6: 128, icmpv4: 8}, {icmpv6: 129, icmpv4: 0}} {
+		message := make([]byte, 64)
+		message[0] = echo.icmpv6
+		binary.BigEndian.PutUint16(message[4:6], 7)
+		binary.BigEndian.PutUint16(message[6:8], 3)
+		sent := translateTestSend(t, test, routeTestIpv6Packet(58, own.String(), instance.String(), message))
+		if sent[9] != 1 || sent[20] != echo.icmpv4 {
+			t.Fatalf("echo %d as ICMPv4 %x", echo.icmpv6, sent[:28])
+		}
+		unreachable := append([]byte{3, 1, 0, 0, 0, 0, 0, 0}, sent...)
+		out := make([]byte, 256)
+		n, translated := test.bridge.TranslateReply(out, routeTestPacket(1, "100.80.1.4", "100.80.0.46", unreachable))
+		if !translated || n < 48+48 {
+			t.Fatalf("the error of echo %d is not translated", echo.icmpv6)
+		}
+		back := out[:n]
+		if back[40] != 1 || back[41] != 0 || !translateTestChecksumHolds(back[8:24], back[24:40], 58, back[40:]) {
+			t.Fatalf("host unreachable as ICMPv6 %x", back[40:48])
+		}
+		quoted := back[48:]
+		if quoted[6] != 58 || netip.AddrFrom16([16]byte(quoted[24:40])) != instance || quoted[40] != echo.icmpv6 ||
+			binary.BigEndian.Uint16(quoted[44:46]) != 7 || binary.BigEndian.Uint16(quoted[46:48]) != 3 {
+			t.Errorf("the error quotes %x, not the host's echo %d", quoted[:48], echo.icmpv6)
+		}
+	}
+}
+
+// Many routers quote no more of a packet than its IPv4 header and the 8 bytes after it, which hold the ports or a ping's
+// identifier (RFC 792), and by those the host's stack finds whose packet an error answers: they come back whole behind
+// the quote's larger header. An error that would grow past 1,280 bytes, the most an ICMPv6 error may hold, loses the end
+// of its quote instead.
+func TestBridgeTranslatorErrorKeepsAShortQuote(t *testing.T) {
+	test := newTranslateTest(t)
+	own := netip.MustParseAddr("fd12:3456:789a::1")
+	instance := test.bridge.TranslatedAddress(netip.MustParseAddr("100.80.1.4"))
+	ping := make([]byte, 1400)
+	ping[0] = 128
+	binary.BigEndian.PutUint16(ping[4:6], 7)
+	binary.BigEndian.PutUint16(ping[6:8], 3)
+	for _, c := range []struct {
+		name           string
+		packet         []byte
+		quoteByteCount int
+		wantByteCount  int
+	}{
+		{name: "a datagram", packet: routeTestIpv6Packet(17, own.String(), instance.String(), translateTestUdp(own, instance, 5353, []byte("a question"))),
+			quoteByteCount: 28, wantByteCount: 48 + 48},
+		{name: "a connection", packet: translateTestIpv6Syn(t, own, instance, 22), quoteByteCount: 28, wantByteCount: 48 + 48},
+		{name: "a ping", packet: routeTestIpv6Packet(58, own.String(), instance.String(), ping), quoteByteCount: 28, wantByteCount: 48 + 48},
+		{name: "a long quote", packet: routeTestIpv6Packet(58, own.String(), instance.String(), ping), quoteByteCount: 1224, wantByteCount: 1280},
+		{name: "a full quote", packet: routeTestIpv6Packet(58, own.String(), instance.String(), ping), quoteByteCount: 1232, wantByteCount: 1280},
+	} {
+		sent := translateTestSend(t, test, c.packet)
+		for _, icmpType := range []byte{3, 11} {
+			reply := routeTestPacket(1, "100.80.1.4", "100.80.0.46", append([]byte{icmpType, 0, 0, 0, 0, 0, 0, 0}, sent[:c.quoteByteCount]...))
+			out := make([]byte, len(reply)+device.BridgeTranslateReplyGrowth)
+			n, translated := test.bridge.TranslateReply(out, reply)
+			if !translated || n != c.wantByteCount {
+				t.Errorf("%s, type %d: translated %t into %d bytes, want %d", c.name, icmpType, translated, n, c.wantByteCount)
+				continue
+			}
+			back := out[:n]
+			if int(binary.BigEndian.Uint16(back[4:6])) != n-40 || !translateTestChecksumHolds(back[8:24], back[24:40], 58, back[40:]) {
+				t.Errorf("%s, type %d: the error's length or checksum does not hold: %x", c.name, icmpType, back[:48])
+			}
+			// the addresses, then the ports, or the ping's type, identifier and sequence, as the host sent them: all of the
+			// 8 bytes but the checksum, a ping's in the second pair and a datagram's in the last
+			quoted := back[48:]
+			if quoted[6] != c.packet[6] || !bytes.Equal(quoted[8:42], c.packet[8:42]) || !bytes.Equal(quoted[44:46], c.packet[44:46]) ||
+				quoted[6] != 58 && !bytes.Equal(quoted[42:44], c.packet[42:44]) || quoted[6] != 17 && !bytes.Equal(quoted[46:48], c.packet[46:48]) {
+				t.Errorf("%s, type %d: the error quotes %x, not the packet the host sent, %x", c.name, icmpType, quoted[:48], c.packet[:48])
+			}
+		}
 	}
 }
 

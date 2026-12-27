@@ -4,6 +4,7 @@
 package sidecar_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // The person saw the notice and continued.
@@ -29,12 +31,18 @@ func (self *testSigninWorld) code(decision string) *sidecar.PlanSigninDeviceCode
 	}
 	self.t.Cleanup(flow.Close)
 	if decision != "" {
-		status := self.post(flow.VerificationUri(), url.Values{"user_code": {flow.UserCode()}, "person": {testPlanPerson}, "decision": {decision}}, nil)
-		if status != http.StatusNoContent {
-			self.t.Fatal(status)
-		}
+		self.decide(flow, decision)
 	}
 	return flow
+}
+
+// The person types the code at the company's page and decides.
+func (self *testSigninWorld) decide(flow *sidecar.PlanSigninDeviceCode, decision string) {
+	self.t.Helper()
+	status := self.post(flow.VerificationUri(), url.Values{"user_code": {flow.UserCode()}, "person": {testPlanPerson}, "decision": {decision}}, nil)
+	if status != http.StatusNoContent {
+		self.t.Fatal(status)
+	}
 }
 
 // The warning must be shown even before the plan's disclosure.
@@ -69,6 +77,35 @@ func TestGrokEachRequestNamesUrnetwork(t *testing.T) {
 	// the metadata, the code, one poll and the signing keys
 	if count != 4 {
 		t.Fatalf("saw %d application requests", count)
+	}
+}
+
+// The person types the code a while after it was shown: the polls until then are their time, and none of the work the daemon
+// and its caller bound (DESIGN.md §5.8).
+func TestGrokCodeWaitsForItsPersonPastTheRequestTimeout(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	flow := fixture.code("")
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	timeout := sidecar.DefaultSidecarSettings().LocalSettings.RequestTimeout
+	ctx, cancel := sidecar.WithRequestTimeout(t.Context(), clock, timeout)
+	defer cancel()
+	var taken time.Duration
+	approved := false
+	fixture.clock.waited = func(wait time.Duration) {
+		clock.Advance(wait)
+		if taken += wait; 2*timeout <= taken && !approved {
+			approved = true
+			fixture.decide(flow, "approve")
+		}
+	}
+	result, err := flow.Wait(ctx)
+	if err != nil || !approved || result == nil || result.How != sidecar.PlanSigninNew {
+		t.Fatalf("a code typed after %s, %s into its sign-in: %+v, %v", 2*timeout, taken, result, err)
+	}
+	// what the request does after the person answered is its own work again
+	clock.Advance(timeout)
+	if err := ctx.Err(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the request goes on past its timeout after the wait: %v", err)
 	}
 }
 

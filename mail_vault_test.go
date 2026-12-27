@@ -29,10 +29,10 @@ type mailVaultTestVersion struct {
 }
 
 // A vault store in memory. A write lands through mailTestStore's CAS, then takes its path's next version: a diff under
-// its chain's slot while the chain is shorter than chainLength, else a checkpoint in a new slot, as evs_plan.go plans
-// a record-class repo's; with slotless set, a version names no slot, as a general repo's. A read of a path whose
-// newest version's key is gone fails as evs's tamper read does, and counts. An ERASE destroys the keys it names, one
-// naming only keys gone already counts done and commits nothing, as evs's NOTHING_TO_ERASE.
+// its chain's slot while the chain is shorter than chainLength and the slot's key stands, else a checkpoint in a new
+// slot, as evs_plan.go plans a record-class repo's; with slotless set, a version names no slot, as a general repo's. A
+// read of a path whose newest version's key is gone fails as evs's tamper read does, and counts. An ERASE destroys the
+// keys it names, one naming only keys gone already counts done and commits nothing, as evs's NOTHING_TO_ERASE.
 type mailVaultTestStore struct {
 	*mailTestStore
 	chainLength int
@@ -119,7 +119,8 @@ func (self *mailVaultTestStore) Write(ctx context.Context, writes []*mailStoreWr
 		version := &mailVaultTestVersion{version: versions[index], pushId: NewId()}
 		switch {
 		case self.slotless:
-		case 0 < len(pathVersions) && !pathVersions[len(pathVersions)-1].removed && self.chainCounts[write.Path] < self.chainLength:
+		case 0 < len(pathVersions) && !pathVersions[len(pathVersions)-1].removed && self.heldSlotIds[pathVersions[len(pathVersions)-1].slotId] &&
+			self.chainCounts[write.Path] < self.chainLength:
 			version.slotId = pathVersions[len(pathVersions)-1].slotId
 			self.chainCounts[write.Path] += 1
 		default:

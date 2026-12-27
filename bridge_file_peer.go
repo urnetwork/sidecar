@@ -1,7 +1,8 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension
 
-// The device that a private name or address of the network names, for whatever files with one: a forward, and an
-// enclave's exit.
+// The sidecar a person names by its overlay address or its private label, on every host that files bridge changes: the
+// daemon's listeners and forwards, and an enclave's exit in the apps (DESIGN-COMPUTE §11.8).
+
 package sidecar
 
 import (

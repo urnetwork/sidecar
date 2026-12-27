@@ -10,30 +10,43 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Choose the exact grant at login. Never switch grants or authority
-// classes on a live link, even after a simultaneous policy change.
-func (self *sshDeviceGrant) authorized(acl *AclState, now time.Time) bool {
+// Choose the exact grant at login, and say why there is none. Never switch
+// grants or authority classes on a live link, even after a simultaneous
+// policy change.
+func (self *sshDeviceGrant) authorized(acl *AclState, now time.Time) error {
 	if self.login != "" {
-		return self.loginAllowed(acl, now)
+		return self.sponsorAllowed(acl, self.login, now)
 	}
 	dst := AclSidecarSubject(self.target)
+	refused := errSshNoRule
 	if self.requested == nil {
-		implicit := false
 		if self.enclave != nil {
-			implicit = self.enclave.permits(self, acl, now)
-		} else {
-			implicit = acl.AllowsDeviceHarnessAttach(self.source, dst, "agent", now)
+			refused = self.sponsorAllowed(acl, "agent", now)
+		} else if acl.AllowsDeviceHarnessAttach(self.source, dst, "agent", now) {
+			refused = nil
+		} else if acl.harnessUnconsented(self.source, now.UnixMilli()) || acl.harnessUnconsented(dst, now.UnixMilli()) {
+			refused = ErrDeviceUnconsented
 		}
-		if implicit || self.identity != nil {
-			return implicit
+		if refused == nil || self.identity != nil {
+			return refused
 		}
 	}
+	if self.requestAllowed(acl, dst, now) {
+		return nil
+	}
+	return refused
+}
+
+// Whether another member's requested grant admits this link, the same one for
+// as long as the link lives.
+func (self *sshDeviceGrant) requestAllowed(acl *AclState, dst AclSubject, now time.Time) bool {
 	if self.enclave != nil {
 		host := self.enclave
 		if host.device != self.target || host.network != self.local.network || host.incarnation == 0 ||
@@ -101,7 +114,7 @@ func (self *Sidecar) RequestHarnessManagement(ctx context.Context, target Id, ex
 	if _, agent := HarnessCallFromContext(ctx); agent || target == (Id{}) {
 		return ErrHarnessRpcRefused
 	}
-	local, err := self.sshAttachIdentity()
+	local, err := self.followedSshIdentity(ctx)
 	if err != nil {
 		return err
 	}
@@ -132,7 +145,11 @@ func (self *Sidecar) RequestHarnessManagement(ctx context.Context, target Id, ex
 	if !local.active() || self.ConfigFollower() != follower {
 		return ErrHarnessRpcRefused
 	}
-	return self.Authorize(ctx, action, nil)
+	err = self.Authorize(ctx, action, nil)
+	if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
+		self.noteHeldWait(&HarnessWait{Row: "K-50", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsSession, On: "the sponsor's grant"})
+	}
+	return err
 }
 
 // Resolve the requested destination by concrete admission only. Do not
@@ -150,7 +167,7 @@ func (self *Sidecar) requestedDeviceManagement(ctx context.Context, name string)
 	if _, agent := HarnessCallFromContext(ctx); agent {
 		return nil, true, ErrHarnessRpcRefused
 	}
-	local, err := self.sshAttachIdentity()
+	local, err := self.followedSshIdentity(ctx)
 	if err != nil {
 		return nil, false, nil
 	}

@@ -19,7 +19,7 @@ func TestDirectOverrunOldSettlementReaders(t *testing.T) {
 	schema := protodesc.ToFileDescriptorProto(File_protocol_infer_proto)
 	for _, message := range schema.MessageType {
 		if message.GetName() == "InferSettleAnswer" {
-			message.Field = slices.DeleteFunc(message.Field, func(field *descriptorpb.FieldDescriptorProto) bool { return field.GetNumber() == 8 })
+			message.Field = slices.DeleteFunc(message.Field, func(field *descriptorpb.FieldDescriptorProto) bool { return 8 <= field.GetNumber() })
 		}
 	}
 	file, err := protodesc.NewFile(schema, nil)
@@ -31,7 +31,7 @@ func TestDirectOverrunOldSettlementReaders(t *testing.T) {
 		t.Fatal("old settlement schema changed")
 	}
 	for _, overrun := range []int64{0, 1950000000} {
-		answer := &InferSettleAnswer{State: InferSettleState_INFER_SETTLE_STATE_SETTLED, ChargeNanoUsd: 2000000000, ProviderChargeNanoUsd: 2000000000, OverrunNanoUsd: overrun}
+		answer := &InferSettleAnswer{State: InferSettleState_INFER_SETTLE_STATE_SETTLED, ChargeNanoUsd: 2000000000, ProviderChargeNanoUsd: 2000000000, OverrunNanoUsd: overrun, BindingBudget: "agent_day"}
 		current, err := proto.Marshal(answer)
 		if err != nil {
 			t.Fatal(err)
@@ -48,7 +48,7 @@ func TestDirectOverrunOldSettlementReaders(t *testing.T) {
 		if err := proto.Unmarshal(wire, result); err != nil {
 			t.Fatal(err)
 		}
-		if result.GetChargeNanoUsd() != answer.GetChargeNanoUsd() || result.GetProviderChargeNanoUsd() != answer.GetChargeNanoUsd() || result.GetCoveredNanoUsd() != 0 || result.GetOverrunNanoUsd() != 0 {
+		if result.GetChargeNanoUsd() != answer.GetChargeNanoUsd() || result.GetProviderChargeNanoUsd() != answer.GetChargeNanoUsd() || result.GetCoveredNanoUsd() != 0 || result.GetOverrunNanoUsd() != 0 || result.GetBindingBudget() != "" {
 			t.Fatalf("old result %v", result)
 		}
 	}

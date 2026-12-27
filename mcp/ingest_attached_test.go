@@ -64,3 +64,85 @@ func TestAttachedHookRecord(t *testing.T) {
 		}
 	}
 }
+
+// A hosted network with a record of its own.
+type testAttachedRecordNetwork struct {
+	*fakeMcpNetwork
+	record *sidecar.SidecarRecord
+}
+
+func (self *testAttachedRecordNetwork) Record() (*sidecar.SidecarRecord, error) {
+	return self.record, nil
+}
+
+// A device that has not read its own stream yet keeps a session's first
+// entries in the spool. The start of a task handed to that session seals now,
+// behind what waited, and the task is not refused for it (FL-2).
+func TestAttachedHookRecordAfterWaitingEntries(t *testing.T) {
+	env := newIngestTestEnv(t)
+	ctx := t.Context()
+	args, vaultId := env.recordArgs(t)
+	// a spool seals under an enrolled device's keys, which this network's store in memory has none of
+	net := sidecartest.NewNet(ctx, sidecartest.DefaultNetSettings())
+	defer net.Close()
+	device, err := net.AddSidecar("laptop", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spool, err := device.Sidecar().Spool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.network.spool, args.Spool = spool, spool
+	record, err := sidecar.NewSidecarRecord(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.ingest = NewIngest(&IngestArgs{
+		Server:    env.server,
+		Writers:   func(network McpNetwork) (sidecar.RecordWriter, error) { return record.Writer(), nil },
+		Redactors: func(network McpNetwork) (*sidecar.Redactor, error) { return env.redactor, nil },
+		Record:    sidecar.DefaultSidecarSettings().Record,
+	})
+	var event *HookEvent
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		event = captured.Event
+		return env.ingest.captureHook(ctx, captured)
+	})
+	if err := env.harnessIn(sidecartest.FakeHarnessClaudeCode).SessionStart("one", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	if event == nil || event.attached == nil {
+		t.Fatal("no record target")
+	}
+	target := event.attached
+	if target.run.state.LastSeq != 0 {
+		t.Fatal("the session's first entry sealed before its device read its stream")
+	}
+	target.run.network = &testAttachedRecordNetwork{fakeMcpNetwork: env.network, record: record}
+	origin := sidecar.AttachedTaskOrigin{ThreadId: sidecar.AgentThreadId(sidecar.NewId()), SidecarId: sidecar.NewId(), MemberId: sidecar.NewId()}
+	if err := target.start(ctx, origin); err != nil {
+		t.Fatalf("the task's start was not recorded: %v", err)
+	}
+	if err := record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Reader().Sync(ctx, vaultId); err != nil {
+		t.Fatal(err)
+	}
+	entries := record.Reader().Entries(vaultId)
+	if len(entries) < 2 {
+		t.Fatalf("the vault has %d entries, want the session's own and the start", len(entries))
+	}
+	for i, entry := range entries {
+		body := &protocol.ContextBody{}
+		if entry.Header.Kind() == sidecar.RecordKindContext {
+			if err := proto.Unmarshal(entry.Body, body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if last := i == len(entries)-1; last != (body.Run != nil) || last && !bytes.Equal(body.Run.ThreadId, origin.ThreadId[:]) {
+			t.Fatalf("entry %d of %d names the task %+v", i+1, len(entries), body.Run)
+		}
+	}
+}

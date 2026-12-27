@@ -15,6 +15,9 @@
 //	<base>/<version>.json.sig  its detached signature
 //	<base>/tickets/<day>.bin   the ticket the ticket host released for that UTC day, a ComputePolicyTicketFile
 //
+// The key origin serves the same files at the same paths, https://sidecar.ur.io/compute/policy/v1, for ur.io's page
+// Worker, whose policy lets it connect to no other host that serves them (DESIGN §18.8; sdk's leg_page_js.go).
+//
 // One Fetch takes the newest released ticket (today's, else the days before it a ticket's window still covers), then
 // the policy the newest ticket names where it is newer than the one held, else the next version where one exists, up
 // to FetchMaxPolicySteps versions. A newer policy or ticket is taken through the store and the gate, which verify and
@@ -32,6 +35,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -116,6 +120,12 @@ func (self *computePolicyHttpSource) get(ctx context.Context, name string, maxBy
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+	if runtime.GOOS == "js" {
+		// options of a browser's fetch, which net/http takes and never sends: fetch follows a redirect before the client
+		// sees it, and gives a page's own origin its cookies
+		request.Header.Set("js.fetch:redirect", "error")
+		request.Header.Set("js.fetch:credentials", "omit")
 	}
 	response, err := self.client.Do(request)
 	if err != nil {
@@ -272,9 +282,9 @@ func (self *ComputePolicyFetcher) fetchPolicies(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// The fetcher's own schedule, once remote work or support has been asked for: a pass at once, then one each
-// FetchInterval, until ctx ends. A device that never asks for either fetches nothing. Non-positive FetchInterval runs
-// no schedule, leaving fetches to the gate's refreshes.
+// The fetcher's own schedule, once the policy is wanted (ComputePolicyGate.Want): a pass at once, then one each
+// FetchInterval, until ctx ends. A device that uses neither remote compute, nor a plan, nor support fetches nothing.
+// Non-positive FetchInterval runs no schedule, leaving fetches to the gate's refreshes.
 func (self *ComputePolicyFetcher) run(ctx context.Context, clock Clock) {
 	if self.settings.FetchInterval <= 0 {
 		return

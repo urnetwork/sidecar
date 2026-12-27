@@ -8,7 +8,8 @@
 //	hosts     each pass, every ProgramSettings.ShareServeRefreshInterval and at Refresh, reads the vault's active
 //	          shares (ProgramStore.CommunityShares) and programs.share at this device's pin; each host an active share
 //	          names registers tls/443/<host> (serveProgramSharePublish, ListenProgramSharePublish), and a host left with
-//	          none is withdrawn, as is every host under off, an unread policy or a vault that does not read
+//	          none is withdrawn, as is every host under off, an unread policy or a vault that does not read. One whose
+//	          registration the sockets service ended registers again at the next pass
 //	grant     a host's front reads its grant from the host's own policy (programShareHostPolicy): http, members, open
 //	          routes, no visitor pays and no expiry, and none once the host serves nothing; the device's config policy
 //	          answers membership, identity keys and consent
@@ -46,6 +47,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -225,8 +227,9 @@ func (self *ProgramShareServer) run() {
 	}
 }
 
-// Asks for a pass soon: what a device that has just made or revoked a share calls (PROG-M13-15), so its host registers
-// or withdraws without waiting for the interval.
+// Asks for a pass soon: what a device that has just made a share calls (PROG-M13-15), so its host registers without
+// waiting for the interval. A revocation asks for none: each request reads the shares itself, so the revoked link
+// answers 404 at once from the listener, which goes at the next interval's pass.
 func (self *ProgramShareServer) Refresh() {
 	select {
 	case self.refreshes <- struct{}{}:
@@ -284,11 +287,18 @@ func (self *ProgramShareServer) Hosts() []string {
 }
 
 // One pass: reads the shares, installs what each host serves, withdraws each host left with none and registers each
-// new one. A host whose registration fails is tried again at the next pass.
+// new one, and each whose registration ended. A host whose registration fails is tried again at the next pass.
 func (self *ProgramShareServer) pass(ctx context.Context) {
 	self.passLock.Lock()
 	defer self.passLock.Unlock()
 	views := self.read(ctx)
+	// a host whose registration the sockets service ended is registered anew, as a new one is; passLock holds the set
+	ended := func() map[string]io.Closer {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return maps.Clone(self.publishes)
+	}()
+	maps.DeleteFunc(ended, func(_ string, publish io.Closer) bool { return !systemPublishOver(publish) })
 	withdrawn, added := func() ([]io.Closer, []string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -299,7 +309,7 @@ func (self *ProgramShareServer) pass(ctx context.Context) {
 		self.views = views
 		withdrawn := []io.Closer{}
 		for host, publish := range self.publishes {
-			if views[host] == nil {
+			if views[host] == nil || ended[host] != nil {
 				withdrawn = append(withdrawn, publish)
 				delete(self.publishes, host)
 			}
@@ -381,6 +391,10 @@ func programShareServedOf(mode protocol.ProgramsShareMode, share *ProgramCommuni
 	if share == nil || len(share.Body.GetShareId()) == 0 || share.Body.GetRevokedMillis() != 0 ||
 		!socketProgramShareName("tls/443/"+share.Body.GetHost()) {
 		return nil, ErrProgramActionInvalid
+	}
+	if share.Body.GetAudience() > ProgramShareAudienceTeam {
+		// an audience this build does not know may be narrower than the team's, so the share is not served
+		return nil, ErrProgramShareAudienceUnknown
 	}
 	audience, err := ProgramShareAudience(mode, share.Audience)
 	if err != nil {

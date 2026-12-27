@@ -83,6 +83,9 @@ EvsReseedRequest.slot_id: {number: 4, type: bytes, row: evs-5, sees: "slot id"}
 EvsReseedRequest.slot: {number: 5, type: bytes, row: evs-5, sees: "up to 64 wrapped object keys (ciphertext)"}
 EvsReseedRequest.part_number: {number: 6, type: uint32, row: evs-12, sees: "per part (up to 1,024)"}
 EvsReseedRequest.part_places: {number: 7, type: repeated EvsPlace, row: evs-22, sees: "and offsets"}
+EvsReseedRequest.drops: {number: 8, type: repeated EvsReseedDrop, row: evs-12, sees: "DROP payload bodies"}
+EvsReseedDrop.statement: {number: 1, type: bytes, row: evs-12, sees: "Signed EvsPush cleartext"}
+EvsReseedDrop.body: {number: 2, type: bytes, row: evs-12, sees: "DROP payload bodies"}
 EvsMigrateRequest.statement: {number: 1, type: bytes, row: evs-12, sees: "Signed EvsPush cleartext"}
 EvsMigrateRequest.payload: {number: 2, type: bytes, row: evs-12, sees: "cleartext entry versions"}
 EvsMigrateRequest.parts: {number: 3, type: repeated bytes, row: evs-12, sees: "its EvsPushPart"}
@@ -91,12 +94,17 @@ EvsMigrateRequest.slot: {number: 5, type: bytes, row: evs-5, sees: "up to 64 wra
 EvsMigrateRequest.part_number: {number: 6, type: uint32, row: evs-12, sees: "per part (up to 1,024)"}
 EvsMigrateRequest.part_places: {number: 7, type: repeated EvsPlace, row: evs-22, sees: "and offsets"}
 EvsMigrateRequest.moved: {number: 8, type: bytes, row: evs-29, sees: "its Signed EvsMoved"}
+EvsMigrateRequest.drops: {number: 9, type: repeated EvsReseedDrop, row: evs-12, sees: "DROP payload bodies"}
+EvsMigrateRequest.imported: {number: 10, type: EvsImported, row: evs-29, sees: "per repo an import brought back, one Signed EvsReseed"}
+EvsImported.statement: {number: 1, type: bytes, row: evs-29, sees: "per repo an import brought back, one Signed EvsReseed"}
+EvsImported.refs: {number: 2, type: bytes, row: evs-29, sees: "each ref's id, version and chain as the export held it"}
 # the list route's page shows what evs and its clusters hold of each object, evs-10's words (storage-wire-readings, QD-1714)
 EvsObjectsReply.objects: {number: 1, type: repeated EvsListedObject, row: evs-10, sees: "object key with its size, checksum"}
 EvsObjectsReply.after: {number: 2, type: string, row: evs-10, sees: "object key with its size, checksum"}
 EvsListedObject.key: {number: 1, type: string, row: evs-10, sees: "object key with its size, checksum"}
 EvsListedObject.byte_count: {number: 2, type: uint64, row: evs-10, sees: "object key with its size, checksum"}
 EvsListedObject.sha256: {number: 3, type: bytes, row: evs-10, sees: "object key with its size, checksum"}
+EvsListedObject.entry_state: {number: 4, type: string, row: evs-10, sees: "no object metadata but an idx/ entry's state while its head lists sources"}
 EvsMoveRequest.migration_id: {number: 1, type: bytes, row: evs-1, sees: "each with the migration's id"}
 EvsMoveRequest.to: {number: 2, type: EvsRepoState, row: evs-1, sees: "arriving, moving and moved"}
 EvsMoveRequest.moved_to: {number: 3, type: EvsStoreMode, row: evs-1, sees: "moved with its destination's mode, hosted, network or island"}
@@ -133,6 +141,7 @@ EvsRefusalReply.needs_format: {number: 7, type: uint32, row: evs-1, sees: "objec
 EvsRefusalReply.quota: {number: 8, type: EvsQuotaRefusal, row: evs-9, sees: "the over-limit list evs reads every 5 s"}
 EvsRefusalReply.deposit_head: {number: 9, type: EvsDepositHead, row: evs-3, sees: "chain C_v"}
 EvsRefusalReply.moved_to: {number: 10, type: EvsStoreMode, row: evs-1, sees: "which every route's 409 MOVED names"}
+EvsRefusalReply.arriving: {number: 11, type: bool, row: evs-1, sees: "arriving, moving and moved"}
 EvsQuotaRefusal.limit_key: {number: 1, type: string, row: evs-9, sees: "the over-limit list evs reads every 5 s"}
 EvsQuotaRefusal.limit: {number: 2, type: int64, row: evs-9, sees: "the over-limit list evs reads every 5 s"}
 EvsQuotaRefusal.used: {number: 3, type: int64, row: evs-9, sees: "the over-limit list evs reads every 5 s"}
@@ -152,6 +161,7 @@ EvsReadRequest.maps: {number: 7, type: repeated EvsReadMap, row: evs-15, sees: "
 EvsReadRequest.log_pages: {number: 8, type: repeated uint64, row: evs-14, sees: "history pages"}
 EvsReadRequest.pushes: {number: 9, type: repeated EvsReadPush, row: evs-7, sees: "ranges and slots read"}
 EvsReadRequest.refs: {number: 10, type: repeated EvsReadRef, row: evs-2, sees: "ref ids"}
+EvsReadRequest.imported: {number: 12, type: bool, row: evs-7, sees: "or for the repo's import (evs-29)"}
 EvsReadPath.token_paths: {number: 1, type: repeated EvsSourcePath, row: evs-11, sees: "tokens t_i"}
 EvsReadPath.version: {number: 2, type: uint64, row: evs-7, sees: "the version of a path it asks for"}
 EvsReadPath.commit_version: {number: 3, type: uint64, row: evs-7, pending: "DESIGN-DETAILS 9.2.4's history names the ref version an older version's push committed at; evs-7 does not name which version a read asks for"}
@@ -175,6 +185,7 @@ EvsReadFrame.path: {number: 5, type: EvsReadPathReply, row: evs-11, sees: "path 
 EvsReadFrame.object: {number: 6, type: EvsReadObject, row: evs-7, sees: "ranges and slots read"}
 EvsReadFrame.end: {number: 7, type: bool, row: evs-7, sees: "a framed reply's end"}
 EvsReadFrame.error: {number: 8, type: EvsRefusalReply, row: evs-7, pending: "QD-662: a framed reply evs could not finish ends with this refusal in its last frame's place; evs-7 names each answer's status and not the framing"}
+EvsReadFrame.takes_writes_ms: {number: 9, type: uint64, row: evs-9, sees: "for how long at least the store has refused no write of the network's for its plan"}
 EvsHeadSummary.ref_id: {number: 1, type: bytes, row: evs-2, sees: "ref ids"}
 EvsHeadSummary.version: {number: 2, type: uint64, row: evs-3, sees: "version v"}
 EvsHeadSummary.chain: {number: 3, type: bytes, row: evs-3, sees: "chain C_v"}

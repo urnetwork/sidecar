@@ -5,6 +5,9 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -342,5 +345,90 @@ func TestPageHarnessPageClosedStopsAtItemBoundary(t *testing.T) {
 	port.until(t, reopened.Id().String(), HarnessEventAgentSettled)
 	if reply := harnessTestPageCall(t, next, `{"id":"l3","op":"harness_agent","agent":"`+reopened.Id().String()+`"}`, agent); !reply.Ok || agent.StopReason != "" {
 		t.Fatalf("a run taken up again lists %+v", agent)
+	}
+}
+
+// A dialog the page's run raised stays in the agent's view, so a page that reloads shows it, and answers only for that
+// agent: another agent's id, an option not offered and an accepted disclosure are refused.
+func TestPageHostShowsWaitingDialogs(t *testing.T) {
+	world := newHarnessTestWorld(t, newHarnessScriptedRouter(t), nil, nil)
+	host, port := newHarnessTestPageHost(t, world)
+	agent, other := &HarnessPageAgentView{}, &HarnessPageAgentView{}
+	for name, view := range map[string]*HarnessPageAgentView{"asks": agent, "other": other} {
+		if reply := harnessTestPageCall(t, host, `{"id":"a1","op":"harness_agent","name":"`+name+`","model":"`+harnessTestModel+`"}`, view); !reply.Ok {
+			t.Fatalf("harness_agent: %+v", reply)
+		}
+	}
+	answers := make(chan *HarnessUiResponse, 1)
+	runId, agentId := mustParseId(t, agent.Run), mustParseId(t, agent.Agent)
+	go func() {
+		answer, err := world.harness.UiBroker().Ask(t.Context(), runId, agentId,
+			&HarnessUiRequest{Id: "ask-1", Method: HarnessUiSelect, Title: "Which plan?", Options: []string{"First", "Second"}})
+		if err != nil {
+			t.Error(err)
+		}
+		answers <- answer
+	}()
+	port.until(t, agent.Agent, HarnessEventUiRequest)
+	listed := []*HarnessPageAgentView{}
+	if reply := harnessTestPageCall(t, host, `{"id":"l1","op":"harness_agents"}`, &listed); !reply.Ok || len(listed) != 2 {
+		t.Fatalf("harness_agents: %+v", reply)
+	}
+	for _, view := range listed {
+		if view.Agent != agent.Agent {
+			if len(view.Dialogs) != 0 {
+				t.Errorf("another agent shows the dialog: %+v", view.Dialogs)
+			}
+			continue
+		}
+		if len(view.Dialogs) != 1 || view.Dialogs[0].Id != "ask-1" || view.Dialogs[0].Title != "Which plan?" || len(view.Dialogs[0].Options) != 2 {
+			t.Errorf("the waiting dialog: %+v", view.Dialogs)
+		}
+	}
+	respond := func(agentId string, value string) *harnessPageReply {
+		return harnessTestPageCall(t, host, `{"id":"r1","op":"harness_respond_ui","agent":"`+agentId+`","response":{"id":"ask-1","value":"`+value+`"}}`, nil)
+	}
+	if reply := respond(other.Agent, "First"); reply.Ok || reply.Code != harnessPageCodeInvalid {
+		t.Fatalf("another agent's card answered: %+v", reply)
+	}
+	if reply := respond(agent.Agent, "Third"); reply.Ok || reply.Code != harnessPageCodeInvalid {
+		t.Fatalf("an option not offered: %+v", reply)
+	}
+	if reply := respond(agent.Agent, "Second"); !reply.Ok {
+		t.Fatalf("the person's answer: %+v", reply)
+	}
+	if answer := <-answers; answer == nil || answer.Value == nil || *answer.Value != "Second" {
+		t.Fatalf("the run read %+v", answer)
+	}
+	port.until(t, agent.Agent, HarnessEventUiResponse)
+	after := &HarnessPageAgentView{}
+	if reply := harnessTestPageCall(t, host, `{"id":"a2","op":"harness_agent","agent":"`+agent.Agent+`"}`, after); !reply.Ok || len(after.Dialogs) != 0 {
+		t.Fatalf("an answered dialog stayed: %+v %+v", reply, after)
+	}
+}
+
+// An act of the page's whose store or keys gave no answer is not a failed one: the page says that it is not available now,
+// so the person knows to try it again.
+func TestPageHarnessSaysThatAnUnansweredStoreIsUnavailable(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		code string
+	}{
+		{err: fmt.Errorf("evs read: %w", storeTransportFailure{error: errors.New("net/http: fetch() failed")}), code: harnessPageCodeUnavailable},
+		{err: &EvsError{Status: http.StatusServiceUnavailable}, code: harnessPageCodeUnavailable},
+		{err: ErrGkmNoAnswer, code: harnessPageCodeUnavailable},
+		{err: ErrSessionContinueRefused, code: harnessPageCodeUnverified},
+		{err: &EvsError{Status: http.StatusForbidden}, code: harnessPageCodeFailed},
+		{err: errors.New("anything else"), code: harnessPageCodeFailed},
+	} {
+		if code := harnessPageCode(test.err); code != test.code {
+			t.Errorf("%v answers %q, want %q", test.err, code, test.code)
+		}
+		if reply := programPageRefusal(test.err); test.code != harnessPageCodeUnverified && reply.Code != test.code {
+			t.Errorf("a program's page answers %v with %q, want %q", test.err, reply.Code, test.code)
+		}
+		if code := disclosurePageCode(test.err); test.code != harnessPageCodeUnverified && code != test.code {
+			t.Errorf("the disclosures page answers %v with %q, want %q", test.err, code, test.code)
+		}
 	}
 }

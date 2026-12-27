@@ -10,7 +10,9 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -36,7 +38,7 @@ func newTestHarnessCrossing(t *testing.T) (*HarnessRun, *testHarnessCrossingRole
 	view := &harnessCrossingView{owner: &Sidecar{}, guest: NewId(), sponsor: NewId(), mode: EnclaveEgressNone,
 		pin: &bridge.AuthPin{}, enclave: &protocol.EnclaveFields{EnclaveId: NewId().Bytes(), Name: "studio", Provider: "ur", Shape: "cpu-1", Incarnation: 2}}
 	role := &testHarnessCrossingRole{testHarnessBashContainer: newTestHarnessBashContainer(), view: view}
-	harness := &Harness{container: role}
+	harness := &Harness{container: role, settings: DefaultHarnessSettings(), clock: RealClock{}, log: NewNoopLogger()}
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	run, err := NewHarnessRun(t.Context(), &HarnessRunArgs{harness: harness, RunId: NewId(), AgentId: NewId(), Runs: runs})
 	if err != nil {
@@ -47,6 +49,37 @@ func newTestHarnessCrossing(t *testing.T) (*HarnessRun, *testHarnessCrossingRole
 	dispatch := sha256.Sum256([]byte("secret test instruction"))
 	call.dispatchHash = dispatch[:]
 	return run, role, call
+}
+
+// The role of an enclave whose view is asked for as the call is stopped.
+type testHarnessStoppedRole struct {
+	*testHarnessCrossingRole
+	stop func()
+}
+
+// Stops the role before it is shown.
+func (self *testHarnessStoppedRole) crossingView(ctx context.Context) (*harnessCrossingView, error) {
+	self.stop()
+	return self.testHarnessCrossingRole.crossingView(ctx)
+}
+
+// DUE-21. A private run's command that is stopped while the enclave's view is read was refused by nobody. It still does not
+// cross, and its error says that it was stopped, by which one that gave its room to the first pass is queued again.
+func TestHarnessPrivateCrossingSaysItWasStopped(t *testing.T) {
+	run, role, call := newTestHarnessCrossing(t)
+	if err := run.Mark(t.Context(), HarnessMarkPrivate); err != nil {
+		t.Fatal(err)
+	}
+	role.view.mode = EnclaveEgressAuto
+	if err := run.Taint(harnessCallContext(t.Context(), call), harnessContainerTaint); !errors.Is(err, ErrConnectionPrivateContainer) || errors.Is(err, context.Canceled) {
+		t.Fatalf("a crossing nobody agreed to: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	run.harness.container = &testHarnessStoppedRole{testHarnessCrossingRole: role, stop: cancel}
+	if err := run.Taint(harnessCallContext(ctx, call), harnessContainerTaint); !errors.Is(err, ErrConnectionPrivateContainer) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a crossing that was stopped: %v", err)
+	}
 }
 
 // A refused call cannot lose either mark, issue a command or establish
@@ -89,6 +122,62 @@ func TestHarnessPrivateCrossingReachAndMarks(t *testing.T) {
 	if execs, _ := role.started(); len(execs) != 0 {
 		t.Fatal("started a command")
 	}
+}
+
+// Holds the crossings that read its evidence until the test lets them go.
+type testHarnessHeldCrossingRole struct {
+	*testHarnessCrossingRole
+	open chan struct{}
+}
+
+// Waits until the crossings are let go.
+func (self *testHarnessHeldCrossingRole) crossingView(ctx context.Context) (*harnessCrossingView, error) {
+	<-self.open
+	return self.testHarnessCrossingRole.crossingView(ctx)
+}
+
+// PAR-5. A response's commands start together, so one that comes while another
+// takes its mark waits for its turn and is refused only for its own crossing.
+func TestHarnessPrivateCrossingTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		run, role, _ := newTestHarnessCrossing(t)
+		if err := run.Mark(ctx, HarnessMarkPrivate); err != nil {
+			t.Fatal(err)
+		}
+		held := &testHarnessHeldCrossingRole{testHarnessCrossingRole: role, open: make(chan struct{})}
+		run.harness.container = held
+		const callCount = 9
+		ends := make(chan error, callCount)
+		for range callCount {
+			go func() { ends <- run.Taint(ctx, harnessContainerTaint) }()
+			// the first has the turn before the next comes
+			synctest.Wait()
+		}
+		// one more, whose own call ends before its turn comes
+		stopped, stop := context.WithCancel(ctx)
+		gone := make(chan error, 1)
+		go func() { gone <- run.Mark(stopped, HarnessMarkPrivate) }()
+		synctest.Wait()
+		if len(ends) != 0 || len(gone) != 0 {
+			t.Fatalf("%d calls ended while one held the turn", len(ends)+len(gone))
+		}
+		stop()
+		if err := <-gone; !errors.Is(err, context.Canceled) {
+			t.Fatalf("the stopped call ended with %v", err)
+		}
+		close(held.open)
+		for range callCount {
+			if err := <-ends; err != nil {
+				t.Fatalf("a call was refused for another's turn: %v", err)
+			}
+		}
+		// each still answers for itself
+		role.view = nil
+		if err := run.Taint(ctx, harnessContainerTaint); !errors.Is(err, ErrConnectionPrivateContainer) {
+			t.Fatalf("a crossing with no evidence passed: %v", err)
+		}
+	})
 }
 
 // Build verified-shaped record nodes entirely on this test's synthetic data.
@@ -175,6 +264,93 @@ func TestHarnessPrivateCrossingDigestAndCounts(t *testing.T) {
 	}
 }
 
+// A calendar write that waits for its person holds no result yet. It counts the events its call named, so a run that
+// parked one can still ask for a crossing, and a parked answer no call of the context made is refused.
+func TestHarnessPrivateCrossingCountsAParkedCalendarWrite(t *testing.T) {
+	run, role, _ := newTestHarnessCrossing(t)
+	for name, arguments := range map[string]string{
+		CalendarToolAdd:    `{"events":[{"title":"a"},{"title":"b"}]}`,
+		CalendarToolUpdate: `{"changes":[{"uid":"a"},{"uid":"b"}]}`,
+		CalendarToolDelete: `{"items":[{"uid":"a"},{"uid":"b"}]}`,
+	} {
+		parked, err := json.Marshal(&HarnessParkedCall{Id: NewId(), RunId: run.Id(), AgentId: run.AgentId(), CallId: "write", ToolName: name, ApprovalId: NewId()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := testHarnessCrossingWork(t, run, role.view.guest)
+		message := NewHarnessPiToolResultMessage("write", name, nil, parked, false, 2)
+		asked := map[string]*HarnessPiToolCall{"write": {Id: "write", Name: name, Arguments: json.RawMessage(arguments)}}
+		fields := &protocol.ContextFields{}
+		if !harnessCrossingResult(fields, work.tip, message, asked) || fields.CalendarEvents != 2 {
+			t.Errorf("a parked %s of two events counted %d", name, fields.CalendarEvents)
+		}
+		if harnessCrossingResult(&protocol.ContextFields{}, work.tip, message, nil) {
+			t.Errorf("a parked %s no call asked for was counted", name)
+		}
+		asked["write"].Arguments = json.RawMessage(`{}`)
+		if harnessCrossingResult(&protocol.ContextFields{}, work.tip, message, asked) {
+			t.Errorf("a parked %s that names no event was counted", name)
+		}
+	}
+}
+
+// The notes the Harness writes of its own keep no crossing from its person. What may hold an earlier result does.
+func TestHarnessPrivateCrossingCountsTheHarnessNotes(t *testing.T) {
+	run, role, _ := newTestHarnessCrossing(t)
+	holding := func(entry *HarnessPiEntry) (*protocol.ContextFields, error) {
+		work := testHarnessCrossingWork(t, run, role.view.guest)
+		plan, tip := work.plan, work.tip
+		item, err := entry.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := &SessionReadNode{EntryId: NewId(), Source: RecordSourceObserved, WriterSidecarId: role.view.guest,
+			Body: &protocol.SessionEntryBody{NodeId: NewId().Bytes(), Item: item}}
+		plan.NodeCount++
+		// before the run's last message, which stays the tip
+		work.context = append(slices.Clone(work.context[:len(work.context)-1]), &sessionContinueNode{runId: run.Id(), entry: entry, read: read, itemNode: read}, tip)
+		fields, _, err := harnessCrossingContext(work)
+		return fields, err
+	}
+	with := func(customType string) (*protocol.ContextFields, error) {
+		return holding(NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), "", time.Unix(1, 0), customType, "synthetic note", false))
+	}
+	id, at := NewHarnessPiEntryId(), time.Unix(1, 0)
+	for _, entry := range []*HarnessPiEntry{
+		NewHarnessPiModelChangeEntry(id, "", at, &HarnessPiModelChange{Provider: "local", ModelId: "synthetic"}),
+		NewHarnessPiThinkingLevelChangeEntry(id, "", at, "high"),
+		NewHarnessPiUsageEntry(id, "", at, "synthetic", "local", "synthetic", &HarnessPiUsage{}),
+	} {
+		if fields, err := holding(entry); err != nil || fields.Nodes != 6 || fields.CalendarEvents != 2 || fields.MailMessages != 1 {
+			t.Errorf("a context with a %s counted %+v, %v", entry.Type(), fields, err)
+		}
+	}
+	for _, entry := range []*HarnessPiEntry{
+		NewHarnessPiCustomEntry(id, "", at, harnessContextEditCustomType, nil),
+		NewHarnessPiLinkEntry(id, "", at, &HarnessPiLink{To: "child", AgentId: NewId(), RunId: NewId()}),
+	} {
+		if fields, err := holding(entry); !errors.Is(err, ErrConnectionPrivateContainer) || fields != nil ||
+			!strings.Contains(err.Error(), string(entry.Type())) {
+			t.Errorf("a context with a %s counted %+v, %v", entry.Type(), fields, err)
+		}
+	}
+	for _, customType := range []string{harnessOpeningCustomType, harnessSituationCustomType, harnessGraphReminderCustomType, harnessBatchReminderCustomType,
+		harnessDeadlineCustomType, harnessGuardCustomType} {
+		if fields, err := with(customType); err != nil || fields.Nodes != 6 || fields.CalendarEvents != 2 || fields.MailMessages != 1 {
+			t.Errorf("a context with a note %s counted %+v, %v", customType, fields, err)
+		}
+	}
+	for _, customType := range []string{harnessCompactionSummaryCustomType, harnessThreadsCheckType, "ur-harness-program-problems", "ur-synthetic"} {
+		if fields, err := with(customType); !errors.Is(err, ErrConnectionPrivateContainer) || fields != nil ||
+			!strings.Contains(err.Error(), customType) {
+			t.Errorf("a context with a %s counted %+v, %v", customType, fields, err)
+		}
+	}
+	if fields, err := with("Dana's own"); !errors.Is(err, ErrConnectionPrivateContainer) || fields != nil || strings.Contains(err.Error(), "Dana") {
+		t.Errorf("a context with another's note counted %+v, %v", fields, err)
+	}
+}
+
 // Model a previously verified spend. The approvals gate still owns all
 // signature and request validation before supplying this private context.
 func testHarnessPrivateSpend(t *testing.T, view *harnessCrossingView, action *StoredCanonicalAction, channel protocol.ApprovalChannel) context.Context {
@@ -246,4 +422,21 @@ func TestHarnessPrivateCrossingExactSpend(t *testing.T) {
 	if _, err := effect.Run(approved, key); !errors.Is(err, ErrSidecarEffectNotDone) {
 		t.Fatal("replay", err)
 	}
+}
+
+// How many entries the crossing of agent's turn is planned from, for the tests of a whole Harness over its record
+// (session_continue_crossing_test.go).
+func HarnessCrossingPlanForTest(ctx context.Context, agent HarnessAgent, record *SidecarRecord, reader *SessionContinue) (int, error) {
+	own := agent.(*harnessAgent)
+	work, err := own.run.planCrossing(ctx, own, record, reader)
+	if err != nil {
+		return 0, err
+	}
+	return len(work.path), nil
+}
+
+// Keeps a reader's targets of text in agent's record, for the same tests: state of the run beside its agent's path, which
+// no model reads.
+func HarnessRememberReaderTargetsForTest(ctx context.Context, agent HarnessAgent, text string) error {
+	return agent.(*harnessAgent).rememberReaderTargets(ctx, []string{text})
 }

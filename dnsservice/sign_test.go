@@ -657,6 +657,46 @@ func TestSignerThroughASignerAtItsCap(t *testing.T) {
 	}
 }
 
+// A cap that is spent, as a flood of random names spends it, takes no name whose signature was only due
+// to be made again: the cached one serves while it stays valid through its RRset's TTL, and past that the
+// answer is TC over UDP and SERVFAIL over TCP, as any answer needing a fresh signature is.
+func TestSignerAtItsCapServesACachedSignatureDueToBeMadeAgain(t *testing.T) {
+	signing := newTestSigning(t, testRoot)
+	settings := zskTestSettings(t)
+	clock := newTestClock(testSigningNow)
+	zskSigner := newTestZskSigner(t, signing.zsk, settings, clock)
+	view := newTestView(t, 100, signingTestRows()...)
+	keys := signerTestKeys(t, signing, view, zskSigner)
+	signer := NewSigner(settings, clock, nil)
+	query := signedQuery("www.net1."+testRoot, dns.TypeA, false)
+	first := signer.Answer(query, view, keys, nil).Answer[1].(*dns.RRSIG)
+	zskSigner.setFail(ErrDnsSignerCapped)
+
+	clock.advance(dnsSeconds(settings.Signing.RefreshSeconds) + time.Second)
+	zskSigner.takeCalls()
+	reply := signer.Answer(query, view, keys, nil)
+	if err := verifyDnsSignedReply(reply, query.Message.Question[0], true, false, keys, signing.anchors, clock.Now()); err != nil {
+		t.Fatalf("a cached signature at the cap: %v", err)
+	}
+	if reply.Answer[1].(*dns.RRSIG).Signature != first.Signature {
+		t.Error("a signature other than the cached one")
+	}
+	if calls := zskSigner.takeCalls(); len(calls) != 1 {
+		t.Errorf("the signer was not asked for a fresh one first: %v", calls)
+	}
+
+	// the signature has 299 s left, under www's TTL of 300
+	clock.advance(time.Duration(int64(first.Expiration)-clock.Now().Unix()-299) * time.Second)
+	udp := signer.Answer(signedQuery("www.net1."+testRoot, dns.TypeA, false), view, keys, nil)
+	if !udp.Truncated || udp.Rcode != dns.RcodeSuccess || len(udp.Answer) != 0 {
+		t.Errorf("a signature valid for less than its TTL over UDP %v", udp)
+	}
+	tcp := signer.Answer(signedQuery("www.net1."+testRoot, dns.TypeA, true), view, keys, nil)
+	if tcp.Rcode != dns.RcodeServerFailure || len(tcp.Answer) != 0 {
+		t.Errorf("a signature valid for less than its TTL over TCP %v", tcp)
+	}
+}
+
 // With the signer down, a cached signature serves for as long as it stays valid through its RRset's
 // TTL, past refresh_s, and then the answer is SERVFAIL on both transports; an answer whose signature
 // was never cached is SERVFAIL at once, never TC and never half-signed (QD-1458's third answer).

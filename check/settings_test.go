@@ -371,6 +371,30 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"cli/cmd_enclave_change_test.go time.AfterFunc": {
+				since: "2026-12-23",
+				why:   "the person approves once urSettings.CallTimeout has run out, a context's deadline on a real socket that no clock of a test moves; the approval's firing proves nothing, the act's own end does",
+			},
+			"cli/cmd_enclave_egress_test.go time.AfterFunc": {
+				since: "2026-12-23",
+				why:   "as cmd_enclave_change_test.go: an approval that comes after urSettings.CallTimeout",
+			},
+			"cli/cmd_enclave_launch_test.go time.After": {
+				since: "2026-12-23",
+				why:   "as cmd_enclave_change_test.go: an instance whose boot outlasts urSettings.CallTimeout",
+			},
+			"cli/cmd_evs_repo_test.go time.After": {
+				since: "2026-12-23",
+				why:   "the daemon answers once urSettings.CallTimeout has run out, a context's deadline on a real socket that no clock of a test moves; the answer's delay proves nothing, the caller's own end does",
+			},
+			"cli/cmd_import_change_test.go time.After": {
+				since: "2026-12-23",
+				why:   "as cmd_evs_repo_test.go: a removal that outlasts urSettings.CallTimeout",
+			},
+			"cli/commands_timeout_test.go time.After": {
+				since: "2026-12-25",
+				why:   "as cmd_evs_repo_test.go: a request that waits past urSettings.CallTimeout, which stands still meanwhile",
+			},
 			"cli/app_daemon_e2e_test.go time.After": {
 				since: "2026-12-25",
 				why:   "waits for a file that a child process writes, which no barrier of this process can say; its end only takes the next look",
@@ -575,6 +599,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "redissuite on §22.4's local stack waits out a real Redis's own TTLs, whose clock no test can move",
 			},
+			"sidecartest/fault/fs145_app_test.go time.After": {
+				since: "2026-12-23",
+				why:   "FS-145's app asks its daemon again each fs145ClientPoll, as the apps do over a create they follow; its firing only takes the next look and is no proof",
+			},
 			"socket_stream_fake_test.go time.NewTimer": {
 				since: "2026-11-09",
 				why:   "the fake socket pipe honors a real deadline the code under test sets, as net.Conn's contract has it; its firing is no proof",
@@ -588,6 +616,10 @@ func defaultCheckSettings() *checkSettings {
 			"api_hosts_test.go ur.io": {
 				since: "2026-11-09",
 				why:   "a path into mmm's ur.io checkout, a directory name and no host",
+			},
+			"bridge_file_test.go 128.0.0.0": {
+				since: "2026-12-23",
+				why:   "the upper half of the IPv4 space, a /1 the wideness rule refuses, as device/bridge_table_test.go's; no host",
 			},
 			"attest_policy_release_embed_test.go apt.ur.io": {
 				since: "2026-12-25",
@@ -608,6 +640,10 @@ func defaultCheckSettings() *checkSettings {
 			"cli/cmd_account_test.go ur.io": {
 				since: "2026-12-25",
 				why:   "ur account prints ur.io's account pages, whose host the test holds; none is opened",
+			},
+			"cli/cmd_compute_sign_in_test.go checkout.stripe.com": {
+				since: "2026-12-23",
+				why:   "ur opens a checkout only on ComputeClientSettings.CheckoutHosts, Stripe's own host, which nothing here dials",
 			},
 			"cli/cmd_keys_ssh_test.go openssh.com": {
 				since: "2026-12-14",
@@ -789,13 +825,21 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-29",
 				why:   "DESIGN-COMPUTE §25.4's table fixes Google's API host and its calendar scopes, which name it, which the test holds the staging definition's fixture to",
 			},
+			"presence_auth_data_test.go ur.io": {
+				since: "2026-11-09",
+				why:   "§16.6's presence profile fixes ur.io as the WebAuthn relying party id, a format constant",
+			},
 			"program_import_change_test.go github.com": {
 				since: "2026-12-19",
 				why:   "§43.6 resolves owner/repo to GitHub. The §43.16 comparison fixture accepts only that source and its two pinned commits.",
 			},
-			"program_import_featured_get_test.go github.com": {
-				since: "2026-12-19",
-				why:   "The §43.14 import notice identifies the GitHub URL resolved from the §43.6 shorthand.",
+			"program_import_change_test.go registry.npmjs.org": {
+				since: "2026-12-23",
+				why:   "§43.6's import adds the npm channel's own registry to the hosts a setup may open; the test reads that row and dials nothing",
+			},
+			"program_import_delist_test.go github.com": {
+				since: "2026-12-23",
+				why:   "§43.6's shorthand owner/repo and its GitHub URL name one source, and a delisting covers both spellings",
 			},
 			"program_import_featured_get_test.go registry.npmjs.org": {
 				since: "2026-12-19",
@@ -933,9 +977,13 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-25",
 				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
 			},
-			"record_presence_attest_test.go ur.io": {
-				since: "2026-11-09",
-				why:   "§16.6's presence profile fixes ur.io as the WebAuthn relying party id, a format constant",
+			"program_import_words_test.go github.com": {
+				since: "2026-12-23",
+				why:   "§43.6 resolves owner/repo to its GitHub URL, which the review of a renamed import shows",
+			},
+			"program_import_words_test.go www.apache.org": {
+				since: "2026-12-23",
+				why:   "the Apache-2.0 licence's own text, which names its URL, as the import reads it",
 			},
 			"record_presence_test.go app.ur.io": {
 				since: "2026-11-09",

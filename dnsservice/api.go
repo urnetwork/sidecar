@@ -63,9 +63,9 @@ const (
 	// every block's dnsedge, one bearer for the class (owner decision 810): journal, snapshot, reload-diff
 	// and route-probes.
 	DnsCallerEdge DnsCallerClass = "dnsedge"
-	// the site's monitor: canary, canary-report, running-ns and edges.
+	// the site's monitor: canary, canary-report, mail-shared-report, running-ns and edges.
 	DnsCallerMonitor DnsCallerClass = "monitor"
-	// the off-site monitor: canary-report alone.
+	// the off-site monitor: canary-report and mail-shared-report, under its own source, and running-ns.
 	DnsCallerMonitorOutside DnsCallerClass = "monitor_outside"
 	// certs in taskworker: acme-challenge, caa-canary and ready.
 	DnsCallerCerts DnsCallerClass = "certs"
@@ -233,6 +233,9 @@ type DnsApiDeps struct {
 	// dns_canary_verdict, where the monitors' reports go (DNS-M5-17). nil answers every report 503 and
 	// keeps no verdict, so ready answers canary_failing.
 	CanaryVerdicts DnsCanaryVerdictStore
+	// The monitors' word on the mail names every network shares (api_mail_shared.go), which api's mail records
+	// answer from. nil answers every report 503.
+	MailShared DnsMailSharedStore
 	// §12.8's record write and GET /dns/zone's read through the model (DNS-M5-12). nil answers both 503.
 	Records DnsRecordStore
 	// §8.10's gate on dns:<host> for the record routes (DNS-M5-12). nil refuses every write under a grant
@@ -350,7 +353,7 @@ func NewDnsApi(ctx context.Context, host *sidecar.ServiceHost, settings *DnsSett
 
 // Every route the block serves. A later task adds its own list here.
 func (self *DnsApi) routes() []*dnsApiRoute {
-	return slices.Concat(self.feedRoutes(), self.readyRoutes(), self.challengeRoutes(), self.canaryRoutes(), self.recordRoutes(),
+	return slices.Concat(self.feedRoutes(), self.readyRoutes(), self.challengeRoutes(), self.canaryRoutes(), self.mailSharedRoutes(), self.recordRoutes(),
 		self.reclaimRoutes(), self.keyRecordRoutes(), self.caaCanaryRoutes(), self.mapRoutes(), self.edgeRoutes())
 }
 

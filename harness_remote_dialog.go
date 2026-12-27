@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 )
 
@@ -27,7 +28,15 @@ func harnessRemoteAnswer(request *HarnessUiRequest, answer *HarnessUiResponse) b
 	return false
 }
 
-// Answer a request that this view received on the same verified link.
+// Whether link leads to the host that shown did. A view's host is dialed again only under the grant it was opened with,
+// to the same device and the same life of an enclave (connectWithLock), so a link of the same names is that host's.
+func harnessSameHost(shown *HarnessRemoteSession, link *HarnessRemoteSession) bool {
+	return shown != nil && link != nil && (shown == link || shown.targetName == link.targetName && shown.target == link.target && shown.peer == link.peer)
+}
+
+// Answer a request that this view received from the same verified host.
+// The link it came on may have ended since. The request still waits there,
+// so the host is dialed again for the answer, as for any act.
 func (self *HarnessManagement) respondUi(ctx context.Context, channel *HarnessRemoteSession, agent Id, request *HarnessUiRequest, response *HarnessUiResponse) error {
 	if !harnessRemoteAnswer(request, response) {
 		return ErrHarnessRpcRefused
@@ -40,11 +49,15 @@ func (self *HarnessManagement) respondUi(ctx context.Context, channel *HarnessRe
 	}
 	turn := &harnessLinkTurn{agent: agent, limit: self.answerTimeout()}
 	err := self.askInTurn(ctx, turn, self.answerTimeout(), func(ctx context.Context, link *HarnessRemoteSession) error {
-		if channel != link || !harnessSponsorPerson(link.codec.link) || !isWatched() {
+		if !harnessSameHost(channel, link) || !harnessSponsorPerson(link.codec.link) || !isWatched() {
 			return ErrHarnessRpcRefused
 		}
 		return link.respondUi(ctx, agent, request, response)
 	})
+	var unsent *harnessRemoteUnsent
+	if errors.As(err, &unsent) {
+		return err
+	}
 	if err != nil {
 		return ErrHarnessRpcRefused
 	}
@@ -61,6 +74,10 @@ func (self *HarnessRemoteSession) respondUi(ctx context.Context, agent Id, reque
 		return ErrHarnessRpcRefused
 	}
 	reply, err := self.call(ctx, cmd, HarnessRpcUiResponse)
+	var unsent *harnessRemoteUnsent
+	if errors.As(err, &unsent) {
+		return err
+	}
 	if err != nil || reply == nil || !reply.Success {
 		return ErrHarnessRpcRefused
 	}

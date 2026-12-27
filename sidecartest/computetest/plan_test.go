@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -301,6 +302,60 @@ func TestFakePlanIssuerReuseEndsLogin(t *testing.T) {
 	}
 }
 
+// A stop holds a plan's renewal once it is applied: released, the answer arrives; dropped, it is lost and the token spent.
+func TestFakePlanIssuerStopHoldsRenewal(t *testing.T) {
+	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
+	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
+	token := testFakePlanBrowserTokens(t, issuer, client, clientId).Refresh
+	for _, dropped := range []bool{false, true} {
+		stop := issuer.Oauth().StopAfterApplying(&FakeOauthStopMatch{GrantType: FakeOauthGrantRefreshToken})
+		type answer struct {
+			status int
+			err    error
+		}
+		answered := make(chan answer, 1)
+		go func() {
+			response, err := client.PostForm(issuer.TokenEndpoint(), url.Values{
+				"grant_type": {FakeOauthGrantRefreshToken}, "client_id": {clientId}, "refresh_token": {token},
+			})
+			if err != nil {
+				answered <- answer{err: err}
+				return
+			}
+			response.Body.Close()
+			answered <- answer{status: response.StatusCode}
+		}()
+		select {
+		case <-stop.Reached():
+		case early := <-answered:
+			t.Fatalf("the renewal went past the stop: %+v", early)
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+		if held := stop.Presentation(); held == nil || held.Token != token || !held.Accepted {
+			t.Fatalf("the stop held %+v", held)
+		}
+		grant, _ := issuer.Oauth().Grant(token)
+		if grant == nil || grant.Ended || grant.RefreshToken == token {
+			t.Fatalf("the renewal was not applied before the stop: %+v", grant)
+		}
+		if dropped {
+			stop.Drop()
+		} else {
+			stop.Release()
+		}
+		if end := <-answered; (end.err != nil) != dropped || !dropped && end.status != http.StatusOK {
+			t.Fatalf("dropped %t: the renewal answered %+v", dropped, end)
+		}
+		if !dropped {
+			token = grant.RefreshToken
+		}
+	}
+	if reused := testFakePlanRefresh(t, issuer, client, clientId, token, http.StatusBadRequest); reused.Error != FakePlanRefreshTokenReused {
+		t.Fatalf("a token whose answer was lost was answered %q", reused.Error)
+	}
+}
+
 func TestFakePlanIssuerRevocationAndExpiry(t *testing.T) {
 	settings := DefaultFakePlanIssuerSettings()
 	issuer, clock, client := newTestFakePlanIssuer(t, FakePlanChatGpt, settings, nil)
@@ -315,6 +370,12 @@ func TestFakePlanIssuerRevocationAndExpiry(t *testing.T) {
 	}, http.StatusOK, nil)
 	if issuer.CheckAccessToken(first.Access) || !issuer.CheckAccessToken(other.Access) {
 		t.Fatal("revocation did not select only the original login")
+	}
+	revocations := slices.DeleteFunc(issuer.Oauth().Presentations(), func(presentation *FakeOauthPresentation) bool {
+		return presentation.Endpoint != FakeOauthEndpointRevocation
+	})
+	if len(revocations) != 1 || revocations[0].Token != first.Access || revocations[0].Kind != FakeOauthAccessToken || revocations[0].GrantId == "" || !revocations[0].Accepted {
+		t.Fatalf("the log of the revocation: %+v", revocations)
 	}
 	if revoked := testFakePlanRefresh(t, issuer, client, clientId, first.Refresh, http.StatusBadRequest); revoked.Error != FakeOauthInvalidGrant {
 		t.Fatalf("the revoked refresh token answered %q", revoked.Error)
@@ -524,7 +585,7 @@ func TestFakePlanApiStreamsBothKinds(t *testing.T) {
 			if catalog.Data != nil || len(catalog.Models) != 2 || catalog.Models[0]["slug"] != fakePlanTestModel || catalog.Models[0]["visibility"] != "list" || catalog.Models[1]["visibility"] == "list" {
 				t.Fatalf("the browser plan's own list: %v", catalog)
 			}
-		} else if !slices.Equal(catalog.Data, models) {
+		} else if !reflect.DeepEqual(catalog.Data, models) {
 			t.Fatalf("%s omitted a catalog row: %v", test.issuer.kind, catalog.Data)
 		}
 		if err := api.Script(FakePlanTurn{
@@ -616,6 +677,52 @@ func testFakePlanReadStream(t *testing.T, body string) {
 	if after != len(events) {
 		t.Fatalf("events continued past completion: %v", events[after:])
 	}
+}
+
+// Requests with a lapsed token are refused once all of the group have come, and later ones on their own.
+func TestFakePlanApiRefusesTogether(t *testing.T) {
+	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
+	api := newTestFakePlanApi(t, issuer, nil)
+	const count = 3
+	if err := api.RefuseTogether(0); err == nil {
+		t.Fatal("a group of none was taken")
+	}
+	if err := api.RefuseTogether(count); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.RefuseTogether(count); err == nil {
+		t.Fatal("a second group began inside the first")
+	}
+	type answer struct {
+		status int
+		before int
+		err    error
+	}
+	answers := make(chan answer, count)
+	for range count {
+		go func() {
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api.Url()+"/models", nil)
+			if err != nil {
+				answers <- answer{err: err}
+				return
+			}
+			request.Header.Set("Authorization", "Bearer lapsed")
+			response, err := client.Do(request)
+			if err != nil {
+				answers <- answer{err: err}
+				return
+			}
+			response.Body.Close()
+			answers <- answer{status: response.StatusCode, before: len(api.Requests())}
+		}()
+	}
+	for range count {
+		if one := <-answers; one.err != nil || one.status != http.StatusUnauthorized || one.before != count {
+			t.Fatalf("a request of the group was answered %+v", one)
+		}
+	}
+	alone := testFakePlanRequest(t, client, http.MethodGet, api.Url()+"/models", "", "", "lapsed")
+	testFakePlanRead(t, alone, http.StatusUnauthorized)
 }
 
 func TestFakePlanApiRefusalsAndReset(t *testing.T) {

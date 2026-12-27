@@ -236,6 +236,13 @@ func TestHarnessSupportSendAnswersAtOnce(t *testing.T) {
 	if failed := harnessToolResultOf(t, events, "call_4"); !failed.IsError() || !strings.Contains(failed.Text(), string(SupportRefusalFileRefused)) {
 		t.Fatalf("a file outside the workspace: %q", failed.Text())
 	}
+	// a redaction list that does not read sends nothing, and the agent has what to tell its person
+	world.support.host.scanShared = func([]byte) ([]RedactMatch, error) { return nil, ErrRedactionListUnavailable }
+	events = harnessSupportTurn(t, world, marked, markedLog, "call_5", "support_send", send)
+	if failed := harnessToolResultOf(t, events, "call_5"); !failed.IsError() || !strings.Contains(failed.Text(), errHarnessSupportUnchecked.Error()) ||
+		len(world.support.host.requests) != 2 {
+		t.Fatalf("a message no list read: %q", failed.Text())
+	}
 }
 
 // A run whose marks do not read counts as marked for support's gate, the closed reading; a run's taint reasons ride

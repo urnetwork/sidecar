@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -314,6 +315,33 @@ func TestUrWebSearchTaintsAncestors(t *testing.T) {
 	world.taintErr = errors.New("synthetic taint failure")
 	if reply, err := world.call(testDaemonWebSearchParams(), false, nil); !errors.Is(err, ErrDaemonWebSearchWithheld) || reply != nil {
 		t.Fatalf("a failed taint: %+v %v", reply, err)
+	}
+}
+
+// A search from a harness's shell spends the budgets of the runs its process holds, the nearest's named first and no
+// other process's; one at a terminal no run binds spends none.
+func TestDaemonWebSearchSpendsTheRunsBudget(t *testing.T) {
+	world := newTestDaemonWebSearchWorld(t)
+	newer, older, outer := world.harnessRun(30), world.harnessRun(30), world.harnessRun(20)
+	asked := [][]Id{}
+	budget := &ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: newer.RunId, Period: ComputeBudgetPeriodRun, CapNanoUsd: 1}
+	world.tool.runBudgets = func(runIds []Id) []*ComputeBudget {
+		asked = append(asked, runIds)
+		return []*ComputeBudget{budget}
+	}
+	world.ancestors = []*RunFile{newer, older, outer}
+	if _, err := world.call(testDaemonWebSearchParams(), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || !slices.Equal(asked[0], []Id{newer.RunId, older.RunId}) {
+		t.Fatalf("the budgets asked for are of the runs %v", asked)
+	}
+	if spent := world.searcher.queries[0].RunBudgets; len(spent) != 1 || spent[0] != budget {
+		t.Fatalf("the search spends %+v", spent)
+	}
+	world.ancestors = nil
+	if _, err := world.call(testDaemonWebSearchParams(), false, nil); err != nil || len(asked) != 1 || len(world.searcher.queries[1].RunBudgets) != 0 {
+		t.Fatalf("a terminal's search spends %+v: %v", world.searcher.queries, err)
 	}
 }
 

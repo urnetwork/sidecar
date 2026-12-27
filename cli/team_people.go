@@ -32,7 +32,8 @@ func urTeamMemberOf(text string) (memberId sidecar.Id, email string, err error) 
 }
 
 // Reads the server's list for the people whom emails name, and for the addresses of ids and of others. One of the first two
-// who isn't in the list, or whose address it has twice, is refused; one of others may be gone from it.
+// who isn't in the list, or whose address it has twice, is refused; one of others may be gone from it. The list is that of
+// the network that --network names, or that this folder or the daemon chooses, and a sign-in for another reads none.
 func (self *urCli) readTeamPeople(ctx context.Context, options docopt.Opts, emails []string, ids []sidecar.Id, others []sidecar.Id) (*urTeamPeople, error) {
 	people := &urTeamPeople{addresses: map[sidecar.Id]string{}}
 	byEmail := map[string]sidecar.Id{}
@@ -59,8 +60,12 @@ func (self *urCli) readTeamPeople(ctx context.Context, options docopt.Opts, emai
 	if found() {
 		return people, nil
 	}
+	network, err := self.adminNetwork(ctx, urOptionString(options, "--network"), true)
+	if err != nil {
+		return nil, err
+	}
 	self.printf("Your browser asks for a yes first: the team's member list says whose address is whose. Sign in to this team there.\n")
-	more, err := self.readTeamMembers(ctx, options, func(member *urTeamMember) error {
+	more, err := self.readTeamMembers(ctx, options, network, func(member *urTeamMember) error {
 		// somebody who isn't let in yet is named by member_id alone, as a waiting change names them
 		named := !member.Pending && slices.Contains(emails, member.Email)
 		if !named && !slices.Contains(ids, member.MemberId) && !slices.Contains(others, member.MemberId) {

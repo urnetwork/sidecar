@@ -14,8 +14,8 @@
 // Never a candidate: placeholders and templates, vendors' documented example keys, sidecar's own markers and
 // stand-ins, a generic value that is a UUID, and PEM blocks that hold no private key, which no rule matches.
 //
-// The rules are versioned: ScrubRulesVersion names the set, and each run's coverage may name it (§37.5's versions
-// row). The rescan a new version starts is scrub-history-rewrite's.
+// The rules are versioned: ScrubRulesVersion names the set, and each run's coverage names it (§37.5's versions
+// row). The rescan a new version starts is scrub_review.go's.
 
 package sidecar
 
@@ -38,9 +38,10 @@ const (
 	ScrubClassPii     ScrubClass = "pii"
 )
 
-// The version of the rule set: 2 since §37.5's generic kinds, decoding and pairs joined §16.7's subset. A version
-// number.
-const ScrubRulesVersion = 2
+// The version of the rule set: 2 since §37.5's generic kinds, decoding and pairs joined §16.7's subset, 3 since a known
+// token ends at the mark or bracket prose puts after it, 4 since a value is found across the lines its encoding is
+// printed in. A version number.
+const ScrubRulesVersion = 4
 
 // The rule ids the redactor writes beside the rules' own. Format values.
 const (
@@ -56,6 +57,7 @@ const (
 var scrubAlwaysRuleIds = map[string]bool{
 	"private-key":     true,
 	"ur-authkey":      true,
+	"ur-invite":       true,
 	"urn-api-key":     true,
 	"ur-oauth-secret": true,
 }
@@ -109,15 +111,16 @@ var scrubGenericRules = []*redactRule{
 		keywords: []string{"authorization", "bearer"},
 		pattern: "(?i)(?:\\bauthorization[\"']?\\s*[:=]\\s*[\"']?(?:bearer|basic|token|digest)\\s+|\\bbearer\\s+)" +
 			"([A-Za-z0-9._~+/-]{8,}=*)",
-		entropy: 3,
+		entropy:     3,
+		sentenceEnd: true,
 	},
-	// a session cookie's value
+	// a session cookie's value, which holds no backslash (RFC 6265): in JSON text one opens an escape after it
 	{
 		id:       "cookie",
 		class:    ScrubClassGeneric,
 		keywords: []string{"cookie"},
 		pattern: "(?i)\\b(?:set-)?cookie[\"']?\\s*[:=]\\s*[\"']?[^\\r\\n]{0,512}?\\b[\\w.-]{0,32}(?:sess|session|sid|token|auth|jwt|" +
-			"secret|key)[\\w.-]{0,32}=([^;\\s\"',]{8,})",
+			"secret|key)[\\w.-]{0,32}=((?:[^;\\s\"',\\\\]|\\\\/){8,})",
 		entropy: 3,
 	},
 	// a signed URL's signature or security token
@@ -126,15 +129,18 @@ var scrubGenericRules = []*redactRule{
 		class:    ScrubClassGeneric,
 		keywords: []string{"signature", "sig=", "security-token"},
 		pattern:  "(?i)[?&](?:x-amz-signature|x-goog-signature|signature|sig|x-amz-security-token)=([A-Za-z0-9%._~+/=-]{16,})",
+
+		sentenceEnd: true,
 	},
-	// a secret in a query string
+	// a secret in a query string, which holds no backslash either
 	{
 		id:       "query-secret",
 		class:    ScrubClassGeneric,
 		keywords: []string{"token=", "key=", "secret=", "password=", "passwd=", "pwd=", "auth="},
 		pattern: "(?i)[?&](?:access_token|refresh_token|id_token|api_key|apikey|api-key|token|auth|key|secret|" +
-			"client_secret|password|passwd|pwd)=([^&#\\s\"'<>]{8,})",
-		entropy: 3,
+			"client_secret|password|passwd|pwd)=((?:[^&#\\s\"'<>\\\\]|\\\\/){8,})",
+		entropy:     3,
+		sentenceEnd: true,
 	},
 	// a connection string's password: Password=...; or Pwd=...;
 	{
@@ -167,10 +173,14 @@ var scrubNeverPatterns = sync.OnceValue(func() []*regexp.Regexp {
 })
 
 // The user part immediately before a connection string's password.
-var scrubUrlPasswordPrefix = &lazyRegexp{expression: `://[^[:space:]:/?#@'"<>]{1,128}:$`}
+var scrubUrlPasswordPrefix = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`://[^[:space:]:/?#@'"<>]{1,128}:$`)
+})
 
 // A UUID or GUID, which a generic rule never takes on entropy alone.
-var scrubUuidPattern = &lazyRegexp{expression: `^\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?$`}
+var scrubUuidPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?$`)
+})
 
 // Whether a value of class is never a candidate (the file's comment). ur's formats, the person's own strings and
 // exact values are always taken.
@@ -183,12 +193,14 @@ func scrubNeverCandidate(class ScrubClass, value []byte) bool {
 			return true
 		}
 	}
-	return class == ScrubClassGeneric && scrubUuidPattern.Match(value)
+	return class == ScrubClassGeneric && scrubUuidPattern().Match(value)
 }
 
 // An AWS secret access key's shape: 40 characters of base64's alphabet with a slash or a plus where it may.
 // An equals sign can introduce an unquoted value but cannot follow the key.
-var scrubAwsSecretPattern = &lazyRegexp{expression: `(?:^|[^A-Za-z0-9/+])([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)`}
+var scrubAwsSecretPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[^A-Za-z0-9/+])([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)`)
+})
 
 // The other halves of the key pairs in text: for each AWS access key id a rule found, a secret access key's shape
 // within pairLineCount lines either side, whose entropy passes 4 bits a character and which is not hex.
@@ -199,7 +211,7 @@ func scrubPairMatches(text []byte, matches []RedactMatch, pairLineCount int) []R
 			continue
 		}
 		start, end := scrubLinesAround(text, match.Start, match.End, pairLineCount)
-		for _, groups := range scrubAwsSecretPattern.FindAllSubmatchIndex(text[start:end], -1) {
+		for _, groups := range scrubAwsSecretPattern().FindAllSubmatchIndex(text[start:end], -1) {
 			secret := text[start+groups[2] : start+groups[3]]
 			if redactShannonEntropy(secret) <= 4 || scrubHexOnly(secret) {
 				continue

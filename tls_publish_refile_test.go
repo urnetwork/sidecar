@@ -199,6 +199,13 @@ func TestTlsRefileRefusesWhatNoRefileTakes(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// its listener closed, so the publication is over though nobody ended it here
+	if err := publisher.publishes["tls/443/www"].endpoint.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publisher.refile(t.Context(), &TlsRefileSettings{Host: "www", Audience: TlsPublishAudienceMembersDevice}); !errors.Is(err, ErrTlsPublishAbsent) {
+		t.Errorf("a publication that is over: %v", err)
+	}
 	if world.approvals.filedCount() != 0 {
 		t.Errorf("%d requests filed", world.approvals.filedCount())
 	}

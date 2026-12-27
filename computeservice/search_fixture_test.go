@@ -153,10 +153,15 @@ type fakeComputeSearchLedger struct {
 	spentNanoUsds map[string]int64
 	// every move in order: "hold <op>", "release <op>", "settle <op>"
 	events []string
+	// every hold asked for, in order
+	holds []*ComputeSearchHoldRequest
 	// the ledger cannot say
 	failing bool
 	// the deletion's batch, 0 for any
 	deleteLimit int
+	// closed once togetherLeft more holds were made (holdTogether), nil where each answers by itself
+	together     chan struct{}
+	togetherLeft int
 }
 
 func newFakeComputeSearchLedger() *fakeComputeSearchLedger {
@@ -249,6 +254,13 @@ func (self *fakeComputeSearchLedger) chargeList() []*fakeSearchCharge {
 	return charges
 }
 
+// Every hold asked for, in order.
+func (self *fakeComputeSearchLedger) holdList() []*ComputeSearchHoldRequest {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.holds)
+}
+
 func (self *fakeComputeSearchLedger) eventList() []string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -312,7 +324,37 @@ func (self *fakeComputeSearchLedger) budgetsWithLock(request *ComputeSearchHoldR
 	return budgets
 }
 
+// From now on no hold is answered before count of them have been made.
+func (self *fakeComputeSearchLedger) holdTogether(count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.togetherLeft, self.together = count, make(chan struct{})
+}
+
 func (self *fakeComputeSearchLedger) Hold(ctx context.Context, request *ComputeSearchHoldRequest) (*ComputeSearchHoldAnswer, error) {
+	answer, err := self.hold(ctx, request)
+	together := func() <-chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.together == nil {
+			return nil
+		}
+		if self.togetherLeft -= 1; self.togetherLeft == 0 {
+			close(self.together)
+		}
+		return self.together
+	}()
+	if together != nil {
+		select {
+		case <-together:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return answer, err
+}
+
+func (self *fakeComputeSearchLedger) hold(ctx context.Context, request *ComputeSearchHoldRequest) (*ComputeSearchHoldAnswer, error) {
 	opKey, start, err := controller.ComputeOpKeyForSearch(self.settings, request.NetworkId, request.RequestId, request.Attempt, request.Minute)
 	if err != nil {
 		return nil, err
@@ -325,6 +367,8 @@ func (self *fakeComputeSearchLedger) Hold(ctx context.Context, request *ComputeS
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	copied := *request
+	self.holds = append(self.holds, &copied)
 	if self.failing {
 		return nil, errors.New("the ledger did not answer")
 	}
@@ -711,9 +755,13 @@ func newComputeSearchFixture(t testing.TB, options *computeSearchFixtureOptions)
 		self.catalog = &fakeComputeCatalogStore{}
 	}
 	fixtureOptions := &computeFixtureOptions{
-		settings:     settings,
-		log:          options.log,
-		handlers:     map[string]ComputeHandler{ComputeRouteSearchAuthorize: computeSearchAuthorizeHandler, ComputeRouteSearchOutcomes: computeSearchOutcomesHandler},
+		settings: settings,
+		log:      options.log,
+		handlers: map[string]ComputeHandler{
+			ComputeRouteSearchAdmission: computeSearchAdmissionHandler,
+			ComputeRouteSearchAuthorize: computeSearchAuthorizeHandler,
+			ComputeRouteSearchOutcomes:  computeSearchOutcomesHandler,
+		},
 		catalogStore: self.catalog,
 		editDeps: func(deps *ComputeEngineDeps) {
 			deps.Policy = func() *sidecar.ComputePolicy {
@@ -888,6 +936,12 @@ func (self *computeSearchFixture) authorize(request *protocol.ComputeSearchAutho
 	return self.authorizeAs("", request)
 }
 
+// Asks whether the broker takes the fixture's sidecar's searches.
+func (self *computeSearchFixture) checkAdmission() *httptest.ResponseRecorder {
+	self.t.Helper()
+	return self.serve(http.MethodGet, "/v1/search/admission", self.token(), "", nil)
+}
+
 // Fails unless recorder refused with code and reason.
 func requireComputeSearchRefusal(t testing.TB, recorder *httptest.ResponseRecorder, code ComputeRefusalCode, reason string) {
 	t.Helper()
@@ -931,6 +985,7 @@ func (self *computeSearchFixture) dumpRedis() map[string][]byte {
 // runs the Lua itself.
 func registerComputeSearchTwins(redis *sidecartest.FakeRedis) {
 	redis.RegisterScript(computeSearchRateScript.Name, twinComputeSearchRate)
+	redis.RegisterScript(computeSearchRateRebuildScript.Name, twinComputeSearchRateRebuild)
 	redis.RegisterScript(computeSearchRateRefundScript.Name, twinComputeSearchRateRefund)
 	redis.RegisterScript(computeSearchLimiterScript.Name, twinComputeSearchLimiter)
 	redis.RegisterScript(computeSearchOutcomesScript.Name, twinComputeSearchOutcomes)

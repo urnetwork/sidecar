@@ -132,6 +132,15 @@ type SearchManifestContent struct {
 	// is not known (no reader given), which claims nothing.
 	IndexedThrough uint64
 	Rows           []*SearchManifestCoverage
+	// The pushes at or below the pin whose statements wrote no index file and that no row reaches: not yet searchable,
+	// ascending (search_unindexed.go).
+	Unindexed []*SearchManifestUnindexed
+}
+
+// One push of a content ref its writer left unindexed.
+type SearchManifestUnindexed struct {
+	Version uint64
+	Signer  Id
 }
 
 // A (version, chain) pair a round replayed: 7.2.6's pin check matches a coverage's pin against these.
@@ -190,6 +199,8 @@ type SearchSyncWanted struct {
 	CommitVersion uint64
 	// Its push's signed time_ms, at which the erasure set's signer is judged (§11.14's cut row).
 	SignedTimeMs int64
+	// Whether that push was a CUT, whose signer is evs's reader's to judge (indexFileVersion's cut).
+	Cut bool
 }
 
 // A bucket a replayed push rolled up.
@@ -283,9 +294,16 @@ type searchManifestRolledWire struct {
 
 // A content ref's coverage as stored.
 type searchManifestContentWire struct {
-	RefId          string                       `json:"ref_id"`
-	IndexedThrough uint64                       `json:"indexed_through,omitempty"`
-	Rows           []searchManifestCoverageWire `json:"rows,omitempty"`
+	RefId          string                        `json:"ref_id"`
+	IndexedThrough uint64                        `json:"indexed_through,omitempty"`
+	Rows           []searchManifestCoverageWire  `json:"rows,omitempty"`
+	Unindexed      []searchManifestUnindexedWire `json:"unindexed,omitempty"`
+}
+
+// One unindexed push, as stored.
+type searchManifestUnindexedWire struct {
+	Version uint64 `json:"version"`
+	Signer  string `json:"signer"`
 }
 
 // One writer's coverage row for a content ref, as stored.
@@ -327,6 +345,7 @@ type searchWantedWire struct {
 	Signer        string `json:"signer"`
 	CommitVersion uint64 `json:"commit_version,omitempty"`
 	SignedTimeMs  int64  `json:"signed_time_ms,omitempty"`
+	Cut           bool   `json:"cut,omitempty"`
 }
 
 // A manifest or plan that does not decode: derived state, dropped and derived again.
@@ -428,7 +447,7 @@ func searchWantedWireOf(wanted *SearchSyncWanted) searchWantedWire {
 	return searchWantedWire{
 		Path: wanted.Path, Version: wanted.Version, Sha256: hex.EncodeToString(wanted.ContentSha256[:]), Bytes: wanted.ByteCount,
 		All: wanted.Partition.All, StartDay: wanted.Partition.StartDay, Signer: hex.EncodeToString(wanted.Signer[:]),
-		CommitVersion: wanted.CommitVersion, SignedTimeMs: wanted.SignedTimeMs,
+		CommitVersion: wanted.CommitVersion, SignedTimeMs: wanted.SignedTimeMs, Cut: wanted.Cut,
 	}
 }
 
@@ -448,7 +467,7 @@ func (self searchWantedWire) wanted() (*SearchSyncWanted, error) {
 	return &SearchSyncWanted{
 		Path: self.Path, Version: self.Version, ContentSha256: sum, ByteCount: self.Bytes,
 		Partition: SearchCachePartition{All: self.All, StartDay: self.StartDay}, Signer: signer,
-		CommitVersion: self.CommitVersion, SignedTimeMs: self.SignedTimeMs,
+		CommitVersion: self.CommitVersion, SignedTimeMs: self.SignedTimeMs, Cut: self.Cut,
 	}, nil
 }
 
@@ -473,6 +492,9 @@ func (self *SearchManifest) encode() ([]byte, error) {
 			contentWire.Rows = append(contentWire.Rows, searchManifestCoverageWire{
 				Writer: hex.EncodeToString(row.Writer[:]), Version: row.Version, Horizon: row.Horizon,
 			})
+		}
+		for _, push := range content.Unindexed {
+			contentWire.Unindexed = append(contentWire.Unindexed, searchManifestUnindexedWire{Version: push.Version, Signer: hex.EncodeToString(push.Signer[:])})
 		}
 		wire.Content = append(wire.Content, contentWire)
 	}
@@ -536,6 +558,13 @@ func searchDecodeManifest(content []byte) (*SearchManifest, error) {
 				return nil, err
 			}
 			content.Rows = append(content.Rows, &SearchManifestCoverage{Writer: writer, Version: rowWire.Version, Horizon: rowWire.Horizon})
+		}
+		for _, pushWire := range contentWire.Unindexed {
+			signer, err := searchIdOfWire(pushWire.Signer)
+			if err != nil {
+				return nil, err
+			}
+			content.Unindexed = append(content.Unindexed, &SearchManifestUnindexed{Version: pushWire.Version, Signer: signer})
 		}
 		manifest.Content = append(manifest.Content, content)
 	}

@@ -83,15 +83,55 @@ func threadFinishRef(name string) bool {
 		!strings.HasSuffix(name, "/") && !strings.Contains(name, "//")
 }
 
-// QD-2162. A linked pair is one exact personal merge sequence on the same
-// registered checkout. An id alone never resolves a predecessor across plans.
+// Whether the person's own device merges the step: the work needs no session and goes to a repository in EVS, so the
+// merge is made in that device's memory, and no checkout is any part of it (§36.12).
+func (self ThreadFinishStep) alone() bool {
+	return self.Session == "" && strings.HasPrefix(self.Destination, "ur://")
+}
+
+// The sequence of merges the step is one of: everything that goes to one repository in EVS, whichever enclave of the
+// person's holds it, or everything of one checkout. A saved run's address names the network by its label and an
+// enclave's by its id, so the repository's own id tells.
+func (self ThreadFinishStep) lane() string {
+	if !self.alone() {
+		return strings.TrimRight(self.Repository, "/")
+	}
+	if _, id, found := strings.Cut(self.Destination, "/id:"); found {
+		return "id:" + strings.ToLower(strings.ReplaceAll(id, "-", ""))
+	}
+	return self.Destination
+}
+
+// QD-2162. A linked pair is one exact personal merge sequence: on the same
+// registered checkout by the same session, or into the same repository in EVS
+// by the person's own device, which may be two branches of one run, two
+// enclaves' branches, or a branch and its uncommitted files. An id alone never
+// resolves a predecessor across plans.
 func (self ThreadFinishStep) follows(previous ThreadFinishStep) bool {
-	return self.After != "" && self.After == previous.Thread && self.Thread != previous.Thread &&
-		self.Repository == previous.Repository && self.Session != "" && self.Session == previous.Session &&
-		self.Remote == previous.Remote && self.Destination == previous.Destination && self.Target == previous.Target &&
-		self.Where == previous.Where && self.Base == previous.Base && self.Branch != previous.Branch &&
-		self.Run != previous.Run && self.Version != previous.Version && self.Update &&
+	if self.alone() != previous.alone() || self.lane() != previous.lane() {
+		return false
+	}
+	if !self.alone() && (self.Repository != previous.Repository || self.Destination != previous.Destination || self.Where != previous.Where ||
+		self.Branch == previous.Branch || self.Session != "" && self.Run == previous.Run) {
+		return false
+	}
+	return self.After != "" && self.After == previous.Thread && self.Thread != previous.Thread && self.Session == previous.Session &&
+		self.Remote == previous.Remote && self.Target == previous.Target && self.Base == previous.Base && self.Version != previous.Version && self.Update &&
 		previous.Practice == ThreadFinishMerge && self.Practice == ThreadFinishMerge
+}
+
+// Whether the step takes up a branch that one of before did. A branch's own uncommitted files after its commits are
+// another step of it, and another enclave's branch of that name is another branch.
+func (self ThreadFinishStep) repeats(before []ThreadFinishStep) bool {
+	return slices.ContainsFunc(before, func(step ThreadFinishStep) bool {
+		if step.Branch != self.Branch || strings.TrimRight(step.Repository, "/") != strings.TrimRight(self.Repository, "/") {
+			return false
+		}
+		if !step.alone() || !self.alone() {
+			return true
+		}
+		return step.Where == self.Where && (step.Tip != self.Tip || len(step.Commit) != 0 || len(self.Commit) == 0)
+	})
 }
 
 // Check the plan's shape before a device builds or displays it. The owner and the current repository state are
@@ -102,9 +142,8 @@ func (self *ThreadFinishPlan) valid() bool {
 	}
 	seen := map[string]bool{}
 	previous := map[string]ThreadFinishStep{}
-	branches := map[[2]string]bool{}
 	first := self.Items[0]
-	for _, item := range self.Items {
+	for i, item := range self.Items {
 		if seen[item.Thread] || !threadFinishHex(item.Thread, recordIdByteCount) || !threadFinishHex(item.Version, recordIdByteCount) ||
 			!threadFinishHex(item.Run, recordIdByteCount) || !threadFinishText(item.Repository) || !threadFinishText(item.Where) || !threadFinishDestination(item.Destination) ||
 			item.Session != "" && !threadFinishText(item.Session) ||
@@ -116,13 +155,10 @@ func (self *ThreadFinishPlan) valid() bool {
 			return false
 		}
 		seen[item.Thread] = true
-		key := strings.TrimRight(item.Repository, "/")
-		branch := [2]string{key, item.Branch}
-		if item.After != "" && (self.Always || branches[branch] || !item.follows(previous[key])) {
+		if item.After != "" && (self.Always || item.repeats(self.Items[:i]) || !item.follows(previous[item.lane()])) {
 			return false
 		}
-		previous[key] = item
-		branches[branch] = true
+		previous[item.lane()] = item
 		if self.Always && (item.Repository != first.Repository || item.Destination != first.Destination || item.Remote != first.Remote || item.Target != first.Target || item.Practice != first.Practice) {
 			return false
 		}

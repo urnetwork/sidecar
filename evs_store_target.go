@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -46,33 +48,61 @@ type EvsStoreDesignationProof struct {
 // socket or reading a hosted quota, mirror, or disk. A cold projection, lost
 // enrollment pin, ended follower, or changed reader yields no proof.
 func (self *Sidecar) EvsStoreDesignation() (EvsStoreDesignationProof, error) {
+	var proof EvsStoreDesignationProof
+	err := self.checkStandingStoreState(self.Anchor, func(state *ConfigState, anchor *SidecarAnchor, identity *SidecarIdentity) error {
+		var err error
+		proof, err = selectEvsStoreDesignation(state, anchor, identity, self.clock.Now().UnixMilli())
+		return err
+	})
+	if err != nil {
+		return EvsStoreDesignationProof{}, err
+	}
+	return proof, nil
+}
+
+// Whether this device is the holder that the log it keeps itself designates, at pin, its verified tip. The log is its
+// own disk's, which it wrote and no other device serves it, so it needs neither the enrollment head nor the replay
+// from Genesis that hold another holder's log to account: a device that founded the network has no such head, and one
+// that started again read its projection from that disk. A holder that took the store over follows another log than the
+// island it enrolled with, so the log's own anchor counts.
+func (self *Sidecar) checkHeldStoreDesignation(pin *bridge.AuthPin) error {
+	return self.checkStandingStoreState(self.LogAnchor, func(state *ConfigState, anchor *SidecarAnchor, identity *SidecarIdentity) error {
+		return heldStoreDesignationStands(state, anchor, identity, pin, self.clock.Now().UnixMilli())
+	})
+}
+
+// Samples the standing follower's verified state with the anchor readAnchor gives and this enrollment's identity, and
+// runs check over them.
+// An error of check's, or any of them changed meanwhile, yields no answer.
+func (self *Sidecar) checkStandingStoreState(
+	readAnchor func() (*SidecarAnchor, error), check func(state *ConfigState, anchor *SidecarAnchor, identity *SidecarIdentity) error,
+) error {
 	if self == nil || self.ctx == nil || self.ctx.Err() != nil {
-		return EvsStoreDesignationProof{}, ErrEvsStoreTargetUnverified
+		return ErrEvsStoreTargetUnverified
 	}
 	identity := self.currentIdentity()
 	follower := self.ConfigFollower()
 	if identity == nil || follower == nil {
-		return EvsStoreDesignationProof{}, ErrEvsStoreTargetUnverified
+		return ErrEvsStoreTargetUnverified
 	}
 	client := follower.Client()
 	if client == nil || client.ctx.Err() != nil {
-		return EvsStoreDesignationProof{}, ErrEvsStoreTargetUnverified
+		return ErrEvsStoreTargetUnverified
 	}
 	log := client.Log()
 	if log == nil || log.rowsOnly {
-		return EvsStoreDesignationProof{}, ErrEvsStoreTargetUnverified
+		return ErrEvsStoreTargetUnverified
 	}
 	state := log.State()
 	if fork := client.Fork(); fork != nil {
-		return EvsStoreDesignationProof{}, fmt.Errorf("%w: %w", ErrEvsStoreTargetUnverified, fork)
+		return fmt.Errorf("%w: %w", ErrEvsStoreTargetUnverified, fork)
 	}
-	anchor, err := self.Anchor()
+	anchor, err := readAnchor()
 	if err != nil {
-		return EvsStoreDesignationProof{}, fmt.Errorf("%w: %w", ErrEvsStoreTargetUnverified, err)
+		return fmt.Errorf("%w: %w", ErrEvsStoreTargetUnverified, err)
 	}
-	proof, err := selectEvsStoreDesignation(state, anchor, identity, self.clock.Now().UnixMilli())
-	if err != nil {
-		return EvsStoreDesignationProof{}, err
+	if err := check(state, anchor, identity); err != nil {
+		return err
 	}
 	// The anchor read may cross a close, client replacement, or config
 	// advance. Do not attribute the sampled pin to the wrong reader.
@@ -82,12 +112,12 @@ func (self *Sidecar) EvsStoreDesignation() (EvsStoreDesignationProof, error) {
 		current.Generation != identity.Generation || !bytes.Equal(current.IdentityPublicKey, identity.IdentityPublicKey) ||
 		self.ConfigFollower() != follower || follower.Client() != client || client.ctx.Err() != nil ||
 		client.Log() != log || log.State() != state {
-		return EvsStoreDesignationProof{}, ErrEvsStoreTargetUnverified
+		return ErrEvsStoreTargetUnverified
 	}
 	if fork := client.Fork(); fork != nil {
-		return EvsStoreDesignationProof{}, fmt.Errorf("%w: %w", ErrEvsStoreTargetUnverified, fork)
+		return fmt.Errorf("%w: %w", ErrEvsStoreTargetUnverified, fork)
 	}
-	return proof, nil
+	return nil
 }
 
 // Picks a prospective EVS peer from the current verified Store designation.
@@ -115,6 +145,48 @@ func selectCommunityEvsStoreTarget(state *ConfigState, anchor *SidecarAnchor, id
 	return communityEvsStoreCandidate(proof, err)
 }
 
+// Whether the state admits this very device, by its key, as one that may use a Store at nowMs.
+func evsStoreReaderStands(state *ConfigState, identity *SidecarIdentity, nowMs int64) error {
+	acl, err := state.Acl()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrEvsStoreTargetUnverified, err)
+	}
+	row, standing := state.standingSidecar(identity.SidecarId, nowMs)
+	key := state.IdentityKey(identity.SidecarId)
+	if !standing || acl.Suspended(identity.SidecarId) || configRowStorePaired(row) ||
+		!configIdentityKeyValid(key) || !configIdentityRowAlgValid(row, bytes.Equal(identity.SidecarId.Bytes(), state.genesis.GetOwnerSidecarId())) ||
+		!bytes.Equal(key, identity.IdentityPublicKey) {
+		return ErrEvsStoreTargetUnverified
+	}
+	return nil
+}
+
+// checkHeldStoreDesignation's rule over one state.
+func heldStoreDesignationStands(state *ConfigState, anchor *SidecarAnchor, identity *SidecarIdentity, pin *bridge.AuthPin, nowMs int64) error {
+	if state == nil || state.base == nil || anchor == nil || identity == nil || state.networkId != identity.NetworkId {
+		return ErrEvsStoreTargetUnverified
+	}
+	if tip := state.Pin(); pin == nil || !proto.Equal(tip, pin) {
+		return fmt.Errorf("%w: the log moved on", ErrEvsStoreTargetUnverified)
+	}
+	if err := anchor.Check(state.genesisChain[:], pin); err != nil {
+		return fmt.Errorf("%w: %w", ErrEvsStoreTargetUnverified, err)
+	}
+	if head := anchor.Head; head.GetVersion() != 0 && !state.OnChain(head) {
+		if _, held := state.chainAt(head.GetVersion()); held {
+			return fmt.Errorf("%w: %w", ErrEvsStoreTargetUnverified, ErrSidecarAnchorMismatch)
+		}
+	}
+	nowMs = max(nowMs, state.timeMs)
+	if err := evsStoreReaderStands(state, identity, nowMs); err != nil {
+		return err
+	}
+	if indexer, found := state.communityStoreIndexerAt(nowMs); !found || indexer.SidecarId != identity.SidecarId {
+		return ErrEvsStoreNotDesignated
+	}
+	return nil
+}
+
 // Preserves a checked negative as a pin-bound observation, never as an
 // unverified default. Uses the existing native Store eligibility rules.
 func selectEvsStoreDesignation(state *ConfigState, anchor *SidecarAnchor, identity *SidecarIdentity, nowMs int64) (EvsStoreDesignationProof, error) {
@@ -137,17 +209,9 @@ func selectEvsStoreDesignation(state *ConfigState, anchor *SidecarAnchor, identi
 	if !state.authReplayVerified {
 		return EvsStoreDesignationProof{}, fmt.Errorf("%w: signed replay and projection checks from Genesis are missing", ErrEvsStoreTargetProofUnavailable)
 	}
-	acl, err := state.Acl()
-	if err != nil {
-		return EvsStoreDesignationProof{}, fmt.Errorf("%w: %w", ErrEvsStoreTargetUnverified, err)
-	}
 	nowMs = max(nowMs, state.timeMs)
-	row, standing := state.standingSidecar(identity.SidecarId, nowMs)
-	key := state.IdentityKey(identity.SidecarId)
-	if !standing || acl.Suspended(identity.SidecarId) || configRowStorePaired(row) ||
-		!configIdentityKeyValid(key) || !configIdentityRowAlgValid(row, bytes.Equal(identity.SidecarId.Bytes(), state.genesis.GetOwnerSidecarId())) ||
-		!bytes.Equal(key, identity.IdentityPublicKey) {
-		return EvsStoreDesignationProof{}, ErrEvsStoreTargetUnverified
+	if err := evsStoreReaderStands(state, identity, nowMs); err != nil {
+		return EvsStoreDesignationProof{}, err
 	}
 	proof := EvsStoreDesignationProof{
 		NetworkId: state.networkId, ReaderSidecarId: identity.SidecarId, GenesisSha256: state.genesisChain, VerifiedAt: pin,
@@ -156,8 +220,8 @@ func selectEvsStoreDesignation(state *ConfigState, anchor *SidecarAnchor, identi
 	if !found {
 		return proof, nil
 	}
-	row = state.sidecars[indexer.SidecarId]
-	key = state.IdentityKey(indexer.SidecarId)
+	row := state.sidecars[indexer.SidecarId]
+	key := state.IdentityKey(indexer.SidecarId)
 	if configRowStorePaired(row) || !configIdentityKeyValid(key) ||
 		!configIdentityRowAlgValid(row, bytes.Equal(indexer.SidecarId.Bytes(), state.genesis.GetOwnerSidecarId())) {
 		return EvsStoreDesignationProof{}, ErrEvsStoreTargetUnverified

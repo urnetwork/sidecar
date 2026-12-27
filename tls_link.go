@@ -59,9 +59,10 @@ var (
 )
 
 // A new token for one grant and host until expireTime, with a fresh nonce: what `ur bridge public-tls --audience
-// link` signs (§13.10), its expiry at most the grant's.
+// link` signs (§13.10), its expiry at most the grant's. grantId is the rule_id of the rule that grants the publish: a
+// policy rule's 16 bytes, or the 32 of a grant an approval activated.
 func NewTlsLinkToken(grantId []byte, host string, expireTime time.Time) (*protocol.TlsLinkToken, error) {
-	if len(grantId) != len(Id{}) || !tlsDnsNameCanonical(host) || expireTime.UnixMilli() <= 0 {
+	if (len(grantId) != len(Id{}) && len(grantId) != sha256.Size) || !tlsDnsNameCanonical(host) || expireTime.UnixMilli() <= 0 {
 		return nil, fmt.Errorf("%w: a grant id, a host and an expiry", ErrTlsLinkToken)
 	}
 	nonce := make([]byte, tlsLinkNonceByteCount)
@@ -92,7 +93,8 @@ func SignTlsLinkToken(token *protocol.TlsLinkToken, sign TlsKeyAttestationSignFu
 	return proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 }
 
-// The link a guest opens: https://<host>/.well-known/ur/link?t=<base64url of signedToken>.
+// The link a guest opens: https://<host>/.well-known/ur/link?t=<base64url of signedToken>. host is the token's, with
+// :<port> after it where the endpoint's port is not 443.
 func TlsLinkUrl(host string, signedToken []byte) string {
 	return tlsLinkUrlAt("https://"+host, signedToken)
 }
@@ -158,8 +160,7 @@ func (self *tlsAudienceCheck) linkUntil(value string, conn *TlsFrontConn, grant 
 	return link.until, nil
 }
 
-// The token value holds, if it verifies for conn under grant, the
-// endpoint's grant at now: see the file header.
+// The token value holds, if it verifies for conn under grant, the endpoint's grant at now: see the file header.
 func (self *tlsAudienceCheck) verifyLink(value string, conn *TlsFrontConn, grant *TlsPublishGrant, now time.Time) (*protocol.TlsLinkToken, error) {
 	settings := self.front.settings
 	if value == "" || grant == nil || grant.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK ||

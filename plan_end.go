@@ -28,7 +28,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"time"
+	"slices"
 )
 
 // How a login ends at its company, as a plan or a result shows it: identifiers.
@@ -186,9 +186,8 @@ func (self *planEnder) end(ctx context.Context, entry *ConnectionEntry, me *devi
 // Whether a renewal may still bring connection tokens that this act would not end. One that was lost, or stopped with the
 // app, brings none, and does not keep a person from ending the login.
 func (self *planEnder) renewing(connection *Connection) bool {
-	refresh := connection.Refresh
-	return refresh != nil && (connection.State == ConnectionStateActive || connection.State == ConnectionStateLimited) &&
-		self.clock.Now().Before(time.UnixMilli(refresh.AtMs).Add(self.store.connections.settings.TokenRequestTimeout))
+	return connection.Refresh != nil && (connection.State == ConnectionStateActive || connection.State == ConnectionStateLimited) &&
+		connection.Refresh.underWay(self.clock.Now(), self.store.connections.settings.StrictAttemptWait)
 }
 
 // Reports a failed revocation or the deletion of a login.
@@ -314,8 +313,10 @@ func (self *PlanEnd) Disconnect(ctx context.Context, args *PlanEndArgs) (*PlanEn
 }
 
 // Disconnects each of the person's plan logins, for their own Leave (oauth_leave.go): what came of each, and
-// ErrPlanNotRevoked joined for each the company did not end where the person did not go on anyway.
-func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, anyway bool) ([]*PlanEnded, error) {
+// ErrPlanNotRevoked joined for each the company did not end where the person did not go on anyway. With shown, the repos
+// the person's confirmation listed, a login it did not list stands, ErrConnectionDisconnectChanged joined for it: one
+// made while the act was ending others.
+func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, shown []Id, anyway bool) ([]*PlanEnded, error) {
 	me, memberId, err := self.who(origin)
 	if err != nil {
 		return nil, err
@@ -327,6 +328,10 @@ func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, anyway 
 	ended := []*PlanEnded{}
 	failed := []error{}
 	for _, entry := range entries {
+		if shown != nil && !slices.Contains(shown, entry.RepoId) {
+			failed = append(failed, ErrConnectionDisconnectChanged)
+			continue
+		}
 		result, err := self.ender.end(ctx, entry, me, anyway)
 		if result != nil {
 			ended = append(ended, result)

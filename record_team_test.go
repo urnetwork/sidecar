@@ -487,17 +487,13 @@ func TestRecordTeamDepositsCoalesceAndFlush(t *testing.T) {
 	}
 
 	testRecordAppendAll(t, record, testTeamRunDrafts(&runId)[0])
-	if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-		t.Fatal(err)
-	}
+	world.awaitLoop()
 	world.clock.Advance(settings.PushCoalesce)
 	testRecordAwaitCommit(t, vaultCommits)
 	if count := deposits(); count != 0 {
 		t.Fatalf("T took %d entries before DepositInterval", count)
 	}
-	if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-		t.Fatal(err)
-	}
+	world.awaitLoop()
 	world.clock.Advance(settings.DepositInterval - settings.PushCoalesce)
 	testRecordAwaitCommit(t, teamCommits)
 	if count := deposits(); count != 1 {
@@ -864,6 +860,192 @@ func TestRecordTeamCaptureResumesEachDestinationOnce(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// An owner's own request goes to her vault and to the team record, and her devices read both: her other device lists it
+// once, the vault's, and not again from the team record once it is answered there.
+func TestRecordTeamOwnersRequestIsListedOnce(t *testing.T) {
+	world := newTestTeamWorld(t)
+	owners := func() *testRecordDevice {
+		device := world.device(true)
+		repo := world.fixture.Repos[world.teamRecordId]
+		repo.Readers, repo.Writers = append(repo.Readers, device.sidecarId), append(repo.Writers, device.sidecarId)
+		if err := world.streams.Grant(world.teamRecordId, device.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+			t.Fatal(err)
+		}
+		return device
+	}
+	laptop, phone := owners(), owners()
+	world.publish()
+	laptopRecord, phoneRecord := laptop.open(), phone.open()
+	request := testRecordParsedRequest(t, world.approvalRequest(laptop, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+	if ref, err := laptopRecord.Approvals().FileRequest(request); err != nil || ref.LogId != world.vaultId {
+		t.Fatalf("filing: %+v, %v", ref, err)
+	}
+	if err := laptopRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requests := func(logId sidecar.Id) int {
+		t.Helper()
+		if err := phoneRecord.Reader().Sync(t.Context(), logId); err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, entry := range phoneRecord.Reader().Entries(logId) {
+			if entry.Kind() == sidecar.RecordKindApproval {
+				count += 1
+			}
+		}
+		return count
+	}
+	if vaultCount, teamCount := requests(world.vaultId), requests(world.teamRecordId); vaultCount != 1 || teamCount != 1 {
+		t.Fatalf("the request is %d times in the vault and %d times in the team record", vaultCount, teamCount)
+	}
+	pending, err := phoneRecord.Approvals().Pending(t.Context())
+	if err != nil || len(pending) != 1 || pending[0].LogId != world.vaultId || pending[0].Request == nil {
+		t.Fatalf("her phone lists %d requests, %v", len(pending), err)
+	}
+	if _, err := phoneRecord.Approvals().FileDecision(t.Context(), world.vaultId, phone.decide(pending[0].Request), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := phoneRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := phoneRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {
+		t.Errorf("after her answer: %d pending, %v", len(pending), err)
+	}
+	if decision, err := laptopRecord.Approvals().Decision(t.Context(), request.ApprovalId()); err != nil || decision == nil {
+		t.Errorf("her laptop reads no decision: %v", err)
+	}
+}
+
+// The two logs take their pushes apart, so her phone can read the team record's copy of her own request before the
+// vault's and answer that one. The answer still goes by the vault, where her laptop waits for it: filed in the team
+// record alone it would reach no requester, and the vault's request would stand on the phone for good
+// (TestE2eUserNet2). An approver's answer to a request the vault never holds stays in the team record.
+func TestRecordTeamOwnersAnswerToTheTeamRecordsCopyGoesByHerVault(t *testing.T) {
+	for _, answer := range []sidecar.RecordKind{sidecar.RecordKindApprovalDecision, sidecar.RecordKindApprovalCancel} {
+		world := newTestTeamWorld(t)
+		owners := func() *testRecordDevice {
+			device := world.device(true)
+			repo := world.fixture.Repos[world.teamRecordId]
+			repo.Readers, repo.Writers = append(repo.Readers, device.sidecarId), append(repo.Writers, device.sidecarId)
+			if err := world.streams.Grant(world.teamRecordId, device.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+				t.Fatal(err)
+			}
+			return device
+		}
+		laptop, phone := owners(), owners()
+		world.publish()
+		laptopRecord, phoneRecord := laptop.open(), phone.open()
+		request := testRecordParsedRequest(t, world.approvalRequest(laptop, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+		if _, err := laptopRecord.Approvals().FileRequest(request); err != nil {
+			t.Fatal(err)
+		}
+		// the team record takes the laptop's push, and the vault does not yet
+		laptop.tap.setRepoRefused(world.vaultId, true)
+		if err := laptopRecord.Flush(t.Context()); err == nil {
+			t.Fatal("the vault took a push it refuses")
+		}
+		pending, err := phoneRecord.Approvals().Pending(t.Context())
+		if err != nil || len(pending) != 1 || pending[0].LogId != world.teamRecordId || pending[0].Request == nil {
+			t.Fatalf("her phone lists %d requests before the vault holds one, %v", len(pending), err)
+		}
+		if answer == sidecar.RecordKindApprovalDecision {
+			_, err = phoneRecord.Approvals().FileDecision(t.Context(), pending[0].LogId, phone.decide(pending[0].Request), nil)
+		} else {
+			_, err = phoneRecord.Approvals().FileCancel(t.Context(), pending[0].LogId, phone.cancel(pending[0].Request))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := phoneRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		laptop.tap.setRepoRefused(world.vaultId, false)
+		if err := laptopRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if pending, err := phoneRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {
+			t.Errorf("after her answer by %s: %d pending, %v", answer, len(pending), err)
+		}
+		_, err = laptopRecord.Approvals().Decision(t.Context(), request.ApprovalId())
+		if answer == sidecar.RecordKindApprovalDecision && err != nil {
+			t.Errorf("her laptop reads no decision: %v", err)
+		}
+		if answer == sidecar.RecordKindApprovalCancel && !errors.Is(err, sidecar.ErrRecordApprovalCancelled) {
+			t.Errorf("her laptop reads no cancel: %v", err)
+		}
+	}
+}
+
+// A request that asks its requester's own member and an admin goes to the member's vault and to the team record, since
+// neither reads the other's log: each finds it where they read. The requester reads the member's decision, and an
+// owner's, whose device reads both logs, reads both.
+func TestRecordTeamRequestOfTheMemberAndAnAdminReachesBoth(t *testing.T) {
+	for _, owner := range []bool{false, true} {
+		world := newTestTeamWorld(t)
+		device, phone, admin := world.memberDevice(true), world.memberDevice(true), world.adminDevice()
+		if owner {
+			repo := world.fixture.Repos[world.teamRecordId]
+			repo.Readers = append(repo.Readers, device.sidecarId)
+			if err := world.streams.Grant(world.teamRecordId, device.sidecarId, sidecartest.RecordStreamsScope{Read: true, Deposit: true}); err != nil {
+				t.Fatal(err)
+			}
+			world.publish()
+		}
+		adminMemberId := world.fixture.Members[admin.sidecarId]
+		record, phoneRecord, adminRecord := device.open(), phone.open(), admin.open()
+		request := testRecordParsedRequest(t, world.approvalRequest(device, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", [][]byte{world.memberId.Bytes(), adminMemberId.Bytes()}))
+		if ref, err := record.Approvals().FileRequest(request); err != nil || ref.LogId != world.vaultId {
+			t.Fatalf("filing: %+v, %v", ref, err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := adminRecord.Ingester().Ingest(t.Context(), world.teamRecordId); err != nil {
+				t.Fatal(err)
+			}
+			if err := adminRecord.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i, approver := range []struct {
+			name   string
+			device *testRecordDevice
+			record *sidecar.SidecarRecord
+			logId  sidecar.Id
+		}{{"the member's phone", phone, phoneRecord, world.vaultId}, {"the admin", admin, adminRecord, world.teamRecordId}} {
+			if i == 1 {
+				// an approval in the other log ends no wait of this one's
+				if decisions, err := record.Approvals().Decisions(t.Context(), request.ApprovalId()); err != nil || len(decisions) != 1 {
+					t.Fatalf("owner %t: the requester reads %d decisions after its member's, %v", owner, len(decisions), err)
+				}
+			} else {
+				pending, err := approver.record.Approvals().Pending(t.Context())
+				if err != nil || len(pending) != 1 || pending[0].LogId != approver.logId || pending[0].Request == nil {
+					t.Fatalf("%s lists %d requests, %v", approver.name, len(pending), err)
+				}
+				if pending, err := adminRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 1 || pending[0].LogId != world.teamRecordId {
+					t.Fatalf("the admin lists %d requests, %v", len(pending), err)
+				}
+			}
+			if _, err := approver.record.Approvals().FileDecision(t.Context(), approver.logId, approver.device.decide(request), nil); err != nil {
+				t.Fatalf("%s: %v", approver.name, err)
+			}
+			if err := approver.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := 1
+		if owner {
+			want = 2
+		}
+		if decisions, err := record.Approvals().Decisions(t.Context(), request.ApprovalId()); err != nil || len(decisions) != want {
+			t.Errorf("owner %t: the requester reads %d decisions, want %d: %v", owner, len(decisions), want, err)
 		}
 	}
 }

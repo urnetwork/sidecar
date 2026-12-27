@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -26,7 +27,8 @@ func (self *urInstallSkills) addRows(ctx context.Context, cli *urCli, list *urIn
 		return nil
 	}
 	menu, err := openUrSkillConsole(ctx, &urHarnessView{cli: cli, person: true, network: self.network})
-	if err != nil {
+	// a skill with no price can't be got, so the checklist offers none
+	if err != nil || slices.ContainsFunc(menu.rows, func(card sidecar.ProgramImportCard) bool { return card.PricePerHour == 0 }) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -45,7 +47,7 @@ func (self *urInstallSkills) addRows(ctx context.Context, cli *urCli, list *urIn
 			return sidecar.ErrProgramImportChanged
 		}
 		id := "featured:" + skill.Name
-		label := fmt.Sprintf("%s · %s · %s/hour · %s", skill.Category, skill.Name, urProgramBudgetUsd(card.PricePerHour), skill.Summary)
+		label := fmt.Sprintf("%s · %s · %s · %s", skill.Category, skill.Name, urSkillPrice(card), skill.Summary)
 		row := urHarnessChoice{binary: id, label: sidecar.HarnessSanitizeLine(label)}
 		if i == 0 {
 			row.section = "Featured skills, each in its own enclave"
@@ -70,14 +72,10 @@ func (self *urInstallSkills) selections(names []string) []string {
 	return harnesses
 }
 
-// The shared approval must name and price every selected skill. Do not
-// continue if a price changes or any part of the review fails to display.
-func (self *urInstallSkills) preview(ctx context.Context, cli *urCli) error {
+// Reads each picked skill's review and asks the disclosures none of its earlier ones covered, before anything of the one
+// preview shows (§43.17).
+func (self *urInstallSkills) review(ctx context.Context, cli *urCli) error {
 	self.reviews = nil
-	if len(self.selected) == 0 {
-		return nil
-	}
-	var text strings.Builder
 	for _, card := range self.selected {
 		review, err := urReviewSkill(ctx, cli, self.network, card)
 		if err != nil {
@@ -87,7 +85,19 @@ func (self *urInstallSkills) preview(ctx context.Context, cli *urCli) error {
 			return err
 		}
 		self.reviews = append(self.reviews, review)
-		menu := urSkillConsole{rows: []sidecar.ProgramImportCard{card}, review: review}
+	}
+	return nil
+}
+
+// The shared approval must name and price every selected skill. Do not
+// continue if a price changes or any part of the review fails to display.
+func (self *urInstallSkills) preview(cli *urCli) error {
+	if len(self.reviews) == 0 {
+		return nil
+	}
+	var text strings.Builder
+	for i, review := range self.reviews {
+		menu := urSkillConsole{rows: self.selected[i : i+1], review: review}
 		text.WriteString("\n" + menu.card())
 	}
 	tty, err := cli.openTty()
@@ -115,21 +125,38 @@ func (self *urInstallSkills) question(changed int) string {
 	return "Write these changes to " + files + " and import " + what + "?"
 }
 
-// The daemon still checks the current enrollment, both disclosures, the
+// Asks for every import at once, so each waits on the phone together with the others, and prints each as it ends. The
+// daemon still checks the current enrollment, both disclosures, the
 // exact offer and the approval for each sealed kind 19 independently.
 func (self *urInstallSkills) request(ctx context.Context, cli *urCli) error {
-	var failures []error
-	for _, review := range self.reviews {
-		if err := ctx.Err(); err != nil {
-			return err
+	if len(self.reviews) == 0 {
+		return nil
+	}
+	names := make([]string, len(self.reviews))
+	phases := make([]string, len(self.reviews))
+	failures := make([]error, len(self.reviews))
+	for i, review := range self.reviews {
+		names[i] = review.Reference.Name
+	}
+	cli.importWaits(names...)
+	ended := make(chan int)
+	for i, review := range self.reviews {
+		go func() {
+			state := &sidecar.ProgramImportProgress{}
+			request := &sidecar.ProgramPackRequest{Network: self.network, Reference: review.Reference, Offer: review.Offer}
+			if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodPackGet, request, true, state); urImportDeclined(err) {
+				failures[i] = fmt.Errorf("%s: %w", names[i], sidecar.ErrProgramImportDeclined)
+			} else if err != nil {
+				failures[i] = fmt.Errorf("check the import of %s in Programs before retrying", names[i])
+			}
+			phases[i] = state.Phase
+			ended <- i
+		}()
+	}
+	for range self.reviews {
+		if i := <-ended; failures[i] == nil {
+			cli.printf("%s\n", sidecar.HarnessSanitizeLine(names[i]+" · "+phases[i]))
 		}
-		state := &sidecar.ProgramImportProgress{}
-		request := &sidecar.ProgramPackRequest{Network: self.network, Reference: review.Reference, Offer: review.Offer}
-		if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackGet, request, true, state); err != nil {
-			failures = append(failures, fmt.Errorf("check the import of %s in Programs before retrying", review.Reference.Name))
-			continue
-		}
-		cli.printf("%s\n", sidecar.HarnessSanitizeLine(review.Reference.Name+" · "+state.Phase))
 	}
 	return errors.Join(failures...)
 }

@@ -38,9 +38,21 @@ func TestInferCacheLongerSetting(t *testing.T) {
 
 // The second call after a profitable gap buys only the head. A later
 // change to Off wins over those same observations. No marker is written
-// before the salt and retries build byte-identical request bodies.
+// before the salt and retries build byte-identical request bodies. Responses
+// tells nobody which writes were the longer ones, so its longer lifetime is
+// bought only where it costs no more (§50.9).
 func TestInferCacheLongerHead(t *testing.T) {
-	for _, api := range []InferApiForm{InferApiMessages, InferApiResponses} {
+	for _, test := range []struct {
+		api   InferApiForm
+		price int64
+		buys  bool
+	}{
+		{api: InferApiMessages, price: 200, buys: true},
+		{api: InferApiResponses, price: 125, buys: true},
+		{api: InferApiResponses, price: 126, buys: false},
+		{api: InferApiResponses, price: 200, buys: false},
+	} {
+		api := test.api
 		clock := newHarnessTestClock()
 		table := newInferCacheFanout(nil, clock)
 		mode := HarnessCacheLongerAuto
@@ -58,16 +70,17 @@ func TestInferCacheLongerHead(t *testing.T) {
 		if api == InferApiResponses {
 			ttl, longer = 12*time.Hour, `"ttl":"12h"`
 		}
-		remote.Cache.Lifetimes = append(remote.Cache.Lifetimes, &InferRemoteCacheLifetime{Seconds: int64(ttl / time.Second), WriteNanoUsdPerMillion: 200})
+		remote.Cache.Lifetimes = append(remote.Cache.Lifetimes, &InferRemoteCacheLifetime{Seconds: int64(ttl / time.Second), WriteNanoUsdPerMillion: test.price})
 		form := &InferCacheForm{Api: api, Settings: DefaultInferCacheFormSettings()}
-		for _, expect := range []bool{false, true, false} {
-			call.cacheRetention = table.retention(call, setting, t.Context())
+		for _, pays := range []bool{false, true, false} {
+			expect := pays && test.buys
+			call.cacheRetention = table.retention(call, api, setting, t.Context())
 			body := testCacheFormBody(t, form, args)
 			if count := strings.Count(body, longer); count > 1 || (count == 1) != expect {
-				t.Fatalf("marker selection (%s) got %s", api, body)
+				t.Fatalf("marker selection (%s, a longer write at %d) got %s", api, test.price, body)
 			}
 			clock.Advance(10 * time.Minute)
-			if expect {
+			if pays {
 				mode = HarnessCacheLongerOff
 			}
 		}

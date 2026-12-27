@@ -3,11 +3,13 @@
 // A scan's findings filed and its evidence applied (DESIGN-COMPUTE §36.9): each close the thread's own, recorded with
 // what closed it.
 //
-//	merged     a branch's thread closes finished on §36.7's merged, (a) reachable, (c) patch ids or (d) the whole
-//	           diff's patch id, the text naming the default branch
+//	merged     a branch's thread closes finished on §36.7's merged, (a) reachable, (b) a pull request the host says
+//	           merged, (c) patch ids or (d) the whole diff's patch id, the text naming the commit and the branch it
+//	           is in, "merged as 4f2a9c1 into main"
 //	pushed     a default branch's unpushed thread closes once no commit of it is outside the remotes
-//	gone       a branch deleted while its commits are found nowhere else makes the thread gone unmerged: counted, until
-//	           the person confirms it with Drop or brings it back
+//	gone       a pull request closed unmerged, or a branch deleted, or moved off its commits, while they are found
+//	           nowhere else, makes the thread gone unmerged, naming who closed it where the host says: counted, the
+//	           person's move, until they confirm it with Drop or bring it back
 //	cleared    what a thread names gone from git with no merge to show for it, uncommitted changes since committed or
 //	           discarded, a stash since applied or dropped, a worktree since cleared or removed, a repository that
 //	           reads again: closed finished on evidence 12, cleared (QD-1929), its text saying what the scan saw, and
@@ -21,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -34,6 +37,12 @@ type ThreadReconcileArgs struct {
 	Found func(key string) bool
 	// False defers filing a new observation without withholding it from the evidence check.
 	FileIf func(thread *Thread) bool
+	// Says of one finding where it came from and why it was left, where that is not Source's to say (§36.10's children);
+	// nil for none.
+	Attribute func(thread *Thread)
+	// The newest version of each thread as the scan began, nil where nothing else changes threads beside it. A thread
+	// changed since is left to the next scan: this one may have looked before the person's Restore or Drop.
+	Before map[Id]Id
 }
 
 // What one reconcile came to.
@@ -49,6 +58,7 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 	result := &ThreadReconcileResult{}
 	scan := args.Scan
 	settings := args.Store.Settings()
+	moved := map[string]bool{}
 	if scan.Unverified == nil {
 		versions, err := args.Store.List(ctx)
 		if err != nil && !ThreadVaultUnavailable(err) {
@@ -58,15 +68,25 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 		for _, finding := range scan.Findings {
 			findingKeys[finding.Key()] = true
 		}
+		device := threadDeviceOf(args.Store)
 		for _, version := range versions {
 			thread := version.Thread
-			if thread.Kind != ThreadKindWork || !thread.State.Counted() || threadRepositoryKey(thread.Where.Repository) != threadRepositoryKey(scan.Repository) {
+			if before, held := args.Before[thread.Id]; args.Before != nil && (!held || before != version.EntryId) {
+				moved[thread.Key()] = true
 				continue
 			}
-			if findingKeys[thread.Key()] {
+			if thread.Kind != ThreadKindWork || !thread.State.Counted() || threadRepositoryKey(thread.Where.Repository) != threadRepositoryKey(scan.Repository) ||
+				threadElsewhere(version, device) || scan.Folder && thread.What != ThreadWhatUnreadable {
 				continue
 			}
-			state, close := threadEvidenceOf(thread, scan)
+			// a pull request the host closed is decided though its branch still stands
+			state, close, pull := threadPullEvidenceOf(thread, scan)
+			if state == 0 {
+				if findingKeys[thread.Key()] {
+					continue
+				}
+				state, close = threadEvidenceOf(thread, scan)
+			}
 			if state == 0 {
 				continue
 			}
@@ -82,6 +102,11 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 					}
 					copied := *close
 					held.State, held.Close = ThreadStateGoneUnmerged, &copied
+					held.WaitsOn = ThreadWaitsOnPerson
+					held.Next = "drop it, or bring the work back"
+					if pull != "" {
+						held.What, held.Where.PullRequest = ThreadWhatPullRequest, pull
+					}
 					held.ActivityMillis = max(held.ActivityMillis, close.AtMillis)
 					return nil
 				})
@@ -102,20 +127,67 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 	for _, finding := range scan.Findings {
 		thread := finding.Clone()
 		thread.Source = args.Source
-		if args.FileIf != nil && !args.FileIf(thread) {
+		if args.Attribute != nil {
+			args.Attribute(thread)
+		}
+		if args.FileIf != nil && !args.FileIf(thread) || moved[thread.Key()] {
 			continue
 		}
 		thread.Found = args.Found != nil && args.Found(thread.Key())
 		if thread.Title == "" {
 			thread.Title = threadTextCut(filepath.Base(scan.Repository), settings.TitleMaxCharCount)
 		}
-		filing, err := args.Store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
+		filing, err := args.Store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved, Container: args.Scan.Container})
 		if err != nil {
 			return result, err
 		}
 		result.Filed = append(result.Filed, filing)
 	}
 	return result, nil
+}
+
+// Whether pull, a thread's word for its pull request ("#12", "acme/api#12" or its address), is number at the host's
+// repository name.
+func threadPullIs(pull string, name string, number string) bool {
+	rest, found := strings.CutSuffix(pull, number)
+	if !found || number == "" {
+		return false
+	}
+	if rest == "" || rest == "#" {
+		return true
+	}
+	if !strings.HasSuffix(rest, "#") && !strings.HasSuffix(rest, "/") {
+		return false
+	}
+	rest = rest[:len(rest)-1]
+	rest = strings.TrimSuffix(strings.TrimSuffix(rest, "/pull"), "/pulls")
+	return name != "" && strings.HasSuffix(strings.ToLower("/"+rest), "/"+strings.ToLower(name))
+}
+
+// What the host's own word on a pull request makes of a thread, and the pull request it is; 0 where the host closed
+// none that the thread names or was filed for.
+func threadPullEvidenceOf(thread *Thread, scan *ThreadScanResult) (ThreadState, *ThreadClose, string) {
+	where := &thread.Where
+	switch thread.What {
+	case ThreadWhatPullRequest:
+		for id, held := range scan.ClosedPulls {
+			if where.PullRequest != id && !threadPullIs(where.PullRequest, scan.hostRepository, threadPullNumber(id)) {
+				continue
+			}
+			copied := *held
+			if held.Evidence == ThreadEvidenceMergedPullRequest {
+				return ThreadStateFinished, &copied, ""
+			}
+			return ThreadStateGoneUnmerged, &copied, ""
+		}
+	case ThreadWhatUnpushed, ThreadWhatUnmerged, ThreadWhatChildBranch:
+		// a branch whose pull request came and went between two scans
+		if head := scan.closedHeads[where.Branch]; head != nil && thread.State == ThreadStateOpen && where.Oid != nil && *where.Oid == head.tip && scan.Merged[where.Branch] == nil {
+			copied := *head.close
+			return ThreadStateGoneUnmerged, &copied, head.id
+		}
+	}
+	return 0, nil, ""
 }
 
 // The state a counted work thread the scan no longer finds comes to, and its close; 0 where the scan shows nothing
@@ -129,21 +201,22 @@ func threadEvidenceOf(thread *Thread, scan *ThreadScanResult) (ThreadState, *Thr
 	}
 	where := &thread.Where
 	switch thread.What {
-	case ThreadWhatPullRequest:
-		if held := scan.ClosedPulls[where.PullRequest]; held != nil {
-			copied := *held
-			if held.Evidence == ThreadEvidenceMergedPullRequest {
-				return ThreadStateFinished, &copied
-			}
-			return ThreadStateGoneUnmerged, &copied
-		}
 	case ThreadWhatUnreadable:
 		return cleared("the repository reads again")
-	case ThreadWhatUnpushed, ThreadWhatUnmerged, ThreadWhatChildBranch:
+	case ThreadWhatUnpushed, ThreadWhatUnmerged, ThreadWhatChildBranch, ThreadWhatPullRequest:
 		if where.Branch == "" {
 			return 0, nil
 		}
 		if merged := scan.Merged[where.Branch]; merged != nil {
+			if where.Oid != nil && merged.Evidence == ThreadEvidenceReachable {
+				// the branch may have been moved to where the default branch is, leaving the work this thread names behind
+				if tip, read := scan.Tips[*where.Oid]; read && tip.Present && !tip.InDefault && tip.Merged == nil {
+					if tip.Referenced {
+						return 0, nil
+					}
+					return ThreadStateGoneUnmerged, &ThreadClose{By: ThreadCloserUnknown, Text: "the branch was moved, its commits nowhere else"}
+				}
+			}
 			copied := *merged
 			return ThreadStateFinished, &copied
 		}
@@ -165,7 +238,10 @@ func threadEvidenceOf(thread *Thread, scan *ThreadScanResult) (ThreadState, *Thr
 		case !read:
 			return 0, nil
 		case tip.InDefault:
-			return evidence(ThreadEvidenceReachable, "merged into "+scan.DefaultBranch)
+			return ThreadStateFinished, threadReachable(*where.Oid, scan.DefaultBranch)
+		case tip.Merged != nil:
+			copied := *tip.Merged
+			return ThreadStateFinished, &copied
 		case tip.Referenced:
 			return 0, nil
 		}

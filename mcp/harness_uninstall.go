@@ -263,9 +263,27 @@ func (self *harnessInstallOwnership) sameInstall(other *harnessInstallOwnership)
 		reflect.DeepEqual(self.Config, other.Config) && reflect.DeepEqual(self.Skills, other.Skills)
 }
 
+// content without what ur wrote in it, and what other programs wrote there since kept.
+func (self harnessConfigOwner) undo(file *harnessFile, content []byte, template *harnessTemplate, ingest *sidecar.SidecarIngestSettings) ([]byte, error) {
+	rest, err := self.undoWhole(file, content, template, ingest)
+	if err == nil {
+		return rest, nil
+	}
+	end, followed := harnessTablesEnd(file, content, template, ingest)
+	if !followed {
+		return nil, err
+	}
+	// the recorded hashes are the whole file's, so the insertions are found by their own bytes
+	before, headErr := harnessConfigOwner{Edits: self.Edits}.undoWhole(file, content[:end], template, ingest)
+	if headErr != nil {
+		return nil, err
+	}
+	return slices.Concat(before, content[end:]), nil
+}
+
 // An insertion may move when a harness edits neighboring settings. The reverse edit must still identify the
 // same bytes, and running the original writer on the remainder must reproduce the file exactly.
-func (self harnessConfigOwner) undo(file *harnessFile, content []byte, template *harnessTemplate, ingest *sidecar.SidecarIngestSettings) ([]byte, error) {
+func (self harnessConfigOwner) undoWhole(file *harnessFile, content []byte, template *harnessTemplate, ingest *sidecar.SidecarIngestSettings) ([]byte, error) {
 	hash := sha256.Sum256(content)
 	if hash == self.Before || len(self.Edits) == 0 {
 		return content, nil
@@ -441,10 +459,10 @@ func previewOwnedUninstall(args *HarnessUninstallArgs, state *os.Root, gateway *
 		return nil, fmt.Errorf("%w: %w", ErrHarnessConfig, ErrHarnessUninstallGateway)
 	}
 	if ownership == nil {
-		return nil, harnessConfigError("harness install has no first-write ownership record")
+		return nil, harnessUnownedError(seal, args.StateDirectory, "the record is missing")
 	}
 	if !ownership.matches(seal) {
-		return nil, harnessConfigError("harness install ownership does not match its seal")
+		return nil, harnessUnownedError(seal, args.StateDirectory, "the record describes another install")
 	}
 	plan.seal = seal
 	pending := ownership.Uninstalling

@@ -11,7 +11,8 @@
 //     a none one whenever it comes. Whatever the store decides, written, kept, or another device's newer generation
 //     standing, the access token may be used, since every token involved stays valid at a provider of these kinds;
 //     only a write that fails leaves it unused, the stored token still the one to refresh with.
-//   - invalid_grant rejects the connection, a refused client suspends the service's (ConnectionClient.refreshRefused).
+//   - invalid_grant rejects the connection while it holds the token presented, a refused client suspends the service's
+//     (ConnectionClient.refreshRefused).
 //
 // The refresh token is opened for the request alone and cleared after; the access token is held in memory only
 // (oauth_client.go). Safe for concurrent use: the caller holds the connection's slot.
@@ -55,11 +56,13 @@ func (self *ConnectionClient) refreshPlain(ctx context.Context, store *Connectio
 	}
 	answer, err := connectTokenPost(ctx, session, endpoints.Token, form, tokenEntry.Scopes, self.settings, self.clock)
 	if err != nil {
-		return nil, false, self.refreshRefused(ctx, store, entry, definition, err)
+		again, err := self.refreshRefused(ctx, store, entry, definition, opened.Entry, err)
+		return nil, again, err
 	}
 	defer answer.clear()
+	generation := opened.Entry.Generation
 	if 0 < len(answer.refreshToken) {
-		_, err := store.WriteToken(ctx, &ConnectionWriteTokenArgs{
+		result, err := store.WriteToken(ctx, &ConnectionWriteTokenArgs{
 			RepoId:       entry.RepoId,
 			ClientId:     tokenEntry.ClientId,
 			Generation:   opened.Entry.Generation,
@@ -69,9 +72,14 @@ func (self *ConnectionClient) refreshPlain(ctx context.Context, store *Connectio
 		if err != nil {
 			return nil, false, err
 		}
+		if result.Outcome == ConnectionTokenWritten {
+			generation += 1
+		}
 	}
 	held := self.hold(connectionHeldKey{repoId: entry.RepoId, clientId: tokenEntry.ClientId}, answer.accessToken, answer.expiresIn)
-	return newConnectionAccess(entry.RepoId, entry.Connection, definition, tokenEntry.ClientId, held, true), false, nil
+	access := newConnectionAccess(entry.RepoId, entry.Connection, definition, tokenEntry.ClientId, held, true)
+	access.generation = generation
+	return access, false, nil
 }
 
 // The definition's client of clientId, nil for none.

@@ -13,9 +13,12 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -87,6 +90,34 @@ func mailCompositionTestSettings(factory func() (*MailReceiverResolver, error)) 
 	settings := defaultMailReceiveSettings()
 	settings.ResolverFactory = factory
 	return settings
+}
+
+// A receiver asks the root's name servers for its own record through the dial its resolver names, and in this test binary
+// through none where the resolver names none.
+func TestMailReceiverAsksNameServersThroughItsResolversDial(t *testing.T) {
+	refused := errors.New("the name server is away")
+	dialed := []string{}
+	resolver := &MailReceiverResolver{Doh: &mailCompositionTestDoh{}, DialAuthority: func(ctx context.Context, network string, endpoint string) (net.Conn, error) {
+		dialed = append(dialed, network+" "+endpoint)
+		return nil, refused
+	}}
+	settings := mailCompositionTestSettings(func() (*MailReceiverResolver, error) { return resolver, nil })
+	lookups, err := newMailReceiverLookups(settings, RealClock{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if _, err := lookups.authority("zone.example").exchange(ctx, "udp", "192.0.2.53:53", []byte{0}); !errors.Is(err, refused) || !slices.Equal(dialed, []string{"udp 192.0.2.53:53"}) {
+		t.Errorf("the receiver's question answered %v after dialing %q", err, dialed)
+	}
+	resolver.DialAuthority = nil
+	if lookups, err = newMailReceiverLookups(settings, RealClock{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lookups.authority("zone.example").lookup(ctx, "_25._tcp.mx.label.zone.example", DnsWatchTypeTlsa); !errors.Is(err, ErrMailUnbound) {
+		t.Errorf("without a dial the receiver's question answered %v", err)
+	}
 }
 
 // Outside a test binary, a receiver whose settings name no resolver asks a DohCache of its own over connect's default
@@ -186,5 +217,47 @@ func TestMailClientInATestReportsTheGuardAsItsReceiversProblem(t *testing.T) {
 	}()
 	if status.Running || !strings.Contains(status.Problem, ErrMailReceiverPublicResolver.Error()) || run.receiver != nil {
 		t.Fatalf("the receiver's status %+v, a receiver running %t", status, run.receiver != nil)
+	}
+}
+
+// A host that opens no port of its own, as a cloud VM's daemon (D-SOCK-20), builds its receiver with no direct MX, so the
+// address an Admin names it for is never bound there; any other host asks the network's designations before each bind.
+func TestMailComponentBindsNoDirectMxOnAnEgressOnlyHost(t *testing.T) {
+	for _, egressOnly := range []bool{false, true} {
+		world := newMailClientTestWorld(t)
+		receivers := newMailReceiverTestWorld(t, nil)
+		sidecar := newTestSidecar(t)
+		sidecar.settings.LocalSettings.EgressOnly = egressOnly
+		world.client.sidecar = sidecar
+		built := []*mailReceiverFactoryArgs{}
+		world.client.componentSeams = &mailComponentSeams{
+			mayReceive: func() bool { return true },
+			eligible:   func() bool { return true },
+			loadBlocks: func(ctx context.Context) {},
+			factory: func(args *mailReceiverFactoryArgs) (*MailReceiver, func(), error) {
+				built = append(built, args)
+				return receivers.newReceiver(nil), func() {}, nil
+			},
+		}
+		world.enable()
+		bound, _, err := world.client.bound()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the verified configuration, which the designations are read from; the world binds none
+		binding := *bound
+		binding.Config = func() (*ConfigState, error) { return &ConfigState{}, nil }
+		ctx, cancel := context.WithCancel(t.Context())
+		run := &mailComponentRun{ctx: ctx, cancel: cancel}
+		world.client.passReceive(run, &binding)
+		receivers.publisher.awaitCount(1)
+		if len(built) != 1 || !world.client.receiverStatus.Running {
+			t.Fatalf("egress only %t: %d receivers built, status %+v", egressOnly, len(built), world.client.receiverStatus)
+		}
+		if asks := built[0].DirectMxEligible != nil; asks == egressOnly {
+			t.Errorf("egress only %t: the receiver may bind a direct MX: %t", egressOnly, asks)
+		}
+		world.client.stopReceiver(run)
+		cancel()
 	}
 }

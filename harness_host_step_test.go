@@ -6,6 +6,8 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ type testPlacedChild struct {
 	parent   *harnessAgent
 	check    func(context.Context, *harnessAgent, string) (string, error)
 	finish   func()
+	held     func()
 	read     func()
 	canceled chan struct{}
 }
@@ -26,8 +29,14 @@ func (self *testPlacedChild) Checked() bool { return true }
 // Only the placement's cancellation callback owns this channel.
 func (self *testPlacedChild) Cancel() { close(self.canceled) }
 
+// A step that moves cancels it, and this fake has no link to close.
+func (self *testPlacedChild) end() { self.Cancel() }
+
 // The test drives completion independently from the turn.
 func (self *testPlacedChild) onDone(settled func()) { self.finish = settled }
+
+// Keep what hears that the host has no room for the child.
+func (self *testPlacedChild) onHeld(held func()) { self.held = held }
 
 // Simulate a change to the authenticated session during the reply.
 func (self *testPlacedChild) parentAnswer(ctx context.Context) (*HarnessOrigin, string, error) {
@@ -93,7 +102,7 @@ func testHarnessPortableStep(t *testing.T) (*harnessAgent, *testPlacedChild, *bo
 			t.Fatalf("moved pinned step %v", pinned)
 		}
 	}
-	if placed, err := agent.placeStep(ctx, receipt, step, spec); err != nil || !placed || child.finish == nil || len(pool.hosts[source.SidecarId].active) != 1 {
+	if placed, err := agent.placeStep(ctx, &harnessStepPlace{receipt: receipt, step: step, spec: spec}); err != nil || !placed || child.finish == nil || len(pool.hosts[source.SidecarId].active) != 1 {
 		t.Fatalf("placement failed: placed=%v err=%v", placed, err)
 	}
 	return agent, child, &allowed
@@ -320,6 +329,124 @@ func TestHarnessHostsGroupPublication(t *testing.T) {
 		agent.finishPromptProgram(start)
 		if agent.promptProgram != nil || agent.remotePromptGroup() != (kind == "verified") {
 			t.Fatalf("publication %s", kind)
+		}
+	}
+}
+
+// DUE-20. Another child's answer marks the run while a step waits for a host.
+// The step then runs here rather than fail for having waited.
+func TestHarnessHostsWaitingStepStaysOnceTainted(t *testing.T) {
+	agent, child, _ := testHarnessPortableStep(t)
+	pool := agent.harness.hosts
+	step := AgentWorkStep{Id: "next", Title: "Compare again", Estimate: 1, Agent: &AgentWorkLaunch{Model: "model", Instructions: "Compare again", AnswerSchema: []byte(`{"type":"boolean"}`), Tools: []string{AgentToolWorkPlan}}}
+	receipt := &harnessStepReceipt{Goal: 1, Step: step.Id, State: AgentWorkDoing, Launch: "next"}
+	spec := &HarnessLaunchSpec{Name: "step-next", AnswerSchema: step.Agent.AnswerSchema, Model: step.Agent.Model, Instructions: step.Agent.Instructions, Tools: step.Agent.Tools}
+	type outcome struct {
+		placed bool
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		placed, err := agent.placeStep(agent.lifeCtx, &harnessStepPlace{receipt: receipt, step: step, spec: spec})
+		done <- outcome{placed: placed, err: err}
+	}()
+	awaitTestState(t, "the second step's wait for the busy hosts", func() bool {
+		pool.stateLock.Lock()
+		defer pool.stateLock.Unlock()
+		return len(pool.queue) == 1
+	})
+	child.finish()
+	select {
+	case got := <-done:
+		if got.placed || got.err != nil {
+			t.Fatalf("the waiting step was placed=%t with %v", got.placed, got.err)
+		}
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the second step never left the queue")
+	}
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	if len(pool.queue) != 0 || len(pool.hosts[Id{2}].active) != 0 {
+		t.Fatal("the step that stayed holds the other host")
+	}
+}
+
+// DUE-20. A step placed on another host is measured there like other work. A
+// second one waits for that, and then joins the first.
+func TestHarnessHostsPlacedStepMeasured(t *testing.T) {
+	agent, _, _ := testHarnessPortableStep(t)
+	pool, clock := agent.harness.hosts, agent.harness.clock.(*harnessTestClock)
+	source := pool.sources[Id{2}]
+	room := func() string {
+		pool.stateLock.Lock()
+		defer pool.stateLock.Unlock()
+		return pool.fitWithLock(pool.hosts[Id{2}], harnessHostWork{kind: "independent child"}, harnessHostTarget{id: Id{2}}, clock.Now()).resource
+	}
+	if got := room(); got != "memory" {
+		t.Fatalf("beside a step never measured, a second one has %q", got)
+	}
+	clock.Advance(pool.settings.SampleInterval)
+	sample, err := source.Sample(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample.At, sample.Available = clock.Now(), sample.Available-2*1024*1024*1024
+	if _, err := pool.refresh(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := room(); got != "" {
+		t.Fatalf("beside a measured step, a second one waits for %s", got)
+	}
+}
+
+// DUE-20. A host that misses one read stays a candidate of a step that may
+// wait, as long as another host answers. With none, the step stays here.
+func TestHarnessHostsStepKeepsAHostThatMissedARead(t *testing.T) {
+	agent, _, _ := testHarnessPortableStep(t)
+	clock := agent.harness.clock.(*harnessTestClock)
+	local, first, second := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2}), testHarnessHostSample(clock, Id{3})
+	pool := testHarnessHostPool(t, clock, &local, &first, &second).hosts
+	missed := map[Id]bool{}
+	for _, id := range []Id{first.SidecarId, second.SidecarId} {
+		source := pool.sources[id]
+		read := source.Sample
+		source.Enclave = agent.profile == HarnessProfileEnclave
+		source.launch = func(context.Context, *harnessAgent, *HarnessLaunchSpec) (harnessPlacedChild, error) {
+			return nil, errors.New("not launched here")
+		}
+		source.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
+			if missed[id] {
+				return nil, errors.New("synthetic lost link")
+			}
+			return read(ctx)
+		}
+		pool.sources[id] = source
+		pool.hosts[id].source = source
+	}
+	agent.harness.hosts = pool
+	step := AgentWorkStep{Id: "next", Agent: &AgentWorkLaunch{Instructions: "Compare again"}}
+	for _, check := range []struct {
+		missed []Id
+		want   []Id
+	}{
+		{missed: []Id{second.SidecarId}, want: []Id{local.SidecarId, first.SidecarId, second.SidecarId}},
+		{missed: []Id{first.SidecarId, second.SidecarId}, want: []Id{local.SidecarId}},
+	} {
+		clear(missed)
+		for _, id := range check.missed {
+			missed[id] = true
+		}
+		clock.Advance(pool.settings.MaximumAge + time.Second)
+		for _, sample := range []*HarnessHostSample{&local, &first, &second} {
+			sample.At = clock.Now()
+		}
+		var got []Id
+		for _, target := range agent.stepTargets(t.Context(), step) {
+			got = append(got, target.id)
+		}
+		slices.SortFunc(got, func(a, b Id) int { return slices.Compare(a[:], b[:]) })
+		if !slices.Equal(got, check.want) {
+			t.Errorf("with %d hosts missing a read the step may go to %v, want %v", len(check.missed), got, check.want)
 		}
 	}
 }

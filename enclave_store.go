@@ -8,8 +8,9 @@
 //	            chip identities its incarnations used (§11.7's keeper rule); the versions released from §7.8's hold with
 //	            their effect keys and the egress-off version naming kind 20's; and per incarnation its provisioning
 //	            state (EnclaveProvisionState): B as sent, the nonce, the setup session's secret s, the keys and
-//	            AttestationResult the evidence bound, the step reached and the tries used, so any untagged consented
-//	            device of the sponsor resumes steps 2-9 from the last step done (§11.7's Resuming)
+//	            AttestationResult the evidence bound, the step reached and the tries used. No device resumes a launch cut
+//	            off before running (D-ENC-10): from the step it reached, any untagged consented device of the sponsor
+//	            closes what it left (enclave_provision_recover.go), and the next start counts its try
 //	format      UTF-8 JSON, one object, "version": 1, at most EnclaveSettings.SettingsFileMaxByteCount; a field this
 //	            build does not know makes the file unreadable here, so no write drops what a newer release wrote
 //	readers     a version is taken only where its push's writer is consented for the member at the newest verified
@@ -18,15 +19,14 @@
 //	            and alarmed (record_alarm path_rule, once a push), and the newest version the read takes is read
 //	            instead (§11.4, §16.6's reading row; IC-23)
 //	writes      by a device that is itself such a writer (ErrEnclaveSettingsWriter otherwise, before anything is read),
-//	            one base-versioned write of the whole file at the version its read saw, a compare-and-set: two devices
-//	            resuming at once each write on the version they read, one lands and the other is refused
+//	            one base-versioned write of the whole file at the version its read saw, a compare-and-set: of two devices
+//	            that write on the version they both read, one lands and the other is refused
 //	            ErrEnclaveSettingsConflict and reads again, so a step advances once
 //	secrets     s, B and the bound keys live only in the vault's EVS ciphertext: the store hands them to the vault's
 //	            one write and to its caller, never to a log, an alarm, an error or a file outside the vault
 //
 // The network's indexer enclave reads no vault: its settings ride its provisioning bundle, and a change is a new
-// incarnation (§11.10's role row), the plan's reading of §11.4's sealed delivery, whose ApprovalDelivery model is not
-// built. A tagged sidecar, an enclave until CACL-M14-01 reads bit-3 rows as its sponsor's devices among them, reads no
+// incarnation (§11.10's role row), the plan's reading of §11.4's sealed delivery. A tagged sidecar, an enclave until CACL-M14-01 reads bit-3 rows as its sponsor's devices among them, reads no
 // file here, and writes none.
 //
 // The store reads the vault at each call and keeps nothing between calls but which pushes it alarmed on. Nothing here
@@ -97,7 +97,7 @@ type EnclaveReleasedVersion struct {
 	EffectKey string `json:"effect_key"`
 }
 
-// One incarnation's provisioning, as far as steps 2-9 have reached (§11.7's Resuming). Its B, nonce, secret and bound
+// One incarnation's provisioning, as far as steps 2-9 have reached, which no other device goes on with. Its B, nonce, secret and bound
 // keys are the vault's alone.
 type EnclaveProvisionState struct {
 	Incarnation uint64 `json:"incarnation"`
@@ -192,6 +192,12 @@ func enclaveSettingsRole(role string) (protocol.EnclaveRole, bool) {
 		return protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, true
 	}
 	return protocol.EnclaveRole_ENCLAVE_ROLE_UNSPECIFIED, false
+}
+
+// Adds the enclave's next incarnation, the oldest leaving a file that holds as many as it may.
+func (self *EnclaveSettingsFile) addIncarnation(state *EnclaveProvisionState, settings *EnclaveSettings) {
+	incarnations := append(slices.Clone(self.Incarnations), state)
+	self.Incarnations = incarnations[max(len(incarnations)-max(settings.SettingsIncarnationMaxCount, 1), 0):]
 }
 
 // The file in its form for enclaveId: version 1; its id; a role; each incarnation once, oldest first, from 1, at a step
@@ -325,8 +331,12 @@ type EnclaveSettingsRead struct {
 	// the path's newest version, which a write is made on: 0 where evs shows nothing of the path
 	base    uint64
 	vaultId Id
+	// the push that made base's version, zero for none (EvsPathWrite.IfPushId)
+	basePushId Id
 	// The ref head at which History read the path. A name lookup must use one head throughout.
 	head uint64
+	// The config position the version's push was signed at, what its writer had read.
+	authPosition uint64
 }
 
 // The sponsor's enclave settings in this network. See the file header.
@@ -394,19 +404,24 @@ func (self *EnclaveSettingsStore) place() (*enclaveSettingsPlace, error) {
 // The enclave's file as this sidecar reads it now: the newest version a member's device that is no enclave wrote, each
 // one above it passed over and alarmed. A file nothing took reads as no file. ErrEnclaveSettingsUnreadable where the
 // version taken does not read, or a read passed over SettingsReadVersionMaxCount versions and found none the store
-// takes: the next read goes on from there (vault_file_walk.go).
+// takes: the next read goes on from there (vault_file_walk.go). A read that the vault's other writers overtook is made
+// again (evsReadAgain): a step of the enclave's would end on it.
 func (self *EnclaveSettingsStore) Read(ctx context.Context, enclaveId Id) (*EnclaveSettingsRead, error) {
-	place, err := self.place()
-	if err != nil {
-		return nil, err
-	}
-	return self.readAt(ctx, place, enclaveId)
+	return evsReadAgain(ctx, self.settings.SettingsReadAttemptCount, func() (*EnclaveSettingsRead, error) {
+		place, err := self.place()
+		if err != nil {
+			return nil, err
+		}
+		return self.readAt(ctx, place, enclaveId)
+	})
 }
 
 // The file in the place's vault.
 func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSettingsPlace, enclaveId Id) (*EnclaveSettingsRead, error) {
 	path := EnclaveSettingsPath(enclaveId)
 	read := &EnclaveSettingsRead{EnclaveId: enclaveId, vaultId: place.vaultId}
+	// the newest version alone answers nearly every read: the walk asks for the older ones only where the store passes that
+	// one over, since a file is written at every step of its enclave, and read more often still
 	walk, err := self.walks.read(ctx, place.vault, vaultFileKey{vaultId: place.vaultId, path: path}, newVaultFileJudge(place.authority, place.memberId), &EvsReadArgs{}, self.settings.SettingsReadVersionMaxCount)
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
@@ -414,7 +429,7 @@ func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSett
 	if err != nil {
 		return nil, err
 	}
-	read.head, read.base, read.PassedOver = walk.head, walk.newest.Version, walk.passedOver
+	read.head, read.base, read.basePushId, read.PassedOver = walk.head, walk.newest.Version, walk.newest.PushId, walk.passedOver
 	for _, version := range walk.writers {
 		self.alarm(place.vaultId, version)
 	}
@@ -425,21 +440,43 @@ func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSett
 		}
 		return read, nil
 	}
-	read.Version, read.WriterSidecarId = version.Version, version.SignerSidecarId
+	read.Version, read.WriterSidecarId, read.authPosition = version.Version, version.SignerSidecarId, version.AuthPosition
 	if version.Removed {
 		return read, nil
 	}
+	file, err := self.readVersion(ctx, place, enclaveId, version.Version)
+	if err != nil {
+		return nil, err
+	}
+	read.File = file.keptAt(place.authority)
+	return read, nil
+}
+
+// The file as the network's log leaves it (§11.7): a keeper that was removed from the network keeps nothing, so no reader
+// takes one for a keeper, and the next write, whatever it is for, takes the name out. The file itself stays as it is.
+func (self *EnclaveSettingsFile) keptAt(authority MemberHarnessConfigAuthority) *EnclaveSettingsFile {
+	if self.Keeper == nil || !authority.Removed(*self.Keeper) {
+		return self
+	}
+	file := *self
+	file.Keeper = nil
+	return &file
+}
+
+// One version of the enclave's file, which the caller has checked the writer of.
+func (self *EnclaveSettingsStore) readVersion(ctx context.Context, place *enclaveSettingsPlace, enclaveId Id, version uint64) (*EnclaveSettingsFile, error) {
 	buffer := &harnessConfigBuffer{maxByteCount: self.settings.SettingsFileMaxByteCount}
-	if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
+	if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: EnclaveSettingsPath(enclaveId), Version: version}, buffer); err != nil {
 		if errors.Is(err, errHarnessConfigOversize) {
-			return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrEnclaveSettingsUnreadable, version.Version, self.settings.SettingsFileMaxByteCount)
+			return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrEnclaveSettingsUnreadable, version, self.settings.SettingsFileMaxByteCount)
 		}
 		return nil, err
 	}
-	if read.File, err = ParseEnclaveSettingsFile(buffer.data, enclaveId, self.settings); err != nil {
-		return nil, fmt.Errorf("version %d: %w", version.Version, err)
+	file, err := ParseEnclaveSettingsFile(buffer.data, enclaveId, self.settings)
+	if err != nil {
+		return nil, fmt.Errorf("version %d: %w", version, err)
 	}
-	return read, nil
+	return file, nil
 }
 
 // record_alarm path_rule for a version a writer the store takes nothing from pushed, once a push: ids alone, never a
@@ -494,13 +531,14 @@ func (self *EnclaveSettingsStore) write(ctx context.Context, read *EnclaveSettin
 	if place.vaultId != read.vaultId {
 		return nil, fmt.Errorf("%w: a read of another vault", ErrEnclaveSettingsConflict)
 	}
-	write := &EvsPathWrite{Path: EnclaveSettingsPath(read.EnclaveId), IfBaseVersion: &read.base}
+	write := &EvsPathWrite{Path: EnclaveSettingsPath(read.EnclaveId), IfBaseVersion: &read.base, IfPushId: evsNamedPush(read.basePushId)}
 	var data []byte
 	if file != nil {
 		if file.EnclaveId != read.EnclaveId {
 			return nil, fmt.Errorf("%w: another enclave's", ErrEnclaveSettingsInvalid)
 		}
-		if data, err = MarshalEnclaveSettingsFile(file, self.settings); err != nil {
+		// a launch writes the file it began with, which may name a keeper removed since
+		if data, err = MarshalEnclaveSettingsFile(file.keptAt(place.authority), self.settings); err != nil {
 			return nil, err
 		}
 		write.Content = bytes.NewReader(data)
@@ -509,7 +547,7 @@ func (self *EnclaveSettingsStore) write(ctx context.Context, read *EnclaveSettin
 	}
 	key := hex.EncodeToString(read.EnclaveId[:])
 	testHookBarrier("enclave.settings.write.before", key)
-	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, insists: true})
 	testHookBarrier("enclave.settings.write.after", key)
 	var conflict *EvsPathConflictError
 	if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {
@@ -526,7 +564,7 @@ func (self *EnclaveSettingsStore) write(ctx context.Context, read *EnclaveSettin
 		}
 	}
 	if result != nil && 0 < len(result.PathVersions) {
-		written.Version, written.base = result.PathVersions[0], result.PathVersions[0]
+		written.Version, written.base, written.basePushId = result.PathVersions[0], result.PathVersions[0], result.PushId
 	}
 	return written, nil
 }

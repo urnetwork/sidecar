@@ -6,7 +6,9 @@
 // daemon's rule, not the skill's word, unless the person's sign_in_mail is allow, and then every model reads it:
 //
 //	classify  a message is sign-in mail when the mail component finds a one-time code in it (MailExtractOneTimeCode,
-//	          the finder GetOneTimeCodes runs, or the index entry's one_time_code), or a link that the rule set beside
+//	          the finder GetOneTimeCodes runs, or the index entry's one_time_code; a message that opens with the code
+//	          its subject names is one), or, where the subject says the message brings a code (CodeSubjectWords), the
+//	          first run in it with a code's shape, however far from any code word; or a link that the rule set beside
 //	          that finder reads as a sign-in, password-reset, verification or magic link: a word of its path, query or
 //	          fragment (MailSignInSettings' words, a rule set kept as data and tried on a synthetic corpus of senders'
 //	          shapes, testdata/calendar/signin/) beside a value that could be its secret, so a page a footer links to
@@ -92,14 +94,20 @@ func mailSignInDomain(from string) string {
 
 // The sign-in class of a message, from its sender, subject and text, and the code its index entry found, "" for none
 // (see the file header's classify row): code where a code is found, else link where a sign-in link is. Every code found
-// is among its codes: the entry's, the subject's and the text's.
+// is among its codes: the entry's, the subject's, the text's, the one subject and text show together ("your verification
+// code" over a text that opens "482913"), and the one a subject says the message brings. A snippet that ends inside that
+// one is code too, with no code to name.
 func MailSignInClassify(from string, subject string, text string, entryCode string) *MailSignIn {
 	signIn := &MailSignIn{Domain: mailSignInDomain(from)}
-	for _, code := range []string{entryCode, MailExtractOneTimeCode(subject, ""), MailExtractOneTimeCode("", text)} {
+	for _, code := range []string{entryCode, MailExtractOneTimeCode(subject, ""), MailExtractOneTimeCode("", text),
+		MailExtractOneTimeCode("", mailSignInRules.mailCodeJoined(subject, text)), mailSignInRules.mailCodeBrought(subject, text)} {
 		if code != "" && !slices.Contains(signIn.Codes, code) {
 			signIn.Class = MailSignInCode
 			signIn.Codes = append(signIn.Codes, code)
 		}
+	}
+	if signIn.Class == MailSignInNone && mailSignInRules.mailCodeCut(subject, text) {
+		signIn.Class = MailSignInCode
 	}
 	asked := mailSignInRules.asks(subject)
 	for _, source := range []string{subject, text} {
@@ -196,14 +204,7 @@ func (self *Sidecar) SignInMail(ctx context.Context) HarnessSignInMail {
 
 // The sign-in class of a mail document's search hit, from what the hit shows (the file header's search row).
 func mailSignInClassifyHit(hit *SearchHit) *MailSignIn {
-	subject := searchHitField(hit, indexFieldSubject)
-	signIn := MailSignInClassify(searchHitField(hit, indexFieldFrom), subject, hit.Snippet, "")
-	// "your verification code" over a snippet that opens "482913"
-	if code := MailExtractOneTimeCode("", subject+"\n"+hit.Snippet); code != "" && !slices.Contains(signIn.Codes, code) {
-		signIn.Class = MailSignInCode
-		signIn.Codes = append(signIn.Codes, code)
-	}
-	return signIn
+	return MailSignInClassify(searchHitField(hit, indexFieldFrom), searchHitField(hit, indexFieldSubject), hit.Snippet, "")
 }
 
 // A retained entry can supply a code or link beyond the snippet, even where the hit alone looks ordinary. Neither
@@ -296,27 +297,6 @@ func (self *mailSignInMaskedCode) mask(text string) (string, bool) {
 	}
 	builder.WriteString(text[from:])
 	return builder.String(), true
-}
-
-// Whether text is a start of the code and no more: at least its first character, its characters in order whatever
-// spaces and punctuation stand between them, as mask reads the whole code.
-func (self *mailSignInMaskedCode) start(text string) bool {
-	code := []rune(mailCodeLower(self.code))
-	matched, separators := 0, 0
-	for _, r := range mailCodeLower(text) {
-		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
-			separators += 1
-			if matched == 0 || mailSignInRules.CodeSeparatorMaxCharacterCount < separators {
-				return false
-			}
-			continue
-		}
-		if matched == len(code) || r != code[matched] {
-			return false
-		}
-		matched, separators = matched+1, 0
-	}
-	return 0 < matched && matched < len(code)
 }
 
 // What one sign-in message carries, masked wherever what the withholding keeps of that message repeats it (see the file

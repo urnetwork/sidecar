@@ -5,8 +5,8 @@
 // on the root's fakes. api's local_store marker turns the feed on; a narrowing waits for the role's next run while the
 // Pro twin's applies with none, and the Pro twin takes no page; a forged page is refused whole, and a forged statement
 // that chains is the judge's to refuse; the gkm handed opens only what verifies; a head is replayed from the role's
-// recording through the same evs read, and a tampered answer withholds it; unsigned paired answers stay closed;
-// and the hand-off of a long log streams (the working-set probe, in a child process of its own).
+// recording through the same evs read, and a tampered answer withholds it; the paired devices' answers are
+// bridge_forward_paired_test.go's; and the hand-off of a long log streams (the working-set probe, in a child process of its own).
 
 package sidecar
 
@@ -15,7 +15,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -59,12 +58,16 @@ type testForwarderCommunity struct {
 func newTestForwarderCommunity(t *testing.T, world *testForwarderWorld, api ConfigProjectionReader) *testForwarderCommunity {
 	t.Helper()
 	genesisChain := bridge.GenesisChain(world.net.signedGenesis)
-	pending := &bridge.Pending{NetworkId: world.net.networkId.Bytes(), GenesisSha256: genesisChain[:]}
+	hostKeySha256 := bridge.SigningKeyHash(world.host.publicKey())
+	pending := &bridge.Pending{
+		NetworkId: world.net.networkId.Bytes(), GenesisSha256: genesisChain[:], SidecarId: world.host.sidecarId.Bytes(), IdentityKeySha256: hostKeySha256[:],
+	}
 	feed, err := NewForwarderCommunity(&ForwarderCommunityArgs{
 		NetworkId:    world.net.networkId,
 		Pending:      pending,
 		ConfigRepoId: world.net.configRepoId(),
 		Store:        world.forwardStore,
+		Clock:        world.clock,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +88,8 @@ func newTestForwarderCommunity(t *testing.T, world *testForwarderWorld, api Conf
 			if signed, found := world.bindings[sidecarId]; found {
 				return signed, nil
 			}
-			return nil, errors.New("no binding")
+			// api's answer that it holds none (ForwardingClient.Binding), which is no outage
+			return nil, fmt.Errorf("%w: no binding", ErrSidecarBindingInvalid)
 		},
 		ClientLapsed: world.lapsed.Load,
 		Store:        world.forwardStore,
@@ -160,7 +164,7 @@ func testForwarderCommunityWholePage(t *testing.T, world *testForwarderWorld) *F
 // FS-146's Community clause on the root's fakes: api marks the network's log local_store, so the component's
 // Forwarder follows only what the role hands; between the role's runs it keeps its last state, so a narrowing signed
 // on another device applies at the role's next run (owner decision 816), reaching the sink as api's would: a delta at
-// its own position and no compile.
+// its own position before the compile that takes the revoked device's names out.
 func TestForwarderCommunityNarrowingAppliesAtTheRolesNextRun(t *testing.T) {
 	world := newTestForwarderWorld(t)
 	world.rotate(world.recipient())
@@ -220,10 +224,10 @@ func TestForwarderCommunityNarrowingAppliesAtTheRolesNextRun(t *testing.T) {
 	if count := community.run(); count != 1 {
 		t.Fatalf("the next run handed %d entries", count)
 	}
-	if events := testForwarderCommunityEventsSince(world, from); !slices.Equal(events, []string{fmt.Sprint("deltas ", revoked)}) {
+	if events := testForwarderCommunityEventsSince(world, from); !slices.Equal(events, []string{fmt.Sprint("deltas ", revoked), fmt.Sprintf("state %d of %d entries", revoked, revoked)}) {
 		t.Fatalf("the next run's calls: %v", events)
 	}
-	if status := forwarder.Status(); status.Tip.GetVersion() != revoked || status.Decision.Pin.GetVersion() != revoked || status.CompileCount != compiles {
+	if status := forwarder.Status(); status.Tip.GetVersion() != revoked || status.Decision.Pin.GetVersion() != revoked || status.CompileCount != compiles+1 {
 		t.Fatalf("after the next run: %+v", status)
 	}
 
@@ -271,7 +275,7 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 	}
 
 	page := testForwarderCommunityWholePage(t, world)
-	page.Paired = [][]byte{(&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId, Answered: true, Address: "10.64.0.9", Routes: []string{"192.0.2.0/24"}}).Marshal()}
+	page.Paired = [][]byte{(&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId}).Marshal()}
 	if _, err := community.feed.TakeFor(forwarder, page); !errors.Is(err, ErrForwarderCommunityRefused) {
 		t.Fatalf("a Pro component took a role's page: %v", err)
 	}
@@ -279,7 +283,7 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 		t.Fatalf("a Pro component's store holds %v", names)
 	}
 	local := &BridgeCompileLocal{}
-	if _, err := community.feed.compileLocal(local); err != nil {
+	if _, err := community.feed.compileLocal(local, net.log.State()); err != nil {
 		t.Fatal(err)
 	}
 	if local.Community || local.PairedPeers != nil {
@@ -289,14 +293,197 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 	// the narrowing, with no run: api serves it
 	revoked := net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)).Pin.GetVersion()
 	world.hint(forwarder)
-	if events := world.events.list(); events[len(events)-1] != fmt.Sprint("deltas ", revoked) {
+	if events := world.events.list(); events[len(events)-2] != fmt.Sprint("deltas ", revoked) || !strings.HasPrefix(events[len(events)-1], fmt.Sprintf("state %d of ", revoked)) {
 		t.Fatalf("the narrowing's calls: %v", events)
 	}
-	if status := forwarder.Status(); status.Decision.Pin.GetVersion() != revoked || status.CompileCount != 1 {
+	if status := forwarder.Status(); status.Decision.Pin.GetVersion() != revoked || status.CompileCount != 2 {
 		t.Fatalf("after the narrowing: %+v", status)
 	}
 	if names := world.stored("community-"); len(names) != 0 {
 		t.Fatalf("a Pro component's store holds %v", names)
+	}
+}
+
+// A store's records say its log is one the network's own devices hold once api marked it local_store, and go on saying so
+// whatever api answers after, a hosted log or a refusal of the client, since neither says whose log api serves then: only
+// api serving the anchored log itself ends it. Never before api answered, or on a network api serves.
+func TestAForwarderStoreIsHeldLocallyOnlyByApisMarker(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	held := func(want bool, when string) {
+		t.Helper()
+		if local, err := ForwarderStoreHeldLocally(world.forwardStore); err != nil || local != want {
+			t.Errorf("%s the store is held locally: %t, %v", when, local, err)
+		}
+	}
+	held(false, "before any answer")
+	api := &testForwarderLocalStoreApi{}
+	feed := newTestForwarderCommunity(t, world, api).feed
+	held(true, "after the marker")
+	for _, answer := range []struct {
+		mode string
+		want bool
+	}{
+		{mode: forwarderCommunityModeRefused, want: true},
+		{mode: forwarderCommunityModeOn, want: true},
+		{mode: forwarderCommunityModeHosted, want: true},
+	} {
+		if err := feed.setMode(answer.mode); err != nil {
+			t.Fatal(err)
+		}
+		held(answer.want, "after "+answer.mode)
+	}
+	if err := feed.anchorServed(); err != nil {
+		t.Fatal(err)
+	}
+	held(false, "once api served the anchored log")
+	if names := world.stored(forwarderCommunityModeName); len(names) != 0 {
+		t.Errorf("the store of a hosted network's log holds %v", names)
+	}
+	if err := feed.setMode(forwarderCommunityModeOn); err != nil {
+		t.Fatal(err)
+	}
+	held(true, "after a plan's end")
+
+	hosted := newTestForwarderWorld(t)
+	feed = newTestForwarderCommunity(t, hosted, hosted.api).feed
+	for _, mode := range []string{forwarderCommunityModeHosted, forwarderCommunityModeRefused} {
+		if err := feed.setMode(mode); err != nil {
+			t.Fatal(err)
+		}
+		if local, err := ForwarderStoreHeldLocally(hosted.forwardStore); err != nil || local {
+			t.Errorf("a store api never marked is held locally after %s: %t, %v", mode, local, err)
+		}
+	}
+}
+
+// api across a plan's change: its answers are answer's, which a test sets while the Forwarder is settled.
+type testForwarderChangingApi struct {
+	answer atomic.Pointer[func(ctx context.Context, after uint64) (*ConfigProjection, error)]
+}
+
+// Has api answer with answer from now on.
+func (self *testForwarderChangingApi) set(answer func(ctx context.Context, after uint64) (*ConfigProjection, error)) {
+	self.answer.Store(&answer)
+}
+
+// The answer set last.
+func (self *testForwarderChangingApi) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	return (*self.answer.Load())(ctx, after)
+}
+
+// count entries of another log of the network, from the position from, chained among themselves alone after prevChain.
+func testForwarderOtherLog(t *testing.T, networkId Id, from uint64, count int, prevChain []byte) (entries [][]byte, chain []byte) {
+	t.Helper()
+	chain = prevChain
+	for i := range count {
+		entry := &bridge.AuthEntry{
+			NetworkId: networkId.Bytes(), N: from + uint64(i), PrevChain: chain, Kind: bridge.AuthEntryKindStatement, TimeMs: 1, Body: []byte("another store's"),
+		}
+		digest, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
+		if err != nil {
+			t.Fatal(err)
+		}
+		entryBytes, err := proto.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, chain = append(entries, entryBytes), digest[:]
+	}
+	return entries, chain
+}
+
+// An island whose network upgraded keeps its device's leave to join another store while the log api serves is not the
+// island's (owner decision 816): not on an empty page past a shorter log's tip, on entries that do not chain, or on ones
+// past the retention point, which start the store again and chain among themselves. Once the sink stands on an entry api
+// served, the island's own log is the hosted one, for good and across a restart. So it is where api serves its Genesis.
+func TestAnUpgradedIslandsStoreIsHeldLocallyUntilApiServesItsLog(t *testing.T) {
+	enforcing := func() (*testForwarderCommunity, *testForwarderChangingApi) {
+		t.Helper()
+		world := newTestForwarderWorld(t)
+		api := &testForwarderChangingApi{}
+		api.set((&testForwarderLocalStoreApi{}).ReadConfigProjection)
+		community := newTestForwarderCommunity(t, world, api)
+		community.run()
+		if decision := community.forwarder.Status().Decision; decision.State != BridgeSinkEnforcing || decision.Pin.GetVersion() != world.net.n {
+			t.Fatalf("CONTROL FAILED: the island's state is not in force: %+v", decision)
+		}
+		return community, api
+	}
+	// one follow of api's answers, and whether the store is still one the network's devices hold
+	follow := func(community *testForwarderCommunity) bool {
+		t.Helper()
+		world := community.world
+		follows := community.forwarder.Status().FollowCount
+		world.advance(community.forwarder, world.settings.FollowInterval)
+		if community.forwarder.Status().FollowCount == follows {
+			t.Fatal("CONTROL FAILED: nothing followed")
+		}
+		if community.feed.Community() {
+			t.Fatal("CONTROL FAILED: the feed is still on")
+		}
+		local, err := ForwarderStoreHeldLocally(world.forwardStore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return local
+	}
+
+	community, api := enforcing()
+	world := community.world
+	tip := world.net.n
+	api.set(func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+		return &ConfigProjection{}, nil
+	})
+	if !follow(community) {
+		t.Error("an empty page of api's ended the island's tier")
+	}
+	unchained, _ := testForwarderOtherLog(t, world.net.networkId, tip+1, 2, bytes.Repeat([]byte{0x5a}, sha256.Size))
+	api.set(func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+		return &ConfigProjection{Entries: unchained}, nil
+	})
+	if !follow(community) {
+		t.Error("another store's entries ended the island's tier")
+	}
+	world.net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	world.publish()
+	api.set(world.api.ReadConfigProjection)
+	if follow(community) {
+		t.Error("api served the island's own log on and the store still counts as its devices'")
+	}
+	community.forwarder.Close()
+	if follow(newTestForwarderCommunity(t, world, api)) {
+		t.Error("after a restart the hosted log counts as its devices'")
+	}
+
+	community, api = enforcing()
+	tip = community.world.net.n
+	past, chain := testForwarderOtherLog(t, community.world.net.networkId, tip+5, 2, bytes.Repeat([]byte{0x5a}, sha256.Size))
+	next, _ := testForwarderOtherLog(t, community.world.net.networkId, tip+7, 1, chain)
+	api.set(func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+		if after < tip+6 {
+			return &ConfigProjection{Entries: past}, nil
+		}
+		return &ConfigProjection{Entries: next}, nil
+	})
+	for range 2 {
+		if !follow(community) {
+			t.Error("another store's entries past its retention point ended the island's tier")
+		}
+	}
+	if through := community.forwarder.Status().Tip.GetVersion(); through != tip+7 {
+		t.Errorf("CONTROL FAILED: the store followed to %d, not onto the other log's %d", through, tip+7)
+	}
+
+	world = newTestForwarderWorld(t)
+	api = &testForwarderChangingApi{}
+	api.set((&testForwarderLocalStoreApi{}).ReadConfigProjection)
+	community = newTestForwarderCommunity(t, world, api)
+	if local, err := ForwarderStoreHeldLocally(world.forwardStore); err != nil || !local {
+		t.Fatalf("CONTROL FAILED: the marker was not kept: %t, %v", local, err)
+	}
+	api.set(world.api.ReadConfigProjection)
+	if follow(community) {
+		t.Error("api served the anchored Genesis and the store still counts as its devices'")
 	}
 }
 
@@ -364,7 +551,7 @@ func TestForwarderCommunityRefusesAForgedPageWhole(t *testing.T) {
 		mixed.Heads = [][]byte{begin, last.Marshal()}
 		refuse("a later frame contradicts the first", &mixed)
 	}
-	twice := (&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId, Answered: true, Address: "10.64.0.9"}).Marshal()
+	twice := (&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId}).Marshal()
 	refuse("a paired device twice", &ForwarderCommunityPage{Paired: [][]byte{twice, twice}})
 	if forwarder.Status().Tip != nil || world.stateCount() != 0 {
 		t.Fatalf("a refused page reached the Forwarder: %+v", forwarder.Status())
@@ -406,6 +593,59 @@ func TestForwarderCommunityRefusesAForgedPageWhole(t *testing.T) {
 	community.run()
 	if status := forwarder.Status(); status.Tip.GetVersion() != tip+1 || world.headAlarmCount(SidecarHeadAlarmFork) != forks+1 {
 		t.Fatalf("the store's own entry after a forged one: %d forks, %+v, %v", world.headAlarmCount(SidecarHeadAlarmFork)-forks, status, testForwarderCommunityEventsSince(world, from))
+	}
+}
+
+// A device that joined another store of its network reads that store's log, and its component follows the log it left
+// until the hand-off (owner decision 816). A page that names the other log is refused, one that carries nothing too, and
+// nothing of it is kept or judged, so no fork is raised; the same entries in the name of the anchored log are a fork.
+func TestForwarderCommunityRefusesAnotherStoresPage(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	community := newTestForwarderCommunity(t, world, &testForwarderLocalStoreApi{})
+	feed, forwarder, net := community.feed, community.forwarder, world.net
+	community.run()
+	tip := forwarder.Status().Tip
+	if tip.GetVersion() != net.n {
+		t.Fatalf("CONTROL FAILED: the component follows to %v of %d", tip, net.n)
+	}
+	// the other store's entry at the component's next position
+	net.consentedMember("joined in another store")
+	world.publish()
+	entry := &bridge.AuthEntry{}
+	if err := proto.Unmarshal(net.entries[tip.GetVersion()], entry); err != nil {
+		t.Fatal(err)
+	}
+	entry.PrevChain = bytes.Repeat([]byte{9}, sha256.Size)
+	entries := [][]byte{testConfigMarshal(t, entry)}
+	other := bridge.GenesisChain([]byte("another store's genesis"))
+	anchored := bridge.GenesisChain(net.signedGenesis)
+
+	held := world.stored("community-")
+	for what, page := range map[string]*ForwarderCommunityPage{
+		"an empty page": {GenesisSha256: other[:]},
+		"its entries":   {GenesisSha256: other[:], Entries: entries},
+	} {
+		if _, err := feed.TakeFor(forwarder, page); !errors.Is(err, ErrForwarderCommunityRefused) {
+			t.Errorf("%s: %v", what, err)
+		}
+		world.settle(forwarder)
+		if names := world.stored("community-"); !slices.Equal(names, held) {
+			t.Errorf("%s kept %v", what, names)
+		}
+	}
+	if status := forwarder.Status(); !proto.Equal(status.Tip, tip) || world.headAlarmCount(SidecarHeadAlarmFork) != 0 || world.headAlarmCount(SidecarHeadAlarmWithheld) != 0 {
+		t.Fatalf("another store's pages: %+v, %v", status, world.events.list())
+	}
+
+	standing, err := feed.TakeFor(forwarder, &ForwarderCommunityPage{GenesisSha256: anchored[:]})
+	if err != nil || !proto.Equal(standing.Tip, tip) {
+		t.Fatalf("the anchored log's empty page: %+v, %v", standing, err)
+	}
+	if err := community.send(context.Background(), &ForwarderCommunityPage{GenesisSha256: anchored[:], Entries: entries}); err != nil {
+		t.Fatal(err)
+	}
+	if status := forwarder.Status(); !proto.Equal(status.Tip, tip) || world.headAlarmCount(SidecarHeadAlarmFork) != 1 {
+		t.Fatalf("a fork in the anchored log's name: %+v, %v", status, world.events.list())
 	}
 }
 
@@ -1175,66 +1415,6 @@ func TestForwarderCommunityGkmHandsOnlyTheRequestedRecipient(t *testing.T) {
 	}
 }
 
-// A live pairing's socket proof does not accompany the frame handed over the device RPC.
-func TestForwarderCommunityRefusesUnsignedPairedReachAcrossTheDeviceChannel(t *testing.T) {
-	world := newTestForwarderWorld(t)
-	community := newTestForwarderCommunity(t, world, &testForwarderLocalStoreApi{})
-	community.run()
-	peer := world.peer.sidecarId
-	hostBits, err := CommunityBridgeAddress(world.net.networkId, peer, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := bridgePairedAddr(CommunityBridgeBlock(world.net.networkId).GetAddress() | hostBits).String()
-	frame := (&ForwarderCommunityPairedFrame{SidecarId: peer, Answered: true, Address: address, Routes: []string{"192.0.2.0/24"}}).Marshal()
-	page := &ForwarderCommunityPage{Paired: [][]byte{frame}}
-	if err := community.send(context.Background(), page); !errors.Is(err, ErrForwarderCommunityRefused) {
-		t.Fatalf("unsigned paired reach: %v", err)
-	}
-	if err := community.feed.Take(&ForwarderCommunityPage{Paired: [][]byte{nil}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if peers := community.feed.PairedPeers(); len(peers) != 0 {
-		t.Fatalf("unexpected paired routes: %v", peers)
-	}
-}
-
-// A restart must recompile at the same pin if an older build installed an unsigned paired snapshot.
-func TestForwarderCommunityRecompilesHistoricalPairedRoutesAtTheSamePin(t *testing.T) {
-	world := newTestForwarderWorld(t)
-	api := &testForwarderLocalStoreApi{}
-	community := newTestForwarderCommunity(t, world, api)
-	community.run()
-	before := community.forwarder.Status()
-	community.forwarder.Close()
-	records := community.feed.records
-	compiled, err := records.compiled()
-	if err != nil || compiled == nil {
-		t.Fatalf("missing initial compile: %v", err)
-	}
-	frame := (&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId, Answered: true, Address: "10.64.0.9"}).Marshal()
-	legacy := append(binary.AppendUvarint(nil, uint64(len(frame))), frame...)
-	if err := records.write(forwarderCommunityPairedName, legacy); err != nil {
-		t.Fatal(err)
-	}
-	compiled.CommunityPairedDigest = forwarderCommunityPairedDigest(true, legacy)
-	data, err := json.Marshal(compiled)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := records.write(forwarderCompiledName, data); err != nil {
-		t.Fatal(err)
-	}
-
-	restarted := newTestForwarderCommunity(t, world, api)
-	if peers := restarted.feed.PairedPeers(); len(peers) != 0 {
-		t.Fatalf("unsigned reach restored: %v", peers)
-	}
-	if status := restarted.forwarder.Status(); status.CompileCount != 1 || !proto.Equal(status.CompiledPin, before.CompiledPin) {
-		t.Fatalf("restart did not recompile the withdrawal: %+v", status)
-	}
-}
-
 // The settings refuse what the feed cannot run by, each a settings field (QD-702).
 func TestForwarderCommunitySettingsRefuseWhatCannotRun(t *testing.T) {
 	if err := DefaultForwarderCommunitySettings().Validate(); err != nil {
@@ -1245,6 +1425,7 @@ func TestForwarderCommunitySettingsRefuseWhatCannotRun(t *testing.T) {
 		"no head bound":      func(settings *ForwarderCommunitySettings) { settings.HeadMaxByteCount = 0 },
 		"no gkm bound":       func(settings *ForwarderCommunitySettings) { settings.GkmMaxCount = 0 },
 		"no paired bound":    func(settings *ForwarderCommunitySettings) { settings.PairedMaxCount = 0 },
+		"no paired bytes":    func(settings *ForwarderCommunitySettings) { settings.PairedMaxByteCount = 0 },
 	} {
 		settings := DefaultForwarderCommunitySettings()
 		change(settings)
@@ -1337,7 +1518,8 @@ func TestForwarderCommunityHandsALongLogWorkingSetStaysUnder4MiB(t *testing.T) {
 		return
 	}
 	ctx := context.Background()
-	store := evsReadWorkingSetDiskStore(t)
+	// 65,536 records are written and removed one by one
+	store := evsReadWorkingSetUnflushedStore(t)
 	signedGenesis := []byte("a long log's signed genesis")
 	genesisChain := bridge.GenesisChain(signedGenesis)
 	feed, err := NewForwarderCommunity(&ForwarderCommunityArgs{

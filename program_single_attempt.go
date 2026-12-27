@@ -27,7 +27,7 @@ func (self *ProgramList) SetSingleAttempt(ctx context.Context, id Id, version Id
 	if store == nil || self.sources.ValidatePick == nil || self.sources.Put == nil {
 		return nil, ErrProgramVaultUnavailable
 	}
-	reviewed, err := store.DefinitionSnapshot(ctx)
+	reviewed, err := store.definitions(ctx, store.settings.ImportReadTryMaxCount)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +57,7 @@ func (self *ProgramList) SetSingleAttempt(ctx context.Context, id Id, version Id
 	// as well as the switch. Require the same member and vault on both sides of Put.
 	scope := reviewed.Cursor.scope
 	read := func(want *Program, entry Id, replaces *Id) (*ProgramVersion, error) {
-		snapshot, err := store.DefinitionSnapshot(ctx)
+		snapshot, err := store.definitions(ctx, store.settings.ImportReadTryMaxCount)
 		if err != nil {
 			return nil, err
 		}

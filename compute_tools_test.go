@@ -194,7 +194,7 @@ func TestComputeSpendToolDiscardsARevokedScope(t *testing.T) {
 	for _, phase := range []string{"before legacy retry", "while naming", "after preparing the response"} {
 		for _, authority := range []string{"signed consent", "host veto"} {
 			func() {
-				defer testComputeCase(t, phase+"/"+authority)()
+				defer nameTestCase(t, phase+"/"+authority)()
 				var withdraw func()
 				answer := testComputeToolSpendBody(t)
 				transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
@@ -268,7 +268,7 @@ func TestComputeSpendToolDiscardsARevokedScope(t *testing.T) {
 func TestComputeSpendToolDoesNotBorrowLaterCredential(t *testing.T) {
 	for _, phase := range []string{"host consent", "client lookup"} {
 		func() {
-			defer testComputeCase(t, phase)()
+			defer nameTestCase(t, phase)()
 			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
 			world := newTestComputeToolConsentWorld(t, transport, nil)
 			before := world.host.Sidecar.Identity()
@@ -308,7 +308,7 @@ func TestComputeSpendToolDoesNotBorrowLaterCredential(t *testing.T) {
 func TestComputeSpendToolRechecksHostAfterBindingWait(t *testing.T) {
 	for _, boundary := range []string{"transport admission", "shaped response release"} {
 		func() {
-			defer testComputeCase(t, boundary)()
+			defer nameTestCase(t, boundary)()
 			ctx, cancel := context.WithTimeout(t.Context(), testScaled(10*time.Second))
 			defer cancel()
 			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
@@ -374,10 +374,48 @@ func TestComputeSpendToolRechecksHostAfterBindingWait(t *testing.T) {
 	}
 }
 
+// Other work of the device holds one of its state locks for a moment as the read checks its scope, as many agents at
+// work do. The read waits for it, and neither its request nor its result is refused for that (HSTR-17).
+func TestComputeSpendToolWaitsOutOtherWork(t *testing.T) {
+	world := newTestComputeToolConsentWorld(t, answerWith(http.StatusOK, testComputeToolSpendBody(t)), nil)
+	core := world.host.Sidecar
+	for name, lock := range map[string]*sync.Mutex{
+		"the client's":     &world.host.client.stateLock,
+		"the device's":     &core.stateLock,
+		"the instance's":   &core.instance.stateLock,
+		"the api's":        &core.sidecarApi.stateLock,
+		"the authorities'": &core.authorities.stateLock,
+	} {
+		func() {
+			defer nameTestCase(t, name)()
+			asked := 0
+			world.host.consent = func() (bool, error) {
+				// the read asks before it takes its scope, then just before each check, and again after one it made in vain
+				if asked++; asked%2 == 0 {
+					lock.Lock()
+					go func() {
+						defer lock.Unlock()
+						for t.Context().Err() == nil && !testParkedAt("sync.Mutex.Lock", "sidecar.recordLockContext.func1") {
+							runtime.Gosched()
+						}
+					}()
+				}
+				return true, nil
+			}
+			if view, err := NewComputeTools(world.host).SpendView(t.Context(), ComputeSpendByModel); err != nil || view == nil {
+				t.Fatalf("the read crossed other work and answered %+v, %v", view, err)
+			}
+			if asked < 2 {
+				t.Fatalf("the host was asked %d times", asked)
+			}
+		}()
+	}
+}
+
 func TestComputeSpendToolPinsTheBindingThroughHostConsent(t *testing.T) {
 	for _, changed := range []string{"committed binding", "signed consent"} {
 		func() {
-			defer testComputeCase(t, changed)()
+			defer nameTestCase(t, changed)()
 			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
 			world := newTestComputeToolConsentWorld(t, transport, nil)
 			tools := NewComputeTools(world.host)
@@ -432,7 +470,7 @@ func (self *testSpendConfigRefusalLog) Errorf(format string, args ...any) {
 func TestComputeSpendToolDiscardsRetiredConfigAuthority(t *testing.T) {
 	for _, retirement := range []string{"managed fork alarm", "managed follower refused", "managed follower closed", "standalone client closed"} {
 		func() {
-			defer testComputeCase(t, retirement)()
+			defer nameTestCase(t, retirement)()
 			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
 			world := newTestComputeToolConsentWorld(t, transport, nil)
 			world.host.consent = func() (bool, error) { return true, nil }
@@ -611,7 +649,7 @@ func TestComputeSpendToolOnlyOnTheConsentedDevice(t *testing.T) {
 		{name: "host consent lookup fails", consented: true, err: errors.New("host consent unavailable")},
 	} {
 		func() {
-			defer testComputeCase(t, veto.name)()
+			defer nameTestCase(t, veto.name)()
 			world.host.consent = func() (bool, error) {
 				return veto.consented, veto.err
 			}

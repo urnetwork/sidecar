@@ -181,8 +181,9 @@ func TestDelegationKeepsOnlyReaderSeed(t *testing.T) {
 	}
 }
 
-// An ephemeral self-admission carries no not_after; a Delegation that ended, one the row does not name, or one with
-// no not_after signs nothing, and its seed is erased all the same.
+// An ephemeral self-admission carries its mark and the Delegation's not_after, which the log asks of it as of any
+// agent's; a Delegation that ended, one the row does not name, or one with no not_after signs nothing, and its seed is
+// erased all the same.
 func TestDelegationAdmitRefusals(t *testing.T) {
 	args, _ := testDelegationAdmitArgs(t)
 	args.ephemeral = true
@@ -192,7 +193,7 @@ func TestDelegationAdmitRefusals(t *testing.T) {
 	}
 	admit := &protocol.SidecarAdmit{}
 	proto.Unmarshal(signed.GetBody(), admit)
-	if admit.GetNotAfter() != 0 || !admit.GetEphemeral() {
+	if admit.GetNotAfter() != args.delegation.GetNotAfter() || !admit.GetEphemeral() {
 		t.Errorf("ephemeral: %+v", admit)
 	}
 

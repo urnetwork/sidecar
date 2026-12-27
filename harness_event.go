@@ -133,13 +133,13 @@ var harnessEventTypes = map[HarnessEventType]*harnessEventRegistration{
 	HarnessEventFirstPass:        {origin: harnessEventOriginSidecar},
 	HarnessEventLaterStep:        {origin: harnessEventOriginSidecar},
 	HarnessEventPlanCut:          {origin: harnessEventOriginSidecar},
-	HarnessEventSkeleton:         {origin: harnessEventOriginSidecar},
 	HarnessEventJobStart:         {origin: harnessEventOriginSidecar},
 	HarnessEventJobUpdate:        {origin: harnessEventOriginSidecar},
 	HarnessEventJobEnd:           {origin: harnessEventOriginSidecar},
 	HarnessEventLoop:             {origin: harnessEventOriginSidecar},
 	HarnessEventSessionLeft:      {origin: harnessEventOriginSidecar},
 	HarnessEventProviderOnce:     {origin: harnessEventOriginSidecar},
+	HarnessEventRedaction:        {origin: harnessEventOriginSidecar},
 }
 
 // Registers a card another area owns (thread_message, mail_summary, calendar_event, connection, enclave_status,
@@ -206,6 +206,9 @@ type HarnessEvent struct {
 	// A delta's nested event as its emitter gave it, so that no stage of the delivery parses it again
 	// (harnessEventIsDelta). Nil for any other event, and for one read from its JSON.
 	delta *harnessEventDelta
+	// The agent of this Harness that emitted it, on a subscriber's copy only: a listener can hear an agent's last events
+	// after the Harness let the agent go.
+	source *harnessAgent
 }
 
 // The nested event of a delta, and the JSON it holds for: a member set anew is parsed. Neither is changed.
@@ -370,7 +373,7 @@ const (
 	HarnessStopEnded = "ended"
 	// Abort ended the turn.
 	HarnessStopAborted = "aborted"
-	// The prompt's turn cap ran: MaxTurnCount turns, or a budgeted weak run's WeakMaxTurnCount backstop.
+	// The prompt's turn cap ran: MaxTurnCount turns, or a weak run's WeakMaxTurnCount backstop (turnCap).
 	HarnessStopMaxTurns    = "max_turns"
 	HarnessStopLoop        = "loop"
 	HarnessStopCheckFailed = "check_failed"
@@ -690,6 +693,17 @@ func (self *harnessEventStamper) lockAgent(agentId Id) (unlock func()) {
 	}()
 	emitLock.Lock()
 	return emitLock.Unlock
+}
+
+// Every agent that has emitted, or is about to.
+func (self *harnessEventStamper) agentIds() []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ids := make([]Id, 0, len(self.agentEmitLocks))
+	for id := range self.agentEmitLocks {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // Stamps event as agentId's next, refusing a malformed event and a type no file registered (the event is then left

@@ -11,8 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -36,9 +34,33 @@ type HarnessDeadlineSettings struct {
 	BufferPercent        int
 	MinimumBufferPercent int
 	HistoryCount         int
-	NotifyFirstPass      bool
+	// The most bytes the device's duration log takes.
+	HistoryByteCount int
+	NotifyFirstPass  bool
+	// How long the first pass's notice may take to publish the result and summon the person's other devices.
+	NoticeTimeout time.Duration
 	// The fraction of each run cap left for final checks, in percent.
 	CheckReservePercent int
+	// How many later items may be under way at once, the agent's own among them (§35.7).
+	LaterItemCount int
+	// How long a first-pass call waits for a key before idle cores help its run, and again until a host has room; zero
+	// never helps a wait (§35.18).
+	IdleWait time.Duration `settings:"zero"`
+	// How many times idle cores may run the whole test in one first pass; zero never does.
+	IdleTestCount int `settings:"zero"`
+	// The most bytes the original tests' names and digests take in the run's journal. A run with more of them is held to
+	// them until the daemon restarts.
+	PinnedTestByteCount int
+	// The most checked files one journal entry names each with its bytes: 32. An entry past the session record's item
+	// (RecordBodySettings.SessionItemByteCount) sets its largest strings apart, SessionPartCount of them at most, so it
+	// holds more files than this as texts of all of them.
+	CheckedFileCount int
+	// The most bytes of file names, or of step titles, that one journal entry holds each on its own: 2 KiB. Names are
+	// never set apart from their entry, and a set apart file's place repeats its name, so longer ones are one text.
+	JournalNameByteCount int
+	// The most bytes of checked files in one text of a journal entry: 32 MiB. The record keeps a text past
+	// RecordBodySettings.SessionPartWholeByteCount by its hash alone, and this is a third more there, as base64.
+	CheckedPartByteCount int
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.
@@ -55,8 +77,11 @@ const (
 	HarnessEventFirstPass HarnessEventType = "first_pass"
 	HarnessEventLaterStep HarnessEventType = "later_step"
 	HarnessEventPlanCut   HarnessEventType = "plan_cut"
-	HarnessEventSkeleton  HarnessEventType = "skeleton"
 	harnessDeadlineEntry                   = "ur_deadline"
+
+	// The stage of a first_pass event sent once the skeleton works. A delivery
+	// has the stage of its result.
+	HarnessFirstPassSkeleton = "skeleton"
 )
 
 // Public clock and delivery counts. No unverified goal, paths or model text.
@@ -70,6 +95,7 @@ type HarnessDeadline struct {
 	FinalizeAt       time.Time `json:"finalize_at,omitzero"`
 	GraceEnd         time.Time `json:"grace_end,omitzero"`
 	Stopped          bool      `json:"stopped,omitempty"`
+	StoppedAt        time.Time `json:"stopped_at,omitzero"`
 	Phase            string    `json:"phase"`
 	Tier             string    `json:"tier,omitempty"`
 	FirstReady       time.Time `json:"first_ready,omitzero"`
@@ -131,17 +157,29 @@ type harnessRecordedDeadline struct {
 	Scope    *agentWorkIntent `json:"admitted_scope,omitempty"`
 	Limit    time.Time        `json:"parent_limit,omitzero"`
 	Skeleton bool             `json:"skeleton_working,omitempty"`
+	// What the prompt that started this clock pinned, nil on every later change of the clock.
+	Pins *harnessRecordedPins `json:"pins,omitempty"`
+	// What woke the run started this clock, and the pins of the prompt before it stand. A new clock with neither is an
+	// older daemon's, whose prompt pinned what its record does not say.
+	PinsStand bool `json:"pins_stand,omitempty"`
 }
 
 // Writes can arrive while a response streams. Serialize deadline entries
 // on a side branch so a change never replaces the active model history.
 type harnessDeadlineState struct {
-	moving       bool
-	checking     bool
-	arrivals     map[string]time.Time
-	driftWarned  bool
+	moving      bool
+	checking    bool
+	arrivals    map[string]time.Time
+	driftWarned bool
+	// The check commands that passed since the last change to a file.
+	checksPassed map[string]bool
+	// The first pass's steps that the agent called done while one of their own files doesn't parse. The map is replaced
+	// whole at each check, never changed.
+	failed       map[string]bool
 	started      map[string]harnessDurationSample
 	cuts         []HarnessPlanCut
+	restored     []string
+	refitting    bool
 	overruns     map[string]bool
 	quarter      int
 	reviewNeeded bool
@@ -151,6 +189,8 @@ type harnessDeadlineState struct {
 	slice        *harnessWorkspace
 	base         map[string][32]byte
 	scope        *agentWorkIntent
+	// How many of scope's later items were handed out, in its order. Each keeps its place, which names its result.
+	laterTaken   int
 	writeLock    sync.Mutex
 	publishing   bool
 	events       []HarnessDeadline
@@ -163,57 +203,9 @@ type harnessDeadlineState struct {
 	actions      map[*harnessTimedAction]bool
 	retired      map[Id]bool
 	retiredCalls map[Id]bool
-	limit        time.Time
-}
-
-// A relative interval or a clock time in the person's zone. The model's
-// account of the same words has no authority over the bound.
-var harnessRelativeTime = &lazyRegexp{expression: `(?i)\b(?:in|within)\s+([1-9][0-9]{0,5}|an?|one)\s*(minutes?|mins?|hours?|hrs?|days?)\b`}
-var harnessWallTime = &lazyRegexp{expression: `(?i)\bby\s+([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?\b`}
-
-// Resolve a concrete time from the admitted person's request only.
-func harnessRequestDeadline(text string, now time.Time, zone *time.Location) time.Time {
-	if zone != nil {
-		now = now.In(zone)
-	}
-	if parts := harnessRelativeTime.FindStringSubmatch(text); parts != nil {
-		count, err := strconv.Atoi(parts[1])
-		if err != nil {
-			count = 1
-		}
-		unit := time.Minute
-		switch strings.ToLower(parts[2])[0] {
-		case 'h':
-			unit = time.Hour
-		case 'd':
-			unit = 24 * time.Hour
-		}
-		if int64(count) <= (1<<63-1)/int64(unit) {
-			return now.Add(time.Duration(count) * unit)
-		}
-	}
-	if parts := harnessWallTime.FindStringSubmatch(text); parts != nil {
-		hour, _ := strconv.Atoi(parts[1])
-		minute, _ := strconv.Atoi(parts[2])
-		if hour > 23 || minute > 59 || parts[3] == "" && parts[2] == "" {
-			return time.Time{}
-		}
-		if parts[3] != "" {
-			if hour == 0 || hour > 12 {
-				return time.Time{}
-			}
-			hour %= 12
-			if strings.EqualFold(parts[3], "pm") {
-				hour += 12
-			}
-		}
-		due := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
-		if !due.After(now) {
-			due = due.AddDate(0, 0, 1)
-		}
-		return due
-	}
-	return time.Time{}
+	// The tools of the parked calls this prompt's deadline withdrew, in order.
+	withdrawn []string
+	limit     time.Time
 }
 
 // Use the person's signed proposal policy only when the accepted estimate is known.
@@ -238,39 +230,52 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 			reading.Due, reading.Source = due, HarnessDeadlineProgram
 		}
 	}
-	if self.spec.continuousProgram {
+	// an evaluation bounds each of its agents by the same time, turns and price itself, so no arm hears of a clock that
+	// an earlier one didn't (§41.19)
+	measured := self.template.isMeasured()
+	if self.spec.continuousProgram || measured {
 		reading.Due, reading.Source = time.Time{}, HarnessDeadlineNone
 	}
 	if !self.spec.programStart && reading.Source != HarnessDeadlineProgram && input.origin != nil && input.origin.Kind == HarnessOriginPerson {
-		if due := harnessRequestDeadline(input.text, requested, self.harness.deadlineZone); !due.IsZero() {
+		if due := harnessRequestDeadline(input.text, requested, self.harness.personZone()); !due.IsZero() {
 			reading.Due, reading.Source = due, HarnessDeadlinePerson
 		}
 	}
 	var limit time.Time
-	if self.parent != nil {
+	if self.parent != nil && !measured {
 		self.parent.deadline.lock.Lock()
 		defer self.parent.deadline.lock.Unlock()
 		parent := self.parent.deadline.current
-		limit, reading.Stopped = parent.WrapAt, parent.Stopped
+		limit, reading.Stopped, reading.StoppedAt = parent.WrapAt, parent.Stopped, parent.StoppedAt
 		if !limit.IsZero() && (self.spec.Deadline.IsZero() || !reading.Due.Before(limit)) {
 			reading.Due, reading.Source = limit, HarnessDeadlineParent
 		}
 	}
 	state := &self.deadline
+	// a question waits for the person however long they take, and their answer goes on with a run whose time was up long
+	// before it (§36.6)
+	answered := input.person && self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop"
 	state.lock.Lock()
 	defer state.lock.Unlock()
-	if input.wake && state.current.Revision != 0 {
+	if input.wake && !answered && state.current.Revision != 0 {
 		return
 	}
 	// Older actions keep their timers when a new prompt starts.
 	state.actions = nil
-	state.driftWarned = false
-	state.started, state.overruns, state.cuts = nil, nil, nil
+	state.driftWarned, state.checksPassed, state.failed, state.withdrawn = false, nil, nil, nil
+	state.started, state.overruns, state.cuts, state.restored = nil, nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
+	pinned := self.delivery.pinned()
 	self.resetDelivery()
-	state.scope = nil
+	if input.wake {
+		// the agent has worked since the run started, so only what was pinned then is the original
+		self.delivery.checkout, self.delivery.protected, self.delivery.unread = pinned.checkout, pinned.protected, pinned.unread
+		self.delivery.asked = pinned.asked
+	}
+	state.scope, state.laterTaken = nil, 0
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
 	self.setDeadlineWithLock(reading, requested)
+	state.pending[len(state.pending)-1].PinsStand = input.wake
 }
 
 // Compute windows once per change. The last final check may need more than the usual cap.
@@ -305,6 +310,19 @@ func (self *harnessAgent) setDeadlineWithLock(reading HarnessDeadline, at time.T
 	state.pending = append(state.pending, record)
 }
 
+// The instant the first pass is due: at its own estimate, and at the latest where the run's buffer starts. After it the
+// first pass is behind.
+func (self *HarnessDeadline) firstPassTarget(settings HarnessDeadlineSettings) time.Time {
+	span := max(0, self.Due.Sub(self.began()))
+	target := self.Due.Add(-span / 100 * time.Duration(settings.BufferPercent))
+	if self.EstimateMinutes > 0 && self.EstimateMinutes < harnessDueMinutes(span) {
+		if estimated := self.began().Add(time.Duration(self.EstimateMinutes) * time.Minute); estimated.Before(target) {
+			target = estimated
+		}
+	}
+	return target
+}
+
 // Recompute phase from absolute times, including the interval spent asleep.
 func (self *HarnessDeadline) phaseAt(at time.Time, settings HarnessDeadlineSettings) {
 	self.Tier, self.Phase, self.BehindMinutes = "", "first pass", 0
@@ -320,12 +338,7 @@ func (self *HarnessDeadline) phaseAt(at time.Time, settings HarnessDeadlineSetti
 	}
 	span := max(0, self.Due.Sub(self.began()))
 	left := self.Due.Sub(at)
-	target := self.Due.Add(-span / 100 * time.Duration(settings.BufferPercent))
-	if self.EstimateMinutes > 0 && self.EstimateMinutes < harnessDueMinutes(span) {
-		if estimated := self.began().Add(time.Duration(self.EstimateMinutes) * time.Minute); estimated.Before(target) {
-			target = estimated
-		}
-	}
+	target := self.firstPassTarget(settings)
 	if self.FirstReady.IsZero() && target.Before(at) {
 		self.BehindMinutes = harnessDueMinutes(at.Sub(target))
 	}
@@ -381,6 +394,10 @@ func (self *Harness) ChangeDeadline(ctx context.Context, agentId, runId Id, chan
 		return nil, err
 	}
 	children := agent.boundDescendants(now)
+	// the run's status tells its clock to the person's other devices, and an agent that waits writes no other one soon
+	for _, changed := range append([]*harnessAgent{agent}, children...) {
+		agentsHarnessTurnHook.noteWork(changed)
+	}
 	if change.Stop {
 		agent.AbortAs(HarnessPersonOrigin())
 	}
@@ -420,7 +437,9 @@ func (self *harnessAgent) changeDeadline(now time.Time, change HarnessDeadlineCh
 	reading.Source, reading.GraceEnd = HarnessDeadlinePerson, time.Time{}
 	switch {
 	case change.Stop:
-		reading.Stopped = true
+		if !reading.Stopped {
+			reading.Stopped, reading.StoppedAt = true, now
+		}
 	case change.Remove:
 		reading.Due, reading.Source = time.Time{}, HarnessDeadlineNone
 	case change.Extend > 0:
@@ -471,15 +490,13 @@ func (self *harnessAgent) journalDeadline(ctx context.Context) (bool, error) {
 	}
 	reading := state.pending[0]
 	state.lock.Unlock()
-	data, err := json.Marshal(reading)
-	if err != nil {
-		return false, err
+	err := self.journalReading(ctx, &reading)
+	if errors.Is(err, ErrSessionJournalSpooled) && reading.Pins != nil && !reading.Pins.Over {
+		// a device that can't seal now takes no string set apart: the run is held to its pins until the daemon restarts
+		reading.Pins = &harnessRecordedPins{Over: true}
+		err = self.journalReading(ctx, &reading)
 	}
-	self.stateLock.Lock()
-	leaf := self.leafNodeId
-	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessDeadlineEntry, data)
-	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
+	if err != nil {
 		return false, err
 	}
 	state.lock.Lock()
@@ -487,6 +504,19 @@ func (self *harnessAgent) journalDeadline(ctx context.Context) (bool, error) {
 	state.events = append(state.events, reading.HarnessDeadline)
 	state.lock.Unlock()
 	return true, nil
+}
+
+// Writes one revision as the run's next node.
+func (self *harnessAgent) journalReading(ctx context.Context, reading *harnessRecordedDeadline) error {
+	data, err := json.Marshal(reading)
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	leaf := self.leafNodeId
+	self.stateLock.Unlock()
+	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessDeadlineEntry, data)
+	return self.appendJournalNode(ctx, entry, nil, false, "", nil)
 }
 
 // A single publisher preserves event order across concurrent changes,
@@ -529,8 +559,12 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 	slices.SortStableFunc(nodes, func(a, b *HarnessJournalNode) int {
 		return cmp.Compare(a.recordSequence, b.recordSequence)
 	})
+	self.resetDelivery()
+	var pins *harnessRecordedPins
+	calls := map[string]*HarnessPiToolCall{}
 	for _, node := range nodes {
 		entry := node.Entry
+		self.replayRefusal(calls, entry.Message())
 		var kind string
 		if entry.Type() != HarnessPiEntryCustom || json.Unmarshal(entry.Field("customType"), &kind) != nil {
 			continue
@@ -561,6 +595,23 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 			}
 			continue
 		}
+		if kind == harnessRefusalEntry {
+			record := &harnessRefusalRecord{}
+			if !node.Untrusted && !node.untrustedAccounting && json.Unmarshal(entry.Field("data"), record) == nil {
+				self.childRefusals.restore(record)
+			}
+			continue
+		}
+		if kind == harnessStepEntry {
+			// replayWork has read the step itself, and the child may be gone
+			var receipt harnessStepReceipt
+			if !node.Untrusted && json.Unmarshal(entry.Field("data"), &receipt) == nil {
+				for _, file := range receipt.Refused {
+					self.childRefusals.add(Id{}, file)
+				}
+			}
+			continue
+		}
 		if kind != harnessDeadlineEntry {
 			continue
 		}
@@ -569,16 +620,26 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 			reading.Run != node.RunId || reading.Requested.IsZero() || reading.Due.IsZero() && reading.Source != HarnessDeadlineNone {
 			return fmt.Errorf("%w: invalid recorded deadline", ErrHarnessReopenUnread)
 		}
+		if !self.deadline.current.Requested.Equal(reading.Requested) {
+			// the clock of a new request, as startDeadline starts it
+			self.forgetRefusals()
+		}
+		if reading.Pins != nil || !self.deadline.current.Requested.Equal(reading.Requested) && !reading.PinsStand {
+			pins = reading.Pins
+		}
 		if !self.deadline.current.Requested.Equal(reading.Requested) ||
 			!self.deadline.current.FirstReady.IsZero() && reading.FirstReady.IsZero() {
 			self.delivery.results = nil
-			self.deadline.reviewed = false
+			self.deadline.reviewed, self.deadline.withdrawn, self.deadline.laterTaken = false, nil, 0
 		}
 		self.deadline.scope, self.deadline.limit, self.deadline.skeleton = reading.Scope, reading.Limit, reading.Skeleton
 		self.deadline.current = reading.HarnessDeadline
 		if !reading.FirstReady.IsZero() {
 			self.delivery.notified = true
 		}
+	}
+	if self.deadline.current.Revision != 0 {
+		self.restorePins(pins)
 	}
 	// Retain cut provenance on replay. Do not infer any new authority
 	// from the model's most recent optional list.

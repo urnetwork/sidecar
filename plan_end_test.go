@@ -87,6 +87,73 @@ func TestPlanLeaveDisconnectsEachPlan(t *testing.T) {
 	}
 }
 
+// A confirmation ends what it showed and nothing else: a plan signed in to since, or a connection made since, refuses the
+// Leave before anything ends, and a caller that lists none is held to none.
+func TestPlanLeaveRefusesALoginNotShown(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	shown := fixture.connect().Entry.RepoId
+	leave := fixture.deviceA.Device.Lifecycle().Leave()
+	plan, err := leave.Plan(t.Context())
+	if err != nil || !slices.Equal(plan.RepoIds(), []sidecar.Id{shown}) || len(plan.LinkRepoIds()) != 0 {
+		t.Fatalf("the plan: %+v, %v", plan, err)
+	}
+	if _, err := fixture.code("approve").Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requests := len(fixture.browser.Requests())
+	for _, listed := range [][]sidecar.Id{plan.RepoIds(), {}} {
+		left, err := leave.Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed, RepoIds: listed})
+		if !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) || left != nil {
+			t.Fatalf("a login the confirmation did not show: %+v, %v", left, err)
+		}
+	}
+	if len(fixture.browser.Requests()) != requests || fixture.deviceA.Login(shown) == nil || fixture.deviceA.Login(shown).State != sidecar.ConnectionStateActive {
+		t.Fatal("a refused Leave ended a login")
+	}
+	if plan, err = leave.Plan(t.Context()); err != nil || len(plan.RepoIds()) != 2 {
+		t.Fatalf("the plan shown again: %+v, %v", plan, err)
+	}
+	left, err := leave.Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed, RepoIds: plan.RepoIds()})
+	if err != nil || len(left.Plans) != 2 || fixture.deviceA.Login(shown) != nil {
+		t.Fatalf("the Leave of what was shown: %+v, %v", left, err)
+	}
+}
+
+// A login made while the act was ending others stands, and is named as one the person was not shown.
+func TestPlanLeaveEndsNoLoginMadeMeanwhile(t *testing.T) {
+	for name, leave := range map[string]func(fixture *testSigninWorld, shown sidecar.Id, signIn func()) ([]*sidecar.PlanEnded, error){
+		"the logins' own end": func(fixture *testSigninWorld, shown sidecar.Id, signIn func()) ([]*sidecar.PlanEnded, error) {
+			signIn()
+			return fixture.end.Leave(t.Context(), sidecar.SidecarActConfirmed, []sidecar.Id{shown}, false)
+		},
+		"the member's Leave": func(fixture *testSigninWorld, shown sidecar.Id, signIn func()) ([]*sidecar.PlanEnded, error) {
+			fixture.deviceA.AfterLeaveCheckForTest(signIn)
+			left, err := fixture.deviceA.Device.Lifecycle().Leave().Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed, RepoIds: []sidecar.Id{shown}})
+			if left == nil {
+				return nil, err
+			}
+			return left.Plans, err
+		},
+	} {
+		fixture := newTestSigninWorld(t)
+		shown := fixture.connect().Entry.RepoId
+		var made sidecar.Id
+		ended, err := leave(fixture, shown, func() {
+			result, err := fixture.code("approve").Wait(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			made = result.Entry.RepoId
+		})
+		if !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) || len(ended) != 1 || ended[0].RepoId != shown {
+			t.Fatalf("%s ended %+v, %v", name, ended, err)
+		}
+		if fixture.deviceA.Login(shown) != nil || fixture.deviceA.Login(made) == nil || fixture.deviceA.Login(made).State != sidecar.ConnectionStateActive {
+			t.Errorf("%s ended a login the person was not shown", name)
+		}
+	}
+}
+
 // Removal by another member is not the person's own Leave.
 func TestPlanRemovedEndsNothing(t *testing.T) {
 	fixture := newTestSigninWorld(t)
@@ -172,4 +239,76 @@ func TestPlanDisconnectAfterALostRenewal(t *testing.T) {
 		t.Fatalf("ending it: %+v %v", result, err)
 	}
 	fixture.connect()
+}
+
+// Leaves an attempt to renew id's login standing, as a device that stopped in the middle of it does. A lost one is a
+// login that is not renewed any more.
+func (self *testSigninWorld) abandonRenewal(id sidecar.Id, lost bool) {
+	self.t.Helper()
+	if _, err := self.deviceA.Plans.Update(self.t.Context(), id, func(connection *sidecar.Connection) (*sidecar.Connection, error) {
+		token := connection.Tokens[0]
+		connection.Refresh = &sidecar.ConnectionRefresh{AttemptId: make([]byte, sidecar.DefaultOauthSettings().RefreshAttemptIdByteCount),
+			SidecarId: self.deviceA.Device.Id, ClientId: token.ClientId, Generation: token.Generation, AtMs: self.world.Clock().Now().UnixMilli()}
+		if lost {
+			connection.State, connection.Reason = sidecar.ConnectionStateRejected, sidecar.ConnectionReasonRefreshLost
+		}
+		return connection, nil
+	}); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// A renewal whose answer was lost asks the person to sign in again, and stops them from neither disconnecting nor leaving.
+func TestPlanEndsAfterALostRenewal(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	fixture.abandonRenewal(id, true)
+	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
+	if err != nil || !result.Revoked || !result.Deleted || fixture.deviceA.Login(id) != nil {
+		t.Fatalf("a login whose renewal was lost stays: %+v, %v", result, err)
+	}
+	id = fixture.connect().Entry.RepoId
+	fixture.abandonRenewal(id, true)
+	left, err := fixture.deviceA.Device.Lifecycle().Leave().Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed})
+	if err != nil || len(left.Plans) != 1 || fixture.deviceA.Login(id) != nil {
+		t.Fatalf("a lost renewal stops the person from leaving: %+v, %v", left, err)
+	}
+}
+
+// While a call of the device renews the login nothing ends it, and nothing is asked of the company, since the new token is
+// that call's alone. A device that stopped in the middle holds the person up for the attempt's wait and no longer.
+func TestPlanEndWaitsForARenewalInFlightOnly(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	fixture.abandonRenewal(id, false)
+	requests := len(fixture.browser.Requests())
+	if _, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs()); !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) {
+		t.Fatalf("a login being renewed was disconnected: %v", err)
+	}
+	if asked := len(fixture.browser.Requests()) - requests; asked != 0 || fixture.deviceA.Login(id).State != sidecar.ConnectionStateActive {
+		t.Fatalf("a refused end asked the company %d times", asked)
+	}
+	fixture.world.Advance(sidecar.DefaultOauthSettings().StrictAttemptWait)
+	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
+	if err != nil || !result.Deleted || fixture.deviceA.Login(id) != nil {
+		t.Fatalf("a device that stopped in its renewal still holds the login: %+v, %v", result, err)
+	}
+}
+
+// A device whose clock ran hours ahead stopped in its renewal and was set right: the person ends the login now, not once
+// the clock has come that far again.
+func TestPlanEndWaitsForNoRenewalDatedAhead(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	fixture.abandonRenewal(id, false)
+	if _, err := fixture.deviceA.Plans.Update(t.Context(), id, func(connection *sidecar.Connection) (*sidecar.Connection, error) {
+		connection.Refresh.AtMs += (6 * time.Hour).Milliseconds()
+		return connection, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
+	if err != nil || !result.Deleted || fixture.deviceA.Login(id) != nil {
+		t.Fatalf("an attempt dated ahead holds the login: %+v, %v", result, err)
+	}
 }

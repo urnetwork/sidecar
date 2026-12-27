@@ -2,6 +2,8 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -28,6 +30,32 @@ func TestUrProgramScheduleDraft(t *testing.T) {
 			t.Errorf("accepted %s = %s", key, bad)
 		}
 		options[key] = saved
+	}
+}
+
+// The terminal shows no choice of tools, so its review asks for the program's own.
+func TestUrProgramScheduleOwnTools(t *testing.T) {
+	asked := []sidecar.DaemonProgramScheduleReviewParams{}
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodProgramScheduleReview,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				var params sidecar.DaemonProgramScheduleReviewParams
+				if err := json.Unmarshal(call.Params, &params); err != nil {
+					return nil, err
+				}
+				asked = append(asked, params)
+				return nil, sidecar.ErrProgramNotFound
+			}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, _, _ := newTestUrCli(started.socketPath)
+	program := sidecar.NewId().String()
+	if code := cli.main(t.Context(), []string{"ur", "program", "schedule", program, "daily 07:00 due 07:30", "--zone=UTC"}); code == urExitOk {
+		t.Fatal("scheduled a program the daemon does not know")
+	}
+	if len(asked) != 1 || !asked[0].Own || asked[0].Program != program || asked[0].Schedule == nil || len(asked[0].Schedule.Tools) != 0 {
+		t.Fatalf("the terminal asked %+v", asked)
 	}
 }
 

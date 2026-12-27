@@ -12,7 +12,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -40,17 +42,29 @@ func (self *testEnclaveEgressLog) take() []string {
 // refusing a route would; taking them off always works.
 type testEnclaveEgressTun struct {
 	log  *testEnclaveEgressLog
-	on   bool
 	fail error
+
+	stateLock sync.Mutex
+	on        bool
 }
 
-func (self *testEnclaveEgressTun) SetEgress(ctx context.Context, mode EnclaveEgressMode) error {
-	on := mode == EnclaveEgressAuto || mode == EnclaveEgressExits
+// Whether the routes are on, which a follower's own passes set.
+func (self *testEnclaveEgressTun) isOn() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.on
+}
+
+func (self *testEnclaveEgressTun) SetDefaultEgress(ctx context.Context, on bool) error {
 	if on && self.fail != nil {
 		self.log.add("tun failed")
 		return self.fail
 	}
-	self.on = on
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.on = on
+	}()
 	if on {
 		self.log.add("tun on")
 	} else {
@@ -117,8 +131,8 @@ func TestEnclaveEgressModes(t *testing.T) {
 		if events := log.take(); !slices.Equal(events, c.events) {
 			t.Errorf("%s: %v, want %v", c.state.Mode, events, c.events)
 		}
-		if tun.on != c.on {
-			t.Errorf("%s: the tun's default routes are on: %t", c.state.Mode, tun.on)
+		if tun.isOn() != c.on {
+			t.Errorf("%s: the tun's default routes are on: %t", c.state.Mode, tun.isOn())
 		}
 		installed, err := firewall.Installed()
 		if err != nil || installed.Mode != c.state.Mode || len(installed.Containers) != 1 {
@@ -152,9 +166,20 @@ func TestEnclaveEgressModes(t *testing.T) {
 		"none in the file":                 {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: exitTag.Bytes()}}, file: &EnclaveSettingsFile{Egress: string(EnclaveEgressNone)}, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
 		"none in the file, no row":         {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressNone)}, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
 		"exits in the file, no row":        {file: &EnclaveSettingsFile{Egress: "tag:exit"}, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
-		"direct unkeyed":                   {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressDirect), EgressOffEffectKey: "not a key"}, want: EnclaveEgressState{Mode: EnclaveEgressAuto}},
+		// what goes before the sponsor's own choice holds the enclave whatever its sponsor's direct says, each of the two rows
+		"direct under the network's exits":        {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: exitTag.Bytes()}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressDirect}},
+		"direct under the network's none":         {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
+		"direct under exits that do not read yet": {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
+		"direct under its own row's none":         {specs: []*BridgeLedgerEgress{{Subject: incarnationId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
+		"direct, its own row before the network's none": {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}, {Subject: incarnationId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: []Id{exitId}}}, file: direct,
+			want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "sidecar:" + hex.EncodeToString(exitId.Bytes())}},
+		"direct, its own row before the network's requirement": {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: exitTag.Bytes(), RequireDefaultEgress: true}, {Subject: incarnationId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: []Id{exitId}}}, file: direct,
+			want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "sidecar:" + hex.EncodeToString(exitId.Bytes()), RequireDefaultEgress: true}},
+		"direct unkeyed":             {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressDirect), EgressOffEffectKey: "not a key"}, want: EnclaveEgressState{Mode: EnclaveEgressAuto}},
+		"made with auto":             {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressAuto)}, want: EnclaveEgressState{Mode: EnclaveEgressAuto}},
+		"a row over the file's none": {specs: []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(enclaveId), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: []Id{exitId}}}, file: &EnclaveSettingsFile{Egress: string(EnclaveEgressNone)}, want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "sidecar:" + hex.EncodeToString(exitId.Bytes())}},
 	} {
-		state := EnclaveEgressStateOf(enclaveEgressSpecOf(c.specs, enclaveId, incarnationId), c.file)
+		state := enclaveEgressStateIn(c.specs, enclaveId, incarnationId, c.file)
 		if *state != c.want {
 			t.Errorf("%s: %+v, want %+v", name, state, c.want)
 		}
@@ -190,7 +215,7 @@ func TestEnclaveEgressFailsClosed(t *testing.T) {
 		if err := plan.Apply(context.Background(), c.state); !errors.Is(err, ErrEnclaveEgressNotApplied) {
 			t.Errorf("%s: %v", name, err)
 		}
-		if tun.on {
+		if tun.isOn() {
 			t.Errorf("%s: a default route stays through the tun", name)
 		}
 		if installed, err := firewall.Installed(); err == nil && installed.Mode != EnclaveEgressNone {
@@ -222,6 +247,11 @@ type testEnclaveEgressWorld struct {
 	version   uint64
 	// a write by another device lands between the next read and its write
 	raceNext bool
+	// what the next filings answer, nil for filed
+	fileErr error
+	// runs once a statement was filed, and once before the next write, whose error it answers; each under the lock
+	afterFiled  func()
+	beforeWrite func() error
 }
 
 func (self *testEnclaveEgressWorld) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
@@ -249,8 +279,14 @@ func (self *testEnclaveEgressWorld) RegisterEffectLookup(kind SidecarActionKind,
 func (self *testEnclaveEgressWorld) SetEgress(ctx context.Context, origin *BridgeFileOrigin, request *BridgeEgressRequest) (*BridgeFiling, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.fileErr != nil {
+		return nil, self.fileErr
+	}
 	copied := *request
 	self.filed = append(self.filed, &copied)
+	if self.afterFiled != nil {
+		self.afterFiled()
+	}
 	return &BridgeFiling{}, nil
 }
 
@@ -278,6 +314,12 @@ func (self *testEnclaveEgressWorld) Read(ctx context.Context, enclaveId Id) (*En
 func (self *testEnclaveEgressWorld) Write(ctx context.Context, read *EnclaveSettingsRead, file *EnclaveSettingsFile) (*EnclaveSettingsRead, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if before := self.beforeWrite; before != nil {
+		self.beforeWrite = nil
+		if err := before(); err != nil {
+			return nil, err
+		}
+	}
 	if read.base != self.version {
 		return nil, ErrEnclaveSettingsConflict
 	}
@@ -371,6 +413,10 @@ func TestEnclaveEgressDirectKind20(t *testing.T) {
 	if outcome, err := lookup(context.Background(), action.Canonical, keyBytes[:]); err != nil || outcome.State != ApprovalOutcomeDone {
 		t.Errorf("the lookup of the key: %+v, %v", outcome, err)
 	}
+	standing := action.Effect.(SidecarEndedEffect)
+	if standing.Ended(context.Background(), []byte(hex.EncodeToString(keyBytes[:])), time.Time{}) {
+		t.Error("the direct in force has ended")
+	}
 	otherKey := sha256.Sum256([]byte("another use"))
 	if outcome, err := lookup(context.Background(), action.Canonical, otherKey[:]); err != nil || outcome.State != ApprovalOutcomeUncertain {
 		t.Errorf("the lookup of another key: %+v, %v", outcome, err)
@@ -381,8 +427,8 @@ func TestEnclaveEgressDirectKind20(t *testing.T) {
 		t.Errorf("the incarnation reads %s", state.Mode)
 	}
 	plan, tun, _, _, _ := newTestEnclaveEgressPlan(t)
-	if err := plan.Apply(context.Background(), EnclaveEgressStateOf(spec, world.file)); err != nil || tun.on {
-		t.Errorf("the incarnation's application: %v, routes on %t", err, tun.on)
+	if err := plan.Apply(context.Background(), EnclaveEgressStateOf(spec, world.file)); err != nil || tun.isOn() {
+		t.Errorf("the incarnation's application: %v, routes on %t", err, tun.isOn())
 	}
 
 	// a move back off direct clears the file first, then files the BridgeEgress for the enclave's tag
@@ -392,6 +438,10 @@ func TestEnclaveEgressDirectKind20(t *testing.T) {
 	}
 	if world.file.Egress != string(EnclaveEgressNone) || world.file.EgressOffEffectKey != "" {
 		t.Errorf("the file after a move off direct: %+v", world.file)
+	}
+	// direct asked again is a new act, so the first one's approval does not answer for it
+	if !standing.Ended(context.Background(), []byte(hex.EncodeToString(keyBytes[:])), time.Time{}) {
+		t.Error("a direct its sponsor moved off still stands")
 	}
 	if len(world.filed) != 1 || world.filed[0].Subject != EnclaveIdTagAtom(enclaveId) || world.filed[0].Mode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE {
 		t.Errorf("the filing: %+v", world.filed)
@@ -434,6 +484,75 @@ func TestEnclaveEgressLeavesTheFilesNoneOnceFiled(t *testing.T) {
 	}
 	if world.file.Egress != string(EnclaveEgressAuto) || len(world.filed) != 1 || !world.filed[0].TookTainted {
 		t.Fatalf("the file says %q after %+v", world.file.Egress, world.filed)
+	}
+}
+
+// An enclave made with none is held there by its settings file, since the config has no row for it (§11.8): it opens to
+// auto only as the file takes a mode that was filed, so a filing still pending, or a file that does not take the mode,
+// leaves it closed, and a direct approved meanwhile stands. Each mode filed is the file's, whatever came between.
+func TestEnclaveEgressFileHoldsTheFiledMode(t *testing.T) {
+	enclaveId := NewEnclaveId()
+	keyBytes := sha256.Sum256([]byte("synthetic effect key"))
+	newWorld := func(egress string) *testEnclaveEgressWorld {
+		return &testEnclaveEgressWorld{file: &EnclaveSettingsFile{Version: 1, EnclaveId: enclaveId, Role: "agents", Egress: egress}}
+	}
+	set := func(world *testEnclaveEgressWorld, mode EnclaveEgressMode) error {
+		_, err := newTestEnclaveEgress(t, world).Set(t.Context(), &BridgeFileOrigin{}, &EnclaveEgressRequest{EnclaveId: enclaveId, Mode: mode})
+		return err
+	}
+	check := func(when string, world *testEnclaveEgressWorld, want EnclaveEgressMode) {
+		t.Helper()
+		if state := EnclaveEgressStateOf(nil, world.file); state.Mode != want {
+			t.Fatalf("%s the enclave reads %s, want %s", when, state.Mode, want)
+		}
+	}
+
+	world := newWorld(string(EnclaveEgressNone))
+	check("as made with none", world, EnclaveEgressNone)
+	world.fileErr = &ApprovalPendingError{ApprovalId: NewId()}
+	if pendingErr := (*ApprovalPendingError)(nil); !errors.As(set(world, EnclaveEgressAuto), &pendingErr) {
+		t.Fatal("a pending filing was answered as filed")
+	}
+	check("while its filing pends", world, EnclaveEgressNone)
+	world.fileErr = nil
+	world.beforeWrite = func() error {
+		world.version += 1
+		return ErrEnclaveSettingsConflict
+	}
+	if err := set(world, EnclaveEgressAuto); err != nil {
+		t.Fatal(err)
+	}
+	check("once auto was filed, another device's write between", world, EnclaveEgressAuto)
+	if err := set(world, EnclaveEgressNone); err != nil {
+		t.Fatal(err)
+	}
+	check("once none was filed", world, EnclaveEgressNone)
+
+	refused := newWorld(string(EnclaveEgressNone))
+	refused.beforeWrite = func() error { return ErrEnclaveSettingsWriter }
+	if err := set(refused, EnclaveEgressAuto); !errors.Is(err, ErrEnclaveEgressNotRecorded) || !errors.Is(err, ErrEnclaveSettingsWriter) {
+		t.Fatalf("a file that took no mode: %v", err)
+	}
+	check("where its file took no mode", refused, EnclaveEgressNone)
+
+	direct := newWorld(string(EnclaveEgressNone))
+	direct.afterFiled = func() {
+		direct.file.Egress, direct.file.EgressOffEffectKey = string(EnclaveEgressDirect), hex.EncodeToString(keyBytes[:])
+	}
+	if err := set(direct, EnclaveEgressAuto); err != nil {
+		t.Fatal(err)
+	}
+	check("where a direct was approved meanwhile", direct, EnclaveEgressDirect)
+
+	// off direct: closed in the file before the statement of none is filed, and only as far as auto for any other
+	for _, mode := range []EnclaveEgressMode{EnclaveEgressNone, EnclaveEgressAuto} {
+		off := newWorld(string(EnclaveEgressDirect))
+		off.file.EgressOffEffectKey = hex.EncodeToString(keyBytes[:])
+		off.fileErr = &ApprovalPendingError{ApprovalId: NewId()}
+		if err := set(off, mode); err == nil {
+			t.Fatal("a pending filing was answered as filed")
+		}
+		check("off direct while "+string(mode)+" pends", off, mode)
 	}
 }
 
@@ -509,5 +628,98 @@ func TestEnclaveEgressSponsorFiles(t *testing.T) {
 	}
 	if mode := BridgeRowsEgressMode(rows, tag); mode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE {
 		t.Errorf("the enclave's tag's mode: %s", mode)
+	}
+}
+
+// QD-1704, on a signed log whose policy names neither tag: a running enclave leaves as the sponsor's row for its own tag
+// says, then as the network's for tag:enclave does, and by itself once both are gone. Another enclave of the same
+// sponsor takes the network's row alone.
+func TestEnclaveEgressRowsReachItsIncarnation(t *testing.T) {
+	auto, none := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	net := newTestEnclaveNet(t)
+	enclaveId := testConfigId("egress enclave")
+	incarnation, other := net.incarnation("egress incarnation"), net.incarnation("another incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(other, net.member, testConfigId("another enclave")))
+	own, network := EnclaveIdTagAtom(enclaveId), EnclaveTagAtom()
+	for _, step := range []struct {
+		signer  testConfigDevice
+		subject Id
+		mode    bridge.BridgeEgressMode
+		// the modes the two enclaves then leave by
+		want, others bridge.BridgeEgressMode
+	}{
+		{signer: net.sponsorDevice, subject: own, mode: none, want: none, others: auto},
+		{signer: net.sponsorDevice, subject: own, mode: auto, want: auto, others: auto},
+		{signer: net.owner, subject: network, mode: none, want: none, others: none},
+		{signer: net.owner, subject: network, mode: auto, want: auto, others: auto},
+	} {
+		net.mustPost(step.signer, bridge.SignedType_SIGNED_BRIDGE_EGRESS, net.bridgeEgress(step.subject, step.mode, nil))
+		acl, err := net.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := acl.EgressMode(AclSidecarSubject(incarnation.sidecarId)); mode != step.want {
+			t.Errorf("%s for %s: the enclave leaves by %s, want %s", step.mode, step.subject, mode, step.want)
+		}
+		if mode := acl.EgressMode(AclSidecarSubject(other.sidecarId)); mode != step.others {
+			t.Errorf("%s for %s: the other enclave leaves by %s, want %s", step.mode, step.subject, mode, step.others)
+		}
+		specs := []*BridgeLedgerEgress{{Subject: step.subject, Mode: step.mode}}
+		if spec := bridgeEgressSpecOf(specs, acl, incarnation.sidecarId); spec != specs[0] {
+			t.Errorf("%s for %s: the compile takes %+v", step.mode, step.subject, spec)
+		}
+	}
+}
+
+// QD-1704: an enclave holds tag:enclave and its own tag, and the network's row for the first goes before the sponsor's
+// for the second whichever atom sorts first, for the mode and for the exits the bridge compile takes; the sidecar's own
+// row goes before both, and the sponsor's applies where the network has none.
+func TestAclEgressModeTakesTheNetworksEnclaveRowFirst(t *testing.T) {
+	exits, none := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	// one enclave whose tag's atom sorts before tag:enclave's, and one whose sorts after
+	enclaveIds := map[bool]Id{}
+	for len(enclaveIds) < 2 {
+		enclaveId := NewId()
+		enclaveIds[EnclaveIdTagAtom(enclaveId).Cmp(EnclaveTagAtom()) < 0] = enclaveId
+	}
+	for first, enclaveId := range enclaveIds {
+		fixture := newAclTestFixture()
+		owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+		networkTag, ownTag := EnclaveTagAtom(), EnclaveIdTagAtom(enclaveId)
+		for _, atom := range []Id{networkTag, ownTag} {
+			fixture.rows.Atoms = append(fixture.rows.Atoms, &protocol.AclAtom{Atom: atom.Bytes(), TagOwnerMemberIds: [][]byte{owner.Bytes()}})
+		}
+		room := fixture.agent(owner, networkTag, ownTag)
+		// the three rows, then the first two removed in order, as auto removes a subject's row
+		networkExit, sponsorExit, ownExit := NewId(), NewId(), NewId()
+		specs := []*BridgeLedgerEgress{
+			{Subject: room, Mode: exits, ExitSidecarIds: []Id{ownExit}},
+			{Subject: networkTag, Mode: none, ExitSidecarIds: []Id{networkExit}},
+			{Subject: ownTag, Mode: exits, ExitSidecarIds: []Id{sponsorExit}},
+		}
+		for i, want := range []bridge.BridgeEgressMode{exits, none, exits} {
+			data := []byte(nil)
+			var err error
+			for _, spec := range specs[i:] {
+				if data, err = bridgeRowsWithEgress(data, spec.Subject, spec.Mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fixture.rows.Bridge = data
+			state := fixture.state(t)
+			if mode := state.EgressMode(AclSidecarSubject(room)); mode != want {
+				t.Errorf("the enclave's tag first %t, %d rows removed: %s, want %s", first, i, mode, want)
+			}
+			// the ledger lists its specs in subject order
+			held := slices.Clone(specs[i:])
+			slices.SortFunc(held, func(a, b *BridgeLedgerEgress) int { return a.Subject.Cmp(b.Subject) })
+			if spec := bridgeEgressSpecOf(held, state, room); spec != specs[i] {
+				t.Errorf("the enclave's tag first %t, %d rows removed: the compile takes %+v", first, i, spec)
+			}
+			if spec := enclaveEgressSpecOf(held, enclaveId, room); spec != specs[i] {
+				t.Errorf("the enclave's tag first %t, %d rows removed: the enclave's daemon takes %+v", first, i, spec)
+			}
+		}
 	}
 }

@@ -460,7 +460,7 @@ func (self *EnclaveLauncher) lastsTheDay(ctx context.Context, review EnclaveLaun
 		}
 	}
 	inspector, _ := self.host.(EnclaveInspector)
-	cards, err := self.store.summaries(ctx, "", "", inspector, nil)
+	cards, err := self.store.summaries(ctx, "", "", inspector, nil, nil)
 	if err != nil {
 		return false, err
 	}

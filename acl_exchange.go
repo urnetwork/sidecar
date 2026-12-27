@@ -9,8 +9,8 @@
 //	r        the sidecar reads the repo
 //	rw       it writes it; on the config, evs rw only for config writers, gkm rw for every member device but a
 //	         read_only one (§7.9's commit row, §10.6), so an ephemeral sidecar gets no config rw at either (FS-19)
-//	admin    it administers the repo; in the team directory only its consented, not-read-only admins, its creator and
-//	         the config writers (§8.10, §16.11); on the config every config writer, at evs and gkm (QD-894), §7.9's
+//	admin    it administers the repo; in the team directory only the consented, not-read-only config writers, its
+//	         creator while it is one (§8.10, §16.11); on the config every config writer, at evs and gkm (QD-894), §7.9's
 //	         bootstrap sidecar being the first of them
 //
 // The config repo's row is the state's own, from the Genesis (acl_state.go, QD-719): no rows hold one, and its scopes

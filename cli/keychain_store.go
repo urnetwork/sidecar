@@ -17,6 +17,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -28,11 +30,14 @@ type osKeyStoreArgs struct {
 	// The data protection keychain's access group, <team>.network.ur.cli (§5.9), which a signed ur bundle's
 	// entitlements name. Empty: none, as in a development build, where the keychain refuses the item anyway.
 	AccessGroup string
+	// The most a call on Linux's Secret Service may take, connecting included: urSettings' KeyStoreOperationTimeout.
+	OperationTimeout time.Duration
 	// Nil: no logging. Never stdout.
 	Log sidecar.Logger
 }
 
-// Which store wraps U, which `ur status` names, warning for a key file (§5.9).
+// Which store wraps U, which `ur status` names, warning for a key file (§5.9). keychain_choice.go adds the one that cannot
+// be told.
 type osKeyStoreKind string
 
 const (
@@ -49,6 +54,20 @@ const (
 func osKeyStoreItemFile(name string) string {
 	sum := sha256.Sum256([]byte(name))
 	return hex.EncodeToString(sum[:])
+}
+
+// Whether name is an agent's wallet key (cmd_signup_wallet.go) and not the instance's unlock key.
+func isUrAgentWalletItem(name string) bool {
+	return strings.HasPrefix(name, urAgentWalletItemPrefix)
+}
+
+// What a person reads of the item in a key store's own window. An agent's wallet key, the only way into its network, is
+// not to be deleted for the instance's unlock key.
+func osKeyStoreItemLabel(name string) string {
+	if isUrAgentWalletItem(name) {
+		return "ur agent wallet key"
+	}
+	return "ur unlock key"
 }
 
 // Runs call, answering failed should it panic, so no platform call panics across the host boundary (D-SDK-15).

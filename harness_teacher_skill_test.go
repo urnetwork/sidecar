@@ -26,6 +26,7 @@ func TestHarnessTeacherSkillAdmission(t *testing.T) {
 	for _, bad := range []HarnessTeacherSkill{
 		{Name: "records", Body: "read rows"},
 		{Name: "records", WhenToRead: "records.", Body: "read rows"},
+		{Name: "check-records", WhenToRead: "Check records!", Body: "read rows"},
 		{Name: "records", WhenToRead: "to read\nrows", Body: "read rows"},
 		{Name: "records", WhenToRead: "to check rows"},
 		{Name: "dates", WhenToRead: "for rows", Body: "read rows"},

@@ -146,7 +146,7 @@ func TestCloudRevokeNativeAuthorityRechecksAfterFollowerLockWait(t *testing.T) {
 		state: NewMonitorValue(SidecarConfigFollowerStanding), log: core.log,
 	}
 	core.configFollower.Store(follower)
-	if !core.cloudRevokeConfigLive(client, state, networkId, follower, true) {
+	if !core.cloudRevokeConfigLive(client, state, networkId, follower, nil) {
 		t.Fatal("the fixture did not start with a live client")
 	}
 	reached := make(chan struct{}, 1)
@@ -160,7 +160,7 @@ func TestCloudRevokeNativeAuthorityRechecksAfterFollowerLockWait(t *testing.T) {
 	var unlock sync.Once
 	defer unlock.Do(follower.stateLock.Unlock)
 	result := make(chan bool, 1)
-	go func() { result <- core.cloudRevokeConfigLive(client, state, networkId, follower, true) }()
+	go func() { result <- core.cloudRevokeConfigLive(client, state, networkId, follower, nil) }()
 	wait := cloudRevokeTestWait(t)
 	select {
 	case <-reached:
@@ -246,9 +246,10 @@ func cloudRevokeTestRecheckAfterNativeWait(t *testing.T, scenario string) {
 			ready()
 		}
 		if checking.Load() && name == "identity.revoke.cloud.follower.before" && key == networkId.String() {
+			// the check may pass here again after a wait for another lock
 			select {
 			case atFollower <- struct{}{}:
-			case <-wait.Done():
+			default:
 			}
 		}
 	}})
@@ -480,18 +481,22 @@ func cloudRevokeTestStateReader(t *testing.T, suspend bool) {
 	atBinding, resume, waiting, done := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	wait := cloudRevokeTestWait(t)
 	final := false
+	// the check runs again after a wait for another lock, and stops at each place once
+	var binding, state sync.Once
 	SetTestHooks(&TestHooks{Barrier: func(name, key string) {
 		switch {
 		case name == "identity.revoke.cloud.before" && key == world.otherId.String():
 			final = true
 		case name == "identity.revoke.cloud.binding.before" && key == identity.NetworkId.String() && final:
-			close(atBinding)
-			select {
-			case <-resume:
-			case <-wait.Done():
-			}
+			binding.Do(func() {
+				close(atBinding)
+				select {
+				case <-resume:
+				case <-wait.Done():
+				}
+			})
 		case name == "identity.revoke.cloud.state.wait" && key == identity.NetworkId.String() && final:
-			close(waiting)
+			state.Do(func() { close(waiting) })
 		}
 	}})
 	t.Cleanup(func() { SetTestHooks(nil) })
@@ -532,5 +537,230 @@ func cloudRevokeTestStateReader(t *testing.T, suspend bool) {
 	}
 	if !slices.Equal(attempts, want) {
 		t.Fatalf("after the state reader, cleanup attempts %v, want %v", attempts, want)
+	}
+}
+
+// Runs the cleanup of the revocation landed at landing to its last check, with every fact read and none of the check's
+// locks taken, and there runs cross: what other work of the device does at that moment. Where cross answers a release it
+// holds a lock of the check, which must wait for it, and release runs once it does. end ends the cleanup's own context.
+// Answers what the provider was asked to remove.
+func cloudRevokeTestCross(t *testing.T, world *revokeTestWorld, landing *bridge.AuthPin, what string, cross func(end context.CancelFunc) (release func())) []CloudRevokeAttempt {
+	t.Helper()
+	core := world.sidecar
+	var attempts []CloudRevokeAttempt
+	t.Cleanup(core.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: newRevokeTestEffects(),
+		remove: func(attempt CloudRevokeAttempt) error {
+			attempts = append(attempts, attempt)
+			return nil
+		},
+	}))
+	identity, _, scope, err := core.deviceRevokeState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloud := deviceCloudRevoke{scope: scope, targetId: world.otherId, memberId: world.memberId}
+	wait, end := context.WithCancel(cloudRevokeTestWait(t))
+	defer end()
+	atBinding, bind, atState, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	stop := func(reached chan struct{}, next chan struct{}) {
+		close(reached)
+		select {
+		case <-next:
+		case <-wait.Done():
+		}
+	}
+	final := false
+	var binding, state sync.Once
+	SetTestHooks(&TestHooks{Barrier: func(name, key string) {
+		switch {
+		case name == "identity.revoke.cloud.before" && key == world.otherId.String():
+			final = true
+		case name == "identity.revoke.cloud.binding.before" && key == identity.NetworkId.String() && final:
+			binding.Do(func() { stop(atBinding, bind) })
+		case name == "identity.revoke.cloud.state.wait" && key == identity.NetworkId.String() && final:
+			state.Do(func() { stop(atState, resume) })
+		}
+	}})
+	defer SetTestHooks(nil)
+	go func() {
+		defer close(done)
+		core.runCloudRevoke(wait, cloud, landing)
+	}()
+	reach := func(reached <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-reached:
+		case <-done:
+			t.Fatalf("%s: the cleanup ended before its last check", what)
+		case <-wait.Done():
+			t.Fatalf("%s: the cleanup did not come to its last check", what)
+		}
+	}
+	reach(atBinding)
+	func() {
+		// held until the check waits for it, and let go before cross takes a lock that comes ahead of it
+		core.stateLock.Lock()
+		defer core.stateLock.Unlock()
+		close(bind)
+		reach(atState)
+	}()
+	release := cross(end)
+	close(resume)
+	if release != nil {
+		let := sync.OnceFunc(release)
+		defer let()
+		awaitTestParked(t, what, "select", "sidecar.recordLockContext < sidecar.(*Sidecar).cloudRevokeVerified", done)
+		let()
+	}
+	awaitTestState(t, what+": the cleanup's end", func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	})
+	return attempts
+}
+
+// What the cleanup of the revocation of world's other device landed at landing asks of the provider, once.
+func cloudRevokeTestAttempts(world *revokeTestWorld, landing *bridge.AuthPin) []CloudRevokeAttempt {
+	return []CloudRevokeAttempt{{
+		NetworkId: world.sidecar.currentIdentity().NetworkId, SidecarId: world.otherId, RevokedAt: landing.GetVersion(),
+	}}
+}
+
+// The world whose other device stands revoked at the pin of its authority, the landing it answers.
+func newStandingCloudRevokeTestWorld(t *testing.T) (*revokeTestWorld, *bridge.AuthPin) {
+	t.Helper()
+	world := newCloudRevokeTestWorld(t)
+	world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = world.n })
+	return world, world.authority.Pin()
+}
+
+// A landed revocation has one check, so other work of the device that holds a lock of it for a moment, as a reader of
+// the keychain does at every entry, delays the cleanup and never ends it.
+func TestCloudRevokeWaitsOutEachLockOtherWorkHolds(t *testing.T) {
+	opened := func(core *Sidecar) *keychain {
+		_, opened := core.instance.cloudRevokeNetwork(core.currentIdentity().NetworkId)
+		return opened
+	}
+	for _, held := range []struct {
+		name string
+		lock func(core *Sidecar) sync.Locker
+	}{
+		{name: "an enrollment's lock", lock: func(core *Sidecar) sync.Locker { return &core.enrollLock }},
+		{name: "the instance's lock", lock: func(core *Sidecar) sync.Locker { return &core.instance.operationLock }},
+		{name: "a keychain writer's lock", lock: func(core *Sidecar) sync.Locker { return opened(core).persistLock }},
+		{name: "a keychain reader's lock", lock: func(core *Sidecar) sync.Locker { return &opened(core).stateLock }},
+		{name: "the authority's lock", lock: func(core *Sidecar) sync.Locker { return &core.authorities.stateLock }},
+		{name: "the revoke plans' lock", lock: func(core *Sidecar) sync.Locker { return &core.revokePlans.stateLock }},
+	} {
+		world, landing := newStandingCloudRevokeTestWorld(t)
+		lock := held.lock(world.sidecar)
+		attempts := cloudRevokeTestCross(t, world, landing, held.name, func(context.CancelFunc) func() {
+			lock.Lock()
+			return lock.Unlock
+		})
+		if want := cloudRevokeTestAttempts(world, landing); !slices.Equal(attempts, want) {
+			t.Fatalf("%s: cleanup attempts %v, want %v", held.name, attempts, want)
+		}
+	}
+}
+
+// The verified log's own lock and its follower's are waited out in the same way.
+func TestCloudRevokeWaitsOutTheLogsAndItsFollowersLock(t *testing.T) {
+	for _, name := range []string{"the follower's lock", "the log's lock"} {
+		world, client, landing, net := newNativeCloudRevokeTestLog(t)
+		networkId := client.NetworkId()
+		follower := &SidecarConfigFollower{
+			sidecar: world.sidecar, client: client, networkId: &networkId, ctx: t.Context(),
+			state: NewMonitorValue(SidecarConfigFollowerStanding), log: world.sidecar.log,
+		}
+		world.sidecar.configFollower.Store(follower)
+		lock := &follower.stateLock
+		if name == "the log's lock" {
+			lock = &net.log.stateLock
+		}
+		attempts := cloudRevokeTestCross(t, world, landing, name, func(context.CancelFunc) func() {
+			lock.Lock()
+			return lock.Unlock
+		})
+		if want := cloudRevokeTestAttempts(world, landing); !slices.Equal(attempts, want) {
+			t.Fatalf("%s: cleanup attempts %v, want %v", name, attempts, want)
+		}
+	}
+}
+
+// What the holder of a lock changed is read after the wait: a signer suspended meanwhile and an enrollment that ended
+// remove nothing.
+func TestCloudRevokeReadsItsFactsAnewAfterAWait(t *testing.T) {
+	for _, change := range []struct {
+		name  string
+		apply func(world *revokeTestWorld)
+	}{
+		{name: "the signer is suspended", apply: func(world *revokeTestWorld) {
+			world.authority.edit(func() { world.authority.suspended[world.selfId] = true })
+		}},
+		{name: "the enrollment ends", apply: func(world *revokeTestWorld) {
+			next := world.sidecar.cloudRevokeEnrollment().record
+			next.ClientId = NewId()
+			next.Generation++
+			if err := world.sidecar.instance.RecordNetwork(next); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		world, landing := newStandingCloudRevokeTestWorld(t)
+		lock := &world.sidecar.enrollLock
+		attempts := cloudRevokeTestCross(t, world, landing, change.name, func(context.CancelFunc) func() {
+			lock.Lock()
+			change.apply(world)
+			return lock.Unlock
+		})
+		if len(attempts) != 0 {
+			t.Fatalf("%s while the check waited, and cleanup ran: %v", change.name, attempts)
+		}
+	}
+}
+
+// The wait ends with the cleanup's context, and leaves the lock to its holder and to whoever comes next.
+func TestCloudRevokeEndsItsWaitWithItsContext(t *testing.T) {
+	world, landing := newStandingCloudRevokeTestWorld(t)
+	lock := &world.sidecar.enrollLock
+	unlock := sync.OnceFunc(lock.Unlock)
+	attempts := cloudRevokeTestCross(t, world, landing, "a lock that is never let go", func(end context.CancelFunc) func() {
+		lock.Lock()
+		t.Cleanup(unlock)
+		return end
+	})
+	if len(attempts) != 0 {
+		t.Fatalf("the cleanup's context ended, and cleanup ran: %v", attempts)
+	}
+	unlock()
+	awaitTestState(t, "the lock free again", func() bool {
+		if !lock.TryLock() {
+			return false
+		}
+		lock.Unlock()
+		return true
+	})
+}
+
+// An entry that lands between the check's read of the log and its last look at it, one that says nothing of this
+// revocation, has the check read the log anew: cleanup runs, once.
+func TestCloudRevokeReadsTheLogAnewWhereItMovedOn(t *testing.T) {
+	world, client, landing, net := newNativeCloudRevokeTestLog(t)
+	attempts := cloudRevokeTestCross(t, world, landing, "a later entry", func(context.CancelFunc) func() {
+		read := client.State()
+		net.admitDevice(net.owner, net.device("a device admitted later", net.ownerMemberId), 0)
+		if client.State() == read {
+			t.Fatal("the fixture's log did not move on")
+		}
+		return nil
+	})
+	if want := cloudRevokeTestAttempts(world, landing); !slices.Equal(attempts, want) {
+		t.Fatalf("cleanup attempts %v, want %v", attempts, want)
 	}
 }

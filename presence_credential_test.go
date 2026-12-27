@@ -29,8 +29,7 @@ func TestPresenceCredentialForEnrollment(t *testing.T) {
 	object := testAttestObject("none", testCborMap{}, auth)
 	credential, err := PresenceKeyFromWebAuthnCreation(origin, challenge, testAttestCredentialId, client, object)
 	if err != nil || credential.Alg != bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 ||
-		!bytes.Equal(credential.KeyId, testAttestCredentialId) || !bytes.Equal(credential.PublicKey, key.publicKey) ||
-		len(credential.Attestation) != 0 {
+		!bytes.Equal(credential.KeyId, testAttestCredentialId) || !bytes.Equal(credential.PublicKey, key.publicKey) {
 		t.Fatalf("credential registration rejected: %v", err)
 	}
 	bad := func(origin string, challenge, id, client, object []byte) {

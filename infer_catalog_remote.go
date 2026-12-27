@@ -124,7 +124,20 @@ func inferCatalogModelEntry(model *protocol.InferCatalogModel) *InferCatalogEntr
 			ServingCodeUnmeasured:        model.GetServingCodeUnmeasured(),
 			Cache:                        inferRemoteCacheOf(model.GetCache()),
 		},
+		Unavailable: inferCatalogUnavailableReason(model.GetUnavailable()),
 	}
+}
+
+// Why the broker lists a model that takes no new work, in the device's own words: "" while it takes some. A reason this
+// build does not know refuses the model as well, so an older device never calls one the broker closed.
+func inferCatalogUnavailableReason(unavailable protocol.InferCatalogUnavailable) string {
+	switch unavailable {
+	case protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED:
+		return ""
+	case protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_FEW_INSTANCES:
+		return "too few of its provider's machines serve it now, so it takes no new work until more do"
+	}
+	return "the broker lists it as taking no new work now"
 }
 
 // One model of a catalog answer, as InferCatalogAnswerEntries reads it.
@@ -202,6 +215,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	var amplifiers InferAmplifiers
 	var family string
 	var measuredCache []InferBenchCache
+	var probe *HarnessProbe
 	switch entry.Kind {
 	case InferCatalogKindTee:
 		provider := policy.Provider(entry.Provider)
@@ -211,6 +225,11 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		policyModel := provider.Model(entry.Model)
 		if policyModel == nil || policyModel.ProviderModelId == "" {
 			return nil
+		}
+		// A TEE row names no host. One that names another than the policy's route, such as the provider's API outside the
+		// TEE, is a broker that would send the calls elsewhere (§6.3).
+		if model.GetHost() != "" && (provider.Transport == nil || model.GetHost() != provider.Transport.Invoke.Host) {
+			return unusable("the broker's catalog names a host the compute policy does not pin, so the model is unusable")
 		}
 		entry.Remote.Profiles = nil
 		for _, profile := range provider.Profiles {
@@ -239,6 +258,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		amplifiers = policyModel.Amplifiers
 		family = policyModel.Family
 		measuredCache = policyModel.BenchCache
+		probe = policyModel.Probe
 	case InferCatalogKindDirect:
 		direct := policy.DirectProvider(entry.Provider)
 		if direct == nil || policy.Provider(entry.Provider) != nil {
@@ -271,6 +291,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		amplifiers = policyModel.Amplifiers
 		family = policyModel.Family
 		measuredCache = policyModel.BenchCache
+		probe = policyModel.Probe
 		entry.Remote.Profiles = nil
 		entry.Remote.ServingCodeUnmeasured = false
 	}
@@ -289,6 +310,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Amplifiers = amplifiers
 		entry.Family = family
 		entry.BenchCache = slices.Clone(measuredCache)
+		entry.Probe = probe.clone()
 		entry.policyModel = &inferCatalogPolicyModel{
 			policy:          policy,
 			family:          family,
@@ -301,6 +323,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 			providerEffort:  providerEffort, harnessSettings: controls.clone(), defaultEffort: entry.DefaultEffort, harnessStrength: entry.HarnessStrength, frontier: frontier, measured: measured, measuredOn: measuredOn,
 			amplifiers: entry.Amplifiers,
 			benchCache: slices.Clone(measuredCache),
+			probe:      probe.clone(),
 		}
 	}
 	return entry
@@ -536,10 +559,9 @@ func (self *inferRemoteCatalog) fetch() <-chan struct{} {
 // A fetch now, waited for: the one in flight where one is, else a new one. Its failure, nil where it kept a catalog.
 func (self *inferRemoteCatalog) fetchNow(ctx context.Context) error {
 	started := self.clock.Now()
-	select {
-	case <-self.fetch():
-	case <-ctx.Done():
-		return ctx.Err()
+	wait := &HarnessWait{Row: "K-3", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the current model catalog"}
+	if err := WaitRegistered(ctx, self.clock, wait, self.fetch(), nil); err != nil {
+		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -5,7 +5,8 @@
 // the system's resolver reads as it changes and asks for that zone alone, so no other name goes to the bridge. Writing
 // there takes root, which ur tun's daemon has on macOS. Each file ur tun writes begins with its marker line, naming the
 // instance's tun, and ur tun removes only such files: a file for the zone that another program wrote is left, and the
-// step a person takes is printed instead.
+// step a person takes is printed instead. The files outlive a daemon that was killed, so the instance's next one removes
+// them as it starts, before any tun of its own.
 //
 // The bridge's resolver passes the names its zone does not hold to this host's own resolvers, those of
 // /etc/resolv.conf, which configd keeps for the primary service, never an address routed into the tun.

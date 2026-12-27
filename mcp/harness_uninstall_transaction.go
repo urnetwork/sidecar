@@ -3,6 +3,7 @@
 package mcp
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -272,7 +273,10 @@ func (self *HarnessInstallPlan) prepareOwnedInstall(state, home *os.Root, seal *
 		}
 		after, err := harnessApplyTemplate(planned.file, snapshot.content, self.template, ingest)
 		if err != nil {
-			return nil, err
+			return nil, harnessFileError(planned.Path, err)
+		}
+		if snapshot.state.Present != planned.Existed || !bytes.Equal(snapshot.content, planned.Before) {
+			self.noteReplanned(planned.Path)
 		}
 		file := &HarnessFilePlan{Path: planned.Path, file: planned.file, Existed: snapshot.state.Present, Before: snapshot.content, After: after}
 		if !builder.record(home, file, self.template, ingest) {
@@ -323,6 +327,21 @@ type ownedInstallChange struct {
 	newMode os.FileMode
 }
 
+// Records file again where another program wrote beside ur's entries since the install stopped, as Codex does when the
+// person trusts ur's hooks. False where those entries do not stand as ur wrote them.
+func (self *HarnessInstallPlan) rerecordOwnedFile(home *os.Root, record *harnessInstallOwnership, path string, file *HarnessFilePlan) bool {
+	if _, skill := file.file.kind.(*harnessSkillFile); skill || self.scope != nil || !bytes.Equal(file.Before, file.After) {
+		return false
+	}
+	builder := &harnessOwnershipBuilder{recorded: harnessInstallOwnership{Config: map[string]harnessConfigOwner{}}, prior: record,
+		template: self.template, home: self.args.Home}
+	if !builder.record(home, file, self.template, self.args.Ingest) {
+		return false
+	}
+	record.Config[path] = builder.recorded.Config[path]
+	return true
+}
+
 func (self *HarnessInstallPlan) resumeOwnedInstall(state, home *os.Root, seal *HarnessSeal, record *harnessInstallOwnership) error {
 	ingest := self.args.Ingest
 	current, err := harnessInstallSealDigest(seal)
@@ -348,6 +367,7 @@ func (self *HarnessInstallPlan) resumeOwnedInstall(state, home *os.Root, seal *H
 		return harnessConfigError("resume the harness install with its original scope and settings")
 	}
 	var changes []ownedInstallChange
+	rerecorded := false
 	for _, planned := range files {
 		path, err := self.ownedRelativePath(planned.Path)
 		if err != nil {
@@ -370,14 +390,25 @@ func (self *HarnessInstallPlan) resumeOwnedInstall(state, home *os.Root, seal *H
 		if snapshot.state == transition.After {
 			continue
 		}
-		if snapshot.state != transition.Before {
-			return harnessConfigError("%s changed during the pending harness install", path)
-		}
 		after, err := harnessApplyTemplate(planned.file, snapshot.content, self.template, ingest)
+		if snapshot.state != transition.Before {
+			if err != nil || !self.rerecordOwnedFile(home, record, path, &HarnessFilePlan{Path: planned.Path, file: planned.file,
+				Existed: snapshot.state.Present, Before: snapshot.content, After: after}) {
+				return harnessConfigError("%s changed during the pending harness install", path)
+			}
+			rerecorded = true
+			pending.Files[path] = ownedFileTransition{Before: snapshot.state, After: snapshot.state}
+			continue
+		}
 		if err != nil || ownedStateOf(after, true) != transition.After {
 			return harnessConfigError("pending harness edit for %s cannot be reproduced", path)
 		}
 		changes = append(changes, ownedInstallChange{path: path, before: snapshot.state, after: after, newMode: planned.file.mode})
+	}
+	if rerecorded {
+		if err := record.write(state, ingest); err != nil {
+			return err
+		}
 	}
 	if err := record.commitProof(state, ingest); err != nil {
 		return err

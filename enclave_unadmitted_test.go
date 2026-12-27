@@ -1,13 +1,14 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
-// The deletion of an enclave that was never let into the network, for which no request is filed: in a browser the person's
-// key confirms it by the enclave's name, and without their yes nothing is deleted. And what a browser's own request is said
-// to do beside the key that approves it.
+// The deletion of an enclave that was never let into the network, which takes the same signed decision as any other: it
+// names the enclave, and without the person's yes nothing is deleted. And what a browser's own request is said to do beside
+// the key that approves it.
 
 package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"testing"
@@ -15,65 +16,82 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-func TestEnclaveNeverLetInIsDeletedInABrowserOnlyWithTheKey(t *testing.T) {
+// Whatever else the person or another device does, nothing is deleted without the signed decision on this very enclave.
+func TestEnclaveNeverLetInIsDeletedOnlyByTheApprovedRequest(t *testing.T) {
 	closed := errors.New("the person closed the passkey's window")
 	for _, test := range []struct {
 		name string
 		// how the person answers, on the world whose enclave it is
-		answers func(world *testKeeperWorld, saver *testHarnessSaver)
-		app     bool
+		answers func(world *testKeeperWorld) (*bridge.Signed, error)
 		err     error
-		asked   int
 	}{
-		{name: "yes", asked: 1},
-		{name: "an app asked them itself", app: true},
-		{name: "closed", err: ErrSidecarActPresence, asked: 1, answers: func(world *testKeeperWorld, saver *testHarnessSaver) {
-			saver.answer = func(message []byte) (*bridge.WebAuthnEvidence, error) { return nil, closed }
+		{name: "yes"},
+		{name: "closed", err: closed, answers: func(world *testKeeperWorld) (*bridge.Signed, error) { return nil, closed }},
+		{name: "no answer", err: ErrSidecarGateDenied, answers: func(world *testKeeperWorld) (*bridge.Signed, error) { return nil, nil }},
+		{name: "named otherwise meanwhile", err: ErrEnclaveSettingsConflict, answers: func(world *testKeeperWorld) (*bridge.Signed, error) {
+			world.changeFile(t, func(file *EnclaveSettingsFile) { file.Name = "another-name" })
+			return &bridge.Signed{}, nil
 		}},
-		{name: "a browser without a key", err: ErrSidecarActPresence, answers: func(world *testKeeperWorld, saver *testHarnessSaver) { saver.key = nil }},
-		{name: "named otherwise meanwhile", err: ErrEnclaveSettingsConflict, asked: 1, answers: func(world *testKeeperWorld, saver *testHarnessSaver) {
-			saver.open = func(ctx context.Context) {
-				world.changeFile(t, func(file *EnclaveSettingsFile) { file.Name = "another-name" })
-			}
-		}},
-		{name: "let in meanwhile", err: ErrEnclaveSettingsConflict, asked: 1, answers: func(world *testKeeperWorld, saver *testHarnessSaver) {
-			saver.open = func(ctx context.Context) {
-				world.changeFile(t, func(file *EnclaveSettingsFile) {
-					guestId := testConfigId("a guest that got in")
-					file.Incarnations[0].SidecarId, file.Incarnations[0].Step = &guestId, EnclaveStepRunning
-				})
-			}
+		{name: "let in meanwhile", err: ErrEnclaveSettingsConflict, answers: func(world *testKeeperWorld) (*bridge.Signed, error) {
+			world.changeFile(t, func(file *EnclaveSettingsFile) {
+				guestId := testConfigId("a guest that got in")
+				file.Incarnations[0].SidecarId, file.Incarnations[0].Step = &guestId, EnclaveStepRunning
+			})
+			return &bridge.Signed{}, nil
 		}},
 	} {
 		world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
 		world.changeFile(t, func(file *EnclaveSettingsFile) {
 			file.Incarnations[0].SidecarId, file.Incarnations[0].Step = nil, EnclaveStepCreate
 		})
-		browser, _, saver := newTestHarnessSaver(t, `{"version":1}`)
-		if test.app {
-			browser.core.SetHarnessSavePresence(nil)
-		}
-		if test.answers != nil {
-			test.answers(world, saver)
-		}
-		ended := []uint64{}
-		lifecycle := &EnclaveLifecycle{Store: world.keeper.Store, Keeper: world.keeper, Sidecar: browser.core,
-			unplacedEnd: func(ctx context.Context, enclaveId Id, state *EnclaveProvisionState) error {
-				ended = append(ended, state.Incarnation)
-				return nil
-			}}
 		before := world.file(t)
-		err := lifecycle.dropUnplaced(t.Context(), EnclaveLifecycleReview{
-			Target: EnclaveLifecycleTarget{EnclaveId: world.enclaveId, Incarnation: before.Incarnations[0].Incarnation}, Name: before.Name, Remove: true})
-		if !errors.Is(err, test.err) || errors.Is(err, ErrSidecarActPresence) != errors.Is(err, ErrSidecarGateDenied) || len(saver.asked) != test.asked {
-			t.Fatalf("%s: %v, asked for %v", test.name, err, saver.asked)
+		device := newSidecarBase(nil, cheapKeychainSettings())
+		key := sha256.Sum256([]byte("the deletion's use"))
+		gate := &testEnclaveRemovalGate{effectKey: key[:]}
+		t.Cleanup(device.InstallGate(gate))
+		status, asked, ended := EnclaveRemovalStatus{Known: true, Revoked: true, CardsRetired: true}, 0, []uint64{}
+		lifecycle := &EnclaveLifecycle{Store: world.keeper.Store, Keeper: world.keeper, Sidecar: device,
+			DecideRemoval: func(ctx context.Context, canonical []byte) (*bridge.Signed, error) {
+				asked++
+				stored, err := ParseStoredCanonicalAction(canonical)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if fields := stored.Action.GetEnclave(); fields.GetName() != before.Name || !slices.Equal(stored.Action.GetSubject(), world.enclaveId.Bytes()) {
+					t.Errorf("%s: asked for %v", test.name, stored.Action)
+				}
+				gate.canonical = slices.Clone(canonical)
+				if test.answers == nil {
+					return &bridge.Signed{}, nil
+				}
+				return test.answers(world)
+			},
+			Status: func(context.Context, EnclaveLifecycleTarget) (EnclaveRemovalStatus, error) { return status, nil },
+			Revoke: func(context.Context, EnclaveLifecycleTarget, []byte) error {
+				t.Errorf("%s: revoked an enclave that nothing was admitted to", test.name)
+				return nil
+			},
+			Destroy: func(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
+				ended, status.VmGone = append(ended, target.Incarnation), true
+				return nil
+			},
+			Retire: func(context.Context, EnclaveLifecycleTarget, []byte) error { return nil },
+		}
+		unregister, err := lifecycle.RegisterRemoval()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(unregister)
+		review, err := lifecycle.ReviewChange(t.Context(), world.enclaveId, true)
+		if err != nil {
+			t.Fatal(test.name, err)
+		}
+		err = lifecycle.ConfirmChange(t.Context(), *review, SidecarActConfirmed)
+		if !errors.Is(err, test.err) || asked != 1 {
+			t.Fatalf("%s: %v, asked %d times", test.name, err, asked)
 		}
 		if deleted := world.file(t) == nil; deleted != (test.err == nil) || len(ended) != 0 != deleted {
 			t.Errorf("%s: deleted %t, and %d machines ended", test.name, deleted, len(ended))
-		}
-		if test.asked != 0 && (saver.asked[0] != HarnessSaveEnclaveDelete ||
-			!slices.Equal(testFactTexts(saver.facts[0]), []string{"act: kind_enclave_delete", "enclave: " + before.Name})) {
-			t.Errorf("%s: asked for %v, saying %q", test.name, saver.asked, testFactTexts(saver.facts[0]))
 		}
 	}
 }

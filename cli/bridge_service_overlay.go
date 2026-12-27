@@ -1,102 +1,144 @@
-// The daemon's way to its network's private names for connected services and calendar links (DESIGN-COMPUTE §25.8's
-// exception, Q-MAILCAL-10; sidecar.ServiceEgressOverlay): the names the bridge's own zone answers, §12.9's, and a dial
-// through the network's bridge as any of this device's own flows, so the ACL holds it. An address no route of the
-// bridge carries is refused before a packet leaves, so none is dialed through the machine's own network.
+// The daemon's way to its network's private names for what a person connects by hand: a service of their own at home,
+// and a calendar served there (DESIGN-COMPUTE §25.8's exception, §23.7's Names and addresses; Q-MAILCAL-10). It is the
+// sidecar.ServiceEgressOverlay each network's Sidecar takes with the network's bridge and gives back with it:
+//
+//	name     one under the zones the network's private names answer under (§12.9), known or not, so a name of the
+//	         network that no device holds is never asked of a public resolver. A name the network publishes there is
+//	         none: it is reached as any public host
+//	address  what the bridge's local zone answers now, and whether a sidecar of this network holds it, which a share's
+//	         host does not: each one is spoken to over a flow Required mode encrypts end to end and may speak plain http
+//	         (§23.7's Scheme and ports)
+//	dial     the bridge's, as a forward's: over `ur tun` while it carries the network, else over the userspace stack, so
+//	         the ACL holds it as any of this device's own flows. Only to an address the bridge routes, before the dial and
+//	         once it is open, so nothing meant for the overlay leaves by the device's own network
 
 package cli
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 )
 
-// What a private name that the bridge does not reach now answers.
-var errUrServiceOverlayUnreachable = errors.New("the network's bridge reaches no such private name")
+// A private name, or an address of one, the bridge reaches no device at now.
+var errUrServiceOverlayUnreached = errors.New("the network's bridge reaches no device there")
 
-// The DNS type of an address record, which the zone answers with the overlay address.
-const urServiceOverlayQtypeA = 1
-
-// One network's overlay for connected services. Safe for concurrent use.
+// See the file's comment. Safe for concurrent use.
 type urServiceOverlay struct {
-	// The names in force, nil before a state.
-	zone func() connect.LocalZone
-	// The sidecar that holds an overlay address, an error for none of the network.
+	// The zones the network's private names answer under now (Sidecar.PrivateNameZones).
+	zones func() []string
+	// The labels right under those zones that the network publishes (sidecar.BridgeNameZones.PublishedNames), nil for
+	// none.
+	published func() []string
+	// The bridge's zone of the state in force, nil before one (device.Bridge.LocalZone).
+	localZone func() connect.LocalZone
+	// The sidecar that holds an overlay address, an error for none of the network; nil says none of each.
 	resolve func(ctx context.Context, address string) (sidecar.Id, error)
-	dial    func(ctx context.Context, address netip.AddrPort) (net.Conn, error)
+	// What the bridge routes now (device.Bridge.Routes).
+	routes func() []netip.Prefix
+	dial   func(ctx context.Context, address netip.AddrPort) (net.Conn, error)
 }
 
 var _ sidecar.ServiceEgressOverlay = (*urServiceOverlay)(nil)
 
-// Whether the network's zone in force owns host. Another host under the same zone is a published one, reached as any
-// public host.
+// See sidecar.ServiceEgressOverlay.
 func (self *urServiceOverlay) PrivateName(host string) bool {
-	zone := self.zone()
-	if zone == nil {
+	label, under := "", false
+	for _, zone := range self.zones() {
+		if zone == "" {
+			continue
+		}
+		if label, under = strings.CutSuffix(host, "."+strings.ToLower(zone)); under {
+			break
+		}
+	}
+	if !under {
 		return false
 	}
-	_, _, owned := zone.Answer(host, urServiceOverlayQtypeA)
-	return owned
+	if zone := self.localZone(); zone != nil {
+		if _, _, owned := zone.Answer(host, uint16(dnsmessage.TypeA)); owned {
+			return true
+		}
+	}
+	return self.published == nil || !slices.Contains(self.published(), label)
 }
 
-// The address the zone answers, and whether a sidecar of this network holds it: a share's host is none.
+// See sidecar.ServiceEgressOverlay.
 func (self *urServiceOverlay) Resolve(ctx context.Context, host string) (netip.Addr, bool, error) {
-	zone := self.zone()
+	if err := ctx.Err(); err != nil {
+		return netip.Addr{}, false, err
+	}
+	zone := self.localZone()
 	if zone == nil {
-		return netip.Addr{}, false, errUrServiceOverlayUnreachable
+		return netip.Addr{}, false, fmt.Errorf("%w: it has read no state of the network yet", errUrServiceOverlayUnreached)
 	}
-	addrs, _, owned := zone.Answer(host, urServiceOverlayQtypeA)
+	addrs, _, owned := zone.Answer(host, uint16(dnsmessage.TypeA))
 	if !owned || len(addrs) == 0 {
-		return netip.Addr{}, false, errUrServiceOverlayUnreachable
+		return netip.Addr{}, false, fmt.Errorf("%w: its zone answers no address for the name", errUrServiceOverlayUnreached)
 	}
-	address := addrs[0]
 	if self.resolve == nil {
-		return address, false, nil
+		return addrs[0], false, nil
 	}
-	_, err := self.resolve(ctx, address.String())
-	return address, err == nil, nil
+	_, err := self.resolve(ctx, addrs[0].String())
+	return addrs[0], err == nil, nil
 }
 
-// A TCP connection through the network's bridge.
+// Whether the bridge routes address now.
+func (self *urServiceOverlay) routed(address netip.Addr) bool {
+	return slices.ContainsFunc(self.routes(), func(route netip.Prefix) bool { return route.Contains(address.Unmap()) })
+}
+
+// See sidecar.ServiceEgressOverlay.
 func (self *urServiceOverlay) Dial(ctx context.Context, address netip.AddrPort) (net.Conn, error) {
-	return self.dial(ctx, address)
-}
-
-// Dials an overlay address of this network, over ur tun while it is up and the userspace stack otherwise
-// (DialForward). The route must stand before the dial and after it.
-func (self *urBridgeBackend) DialPrivate(ctx context.Context, networkId sidecar.Id, address netip.AddrPort) (net.Conn, error) {
-	routed := func() bool {
-		return self.network != nil && self.network.networkId == networkId && self.network.bridge != nil &&
-			slices.ContainsFunc(self.network.bridge.Routes(), func(route netip.Prefix) bool { return route.Contains(address.Addr()) })
+	if !self.routed(address.Addr()) {
+		return nil, fmt.Errorf("%w: it routes no such address", errUrServiceOverlayUnreached)
 	}
-	if !routed() {
-		return nil, errUrServiceOverlayUnreachable
-	}
-	conn, err := self.DialForward(ctx, "tcp", address)
+	conn, err := self.dial(ctx, address)
 	if err != nil {
 		return nil, err
 	}
-	if !routed() || ctx.Err() != nil {
+	if !self.routed(address.Addr()) || ctx.Err() != nil {
 		conn.Close()
-		return nil, errUrServiceOverlayUnreachable
+		return nil, fmt.Errorf("%w: its route went as the connection opened", errUrServiceOverlayUnreached)
 	}
 	return conn, nil
 }
 
-// Gives running's connected services and calendar links the network's private names for as long as its bridge stands.
-// The answer takes them away.
-func (self *urBridgeBuildArgs) installServiceOverlay(running *sidecar.Sidecar, network *urBridgeNetwork, zone func() connect.LocalZone) (func(), error) {
+// Dials an overlay address of networkId, over ur tun while it is up and the userspace stack otherwise (DialForward),
+// for the network of this backend alone and only where its bridge routes the address.
+func (self *urBridgeBackend) DialPrivate(ctx context.Context, networkId sidecar.Id, address netip.AddrPort) (net.Conn, error) {
+	if self.network == nil || self.network.networkId != networkId || self.network.bridge == nil {
+		return nil, errUrServiceOverlayUnreached
+	}
+	return (&urServiceOverlay{
+		routes: self.network.bridge.Routes,
+		dial: func(ctx context.Context, address netip.AddrPort) (net.Conn, error) {
+			return self.DialForward(ctx, "tcp", address)
+		},
+	}).Dial(ctx, address)
+}
+
+// Gives running the way to its network's private names over wire's bridge; the answer takes it back. Nothing where the
+// daemon dials over no bridge.
+func (self *urBridgeBuildArgs) installServiceOverlay(running *sidecar.Sidecar, network *urBridgeNetwork, wire *urBridgeWire) (func(), error) {
 	if self.DaemonBridges == nil {
 		return func() {}, nil
 	}
 	overlay := &urServiceOverlay{
-		zone: zone,
+		zones:     running.PrivateNameZones,
+		published: wire.publishedNames,
+		localZone: wire.bridge.LocalZone,
+		routes:    wire.bridge.Routes,
 		dial: func(ctx context.Context, address netip.AddrPort) (net.Conn, error) {
 			return self.DaemonBridges().DialPrivate(ctx, running, network.networkId, address)
 		},

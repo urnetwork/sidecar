@@ -6,12 +6,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 
 	standardAcme "golang.org/x/crypto/acme"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // No CA directory is configured for custom-domain accounts, so nothing reaches a CA.
@@ -52,7 +52,7 @@ func NewDesktop(ctx context.Context, running *sidecar.Sidecar, evs *sidecar.EvsC
 	if records != nil {
 		resolves = &recordResolver{TlsCustomResolver: resolves, records: records}
 	}
-	deps, repos, err := running.TlsCustomOrdererDeps(ctx, acme, resolves, &repoFiles{client: evs, settings: settings})
+	deps, repos, err := running.TlsCustomOrdererDeps(ctx, acme, resolves, newRepoFiles(evs, settings))
 	if err != nil {
 		return nil, err
 	}
@@ -63,23 +63,29 @@ func NewDesktop(ctx context.Context, running *sidecar.Sidecar, evs *sidecar.EvsC
 	return &Desktop{Orderer: orderer, Repos: repos, Acme: acme, running: running, evs: evs}, nil
 }
 
-// This member's own secret repo, where a new account's key goes (17.2.13 step 1), made where they have none, which
-// confirmed says a person agreed to.
+// This member's secret repo of account key files, where a new account's key goes (17.2.13 step 1), made where they have
+// none, which confirmed says a person agreed to.
 func (self *Desktop) SecretRepo(ctx context.Context, confirmed bool) (secret *sidecar.TlsCustomSecretRepo, created bool, err error) {
-	secret = self.running.TlsCustomSecretRepo()
+	secret, err = self.running.TlsCustomSecretRepo(ctx)
+	if err != nil {
+		return nil, false, err
+	}
 	if secret == nil || secret.MemberId == (sidecar.Id{}) {
 		return nil, false, ErrNoMember
 	}
 	if secret.RepoId != (sidecar.Id{}) {
 		return secret, false, nil
 	}
-	memberId := secret.MemberId
-	repo, err := self.evs.CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: &memberId, Confirmed: confirmed})
-	if err != nil {
+	if secret.RepoId, err = self.running.CreateTlsCustomSecretRepo(ctx, self.evs, secret.MemberId, confirmed); err != nil {
 		return nil, false, err
 	}
-	secret.RepoId = repo.RepoId()
 	return secret, true, nil
+}
+
+// The key repos of a key change that the person confirmed: where the key's owner left the network, this device's member
+// becomes the next owner of the key and files the shares its other holders read it by (17.2.13 R2).
+func (self *Desktop) ConfirmedRepos() (sidecar.TlsCustomKeyRepos, error) {
+	return self.running.TlsCustomConfirmedKeyRepos(self.evs)
 }
 
 // One public resolver's answer for name, canonical, and qType, a sidecar.DnsWatchType value.
@@ -113,13 +119,27 @@ func (self *recordResolver) LookupRecords(ctx context.Context, name string, qTyp
 }
 
 // The key files of the network's secret repos through its evs client (17.2.3): a read of the main ref's newest
-// version, at most KeyFileMaxByteCount, and a write that returns once its push committed.
+// version, at most KeyFileMaxByteCount, and a write that returns once its push committed. Neither waits for a store
+// whose holder is away: this desktop's local copy is what it orders with meanwhile.
 type repoFiles struct {
-	client   *sidecar.EvsClient
+	repo     func(repoId sidecar.Id) keyFileRepo
 	settings *sidecar.TlsCustomSettings
 }
 
 var _ sidecar.TlsCustomRepoFiles = (*repoFiles)(nil)
+
+// What the key files need of a repo, as *sidecar.EvsRepo has it.
+type keyFileRepo interface {
+	ReadHead(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error)
+	Write(ctx context.Context, args *sidecar.EvsWriteArgs) (*sidecar.EvsWriteResult, error)
+}
+
+func newRepoFiles(client *sidecar.EvsClient, settings *sidecar.TlsCustomSettings) *repoFiles {
+	return &repoFiles{
+		repo:     func(repoId sidecar.Id) keyFileRepo { return client.Repo(repoId) },
+		settings: settings,
+	}
+}
 
 // A buffer that refuses past limit bytes.
 type boundedBuffer struct {
@@ -137,22 +157,48 @@ func (self *boundedBuffer) Write(data []byte) (int, error) {
 // A key file past its bound.
 var errKeyFileSize = errors.New("a key file past its bound")
 
-// See sidecar.TlsCustomRepoFiles: any failure to read, an absent file and one past its bound alike, is a key file this
-// desktop cannot read.
+// See sidecar.TlsCustomRepoFiles: any failure to read, a file past its bound alike, is a key file this desktop cannot
+// read, and only a read that found none at the path is an absent one.
 func (self *repoFiles) ReadKeyFile(ctx context.Context, repoId sidecar.Id, domain string) ([]byte, error) {
 	buffer := &boundedBuffer{limit: self.settings.KeyFileMaxByteCount}
-	if _, err := self.client.Repo(repoId).ReadHead(ctx, &sidecar.EvsReadArgs{Path: sidecar.TlsCustomKeyFilePath(domain), Fresh: true}, buffer); err != nil {
-		// nothing of the read's error, which may name the path, goes on (I-13)
-		return nil, sidecar.ErrTlsCustomKeyUnavailable
+	if _, err := self.repo(repoId).ReadHead(ctx, &sidecar.EvsReadArgs{Path: sidecar.TlsCustomKeyFilePath(domain), Fresh: true, NoWait: true}, buffer); err != nil {
+		return nil, keyFileUnread(err)
 	}
 	return buffer.Bytes(), nil
 }
 
+// What a read of a key file that failed with err answers. Nothing of err, which may name the path, goes on (I-13).
+func keyFileUnread(err error) error {
+	if errors.Is(err, sidecar.ErrEvsPathAbsent) || errors.Is(err, sidecar.ErrEvsErased) {
+		return sidecar.ErrTlsCustomKeyFileAbsent
+	}
+	return sidecar.ErrTlsCustomKeyUnavailable
+}
+
+// See sidecar.TlsCustomRepoFiles. The path is read first: a write to a store whose holder is away would wait in this
+// device's queue, one more at each try, and be delivered long after the change it was made for.
 func (self *repoFiles) WriteKeyFile(ctx context.Context, repoId sidecar.Id, domain string, data []byte) error {
-	_, err := self.client.Repo(repoId).Write(ctx, &sidecar.EvsWriteArgs{
+	if _, err := self.ReadKeyFile(ctx, repoId, domain); err != nil && !errors.Is(err, sidecar.ErrTlsCustomKeyFileAbsent) {
+		return err
+	}
+	return keyFileWritten(self.repo(repoId).Write(ctx, &sidecar.EvsWriteArgs{
 		Path:    sidecar.TlsCustomKeyFilePath(domain),
 		Content: bytes.NewReader(data),
 		Size:    int64(len(data)),
-	})
-	return err
+	}))
 }
+
+// What a write of a key file came to. One that waits in this device's queue while its store's holder is away has not
+// committed: the CA would be asked to require a key that no other holder can read yet (17.2.13).
+func keyFileWritten(result *sidecar.EvsWriteResult, err error) error {
+	if err != nil {
+		return err
+	}
+	if result == nil || result.Queued != nil {
+		return errKeyFileQueued
+	}
+	return nil
+}
+
+// A key file that waits for its store.
+var errKeyFileQueued = errors.New("the key file waits on this computer for the store that holds your secret repo: try again once that store is back")

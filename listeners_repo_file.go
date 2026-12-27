@@ -37,8 +37,12 @@ var (
 	// No verified state to judge the listeners repo at, or the network's listeners feature is not on there, before which
 	// no reader takes its RepoCreate.
 	ErrListenersRepoNoState = errors.New("listeners repo: no verified state with the listeners feature on")
+	// The log names the repo and this device has been given no key of it yet, as before its filer has formed the first.
+	ErrListenersRepoNoKey = errors.New("listeners repo: this device holds no key of it yet")
 	// This device is no config writer, which alone files the listeners repo (DESIGN-COMPUTE §26.6).
 	ErrListenersRepoNotWriter = errors.New("listeners repo: only a config writer files the listeners repo")
+	// The network's rows give this device no write of the listeners repo, as a read-only one's or one that left.
+	ErrListenersRepoNoRight = errors.New("listeners repo: this device may not write its list")
 	// No statement poster or repo creator is wired, so nothing is filed.
 	ErrListenersRepoUnwired = errors.New("listeners repo: no statement poster or repo creator")
 )
@@ -170,4 +174,35 @@ func listenersRepoCreatedBy(repo *protocol.AclRepo, sidecarId Id) bool {
 		}
 	}
 	return false
+}
+
+// A walk of a listeners repo for a caller that judges every listed path by its name and reads each file by its named
+// slot (ReadHead), the merge and the viewer: List past the kind's refusal of a generic view
+// (EvsRepo.checkListenersGenericView), which guards a caller that would take a listed entry as a verified slot, and
+// still waiting for signed config to name the repo's kind.
+func (self *EvsRepo) listenersSlotList(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if _, err := self.listenersRepoState(); err != nil {
+		return nil, err
+	}
+	return self.list(ctx, args)
+}
+
+// The history of one named slot on main, which a same-id extension and the viewer read for a removal: History past the
+// kind's refusal of a generic view, for a canonical slot on main alone in a listeners repo, as ReadHead reads one
+// (EvsRepo.checkListenersRepoRead).
+func (self *EvsRepo) listenersSlotHistory(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	view, err := self.listenersRepoState()
+	if err != nil {
+		return nil, err
+	}
+	if view != nil {
+		refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
+		if err != nil {
+			return nil, err
+		}
+		if err := self.checkListenersRepoRead(ctx, refId, args); err != nil {
+			return nil, err
+		}
+	}
+	return self.history(ctx, args)
 }

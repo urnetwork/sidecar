@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !sidecar_page
 
 // rev/'s object and RevocationChecker (TEAM-M1-07). T1: the payload's bytes, its key, and every doubt a
 // reader refuses. T2, on FakeBlobs and a fake clock: a removed client's token refused once the 5 s cache

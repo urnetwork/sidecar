@@ -31,6 +31,7 @@ func DaemonRgMethod() *DaemonMethod {
 			return nil, ErrRedactionListUnavailable
 		}
 		access.Redactor = spool.Redactor()
+		access.Apart = true
 		if call.Hello != nil && call.Hello.PeerPid > 0 {
 			pid := int(call.Hello.PeerPid)
 			access.Taint = func(ctx context.Context) error { return call.Sidecar.TaintAncestorRuns(ctx, pid) }

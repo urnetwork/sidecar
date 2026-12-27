@@ -64,10 +64,16 @@ var testCloudEnvironmentReaders = []string{
 	// ur jj setup, which passes its whole environment on to the person's jj and compares its PATH, reading no other
 	// variable. testCloudJjInheritors holds who may leave it to do so.
 	"evs_local_jj.go",
+	// the same shim of a private command (HUMAN-5; DESIGN-COMPUTE 37.16), whose values come on descriptors instead
+	"enclave_container_private_linux.go",
+	// a test binary's stand-in for the agents' container, which reads PATH alone for the commands it starts
+	"harness_container_process_testhooks.go",
 	"identity_host_stores.go",
 	// the ur-engine helper's main, which reads what to confine itself to, three directories, and passes its whole
 	// environment on to its exec into the confined image (INFER-M11-05)
 	"infer_engine_helper_main.go",
+	// a test binary serving as ur-engine, which confines itself by the same three directories and exec
+	"infer_engine_testhooks.go",
 	"mcp/restore_point.go",
 	// ProgramEnvironment, the environment for git and the person's other programs less what an AppImage put there. Who
 	// calls it is in this list too.

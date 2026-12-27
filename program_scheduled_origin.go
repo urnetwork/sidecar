@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,16 +34,22 @@ type programScheduledRun struct {
 	schedule          Id
 	root              Id
 	models            map[string]string
-	disclosures       map[string]ProgramStandingAgent
-	reviewers         map[string]ProgramStandingReviewer
-	reviewGoal        string
-	reviewTasks       map[string]string
-	reviewWorkers     []string
-	manifest          ProgramSha256
-	version           Id
-	tools             []string
-	runNanoUsd        uint64
-	monthNanoUsd      uint64
+	// Whether models also names an evaluation's drafting model, which is no agent of the approval's (§41.19).
+	drafts bool
+	// The model each agent may move to when its checks keep failing, by agent (§31.9).
+	fallbacks     map[string]ProgramStandingFallback
+	disclosures   map[string]ProgramStandingAgent
+	reviewers     map[string]ProgramStandingReviewer
+	reviewGoal    string
+	reviewTasks   map[string]string
+	reviewWorkers []string
+	manifest      ProgramSha256
+	version       Id
+	tools         []string
+	runNanoUsd    uint64
+	monthNanoUsd  uint64
+	// What a person's yes to an evaluation's one request raised the run's cap to (kind 21), 0 for none.
+	raisedNanoUsd atomic.Uint64
 }
 
 // Copy the checked terms before invoking the host. An approval by itself
@@ -54,6 +61,7 @@ func (self *ProgramScheduledStart) origin() *programScheduledRun {
 		models: map[string]string{}, disclosures: map[string]ProgramStandingAgent{}, manifest: approval.Schedule.ManifestSha256,
 		tools: slices.Clone(approval.Tools), fetchHosts: slices.Clone(approval.Scope.FetchHosts), gitRepositories: slices.Clone(approval.Scope.GitRepositories), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
 	run.reviewers = map[string]ProgramStandingReviewer{}
+	run.fallbacks = map[string]ProgramStandingFallback{}
 	run.reviewTasks = map[string]string{}
 	run.threads.grants = slices.Clone(approval.Scope.FinishThreads)
 	if self.Version != nil {
@@ -68,12 +76,38 @@ func (self *ProgramScheduledStart) origin() *programScheduledRun {
 	for _, agent := range approval.Agents {
 		run.models[agent.Name] = agent.Model
 		run.reviewers[agent.Name] = agent.Reviewer
+		if agent.Fallback.Model != "" {
+			run.fallbacks[agent.Name] = agent.Fallback
+		}
 		run.reviewWorkers = append(run.reviewWorkers, agent.Model)
 		if agent.Label == string(ComputeLabelNone) {
 			run.disclosures[agent.Name] = *agent
 		}
 	}
+	if card := approval.Template; card != nil && card.Drafts != nil && run.models[templateDraftAgent] == "" {
+		// the drafting model the same approval names, for the evaluation's own sessions (§41.19)
+		run.models[templateDraftAgent], run.drafts = card.Drafts.Model, true
+		if card.Drafts.Label == string(ComputeLabelNone) {
+			run.disclosures[templateDraftAgent] = ProgramStandingAgent{Name: templateDraftAgent, Model: card.Drafts.Model, Label: card.Drafts.Label,
+				DisclosureId: card.Drafts.DisclosureId, DisclosureVersion: card.Drafts.DisclosureVersion}
+		}
+	}
 	return run
+}
+
+// The run's cap: the approval's, or what the person raised it to since.
+func (self *programScheduledRun) runCap() uint64 {
+	return max(self.runNanoUsd, self.raisedNanoUsd.Load())
+}
+
+// Takes a raise of the run the person approved. The schedule's month still holds every call.
+func (self *programScheduledRun) raiseRun(capNanoUsd uint64) {
+	for {
+		held := self.raisedNanoUsd.Load()
+		if capNanoUsd <= held || self.raisedNanoUsd.CompareAndSwap(held, capNanoUsd) {
+			return
+		}
+	}
 }
 
 // The run's internal context survives the handoff from a terminal callback
@@ -83,6 +117,20 @@ func (self *programScheduledRun) bind(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, approvalScheduleContextKey{}, self)
+}
+
+// Whether the run has a model for each of agents, an approval's, and for nothing else but the evaluation's drafts.
+func (self *programScheduledRun) namesAgents(agents []*ProgramStandingAgent) bool {
+	count := len(self.models)
+	if self.drafts {
+		count--
+	}
+	return 0 < count && count == len(agents)
+}
+
+// Whether the approval names model for the agent: its own, or the fallback it moves to.
+func (self *programScheduledRun) covers(name string, model string) bool {
+	return model != "" && (self.models[name] == model || self.fallbacks[name].Model == model)
 }
 
 // The selected model is bound inside the checked launch path. It is
@@ -105,10 +153,14 @@ func (self *programScheduledRun) modelDisclosure(model string) (ProgramStandingA
 	var result ProgramStandingAgent
 	found := false
 	for name, selected := range self.models {
-		if selected != model {
-			continue
-		}
 		approved, ok := self.disclosures[name]
+		if fallback := self.fallbacks[name]; selected != model {
+			if fallback.Model != model {
+				continue
+			}
+			approved, ok = ProgramStandingAgent{Name: name, Model: model, Label: fallback.Label,
+				DisclosureId: fallback.DisclosureId, DisclosureVersion: fallback.DisclosureVersion}, true
+		}
 		if !ok || approved.Name != name || approved.Model != model || approved.Label != string(ComputeLabelNone) ||
 			found && (result.DisclosureId != approved.DisclosureId || result.DisclosureVersion != approved.DisclosureVersion) {
 			return ProgramStandingAgent{}, false
@@ -202,12 +254,12 @@ func (self *programScheduledRun) budgets(chain []*ComputeBudget) []*ComputeBudge
 	found := false
 	for _, budget := range chain {
 		if budget.Name == ComputeBudgetNameRun && budget.SubjectId == self.root && budget.Period == ComputeBudgetPeriodRun {
-			budget.CapNanoUsd = min(budget.CapNanoUsd, self.runNanoUsd)
+			budget.CapNanoUsd = min(budget.CapNanoUsd, self.runCap())
 			found = true
 		}
 	}
 	if !found {
-		chain = append(chain, &ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: self.root, Period: ComputeBudgetPeriodRun, CapNanoUsd: self.runNanoUsd, DeviceCounts: true})
+		chain = append(chain, &ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: self.root, Period: ComputeBudgetPeriodRun, CapNanoUsd: self.runCap(), DeviceCounts: true})
 	}
 	return append(chain, &ComputeBudget{Name: "schedule", SubjectId: self.schedule, Period: ComputeBudgetPeriodMonth, CapNanoUsd: self.monthNanoUsd, DeviceCounts: true})
 }

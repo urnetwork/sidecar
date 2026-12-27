@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -30,8 +31,17 @@ func (self *sshCommandStreams) wait(ctx context.Context, op *sshOperation, proce
 	job := newHarnessEnclaveProcess(self.settings)
 	go job.own(process, self.clock)
 	result, err := job.wait(ctx, self.clock, time.Duration(op.timeout)*time.Second, self.settings.BashStopTimeout)
-	if err != nil || result == nil || process.Kill() != nil || !self.current() {
-		return 0, ErrSshCommandRefused
+	if err != nil {
+		return 0, fmt.Errorf("%w: its end was not seen: %w", ErrSshCommandRefused, err)
+	}
+	if result == nil {
+		return 0, sshCommandRefusal("its end was not seen")
+	}
+	if err := process.Kill(); err != nil {
+		return 0, fmt.Errorf("%w: what it left running: %w", ErrSshCommandRefused, err)
+	}
+	if !self.current() {
+		return 0, sshCommandRefusal("the caller was no longer current at its end")
 	}
 	if result.timedOut {
 		if !job.completion.stopped {

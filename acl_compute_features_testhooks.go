@@ -40,3 +40,28 @@ func AddAuthFeaturesImplementedForTest(features AuthFeature) (restore func()) {
 		})
 	}
 }
+
+// Takes features from this build's implemented set until the answered restore runs, as a release from before them has
+// it: what this process starts meanwhile, a device or a service, holds the network's bases to the smaller set and keeps
+// doing so after the restore, until it starts again. The set is the process's, as AddAuthFeaturesImplementedForTest's
+// is, and the two never overlap.
+func RemoveAuthFeaturesImplementedForTest(features AuthFeature) (restore func()) {
+	saved := authFeatureRegistrations
+	// the ones taken stay behind the end of the new set, so a reader that began on the old one reads no other memory
+	registrations := make([]*authFeatureRegistration, 0, len(saved))
+	taken := []*authFeatureRegistration{}
+	for _, registration := range saved {
+		if features&registration.feature != 0 {
+			taken = append(taken, registration)
+			continue
+		}
+		registrations = append(registrations, registration)
+	}
+	authFeatureRegistrations = append(registrations, taken...)[:len(registrations)]
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			authFeatureRegistrations = saved
+		})
+	}
+}

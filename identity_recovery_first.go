@@ -47,8 +47,7 @@ type SidecarAuthorityStarter interface {
 
 // An authority that says when an entry was made. Optional beside SidecarAuthority: without it nothing is known of it.
 type SidecarAuthorityTimes interface {
-	// The time of entry n, false for one that this device no longer holds, and while the log is being read: whoever asks for
-	// this doesn't wait, and asks again.
+	// The time of entry n, false for one that this device no longer holds. It waits for no follow.
 	EntryTimeAtOnce(n uint64) (time.Time, bool)
 }
 
@@ -64,11 +63,7 @@ func (self *ConfigAuthority) Starter() (Id, bool) {
 
 // See SidecarAuthorityTimes.
 func (self *ConfigAuthority) EntryTimeAtOnce(n uint64) (time.Time, bool) {
-	if !self.client.followLock.TryLock() {
-		return time.Time{}, false
-	}
-	defer self.client.followLock.Unlock()
-	return self.entryTimeWithLock(n)
+	return self.EntryTime(n)
 }
 
 var _ SidecarAuthorityStarter = (*ConfigAuthority)(nil)

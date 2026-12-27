@@ -267,6 +267,18 @@ func (self *AclFollower) Local() (*AclLocalPolicy, chan struct{}) {
 	return self.localInstalled.Get()
 }
 
+// Whether the engine's rows wait for their detail: their base names a config head this follower still reads, as after a
+// start or with a new base, and until it is installed a check of a mail address or a port finds none and refuses. The
+// channel closes at the next install. Never with no head reader, whose engine holds no detail.
+func (self *AclFollower) localPending() (bool, <-chan struct{}) {
+	_, changed := self.localInstalled.Get()
+	if self.args.Heads == nil || self.installedLocal() != nil {
+		return false, changed
+	}
+	state := self.args.Source.State()
+	return state != nil && len(state.Base().GetConfigHeadSha256()) == sha256.Size, changed
+}
+
 // The local policy installed with the engine's state, nil for none.
 func (self *AclFollower) installedLocal() *AclLocalPolicy {
 	if installed := self.args.Engine.installed.Load(); installed != nil {
@@ -412,9 +424,13 @@ func (self *AclFollower) ack(position aclAckPosition) {
 }
 
 // The head reader: reads each newly wanted config head, compiles its local policy, and installs the source's newest
-// state with it. A head that does not read or compile is asked again at the next base.
+// state with it. A head that could not be read is asked again after HeadRetryMinInterval, twice as long each time to
+// HeadRetryMaxInterval, while it is the one wanted: a device that starts asks before its store or its link answers, and
+// a quiet network has no next base to ask at. A head whose policy does not compile reads no better a second time.
 func (self *AclFollower) readHeads() {
 	read := [sha256.Size]byte{}
+	// the head the last read could not reach, and how long the next failure of it waits
+	unread, retryInterval := [sha256.Size]byte{}, self.settings.HeadRetryMinInterval
 	for {
 		wanted, changed := self.wantedHead.Get()
 		if wanted != read && wanted != ([sha256.Size]byte{}) {
@@ -422,19 +438,43 @@ func (self *AclFollower) readHeads() {
 			if err != nil {
 				return
 			}
-			wanted, _ = self.wantedHead.Get()
+			wanted, changed = self.wantedHead.Get()
 			if wanted == read || wanted == ([sha256.Size]byte{}) {
 				release()
 				continue
 			}
+			again := wanted == unread
+			if !again {
+				unread, retryInterval = [sha256.Size]byte{}, self.settings.HeadRetryMinInterval
+			}
 			read = wanted
-			if local, err := self.compileLocalHead(wanted, true); err != nil {
-				self.log.Warningf("[acl]a config head's local policy did not compile, ports stay closed for its new rules: %v", err)
-			} else {
+			local, err := self.compileLocalHead(wanted, true)
+			unavailable := errors.Is(err, ErrConfigHeadUnavailable)
+			switch {
+			case err == nil:
 				self.local.Store(local)
 				self.apply()
+			case unavailable && again:
+				if self.log.V(1).Enabled() {
+					self.log.Infof("[acl]a config head still could not be read: %v", err)
+				}
+			case unavailable:
+				self.log.Warningf("[acl]a config head could not be read, ports stay closed for its new rules until it is: %v", err)
+			default:
+				self.log.Warningf("[acl]a config head's local policy did not compile, ports stay closed for its new rules: %v", err)
 			}
 			release()
+			if !unavailable || retryInterval <= 0 {
+				continue
+			}
+			unread, read = wanted, [sha256.Size]byte{}
+			select {
+			case <-self.ctx.Done():
+				return
+			case <-changed:
+			case <-self.clock.After(retryInterval):
+			}
+			retryInterval = max(retryInterval, min(2*retryInterval, self.settings.HeadRetryMaxInterval))
 			continue
 		}
 		select {
@@ -507,6 +547,15 @@ func (self *AclFollower) Grants() *AclGrants {
 func (self *AclFollower) GrantsChanged() (uint64, chan struct{}) {
 	position, changed := self.installed.Get()
 	return position.version, changed
+}
+
+// Two channels, of which one closes at the next install that changes what a rule opens: a newer state's, or the detail of
+// the head the installed one names, which is read after the state is in force. Whoever judges a rule's ports waits on
+// both, since GrantsChanged tells of no detail.
+func (self *AclFollower) RulesChanged() (state <-chan struct{}, detail <-chan struct{}) {
+	_, state = self.installed.Get()
+	_, detail = self.localInstalled.Get()
+	return state, detail
 }
 
 // One state's rules, members and admissions as ur://acl/grants carries them: ids, actions and expiries, never a

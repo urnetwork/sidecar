@@ -208,6 +208,7 @@ func (self *evsQueue) becomeChanged(queueId Id) error {
 			self.conflicts += 1
 		}
 		record.State, record.Code, record.BaseRefused = EvsQueueConflict, evsQueueCodePathConflict, ""
+		self.dropRefusalWithLock(record.QueueId)
 		return self.writeRecord(store, record)
 	}()
 	if err == nil {
@@ -276,6 +277,7 @@ func (self *evsQueue) requeue(queueId Id, source evsCacheStoreRef) (*EvsQueued, 
 			return nil, err
 		}
 		record.State, record.Code, record.EndedMs, record.Kept, record.Failures = EvsQueueWaiting, "", 0, false, 0
+		record.SavedPaths = nil
 		record.Seq, _ = self.nextWithLock()
 		record.Source, record.HolderId, record.Holder = &source, nil, ""
 		self.noteHolderWithLock(record, nil)
@@ -284,6 +286,7 @@ func (self *evsQueue) requeue(queueId Id, source evsCacheStoreRef) (*EvsQueued, 
 			return nil, err
 		}
 		delete(self.unsettled, queueId)
+		self.dropRefusalWithLock(queueId)
 		self.countUnsettledWithLock()
 		self.refused -= 1
 		if err := store.Remove(evsQueueEndedName(queueId)); err != nil {

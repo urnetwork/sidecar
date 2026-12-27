@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +43,7 @@ func testUrPersonByJwt(name string, more map[string]any) string {
 
 type testUrPersonCall struct {
 	route  string
+	query  url.Values
 	bearer string
 	body   string
 }
@@ -61,7 +63,7 @@ func (self *testUrPersonApi) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer self.stateLock.Unlock()
 	body, _ := io.ReadAll(r.Body)
 	route := r.Method + " " + r.URL.Path
-	self.calls = append(self.calls, testUrPersonCall{route: route, bearer: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), body: string(body)})
+	self.calls = append(self.calls, testUrPersonCall{route: route, query: r.URL.Query(), bearer: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), body: string(body)})
 	if route == self.drop {
 		panic(http.ErrAbortHandler)
 	}

@@ -425,7 +425,7 @@ func TestIndexDroppedPathOfALineage(t *testing.T) {
 	written, err := indexDroppedPathOf(&EvsDropLineage{Path: "a.txt", Versions: versions, DropPath: &protocol.EvsDropPath{
 		ThroughVersion: 5, Boundary: EvsDropBoundaryWritten, Count: 3,
 	}})
-	if err != nil || written.kept != 4 || !slices.Equal(written.listed, []uint64{1, 2, 4}) || written.takes(4) || !written.takes(2) || written.takes(3) {
+	if err != nil || written.kept != 4 || !slices.Equal(written.listed, []uint64{1, 2, 4}) || written.takes(indexEntryFull, 4) || !written.takes(indexEntryFull, 2) || written.takes(indexEntryFull, 3) {
 		t.Fatalf("a written lineage: %+v, %v", written, err)
 	}
 	removed, err := indexDroppedPathOf(&EvsDropLineage{Path: "a.txt", Versions: versions[1:], DropPath: &protocol.EvsDropPath{
@@ -792,12 +792,17 @@ func testIndexDropEvsWorld(t *testing.T) (*evsTestWriter, *evsTestDropServer, *e
 		}
 		return key
 	}
+	rowOf := func(path string, keys indexKeySet) *indexRow {
+		row := testFileRow(keys)
+		row.locator = path
+		return row
+	}
 	other := evsTestId("other writer")
 	header := indexNewFileHeader(indexFileSlot, indexLinkedTables())
 	header.BucketStartDay, header.BucketDays, header.WriterSidecarId, header.Seq = 20340, 30, other.Bytes(), 1
 	slot, err := indexEncodeSlot(&indexSlot{header: header, entries: []*indexEntry{
-		{kind: indexEntryFull, key: keyOf("a.txt"), version: 1, timeSeconds: 1757400000, row: testFileRow(testIndexDropKeys(1)), keys: testIndexDropKeys(1)},
-		{kind: indexEntryFull, key: keyOf("b.txt"), version: 1, timeSeconds: 1757400000, row: testFileRow(testIndexDropKeys(100)), keys: testIndexDropKeys(100)},
+		{kind: indexEntryFull, key: keyOf("a.txt"), version: 1, timeSeconds: 1757400000, row: rowOf("a.txt", testIndexDropKeys(1)), keys: testIndexDropKeys(1)},
+		{kind: indexEntryFull, key: keyOf("b.txt"), version: 1, timeSeconds: 1757400000, row: rowOf("b.txt", testIndexDropKeys(100)), keys: testIndexDropKeys(100)},
 	}}, false, DefaultIndexFormatSettings())
 	if err != nil {
 		t.Fatal(err)
@@ -862,7 +867,7 @@ func testIndexDropEvsRewriter(t testing.TB, writer *evsTestWriter, holdsIndex bo
 		isAdmin: func(repoId Id) func(file *indexFileVersion) bool {
 			return func(*indexFileVersion) bool { return true }
 		},
-		holdsIndex: func(repoId Id, refName []byte) bool { return holdsIndex },
+		holdsIndex: func(ctx context.Context, repoId Id, refName []byte) bool { return holdsIndex },
 		format:     DefaultIndexFormatSettings(),
 		settings:   &IndexDropSettings{ChunkScanCount: 4, AttemptCount: 2},
 		log:        NewNoopLogger(),
@@ -1004,6 +1009,62 @@ func TestIndexDropHookReadsTheIndexAgainWhenItMoves(t *testing.T) {
 	}
 	if after := testIndexDropEvsSlot(t, writer, path); len(after.slot.entries) != 1 {
 		t.Fatalf("the slot holds %d entries", len(after.slot.entries))
+	}
+}
+
+// A clock that reaches the signer's bound when the test says.
+type testIndexDropSignerClock struct {
+	*evsTestClock
+	timeout time.Duration
+	reached func()
+}
+
+// Keeps the signer's bound for the test to reach.
+func (self *testIndexDropSignerClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	if timeout == self.timeout {
+		self.reached = function
+	}
+	return func() bool { return true }
+}
+
+// An index store whose signer's bound passes while it is read, as one behind a stalled link.
+type testIndexDropStalledStore struct {
+	indexRefStore
+	clock *testIndexDropSignerClock
+	reads *int
+}
+
+// Counts the read, has the bound pass and ends with ctx.
+func (self *testIndexDropStalledStore) List(ctx context.Context, refVersion uint64) (*indexListing, error) {
+	*self.reads += 1
+	self.clock.reached()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// An index that does not read within SignerTimeout holds no erasure up: the DROP goes without its rewrites, left to the
+// backfill.
+func TestIndexDropHookGoesOnWithoutAnIndexThatStalls(t *testing.T) {
+	writer, _, capture, path := testIndexDropEvsWorld(t)
+	before := testIndexDropEvsSlot(t, writer, path)
+	rewriter := testIndexDropEvsRewriter(t, writer, true)
+	rewriter.settings.SignerTimeout = 17 * time.Second
+	clock := &testIndexDropSignerClock{evsTestClock: writer.test.clock, timeout: rewriter.settings.SignerTimeout}
+	writer.test.client.clock = clock
+	reads := 0
+	rewriter.args.store = func(repo *EvsRepo, refName []byte) indexRefStore {
+		return &testIndexDropStalledStore{indexRefStore: newIndexEvsStore(repo, refName, false), clock: clock, reads: &reads}
+	}
+	t.Cleanup(rewriter.Install())
+	result := testIndexDropEvsDrop(t, writer)
+	if reads != 1 || len(result.Pushes) != 1 || result.Pushes[0].IndexRewritten {
+		t.Fatalf("the index read %d times, the DROP's pushes %+v", reads, result.Pushes)
+	}
+	if drops := capture.drops(t); len(drops) != 1 || len(drops[0].Changes) != 1 {
+		t.Fatal("a DROP carrying index changes")
+	}
+	if after := testIndexDropEvsSlot(t, writer, path); after.file.version != before.file.version {
+		t.Fatal("the slot moved with a DROP sent without rewrites")
 	}
 }
 

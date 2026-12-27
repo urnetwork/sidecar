@@ -70,6 +70,10 @@ type OauthSettings struct {
 	LabelMaxByteCount int
 	// The connections a member keeps (§25.6): at most 16, each its own secret repo.
 	ConnectionMaxCount int
+	// How long a new connection waits to hear whether the network can keep its login, before it asks the service and
+	// before it saves what the service gave: a device asks core again after each change to the network, and knows no
+	// answer until then. 10 s; zero asks once.
+	ConnectionGateWaitMax time.Duration
 	// The token entries one connection.json keeps (§25.6's tokens): at most 8, a reading past the most a definition's
 	// clients give (desktop and ios for a per_platform one, any for a per_client one), so a record a newer build
 	// widened still reads. A record with more is refused.
@@ -80,6 +84,13 @@ type OauthSettings struct {
 	ConnectionWriteRetryCount int
 	// The bound of one save, and of undoing one, which go on when the person leaves: 60 s, a reading.
 	SaveTimeout time.Duration
+	// How long a listing of the member's connections, a sign-in's before it saves among them, waits before it reads their
+	// repos again where another of the person's devices is making or deleting one of them at that moment: a quarter of a
+	// second, a repo's group forming in less.
+	ListRepoWait time.Duration
+	// How many times it waits so before the listing ends with the repo's error: 40, ten seconds in all. settings:"zero":
+	// zero waits never.
+	ListRepoWaitCount int `settings:"zero"`
 	// A strict definition's refresh attempt (§25.6, §25.7): its id of 16 random bytes; and how long another device
 	// waits for the attempt's written answer, 30 s, past which (and any grace since the attempt's time) a device that
 	// finds the attempt marks the connection rejected for a lost refresh.
@@ -88,6 +99,9 @@ type OauthSettings struct {
 	// While it waits on another device's strict attempt, a device reads the record again at least every 2 s, a
 	// reading, besides each change its repo's watch reports (CONN-M13-06).
 	StrictAttemptPollInterval time.Duration
+	// A strict token's presentation goes on without the call that asked for it, to its answer's write (oauth_present.go):
+	// at most 2 minutes, a reading, past an exit's replacements and a store that comes back. Positive.
+	StrictPresentTimeout time.Duration
 	// A rotating definition's new refresh token (Microsoft's) is written back only once the stored one is 7 days old,
 	// so an hour of refreshes shows storage no write (§25.6).
 	RotatingWriteBackAge time.Duration
@@ -110,6 +124,11 @@ type OauthSettings struct {
 	TaintedRequestBodyMaxByteCount int
 	ResponseMaxByteCount           int
 	CallTimeout                    time.Duration
+	// A branch at a git host (oauth_git.go; §43.12), each a reading, since §25.8 bounds none: a request within 5
+	// minutes, a push at most 256 MiB, and the host's branches or its answer to a push at most 16 MiB.
+	GitTimeout            time.Duration
+	GitPushMaxByteCount   int64
+	GitAnswerMaxByteCount int
 	// service_call's rates (§25.8): 30 calls a minute per agent, 5 a second per device, 300 a run, and in a tainted run
 	// 50 reads a run.
 	AgentCallMaxCount      int
@@ -132,6 +151,9 @@ type OauthSettings struct {
 	ModelBodyMaxCharacterCount int
 	// A result's JSON nested at most 256 deep, a reading; past it the body is unsupported_content.
 	ResponseMaxDepth int
+	// How many times over a credential that holds a % of its own is looked for percent-encoded in a result: 4, a
+	// reading, a URL in a URL in a URL being three. One without is found however often it was encoded.
+	ResponsePercentMaxDepth int
 	// A header of a result the model reads (§25.9's etag, last-modified, retry-after and link): at most 8 KiB, a
 	// reading; a longer one is left out. And a write's ETag, id and etag (§25.9): at most 1 KiB each, a reading, past
 	// which one is left out, so a write's result holds tokens and never text.
@@ -155,10 +177,20 @@ type OauthSettings struct {
 	// How far a connecting device's clock may stand from the log's: a connection made within a day of a device's
 	// revocation stood while the device was admitted, so it is offered for Replace.
 	ReplaceClockMargin time.Duration
+	// How long the listing of what a revoked device could read waits before it goes again where it failed, a minute,
+	// doubled up to 15 while it fails (oauth_lifecycle.go), a reading. Positive.
+	ReplaceListRetryWait    time.Duration
+	ReplaceListRetryMaxWait time.Duration
 	// The offers a device keeps: at most 256, the 16 connections a member keeps times 16 devices, each 90 days, past which
 	// what the lost device held of a rotating token has lapsed (RotatingTokenLapse).
 	ReplaceOfferMaxCount    int
 	ReplaceOfferKeepTimeout time.Duration
+
+	// How long a person's read of their connections or of the services on offer is made again while the network's log or
+	// policy moves under it, and how often (SettledConnectionRead): one that began within 5 s of the first, however long
+	// it took, a reading, past any device's follow of one statement, and 50 ms.
+	ConnectionReadMovedTimeout  time.Duration
+	ConnectionReadMovedInterval time.Duration
 
 	// The one exit a connection's calls leave by, and a calendar link's (§25.8, §23.7).
 	Egress *ServiceEgressSettings
@@ -173,6 +205,12 @@ type ServiceEgressSettings struct {
 	// An exit that does not answer within 20 s is replaced by the next, chosen by the same rule. Must be positive:
 	// NewServiceEgress refuses settings without a bound.
 	ExitAnswerTimeout time.Duration
+	// A call lasts no longer than an exit's 20 s, so what calls waited on an exit in vain counts until it answers
+	// (oauth_egress_silence.go). However long that is, the next call waits at least 10 s on it, a reading: enough for a
+	// window and a lookup, and half of the call's own 20 s, which leaves the rest for the exit after it. Must be positive.
+	ExitAnswerAgainTimeout time.Duration
+	// How long after a lookup that heard nothing from the exit it is asked again: 1 s, a reading. Must be positive.
+	ExitAskAgainInterval time.Duration
 	// The changes counted, those of the last 30 days; and past how many of them the Connected services screen offers
 	// direct: two, since each change is a new address at the next refresh, which a provider may score as a stolen
 	// token (§25.3).
@@ -244,12 +282,16 @@ func DefaultOauthSettings() *OauthSettings {
 
 		LabelMaxByteCount:         32,
 		ConnectionMaxCount:        16,
+		ConnectionGateWaitMax:     10 * time.Second,
 		ConnectionTokenMaxCount:   8,
 		ConnectionWriteRetryCount: 3,
 		SaveTimeout:               60 * time.Second,
+		ListRepoWait:              250 * time.Millisecond,
+		ListRepoWaitCount:         40,
 		RefreshAttemptIdByteCount: 16,
 		StrictAttemptWait:         30 * time.Second,
 		StrictAttemptPollInterval: 2 * time.Second,
+		StrictPresentTimeout:      2 * time.Minute,
 		RotatingWriteBackAge:      7 * 24 * time.Hour,
 		RefreshBeforeExpiry:       2 * time.Minute,
 		AccessTokenMaxAge:         time.Hour,
@@ -261,6 +303,9 @@ func DefaultOauthSettings() *OauthSettings {
 		TaintedRequestBodyMaxByteCount: 32 * 1024,
 		ResponseMaxByteCount:           4 * 1024 * 1024,
 		CallTimeout:                    20 * time.Second,
+		GitTimeout:                     5 * time.Minute,
+		GitPushMaxByteCount:            256 * 1024 * 1024,
+		GitAnswerMaxByteCount:          16 * 1024 * 1024,
 		AgentCallMaxCount:              30,
 		AgentCallWindow:                time.Minute,
 		DeviceCallMaxCount:             5,
@@ -274,6 +319,7 @@ func DefaultOauthSettings() *OauthSettings {
 		ModelBodyMaxCharacterCount:     32000,
 
 		ResponseMaxDepth:                256,
+		ResponsePercentMaxDepth:         4,
 		ResponseHeaderValueMaxByteCount: 8 * 1024,
 		WriteValueMaxByteCount:          1024,
 		EffectEntryKeepTimeout:          30 * 24 * time.Hour,
@@ -286,8 +332,13 @@ func DefaultOauthSettings() *OauthSettings {
 		RunRequestDayWindow:            24 * time.Hour,
 
 		ReplaceClockMargin:      24 * time.Hour,
+		ReplaceListRetryWait:    time.Minute,
+		ReplaceListRetryMaxWait: 15 * time.Minute,
 		ReplaceOfferMaxCount:    256,
 		ReplaceOfferKeepTimeout: 90 * 24 * time.Hour,
+
+		ConnectionReadMovedTimeout:  5 * time.Second,
+		ConnectionReadMovedInterval: 50 * time.Millisecond,
 
 		Egress: DefaultServiceEgressSettings(),
 
@@ -299,6 +350,8 @@ func DefaultOauthSettings() *OauthSettings {
 func DefaultServiceEgressSettings() *ServiceEgressSettings {
 	return &ServiceEgressSettings{
 		ExitAnswerTimeout:          20 * time.Second,
+		ExitAnswerAgainTimeout:     10 * time.Second,
+		ExitAskAgainInterval:       time.Second,
 		ExitChangeWindow:           30 * 24 * time.Hour,
 		ExitChangeOfferDirectAfter: 2,
 		ExitChangeKeptMaxCount:     32,

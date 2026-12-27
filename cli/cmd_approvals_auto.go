@@ -67,7 +67,7 @@ func runUrApprovals(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		return err
 	}
 	if urOptionBool(options, "--json") {
-		return json.NewEncoder(cli.stdout).Encode(settings)
+		return json.NewEncoder(cli.printed()).Encode(settings)
 	}
 	return urApprovalsPrint(cli, settings)
 }
@@ -105,7 +105,7 @@ func urApprovalsPrint(cli *urCli, settings *sidecar.SafetyApprovalOverview) erro
 	if settings.Acknowledged {
 		acknowledgment = "acknowledged"
 	}
-	_, err := fmt.Fprintf(cli.stdout, "Stored approval preference  %s\nPersonal acknowledgment of approvals:auto (version %d)  %s\n",
+	_, err := fmt.Fprintf(cli.printed(), "Stored approval preference  %s\nPersonal acknowledgment of approvals:auto (version %d)  %s\n",
 		settings.Preference, settings.DisclosureVersion, acknowledgment)
 	if err != nil {
 		return err
@@ -193,7 +193,7 @@ func runUrApprovalsHistory(ctx context.Context, cli *urCli, network string, opti
 		return err
 	}
 	if urOptionBool(options, "--json") {
-		return json.NewEncoder(cli.stdout).Encode(history)
+		return json.NewEncoder(cli.printed()).Encode(history)
 	}
 	if len(history.Items) == 0 {
 		cli.printf("no automatic approvals\n")

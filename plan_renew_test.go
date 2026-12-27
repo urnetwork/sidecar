@@ -15,10 +15,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,6 +71,7 @@ type testPlanTransport struct {
 	held      chan struct{}
 	release   chan struct{}
 	lose      bool
+	down      bool
 }
 
 // See http.RoundTripper.
@@ -85,6 +90,18 @@ func (self *testPlanTransport) RoundTrip(request *http.Request) (*http.Response,
 	if !renewal {
 		return self.base.RoundTrip(request)
 	}
+	down := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.down
+	}
+	// as net/http meets a company or an exit that takes no connection
+	unreached := &http.Transport{DialTLSContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
+		return nil, errors.New("test: the connection was refused")
+	}}
+	if down() {
+		return unreached.RoundTrip(request)
+	}
 	hold, held, release, lose := func() (bool, chan struct{}, chan struct{}, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -96,6 +113,9 @@ func (self *testPlanTransport) RoundTrip(request *http.Request) (*http.Response,
 	if hold {
 		held <- struct{}{}
 		<-release
+		if down() {
+			return unreached.RoundTrip(request)
+		}
 	}
 	if lose {
 		// applied at the company, and the answer lost on the way back
@@ -122,6 +142,13 @@ func (self *testPlanTransport) HoldNext() (chan struct{}, chan struct{}) {
 	defer self.stateLock.Unlock()
 	self.hold, self.held, self.release = true, make(chan struct{}, 1), make(chan struct{})
 	return self.held, self.release
+}
+
+// Has the company take no renewal's connection while down holds.
+func (self *testPlanTransport) SetDown(down bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.down = down
 }
 
 // Loses the next renewal's answer after the company applied it.
@@ -378,6 +405,58 @@ func TestPlanLostAnswerAsksToSignIn(t *testing.T) {
 	}
 }
 
+// A renewal while the company, or the exit to it, takes no connection ends no login: its token never left the device, and
+// the next call presents it, once.
+func TestPlanUnreachedCompanyKeepsTheLogin(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	ctx := t.Context()
+	fixture.transport.SetDown(true)
+	for range 2 {
+		if result := testPlanToken(ctx, desktop); testPlanRefusalCode(result.err) != sidecar.PlanCodeUnreachable {
+			t.Fatalf("a renewal with the company down: %v", result.err)
+		}
+		if connection := desktop.Login(entry.RepoId); connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil {
+			t.Fatalf("the login: %s %s %+v", connection.State, connection.Reason, connection.Refresh)
+		}
+	}
+	fixture.transport.SetDown(false)
+	if result := testPlanToken(ctx, desktop); result.err != nil || !result.fresh || fixture.transport.Renewals() != 1 {
+		t.Fatalf("the company answers again: %v, %d renewals", result.err, fixture.transport.Renewals())
+	}
+}
+
+// A person who stops a run while its call renews their plan is not signed out: the call ends at once, the renewal goes on
+// to its answer's write, and the next call takes the token it brought.
+func TestPlanRenewalOutlivesItsCall(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	held, release := fixture.transport.HoldNext()
+	ctx, stopRun := context.WithCancel(t.Context())
+	defer stopRun()
+	stopped := make(chan testPlanAccess, 1)
+	go func() { stopped <- testPlanToken(ctx, desktop) }()
+	<-held
+	stopRun()
+	if result := <-stopped; !errors.Is(result.err, context.Canceled) {
+		t.Fatalf("the stopped run's call: %v", result.err)
+	}
+	next := make(chan testPlanAccess, 1)
+	go func() { next <- testPlanToken(t.Context(), desktop) }()
+	close(release)
+	if result := <-next; result.err != nil || result.fresh || len(result.token) == 0 {
+		t.Fatalf("the next call: %v, fresh %v", result.err, result.fresh)
+	}
+	connection := desktop.Login(entry.RepoId)
+	if connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil || connection.Tokens[0].Generation != 2 || fixture.transport.Renewals() != 1 {
+		t.Fatalf("the login: %s %s generation %d, %d renewals", connection.State, connection.Reason, connection.Tokens[0].Generation, fixture.transport.Renewals())
+	}
+}
+
 // A renewal's answer that comes after the person signed in again is dropped: the call uses the new sign-in's token,
 // and the login keeps the sign-in's generation.
 func TestPlanLateAnswerAfterReconnectDropped(t *testing.T) {
@@ -585,6 +664,101 @@ func TestModelEgressPlanChoiceFollowsThePerson(t *testing.T) {
 	}
 }
 
+// The ways out one device's plan calls took. An automatic one is a new exit each time, unless the login names its own.
+type testPlanWays struct {
+	taken []*sidecar.ServiceEgressDialArgs
+	exits []sidecar.Id
+}
+
+// See sidecar.ServiceEgressDialer.
+func (self *testPlanWays) Session(_ context.Context, args *sidecar.ServiceEgressDialArgs) (sidecar.ServiceEgressDialSession, error) {
+	window := &testPlanWindow{}
+	if args.Egress == sidecar.AclComputeEgressAuto {
+		window.exit = sidecar.NewId()
+		if args.ClientId != nil {
+			window.exit = *args.ClientId
+		}
+	}
+	self.taken, self.exits = append(self.taken, args), append(self.exits, window.exit)
+	return window, nil
+}
+
+// A window that resolves no name, so nothing leaves by it.
+type testPlanWindow struct {
+	sidecar.ServiceEgressDialSession
+	exit sidecar.Id
+}
+
+// See sidecar.ServiceEgressDialSession.
+func (self *testPlanWindow) Exit() (sidecar.Id, string) { return self.exit, "ca" }
+
+// See sidecar.ServiceEgressDialSession.
+func (self *testPlanWindow) Resolve(context.Context, string) ([]netip.Addr, error) {
+	return nil, sidecar.ErrServiceEgressUnavailable
+}
+
+// See sidecar.ServiceEgressDialSession.
+func (self *testPlanWindow) Close() error { return nil }
+
+// With nothing chosen a laptop's plan calls leave by its own address and ur.io's by URnetwork (§30.8), each under its own
+// sign-in. ur.io keeps one exit, the laptop's login names none, and neither is written again while nothing changes.
+func TestModelEgressPlanPageAndDeviceEachKeepTheirWay(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	const rounds = 3
+	for _, test := range []struct {
+		name   string
+		page   bool
+		egress sidecar.ModelEgress
+		dialed string
+	}{
+		{name: "the laptop", egress: sidecar.ModelEgressDevice, dialed: sidecar.AclComputeEgressDirect},
+		{name: "the page", page: true, egress: sidecar.ModelEgressAuto, dialed: sidecar.AclComputeEgressAuto},
+	} {
+		device, ways := fixture.device(nil), &testPlanWays{}
+		fixture.signIn(device, testPlanHostIdA)
+		device.LeaveForTest(sidecar.ModelEgressDevice, test.page, ways)
+		var version uint64
+		for round := range rounds {
+			access, err := device.Renewal.PlanToken(t.Context(), sidecar.PlanIdGrok)
+			if err != nil {
+				t.Fatal(err)
+			}
+			access.Clear()
+			if access.Egress != test.egress {
+				t.Fatalf("%s: a call leaves by %s, want %s", test.name, access.Egress, test.egress)
+			}
+			client, err := device.ClientForTest(t.Context(), sidecar.PlanIdGrok, access.Egress)
+			if err != nil {
+				t.Fatalf("%s: a call by %s: %v", test.name, test.egress, err)
+			}
+			if _, err := client.Get(fixture.issuer.TokenEndpoint()); !errors.Is(err, sidecar.ErrPlanRefused) {
+				t.Fatalf("%s: a window that resolves nothing: %v", test.name, err)
+			}
+			kept, err := device.Plans.Get(t.Context(), sidecar.PlanIdGrok)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exit := kept.Connection.Exit
+			if kept.Connection.Plan.Egress != sidecar.ModelEgressDevice || (exit != nil) != test.page || test.page && exit.ClientId != ways.exits[0] {
+				t.Fatalf("%s: round %d left the login by %s with the exit %+v", test.name, round, kept.Connection.Plan.Egress, exit)
+			}
+			if round == 0 {
+				version = kept.Version
+			} else if kept.Version != version {
+				t.Fatalf("%s: round %d wrote the login again", test.name, round)
+			}
+		}
+		if len(ways.taken) != rounds {
+			t.Fatalf("%s opened %d windows", test.name, len(ways.taken))
+		}
+		for i := range rounds {
+			if ways.taken[i].Egress != test.dialed || ways.exits[i] != ways.exits[0] {
+				t.Fatalf("%s: round %d left by %+v", test.name, i, ways.taken[i])
+			}
+		}
+	}
+}
+
 // Recovery after a crash before the note still claims the old attempt
 // exactly once when the person selected a different exit meanwhile.
 func TestModelEgressPlanChangesBeforeRenewalRecovery(t *testing.T) {
@@ -602,5 +776,137 @@ func TestModelEgressPlanChangesBeforeRenewalRecovery(t *testing.T) {
 	connection := desktop.Login(entry.RepoId)
 	if result.err != nil || !result.fresh || fixture.transport.Renewals() != 1 || connection.Refresh != nil || connection.Plan.Egress != "auto:ca" {
 		t.Fatalf("recovery after changing exit: %v", result.err)
+	}
+}
+
+// A person who stops an answer while its call is renewing the login is let go at once, and stays signed in: the company
+// takes a renewal token once, so the renewal goes on without the call and its token serves the next one.
+func TestPlanCanceledCallKeepsItsRenewal(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	held, release := fixture.transport.HoldNext()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	results := make(chan testPlanAccess, 1)
+	go func() { results <- testPlanToken(ctx, desktop) }()
+	<-held
+	cancel()
+	if result := <-results; !errors.Is(result.err, context.Canceled) {
+		t.Fatalf("the stopped call: %v", result.err)
+	}
+	close(release)
+	result := testPlanToken(t.Context(), desktop)
+	if result.err != nil || result.fresh || !fixture.issuer.CheckAccessToken(string(result.token)) || fixture.transport.Renewals() != 1 {
+		t.Fatalf("the call after the stopped one: %v, %d renewals", result.err, fixture.transport.Renewals())
+	}
+	connection := desktop.Login(entry.RepoId)
+	if connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil || connection.Tokens[0].Generation != 2 {
+		t.Fatalf("the login after a stopped call: %s, generation %d", connection.State, connection.Tokens[0].Generation)
+	}
+}
+
+// The device's state does not take a renewal's answer at first. The company has ended the token before it, so the device
+// writes the answer again instead of dropping it and signing the person out.
+func TestPlanRenewalAnswerWrittenAgain(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	held, release := fixture.transport.HoldNext()
+	results := make(chan testPlanAccess, 1)
+	go func() { results <- testPlanToken(t.Context(), desktop) }()
+	<-held
+	desktop.FailLoginWrites(errors.New("test: the disk is full"))
+	waits := fixture.world.WaitCount()
+	close(release)
+	interval := sidecar.DefaultOauthSettings().StrictAttemptPollInterval
+	for due, set := fixture.world.WaitDue(waits, interval); !due; due, set = fixture.world.WaitDue(waits, interval) {
+		select {
+		case <-set:
+		case result := <-results:
+			t.Fatalf("the answer was dropped: %v", result.err)
+		}
+	}
+	desktop.FailLoginWrites(nil)
+	fixture.world.Advance(interval)
+	if result := <-results; result.err != nil || !result.fresh || !fixture.issuer.CheckAccessToken(string(result.token)) {
+		t.Fatalf("the call whose answer was not taken at first: %v", result.err)
+	}
+	connection := desktop.Login(entry.RepoId)
+	if connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil || connection.Tokens[0].Generation != 2 || fixture.transport.Renewals() != 1 {
+		t.Fatalf("the login: %s, generation %d after %d renewals", connection.State, connection.Tokens[0].Generation, fixture.transport.Renewals())
+	}
+}
+
+// A way out that finds the company's address and reaches nothing there.
+type testPlanDeadWays struct{}
+
+// See sidecar.ServiceEgressDialer.
+func (self *testPlanDeadWays) Session(context.Context, *sidecar.ServiceEgressDialArgs) (sidecar.ServiceEgressDialSession, error) {
+	return &testPlanDeadWindow{}, nil
+}
+
+// The window of testPlanDeadWays.
+type testPlanDeadWindow struct{ testPlanWindow }
+
+// See sidecar.ServiceEgressDialSession.
+func (self *testPlanDeadWindow) Resolve(context.Context, string) ([]netip.Addr, error) {
+	return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
+}
+
+// See sidecar.ServiceEgressDialSession.
+func (self *testPlanDeadWindow) DialPinned(context.Context, string, uint16, []netip.Addr) (net.Conn, error) {
+	return nil, errors.New("test: the network is unreachable")
+}
+
+// A network that reaches no company costs the person nothing: the renewal token never left, so the login stands and the
+// first call after the network is back renews it.
+func TestPlanRenewalNeverSentKeepsTheLogin(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	desktop.LeaveForTest(sidecar.ModelEgressDevice, false, &testPlanDeadWays{})
+	if result := testPlanToken(t.Context(), desktop); testPlanRefusalCode(result.err) != sidecar.PlanCodeUnreachable {
+		t.Fatalf("a renewal that never left: %v", result.err)
+	}
+	if connection := desktop.Login(entry.RepoId); connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil {
+		t.Fatalf("the login after a renewal that never left: %s %s", connection.State, connection.Reason)
+	}
+	desktop.Restart()
+	if result := testPlanToken(t.Context(), desktop); result.err != nil || !result.fresh || fixture.transport.Renewals() != 1 {
+		t.Fatalf("the call after the network came back: %v, %d renewals", result.err, fixture.transport.Renewals())
+	}
+}
+
+// A device whose state takes no write as a renewal fails keeps the attempt, with the note that its token never left. The
+// next call, once the state takes one, presents the token: nobody signs in again.
+func TestPlanRenewalThatNeverLeftIsPresentedNext(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	ctx := t.Context()
+	held, release := fixture.transport.HoldNext()
+	results := make(chan testPlanAccess, 1)
+	go func() { results <- testPlanToken(ctx, desktop) }()
+	<-held
+	desktop.FailLoginWrites(errors.New("test: the disk is full"))
+	fixture.transport.SetDown(true)
+	close(release)
+	if result := <-results; testPlanRefusalCode(result.err) != sidecar.PlanCodeUnreachable {
+		t.Fatalf("the renewal that never left: %v", result.err)
+	}
+	desktop.FailLoginWrites(nil)
+	fixture.transport.SetDown(false)
+	desktop.Restart()
+	if result := testPlanToken(ctx, desktop); result.err != nil || !result.fresh {
+		t.Fatalf("the call after it: %v", result.err)
+	}
+	connection := desktop.Login(entry.RepoId)
+	if connection.State != sidecar.ConnectionStateActive || connection.Reason != "" || connection.Refresh != nil || connection.Tokens[0].Generation != 2 {
+		t.Errorf("the login: %s %s %+v generation %d", connection.State, connection.Reason, connection.Refresh, connection.Tokens[0].Generation)
 	}
 }

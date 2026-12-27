@@ -31,8 +31,8 @@ import (
 
 // First-party module paths. Each is spelled in two pieces because the release rewrites every quoted
 // path of ours in every .go file (build/all/run.sh:1560-1566), which would turn a table here into
-// the release's spelling and a fixture's text into a module nothing provides.
-// TestNoQuotedFirstPartyPathHere holds that.
+// the release's spelling and a fixture's text into a module nothing provides. An import the release
+// rewrites with the module it names. TestNoQuotedFirstPartyPathHere holds that.
 const (
 	urnetworkPrefix    = "github.com/" + "urnetwork/"
 	urfoundationPrefix = "github.com/" + "urfoundation/"
@@ -177,6 +177,8 @@ type repository struct {
 	modulesOnce     func() ([]*repositoryModule, error)
 	sourceFilesOnce func() ([]*sourceFile, error)
 	stdPackagesOnce func() (map[string]bool, error)
+	// what the release's rewrite makes of this repository's quoted paths (hygiene_rewrite_test.go)
+	releaseRewrittenPathsOnce func() ([]*releaseRewrittenPath, error)
 	// connect as X9's rules read it (x9_test.go)
 	connectScanOnce func() (*x9ConnectScan, error)
 }
@@ -219,6 +221,7 @@ func openRepository(moduleDirectory string, settings *checkSettings, legs []*bui
 	self.modulesOnce = sync.OnceValues(self.readModules)
 	self.sourceFilesOnce = sync.OnceValues(self.readSourceFiles)
 	self.stdPackagesOnce = sync.OnceValues(self.readStdPackages)
+	self.releaseRewrittenPathsOnce = sync.OnceValues(self.readReleaseRewrittenPaths)
 	self.connectScanOnce = sync.OnceValues(self.readConnectScan)
 	return self, nil
 }

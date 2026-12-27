@@ -29,9 +29,19 @@ FROM scratch AS jj-arm64
 ADD --checksum=sha256:70e76772b37f5ef6bab8f896958b9bff9c9ace880b7219f7ca22a31887603dd9 https://github.com/jj-vcs/jj/releases/download/v0.48.0/jj-v0.48.0-aarch64-unknown-linux-musl.tar.gz /jj.tar.gz
 FROM jj-${TARGETARCH} AS jj
 
+# ur runs as uid 65532, and Docker's --cap-add reaches a process that isn't root only through a capability on its
+# binary. It is permitted alone (cap_net_admin=p), and ur tun raises it (cli/tun_linux.go): in effect from the start
+# (=ep), the kernel would refuse to run ur at all in a container without NET_ADMIN. The stage copy below keeps it, and
+# setcap's package stays in this stage.
+# alpine:3.25, pinned by digest
+FROM alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS file-capability
+ARG TARGETARCH
+RUN apk add --no-cache libcap
+COPY --chmod=0755 linux/${TARGETARCH}/ur /usr/local/bin/ur
+RUN setcap cap_net_admin=p /usr/local/bin/ur
+
 # alpine:3.25, pinned by digest
 FROM alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
-ARG TARGETARCH
 # git: the daemon's git-backed clients look it up on PATH (cli/cmd_daemon.go)
 RUN apk add --no-cache ca-certificates git \
     && addgroup -S -g 65532 ur \
@@ -41,7 +51,7 @@ RUN --mount=type=bind,from=jj,target=/jj install -d /usr/share/licenses/jj \
     && tar -xzf /jj/jj.tar.gz -C /usr/local/bin ./jj \
     && tar -xzf /jj/jj.tar.gz -C /usr/share/licenses/jj ./LICENSE \
     && chown 0:0 /usr/local/bin/jj /usr/share/licenses/jj/LICENSE
-COPY --chmod=0755 linux/${TARGETARCH}/ur /usr/local/bin/ur
+COPY --from=file-capability /usr/local/bin/ur /usr/local/bin/ur
 ENV HOME=/var/lib/ur \
     XDG_STATE_HOME=/var/lib
 USER 65532:65532

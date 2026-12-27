@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"maps"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -89,7 +90,7 @@ func TestScrubRecordSignedDecision(t *testing.T) {
 		Rule: "github-pat", Class: "vendor", Epoch: 1, ValueHmac: bytes.Repeat([]byte{0x31}, sha256.Size),
 		FirstSeenMs: 25, FirstSeenRunId: NewId().Bytes(), FirstSeenPlace: "prompt", State: scrubRecordAsked,
 	}
-	entry, ref := testScrubPrior(t, auth.logId, recordReservedRedaction, row)
+	entry, ref := testScrubPrior(t, auth.logId, RecordKindRedaction, row)
 	check := &scrubRecordCheck{authority: auth, vault: auth.logId, arrival: &RecordEntryArrival{PushPin: auth.pin, StreamSidecarId: auth.writerId}}
 	header := entry.Header.Header
 	header.Seq, header.PrevSha256, header.WriterSidecarId = 1, make([]byte, sha256.Size), auth.writerId.Bytes()
@@ -189,7 +190,7 @@ func TestScrubRecordReplacement(t *testing.T) {
 	}
 	for _, change := range []func(*protocol.RedactedBody){
 		func(r *protocol.RedactedBody) { r.OriginalKind = uint32(RecordKindApproval) },
-		func(r *protocol.RedactedBody) { r.OriginalKind = uint32(recordReservedRedacted) },
+		func(r *protocol.RedactedBody) { r.OriginalKind = uint32(RecordKindRedacted) },
 		func(r *protocol.RedactedBody) { r.Body = bytes.Clone(prior.Body) },
 		func(r *protocol.RedactedBody) { r.Original.Commitment[0]++ },
 		func(r *protocol.RedactedBody) { r.ErasureId = nil },
@@ -203,26 +204,100 @@ func TestScrubRecordReplacement(t *testing.T) {
 	if _, err := list.Redact([]byte("blue")); err != nil {
 		t.Fatal(err)
 	}
-	check.previous, ref = testScrubPrior(t, vault, recordReservedRedacted, row)
+	check.previous, ref = testScrubPrior(t, vault, RecordKindRedacted, row)
 	if _, err := check.history.projectHistoryMessage(projected.ProtoReflect()); err != nil {
 		t.Fatal(err)
 	}
-	second := &protocol.RedactedBody{Original: ref, OriginalKind: uint32(RecordKindTranscript), Body: testScrubEncode(t, projected), ErasureId: NewId().Bytes()}
+	second := &protocol.RedactedBody{Original: ref, OriginalKind: uint32(RecordKindTranscript), Body: testScrubEncode(t, projected), ErasureId: NewId().Bytes(), First: row.Original}
 	if !check.validReplacement(second, next) {
 		t.Fatal("refused a single layer over the prior replacement")
 	}
 }
 
-// Schema reservation alone never permits publication, generic body
-// disclosure or a reason-5 erasure.
-func TestScrubRecordPublicationHeld(t *testing.T) {
-	for _, kind := range []RecordKind{recordReservedRedaction, recordReservedRedacted} {
-		entry, _ := testScrubPrior(t, NewId(), kind, &protocol.RedactionBody{Epoch: 1})
-		if kind.Writable() || (&RecordExportArgs{}).takes(entry) || RecordBodyValidateStored(kind, entry.Body) == nil {
-			t.Fatal("reserved record routed or disclosed")
+// The three private kinds have a writer and go into no export, and a body of none of their shape is refused.
+func TestScrubRecordKindsStayPrivate(t *testing.T) {
+	id, mac := NewId().Bytes(), bytes.Repeat([]byte{5}, sha256.Size)
+	original := &protocol.ContentRef{RepoId: id, ObjectId: id, Commitment: mac}
+	whole := map[RecordKind]proto.Message{
+		RecordKindRedaction: &protocol.RedactionBody{Epoch: 1, ValueHmac: mac, FirstSeenMs: 1, State: scrubRecordAsked},
+		RecordKindRedacted: &protocol.RedactedBody{
+			Original: original, OriginalKind: uint32(RecordKindNote), ErasureId: id,
+			Body: testScrubEncode(t, &protocol.CoordinationBody{Text: "[REDACTED:redact:01020304]"}),
+		},
+		RecordKindRedactionConfirm: &protocol.RedactionConfirmBody{DecisionIds: [][]byte{id}},
+	}
+	for kind, body := range whole {
+		entry, _ := testScrubPrior(t, NewId(), kind, body)
+		if !kind.Writable() || !kind.privateRedaction() || (&RecordExportArgs{}).takes(entry) {
+			t.Fatalf("%s has no writer, or an export takes it", kind)
+		}
+		if err := RecordBodyValidateStored(kind, entry.Body); err != nil {
+			t.Fatalf("%s: %v", kind, err)
 		}
 	}
-	if RecordBodyValidate(RecordKindErasure, &protocol.ErasureBody{ErasureId: NewId().Bytes(), EntryIds: [][]byte{NewId().Bytes()}, Reason: 5}) == nil {
-		t.Fatal("early erasure admitted")
+	for name, refused := range map[string]struct {
+		kind RecordKind
+		body proto.Message
+	}{
+		"a fingerprint of no length":        {kind: RecordKindRedaction, body: &protocol.RedactionBody{Epoch: 1, ValueHmac: mac, FirstSeenMs: 1, State: 1, Fingerprint: mac[:8]}},
+		"a state past the format's":         {kind: RecordKindRedaction, body: &protocol.RedactionBody{Epoch: 1, ValueHmac: mac, FirstSeenMs: 1, State: 5}},
+		"a replacement of a signed kind":    {kind: RecordKindRedacted, body: &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindApprovalDecision), ErasureId: id, Body: mac}},
+		"a replacement of a log's own kind": {kind: RecordKindRedacted, body: &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindErasure), ErasureId: id, Body: testScrubEncode(t, &protocol.ErasureBody{ErasureId: id, EntryIds: [][]byte{id}, Reason: 1})}},
+		"a replacement of a replacement":    {kind: RecordKindRedacted, body: &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindRedacted), ErasureId: id, Body: []byte{1}}},
+		"a confirmation of nothing":         {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{}},
+		"a rescan of no time":               {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{RulesVersion: 4}},
+		"a rescan of no rules":              {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{RulesReadMs: 1_800_000_000_000}},
+		"a sweep that names no decision":    {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{Sweeps: []*protocol.RedactionSweep{{PlaceCount: 1}}}},
+		"a confirmation of a cut-short id":  {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{DecisionIds: [][]byte{id[:15]}}},
+		"an erasure for a reason past five": {kind: RecordKindErasure, body: &protocol.ErasureBody{ErasureId: id, EntryIds: [][]byte{id}, Reason: 6}},
+	} {
+		if RecordBodyValidate(refused.kind, refused.body) == nil {
+			t.Fatalf("%s was admitted", name)
+		}
+	}
+}
+
+// A device's word that it looked the history through counts only from a writer that could rewrite the vault when it pushed
+// it, the newest rules' over older ones', and names no time after its own push.
+func TestScrubConfirmFoldTakesOnlyARewritersRescan(t *testing.T) {
+	admin, other := NewId(), NewId()
+	word := func(writerId Id, version uint32, readMillis int64) *RecordReadEntry {
+		return &RecordReadEntry{EntryId: NewId(), State: RecordEntryLive, PushTimeMillis: 5000,
+			Body: testScrubEncode(t, &protocol.RedactionConfirmBody{RulesVersion: version, RulesReadMs: readMillis}),
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+				Kind: uint32(RecordKindRedactionConfirm), WriterSidecarId: writerId.Bytes(),
+			}}}
+	}
+	entries := []*RecordReadEntry{word(other, 4, 3000), word(admin, 3, 2000), word(admin, 4, 9000), word(admin, 3, 4000)}
+	confirms := scrubConfirmFold(entries, nil, func(entry *RecordReadEntry) bool {
+		return Id(entry.Header.Header.GetWriterSidecarId()) == admin
+	})
+	if want := map[Id]scrubRescan{admin: {rulesVersion: 4, readMillis: 5000}}; !maps.Equal(confirms.rescans, want) {
+		t.Fatalf("the vault's words read as %+v, not %+v", confirms.rescans, want)
+	}
+}
+
+// A redaction's erasure counts only from a writer that could rewrite the vault's history when it pushed it: another
+// one's asks no device of the person to confirm it.
+func TestScrubConfirmFoldTakesOnlyARewritersErasure(t *testing.T) {
+	admin, other := NewId(), NewId()
+	erasure := func(writerId Id, reason uint32) (*RecordReadEntry, Id) {
+		erasureId := NewId()
+		body, err := proto.Marshal(&protocol.ErasureBody{ErasureId: erasureId.Bytes(), EntryIds: [][]byte{NewId().Bytes()}, Reason: reason})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &RecordReadEntry{EntryId: NewId(), State: RecordEntryLive, Body: body, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+			Kind: uint32(RecordKindErasure), WriterSidecarId: writerId.Bytes(),
+		}}}, erasureId
+	}
+	adminEntry, adminErasureId := erasure(admin, recordErasureReasonRedaction)
+	otherEntry, _ := erasure(other, recordErasureReasonRedaction)
+	personEntry, _ := erasure(admin, uint32(RecordErasureReasonPerson))
+	confirms := scrubConfirmFold([]*RecordReadEntry{otherEntry, adminEntry, personEntry}, nil, func(entry *RecordReadEntry) bool {
+		return Id(entry.Header.Header.GetWriterSidecarId()) == admin
+	})
+	if len(confirms.redactions) != 1 || confirms.redactions[0] != adminErasureId {
+		t.Errorf("the redactions' erasures are %v, want %s", confirms.redactions, adminErasureId)
 	}
 }

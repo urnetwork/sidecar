@@ -40,6 +40,8 @@ type SearchScanDocument struct {
 	Documents []*IndexDocument
 	// A phone or a browser: the names and mail's i/ fields it holds; nil where Documents is set.
 	Display *SearchScanDisplay
+	// The documents read together with this one, at its position, each with a name of its own: a run card's turns.
+	Folded []*SearchScanDocument
 }
 
 // What a host without the text holds of a document: its name is the document's, and for mail its i/ entry's fields.
@@ -104,11 +106,12 @@ func (self *searchEngineScan) leftOut(since time.Time) *SearchLeftOut {
 func (self *searchEngineScan) page(ctx context.Context, stream *searchEngineStream, limit int) (*searchScanResult, error) {
 	repo, ref := self.scope.repo, self.scope.ref
 	return searchNoIndexScan(ctx, &searchScanArgs{
-		query: stream.query, filters: stream.filters, normalizer: stream.normalizer, settings: stream.engine.results,
+		query: stream.query, filters: stream.filters, normalizer: stream.normalizer, settings: stream.engine.results, redactions: stream.engine.args.Redactions,
 		source: self.view.Source, after: self.position, hitCount: limit, repoId: repo.RepoId, registry: searchRegistryOf(repo.Kind),
 		admit: func(document *SearchScanDocument) bool {
 			return document != nil && document.RefId == ref.RefId && document.Version != 0 && self.since <= indexEntrySeconds(document.TimeMs) &&
-				!indexExcluded(indexPlace{repoKind: repo.Kind, groupInbox: repo.GroupInbox, path: string(document.Name)})
+				!indexExcluded(indexPlace{repoKind: repo.Kind, groupInbox: repo.GroupInbox, path: string(document.Name)}) &&
+				stream.admitsRow(repo.RepoId, int(document.Kind), string(document.Name))
 		},
 		visible: func(document *SearchScanDocument, hit *searchRankedHit) (bool, error) {
 			key, err := indexDocKey(self.view.RefKey.key, ref.RefId, document.Name, uint32(hit.row.chunk))
@@ -117,7 +120,10 @@ func (self *searchEngineScan) page(ctx context.Context, stream *searchEngineStre
 			}
 			hit.key = key
 			erased, err := stream.engine.args.Cache.erasedMask(repo.RepoId, ref.indexId(), key)
-			return !erased.Erase && erased.Through < document.Version, err
+			if err != nil || erased.Erase || document.Version <= erased.Through {
+				return false, err
+			}
+			return stream.admitsHit(hit)
 		},
 	})
 }
@@ -128,6 +134,7 @@ type searchScanArgs struct {
 	filters    *searchRowFilters
 	normalizer *indexNormalizer
 	settings   *SearchResultSettings
+	redactions func() *RedactionList
 	source     SearchScanSource
 	repoId     Id
 	registry   *IndexFieldRegistry
@@ -166,7 +173,7 @@ func searchNoIndexScan(ctx context.Context, args *searchScanArgs) (*searchScanRe
 		hitCount = args.settings.ConfirmPageHitCount
 	}
 	result := &searchScanResult{position: args.after, indexOff: true, done: true}
-	confirmer := &searchConfirmer{query: args.query, filters: args.filters, normalizer: args.normalizer, settings: args.settings, repoId: args.repoId, registry: args.registry}
+	confirmer := &searchConfirmer{query: args.query, filters: args.filters, normalizer: args.normalizer, settings: args.settings, repoId: args.repoId, registry: args.registry, redactions: args.redactions}
 	err := args.source.SearchScan(ctx, args.after, func(position uint64, document *SearchScanDocument) (bool, error) {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -179,28 +186,39 @@ func searchNoIndexScan(ctx context.Context, args *searchScanArgs) (*searchScanRe
 		if position <= result.position {
 			return false, ErrSearchCacheArgs
 		}
+		before, beforeCount := result.position, len(result.hits)
 		result.position = position
+		documents := []*SearchScanDocument{}
 		if document != nil {
 			result.reachedMs = document.TimeMs
+			documents = append(append(documents, document), document.Folded...)
 		}
-		if args.admit != nil && !args.admit(document) {
-			return true, nil
-		}
-		hits, err := searchScanOne(ctx, confirmer, document)
-		if err != nil {
-			return false, err
-		}
-		for _, hit := range hits {
-			if args.visible != nil {
-				keep, err := args.visible(document, hit)
-				if err != nil {
-					return false, err
-				}
-				if !keep {
-					continue
-				}
+		for _, document := range documents {
+			// a position that holds no document, an erased entry's or one no search takes, is passed and gives no hit
+			if document == nil || args.admit != nil && !args.admit(document) {
+				continue
 			}
-			result.hits = append(result.hits, hit)
+			hits, err := searchScanOne(ctx, confirmer, document)
+			if err != nil {
+				return false, err
+			}
+			for _, hit := range hits {
+				if args.visible != nil {
+					keep, err := args.visible(document, hit)
+					if errors.Is(err, errSearchAdmissionEnded) {
+						// the next page asks about this position again
+						result.position, result.hits, result.done = before, result.hits[:beforeCount], false
+						return false, nil
+					}
+					if err != nil {
+						return false, err
+					}
+					if !keep {
+						continue
+					}
+				}
+				result.hits = append(result.hits, hit)
+			}
 		}
 		return true, nil
 	})

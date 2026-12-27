@@ -10,6 +10,8 @@ import (
 	"fmt"
 	mathrand "math/rand/v2"
 	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,8 +22,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The server's share rows in memory, as POST /acl/invite, POST /acl/accept-invite and GET /network/bridge/share/<id>
-// keep them: an invite stored by its code's hash, a claim that names the claiming network, a completion stored once.
+// The server's share rows in memory, as POST /acl/invite, POST /acl/accept-invite and GET and DELETE
+// /network/bridge/share/<id> keep them: an invite stored by its code's hash, a claim that names the claiming network, a
+// completion stored once, a row gone at either side's end.
 type testBridgeShareServer struct {
 	stateLock sync.Mutex
 	// the network a call comes from
@@ -32,6 +35,8 @@ type testBridgeShareServer struct {
 	completions [][]byte
 	// answers the next completion with an error after storing nothing
 	completeErr error
+	// answers the next end with an error, the row staying
+	endErr error
 	// run as a completion arrives, before it is stored
 	onComplete func()
 	// run once a look was answered, before the claim that follows it
@@ -44,6 +49,9 @@ type testBridgeShareServer struct {
 	// what a list says of a share beside its row
 	paused  map[Id]BridgeSharePause
 	granted map[Id]map[Id]int64
+	// what each network said of a share as PUT .../statement keeps it, the sharing one's and the accepting one's
+	given map[Id][]byte
+	taken map[Id][]byte
 	// held across a side's call, which sets caller (testBridgeShareSide)
 	callLock sync.Mutex
 }
@@ -51,7 +59,7 @@ type testBridgeShareServer struct {
 func newTestBridgeShareServer(caller Id) *testBridgeShareServer {
 	return &testBridgeShareServer{
 		caller: caller, rows: map[Id]*BridgeShareRow{}, codes: map[[sha256.Size]byte]Id{},
-		paused: map[Id]BridgeSharePause{}, granted: map[Id]map[Id]int64{},
+		paused: map[Id]BridgeSharePause{}, granted: map[Id]map[Id]int64{}, given: map[Id][]byte{}, taken: map[Id][]byte{},
 	}
 }
 
@@ -97,6 +105,11 @@ func (self *testBridgeShareSide) DeleteBridgeShare(ctx context.Context, shareId 
 
 func (self *testBridgeShareSide) ListBridgeShares(ctx context.Context) (listing *BridgeShareListing, err error) {
 	self.as(func() { listing, err = self.server.ListBridgeShares(ctx) })
+	return
+}
+
+func (self *testBridgeShareSide) StateBridgeShare(ctx context.Context, shareId Id, statement []byte) (err error) {
+	self.as(func() { err = self.server.StateBridgeShare(ctx, shareId, statement) })
 	return
 }
 
@@ -184,6 +197,10 @@ func (self *testBridgeShareServer) ClaimBridgeShare(ctx context.Context, codeHas
 func (self *testBridgeShareServer) DeleteBridgeShare(ctx context.Context, shareId Id) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := self.endErr; err != nil {
+		self.endErr = nil
+		return err
+	}
 	row := self.rows[shareId]
 	switch {
 	case self.unreachable:
@@ -192,7 +209,102 @@ func (self *testBridgeShareServer) DeleteBridgeShare(ctx context.Context, shareI
 		return &SidecarApiError{Status: 404}
 	}
 	delete(self.rows, shareId)
+	delete(self.given, shareId)
+	delete(self.taken, shareId)
 	return nil
+}
+
+// Keeps what a side says of a share, held to its form, its side and the order of the log as the route holds it.
+func (self *testBridgeShareServer) StateBridgeShare(ctx context.Context, shareId Id, statement []byte) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.unreachable {
+		return errors.New("the api is out of reach")
+	}
+	row := self.rows[shareId]
+	if row == nil {
+		return &SidecarApiError{Status: 404}
+	}
+	_, read, err := bridge.ReadShareStatement(statement, nil)
+	if err != nil {
+		return err
+	}
+	kept, network := self.given, row.SharingNetworkId
+	if read.GetSide() == bridge.BridgeShareSide_BRIDGE_SHARE_SIDE_TAKEN {
+		kept, network = self.taken, row.AcceptingNetworkId
+	}
+	if network != self.caller || !bytes.Equal(read.GetNetworkId(), network.Bytes()) || !bytes.Equal(read.GetShareId(), shareId.Bytes()) ||
+		!bytes.Equal(read.GetTargetTableSha256(), BridgeShareTableSha256(row.TargetTable)) || !bytes.Equal(read.GetAliasTableSha256(), BridgeShareTableSha256(row.AliasTable)) {
+		return &SidecarApiError{Status: 409, Code: "share_statement_refused"}
+	}
+	if _, before, err := bridge.ReadShareStatement(kept[shareId], nil); err == nil && read.GetLogVersion() < before.GetLogVersion() {
+		return &SidecarApiError{Status: 409, Code: "share_statement_old"}
+	}
+	kept[shareId] = bytes.Clone(statement)
+	return nil
+}
+
+// The statement kept of a side, nil for none.
+func (self *testBridgeShareServer) statement(shareId Id, side bridge.BridgeShareSide) *bridge.BridgeShareStatement {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.given
+	if side == bridge.BridgeShareSide_BRIDGE_SHARE_SIDE_TAKEN {
+		kept = self.taken
+	}
+	_, statement, _ := bridge.ReadShareStatement(kept[shareId], nil)
+	return statement
+}
+
+// The device of the other network's admin that made its invites by hand, and what its sealed tables say of it.
+var testBridgeShareVoucherId = testConfigId("the other network's admin's device")
+
+func testBridgeShareVouchers() []*bridge.BridgeShareVoucher {
+	keyHash := bridge.SigningKeyHash(testConfigSigningKey("the other network's admin").PublicKey())
+	return []*bridge.BridgeShareVoucher{{SidecarId: testBridgeShareVoucherId.Bytes(), IdentityKeySha256: keyHash[:]}}
+}
+
+// testBridgeShareTargets as an invite's table carries them: with the device whose word on the share is to be believed.
+func testBridgeShareInviteTargets(lengths ...uint32) *bridge.BridgeShareTargets {
+	targets := testBridgeShareTargets(lengths...)
+	targets.Vouchers = testBridgeShareVouchers()
+	return targets
+}
+
+// What that device says of the share: hosts serve it, each until its end.
+func testBridgeShareGivenStatement(row *BridgeShareRow, hosts map[Id]int64) []byte {
+	statement := &bridge.BridgeShareStatement{
+		ShareId: row.ShareId.Bytes(), Side: bridge.BridgeShareSide_BRIDGE_SHARE_SIDE_GIVEN,
+		NetworkId: row.SharingNetworkId.Bytes(), OtherNetworkId: row.AcceptingNetworkId.Bytes(),
+		TargetTableSha256: BridgeShareTableSha256(row.TargetTable), AliasTableSha256: BridgeShareTableSha256(row.AliasTable),
+		LogVersion: 1, Vouchers: testBridgeShareVouchers(),
+	}
+	hostIds := []Id{}
+	for hostId := range hosts {
+		hostIds = append(hostIds, hostId)
+	}
+	slices.SortFunc(hostIds, Id.Cmp)
+	for _, hostId := range hostIds {
+		statement.Devices = append(statement.Devices, &bridge.BridgeShareDevice{SidecarId: hostId.Bytes(), EndsMs: hosts[hostId]})
+		statement.IssuedMs = max(statement.IssuedMs, hosts[hostId]-time.Hour.Milliseconds())
+	}
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(statement)
+	if err != nil {
+		panic(err)
+	}
+	key := testConfigSigningKey("the other network's admin")
+	signature, err := key.SigningKey().Sign(bridge.SignedPurposeBridge, bridge.SignedType_SIGNED_SHARE_STATEMENT, body)
+	if err != nil {
+		panic(err)
+	}
+	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
+		Body: body, SignerId: testBridgeShareVoucherId.Bytes(), Signature: signature,
+		Type: uint32(bridge.SignedType_SIGNED_SHARE_STATEMENT), PublicKey: key.PublicKey(),
+	})
+	if err != nil {
+		panic(err)
+	}
+	return signedBytes
 }
 
 func (self *testBridgeShareServer) ListBridgeShares(ctx context.Context) (*BridgeShareListing, error) {
@@ -213,8 +325,12 @@ func (self *testBridgeShareServer) ListBridgeShares(ctx context.Context) (*Bridg
 		if row.SharingNetworkId == self.caller && row.AcceptingNetworkId == (Id{}) {
 			listed.InviteExpireTime = time.UnixMilli(1)
 		}
+		listed.GivenStatement = bytes.Clone(self.given[shareId])
 		if row.AcceptingNetworkId == self.caller {
-			listed.GrantedHosts = self.granted[shareId]
+			listed.TakenStatement = bytes.Clone(self.taken[shareId])
+			if hosts := self.granted[shareId]; hosts != nil {
+				listed.GivenStatement = testBridgeShareGivenStatement(row, hosts)
+			}
 		}
 		listing.Shares = append(listing.Shares, listed)
 	}
@@ -321,6 +437,9 @@ func newTestBridgeShareWorldOf(t *testing.T, admin bool, networkLabel string) *t
 // The other network's invite of targets, made by hand: its code, its seal and the share the server holds.
 func (self *testBridgeShareWorld) invited(targets *bridge.BridgeShareTargets) (code []byte, seal *BridgeShareSeal, shareId Id) {
 	self.t.Helper()
+	if len(targets.GetVouchers()) == 0 {
+		targets.Vouchers = testBridgeShareVouchers()
+	}
 	code = bytes.Repeat([]byte{byte(0xc0 + len(self.server.rows))}, bridgeShareCodeByteCount)
 	seal, err := NewBridgeShareSeal(code, self.other, nil)
 	if err != nil {
@@ -437,6 +556,59 @@ func TestAcceptReportsActiveOnlyWhenItsLedgerDoes(t *testing.T) {
 	}
 }
 
+// On ur daemon, which runs no general config writer, a person accepts and activates a share through the writer for
+// confirmed saves alone (QD-1205), and the accepting device holds what the share's signer is renewed with.
+func TestShareSavesThroughTheConfirmedWriter(t *testing.T) {
+	ctx := context.Background()
+	accepting := newTestBridgeShareWorld(t, true)
+	accepting.filer.args.HeadWriter = func() BridgeHeadWriter { return nil }
+	code, _, shareId := accepting.invited(testBridgeShareTargets(32))
+	if _, err := testBridgeShareAccept(ctx, accepting.filer, accepting.confirmed(), code); !errors.Is(err, ErrBridgeFileRefused) || accepting.api.postCount() != 0 {
+		t.Fatalf("an accept with no writer: %v", err)
+	}
+	accepting.filer.args.ConfirmedHeadWriter = func() BridgeHeadWriter { return accepting.heads }
+	if _, err := testBridgeShareAccept(ctx, accepting.filer, accepting.confirmed(), code); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := accepting.heads.savedHead()
+	first, err := ReadBridgeShareSigner(head, shareId)
+	if err != nil || first == nil {
+		t.Fatalf("the share's first signer: %v, %v", first, err)
+	}
+	// it renews through the log client's own confirmed writer, which can publish a renewal alone
+	renewer, err := accepting.filer.shareRenewer(&ConfigClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shares, err := renewer.args.Keyring.Shares(ctx); err != nil || len(shares) != 1 || shares[0] != shareId {
+		t.Fatalf("the renewer holds the keys of %v: %v", shares, err)
+	}
+	if generation, err := renewer.args.Generation(ctx); err != nil || generation != first.Generation {
+		t.Fatalf("the renewer certifies for generation %d, the accept for %d: %v", generation, first.Generation, err)
+	}
+
+	sharing := newTestBridgeShareWorld(t, true)
+	sharing.withSharesRule()
+	sharing.filer.args.HeadWriter, sharing.filer.args.ConfirmedHeadWriter = nil, func() BridgeHeadWriter { return sharing.heads }
+	invite, err := sharing.filer.Invite(ctx, sharing.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+		{Host: sharing.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharing.completed(invite, 0x8100)
+	preview, err := sharing.filer.PreviewShare(ctx, sharing.confirmed(), invite.ShareId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sharing.filer.ActivateShare(ctx, sharing.confirmed(), preview, 0); err != nil {
+		t.Fatal(err)
+	}
+	if head, _ := sharing.heads.savedHead(); len(ReadBridgeShareGrants(head)) != 1 {
+		t.Fatal("the activation left no pin file")
+	}
+}
+
 // An accept is a person's confirmed command on an admin's device with the invite's code: an agent's, a member's, one
 // with another code, or one on a device that could not write the share's signer claims and files nothing.
 func TestAcceptRefusesWhoMayNotAccept(t *testing.T) {
@@ -550,6 +722,7 @@ func TestARefusedShareShowsItsReasonToTheSharingNetwork(t *testing.T) {
 		{name: "two /17s", prefixes: []string{"192.168.0.0/17", "192.168.128.0/17"}, status: BridgeShareAcceptStatusRefusedNoSpace, reason: ErrBridgeShareNoSpace, index: 1},
 	} {
 		sharing := newTestBridgeShareWorldOf(t, true, "the sharing network")
+		sharing.withSharesRule()
 		accepting := newTestBridgeShareWorldOf(t, true, "the accepting network")
 		routes := newTestBridgeShareServer(Id{})
 		sharing.filer.args.Share.Api = &testBridgeShareSide{server: routes, caller: sharing.net.networkId}
@@ -740,6 +913,7 @@ func TestAcceptPostsTheSameCompletionAfterAKill(t *testing.T) {
 // agent, a member, and a target that is no admitted sidecar are refused before anything is posted.
 func TestInviteSealsItsTargetsAndKeepsItsKey(t *testing.T) {
 	world := newTestBridgeShareWorld(t, true)
+	world.withSharesRule()
 	ctx := context.Background()
 	request := &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
 		{Host: world.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
@@ -818,18 +992,116 @@ func TestInviteSealsItsTargetsAndKeepsItsKey(t *testing.T) {
 	}
 }
 
+// One address of the network's block is a target only at the device that holds it: another device's, and one nobody holds,
+// are refused before anything is posted, since the device named would answer there with its own ports.
+func TestInviteTakesNoOtherDevicesAddress(t *testing.T) {
+	world := newTestBridgeShareWorld(t, true)
+	world.withSharesRule()
+	ctx := context.Background()
+	own, err := world.filer.ClaimAddress(ctx, world.confirmed(), netip.Addr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop, err := world.filer.AssignAddress(ctx, world.confirmed(), world.laptop.sidecarId, netip.Addr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := netip.MustParseAddr("100.80.77.7")
+	if own.Address == free || laptop.Address == free {
+		t.Fatal("the free address was drawn")
+	}
+	for _, test := range []struct {
+		address netip.Addr
+		invites bool
+	}{{address: laptop.Address}, {address: free}, {address: own.Address, invites: true}} {
+		shares := len(world.server.rows)
+		_, err := world.filer.Invite(ctx, world.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+			{Host: world.hostId, Prefix: netip.PrefixFrom(test.address, 32)},
+		}})
+		posted := len(world.server.rows) - shares
+		if test.invites && (err != nil || posted != 1) || !test.invites && (!errors.Is(err, ErrBridgeFileRefused) || posted != 0) {
+			t.Errorf("a share of %s at the device that holds %s: %v, %d posted", test.address, own.Address, err, posted)
+		}
+	}
+}
+
+// A policy that could grant the hosts to no other network refuses the invite with the reason, before a code is made or
+// anything is posted: the other network's admin would else accept a share that no activation can grant (§8.11). A rule
+// naming one network lets an invite go out, since nobody knows yet who accepts; the activation asks for that network.
+func TestAnInviteThePolicyCanGrantNobodyIsRefused(t *testing.T) {
+	ctx := context.Background()
+	other := testConfigId("the other network")
+	named := func(rows *protocol.AclRows, rule *protocol.AclRequestRule, networkId Id) {
+		atom := AclDerivedAtom(AclDerivedAtomNetwork, networkId.Bytes()).Bytes()
+		rows.Atoms = append(rows.Atoms, &protocol.AclAtom{Atom: atom, NetworkIds: [][]byte{networkId.Bytes()}})
+		rule.SrcAtoms = [][]byte{atom}
+	}
+	for _, each := range []struct {
+		name    string
+		change  func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule)
+		invites bool
+	}{
+		{name: "no requests rule"},
+		{name: "a rule for the network's own members", change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+			rule.SrcAtoms = [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()}
+		}},
+		{name: "a rule that gives no dial", change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+			rule.Actions = []uint32{uint32(protocol.AclAction_ACL_ACTION_ROUTE)}
+		}},
+		{name: "a rule to other devices", change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+			rule.Targets = []*protocol.AclTarget{{SidecarId: testConfigId("another host").Bytes()}}
+		}},
+		{name: "a rule for this network alone", change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+			named(rows, rule, world.net.networkId)
+		}},
+		{name: "a rule for any network", invites: true, change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {}},
+		{name: "a rule for one other network", invites: true, change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+			named(rows, rule, other)
+		}},
+	} {
+		world := newTestBridgeShareWorld(t, true)
+		if each.change != nil {
+			world.withRequestsRule(func(rows *protocol.AclRows, rule *protocol.AclRequestRule) { each.change(world, rows, rule) })
+		}
+		invite, err := world.filer.Invite(ctx, world.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+			{Host: world.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
+		}})
+		if each.invites {
+			if err != nil || len(world.server.rows) != 1 {
+				t.Errorf("%s: %v, %d shares", each.name, err, len(world.server.rows))
+			}
+			continue
+		}
+		if invite != nil || !errors.Is(err, ErrBridgeFileRefused) || !errors.Is(err, ErrAclRequestNoMatch) ||
+			!strings.Contains(err.Error(), "no requests rule from network:* or another network to these devices") {
+			t.Errorf("%s: %v", each.name, err)
+		}
+		if len(world.server.rows) != 0 {
+			t.Errorf("%s: the refused invite was posted", each.name)
+		}
+	}
+}
+
 // Adds the requests rule a share's inbound grant is asked under: any network's reach to a member's devices, which an
 // admin approves; and has the world's gate approve as the owner.
 func (self *testBridgeShareWorld) withSharesRule() {
 	self.t.Helper()
+	self.withRequestsRule(func(rows *protocol.AclRows, rule *protocol.AclRequestRule) {})
+}
+
+// withSharesRule with what change makes of the rule, and of the rows it is added to.
+func (self *testBridgeShareWorld) withRequestsRule(change func(rows *protocol.AclRows, rule *protocol.AclRequestRule)) {
+	self.t.Helper()
 	self.net.withAclRows(func(rows *protocol.AclRows) {
-		rows.Requests = append(rows.Requests, &protocol.AclRequestRule{
+		rule := &protocol.AclRequestRule{
 			RuleId:        testConfigId("bridge share rule").Bytes(),
 			SrcAtoms:      [][]byte{aclNetworkWildcardAtom().Bytes()},
 			Targets:       []*protocol.AclTarget{aclAutogroupTarget(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)},
 			Actions:       []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
 			ApproverAtoms: [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN).Bytes()},
-		})
+		}
+		change(rows, rule)
+		rows.Requests = append(rows.Requests, rule)
 	})
 	// the rows changed the head the base names
 	self.testBridgeFileWorld.heads.reader = newTestConfigHeadReader(self.net)

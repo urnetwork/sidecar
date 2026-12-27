@@ -204,17 +204,24 @@ func (self *PlanSigninDeviceCode) Wait(ctx context.Context) (*PlanSigninResult, 
 	signin := self.core.signin
 	definition := start.definition
 	interval := self.interval
+	// until the person decides, the polls and their paces are the person's time, which ends at the code's own deadline and
+	// is none of the work a daemon and its caller bound (§5.8)
+	resume := pauseRequest(ctx)
+	defer resume()
 	for {
 		remaining := self.deadline.Sub(signin.clock.Now())
 		if remaining <= 0 {
 			return nil, ErrPlanSigninLapsed
 		}
-		select {
-		case <-signin.clock.After(min(interval, remaining)):
-		case <-self.ended:
+		// one poll's pace of the wait for the person, whose code lapses at self.deadline
+		wait := &HarnessWait{Row: "K-87", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your plan sign-in with the code",
+			Deadline: signin.clock.Now().Add(min(interval, remaining))}
+		over := false
+		if err := WaitRegistered(ctx, signin.clock, wait, self.ended, func() error { over = true; return nil }); err != nil {
+			return nil, err
+		}
+		if !over {
 			return nil, ErrPlanSigninSpent
-		case <-ctx.Done():
-			return nil, ctx.Err()
 		}
 		if !signin.clock.Now().Before(self.deadline) {
 			return nil, ErrPlanSigninLapsed
@@ -248,6 +255,7 @@ func (self *PlanSigninDeviceCode) Wait(ctx context.Context) (*PlanSigninResult, 
 			answer.clear()
 			return nil, ErrPlanSigninLapsed
 		}
+		resume()
 		identity, err := self.core.identity(ctx, answer, definition.SignIn.ClientId, "")
 		if err != nil {
 			answer.clear()

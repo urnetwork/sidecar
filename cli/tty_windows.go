@@ -7,6 +7,7 @@ package cli
 
 import (
 	"bufio"
+	"io"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -17,6 +18,8 @@ type osTty struct {
 	in     *os.File
 	out    *os.File
 	reader *bufio.Reader
+	// a view draws the screen with sequences of its own (urFileSurface), so what it writes goes as it is
+	drawn bool
 }
 
 // Opens the console, which fails with none attached: never a fallback to stdin.
@@ -34,11 +37,11 @@ func openOsTty() (urTty, error) {
 }
 
 func (self *osTty) Write(p []byte) (int, error) {
-	return self.out.Write(p)
+	return writeUrTerminal(self.out, p, self.drawn)
 }
 
-// A line typed with echo off, the console's mode put back after.
-func (self *osTty) readSecretLine() ([]byte, error) {
+// Asked and typed with echo off, the console's mode put back after.
+func (self *osTty) readSecretLine(prompt string) ([]byte, error) {
 	handle := windows.Handle(self.in.Fd())
 	var mode uint32
 	if err := windows.GetConsoleMode(handle, &mode); err != nil {
@@ -49,11 +52,14 @@ func (self *osTty) readSecretLine() ([]byte, error) {
 		return nil, err
 	}
 	defer windows.SetConsoleMode(handle, mode)
-	return readTtyLine(self.reader)
+	if _, err := io.WriteString(self, prompt); err != nil {
+		return nil, err
+	}
+	return awaitTtyLine(self.reader)
 }
 
 func (self *osTty) readLine() (string, error) {
-	line, err := readTtyLine(self.reader)
+	line, err := awaitTtyLine(self.reader)
 	return string(line), err
 }
 

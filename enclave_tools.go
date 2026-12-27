@@ -20,15 +20,17 @@ type EnclaveTools struct {
 	place      *enclaveSettingsPlace
 	scope      *MemberTeamScope
 	run, agent Id
-	live       func(context.Context) bool
-	taint      func(context.Context, RunTaintReason) error
-	lock       sync.Mutex
+	// What a create would save the asking agent's plan, in the agent's words.
+	proposal string
+	live     func(context.Context) bool
+	taint    func(context.Context, RunTaintReason) error
+	lock     sync.Mutex
 }
 
 // Pin the same untagged member and device for the lifetime of one
 // operation. An enclave cannot become a provisioning agent itself.
 func (self *Sidecar) EnclaveTools(ctx context.Context, run, agent Id, live func(context.Context) bool, taint func(context.Context, RunTaintReason) error) (*EnclaveTools, error) {
-	if self == nil || self.settings == nil || self.settings.Harness == nil || run == (Id{}) || live == nil || taint == nil || ctx.Err() != nil || !live(ctx) {
+	if self == nil || self.settings == nil || self.settings.Harness == nil || self.settings.Program == nil || run == (Id{}) || live == nil || taint == nil || ctx.Err() != nil || !live(ctx) {
 		return nil, ErrSidecarGateDenied
 	}
 	store, err := self.EnclaveSettingsStore()
@@ -39,7 +41,10 @@ func (self *Sidecar) EnclaveTools(ctx context.Context, run, agent Id, live func(
 	if err != nil || place == nil || place.memberId == (Id{}) || place.sidecarId == (Id{}) || place.vaultId == (Id{}) {
 		return nil, ErrSidecarGateDenied
 	}
-	scope, err := self.CaptureMemberTeamScope(ctx, place.memberId)
+	// a keychain write or another check that holds what the capture reads is no answer about the person
+	settled, _, end := serviceCallContext(ctx, self.settings.Program.ReviewCheckTimeout, self.settings.ClockOrReal())
+	defer end()
+	scope, err := self.captureSettledMemberTeamScope(settled, place.memberId)
 	if err != nil || scope == nil || scope.owner.identity.SidecarId != place.sidecarId {
 		return nil, ErrSidecarGateDenied
 	}
@@ -50,6 +55,16 @@ func (self *Sidecar) EnclaveTools(ctx context.Context, run, agent Id, live func(
 	return tools, nil
 }
 
+// Whether scope, this operation's or its waiting request's, still stands. Other work that holds a lock the scope reads,
+// such as a keychain write, says nothing of the person, so it is waited out for ReviewCheckTimeout. Nor does a new repo in
+// the signed configuration, which an agent's own start makes while its first call may already wait.
+func (self *EnclaveTools) stands(ctx context.Context, scope *MemberTeamScope) bool {
+	settings := self.core.settings
+	settled, _, end := serviceCallContext(ctx, settings.Program.ReviewCheckTimeout, settings.ClockOrReal())
+	defer end()
+	return remoteHarnessScopeStands(settled, scope)
+}
+
 // Unknown, missing or contradictory taint can never qualify as a W
 // call, and a missing run cannot have commands sent on its behalf.
 func (self *EnclaveTools) current(ctx context.Context) *RunFile {
@@ -58,7 +73,7 @@ func (self *EnclaveTools) current(ctx context.Context) *RunFile {
 	}
 	self.lock.Lock()
 	defer self.lock.Unlock()
-	if !self.live(ctx) || !self.scope.Current() {
+	if !self.live(ctx) || !self.stands(ctx, self.scope) {
 		return nil
 	}
 	place, err := self.store.place()
@@ -72,7 +87,7 @@ func (self *EnclaveTools) current(ctx context.Context) *RunFile {
 	current, err := runs.Get(self.run)
 	if err != nil || current == nil || current.RunId != self.run || current.Tainted != (len(current.TaintReasons) != 0) || current.Tainted != runs.Tainted(self.run) || !enclaveToolReasons(current.TaintReasons, runs.TaintReasons(self.run)) ||
 		slices.Contains(current.TaintReasons, "") || slices.Contains(current.TaintReasons, RunTaintFileMissing) ||
-		!self.scope.Current() || !self.live(ctx) || ctx.Err() != nil {
+		!self.stands(ctx, self.scope) || !self.live(ctx) || ctx.Err() != nil {
 		return nil
 	}
 	return current
@@ -198,12 +213,11 @@ func (self *EnclaveTools) Cards(ctx context.Context, name string) ([]*EnclaveToo
 		}
 		file := read.File
 		card := &EnclaveSummary{EnclaveId: file.EnclaveId, Name: file.Name, Role: "agents", Shape: file.Shape, Provider: file.Provider,
-			Label: file.Label, Egress: file.Egress, State: "unavailable"}
+			Label: file.Label, Egress: file.cardEgress(self.core.enclaveCardAcl()), State: "unavailable"}
 		if file.Provider == EnclaveProviderCathedral {
-			card.Label, card.Badge = "", EnclaveCathedralBadge
-		} else if file.Label != "" {
-			card.Badge = "anonymous holder"
+			card.Label = ""
 		}
+		card.Badge = enclaveHolderBadge(file)
 		if len(file.Incarnations) > 0 {
 			last := file.Incarnations[len(file.Incarnations)-1]
 			if last == nil {
@@ -212,7 +226,7 @@ func (self *EnclaveTools) Cards(ctx context.Context, name string) ([]*EnclaveToo
 			card.Incarnation = last.Incarnation
 			if launch, e := self.core.EnclaveLauncher(); e == nil && launch != nil {
 				if inspect, ok := launch.host.(EnclaveInspector); ok {
-					info, e := inspect.InspectEnclave(ctx, file.EnclaveId, last.Incarnation)
+					info, e := enclaveInspect(ctx, inspect, file.EnclaveId, last.Incarnation)
 					if e != nil && !errors.Is(e, ErrEnclaveSettingsUnavailable) {
 						return nil, e
 					}

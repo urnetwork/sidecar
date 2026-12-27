@@ -130,6 +130,47 @@ func TestStorageCapReserveCountsWritesSinceTheSample(t *testing.T) {
 	}
 }
 
+// A store opened again knows none of its bytes until its first recount ends, which is after the disk was first sampled.
+// What the recount finds was on the disk already, so it takes nothing from the free space the sample read, and a write
+// after it still does.
+func TestStorageCapRecountAfterAnOpenIsNoGrowth(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	disk := sidecartest.NewFakeFs(nil, &sidecartest.FakeFsSettings{DiskByteCount: 64 * 1024})
+	first, err := sidecar.OpenStorageBackend(disk, storageTestDirectory, clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putStorageTestObject(t, storageTestCluster(t, first), "seg/old", strings.Repeat("x", 24*1024))
+	whole, _ := first.ByteCount()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	backend := openTestStorage(t, disk, clock)
+	space, err := backend.DiskSpace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// more is free than the reserve, by less than the store holds
+	storageCap := newStorageCapTest(t, backend, clock, nil, space.FreeByteCount-2048)
+	if byteCount, isCounted := backend.ByteCount(); byteCount != 0 || isCounted {
+		t.Fatalf("after the open: %d bytes, counted %t", byteCount, isCounted)
+	}
+	if err := storageCap.Recount(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	status := storageCap.Status()
+	if status.StoreBytes != whole || status.FreeBytes != space.FreeByteCount || status.Full {
+		t.Fatalf("after the first recount of %d bytes with %d free: %+v", whole, space.FreeByteCount, status)
+	}
+	if refusal := storageCap.CapRefusal(); refusal != nil {
+		t.Fatalf("a recount read as growth: %+v", refusal)
+	}
+	putStorageTestObject(t, storageTestCluster(t, backend), "seg/new", strings.Repeat("y", 4096))
+	if refusal := storageCap.CapRefusal(); refusal == nil || refusal.LimitKey != sidecar.QuotaLimitKeyStoreDisk {
+		t.Fatalf("a write into the reserve after the recount: %+v", refusal)
+	}
+}
+
 func TestStorageCapSamplesOnItsInterval(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	disk := sidecartest.NewFakeFs(nil, &sidecartest.FakeFsSettings{DiskByteCount: 64 * 1024})

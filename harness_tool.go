@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -65,6 +66,8 @@ type HarnessToolResult struct {
 	commandTainted *HarnessRun
 	// The calls whose results a job tool's own result holds.
 	resultOf []string
+	// What a terminal's rg prints on its standard error, apart from Text and checked as Text is.
+	diagnostics string
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.
@@ -134,7 +137,13 @@ type HarnessCall struct {
 	parkedInvocation Id
 	timer            *harnessTimedAction
 	job              *harnessJob
-	readback         harnessReadback
+	// Where the scheduler placed this call's command, nil for its own host.
+	commandPlace *harnessCommandPlace
+	// Set by a command the kernel ended for memory, for its own lease.
+	memoryKill harnessMemoryKill
+	// Whether a process of the bash tool's has started for the call, however the call ends.
+	commandStarted atomic.Bool
+	readback       harnessReadback
 	// A plan-first turn may execute only reads.
 	planFirst     bool
 	enclaveDir    string
@@ -151,12 +160,19 @@ type HarnessCall struct {
 	// The call's model arguments before any interactive reply, token or
 	// credential substitution by the service.
 	dispatchHash []byte
-	toolCallId   string
-	toolName     string
-	emit         func(event *HarnessEvent) error
-	ask          func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
-	attached     func() bool
-	workspace    *harnessWorkspace
+	// Whether the call asks for its crossing before it starts, and the enclave of the yes it then got, for the one
+	// crossing its tool makes in each attempt (crossAhead, executeOnHost).
+	crossingAhead bool
+	crossed       *harnessCrossingView
+	// The enclave of the last yes to a crossing into the container, whether the call asked before it started or its tool
+	// did, for the attempts after it.
+	agreed     *harnessCrossingView
+	toolCallId string
+	toolName   string
+	emit       func(event *HarnessEvent) error
+	ask        func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+	attached   func() bool
+	workspace  *harnessWorkspace
 	// Gates apply to calls from a turn, after tool admission.
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
@@ -166,20 +182,35 @@ type HarnessCall struct {
 	agent *harnessAgent
 	// The approvals a parked call made again already announced, which approval_pending does not show twice.
 	announcedApprovals []Id
+	// The action a parked call made again asked its approval for, nil otherwise. A tool that seals part of its action
+	// presents this one where it would do the same, since no seal repeats its bytes.
+	parkedAction *StoredCanonicalAction
+	// What the person's yes to that action rests on, and what of it changed since they were asked, where the call asks
+	// again (harness_crossing_rights.go).
+	parkedFacts  []harnessYesFact
+	changedFacts []string
 	// Only this parked native call may resume its sealed machine review.
 	enclaveLaunch *EnclaveToolPending
+	// What an agents tool's before-hook made for its own Execute: the gated send, and whether a stopped import's start was
+	// asked for. The call holds them, so one that never executes leaves nothing behind.
+	agentSend  *AgentTaintedSend
+	importWake bool
 	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.
 	parkedDialog *harnessParkedError
 	// A service or calendar batch can request an approval while preparing its one effect.
 	parkedRequest *harnessParkedError
 	// The secure worker hands the original response to only one checked call.
-	human        *harnessHumanPrompt
+	human *harnessHumanPrompt
+	// The run's private values, once this call was given one (harness_private_counts.go).
+	private      atomic.Pointer[humanValues]
 	resumingTier string
 	dialogAnswer *harnessDialogAnswer
 	// Frozen from this run's strength and per-model measurements before the call.
 	taught        HarnessTeacherPack
 	parseGates    bool
 	commandSyntax bool
+	// The Harness's own fixed command, run as a prompt opens (harnessOpeningKey).
+	opening bool
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
@@ -191,6 +222,30 @@ type HarnessCall struct {
 	// milliseconds, 0 for none (noteUse).
 	usedNow          atomic.Bool
 	usedBeforeMillis atomic.Int64
+	// orders the call's taints with its end
+	readLock sync.Mutex
+	// whether the call runs, so that what it returns is registered with the safety classifier's inputs as it ends
+	reading bool
+	// whether the running call tainted its run
+	read bool
+}
+
+// Takes one untrusted read of the running call, whose result is registered as it ends: false once it ended, when
+// nothing registers what it reads, so the run's inputs no longer read as whole.
+func (self *HarnessCall) beginRead() bool {
+	self.readLock.Lock()
+	defer self.readLock.Unlock()
+	self.read = self.read || self.reading
+	return self.reading
+}
+
+// Starts the call's reads, or ends them, answering whether it had any.
+func (self *HarnessCall) setReading(reading bool) bool {
+	self.readLock.Lock()
+	defer self.readLock.Unlock()
+	read := self.read
+	self.reading, self.read = reading, false
+	return read
 }
 
 // What a call is built from.
@@ -257,10 +312,7 @@ func (self *HarnessCall) AgentId() Id {
 // The signed agent that owns charges across runs, or this call's live agent
 // on a Harness without an Agents registration.
 func (self *HarnessCall) agentForBilling() Id {
-	if self.run != nil && self.run.billingAgentId != nil && *self.run.billingAgentId != (Id{}) {
-		return *self.run.billingAgentId
-	}
-	return self.agentId
+	return self.run.agentForBilling(self.agentId)
 }
 
 // The agent's registered name (§20.5), which support's messages and SKILL's threads name it by.
@@ -305,6 +357,23 @@ func (self *HarnessCall) Ask(ctx context.Context, request *HarnessUiRequest) (*H
 		}
 	}
 	return self.ask(ctx, request)
+}
+
+// Where err is a disclosure the person hasn't acknowledged and they are at the run, asks them for it, which parks the
+// call (Appendix K's K-1): nil once they acknowledged it, the answer's error otherwise. Any other err comes back as it is.
+func (self *HarnessCall) askDisclosure(ctx context.Context, err error) error {
+	var required *DisclosureRequiredError
+	if !errors.As(err, &required) || required.Scope != ComputeDisclosureScopePerson || required.cause != nil || !self.Attached() {
+		return err
+	}
+	answer, askErr := self.Ask(ctx, &HarnessUiRequest{Method: HarnessUiDisclosure, DisclosureId: required.Id, DisclosureVersion: required.Version})
+	if askErr != nil {
+		return askErr
+	}
+	if answer == nil || !answer.Acknowledged {
+		return err
+	}
+	return nil
 }
 
 // Whether a person's view watches the run.
@@ -399,8 +468,26 @@ type harnessToolCallResult struct {
 
 // Runs one tool call as the file header says: the profile checked, the tier read, an O call's action authorized in
 // the before-hook, Execute run with the call in its context, and an untrusted result's run tainted before it returns.
-// An error fails the call: the model reads it as the tool's error.
+// An error fails the call: the model reads it as the tool's error. What a call that tainted its run gives the model, its
+// result or its error, is one of the safety classifier's inputs from then on (§27.6).
 func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToolSpec, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*harnessToolCallResult, error) {
+	call.setReading(true)
+	ran, err := harnessExecuteToolCall(ctx, call, spec, tool, args, update)
+	ran, err = call.withoutPrivate(ctx, ran, err)
+	if read := call.setReading(false); !read {
+		return ran, err
+	}
+	// a parked call gave the model nothing yet
+	if parked := (*harnessParkedError)(nil); err == nil {
+		call.run.registerRead(ran.result.Text)
+	} else if !errors.As(err, &parked) {
+		call.run.registerRead(err.Error())
+	}
+	return ran, err
+}
+
+// See harnessRunToolCall.
+func harnessExecuteToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToolSpec, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*harnessToolCallResult, error) {
 	// Refusals and failed executions leave no file activity behind.
 	call.files.Store(nil)
 	defer call.files.Store(nil)
@@ -514,20 +601,29 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		if !ok {
 			return nil, fmt.Errorf("%w: %s", ErrHarnessToolUngated, call.toolName)
 		}
-		request, err := outward.Outward(ctx, call, args)
-		if call.parkedDialog != nil {
-			return nil, call.parkedDialog
+		prepare := func(told []string) (*HarnessAuthorizeRequest, error) {
+			call.changedFacts = told
+			request, err := outward.Outward(ctx, call, args)
+			if call.parkedDialog != nil {
+				return nil, call.parkedDialog
+			}
+			if err != nil {
+				return nil, err
+			}
+			if call.run == nil {
+				return nil, ErrSidecarGateDenied
+			}
+			if call.commandResult != nil {
+				ctx = harnessCallContext(ctx, call)
+			}
+			if err := call.releaseDelivery(ctx, request); err != nil {
+				return nil, err
+			}
+			call.heldToCard(request)
+			return request, nil
 		}
+		request, err := prepare(nil)
 		if err != nil {
-			return nil, err
-		}
-		if call.run == nil {
-			return nil, ErrSidecarGateDenied
-		}
-		if call.commandResult != nil {
-			ctx = harnessCallContext(ctx, call)
-		}
-		if err := call.releaseDelivery(ctx, request); err != nil {
 			return nil, err
 		}
 		var outcome *SidecarOutcome
@@ -536,7 +632,13 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			// W authority. Only the native draft tool can claim it.
 			outcome, err = draft.authorizeMail(ctx, call, request)
 		} else {
-			outcome, err = call.run.authorize(ctx, request, call)
+			outcome, err = call.run.authorizeStanding(ctx, call, nil, func(told []string) (*HarnessAuthorizeRequest, error) {
+				if first := request; first != nil {
+					request = nil
+					return first, nil
+				}
+				return prepare(told)
+			})
 		}
 		if err != nil {
 			return nil, err
@@ -567,7 +669,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			return nil, fmt.Errorf("%w: an untrusted result with no run to taint", ErrHarnessRunInvalid)
 		}
 		if result.commandTainted != call.run || !call.run.Tainted() {
-			if err := call.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+			if err := call.run.Taint(harnessCallContext(ctx, call), RunTaintUntrustedData); err != nil {
 				return nil, fmt.Errorf("the run's taint did not persist, so the result is withheld: %w", err)
 			}
 		}

@@ -27,18 +27,18 @@ func (self *testUrRecordLogTarget) recordLogOn(ctx context.Context, params *urRe
 	return nil
 }
 
-func (self *testUrRecordLogTarget) recordLogOff(ctx context.Context, log string, confirmed bool) error {
+func (self *testUrRecordLogTarget) recordLogOff(ctx context.Context, network string, log string, confirmed bool) error {
 	if confirmed {
 		self.offs = append(self.offs, log)
 	}
 	return nil
 }
 
-func (self *testUrRecordLogTarget) recordLogCheckpoint(ctx context.Context, log string) (*urRecordLogCheckpointReply, error) {
+func (self *testUrRecordLogTarget) recordLogCheckpoint(ctx context.Context, network string, log string) (*urRecordLogCheckpointReply, error) {
 	return self.checkpoint, nil
 }
 
-func (self *testUrRecordLogTarget) recordLogStatus(ctx context.Context, log string) (*urRecordLogStatusReply, error) {
+func (self *testUrRecordLogTarget) recordLogStatus(ctx context.Context, network string, log string) (*urRecordLogStatusReply, error) {
 	return self.logStatus, nil
 }
 

@@ -1,7 +1,7 @@
 // ur record model (RECORD.md section 12; RECORD-M6-08).
 //
-//	ur record model set --port=<port> [--engine=<engine>] [--engine-version=<version>] [--quantization=<quantization>] [--weights=<path>]...
-//	ur record model show [--port=<port>]
+//	ur record model set --port=<port> [--engine=<engine>] [--engine-version=<version>] [--quantization=<quantization>] [--weights=<path>]... [--network=<network>]
+//	ur record model show [--port=<port>] [--network=<network>]
 //
 // A model host's statement of what it serves on a local port. set is a person's: the command shows what it will
 // declare on the terminal and declares only on a yes there, the daemon refuses a caller with a harness process among
@@ -35,8 +35,8 @@ func init() {
 	registerUrRecordPart(&urRecordPart{
 		word: "model",
 		usage: []string{
-			"  ur record model set --port=<port> [--engine=<engine>] [--engine-version=<version>] [--quantization=<quantization>] [--weights=<path>]...",
-			"  ur record model show [--port=<port>]",
+			"  ur record model set --port=<port> [--engine=<engine>] [--engine-version=<version>] [--quantization=<quantization>] [--weights=<path>]... [--network=<network>]",
+			"  ur record model show [--port=<port>] [--network=<network>]",
 		},
 		run: runUrRecordModel,
 	})
@@ -45,6 +45,8 @@ func init() {
 
 // What a declaration states, as the methods take it. Weights are absolute paths on the daemon's host.
 type urRecordModelParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network       string   `json:"network,omitempty"`
 	Port          uint32   `json:"port"`
 	Engine        string   `json:"engine,omitempty"`
 	EngineVersion string   `json:"engine_version,omitempty"`
@@ -81,7 +83,7 @@ type urRecordModelReply struct {
 // read it.
 type urRecordModelTarget interface {
 	recordModelSet(ctx context.Context, params *urRecordModelParams, pid int, confirmed bool) (*urRecordModelReply, error)
-	recordModelShow(ctx context.Context, port uint32) (*urRecordModelReply, error)
+	recordModelShow(ctx context.Context, network string, port uint32) (*urRecordModelReply, error)
 }
 
 // How a field's evidence reads. Attested is reserved, and a value claiming it is shown as what it is: unverified.
@@ -118,13 +120,9 @@ func urRecordModelItemOf(status *sidecar.RecordModelStatus) *urRecordModelItem {
 	return item
 }
 
-// The hosted record's manifests.
-func (self *urDaemonNetwork) recordModels() (*sidecar.Sidecar, *sidecar.RecordModels, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, nil, err
-	}
-	record, err := running.Record()
+// The manifests of the record of the network a call names.
+func (self *urDaemonNetwork) recordModels(ctx context.Context, network string) (*sidecar.Sidecar, *sidecar.RecordModels, error) {
+	running, record, err := self.standingRecordOf(ctx, network)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -132,7 +130,7 @@ func (self *urDaemonNetwork) recordModels() (*sidecar.Sidecar, *sidecar.RecordMo
 }
 
 func (self *urDaemonNetwork) recordModelSet(ctx context.Context, params *urRecordModelParams, pid int, confirmed bool) (*urRecordModelReply, error) {
-	running, models, err := self.recordModels()
+	running, models, err := self.recordModels(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -149,8 +147,8 @@ func (self *urDaemonNetwork) recordModelSet(ctx context.Context, params *urRecor
 	return &urRecordModelReply{Items: []*urRecordModelItem{urRecordModelItemOf(status)}}, nil
 }
 
-func (self *urDaemonNetwork) recordModelShow(ctx context.Context, port uint32) (*urRecordModelReply, error) {
-	_, models, err := self.recordModels()
+func (self *urDaemonNetwork) recordModelShow(ctx context.Context, network string, port uint32) (*urRecordModelReply, error) {
+	_, models, err := self.recordModels(ctx, network)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +198,7 @@ func urRecordModelMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, errors.New("a model listing takes a port or none")
 				}
-				return models.recordModelShow(ctx, params.Port)
+				return models.recordModelShow(ctx, params.Network, params.Port)
 			},
 		},
 	}
@@ -253,13 +251,14 @@ func runUrRecordModel(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	if !urOptionBool(options, "set") {
 		reply := &urRecordModelReply{}
-		if err := cli.callDaemon(ctx, urMethodRecordModelShow, &urRecordModelParams{Port: port}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodRecordModelShow, &urRecordModelParams{Network: urOptionString(options, "--network"), Port: port}, false, reply); err != nil {
 			return err
 		}
 		printUrRecordModels(cli, reply)
 		return nil
 	}
 	params := &urRecordModelParams{
+		Network:       urOptionString(options, "--network"),
 		Port:          port,
 		Engine:        urOptionString(options, "--engine"),
 		EngineVersion: urOptionString(options, "--engine-version"),

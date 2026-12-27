@@ -26,7 +26,13 @@ func newTestRemoteHarnessRoster(t *testing.T) (*Sidecar, *testEnclaveNet) {
 // The roster of the sponsor's device on net.
 func newTestRemoteHarnessRosterOn(t *testing.T, net *testEnclaveNet) *Sidecar {
 	t.Helper()
-	core, replica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{}, net.testConfigNet, net.member, net.sponsorDevice)
+	return newTestRemoteHarnessCore(t, net, net.sponsorDevice)
+}
+
+// newTestRemoteHarnessRosterOn's, at another device of the member.
+func newTestRemoteHarnessCore(t *testing.T, net *testEnclaveNet, device testConfigDevice) *Sidecar {
+	t.Helper()
+	core, replica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{}, net.testConfigNet, net.member, device)
 	core.clock = fixedClock{at: time.UnixMilli(net.timeMs)}
 	follower := replica.follower
 	follower.client.cancel()
@@ -210,12 +216,32 @@ func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
 	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || !slices.Equal(rows, want) {
 		t.Fatalf("named devices = %+v, %v, want %+v", rows, err, want)
 	}
+	// the member's own device list, which `ur devices` and the app show, gives the same names
+	core.lifecycle.state = SidecarStateOffline
+	listed := func() map[Id]string {
+		t.Helper()
+		devices, err := core.Devices()
+		if err != nil || len(devices) != 3 {
+			t.Fatalf("the member's devices = %+v, %v", devices, err)
+		}
+		names := map[Id]string{}
+		for _, device := range devices {
+			names[device.SidecarId] = device.Name
+		}
+		return names
+	}
+	if names := listed(); names[first.sidecarId] != "desk" || names[second.sidecarId] != "desk-2" || names[net.sponsorDevice.sidecarId] != "" {
+		t.Fatalf("the device list's names = %v", names)
+	}
 	other := *held
 	other.chain[0] ^= 1
 	client.localHead.Store(&other)
 	want[0].Name, want[1].Name = "", ""
 	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || !slices.Equal(rows, want) {
 		t.Fatalf("unverified names = %+v, %v, want %+v", rows, err, want)
+	}
+	if names := listed(); names[first.sidecarId] != "" || names[second.sidecarId] != "" {
+		t.Fatalf("the device list names devices from another head: %v", names)
 	}
 }
 
@@ -249,6 +275,37 @@ func TestRemoteHarnessDevicesRefuseChangedSnapshot(t *testing.T) {
 	}
 	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || len(rows) != 1 {
 		t.Fatalf("fresh snapshot = %+v, %v", rows, err)
+	}
+}
+
+// HSTR-17. Other work takes a lock the read's last check needs, as a key's write does. The read says it was busy, and the
+// list, which can wait, answers once that work lets go.
+func TestRemoteHarnessListWaitsOutOtherWork(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	desktop := net.admitRemoteHarnessDevice("desktop")
+	net.registerRemoteHarnessKey(desktop, "desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	lock := &core.instance.operationLock
+	clock := &testRemoteHarnessClock{fixedClock: fixedClock{at: time.UnixMilli(net.timeMs)}, advance: lock.Lock}
+	core.clock = clock
+	rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member)
+	lock.Unlock()
+	var busy *memberTeamScopeBusy
+	if rows != nil || !errors.As(err, &busy) || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("a read under a held lock = %+v, %v", rows, err)
+	}
+
+	held := make(chan struct{})
+	clock.advance = func() {
+		lock.Lock()
+		close(held)
+	}
+	go func() {
+		<-held
+		lock.Unlock()
+	}()
+	list, err := core.RemoteHarnessList(t.Context())
+	if err != nil || len(list.Harnesses) != 1 || list.Harnesses[0].Id != "device:"+desktop.sidecarId.String() {
+		t.Fatalf("the list after other work let go = %+v, %v", list, err)
 	}
 }
 

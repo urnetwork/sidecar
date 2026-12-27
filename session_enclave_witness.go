@@ -67,14 +67,7 @@ func (self *sessionClaimVault) putEnclaveRun(ctx context.Context, held *sessionE
 		return 0, ErrSessionClaimUnavailable
 	}
 	ctx, _ = self.repo.Client().http.withQueueEndpoint(ctx)
-	versioning := EvsVersioningKeepSetting
-	if self.repo.Client().Format2Admitted() {
-		versioning = EvsVersioningOff
-	}
-	result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-		Path: sessionEnclaveDirectory + "/" + held.Run.String(), Content: bytes.NewReader(data),
-		IfVersion: &expected, Options: &EvsWriteOptions{Versioning: versioning},
-	}}})
+	result, _, err := self.writePath(ctx, sessionEnclaveDirectory+"/"+held.Run.String(), data, &expected)
 	if err != nil || result == nil || len(result.PathVersions) != 1 || result.PathVersions[0] <= expected ||
 		ctx.Err() != nil || !self.current(true) {
 		return 0, ErrSessionClaimUnavailable
@@ -151,9 +144,10 @@ func sessionStandingCard(ctx context.Context, client *AgentsClient, name AgentNa
 }
 
 // Capture only a measured enclave's native agent. The same daemon may
-// refresh a saved run's witness under its new lease on local reopen.
+// refresh a saved run's witness under its new lease on local reopen. A run
+// without one, as in a test's own container, can never be taken over.
 func (self *harnessAgent) bindEnclaveRun(ctx context.Context) error {
-	if self.profile != HarnessProfileEnclave || self.lease == nil {
+	if self.profile != HarnessProfileEnclave || self.lease == nil || self.harness.settings.unmeasuredContainer {
 		return nil
 	}
 	lease := self.lease
@@ -196,7 +190,7 @@ func (self *harnessAgent) bindEnclaveRun(ctx context.Context) error {
 		Tainted: self.run.Tainted(), Marks: marks,
 		Restricted: self.run.scheduleRestricted || self.restrictedProgram || self.reader != nil || self.step != nil ||
 			self.enclaveDir != "" || self.programPlans != nil || spec.Reviewer != nil || spec.programStart ||
-			spec.continuousProgram || spec.programWindow != 0 || spec.programItemWindow != 0 ||
+			spec.continuousProgram || spec.programWindow != 0 || spec.programItemWindow != 0 || self.programQuestionTimeout != 0 ||
 			spec.ReviewerDisclosure != nil || spec.laterStep || len(self.paths) != 0,
 	}
 	limit := lease.claims.settings.SessionEnclaveRunByteCount

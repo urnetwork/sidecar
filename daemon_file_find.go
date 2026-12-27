@@ -21,10 +21,12 @@ func DaemonFileFindMethod() *DaemonMethod {
 		var params struct {
 			FileFindArgs
 			Network string `json:"network,omitempty"`
+			From    string `json:"from,omitempty"`
 		}
 		if err := json.Unmarshal(call.Params, &params); err != nil {
 			return nil, ErrSearchToolArguments
 		}
+		params.FileFindArgs.from = params.From
 		guard := daemonCallGuard(daemonNoGuard{})
 		if call.daemon != nil {
 			guard = daemonCallGuardOf(call.daemon, call.Hello)

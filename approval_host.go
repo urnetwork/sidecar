@@ -4,8 +4,9 @@
 // config itself hosts it by this one path: ur daemon beside each network's bridge, and a phone's, a Mac's or a page's
 // core as its member replica's follower stands. Without it sidecarGateDeny refuses every outward action.
 //
-//	sources    the standing follower's: its engine's standing grants, ApprovalStates over its client, and this device's
-//	           safety component for a taint-driven request
+//	sources    the standing follower's: its engine's standing grants, the approvals of requested grants in the network's
+//	           log, ApprovalStates over its client, this device's safety component for a taint-driven request, and what a
+//	           harness's own prompt decided where the host keeps that (ur daemon)
 //	installed  only where no gate stands, so a host's own is kept
 //	lookups    those of the kinds that no component of its own registers: a forward and the request to manage a
 //	           device's agents, by the network's grants, and a write to its zone, by its DnsClient. Each other kind's
@@ -38,10 +39,11 @@ type hostedApprovals struct {
 
 // Hosts the network's gate over follower's authority until the answer is called or ctx ends, served from now on, or the
 // error that kept it from standing, an earlier run's open use that doesn't reconcile among them. A gate that stands
-// already is kept. stands, nil for none, is called once the gate stands and before it looks for what was decided
+// already is kept. harness is the evidence of a harness's own prompt, nil where the host keeps none, so a person is asked
+// about every request. stands, nil for none, is called once the gate stands and before it looks for what was decided
 // meanwhile, so that whoever watches it from there hears of that too.
-func (self *SidecarConfigFollower) HostApprovals(ctx context.Context, engine *AclEngine, client *ConfigClient, stands func()) (func(), error) {
-	hosted, err := self.installHostedApprovals(ctx, engine, client)
+func (self *SidecarConfigFollower) HostApprovals(ctx context.Context, engine *AclEngine, client *ConfigClient, harness ApprovalHarnessEvidence, stands func()) (func(), error) {
+	hosted, err := self.installHostedApprovals(ctx, engine, client, harness)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +61,7 @@ func (self *SidecarConfigFollower) HostApprovals(ctx context.Context, engine *Ac
 }
 
 // Installs the gate, not yet served.
-func (self *SidecarConfigFollower) installHostedApprovals(ctx context.Context, engine *AclEngine, client *ConfigClient) (*hostedApprovals, error) {
+func (self *SidecarConfigFollower) installHostedApprovals(ctx context.Context, engine *AclEngine, client *ConfigClient, harness ApprovalHarnessEvidence) (*hostedApprovals, error) {
 	if engine == nil || client == nil {
 		return nil, ErrApprovalNoState
 	}
@@ -67,10 +69,12 @@ func (self *SidecarConfigFollower) installHostedApprovals(ctx context.Context, e
 	hosted.ctx, hosted.cancel = context.WithCancel(ctx)
 	hosted.removeLookups = self.registerHostedLookups(engine)
 	gate, removeGate, err := self.sidecar.InstallApprovalGateIfAbsent(&ApprovalGateSources{
-		Grants: engine,
+		Grants:      engine,
+		Activations: NewAclGrantActivations(engine, client),
 		States: func() (ApprovalStates, error) {
 			return self.ApprovalStates(client)
 		},
+		Harness: harness,
 		// DESIGN-COMPUTE §27.9: the device's classifier decides a taint-driven request first; with none, the person
 		Auto: self.sidecar.approvalAutoEvidence(),
 	})
@@ -147,7 +151,7 @@ func (self *SidecarConfigFollower) hostApprovals(engine *AclEngine, client *Conf
 	var hosted *hostedApprovals
 	removed := false
 	install := func() error {
-		built, err := self.installHostedApprovals(self.ctx, engine, client)
+		built, err := self.installHostedApprovals(self.ctx, engine, client, nil)
 		if err != nil {
 			return err
 		}

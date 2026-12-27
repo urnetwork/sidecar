@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 )
 
@@ -15,40 +16,88 @@ type HarnessWatchOptions struct {
 	Agents []string          `json:"agents,omitempty"`
 	From   map[string]uint64 `json:"from,omitempty"`
 	Level  string            `json:"level,omitempty"`
+	// Set where From is what a watch had shown when its link ended (harnessWatchResumeNamed, harnessWatchResumeAll).
+	resume string
 }
 
-// What a success says of the agents a watch has as it begins: the seq each one's events come after, by its id. An asker
-// from 0 is told of the oldest event kept, so a start past 0 says that the agent has earlier events which are gone here:
-// what comes is not the whole. A receiver from an earlier version says nothing, and refuses that instead.
+// How a watch is taken up again on a new link. A cursor of a first watch that
+// the host can't read from is refused. One of a watch taken up again is
+// answered at what the host still has, and names the agent as lost, since a
+// refusal would be met again at every dial.
+const (
+	// The agents the options name, or those that stand now.
+	harnessWatchResumeNamed = "named"
+	// The whole Harness: an agent without a cursor was launched since, and is
+	// read from its first event.
+	harnessWatchResumeAll = "all"
+)
+
+// What a subscription's success says: the seq each agent's events begin after, by its id. A link that ends before the first
+// event resumes from there. An asker from 0 is told of the oldest event kept, so a start past 0 says that the agent has
+// earlier events which are gone here: what comes is not the whole.
 type harnessWatchStarted struct {
 	Starts map[string]uint64 `json:"starts"`
+	// The agents whose events since the cursor given are not all kept, of a watch taken up again.
+	Lost []string `json:"lost,omitempty"`
 }
 
-// The seq that each agent's events come after, as the receiver's success to a watch of opts says it: only of an agent that
-// was asked for, and only past the cursor asked where that is 0. A receiver from an earlier version says nothing, and
-// has every event past the cursors asked, for it would have refused.
-func harnessWatchStarts(data json.RawMessage, opts *HarnessWatchOptions) (starts map[string]uint64, ok bool) {
-	starts = map[string]uint64{}
-	for name, after := range opts.From {
-		starts[name] = after
+// A start names only agents the options select, and never moves a cursor they gave but from 0 or where it says so.
+func (self *harnessWatchStarted) valid(options *HarnessWatchOptions) bool {
+	for _, name := range self.Lost {
+		_, given := options.From[name]
+		if _, ok := harnessWatchId(name); !ok || options.resume == "" || !given && options.resume != harnessWatchResumeAll {
+			return false
+		}
 	}
+	for name, seq := range self.Starts {
+		if _, ok := harnessWatchId(name); !ok || len(options.Agents) != 0 && !slices.Contains(options.Agents, name) {
+			return false
+		}
+		if after := options.From[name]; after != 0 && after != seq && !slices.Contains(self.Lost, name) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether a watch of options that begins with this start has all it asks: each agent it names, and every event past a
+// cursor it brings. From 0 it takes what is kept.
+func (self *harnessWatchStarted) serves(options *HarnessWatchOptions) bool {
+	for _, name := range options.Agents {
+		if _, open := self.Starts[name]; !open {
+			return false
+		}
+	}
+	for name, after := range options.From {
+		seq, open := self.Starts[name]
+		if !open && slices.Contains(self.Lost, name) || open && after != 0 && after < seq {
+			return false
+		}
+	}
+	return true
+}
+
+// The start in the receiver's success to a watch of options, or false for one that nobody asked for. A receiver from an
+// earlier version says nothing, and has every event past the cursors asked, for it would have refused.
+func harnessWatchStartOf(data json.RawMessage, options *HarnessWatchOptions) (start *harnessWatchStarted, ok bool) {
+	start = &harnessWatchStarted{}
 	if len(data) == 0 || string(data) == "null" {
-		return starts, true
+		start.Starts = maps.Clone(options.From)
+		return start, true
 	}
-	var started harnessWatchStarted
-	if json.Unmarshal(data, &started) != nil {
+	if json.Unmarshal(data, start) != nil || !start.valid(options) {
 		return nil, false
 	}
-	for name, start := range started.Starts {
-		if _, ok := harnessWatchId(name); !ok || len(opts.Agents) != 0 && !slices.Contains(opts.Agents, name) {
-			return nil, false
-		}
-		if after := opts.From[name]; after != 0 && start != after {
-			return nil, false
-		}
-		starts[name] = start
-	}
-	return starts, true
+	return start, true
+}
+
+// The seq that each agent's events come after, of a first watch of options: its own cursor for an agent that the start
+// does not name, which closed and said nothing more.
+func (self *harnessWatchStarted) seqs(options *HarnessWatchOptions) map[string]uint64 {
+	seqs := map[string]uint64{}
+	maps.Copy(seqs, options.From)
+	maps.Copy(seqs, self.Starts)
+	return seqs
 }
 
 // A session's target is established by the receiver, never supplied by
@@ -94,6 +143,13 @@ func harnessWatchOptions(cmd *HarnessRpcCommand, session Id) (*HarnessWatchOptio
 			return nil, false
 		}
 	}
+	if cmd.Field("resume") != nil {
+		count++
+		if !cmd.Decode("resume", &opts.resume) || opts.resume != harnessWatchResumeNamed && opts.resume != harnessWatchResumeAll ||
+			opts.resume == harnessWatchResumeAll && len(opts.Agents) != 0 {
+			return nil, false
+		}
+	}
 	if len(cmd.fields) != count {
 		return nil, false
 	}
@@ -128,6 +184,19 @@ func harnessRelayedDialog(request *HarnessUiRequest) *HarnessUiRequest {
 		clean.DisclosureId = request.DisclosureId
 		clean.DisclosureVersion = request.DisclosureVersion
 	case HarnessUiSelect:
+		if request.Title == harnessFailureModelTitle {
+			// what a person who took another model picks from: names the catalog's grammar takes, and no other text
+			clean.Title = harnessFailureModelTitle
+			for _, choice := range request.Options {
+				if _, err := InferParseModelName(choice, DefaultInferSettings()); err == nil && !slices.Contains(clean.Options, choice) {
+					clean.Options = append(clean.Options, choice)
+				}
+			}
+			if len(clean.Options) == 0 {
+				return nil
+			}
+			break
+		}
 		clean.Title = "Remote model failure"
 		clean.Purpose = HarnessUiPurposeModelFailure
 		for _, choice := range request.Options {
@@ -179,16 +248,17 @@ func harnessRemoteEvent(event *HarnessEvent, status bool) *HarnessEvent {
 		return nil
 	}
 	if status {
-		switch event.Type {
-		case HarnessEventAgentStart, HarnessEventAgentEnd, HarnessEventAgentSettled, HarnessEventAgentExited, HarnessEventAgentSpawned:
-			state := NewHarnessEvent(event.Type)
-			state.Agent, state.Seq = event.Agent, event.Seq
-			return state
+		if !harnessStatusWatched(event.Type) {
+			return nil
 		}
-		return nil
+		state := NewHarnessEvent(event.Type)
+		state.Agent, state.Seq = event.Agent, event.Seq
+		return state
 	}
 	switch event.Type {
-	case HarnessEventApprovalPending, HarnessEventApprovalResolved, HarnessEventAttachStatus, HarnessEventAttestation:
+	case HarnessEventApprovalPending, HarnessEventApprovalResolved, HarnessEventAttachStatus, HarnessEventAttestation,
+		// each device has its own views drawn again, once its own list holds the decision (harness_remote_shown.go)
+		HarnessEventRedaction:
 		return nil
 	case HarnessEventUiResponse:
 		clean := harnessRelayedDialogEnd(event)

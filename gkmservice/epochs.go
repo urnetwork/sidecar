@@ -53,13 +53,18 @@ func (self *GkmEngine) serveEpochsRead(request *GkmRequest) {
 	groupId := *request.GroupId
 	prefix := GkmEpochPrefix(groupId)
 	startAfter := ""
-	if afterText := request.Http.URL.Query().Get("after"); afterText != "" {
+	query := request.Http.URL.Query()
+	if afterText := query.Get("after"); afterText != "" {
 		after, err := parseGkmNumber(afterText)
 		if err != nil {
 			request.BadRequest()
 			return
 		}
 		startAfter = GkmEpochKey(groupId, after)
+	}
+	pinned, ok := request.pinnedRead(query)
+	if !ok || pinned && !request.checkRepoWhole() {
+		return
 	}
 	infos, more, err := request.Cluster.List(request.Ctx, prefix, startAfter, min(self.settings.EpochsReplyMaxCount, self.settings.ListPageCount))
 	if err != nil {
@@ -94,6 +99,9 @@ func (self *GkmEngine) serveEpochsRead(request *GkmRequest) {
 	}
 	if complete && 0 < len(reply.GetEpochs()) {
 		self.rememberNewestEpoch(groupId, reply.GetEpochs()[len(reply.GetEpochs())-1].GetEpoch())
+	}
+	if pinned && !request.checkRepoWhole() {
+		return
 	}
 	request.Reply(reply)
 }

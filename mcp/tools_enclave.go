@@ -160,8 +160,29 @@ func mcpEnclaveError(err error) error {
 	if errors.Is(err, sidecar.ErrEnclaveStopNeedsPerson) {
 		return NewMcpError(McpCodeRefused, sidecar.ErrEnclaveStopNeedsPerson.Error(), false)
 	}
+	switch {
+	case errors.Is(err, sidecar.ErrEnclaveNameMissing):
+		return errMcpEnclaveNoName
+	case errors.Is(err, sidecar.ErrEnclaveNameAmbiguous):
+		return errMcpEnclaveNames
+	case errors.Is(err, sidecar.ErrApprovalDenied), errors.Is(err, sidecar.ErrApprovalCancelled),
+		errors.Is(err, sidecar.ErrApprovalExpired), errors.Is(err, sidecar.ErrApprovalSpent):
+		return errMcpEnclaveNotApproved
+	}
+	// one of no class here is told as any tool's is (mcpWireError)
 	return err
 }
+
+// The enclave tools' refusals a person's agent meets in ordinary use, each constant.
+var (
+	errMcpEnclaveNoName = NewMcpError(McpCodeInvalidArguments,
+		sidecar.ErrEnclaveNameMissing.Error()+": enclave_list names them", false)
+	errMcpEnclaveNames = NewMcpError(McpCodeFailedPrecondition,
+		sidecar.ErrEnclaveNameAmbiguous.Error()+": the person tells them apart in the app", false)
+	errMcpEnclaveNotApproved = NewMcpError(McpCodeRefused,
+		"not_approved: your person denied or cancelled this, or its approval expired or was spent. Nothing was done; "+
+			"don't ask again unless they tell you to", false)
+)
 
 // Removal requests one independently verified use. No callback
 // performs the operation again after the gate returns.
@@ -208,10 +229,17 @@ func mcpEnclaveExec(ctx context.Context, call *McpCall, in *mcpEnclaveCommand, r
 		if in.Stdin != "" || in.Cwd != "" || in.Timeout != nil {
 			return nil, errMcpInvalidArguments
 		}
+		// what a command prints is the network's own files and data, so the floor holds as for a read, before it runs
+		if err := result.UnderReadFloor(ctx, errMcpFloorCommandRan); err != nil {
+			return nil, err
+		}
 		return mcpHumanBash(ctx, call, in, result)
 	}
 	if in.Enclave != "" || strings.ContainsAny(in.Command, "⟦⟧") {
 		return nil, errMcpInvalidArguments
+	}
+	if err := result.UnderReadFloor(ctx, errMcpFloorCommandRan); err != nil {
+		return nil, err
 	}
 	return mcpEnclaveSshExec(ctx, call, in, result)
 }
@@ -223,18 +251,17 @@ func mcpEnclaveSshExec(ctx context.Context, call *McpCall, in *mcpEnclaveCommand
 	if err != nil {
 		return nil, mcpEnclaveError(err)
 	}
-	cmd, err := tools.PrepareSshExec(ctx, "enclave_exec", sidecar.SshExecInput{Host: in.Name, Command: in.Command, Stdin: in.Stdin, Cwd: in.Cwd, Timeout: in.Timeout}, nil)
-	if err != nil {
-		return nil, mcpEnclaveError(err)
+	var refused error
+	reply, err := tools.RunSshExec(ctx, "enclave_exec",
+		sidecar.SshExecInput{Host: in.Name, Command: in.Command, Stdin: in.Stdin, Cwd: in.Cwd, Timeout: in.Timeout}, nil,
+		func(ctx context.Context, request *sidecar.HarnessAuthorizeRequest) (*sidecar.SidecarOutcome, error) {
+			outcome, err := mcpEnclaveCommandApproval(ctx, call, request)
+			refused = err
+			return outcome, err
+		})
+	if refused != nil {
+		return nil, refused
 	}
-	var outcome *sidecar.SidecarOutcome
-	if req := cmd.Approval(); req != nil {
-		outcome, err = mcpEnclaveCommandApproval(ctx, call, req)
-		if err != nil {
-			return nil, err
-		}
-	}
-	reply, err := cmd.Finish(ctx, outcome)
 	if err != nil {
 		return nil, mcpEnclaveError(err)
 	}
@@ -273,7 +300,7 @@ func addEnclaveTools(catalog *McpCatalog) {
 	AddTool(catalog, &McpToolSpec[mcpEnclaveName]{Name: "enclave_status", Tier: McpTierRead, Description: "Read the status of one named agents’ enclave.", Access: mcpEnclaveAccess[mcpEnclaveName]},
 		func(ctx context.Context, call *McpCall, in *mcpEnclaveName, result *McpResult) (*mcpEnclaveCards, error) {
 			if in.Name == "" {
-				return nil, sidecar.ErrEnclaveNameMissing
+				return nil, mcpEnclaveError(sidecar.ErrEnclaveNameMissing)
 			}
 			return mcpEnclaveRead(ctx, call, result, in.Name)
 		})
