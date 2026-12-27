@@ -716,6 +716,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.enable":                             methodConfirm,
 	"mail.find":                               methodContent | methodPersonOnly | methodAsksAncestry,
 	"mail.flags":                              methodAsksAncestry | methodConfirm,
+	"mail.forward":                            methodContent | methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"mail.inbox_settings":                     methodContent | methodPersonOnly | methodConfirm,
 	"mail.inbox_settings.set":                 methodContent | methodPersonOnly | methodConfirm,
 	"mail.indexer_confirm":                    methodAsksAncestry | methodConfirm,
