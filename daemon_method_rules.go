@@ -816,6 +816,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"provider_key.check":                      methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"provider_key.choose":                     methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"provider_key.connect":                    methodPersonOnly | methodAsksAncestry | methodConfirm,
+	"provider_key.enclave":                    methodPersonOnly | methodAsksAncestry,
+	"provider_key.enclave.set":                methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"provider_key.gateway":                    methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"provider_key.keep":                       methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"provider_key.list":                       methodPersonOnly | methodAsksAncestry,

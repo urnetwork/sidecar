@@ -289,7 +289,7 @@ func providerKeyEntryBefore(a *ProviderKeyEntry, b *ProviderKeyEntry) int {
 	return a.RepoId.Cmp(b.RepoId)
 }
 
-// This device as a holder of its person's keys: a consented device that is no enclave, a page only by its own purpose
+// This device as a holder of its person's keys: a consented device, an enclave by its switch, a page only by its own purpose
 // (provider_key_page.go), and for a change one that is not read_only.
 func (self *ProviderKeyStore) member(change bool) (Id, error) {
 	me, err := self.sealer.host.self()
@@ -420,7 +420,11 @@ func (self *ProviderKeyStore) readWriter(record *ProviderKeyRecord, writer Id, m
 		return nil
 	}
 	standing, err := self.sealer.host.consented(writer, memberId)
-	if err == nil && !standing {
+	if err != nil || standing {
+		return err
+	}
+	tells, err := providerKeyTellsFormer(self.sealer.host, writer)
+	if err == nil && tells {
 		record.formerHolder(writer)
 	}
 	return err
@@ -445,7 +449,7 @@ func (self *ProviderKeyStore) readSource(ctx context.Context, entry *ProviderKey
 	if source.Provider != entry.record.Provider || source.Generation != entry.record.Generation {
 		return source.Provider == entry.record.Provider, nil
 	}
-	standing, err := self.sealer.host.consented(file.SignerSidecarId, memberId)
+	standing, err := self.decides(file.SignerSidecarId, memberId)
 	if err != nil {
 		return false, err
 	}
@@ -479,7 +483,7 @@ func (self *ProviderKeyStore) readChoices(ctx context.Context, entry *ProviderKe
 		defaults.Models = []*ProviderKeyModel{}
 		return nil
 	}
-	standing, err := self.sealer.host.consented(file.SignerSidecarId, memberId)
+	standing, err := self.decides(file.SignerSidecarId, memberId)
 	if err != nil {
 		return err
 	}
@@ -514,7 +518,14 @@ func (self *ProviderKeyStore) readFormer(entry *ProviderKeyEntry, memberId Id) e
 		if err != nil {
 			return err
 		}
-		if !standing {
+		if standing {
+			continue
+		}
+		tells, err := providerKeyTellsFormer(self.sealer.host, holder)
+		if err != nil {
+			return err
+		}
+		if tells {
 			entry.FormerSidecarIds = append(entry.FormerSidecarIds, holder)
 		}
 	}
@@ -584,7 +595,7 @@ func (self *ProviderKeyStore) Save(ctx context.Context, args *ProviderKeySaveArg
 	if args == nil || !args.Confirmed {
 		return nil, ErrProviderKeyUnconfirmed
 	}
-	memberId, err := self.member(true)
+	memberId, err := self.decider()
 	if err != nil {
 		return nil, err
 	}
@@ -798,7 +809,7 @@ func (self *ProviderKeyStore) changeChoices(ctx context.Context, slug string, co
 	if !confirmed {
 		return nil, ErrProviderKeyUnconfirmed
 	}
-	memberId, err := self.member(true)
+	memberId, err := self.decider()
 	if err != nil {
 		return nil, err
 	}
@@ -966,7 +977,7 @@ func (self *ProviderKeyStore) Remove(ctx context.Context, slug string, confirmed
 	if !confirmed {
 		return ErrProviderKeyUnconfirmed
 	}
-	memberId, err := self.member(true)
+	memberId, err := self.decider()
 	if err != nil {
 		return err
 	}

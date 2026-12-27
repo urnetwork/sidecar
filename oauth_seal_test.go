@@ -77,8 +77,10 @@ type testDeviceSealWorld struct {
 	consentIds map[Id][]Id
 	// the devices that are enclaves' incarnations
 	enclaveIds []Id
-	repos      map[Id]*testDeviceSealRepo
-	writeCount int
+	// those of them that may use provider keys, and those revoked for a compromise (provider_key_enclave_test.go)
+	keyEnclaveIds, brokenEnclaveIds []Id
+	repos                           map[Id]*testDeviceSealRepo
+	writeCount                      int
 	// runs before each write is judged, with no lock held; nil for none
 	beforeWrite func(repoId Id, writer Id)
 }

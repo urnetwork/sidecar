@@ -185,7 +185,7 @@ type DeviceSealRecordKind struct {
 	// refuses the record, which the keeper then leaves alone.
 	Parse func(content []byte) (DeviceSealRecord, error)
 	// Fewer devices than the seal's own rule lets have the record's values, by a sealer whose host refuses the others:
-	// a person's own provider key goes to no enclave (provider_key_seal.go). Nil for the seal's own rule.
+	// a person's own provider key goes to an enclave only by its switch (provider_key_seal.go). Nil for the seal's own rule.
 	Scope func(base *DeviceSealer) *DeviceSealer
 }
 
@@ -419,6 +419,10 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 		return nil
 	}
 	consented, err := enumerate.host.consented(me.SidecarId, *me.MemberId)
+	if err == nil && !consented {
+		// an enclave without the plans' logins may have the provider keys
+		consented, err = providerKeySealer(self.sealer).host.consented(me.SidecarId, *me.MemberId)
+	}
 	if err != nil || !consented {
 		return err
 	}
@@ -557,6 +561,10 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	if planOnly {
 		sealer = planSealer(ctx, self.sealer)
 		me, ownerId, err = sealer.member(repoId)
+		if errors.Is(err, ErrDeviceSealRefused) {
+			sealer = providerKeySealer(self.sealer)
+			me, ownerId, err = sealer.member(repoId)
+		}
 	}
 	if err != nil {
 		return result, err
@@ -579,7 +587,8 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	connection, isConnection := record.(*Connection)
 	plan := isConnection && connection != nil && connection.Kind == ConnectionKindPlan && connection.Plan != nil
 	// on ur.io's page a kind with its own scope has its own host, whichever other host the member was read by
-	if planOnly && !plan && !(sidecarEnrolledPageLeg && kind.Scope != nil) {
+	_, providerKey := record.(*ProviderKeyRecord)
+	if planOnly && !plan && !providerKey && !(sidecarEnrolledPageLeg && kind.Scope != nil) {
 		result.heldKnown = true
 		return result, nil
 	}
@@ -599,7 +608,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			sealer = servicePageSealer(self.sealer)
 		}
 		fresh, owner, err := sealer.member(repoId)
-		if scoped && errors.Is(err, ErrDeviceSealRefused) {
+		if (scoped || planOnly) && errors.Is(err, ErrDeviceSealRefused) {
 			// a device the kind leaves out holds none of its values and asks for none
 			result.Held = [][]byte{}
 			result.heldKnown = true
@@ -680,7 +689,13 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			if drop && secret.dropEntry(holder) {
 				dropped += 1
 				if former, ok := record.(deviceSealFormerRecord); ok && holder != me.SidecarId {
-					former.formerHolder(holder)
+					tells, err := providerKeyTellsFormer(sealer.host, holder)
+					if err != nil {
+						return result, err
+					}
+					if tells {
+						former.formerHolder(holder)
+					}
 				}
 			}
 		}
@@ -691,7 +706,13 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		if err != nil {
 			return result, err
 		}
-		if !held {
+		tells := !held
+		if tells {
+			if tells, err = providerKeyTellsFormer(sealer.host, file.SignerSidecarId); err != nil {
+				return result, err
+			}
+		}
+		if tells {
 			former.formerHolder(file.SignerSidecarId)
 		}
 	}
