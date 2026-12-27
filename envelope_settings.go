@@ -155,11 +155,12 @@ type SidecarProtocolSettings struct {
 	// The most a whole StreamOpen takes: 3,800 B, so it fits one envelope with its early data.
 	StreamOpenMaxByteCount int
 	// Whether this sidecar asks for P2P to a same-network sidecar peer whose Hello verified (D-PROTO-10;
-	// QD-045, QD-583): false, so every pair stays relay-only until the owner's call on FS-126 and its
-	// measurement. On, a send to such a peer rides connect's stream lane, which a P2P route may carry, and a
-	// reply keeps the lane its request rode; Required, Hello and HeadCheck hold across a move, since a route
-	// is not an identity, and push still comes only over platform carriers (D-PROTO-8), whatever this says.
-	// Before any network turns it on, §2.8's connect rows and §2.10 say what P2P shows (QD-045).
+	// QD-045, QD-583; FS-126, owner decision 296): true, while the network's direct_links is on
+	// (config_direct_links.go). A send to such a peer rides connect's stream lane, which a P2P route may carry
+	// where the two reach each other and the relay carries where they do not, and a reply keeps the lane its
+	// request rode; Required, Hello and HeadCheck hold across a move, since a route is not an identity, and
+	// push still comes only over platform carriers (D-PROTO-8), whatever this says. False in a browser, whose
+	// page has no route of its own. §2.8's connect rows and §2.10 say what P2P shows (QD-045).
 	EnablePeerP2p bool
 	// SEARCH's wire values, which its envelope rules and remote search's builders and parsers read here
 	// (envelope_search_settings.go). A value, so these settings compare.
@@ -214,7 +215,7 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		StreamMetadataMaxByteCount:       1024,
 		StreamTicketMaxByteCount:         512,
 		StreamOpenMaxByteCount:           3800,
-		EnablePeerP2p:                    false,
+		EnablePeerP2p:                    true,
 		Search:                           *DefaultSearchWireSettings(),
 
 		// QD-1864's hold of a stream's frames at an epoch no Hello has proved yet (stream_session.go)
@@ -228,6 +229,8 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 	if sidecarSettingsLeg == sidecarLegWorker {
 		settings.UnhintedRefetchInterval = 15 * time.Second
 	}
+	// a page's Worker has no peer connections
+	settings.EnablePeerP2p = sidecarSettingsLeg != sidecarLegWorker
 	return settings
 }
 

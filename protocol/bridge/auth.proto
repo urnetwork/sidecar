@@ -208,6 +208,7 @@ message ProjectionSettings {
                                          // on (DESIGN-COMPUTE §16.6; owner decision 775), which every reader holds
                                          // at its base: a bit its release lacks holds it there
   uint32 go_apps = 4;                    // GoAppsMode's value: 0 unset (on), 1 on, 2 off (CO-201)
+  uint32 direct_links = 5;               // DirectLinksMode's value: 0 unset (on), 1 on, 2 off (D-PROTO-10)
 }
 
 message RingRow {
