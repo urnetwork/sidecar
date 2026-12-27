@@ -121,7 +121,7 @@ func (self *takeoutSettingsSection) walk(ctx context.Context, walk takeoutWalk) 
 		sum := sha256.Sum256([]byte(text.text))
 		if err := walk.visit(&takeoutItem{
 			key: takeoutKey(TakeoutPartSettings, text.order+text.name), name: takeoutPartFolder(TakeoutPartSettings) + "/" + text.name,
-			stamp: fmt.Sprintf("%x", sum[:16]), byteCount: int64(len(text.text)), time: text.time, aside: text.aside, holds: text.holds,
+			stamp: fmt.Sprintf("%x", sum[:16]), byteCount: int64(len(text.text)), time: text.time, aside: text.aside, holds: text.holds, table: true,
 			write: func(ctx context.Context, out io.Writer) error {
 				_, err := io.WriteString(out, text.text)
 				return err

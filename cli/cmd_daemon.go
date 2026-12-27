@@ -178,6 +178,8 @@ type urNetworkStatus struct {
 	// Not connected because the network had as many devices connected as its plan allows: when this one tries again, in ms
 	// since the epoch; 0 for not so.
 	DeviceLimitRetryMs int64 `json:"device_limit_retry_ms,omitempty"`
+	// That limit with how many devices are connected of how many, once it is known.
+	DeviceLimit *sidecar.QuotaRefusal `json:"device_limit,omitempty"`
 	// How far a new device's check of the network's log is, nil outside one.
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
@@ -464,7 +466,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			UpdateRequired: network.Sidecar.UpdateRequired(),
 		}
 		if !status.DeviceLimitRetryAt.IsZero() {
-			networkStatus.DeviceLimitRetryMs = status.DeviceLimitRetryAt.UnixMilli()
+			networkStatus.DeviceLimitRetryMs, networkStatus.DeviceLimit = status.DeviceLimitRetryAt.UnixMilli(), status.DeviceLimit
 		}
 		networkStatus.Witness = newUrNetworkWitness(&status)
 		networkStatus.setNetworkStart(network.Sidecar)

@@ -88,6 +88,8 @@ type takeoutCount struct {
 	unreads []*takeoutUnread
 	keys    map[string]bool
 	below   []string
+	// how many things of these stay as they were copied
+	keptCount int64
 }
 
 func newTakeoutCount() *takeoutCount {
@@ -647,15 +649,24 @@ func (self *takeoutWalking) leaveNamed(kind TakeoutLeftKind, name string) {
 }
 
 func (self *takeoutWalking) unread(key string, name string, err error) {
-	self.unreads = append(self.unreads, &takeoutUnread{key: key, name: name, reason: err.Error()})
+	self.say(&takeoutUnread{key: key, name: name, reason: err.Error()})
 }
 
 func (self *takeoutWalking) missing(below string, name string, count int64, err error) {
-	self.unreads = append(self.unreads, &takeoutUnread{key: below, name: name, reason: err.Error(), many: true, count: count})
+	self.say(&takeoutUnread{key: below, name: name, reason: err.Error(), many: true, count: count})
 }
 
 func (self *takeoutWalking) unknown(below string) {
-	self.unreads = append(self.unreads, &takeoutUnread{key: below, many: true, quiet: true})
+	self.say(&takeoutUnread{key: below, many: true, quiet: true})
+}
+
+// Once for each: a try begins with what the one before it said (passed), and comes to the same again.
+func (self *takeoutWalking) say(said *takeoutUnread) {
+	if !slices.ContainsFunc(self.unreads, func(unread *takeoutUnread) bool {
+		return unread.key == said.key && unread.name == said.name && unread.many == said.many && unread.quiet == said.quiet
+	}) {
+		self.unreads = append(self.unreads, said)
+	}
 }
 
 // What of a try's unreads still holds for the next one, which passes over everything up to last. What is behind it is

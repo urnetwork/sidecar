@@ -8,7 +8,9 @@
 // The programs that sell (api, taskworker) hold none of that and ask over the host's Redis (sales_ask.go):
 //
 //	{cmp_<network_id>}:sales    the answer: when the broker began to read, and until when each service that says yes
-//	                            does. No reason is in it: the broker's log has the reason, with no network.
+//	                            does, and until when the Compute plans may be sold, by whether an enclave could run
+//	                            for the network with a plan (ComputeSalesPlans, owner decision 1533). No reason is in
+//	                            it: the broker's log has the reason, with no network.
 //	{cmp_<network_id>}:sales:q  the question. Its key event brings it here, to every broker instance.
 //	{cmp_<network_id>}:sales:w  the instance that answers it. It stands for RefreshAge, so a network is read at most
 //	                            once in that time however often it is asked for.
@@ -68,7 +70,13 @@ type computeSalesEvaluate func(question *computeSalesQuestion) computeSalesVerdi
 type computeSalesService struct {
 	name     string
 	evaluate computeSalesEvaluate
+	// whether it can run for a network that holds a Compute plan, nil for a service that no plan promises
+	evaluatePlans computeSalesEvaluate
 }
+
+// The Compute plans' name among the answers, beside the services': what a plan promises can run for the network
+// (controller.ComputePlanService).
+const ComputeSalesPlans = "compute_plans"
 
 // The services that can spend credit, in registration order.
 var computeSalesServices = []*computeSalesService{}
@@ -82,6 +90,15 @@ func registerComputeSales(name string, evaluate computeSalesEvaluate) {
 	}
 	controller.RegisterComputeSpendableService(name, &computeSalesAsked{name: name})
 	computeSalesServices = append(computeSalesServices, &computeSalesService{name: name, evaluate: evaluate})
+}
+
+// registerComputeSales for the one service that the Compute plans promise, whose answer opens their sale.
+func registerComputePlanSales(name string, evaluate computeSalesEvaluate, evaluatePlans computeSalesEvaluate) {
+	if evaluate == nil || evaluatePlans == nil {
+		panic("compute sales: a service that a plan promises says when")
+	}
+	controller.RegisterComputeSpendableService(name, &computePlanSalesAsked{computeSalesAsked: &computeSalesAsked{name: name}})
+	computeSalesServices = append(computeSalesServices, &computeSalesService{name: name, evaluate: evaluate, evaluatePlans: evaluatePlans})
 }
 
 // What an answer holds in Redis.
@@ -363,30 +380,42 @@ func (self *computeSalesAnswering) evaluate(ctx context.Context, networkId sidec
 	}
 	at := engine.clock.Now()
 	answer := &computeSalesAnswer{AtMs: at.UnixMilli(), UntilMs: map[string]int64{}}
-	for _, service := range computeSalesServices {
+	// name's verdict into the answer; what is not empty is why the broker cannot tell yet
+	decide := func(name string, evaluate computeSalesEvaluate, no string) string {
 		verdict := computeSalesClosed("network")
 		switch {
 		case known != ComputeAuthAllowed:
 		case computeFeaturesLacking(features) != 0:
 			verdict = computeSalesClosed(string(ComputeRefusalUpgradeRequired))
 		case engine.isDraining():
-			return nil, "draining"
+			return "draining"
 		default:
-			verdict = service.evaluate(&computeSalesQuestion{engine: engine, ctx: ctx, networkId: networkId, callers: callers})
+			verdict = evaluate(&computeSalesQuestion{engine: engine, ctx: ctx, networkId: networkId, callers: callers})
 		}
 		if ctx.Err() != nil {
-			return nil, "slow"
+			return "slow"
 		}
 		if verdict.reason == "" && !engine.clock.Now().Before(verdict.until) {
 			verdict = computeSalesClosed("expired")
 		}
 		if verdict.reason != "" {
-			self.verdicts.Add(1, service.name, "no")
-			self.said("a network cannot spend credit on " + service.name + ": " + verdict.reason)
-			continue
+			self.verdicts.Add(1, name, "no")
+			self.said(no + verdict.reason)
+			return ""
 		}
-		self.verdicts.Add(1, service.name, "yes")
-		answer.UntilMs[service.name] = verdict.until.UnixMilli()
+		self.verdicts.Add(1, name, "yes")
+		answer.UntilMs[name] = verdict.until.UnixMilli()
+		return ""
+	}
+	for _, service := range computeSalesServices {
+		if why := decide(service.name, service.evaluate, "a network cannot spend credit on "+service.name+": "); why != "" {
+			return nil, why
+		}
+		if service.evaluatePlans != nil {
+			if why := decide(ComputeSalesPlans, service.evaluatePlans, "a network is sold no compute plan, by "+service.name+": "); why != "" {
+				return nil, why
+			}
+		}
 	}
 	return answer, ""
 }

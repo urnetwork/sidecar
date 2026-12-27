@@ -412,10 +412,11 @@ type testDeviceLimitPlatform struct {
 func (self *testDeviceLimitPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
 	platformClient, err := self.testSidecarPlatform.OpenClient(ctx, args)
 	if err == nil {
-		platformClient.DeviceLimitHold = func() (time.Time, bool) {
-			retryTime, _ := self.retryTime.Get()
-			return retryTime, !retryTime.IsZero()
+		platformClient.DeviceLimitHold = func() (time.Time, bool, <-chan struct{}) {
+			retryTime, changed := self.retryTime.Get()
+			return retryTime, !retryTime.IsZero(), changed
 		}
+		platformClient.EndDeviceLimitHold = func() { self.retryTime.Set(time.Time{}) }
 	}
 	return platformClient, err
 }

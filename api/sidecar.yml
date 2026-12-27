@@ -8638,8 +8638,9 @@ paths:
         - Compute and models
       summary: Compare plans and read the current compute catalog
       description: |
-        Without Authorization, this returns just the six plans and the
-        public price list. Send no query or body. An empty, duplicated,
+        Without Authorization, this returns the six plans, the public
+        price list, and whether the compute plans and credits are on sale
+        for a network that is not made yet. Send no query or body. An empty, duplicated,
         malformed or inadmissible credential never falls back to the
         anonymous response.
 
@@ -8648,8 +8649,11 @@ paths:
         metered usage and verified enclave offers. Only the current
         Owner and Billing admins see outstanding plan requests. A tagged
         or delegated device, enclave or agent cannot use this read.
-        `sales_open` is false for a network that no plan can be sold to,
-        with the reason in `not_for_sale`.
+        `sales_open` is about the compute plans. It is false while no
+        enclave can run yet, which every plan includes, and for a network
+        that no plan can be sold to, with the reason in `not_for_sale`.
+        `credit_open` is about credits, which may be on sale before the
+        plans are. A plan already in force goes on and renews either way.
         Private responses must never be cached.
       operationId: computeTiers
       security:
@@ -11839,8 +11843,8 @@ components:
             $ref: "#/components/schemas/ComputeApiRefusal"
     ComputeApiConflict:
       description: |
-        The ledger's refusal, its code the route's own: `sales_closed`,
-        `own_storage` for a plan (`POST /compute/checkout`),
+        The ledger's refusal, its code the route's own: `sales_closed`
+        for credits, `plans_closed` or `own_storage` for a plan (`POST /compute/checkout`),
         `balance_cap`, `daily_limit`, `card_required`, `not_refundable`, or a
         promotion code's `code_unknown`, `code_ended`, `code_redeemed`,
         `redeemed_recently` or `paid_lot_required` (§9.5, §9.8, §9.11, §9.12).
@@ -12717,6 +12721,10 @@ components:
           type: string
           enum: [community, network_pro, team]
         sales_open:
+          description: Whether a compute plan can be bought now.
+          type: boolean
+        credit_open:
+          description: Whether credits can be bought now.
           type: boolean
         not_for_sale:
           description: |

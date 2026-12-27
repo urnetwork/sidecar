@@ -10,7 +10,8 @@
 // The splice keeps TCP's half-close both ways: the visitor's close_notify or FIN ends the target's write side, and
 // the target's FIN sends close_notify and the stream's FIN, each direction reading on; an error either way ends both
 // at once. The stream ends at its grant's expiry (the listener's timer, §9.9) and on a policy change that drops the
-// grant (D-SOCK-14), both of which reset it under the splice.
+// grant (D-SOCK-14), both of which reset it under the splice. One the grant no longer takes, a public endpoint now
+// under a link or a link's pin replaced, ends at its next check (TlsFrontConn.recheck).
 
 package sidecar
 
@@ -30,6 +31,9 @@ func (self *TlsFront) serveRaw(conn *TlsFrontConn) {
 	if err != nil {
 		return
 	}
+	defer conn.recheck(func() bool {
+		return self.audience.rawPass(conn) != nil
+	})()
 	tlsFrontSplice(conn, target)
 }
 

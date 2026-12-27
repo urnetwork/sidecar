@@ -238,7 +238,7 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual({"plans", "price_list"}, set(tiers["required"]))
         fields = tiers["properties"]
         self.assertEqual(
-            {"plans", "price_list", "network_plan", "sales_open", "may_buy", "period", "paygo", "other_plan", "requests",
+            {"plans", "price_list", "network_plan", "sales_open", "credit_open", "may_buy", "period", "paygo", "other_plan", "requests",
              "not_for_sale", "storage_stays", "buys_signed_in"},
             set(fields),
         )

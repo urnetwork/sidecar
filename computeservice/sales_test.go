@@ -100,7 +100,7 @@ func (self *testSales) answeredSince(networkId sidecar.Id, asked time.Time) bool
 }
 
 // Moves the clock past the last answer and question, asks for networkId and waits for the broker's answer: the
-// services that say yes, in name order.
+// services that say yes, in name order. What it says of the plans, no service, is left out (TestComputeSalesEnclaves).
 func (self *testSales) ask(networkId sidecar.Id) []string {
 	self.t.Helper()
 	self.clock.Advance(computeSalesAnswers.settings.RefreshAge + time.Second)
@@ -109,7 +109,9 @@ func (self *testSales) ask(networkId sidecar.Id) []string {
 		self.t.Fatal(err)
 	}
 	self.await("the broker's answer", func() bool { return self.answeredSince(networkId, asked) })
-	return slices.Sorted(maps.Keys(self.stored(networkId).UntilMs))
+	services := maps.Clone(self.stored(networkId).UntilMs)
+	delete(services, ComputeSalesPlans)
+	return slices.Sorted(maps.Keys(services))
 }
 
 // Fails unless the services named say yes for the fixture's network, and a payment and a page agree.
