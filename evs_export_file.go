@@ -95,8 +95,9 @@ type evsGitObjectFiles interface {
 // An object on its way in.
 type evsGitObjectFile interface {
 	io.Writer
-	// Puts it in under oid. An object that stands there already stays.
-	commit(oid EvsGitOid) error
+	// Puts it in under oid, its pack type and its content's size told with it. An object that stands there already
+	// stays.
+	commit(oid EvsGitOid, packType byte, size int64) error
 	// Drops it. After commit it does nothing.
 	abort()
 }
@@ -233,7 +234,7 @@ func (self *evsGitDirectoryFile) Write(p []byte) (int, error) {
 }
 
 // See evsGitObjectFile.
-func (self *evsGitDirectoryFile) commit(oid EvsGitOid) error {
+func (self *evsGitDirectoryFile) commit(oid EvsGitOid, packType byte, size int64) error {
 	if self.files.has(oid) {
 		return nil
 	}
@@ -271,6 +272,10 @@ func (self *evsGitObjectWriter) write(kind string, content []byte) (EvsGitOid, e
 // Writes an object of kind and size from content, streamed through zlib, answering its oid. An object already
 // written is not written again.
 func (self *evsGitObjectWriter) writeFrom(kind string, content io.Reader, size int64) (EvsGitOid, error) {
+	packType, err := evsGitPackType(kind)
+	if err != nil {
+		return EvsGitOid{}, err
+	}
 	file, err := self.files.create()
 	if err != nil {
 		return EvsGitOid{}, err
@@ -292,7 +297,7 @@ func (self *evsGitObjectWriter) writeFrom(kind string, content io.Reader, size i
 		return EvsGitOid{}, err
 	}
 	oid := EvsGitOid(digest.Sum(nil))
-	return oid, file.commit(oid)
+	return oid, file.commit(oid, packType, size)
 }
 
 // export's object sink and source (EvsGitObjectSink, EvsGitObjectSource): loose objects, each readable once
@@ -408,6 +413,26 @@ func (self *evsGitObjectWriter) CopyBlob(ctx context.Context, oid EvsGitOid, out
 		return copied, fmt.Errorf("%w: a loose object that is not its oid", ErrEvsExport)
 	}
 	return copied, nil
+}
+
+// An object's content as a stream, for a pack, which holds it to its size. Its oid was held when it was written.
+func (self *evsGitObjectWriter) openPacked(ctx context.Context, oid EvsGitOid) (*gitPackStream, error) {
+	file, err := self.files.open(oid)
+	if err != nil {
+		return nil, err
+	}
+	decompressor, err := zlib.NewReader(file)
+	if err != nil {
+		file.Close()
+		return nil, fmt.Errorf("%w: a loose object that does not inflate", ErrEvsExport)
+	}
+	inflated := bufio.NewReader(decompressor)
+	if _, err := inflated.ReadSlice(0); err != nil {
+		decompressor.Close()
+		file.Close()
+		return nil, fmt.Errorf("%w: a loose object that does not inflate", ErrEvsExport)
+	}
+	return &gitPackStream{Reader: inflated, Closer: file}, nil
 }
 
 // Whether an object is in the repository.
