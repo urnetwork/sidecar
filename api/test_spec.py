@@ -230,9 +230,10 @@ class RoutesTest(unittest.TestCase):
         fields = tiers["properties"]
         self.assertEqual(
             {"plans", "price_list", "network_plan", "sales_open", "may_buy", "period", "paygo", "other_plan", "requests",
-             "not_for_sale", "storage_stays"},
+             "not_for_sale", "storage_stays", "buys_signed_in"},
             set(fields),
         )
+        self.assertEqual("boolean", fields["buys_signed_in"]["type"])
         other = fields["other_plan"]
         self.assertEqual({"tier", "market", "renewal", "end_ms"}, set(other["properties"]))
         self.assertEqual(set(other["properties"]), set(other["required"]))
@@ -299,19 +300,21 @@ class RoutesTest(unittest.TestCase):
             fields = response["allOf"][1]["properties"]
             if operation is read:
                 self.assertEqual(
-                    {"may_manage", "sales_open", "first_bill_at_max_nano_usd", "threshold_max_nano_usd"},
+                    {"may_manage", "sales_open", "first_bill_at_max_nano_usd", "threshold_max_nano_usd", "buys_signed_in"},
                     set(fields),
                 )
+                self.assertNotIn("buys_signed_in", response["allOf"][1].get("required", []))
             else:
                 self.assertEqual({"checkout_url"}, set(fields))
         status = self.spec["components"]["schemas"]["ComputePaygoStatus"]
         self.assertEqual(["on", "suspended", "off"], status["properties"]["state"]["enum"])
         self.assertEqual(
             {"state", "threshold_nano_usd", "block_nano_usd", "bill_at_nano_usd", "cap_nano_usd",
-             "period_blocks_nano_usd", "first_paid"},
+             "period_blocks_nano_usd", "first_paid", "setup_refused"},
             set(status["properties"]),
         )
-        self.assertEqual(set(status["properties"]), set(status["required"]))
+        self.assertEqual(set(status["properties"]) - {"setup_refused"}, set(status["required"]))
+        self.assertEqual(["changed", "card"], status["properties"]["setup_refused"]["enum"])
         self.assertNotIn("$ref", read["responses"]["403"])
         # a client JWT is refused in plain text, and the compute route's own refusals have a code
         refused = change["responses"]["403"]["content"]
