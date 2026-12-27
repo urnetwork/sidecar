@@ -80,12 +80,16 @@ const (
 	ConfigHostedLogArriving
 	// It has it, and appends to it.
 	ConfigHostedLogHeld
+	// It had it, up to Tip, where a store of the network's own took it (storage_log_hosted_again.go).
+	ConfigHostedLogReleased
 )
 
 // Api's answer about a log, and the move it came or comes by, zero where none is known.
 type ConfigHostedLog struct {
 	State       ConfigHostedLogState
 	MigrationId Id
+	// Where the log stopped there, for ConfigHostedLogReleased.
+	Tip *bridge.AuthPin
 }
 
 // Stops this store's log for the hosted store, durably, at tip, the one reserved there for the move migrationId: every
@@ -172,9 +176,14 @@ func (self *ConfigSequencer) keepHostedAnswer(ctx context.Context, network *conf
 	case ConfigHostedLogNone:
 		network.hostedAsked = true
 		return nil
-	case ConfigHostedLogHeld:
+	case ConfigHostedLogHeld, ConfigHostedLogReleased:
 		if err := self.catchUp(ctx, network); err != nil {
 			return configSequencerUnavailable(nil, err)
+		}
+		if hosted.State == ConfigHostedLogReleased && configLogWentOnFrom(network.log.State(), hosted.Tip) {
+			// this store took it from there
+			network.hostedAsked = true
+			return nil
 		}
 		checkpoint := network.checkpoint
 		checkpoint.Moved = &ConfigSequencerHandoff{

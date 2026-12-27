@@ -70,6 +70,9 @@ const (
 	EvsPrefixDetailBase EvsPrefixDetail = "base"
 	// A tag with no proof (QD-801), which publish adds to a refusal.
 	EvsPrefixDetailTag EvsPrefixDetail = "tag"
+	// A merge into a shared branch that brings a file along which the signer may not change there, which publish adds to a
+	// refusal.
+	EvsPrefixDetailMerge EvsPrefixDetail = "merge"
 )
 
 // EVS_PREFIX_RULE with its detail and the first path it holds, the caller's own plaintext, which Error never repeats

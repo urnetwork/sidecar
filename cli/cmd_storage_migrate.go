@@ -305,7 +305,7 @@ func (self *urStorageWizard) walk(ctx context.Context, migration *sidecar.Daemon
 		switch question := urStorageMoveQuestion(migration); {
 		case urStorageMoveElsewhere(migration) && urStorageMigrationOpen(migration):
 			return false, self.moveElsewhere(ctx, migration)
-		case self.rests(ctx, migration):
+		case self.rests(ctx, migration), urStorageHomeElsewhere(migration) && !migration.Running && migration.State == string(sidecar.SidecarMigrationRunning):
 			self.printMove(migration)
 			return false, nil
 		case question != "" && question != self.answered:
@@ -693,6 +693,10 @@ func (self *urStorageWizard) resumePaused(ctx context.Context) error {
 
 // ST11: what moved and its size, what each clash became, what stayed where it was, and the sidecars to admit again.
 func (self *urStorageWizard) printDone(migration *sidecar.DaemonStorageMigration) {
+	if urStorageHomeMove(migration) {
+		self.printHomeDone(migration)
+		return
+	}
 	moved, movedBytes := 0, int64(0)
 	stayed := []string{}
 	for _, repo := range migration.Repos {
@@ -1012,6 +1016,9 @@ func urStorageChoiceText(migration *sidecar.DaemonStorageMigration, clash *sidec
 // ST10's progress line: the state, the repos and bytes moved of the total, and the repo moving now or what the move waits
 // for. The settings' part of a move to URnetwork has no number.
 func urStorageProgressLine(migration *sidecar.DaemonStorageMigration) string {
+	if urStorageHomeMove(migration) {
+		return urStorageHomeProgressLine(migration)
+	}
 	if migration.LogStep == sidecar.StorageMoveAccount {
 		return urStorageMoveAccountWords
 	}

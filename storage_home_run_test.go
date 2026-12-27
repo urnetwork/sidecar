@@ -1,0 +1,273 @@
+//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+
+// The runner of the storage's moves that the person chooses (storage_home_run.go) over a mover that stands in: what a yes
+// is one to, until when a move is taken back, and what it waits for before and after the change-over.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+type testHomeMover struct {
+	engine *StorageMigrationEngine
+
+	stateLock sync.Mutex
+	look      *StorageHomeLook
+	lookErr   error
+	// the places that were agreed to, and the moves taken back
+	agreed    []Id
+	cancelled []Id
+	goOn      func(ctx context.Context, migrationId Id) error
+}
+
+func (self *testHomeMover) set(change func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	change()
+}
+
+func (self *testHomeMover) Look(ctx context.Context, direction StorageHomeDirection) (look *StorageHomeLook, err error) {
+	self.set(func() {
+		if err = self.lookErr; self.look != nil {
+			copied := *self.look
+			copied.Direction, look = direction, &copied
+		}
+	})
+	return
+}
+
+func (self *testHomeMover) Agree(ctx context.Context, look *StorageHomeLook, place *StorageHomePlace, origin SidecarActOrigin) (*SidecarMigration, error) {
+	self.set(func() { self.agreed = append(self.agreed, place.ClientId) })
+	migration := testStorageHome(look.Direction)
+	migration.MigrationId = look.MigrationId
+	return migration, self.engine.save(migration)
+}
+
+func (self *testHomeMover) GoOn(ctx context.Context, migrationId Id) (err error) {
+	var goOn func(ctx context.Context, migrationId Id) error
+	self.set(func() { goOn = self.goOn })
+	if goOn == nil {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return goOn(ctx, migrationId)
+}
+
+func (self *testHomeMover) Cancel(ctx context.Context, migrationId Id) error {
+	self.set(func() { self.cancelled = append(self.cancelled, migrationId) })
+	migration, err := self.engine.Get(migrationId)
+	if err != nil {
+		return err
+	}
+	migration.State = SidecarMigrationDone
+	return self.engine.save(migration)
+}
+
+// Commits the move, as the change-over does.
+func (self *testHomeMover) commit(migrationId Id) error {
+	migration, err := self.engine.Get(migrationId)
+	if err != nil {
+		return err
+	}
+	migration.Home.Committed, migration.Home.Stage = true, StorageHomeStageArrive
+	return self.engine.save(migration)
+}
+
+// A move in direction that fetches one repo.
+func testStorageHome(direction StorageHomeDirection) *SidecarMigration {
+	migration := testStorageMove("")
+	migration.Reason, migration.Source, migration.Destination = SidecarMigrationDowngrade, migration.Destination.clone(), &StorageStoreRef{Mode: StorageModeNetwork}
+	migration.Home = &SidecarMigrationHome{Direction: direction, Stage: StorageHomeStageFetch}
+	return migration
+}
+
+func newTestStorageHomes(t *testing.T, ctx context.Context) (*StorageMoves, *testHomeMover, *testStorageMover) {
+	t.Helper()
+	moves, up, _ := newTestStorageMoves(t, ctx)
+	mover := &testHomeMover{engine: up.engine}
+	moves.homeMover = mover
+	return moves, mover, up
+}
+
+// The yes is one to the offer that was shown and to a device that stood in it: another list of devices is another offer,
+// a device that can't take the storage takes no yes, and neither does one the person didn't confirm. A second yes is one
+// to the same move.
+func TestAStorageHomeYesIsToThePlaceThatWasShown(t *testing.T) {
+	moves, mover, _ := newTestStorageHomes(t, nil)
+	desk, nas := &StorageHomePlace{ClientId: NewId(), Name: "desk"}, &StorageHomePlace{ClientId: NewId(), Name: "nas", Blocked: StorageHomeBlockedAway}
+	look := func(places ...*StorageHomePlace) *StorageHomeLook {
+		t.Helper()
+		mover.set(func() { mover.look = &StorageHomeLook{Places: places} })
+		found, err := moves.LookFor(t.Context(), StorageHomeToDevice)
+		if err != nil || found == nil || !moves.HoldsHome(found.MigrationId) {
+			t.Fatalf("%+v, %v", found, err)
+		}
+		return found
+	}
+	alone := look(desk)
+	if again := look(desk); again.MigrationId != alone.MigrationId {
+		t.Fatal("the same offer got another id")
+	}
+	both := look(desk, nas)
+	if both.MigrationId == alone.MigrationId || moves.HoldsHome(alone.MigrationId) {
+		t.Fatal("an offer of one more device is the one before it")
+	}
+	for name, yes := range map[string]struct {
+		migrationId Id
+		placeId     Id
+		origin      SidecarActOrigin
+	}{
+		"to the offer before":       {migrationId: alone.MigrationId, placeId: desk.ClientId, origin: SidecarActConfirmed},
+		"to a device that is away":  {migrationId: both.MigrationId, placeId: nas.ClientId, origin: SidecarActConfirmed},
+		"to a device not shown":     {migrationId: both.MigrationId, placeId: NewId(), origin: SidecarActConfirmed},
+		"to no device of the two":   {migrationId: both.MigrationId, origin: SidecarActConfirmed},
+		"that nobody has confirmed": {migrationId: both.MigrationId, placeId: desk.ClientId, origin: SidecarActUnconfirmed},
+	} {
+		if _, err := moves.StartAt(t.Context(), yes.migrationId, yes.placeId, yes.origin, nil); err == nil || len(mover.agreed) != 0 {
+			t.Fatalf("a yes %s: %v, agreed %v", name, err, mover.agreed)
+		}
+	}
+	migration, err := moves.StartAt(t.Context(), both.MigrationId, desk.ClientId, SidecarActConfirmed, nil)
+	if err != nil || migration.MigrationId != both.MigrationId || !slices.Equal(mover.agreed, []Id{desk.ClientId}) {
+		t.Fatalf("%+v, %v, agreed %v", migration, err, mover.agreed)
+	}
+	// while it runs, a yes to a later offer goes on with it
+	later := look(desk)
+	if again, err := moves.StartAt(t.Context(), later.MigrationId, desk.ClientId, SidecarActConfirmed, nil); err != nil || again.MigrationId != migration.MigrationId || len(mover.agreed) != 1 {
+		t.Fatalf("%+v, %v, agreed %v", again, err, mover.agreed)
+	}
+}
+
+// What couldn't be asked is an offer that says why, never an error and never an empty one.
+func TestAStorageHomeOfferSaysWhatCouldNotBeAsked(t *testing.T) {
+	moves, mover, _ := newTestStorageHomes(t, nil)
+	mover.lookErr = fmt.Errorf("%w: test", ErrStorageMoveAway)
+	look, err := moves.LookFor(t.Context(), StorageHomeFromServers)
+	if err != nil || look == nil || look.Blocked != StorageMoveBlockedServer && look.Blocked != StorageMoveBlockedConnection {
+		t.Fatalf("%+v, %v", look, err)
+	}
+	moves.homeMover = nil
+	if look, err = moves.LookFor(t.Context(), StorageHomeFromServers); err != nil || look.Blocked != StorageMoveBlockedRefused {
+		t.Fatalf("with no mover: %+v, %v", look, err)
+	}
+}
+
+// A move is taken back until the change-over: the run ends first, and where it committed as it ended the move goes on.
+func TestAStorageHomeIsTakenBackUntilTheChangeOver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, _ := newTestStorageHomes(t, ctx)
+		start := func() Id {
+			t.Helper()
+			mover.set(func() {
+				mover.look = &StorageHomeLook{Places: []*StorageHomePlace{{ClientId: NewId(), Name: "here", This: true}}}
+			})
+			look, err := moves.LookFor(t.Context(), StorageHomeFromServers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := moves.StartAt(t.Context(), look.MigrationId, Id{}, SidecarActConfirmed, nil); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			return look.MigrationId
+		}
+		first := start()
+		if err := moves.Cancel(t.Context(), first, SidecarActUnconfirmed); err == nil || len(mover.cancelled) != 0 {
+			t.Fatalf("not confirmed: %v, taken back %v", err, mover.cancelled)
+		}
+		if err := moves.Cancel(t.Context(), first, SidecarActConfirmed); err != nil || !slices.Equal(mover.cancelled, []Id{first}) {
+			t.Fatalf("while it fetches: %v, taken back %v", err, mover.cancelled)
+		}
+		mover.set(func() {
+			mover.goOn = func(ctx context.Context, migrationId Id) error {
+				<-ctx.Done()
+				return errors.Join(mover.commit(migrationId), ctx.Err())
+			}
+		})
+		second := start()
+		if err := moves.Cancel(t.Context(), second, SidecarActConfirmed); !errors.Is(err, ErrStorageHomeCommitted) || len(mover.cancelled) != 1 {
+			t.Fatalf("committed as it ended: %v, taken back %v", err, mover.cancelled)
+		}
+		synctest.Wait()
+		if !moves.Open() || !moves.View(second).Active {
+			t.Fatalf("a move that was committed doesn't go on: %+v", moves.View(second))
+		}
+	})
+}
+
+// A move up is taken back in one place alone: its log, which had gone home, waits for a plan and nothing has changed.
+func TestAMoveUpIsTakenBackWhileItWaitsForAPlan(t *testing.T) {
+	moves, _, up := newTestStorageHomes(t, nil)
+	migration := testStorageMove(StorageMoveStageLog)
+	migration.Upgrade = &SidecarMigrationToHosted{}
+	if err := up.engine.save(migration); err != nil {
+		t.Fatal(err)
+	}
+	if err := moves.Cancel(t.Context(), migration.MigrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationState) || len(up.actsTaken()) != 0 {
+		t.Fatalf("under way: %v, acts %v", err, up.actsTaken())
+	}
+	migration.Upgrade.WaitsForPlan = true
+	if err := up.engine.save(migration); err != nil {
+		t.Fatal(err)
+	}
+	if err := moves.Cancel(t.Context(), migration.MigrationId, SidecarActConfirmed); err != nil || len(up.actsTaken()) != 1 {
+		t.Fatalf("waiting for a plan: %v, acts %v", err, up.actsTaken())
+	}
+}
+
+// On a connection that costs a move waits while it fetches, and never once its source has stopped. A store that doesn't
+// answer is our servers or the other device, by the way it goes, and the move tries again by itself.
+func TestAStorageHomeWaitsForWhatIsMissing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, c := range []struct {
+			direction StorageHomeDirection
+			committed bool
+			metered   bool
+			err       error
+			wait      StorageMoveWait
+		}{
+			{direction: StorageHomeFromServers, metered: true, wait: StorageMoveWaitUnmetered},
+			{direction: StorageHomeFromServers, committed: true, metered: true, err: ErrStorageStoreUnreachable, wait: StorageMoveWaitServer},
+			{direction: StorageHomeFromServers, err: ErrStorageStoreUnreachable, wait: StorageMoveWaitServer},
+			{direction: StorageHomeToDevice, err: ErrStorageStoreUnreachable, wait: StorageMoveWaitDevice},
+			{direction: StorageHomeToDevice, err: errStorageHomeAgain, wait: StorageMoveWaitServer},
+		} {
+			ctx, cancel := context.WithCancel(t.Context())
+			moves, mover, _ := newTestStorageHomes(t, ctx)
+			tries := 0
+			mover.goOn = func(ctx context.Context, migrationId Id) error {
+				mover.set(func() { tries += 1 })
+				return c.err
+			}
+			moves.metered = func() bool { return c.metered }
+			migration := testStorageHome(c.direction)
+			migration.Home.Committed = c.committed
+			if err := mover.engine.save(migration); err != nil {
+				t.Fatal(err)
+			}
+			moves.goOn()
+			synctest.Wait()
+			if view := moves.View(migration.MigrationId); view.WaitsFor != c.wait || (tries == 0) != (c.err == nil) {
+				t.Errorf("%+v: %+v after %d tries", c, view, tries)
+			}
+			before := tries
+			time.Sleep(storageMoveSlowInterval + time.Second)
+			synctest.Wait()
+			if c.err != nil && tries <= before {
+				t.Errorf("%+v: not tried again", c)
+			}
+			cancel()
+			synctest.Wait()
+		}
+	})
+}

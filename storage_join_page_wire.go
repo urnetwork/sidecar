@@ -15,9 +15,6 @@
 
 package sidecar
 
-// Where a join stands (StorageJoinPage.Stage).
-type StorageJoinPageStage string
-
 const (
 	// this device uses its network's storage, or there is no other
 	StorageJoinPageNone StorageJoinPageStage = ""

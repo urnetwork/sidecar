@@ -6,6 +6,7 @@ package sidecar
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -57,7 +58,8 @@ data: {"type":"response.completed","sequence_number":2,"response":{"id":"one","m
 	}
 }
 
-// A tool is usable only on a complete stream for the requested model.
+// A tool is usable only on a complete stream, in the namespace it was offered in. A company names its models in its own
+// spelling, so an answer's is not compared with the one asked.
 func TestPlanStreamUsesOnlyOfferedFunctions(t *testing.T) {
 	path := &planPath{settings: DefaultPlanSettings()}
 	call := &InferCall{Request: &InferRequest{Tools: []*InferTool{{Name: "lookup"}}}, Entry: &InferCatalogEntry{Provider: PlanIdGrok, Model: "plain"}}
@@ -73,7 +75,11 @@ data: {"type":"response.completed","sequence_number":1,"response":{"id":"one","m
 	if err := path.responses(strings.NewReader(raw), call, emit); err != nil || calls != 1 {
 		t.Fatal("offered tool missing")
 	}
-	for _, input := range []string{strings.ReplaceAll(raw, "lookup", "hidden"), strings.ReplaceAll(raw, "plain", "wrong"), raw + "data: {}\n", strings.Split(raw, "\n")[0]} {
+	if err := path.responses(strings.NewReader(strings.ReplaceAll(raw, "plain", "plain-2026-12-01")), call, emit); err != nil || calls != 2 {
+		t.Fatalf("a model named with its date: %v", err)
+	}
+	calls = 1
+	for _, input := range []string{strings.ReplaceAll(raw, "lookup", "hidden"), strings.ReplaceAll(raw, `"name":`, `"namespace":"other","name":`), raw + "data: {}\n", strings.Split(raw, "\n")[0]} {
 		if err := path.responses(strings.NewReader(input), call, emit); err == nil || calls != 1 {
 			t.Fatal("an invalid stream dispatched a tool")
 		}
@@ -93,7 +99,8 @@ func FuzzPlanResponsesStream(f *testing.F) {
 				t.Fatal("unexpected plan event")
 			}
 		})
-		if err != nil && err != errPlanStream {
+		var stopped *planStreamRefusal
+		if err != nil && err != errPlanStream && !(errors.As(err, &stopped) && err.Error() == "the plan ended its answer: "+planRefusalWord(stopped.refusal.Code)) {
 			t.Fatal("provider data in error")
 		}
 	})
@@ -112,79 +119,101 @@ func TestPlanModelWireId(t *testing.T) {
 	}
 }
 
-// The head is a developer message, never instructions. A change of effort is an
-// item where it happened, so the bytes before it and the request's own effort
-// are those of the request before (D-CACHE-26, D-CACHE-27).
-func TestPlanHeadAndEffortKeepThePrefix(t *testing.T) {
-	request := &InferRequest{Messages: []*InferMessage{
-		testCacheFormText(InferRoleSystem, "[ur:salt]\nThe head."), testCacheFormText(InferRoleUser, "First."),
-	}}
-	entry := &InferCatalogEntry{Provider: PlanIdChatGpt, Model: "plain", Kind: InferCatalogKindPlan}
-	type planBody struct {
-		Instructions json.RawMessage   `json:"instructions"`
-		Reasoning    json.RawMessage   `json:"reasoning"`
-		Input        []json.RawMessage `json:"input"`
+// OpenAI's route for plans takes less than its other one: functions in one namespace whose calls name it, and no output
+// limit or sampling. xAI takes the usual form. Both read the system text as the developer's.
+func TestPlanBodyByCompany(t *testing.T) {
+	text := func(role InferRole, words string) *InferMessage {
+		return &InferMessage{Role: role, Parts: []*InferPart{{Kind: InferPartText, Text: words}}}
 	}
-	build := func(effort InferEffort) *planBody {
+	half := 0.5
+	request := &InferRequest{MaxOutput: 99, Sampling: &InferSampling{Temperature: &half, TopP: &half}, ToolChoice: "lookup",
+		Tools: []*InferTool{{Name: "lookup"}, {Name: "write"}},
+		Messages: []*InferMessage{text(InferRoleSystem, "first"), text(InferRoleSystem, "second"), text(InferRoleUser, "question"),
+			{Role: InferRoleAssistant, ToolCalls: []*InferToolCall{{Id: "a", Name: "lookup", Arguments: "{}"}}},
+			{Role: InferRoleTool, ToolCallId: "a", Parts: []*InferPart{{Kind: InferPartText, Text: "found"}}}, text(InferRoleSystem, "later")}}
+	body := func(provider string) map[string]any {
 		t.Helper()
-		raw, err := planResponseBody(&InferCall{Entry: entry, Request: request, Effort: effort})
-		body := &planBody{}
-		if err != nil || json.Unmarshal(raw, body) != nil {
-			t.Fatalf("build at %s: %v", effort, err)
-		}
-		return body
-	}
-	before := build(InferEffortLow)
-	if before.Instructions != nil || len(before.Input) != 2 || string(before.Input[0]) != `{"content":"[ur:salt]\nThe head.","role":"developer"}` ||
-		string(before.Reasoning) != `{"effort":"low"}` {
-		t.Fatalf("the first request: %s", before.Input)
-	}
-	request.Messages = append(request.Messages, testCacheFormText(InferRoleAssistant, "One."))
-	request.noteCacheEffort("chatgpt-plain-low", "chatgpt-plain-high")
-	request.Messages = append(request.Messages, testCacheFormText(InferRoleUser, "Second."))
-	after := build(InferEffortHigh)
-	if len(after.Input) != 5 || string(after.Reasoning) != string(before.Reasoning) ||
-		string(after.Input[3]) != `{"reasoning":{"effort":"high"},"type":"configuration_update"}` {
-		t.Fatalf("the change of effort: %s with %s", after.Input, after.Reasoning)
-	}
-	for i, item := range before.Input {
-		if !bytes.Equal(item, after.Input[i]) {
-			t.Fatalf("item %d moved: %s", i, after.Input[i])
-		}
-	}
-	// a change to off says so, and a call made at another effort than the journal's last states its own
-	request.noteCacheEffort("chatgpt-plain-high", "chatgpt-plain-off")
-	if off := build(InferEffortOff); string(off.Reasoning) != `{"effort":"low"}` ||
-		string(off.Input[len(off.Input)-1]) != `{"reasoning":{"effort":"none"},"type":"configuration_update"}` {
-		t.Fatalf("the change to off: %s with %s", off.Input, off.Reasoning)
-	}
-	if other := build(InferEffortMedium); len(other.Input) != 4 || string(other.Reasoning) != `{"effort":"medium"}` {
-		t.Fatalf("a call at its own effort: %s with %s", other.Input, other.Reasoning)
-	}
-}
-
-// Nothing shows that xAI's Responses takes configuration_update, so a Grok plan's change of effort is the next
-// request's own, and its turn loop counts a planned break (§50.4 rule 2).
-func TestPlanGrokEffortIsTheRequestsOwn(t *testing.T) {
-	request := &InferRequest{Messages: []*InferMessage{testCacheFormText(InferRoleUser, "First.")}}
-	request.noteCacheEffort("grok-plain-low", "grok-plain-high")
-	request.Messages = append(request.Messages, testCacheFormText(InferRoleUser, "Second."))
-	for _, each := range []struct {
-		provider string
-		inBand   bool
-	}{{provider: PlanIdChatGpt, inBand: true}, {provider: PlanIdGrok, inBand: false}} {
-		entry := &InferCatalogEntry{Provider: each.provider, Model: "plain", Kind: InferCatalogKindPlan}
-		raw, err := planResponseBody(&InferCall{Entry: entry, Request: request, Effort: InferEffortHigh})
+		raw, err := planResponseBody(&InferCall{Entry: &InferCatalogEntry{Provider: provider, Model: "plain"}, Request: request, Effort: InferEffortHigh})
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := `"reasoning":{"effort":"high"}`
-		if each.inBand {
-			want = `"reasoning":{"effort":"low"}`
+		read := map[string]any{}
+		if err := json.Unmarshal(raw, &read); err != nil {
+			t.Fatal(err)
 		}
-		if bytes.Contains(raw, []byte("configuration_update")) != each.inBand || !bytes.Contains(raw, []byte(want+`,"store"`)) ||
-			InferApiResponses.changesEffortInBand(entry) != each.inBand {
-			t.Fatalf("a change of effort on %s: %s", each.provider, raw)
+		return read
+	}
+	chat, grok := body(PlanIdChatGpt), body(PlanIdGrok)
+	for _, member := range []string{"max_output_tokens", "temperature", "top_p"} {
+		if chat[member] != nil || grok[member] == nil {
+			t.Errorf("%s: ChatGPT %v, Grok %v", member, chat[member], grok[member])
+		}
+	}
+	input := func(read map[string]any, index int) map[string]any {
+		return read["input"].([]any)[index].(map[string]any)
+	}
+	for _, read := range []map[string]any{chat, grok} {
+		if read["instructions"] != nil || len(read["input"].([]any)) != 6 || input(read, 0)["role"] != "developer" || input(read, 2)["role"] != "user" ||
+			input(read, 5)["role"] != "developer" {
+			t.Errorf("the system text: %v %v", read["instructions"], read["input"])
+		}
+	}
+	if input(chat, 3)["namespace"] != planToolNamespace || input(grok, 3)["namespace"] != nil {
+		t.Error("a function's call and its namespace")
+	}
+	tools := chat["tools"].([]any)
+	if space := tools[0].(map[string]any); len(tools) != 1 || space["type"] != "namespace" || space["name"] != planToolNamespace || len(space["tools"].([]any)) != 1 || chat["tool_choice"] != "required" {
+		t.Errorf("one tool named for ChatGPT: %v %v", tools, chat["tool_choice"])
+	}
+	if len(grok["tools"].([]any)) != 2 || grok["tools"].([]any)[0].(map[string]any)["type"] != "function" {
+		t.Errorf("Grok's tools: %v", grok["tools"])
+	}
+	for _, read := range []map[string]any{chat, grok} {
+		if read["store"] != false || read["stream"] != true || read["model"] != "plain" {
+			t.Errorf("a plan's body: %v", read)
+		}
+	}
+}
+
+// The head is a developer message, never instructions, and a request's items stand unchanged in the next one's
+// (D-CACHE-26). Neither company names an item that changes the effort on a plan's route, and one it refused would stop
+// the run, so a change of effort is the request's own and its turn loop counts a planned break (§50.4 rule 2).
+func TestPlanHeadAndEffort(t *testing.T) {
+	for _, provider := range []string{PlanIdChatGpt, PlanIdGrok} {
+		request := &InferRequest{Messages: []*InferMessage{
+			testCacheFormText(InferRoleSystem, "[ur:salt]\nThe head."), testCacheFormText(InferRoleUser, "First."),
+		}}
+		entry := &InferCatalogEntry{Provider: provider, Model: "plain", Kind: InferCatalogKindPlan}
+		type planBody struct {
+			Instructions json.RawMessage   `json:"instructions"`
+			Reasoning    json.RawMessage   `json:"reasoning"`
+			Input        []json.RawMessage `json:"input"`
+		}
+		build := func(effort InferEffort) *planBody {
+			t.Helper()
+			raw, err := planResponseBody(&InferCall{Entry: entry, Request: request, Effort: effort})
+			body := &planBody{}
+			if err != nil || json.Unmarshal(raw, body) != nil {
+				t.Fatalf("build at %s: %v", effort, err)
+			}
+			return body
+		}
+		before := build(InferEffortLow)
+		if before.Instructions != nil || len(before.Input) != 2 || string(before.Input[0]) != `{"content":"[ur:salt]\nThe head.","role":"developer"}` ||
+			string(before.Reasoning) != `{"effort":"low"}` {
+			t.Fatalf("the first request: %s", before.Input)
+		}
+		request.Messages = append(request.Messages, testCacheFormText(InferRoleAssistant, "One."))
+		request.noteCacheEffort(provider+"-plain-low", provider+"-plain-high")
+		request.Messages = append(request.Messages, testCacheFormText(InferRoleUser, "Second."))
+		after := build(InferEffortHigh)
+		if len(after.Input) != 4 || string(after.Reasoning) != `{"effort":"high"}` || InferApiResponses.changesEffortInBand(entry) {
+			t.Fatalf("the change of effort: %s with %s", after.Input, after.Reasoning)
+		}
+		for i, item := range before.Input {
+			if !bytes.Equal(item, after.Input[i]) {
+				t.Fatalf("item %d moved: %s", i, after.Input[i])
+			}
 		}
 	}
 	if !InferApiResponses.changesEffortInBand(&InferCatalogEntry{Provider: "openai", Kind: InferCatalogKindDirect}) ||
@@ -264,7 +293,6 @@ data: {"type":"response.incomplete","sequence_number":2,"response":{"id":"one","
 func TestPlanListWaitsForItsOwnLoginAlone(t *testing.T) {
 	clock := newTlsCertTestClock()
 	path := &planPath{settings: DefaultPlanSettings(), clock: clock}
-	path.settings.SignInOn = true
 	earlier, now, login := NewId(), NewId(), &PlanLogin{}
 	release, begun := path.beginList(earlier)
 	if !begun {

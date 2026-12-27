@@ -1,10 +1,6 @@
 package sidecar
 
-import (
-	"context"
-
-	"github.com/urnetwork/sidecar/protocol"
-)
+import "github.com/urnetwork/sidecar/protocol"
 
 // Direct links (ServiceSettings.direct_links; D-PROTO-10, D-BRIDGE-5; owner decision 296, FS-126): whether two devices
 // of this network reach each other peer to peer where they can, for what sidecars say to each other
@@ -24,36 +20,4 @@ func (self *ConfigState) DirectLinksOn() bool {
 func (self *ConfigAuthority) DirectLinksOn() bool {
 	state := self.client.State()
 	return state != nil && state.DirectLinksOn()
-}
-
-// Direct links as a person's settings show them.
-type DirectLinksStatus struct {
-	On bool
-	// This person's role changes it, from this device.
-	MayChange bool
-}
-
-// How the network's direct links stand, and whether this device may change that: ErrSidecarActNoAuthority before a
-// verified state.
-func (self *Sidecar) DirectLinks() (*DirectLinksStatus, error) {
-	authority, ok := self.authority().(*ConfigAuthority)
-	if !ok {
-		return nil, ErrSidecarActNoAuthority
-	}
-	state := authority.client.State()
-	if state == nil {
-		return nil, ErrSidecarActNoAuthority
-	}
-	identity := self.Identity()
-	return &DirectLinksStatus{
-		On:        state.TeamSettings().DirectLinks,
-		MayChange: identity != nil && authority.client.ConfirmedWriter() != nil && configServiceSettingsSigner(state, identity.SidecarId) == nil,
-	}, nil
-}
-
-// Turns the network's direct links on or off, a person's confirmed act (SaveServiceSettings, with its refusals). It opens
-// nothing to anybody: a device reaches what it reached before, by another way.
-func (self *Sidecar) SetDirectLinks(ctx context.Context, on bool, origin SidecarActOrigin) error {
-	_, err := self.SaveServiceSettings(ctx, &ServiceSettingsChange{DirectLinks: &on}, origin)
-	return err
 }

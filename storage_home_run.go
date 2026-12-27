@@ -121,8 +121,8 @@ func (self *StorageMoves) Cancel(ctx context.Context, migrationId Id, origin Sid
 	if err != nil {
 		return err
 	}
-	if !migration.home() {
-		// a move to our servers has steps that go on or come back by themselves, and no step to take it back at
+	if !migration.home() && !migration.Cancels() {
+		// a move to our servers has steps that go on or come back by themselves, and no other step to take it back at
 		return ErrStorageMigrationState
 	}
 	// the run ends first: it could commit meanwhile
@@ -130,9 +130,16 @@ func (self *StorageMoves) Cancel(ctx context.Context, migrationId Id, origin Sid
 	if migration, err = engine.Get(migrationId); err != nil {
 		return err
 	}
-	if !migration.HomeCancels() {
+	if !migration.Cancels() {
 		self.goOnHeld()
 		return ErrStorageHomeCommitted
+	}
+	if !migration.home() {
+		if err = self.mover.Cancel(ctx, migrationId); err != nil {
+			self.goOnHeld()
+		}
+		self.changed()
+		return err
 	}
 	if self.homeMover == nil {
 		return ErrStorageMigrationIncomplete

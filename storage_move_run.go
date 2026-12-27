@@ -238,6 +238,8 @@ type StorageTeamMover interface {
 	// Ends the answer of the session that a *StorageMoveSessionError names, as Stop does in the session. The person can go
 	// on in it after the change-over.
 	PauseSession(ctx context.Context, migrationId Id) error
+	// Calls off a move whose log has not stopped here (SidecarMigration.Cancels), and takes its record away.
+	Cancel(ctx context.Context, migrationId Id) error
 	// The devices whose storage has still to come, as the log says, this one not among them. It asks nobody.
 	Others(ctx context.Context) ([]StorageTeamDevice, error)
 }
@@ -1073,6 +1075,18 @@ func (self *StorageMoves) engineFor(origin SidecarActOrigin) (*StorageMigrationE
 		return nil, ErrSidecarNoIdentity
 	}
 	return engine, nil
+}
+
+// What going on without move's lost device, which removes it, does to its app: a DeviceSignOut* value.
+func (self *StorageMoves) LostSignOut(ctx context.Context, move *StorageServedMove) string {
+	switch {
+	case move == nil || !move.Lost:
+		return DeviceSignOutNone
+	case move.SidecarId == (Id{}):
+		// our servers don't say which it is
+		return DeviceSignOutUnless
+	}
+	return self.sidecar.lostDeviceSignOut(ctx, move.SidecarId)
 }
 
 // Our servers' answer now, within its time.

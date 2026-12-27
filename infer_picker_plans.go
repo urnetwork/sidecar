@@ -27,21 +27,21 @@ func (self *PickerTable) planModel(planId string, id string) *PickerModel {
 // and unsigned, so its other names stay unvouched for and take no tag.
 func (self *PickerTable) vouchPlans(listing *InferModelsListing) {
 	for _, entry := range listing.Entries {
-		if entry.Kind == InferCatalogKindPlan && !entry.wholeTaskPlan() &&
+		if entry.Kind == InferCatalogKindPlan &&
 			slices.ContainsFunc(entry.Names, func(name string) bool { return self.planModel(entry.Provider, name) != nil }) {
 			entry.Signed = true
 		}
 	}
 }
 
-// The plans whose models a person's login lists for single calls. A Google plan takes whole tasks (§46.15).
+// The plans whose models a person's login lists.
 func inferPickerPlanIds() []string {
 	return []string{PlanIdChatGpt, PlanIdGrok}
 }
 
 // Whether planGate can judge a plan's model on this device.
 func (self *planPath) gated() bool {
-	return self.settings.SignInOn && self.checker != nil && self.checker.sourcesErr == nil &&
+	return self.checker != nil && self.checker.sourcesErr == nil &&
 		self.checker.sources.ModelsKey != nil && self.checker.sources.ComputeBlock != nil
 }
 

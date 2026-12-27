@@ -945,8 +945,7 @@ func (self *Sidecar) removeLostHolder(ctx context.Context, check SidecarPresence
 		return err
 	}
 	stage := storageDriveSign
-	row := state.SidecarRow(drive.Ask.HolderId)
-	if _, enclave := ConfigRowEnclaveAdmission(row); row != nil && row.GetRevokedAt() == 0 && !enclave && !state.Suspended(drive.Ask.HolderId) {
+	if lostHolderStands(state, drive.Ask.HolderId) {
 		plan, err := self.PreviewDeviceRevoke(ctx, drive.Ask.HolderId, DeviceRevokeLost, time.Time{}, 0)
 		if err == nil {
 			_, err = self.RevokeDevicePlan(ctx, plan.PlanId, nil, SidecarActConfirmed, check)
@@ -966,6 +965,22 @@ func (self *Sidecar) removeLostHolder(ctx context.Context, check SidecarPresence
 		}
 	}
 	return self.changeStorageDrive(drive, func(record *storageCopiesRecord) { record.Drive.Stage = stage })
+}
+
+// Whether the lost holder has a place in the network still that taking over its storage ends.
+func lostHolderStands(state *ConfigState, holderId Id) bool {
+	row := state.SidecarRow(holderId)
+	_, enclave := ConfigRowEnclaveAdmission(row)
+	return row != nil && row.GetRevokedAt() == 0 && !enclave && !state.Suspended(holderId)
+}
+
+// What removeLostHolder does to the app on the lost device, a DeviceSignOut* value. Another member's device is suspended
+// and not removed, so its app stays signed in.
+func (self *Sidecar) takenOverSignOut(ctx context.Context, state *ConfigState, thisId Id, holderId Id) string {
+	if !lostHolderStands(state, holderId) || !bytes.Equal(state.SidecarRow(holderId).GetMemberId(), state.SidecarRow(thisId).GetMemberId()) {
+		return DeviceSignOutNone
+	}
+	return self.lostDeviceSignOut(ctx, holderId)
 }
 
 // Another member's lost device: an Owner suspends it, and its member removes it.

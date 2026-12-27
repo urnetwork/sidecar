@@ -446,11 +446,8 @@ func TestGateM6ItemsSayWhatProductionOwes(t *testing.T) {
 			t.Errorf("%q waits on %q and runs %d tests", prefix, row.External, len(row.Tests))
 		}
 	}
-	// QD-1032: the prefix write rules are Later's, so no item or row of M6 names them
-	for _, row := range GateRows(DefaultCatalog(), "M6") {
-		if strings.Contains(strings.ToLower(row.Item), "prefix") {
-			t.Errorf("M6 holds the deferred prefix rules: %q", row.Item)
-		}
+	if row := find("rules for folders of one repo"); row.External != "" || len(row.Tests) != 2 {
+		t.Errorf("the rules for folders wait on %q and run %d tests", row.External, len(row.Tests))
 	}
 	if count := len(gateSweep("M6").Items); count != len(items) {
 		t.Errorf("M6's sweeps add %d items, the file %d", count, len(items))

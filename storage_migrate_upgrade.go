@@ -3,13 +3,8 @@
 // The first migration of an upgrade (§7.9's upgrade row; §11.13.1's upgrade and bar rows; D-EVS-80; D-TEAM-36), which
 // moves the store this device holds up to the hosted store whole, its log included.
 //
-//	propose   at each limits answer, and as soon as this device has read its log under that tier, since a device that
-//	          starts hears of the plan before its log stands: the tier names the hosted store, this device still uses a
-//	          store it holds, an island or the network's, and either it founded that store's log, as api adopts a log
-//	          from its founder alone, and api holds no log of the network yet, an island only where no network store is
-//	          listed, which moves first (storage_join_hosted.go), or it is an Owner's device whose store
-//	          moved down before and api still holds that log's start. The move is recorded pending once, so the bar
-//	          shows it, and nothing moves until the person starts it
+//	offer     the storage's page offers the move, and it is recorded and driven by the one runner (storage_move_run.go,
+//	          storage_upgrade.go): nothing of it is recorded before the person's yes
 //	repos     every repo the store's verified config names, the config repo first, listed again at the start and once
 //	          the log stopped, so none made meanwhile is left behind. One this device does not administer stops the
 //	          move before its log leaves, as a clash naming a device that does
@@ -20,8 +15,7 @@
 //	          foreground, when the holder falls silent, then at the wait a redial takes, when the holder is back, and
 //	          every Storage.Device.ListenersListInterval while it answers. A holder that came back from a copy of its
 //	          store older than the move knows of none, and takes writes that never reach the hosted store
-//	withdraw  a tier that falls again before the log was handed over takes the pending proposal back: the store is
-//	          where the network's content belongs
+//	withdraw  a tier that falls again takes back the merge of an island whose join to the hosted log never came about
 //
 // An island whose network's hosted log is another store's joins that log and merges into it (storage_join_hosted.go).
 //
@@ -43,66 +37,26 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Records the upgrade's whole move where one is due and withdraws one no longer due (the file header). Nil with no
-// error for neither.
-func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMigrationEngine, identity *SidecarIdentity, inUse StorageStoreRef, initialized bool, state *ConfigState) (*SidecarMigration, error) {
+// Withdraws what the plan no longer asks for, and records the move down where one is due (storage_migrate_downgrade.go).
+// The move up is recorded by the person's yes alone, on the page that offers it (StorageMoves.Start). Nil with no error
+// for none.
+func (self *Sidecar) proposeTierMove(ctx context.Context, engine *StorageMigrationEngine, identity *SidecarIdentity, inUse StorageStoreRef, initialized bool, state *ConfigState) (*SidecarMigration, error) {
 	if !self.storageModeKnown() {
 		return nil, nil
 	}
 	current := self.currentStoreRef()
-	if !storageRefHosted(current) {
-		if err := engine.withdrawUpgrades(inUse); err != nil {
-			return nil, err
-		}
-		return self.proposeStoreDowngrade(ctx, engine, identity, current, inUse, initialized, state)
+	if storageRefHosted(current) {
+		return nil, engine.withdrawPending(SidecarMigrationDowngrade, SidecarMigrationLapse)
 	}
-	if err := engine.withdrawPending(SidecarMigrationDowngrade, SidecarMigrationLapse); err != nil {
+	if err := engine.withdrawUpgrades(inUse); err != nil {
 		return nil, err
 	}
-	proposal := storageMoveUpgradeProposal(identity.SidecarId, inUse, initialized, state)
-	if proposal == nil {
-		return nil, nil
-	}
-	if inUse.Mode == StorageModeIsland && !self.storageJoinIslandFirst() {
-		// the network store moves up first, and this island then merges into it (storage_join_hosted.go)
-		return nil, engine.withdrawPending(SidecarMigrationUpgrade)
-	}
-	recorded, err := engine.List()
-	if err != nil {
-		return nil, err
-	}
-	for _, migration := range recorded {
-		if storageMoveSameProposal(migration, proposal, true) {
-			return migration, nil
-		}
-	}
-	if self.sidecarApi == nil {
-		return nil, nil
-	}
-	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)
-	var refused *SidecarApiError
-	if errors.As(err, &refused) && refused.localStore() {
-		// a log that a device's store keeps since before the plan: api holds none until this move brings it
-		held, err = &ConfigProjection{}, nil
-	}
-	if err != nil {
-		// api did not say: the next answer asks again
-		return nil, nil
-	}
-	if !storageMoveUpgradeTaken(identity.SidecarId, self.storageGraceOwnerDevice(), held, state) {
-		return nil, nil
-	}
-	repos, err := self.storageWholeReposOf(state, identity.SidecarId)
-	if err != nil {
-		return nil, err
-	}
-	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
-	return storageMoveProposeOnce(ctx, engine, proposal, true)
+	return self.proposeStoreDowngrade(ctx, engine, identity, current, inUse, initialized, state)
 }
 
-// Offers the move between this device's store and the hosted one, up or down, that the tier asks for once the log this
-// device follows stands: the limits' answer that named the tier may have come before it, and the next is an hour away.
-// It looks again no sooner than interval after the last look, since the way up asks api. Under the join's passLock.
+// Offers the move down that the tier asks for once the log this device follows stands: the limits' answer that named the
+// tier may have come before it, and the next is an hour away. It looks again no sooner than interval after the last look.
+// Under the join's passLock.
 func (self *Sidecar) offerTierMove(ctx context.Context, interval time.Duration) {
 	component, join := self.storageComponent(), self.storageJoin()
 	if component == nil || !component.holdsStores() {
@@ -126,31 +80,6 @@ func (self *Sidecar) offerTierMove(ctx context.Context, interval time.Duration) 
 	join.tierMoveOfferedAt = now
 	if _, err := self.ProposeStorageMoves(ctx); err != nil {
 		self.log.Warningf("[storage]the move the plan asks for was not recorded: %s", err)
-	}
-}
-
-// Whether api takes the log state is from thisId: with no log of its own, from the device that founded it, and after a
-// renewal, which finds api at the start of the same log (QD-1569), from an Owner's. Any other log api holds is another
-// store's, which this one joins by a merge.
-func storageMoveUpgradeTaken(thisId Id, owner bool, held *ConfigProjection, state *ConfigState) bool {
-	if held.Tip == nil && len(held.SignedGenesis) == 0 {
-		return bytes.Equal(state.Genesis().GetOwnerSidecarId(), thisId.Bytes())
-	}
-	return owner && len(held.SignedGenesis) != 0 && bridge.GenesisChain(held.SignedGenesis) == state.genesisChain && state.OnChain(held.Tip)
-}
-
-// The upgrade's proposal: the store thisId holds and uses, whole into the hosted store. Nil where it does not hold.
-func storageMoveUpgradeProposal(thisId Id, inUse StorageStoreRef, initialized bool, state *ConfigState) *StorageMigrationProposal {
-	if state == nil || !initialized || (inUse.Mode != StorageModeIsland && inUse.Mode != StorageModeNetwork) ||
-		inUse.HolderId == nil || *inUse.HolderId != thisId || !storageJoinStateOf(state, inUse) {
-		return nil
-	}
-	source := inUse.clone()
-	source.GenesisSha256 = bytes.Clone(state.genesisChain[:])
-	return &StorageMigrationProposal{
-		Reason:       SidecarMigrationUpgrade,
-		Source:       source,
-		Destinations: []StorageStoreRef{{Mode: StorageModeHosted, GenesisSha256: bytes.Clone(state.genesisChain[:])}},
 	}
 }
 
@@ -382,12 +311,9 @@ func (self *Sidecar) readHostedRepo(ctx context.Context, repoId Id, again bool) 
 	}, &protocol.EvsRefsReply{})
 }
 
-// Takes back each upgrade no one started, its tier having fallen again: the whole move up, and an island's merge into
-// the hosted log whose join never came about, this device still using that island (inUse).
+// Takes back each island's merge into the hosted log whose join never came about before the tier fell again, this device
+// still using that island (inUse).
 func (self *StorageMigrationEngine) withdrawUpgrades(inUse StorageStoreRef) error {
-	if err := self.withdrawPending(SidecarMigrationUpgrade); err != nil {
-		return err
-	}
 	migrations, err := self.List()
 	if err != nil {
 		return err

@@ -30,7 +30,7 @@ func (self movedAddressesTransport) RoundTrip(request *http.Request) (*http.Resp
 
 // A login saved before its site's address came to another network fills nothing there, neither in the list nor by its id,
 // and fills again once the person saved it anew. Other addresses, and the network's label, are untouched. Without a list
-// nothing below the root fills, and what was read once stays in use while the server can't be read.
+// nothing below the root fills, and what was read once stays in use for a day while the server can't be read.
 func TestMailFillSkipsAnAddressThatCameToAnotherNetwork(t *testing.T) {
 	device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, nil)
 	entry := testMailVaultEntry("shop@otter-4821.acme.root.example", "synthetic password")
@@ -74,9 +74,14 @@ func TestMailFillSkipsAnAddressThatCameToAnotherNetwork(t *testing.T) {
 	if reads != 3 {
 		t.Fatalf("read %d times", reads)
 	}
+	clock.current = clock.current.Add(mailFillMovedMaxAge)
+	check("the server is away for a day", map[string]bool{moved: false, below: false, other: false, outside: true})
 	since, readErr = updated.Add(-time.Hour), nil
 	clock.current = clock.current.Add(mailFillMovedRetry)
 	check("saved again since", map[string]bool{moved: true, below: true, other: true, outside: true})
+	since = updated.Add(time.Hour)
+	clock.current = clock.current.Add(5 * time.Minute)
+	check("moved a moment ago", map[string]bool{moved: false, below: false, other: true, outside: true})
 }
 
 // The whole list is read, page by page, with no sign-in and no word of who asks.

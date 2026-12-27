@@ -636,14 +636,14 @@ func TestASignOutTakesTheFilesThatWaitForAPage(t *testing.T) {
 	}
 	// one that is still open keeps no other here
 	component.fs = &testHeldStorageRoot{StorageFsStores: disk.(StorageFsStores), StorageFs: disk, name: network + StorageExportRoomSuffix}
-	if err := component.storesElsewhere()(testNetworkId, nil); !errors.Is(err, ErrStorageHeld) {
+	if err := component.removeStoresElsewhere()(testNetworkId, nil); !errors.Is(err, ErrStorageHeld) {
 		t.Errorf("a store that is open: %v", err)
 	}
 	if entries, err := os.ReadDir(directory); err != nil || len(entries) != 1 || entries[0].Name() != network+StorageExportRoomSuffix {
 		t.Errorf("beside the open one stay %v, %v", entries, err)
 	}
 	component.fs = disk
-	if err := component.storesElsewhere()(testNetworkId, nil); err != nil {
+	if err := component.removeStoresElsewhere()(testNetworkId, nil); err != nil {
 		t.Fatal(err)
 	}
 	if entries, err := os.ReadDir(directory); err != nil || len(entries) != 0 {

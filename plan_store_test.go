@@ -1,21 +1,18 @@
 //go:build !ios_extension && !sidecar_http
 
-// The person's plan logins (DESIGN-COMPUTE §30.6; PLAN-M12-03) on the seal's test world (oauth_seal_test.go): real
-// HPKE-XWing seals to each device's ReaderKeys, secret repos held to the version each write read, and each device's
-// keeper keeping connection.json, a plan's login among them. The tokens here are canaries: no company is called.
+// The person's plan logins (DESIGN-COMPUTE §30.6; PLAN-M12-03), each device's in its own state and keychain
+// (plan_device_export_test.go), beside the seal's test world (oauth_seal_test.go), which holds the member's connections
+// and what a Team's audit reader sees. The tokens here are canaries: no company is called.
 
 package sidecar
 
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The plans a test's store signs in to: the plans line of plan_definition_test.go, at a policy version.
@@ -40,9 +37,10 @@ func newTestPlanDefinitions(t testing.TB) *testPlanDefinitions {
 	return &testPlanDefinitions{definitions: definitions}
 }
 
-// One device's connections with its plan store over definitions, on an enclave where enclave says.
+// One device's connections, and beside them its plan store over definitions, on an enclave where enclave says.
 type testPlanDevice struct {
 	*testConnectionDevice
+	state *testPlanState
 	plans *PlanStore
 }
 
@@ -50,11 +48,25 @@ type testPlanDevice struct {
 func newTestPlanDevice(t testing.TB, world *testDeviceSealWorld, args *testDeviceSealDeviceArgs, definitions PlanDefinitionSource, settings *OauthSettings, enclave bool) *testPlanDevice {
 	t.Helper()
 	device := newTestConnectionDevice(t, world, args, newTestConnectionDefinitions(t), settings)
-	plans, err := newPlanStore(&planStoreArgs{Connections: device.store, Definitions: definitions, Enclave: func() bool { return enclave }})
+	state, notes := newTestPlanState(), newSearchMemoryStore()
+	plans, err := newPlanStore(&planStoreArgs{Connections: newTestPlanConnections(t, device.repos, state, settings, nil, true),
+		Definitions: definitions, Enclave: func() bool { return enclave }, Notes: func() (SidecarStore, error) { return notes, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testPlanDevice{testConnectionDevice: device, plans: plans}
+	return &testPlanDevice{testConnectionDevice: device, state: state, plans: plans}
+}
+
+// Fails the test where one of canaries stands in the clear in what the device keeps or in a repo of the world.
+func (self *testPlanDevice) requireSealed(t testing.TB, canaries ...string) {
+	t.Helper()
+	for _, content := range append(self.state.everything(), self.world.everything()...) {
+		for _, canary := range canaries {
+			if bytes.Contains(content, []byte(canary)) {
+				t.Fatalf("%q stands in the clear", canary)
+			}
+		}
+	}
 }
 
 // A member's world with a consented desktop that keeps plan logins.
@@ -106,40 +118,35 @@ const (
 	testPlanHostIdLaptop  = "ffeeddccbbaa99887766554433221100"
 )
 
-// A login reaches the person's own consented devices alone: another member's device, as a Team's audit reader that
-// holds the repo, reads the record and opens no token; a tagged sidecar and an enclave keep no login; and no token
-// stands in the clear.
-func TestPlanLoginSealedToOwnDevicesOnly(t *testing.T) {
+// A login opens on the device that signed in alone, for its person: no repo holds any of it, another member's device, a
+// tagged sidecar and an enclave hold none and make none, and no token stands in the clear.
+func TestPlanLoginStaysWithItsPersonsDevice(t *testing.T) {
 	world, member, definitions, desktop := newTestPlanWorld(t)
 	ctx := t.Context()
 	entry, err := desktop.plans.Save(ctx, testPlanChatGptSave("renewal-canary-own", "access-canary-own", testPlanHostIdDesktop))
 	if err != nil {
 		t.Fatal(err)
 	}
+	if everything := world.everything(); len(everything) != 0 || desktop.pokes != 0 {
+		t.Fatalf("a sign-in wrote %d files to repos and asked the keeper %d times", len(everything), desktop.pokes)
+	}
 	auditor := NewId()
 	audit := newTestPlanDevice(t, world, &testDeviceSealDeviceArgs{member: &auditor, consented: true}, definitions, nil, false)
-	read, err := audit.store.Read(ctx, entry.RepoId)
-	if err != nil || read.Connection.Kind != ConnectionKindPlan || read.Connection.Account.Name != "person@example.com" {
-		t.Fatalf("the audit reader's read: %+v %v", read, err)
-	}
-	if _, _, err := read.Connection.Plan.AccessToken.Open(ctx, audit.sealer, entry.RepoId); !errors.Is(err, ErrDeviceSealRefused) {
-		t.Errorf("the audit reader opened the access token: %v", err)
-	}
-	if _, _, err := read.Connection.Tokens[0].RefreshToken.Open(ctx, audit.sealer, entry.RepoId); !errors.Is(err, ErrDeviceSealRefused) {
-		t.Errorf("the audit reader opened the renewal token: %v", err)
-	}
-	if _, err := audit.plans.openRepo(ctx, entry.RepoId); !errors.Is(err, ErrConnectionRefused) {
-		t.Errorf("the audit reader's open: %v", err)
-	}
-	if _, err := audit.plans.Get(ctx, PlanIdChatGpt); !errors.Is(err, ErrPlanNotConnected) {
-		t.Errorf("another member lists the person's login: %v", err)
+	laptop := newTestPlanDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, definitions, nil, false)
+	for name, other := range map[string]*testPlanDevice{"another member's device": audit, "the person's other device": laptop} {
+		if _, err := other.plans.openRepo(ctx, entry.RepoId); err == nil {
+			t.Errorf("%s opened the login", name)
+		}
+		if _, err := other.plans.Get(ctx, PlanIdChatGpt); !errors.Is(err, ErrPlanNotConnected) {
+			t.Errorf("%s lists the person's login: %v", name, err)
+		}
 	}
 	tagged := newTestPlanDevice(t, world, &testDeviceSealDeviceArgs{member: &member}, definitions, nil, false)
 	if _, err := tagged.plans.List(ctx); !errors.Is(err, ErrConnectionRefused) {
 		t.Errorf("a tagged sidecar lists the person's logins: %v", err)
 	}
-	if _, err := tagged.plans.openRepo(ctx, entry.RepoId); !errors.Is(err, ErrConnectionRefused) {
-		t.Errorf("a tagged sidecar opens the login: %v", err)
+	if _, err := tagged.plans.Save(ctx, testPlanGrokSave("renewal-canary-tagged", "access-canary-tagged", testPlanHostIdLaptop)); !errors.Is(err, ErrConnectionRefused) {
+		t.Errorf("a tagged sidecar signs in: %v", err)
 	}
 	enclave := newTestPlanDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, definitions, nil, true)
 	if _, err := enclave.plans.List(ctx); !errors.Is(err, ErrPlanEnclave) {
@@ -151,13 +158,7 @@ func TestPlanLoginSealedToOwnDevicesOnly(t *testing.T) {
 	if _, err := enclave.plans.Save(ctx, testPlanGrokSave("renewal-canary-enclave", "access-canary-enclave", testPlanHostIdLaptop)); !errors.Is(err, ErrPlanEnclave) {
 		t.Errorf("an enclave signs in: %v", err)
 	}
-	for _, content := range world.everything() {
-		for _, canary := range []string{"renewal-canary-own", "access-canary-own"} {
-			if bytes.Contains(content, []byte(canary)) {
-				t.Fatalf("%q stands in the clear", canary)
-			}
-		}
-	}
+	desktop.requireSealed(t, "renewal-canary-own", "access-canary-own", testPlanHostIdDesktop)
 	opened, err := desktop.plans.Open(ctx, PlanIdChatGpt)
 	if err != nil {
 		t.Fatal(err)
@@ -213,66 +214,29 @@ func TestPlanNotInConnectionsList(t *testing.T) {
 	if err != nil || len(plans) != 1 || plans[0].RepoId != plan.RepoId {
 		t.Fatalf("the plan store's list: %d %v", len(plans), err)
 	}
-	if _, err := desktop.store.Open(ctx, plan.RepoId); !errors.Is(err, ErrConnectionNotFound) {
+	if _, err := desktop.store.Open(ctx, plan.RepoId); err == nil {
+		t.Error("the connections opened a plan's login")
+	}
+	logins := desktop.plans.connections
+	if _, err := logins.Open(ctx, plan.RepoId); !errors.Is(err, ErrConnectionNotFound) {
 		t.Errorf("a service's open of a plan's login: %v", err)
 	}
 	if _, err := desktop.store.Definition(plan.Connection); !errors.Is(err, ErrConnectionService) {
 		t.Errorf("a plan's login read as a service's: %v", err)
 	}
-	if _, err := desktop.store.WriteToken(ctx, &ConnectionWriteTokenArgs{RepoId: plan.RepoId, ClientId: "synthetic-browser-registration",
+	if _, err := logins.WriteToken(ctx, &ConnectionWriteTokenArgs{RepoId: plan.RepoId, ClientId: "synthetic-browser-registration",
 		Generation: 1, Source: ConnectionTokenSignedIn, RefreshToken: []byte("a service's write")}); !errors.Is(err, ErrConnectionService) {
 		t.Errorf("a service's token write on a plan's login: %v", err)
 	}
-	if _, err := desktop.plans.openRepo(ctx, service.RepoId); !errors.Is(err, ErrConnectionNotFound) {
-		t.Errorf("the plan store's open of a service: %v", err)
+	if _, err := desktop.plans.openRepo(ctx, service.RepoId); err == nil {
+		t.Error("the plan store opened a service")
 	}
 }
 
-// A new device asks by the keeper's file and says it is waiting; once a device that holds the login syncs, it opens
-// the same tokens.
-func TestPlanNewDeviceAsksAndGetsACopy(t *testing.T) {
-	world, member, definitions, desktop := newTestPlanWorld(t)
-	ctx := t.Context()
-	entry, err := desktop.plans.Save(ctx, testPlanChatGptSave("renewal-shared", "access-shared", testPlanHostIdDesktop))
-	if err != nil {
-		t.Fatal(err)
-	}
-	laptop := newTestPlanDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, definitions, nil, false)
-	if _, err := laptop.plans.Open(ctx, PlanIdChatGpt); !errors.Is(err, ErrPlanWaitingForDevice) {
-		t.Fatalf("a device with no copy: %v", err)
-	}
-	if !strings.Contains(ErrPlanWaitingForDevice.Error(), "Waiting for another of your devices") {
-		t.Fatal("the waiting device's words")
-	}
-	if laptop.pokes == 0 {
-		t.Error("the device with no copy did not poke its keeper to ask")
-	}
-	laptop.syncConnection(t, entry.RepoId)
-	desktop.syncConnection(t, entry.RepoId)
-	opened, err := laptop.plans.Open(ctx, PlanIdChatGpt)
-	if err != nil {
-		t.Fatalf("the laptop after the desktop's sync: %v", err)
-	}
-	defer opened.Clear()
-	if string(opened.AccessToken()) != "access-shared" || string(opened.RefreshToken()) != "renewal-shared" {
-		t.Fatalf("the laptop opened %q and %q", opened.AccessToken(), opened.RefreshToken())
-	}
-	if _, err := laptop.plans.KeepHostId(ctx, entry.RepoId, testPlanHostIdLaptop); err != nil {
-		t.Fatal(err)
-	}
-	read, err := desktop.plans.Get(ctx, PlanIdChatGpt)
-	if err != nil || read.Connection.Plan.HostId(laptop.id) != testPlanHostIdLaptop || read.Connection.Plan.HostId(desktop.id) != testPlanHostIdDesktop {
-		t.Fatalf("each device's host id: %+v %v", read, err)
-	}
-	if _, err := laptop.plans.KeepHostId(ctx, entry.RepoId, "short"); !errors.Is(err, ErrConnectionInvalid) {
-		t.Fatalf("a host id that is not 16 random bytes: %v", err)
-	}
-}
-
-// A person holds one account per plan: a second sign-in of the plan is refused while the first stands, another plan
-// saves beside it, and two logins of one plan read as the first connected on every device.
-func TestPlanOneAccountPerPerson(t *testing.T) {
-	world, member, definitions, desktop := newTestPlanWorld(t)
+// This device holds one account per plan: a second sign-in of the plan is refused while the first stands, and another
+// plan saves beside it.
+func TestPlanOneAccountPerDevice(t *testing.T) {
+	_, _, _, desktop := newTestPlanWorld(t)
 	ctx := t.Context()
 	first, err := desktop.plans.Save(ctx, testPlanChatGptSave("renewal-1", "access-1", testPlanHostIdDesktop))
 	if err != nil {
@@ -286,31 +250,11 @@ func TestPlanOneAccountPerPerson(t *testing.T) {
 	if _, err := desktop.plans.Save(ctx, testPlanGrokSave("renewal-3", "access-3", testPlanHostIdDesktop)); err != nil {
 		t.Fatalf("Grok beside ChatGPT: %v", err)
 	}
-	// a second login of the plan written beside the first, as two devices' sign-ins at once leave them
-	laptop := newTestPlanDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, definitions, nil, false)
-	world.clock.Advance(time.Second)
-	draft, err := laptop.plans.draft(second, definitions.definitions.Get(PlanIdChatGpt), testPlanPolicyVersion, &deviceSealSelf{SidecarId: laptop.id})
-	if err != nil {
-		t.Fatal(err)
+	if standing, err := desktop.plans.Get(ctx, PlanIdChatGpt); err != nil || standing.RepoId != first.RepoId {
+		t.Fatalf("the login that stands: %v %v", standing, err)
 	}
-	repoId := world.newRepo(member)
-	now := world.clock.Now().UnixMilli()
-	draft.Saved = &ConnectionSaved{ConnectedBy: laptop.id, ConnectedAtMs: now, WrittenBy: laptop.id, WrittenAtMs: now}
-	draft.Tokens[0].IssuedMs = now
-	if err := draft.Tokens[0].RefreshToken.Seal(ctx, laptop.sealer, repoId, []byte("renewal-4")); err != nil {
-		t.Fatal(err)
-	}
-	if err := draft.Plan.AccessToken.Seal(ctx, laptop.sealer, repoId, []byte("access-4")); err != nil {
-		t.Fatal(err)
-	}
-	if err := laptop.store.write(ctx, repoId, draft, nil); err != nil {
-		t.Fatal(err)
-	}
-	for _, device := range []*testPlanDevice{desktop, laptop} {
-		standing, err := device.plans.Get(ctx, PlanIdChatGpt)
-		if err != nil || standing.RepoId != first.RepoId {
-			t.Fatalf("%s reads the login %v: %v", device.id, standing, err)
-		}
+	if entries, err := desktop.plans.List(ctx); err != nil || len(entries) != 2 {
+		t.Fatalf("%d logins: %v", len(entries), err)
 	}
 }
 
@@ -376,19 +320,13 @@ func TestPlanSaveRefusals(t *testing.T) {
 // No token or host id reaches a file in the clear or a refusal's text; while a call holds the login opened, both tokens
 // and the host id are in the daemon's secret matcher, and none is once it clears them.
 func TestPlanTokensInNoLogRecordOrToolResult(t *testing.T) {
-	world, _, _, desktop := newTestPlanWorld(t)
+	_, _, _, desktop := newTestPlanWorld(t)
 	ctx := t.Context()
 	canaries := []string{"renewal-canary-7f3a", "access-canary-91bc"}
 	if _, err := desktop.plans.Save(ctx, testPlanChatGptSave(canaries[0], canaries[1], testPlanHostIdDesktop)); err != nil {
 		t.Fatal(err)
 	}
-	for _, content := range world.everything() {
-		for _, canary := range canaries {
-			if bytes.Contains(content, []byte(canary)) {
-				t.Fatalf("%q stands in the clear", canary)
-			}
-		}
-	}
+	desktop.requireSealed(t, canaries...)
 	offHost := testPlanGrokSave(canaries[0], canaries[1], testPlanHostIdDesktop)
 	offHost.Endpoints.Token = "https://other.example/token"
 	if _, err := desktop.plans.Save(ctx, offHost); err == nil || strings.Contains(err.Error(), "canary") || strings.Contains(err.Error(), "other.example") {
@@ -398,7 +336,7 @@ func TestPlanTokensInNoLogRecordOrToolResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, err := desktop.store.CustodyCredentials(ctx)
+	held, err := desktop.plans.connections.CustodyCredentials(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +346,7 @@ func TestPlanTokensInNoLogRecordOrToolResult(t *testing.T) {
 		}
 	}
 	opened.Clear()
-	if held, err := desktop.store.CustodyCredentials(ctx); err != nil || len(held) != 0 {
+	if held, err := desktop.plans.connections.CustodyCredentials(ctx); err != nil || len(held) != 0 {
 		t.Fatalf("the matcher holds %d credentials after the clear: %v", len(held), err)
 	}
 	if opened.AccessToken() != nil || opened.RefreshToken() != nil {
@@ -461,146 +399,4 @@ func TestStrictServiceRenewalUnchanged(t *testing.T) {
 		t.Fatalf("a plan's note stays after it is forgotten: %+v %v", read, err)
 	}
 	attempt.forget()
-}
-
-// The errors a read of another device's repo meets while that device makes or deletes it, as the clients word them.
-func testPlanRepoErrors() (unformed error, unkeyed error, keying error, deleted error) {
-	unformed = fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, errGkmGroupUnformed)
-	unkeyed = fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, ErrGkmKeyMissing)
-	keying = &EvsError{Status: 409, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING}
-	deleted = &EvsError{Status: 409, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED}
-	return unformed, unkeyed, keying, deleted
-}
-
-// Two devices sign in at once: a login is saved while the other device's repo for its own is half made or being
-// deleted. A repo that can hold no login is passed over, one that is settling is read again, and this device's login
-// stands. A repo that stays unreadable ends the sign-in, since it may hold a login, and leaves none of this device's.
-func TestPlanSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
-	unformed, unkeyed, keying, deleted := testPlanRepoErrors()
-	for _, c := range []struct {
-		name string
-		// what each read of the other repo answers in turn, the last from then on
-		answers []error
-		// the waits the sign-in's store spends on it
-		waits int
-		fails bool
-	}{
-		{name: "no group yet", answers: []error{unformed}},
-		{name: "deleted", answers: []error{deleted}},
-		{name: "a repo the key client has not heard of", answers: []error{fmt.Errorf("%w: repo", ErrGkmNoRepo), unformed}, waits: 1},
-		{name: "a group whose key is on its way", answers: []error{unkeyed, unkeyed, nil}, waits: 2},
-		{name: "not activated yet", answers: []error{keying, nil}, waits: 1},
-		{name: "a key that never comes", answers: []error{unkeyed}, waits: 3, fails: true},
-	} {
-		world, member, _, desktop := newTestPlanWorld(t)
-		world.clock.firesWaits = true
-		desktop.plans.settings.SignInRepoWaitCount = 3
-		// the other device files its repo after this one wrote its login and before it lists the logins again
-		var other Id
-		reads := 0
-		world.beforeWrite = func(Id, Id) {
-			if other != (Id{}) {
-				return
-			}
-			other = world.newRepo(member)
-			desktop.repos.failReads(func(repoId Id) error {
-				if repoId != other {
-					return nil
-				}
-				answer := c.answers[min(reads, len(c.answers)-1)]
-				reads += 1
-				return answer
-			})
-		}
-		done := make(chan error, 1)
-		go func() {
-			_, err := desktop.plans.Save(t.Context(), testPlanGrokSave("renewal-1", "access-1", testPlanHostIdDesktop))
-			done <- err
-		}()
-		for wait := range c.waits {
-			world.clock.awaitWaitCount(wait + 1)
-			world.clock.Advance(desktop.plans.settings.SignInRepoWait)
-		}
-		err := <-done
-		if waitCount := world.clock.waitCount.Value(); waitCount != c.waits {
-			t.Fatalf("%s: %d waits, want %d", c.name, waitCount, c.waits)
-		}
-		desktop.repos.failReads(nil)
-		standing, getErr := desktop.plans.Get(t.Context(), PlanIdGrok)
-		if c.fails {
-			if !errors.Is(err, ErrGkmKeyMissing) || !errors.Is(getErr, ErrPlanNotConnected) || len(desktop.repos.deleted) != 1 {
-				t.Fatalf("%s: %v, then %v, with %d repos deleted", c.name, err, getErr, len(desktop.repos.deleted))
-			}
-			continue
-		}
-		if err != nil || getErr != nil || len(desktop.repos.deleted) != 0 || standing.RepoId != desktop.repos.created[0] {
-			t.Fatalf("%s: %v, then %v, with %d repos deleted", c.name, err, getErr, len(desktop.repos.deleted))
-		}
-	}
-}
-
-// The same before the login is written: a sign-in that finds the other device's repo with its key on the way waits for it.
-func TestPlanSaveAfterAnotherDevicesHalfMadeRepo(t *testing.T) {
-	_, unkeyed, _, _ := testPlanRepoErrors()
-	world, member, _, desktop := newTestPlanWorld(t)
-	world.clock.firesWaits = true
-	other, reads := world.newRepo(member), 0
-	desktop.repos.failReads(func(repoId Id) error {
-		if repoId != other {
-			return nil
-		}
-		if reads += 1; reads == 1 {
-			return unkeyed
-		}
-		return nil
-	})
-	_, waits := world.clock.waitCount.Get()
-	done := make(chan error, 1)
-	go func() {
-		_, err := desktop.plans.Save(t.Context(), testPlanGrokSave("renewal-1", "access-1", testPlanHostIdDesktop))
-		done <- err
-	}()
-	select {
-	case <-waits:
-		world.clock.Advance(desktop.plans.settings.SignInRepoWait)
-	case err := <-done:
-		t.Fatalf("the sign-in waited for no repo: %v", err)
-	}
-	if err := <-done; err != nil || reads < 2 {
-		t.Fatalf("after %d reads of the other repo: %v", reads, err)
-	}
-}
-
-// A sign-in that stopped before its repo's group formed leaves the person's other logins and connections readable, and
-// a repo whose key this device lacks still refuses the listing, at once, as it may hold a login.
-func TestPlanListPassesOverARepoThatHoldsNone(t *testing.T) {
-	unformed, unkeyed, _, deleted := testPlanRepoErrors()
-	world, member, _, desktop := newTestPlanWorld(t)
-	ctx := t.Context()
-	entry, err := desktop.plans.Save(ctx, testPlanGrokSave("renewal-1", "access-1", testPlanHostIdDesktop))
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := world.newRepo(member)
-	for _, c := range []struct {
-		answer error
-		fails  bool
-	}{{answer: unformed}, {answer: deleted}, {answer: unkeyed, fails: true}} {
-		desktop.repos.failReads(func(repoId Id) error {
-			if repoId == other {
-				return c.answer
-			}
-			return nil
-		})
-		entries, err := desktop.plans.List(ctx)
-		if c.fails {
-			if !errors.Is(err, ErrGkmKeyMissing) {
-				t.Fatalf("a repo that answers %v: %v", c.answer, err)
-			}
-			continue
-		}
-		if err != nil || len(entries) != 1 || entries[0].RepoId != entry.RepoId {
-			t.Fatalf("a repo that answers %v: %d logins, %v", c.answer, len(entries), err)
-		}
-	}
 }

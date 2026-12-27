@@ -5,8 +5,9 @@
 // and once the person saves it again it is offered again.
 //
 // Only an address made from a network's name can come to another network, and only through a claim. The server lists those
-// for everybody (GET /names/addresses-moved), whole, so that nothing says which of them a person has a login for. Without a
-// list no login is offered below the root, where every such address is; a list that can't be read again stays in use.
+// for everybody (GET /names/addresses-moved), whole, so that nothing says which of them a person has a login for. The new
+// network's site can open at any time, so the list is read again within minutes of a use. Without a list no login is offered
+// below the root, where every such address is; a list that can't be read again stays in use for a day.
 
 package sidecar
 
@@ -23,9 +24,10 @@ import (
 )
 
 const (
-	// How long a list is used before it is read again, and how long after a read that failed.
-	mailFillMovedAge   = 24 * time.Hour
-	mailFillMovedRetry = time.Minute
+	// How long a list is used before it is read again, how long after a read that failed, and how long at most.
+	mailFillMovedAge    = 5 * time.Minute
+	mailFillMovedRetry  = time.Minute
+	mailFillMovedMaxAge = 24 * time.Hour
 	// How many pages of the server's list are read at most.
 	mailFillMovedMaxPages = 100
 )
@@ -45,6 +47,7 @@ type mailFillMoved struct {
 	stateLock sync.Mutex
 	// nil before the first list
 	hostSinces map[string]time.Time
+	readTime   time.Time
 	nextRead   time.Time
 }
 
@@ -57,9 +60,12 @@ func (self *mailFillMoved) sinces(ctx context.Context) map[string]time.Time {
 	defer self.stateLock.Unlock()
 	if now := self.clock.Now(); !now.Before(self.nextRead) {
 		if hostSinces, err := self.read(ctx); err == nil {
-			self.hostSinces, self.nextRead = hostSinces, now.Add(mailFillMovedAge)
+			self.hostSinces, self.readTime, self.nextRead = hostSinces, now, now.Add(mailFillMovedAge)
 		} else {
 			self.nextRead = now.Add(mailFillMovedRetry)
+			if !now.Before(self.readTime.Add(mailFillMovedMaxAge)) {
+				self.hostSinces = nil
+			}
 		}
 	}
 	return self.hostSinces

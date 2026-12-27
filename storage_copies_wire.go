@@ -95,8 +95,11 @@ type StorageCopies struct {
 	TakeOver      string         `json:"take_over"`
 	TakeOverId    *Id            `json:"take_over_id,omitempty"`
 	// within waits, the lost device's name
-	TakeOverOldName string               `json:"take_over_old_name,omitempty"`
-	Progress        StorageBringProgress `json:"progress"`
+	TakeOverOldName string `json:"take_over_old_name,omitempty"`
+	// what the lost device's removal, which goes with a copy taking its place, does to its app: a DeviceSignOut* value. Where
+	// a copy can take the holder's place, and within waits
+	OldSignOut string               `json:"old_sign_out,omitempty"`
+	Progress   StorageBringProgress `json:"progress"`
 }
 
 // What a person does on the page (StorageCopiesAct.Act).

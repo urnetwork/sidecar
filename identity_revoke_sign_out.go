@@ -8,6 +8,9 @@
 //	        /sidecar/removal-preview): the person who started over on the same app stays signed in there, unless
 //	        somebody else may have used the old device, which spares only the device that signs
 //	unless  api didn't answer in time: nobody knows, and the sentence says on what it depends
+//	where   with a removal's plan, at an approval's revoke, and in each question whose yes removes a lost device on the
+//	        way: a copy that takes its place (StorageCopies.OldSignOut), and a move that goes on without it
+//	        (StorageMoves.LostSignOut)
 //
 // api can only make the sentence wrong by its answer, never the removal: nothing here is signed or decided by it.
 //
@@ -109,10 +112,45 @@ func (self *Sidecar) planSignOut(ctx context.Context, derivation *deviceRevokeDe
 	return self.deviceSignOut(ctx, state, derivation.plan.SidecarId, derivation.plan.Reason)
 }
 
-// api's answer for a device that an approval would remove, and when it was asked.
-type sidecarApprovalSignOut struct {
+// api's answer for a device that a list or a page would have removed, and when it was asked.
+type sidecarHeldSignOut struct {
 	signOut string
 	askedAt time.Time
+}
+
+// What answers holds for sidecarId, false where it is to be asked again.
+func (self *Sidecar) heldSignOut(answers *sync.Map, sidecarId Id) (string, bool) {
+	value, ok := answers.Load(sidecarId)
+	if !ok {
+		return DeviceSignOutNone, false
+	}
+	held, keepTimeout := value.(*sidecarHeldSignOut), deviceSignOutKeepTimeout
+	if held.signOut == DeviceSignOutUnless {
+		keepTimeout = deviceSignOutRetryTimeout
+	}
+	return held.signOut, self.clock.Now().Sub(held.askedAt) < keepTimeout
+}
+
+// What the removal of sidecarId as lost does to its app, for a page whose question removes the device on the way. It waits
+// for api's answer where it hasn't asked lately. For a page that is shown, never for a decision.
+func (self *Sidecar) lostDeviceSignOut(ctx context.Context, sidecarId Id) string {
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return DeviceSignOutUnless
+	}
+	if row := state.SidecarRow(sidecarId); row == nil || row.GetRevokedAt() != 0 {
+		return DeviceSignOutNone
+	}
+	if signOut, lately := self.heldSignOut(&self.lostSignOuts, sidecarId); lately {
+		return signOut
+	}
+	now := self.clock.Now()
+	signOut := self.deviceSignOut(ctx, state, sidecarId, DeviceRevokeLost)
+	if ctx.Err() == nil {
+		self.lostSignOuts.Clear()
+		self.lostSignOuts.Store(sidecarId, &sidecarHeldSignOut{signOut: signOut, askedAt: now})
+	}
+	return signOut
 }
 
 // What the revoke answer of each of items does to its device's app, by approval id: a DeviceSignOut* value, and nothing
@@ -140,22 +178,16 @@ func (self *Sidecar) ApprovalSignOuts(ctx context.Context, items []*SidecarAppro
 	}
 	var asks sync.WaitGroup
 	for sidecarId := range removed {
-		now := self.clock.Now()
-		if held, ok := self.approvalSignOuts.Load(sidecarId); ok {
-			keepTimeout := deviceSignOutKeepTimeout
-			if held.(*sidecarApprovalSignOut).signOut == DeviceSignOutUnless {
-				keepTimeout = deviceSignOutRetryTimeout
-			}
-			if now.Sub(held.(*sidecarApprovalSignOut).askedAt) < keepTimeout {
-				continue
-			}
+		if _, lately := self.heldSignOut(&self.approvalSignOuts, sidecarId); lately {
+			continue
 		}
+		now := self.clock.Now()
 		asks.Add(1)
 		go func() {
 			defer asks.Done()
 			signOut := self.deviceSignOut(ctx, state, sidecarId, DeviceRevokeCompromise)
 			if ctx.Err() == nil {
-				self.approvalSignOuts.Store(sidecarId, &sidecarApprovalSignOut{signOut: signOut, askedAt: now})
+				self.approvalSignOuts.Store(sidecarId, &sidecarHeldSignOut{signOut: signOut, askedAt: now})
 			}
 		}()
 	}
@@ -165,7 +197,7 @@ func (self *Sidecar) ApprovalSignOuts(ctx context.Context, items []*SidecarAppro
 			continue
 		}
 		if held, ok := self.approvalSignOuts.Load(*item.SidecarId); ok {
-			signOuts[item.ApprovalId] = held.(*sidecarApprovalSignOut).signOut
+			signOuts[item.ApprovalId] = held.(*sidecarHeldSignOut).signOut
 		}
 	}
 	return signOuts

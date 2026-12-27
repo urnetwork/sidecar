@@ -384,7 +384,7 @@ func daemonStorageMoveElsewhere(ctx context.Context, running *Sidecar) *DaemonSt
 		FinishedRepoCount: int(move.MovedRepoCount), FinishedByteCount: move.MovedByteCount,
 		Holder: &clientId, HolderPhone: move.Phone,
 		LogStep: logStep, WaitsFor: string(waitsFor), RepoCount: int(move.RepoCount),
-		HeardAtMs: move.HeardAtMs, Lost: move.Lost, LostChanges: move.LostChanges, Plan: moves.Plan(),
+		HeardAtMs: move.HeardAtMs, Lost: move.Lost, LostChanges: move.LostChanges, SignOut: moves.LostSignOut(ctx, move), Plan: moves.Plan(),
 		NeedNanoUsd: served.NeedNanoUsd, Devices: moves.Devices(ctx, nil),
 	}
 }

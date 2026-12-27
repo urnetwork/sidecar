@@ -402,6 +402,15 @@ func TestDaemonStorageDesignateEnclaveSubjects(t *testing.T) {
 	if subjectId, err := CheckStoreDesignation(state, net.owner.sidecarId, &IndexerDesignation{EnclaveId: &diskId, Scope: network, Store: true}, net.timeMs); err != nil || subjectId != disk.sidecarId {
 		t.Errorf("a disk: %v, %v", subjectId, err)
 	}
+	// the readers know such a holder, but no device signs a new one: an enclave administers no folder, so it pulls none
+	instance, _, _ := enrolledInstance(t)
+	owner := newTestStorageSidecar(t, instance, net.owner.sidecarId)
+	owner.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	owner.InstallAuthority(&storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: state})
+	if err := owner.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{EnclaveId: &diskId, Scope: network, Store: true}, SidecarActConfirmed, nil); !errors.Is(err, ErrIndexerStoreRefused) ||
+		!strings.HasSuffix(err.Error(), indexerStoreRefusedPulls) {
+		t.Errorf("a disk, signed: %v", err)
+	}
 	if _, err := CheckStoreDesignation(state, net.owner.sidecarId, &IndexerDesignation{SidecarId: agents.sidecarId, Scope: network, Store: true}, net.timeMs); !errors.Is(err, ErrIndexerStoreRefused) ||
 		!strings.HasSuffix(err.Error(), indexerStoreRefusedServes) {
 		t.Errorf("an agents' enclave: %v", err)

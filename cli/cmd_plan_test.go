@@ -17,17 +17,22 @@ import (
 // with a recording stand-in. A fake never navigates to a provider.
 func testUrPlanCli(t *testing.T, answers ...string) (*urCli, *testTty, *testUrDisclosureStand, func() string) {
 	t.Helper()
-	testUrPlanSignInOn(t, true)
 	stand := newTestUrDisclosureStand(t, &testUrDisclosureSource{policy: testUrDisclosurePolicy(t)})
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		methods := stand.methods()
 		methods = append(methods, &sidecar.DaemonMethod{Name: sidecar.DaemonMethodPlanList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			stand.record(sidecar.DaemonMethodPlanList, call)
+			if stand.plans != nil {
+				return stand.plans, nil
+			}
 			return []*sidecar.PlanView{{Id: "grok", Account: "Person", Exit: "device", State: sidecar.ConnectionStateLimited, Limit: &sidecar.PlanLimit{Plan: "grok", ResetAtMs: 5000}, Harnesses: []string{"codex"}}}, nil
-		}}, &sidecar.DaemonMethod{Name: sidecar.DaemonMethodPlanConnect, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			stand.record(sidecar.DaemonMethodPlanConnect, call)
-			return struct{}{}, nil
 		}})
+		for _, name := range []string{sidecar.DaemonMethodPlanConnect, sidecar.DaemonMethodPlanDisconnect, sidecar.DaemonMethodPlanWait, sidecar.DaemonMethodPlanBackground, sidecar.DaemonMethodPlanRetry} {
+			methods = append(methods, &sidecar.DaemonMethod{Name: name, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				stand.record(name, call)
+				return struct{}{}, nil
+			}})
+		}
 		for _, method := range methods {
 			if err := daemon.RegisterMethod(method); err != nil {
 				t.Fatal(err)
@@ -42,35 +47,71 @@ func testUrPlanCli(t *testing.T, answers ...string) (*urCli, *testTty, *testUrDi
 	return cli, tty, stand, func() string { return out.String() + stderr.String() }
 }
 
-// Whether plans can be connected, for one test.
-func testUrPlanSignInOn(t *testing.T, on bool) {
-	t.Helper()
-	held := urPlanSignInOn
-	t.Cleanup(func() { urPlanSignInOn = held })
-	urPlanSignInOn = func() bool { return on }
-}
-
-// While no plan can be connected, ur says so before it asks anything: no notice, no disclosure, no question and no
-// call, even where the person would answer yes to all of them. An existing plan can still be listed.
-func TestPlanConnectSaysAtOnceThatItIsOff(t *testing.T) {
-	if urPlanSignInOn() != sidecar.DefaultPlanSettings().SignInOn {
-		t.Fatal("ur doesn't read the build's own setting")
-	}
+// A Google AI plan and any other are no plans of ur's: no question, no notice and no call.
+func TestPlanConnectTakesItsTwoPlansAlone(t *testing.T) {
 	cli, tty, stand, output := testUrPlanCli(t, "yes", "I understand", "yes", "yes")
-	testUrPlanSignInOn(t, false)
-	for _, args := range [][]string{{"connect", "chatgpt"}, {"connect", "grok"}, {"connect", "google"}, {"connect", "google", "--on=laptop"}, {"replace", "grok"}} {
+	for _, args := range [][]string{{"connect", "google"}, {"connect", "claude"}, {"disconnect", "google"}, {"background", "claude", "on"}, {"replace", "grok"}} {
 		if code := cli.main(t.Context(), append([]string{"ur", "plan"}, args...)); code == urExitOk {
-			t.Errorf("%v: exit ok", args)
+			t.Errorf("%v: exit ok, %s", args, output())
 		}
-	}
-	if text := output(); strings.Count(text, "can't be connected yet") != 5 || urPaperMark.MatchString(text) {
-		t.Errorf("printed %q", text)
 	}
 	if calls, _, _ := stand.recorded(); len(calls) != 0 || tty.written.String() != "" {
 		t.Errorf("asked %q, called %v", tty.written.String(), calls)
 	}
+}
+
+// Each change of a login is asked on the terminal and sent as the person said, with what it does to runs nobody started
+// and to the plan's limit in the question.
+func TestPlanChangesAreAsked(t *testing.T) {
+	for _, test := range []struct {
+		args         []string
+		method, says string
+		on           bool
+	}{
+		{args: []string{"background", "chatgpt", "on"}, method: sidecar.DaemonMethodPlanBackground, says: "while you're away? They count toward its limit.", on: true},
+		{args: []string{"background", "chatgpt", "off"}, method: sidecar.DaemonMethodPlanBackground, says: "Stop using your chatgpt plan"},
+		{args: []string{"wait", "grok", "on"}, method: sidecar.DaemonMethodPlanWait, says: "Always wait", on: true},
+		{args: []string{"wait", "grok", "off"}, method: sidecar.DaemonMethodPlanWait, says: "Ask each time"},
+		{args: []string{"retry", "chatgpt"}, method: sidecar.DaemonMethodPlanRetry, says: "again now?"},
+		{args: []string{"disconnect", "grok"}, method: sidecar.DaemonMethodPlanDisconnect, says: "Disconnect grok on this device?"},
+	} {
+		for _, answer := range []string{"no", "yes"} {
+			cli, tty, stand, output := testUrPlanCli(t, answer)
+			code := cli.main(t.Context(), append([]string{"ur", "plan"}, test.args...))
+			calls, params, confirmed := stand.recorded()
+			if !strings.Contains(tty.written.String(), test.says) || (code == urExitOk) != (answer == "yes") || (len(calls) == 1) != (answer == "yes") {
+				t.Fatalf("%v answered %s: exit %d, asked %q, called %v, %s", test.args, answer, code, tty.written.String(), calls, output())
+			}
+			if answer == "no" {
+				continue
+			}
+			var request sidecar.DaemonPlanParams
+			if calls[0] != test.method || !confirmed[0] || json.Unmarshal(params[0], &request) != nil || request.On != test.on || request.Id != test.args[1] {
+				t.Fatalf("%v sent %v %+v", test.args, calls, request)
+			}
+		}
+	}
+}
+
+// The list says what a plan is waiting for: a limit with no reset time says when it is tried again, a plan nobody signed
+// in to says so, and none at all is said too.
+func TestPlanLsWords(t *testing.T) {
+	cli, _, stand, output := testUrPlanCli(t)
+	stand.plans = []*sidecar.PlanView{
+		{Id: "chatgpt", Account: "Person", Exit: "device", State: sidecar.ConnectionStateLimited, Limit: &sidecar.PlanLimit{Plan: "chatgpt", RetryAtMs: 5000}, Background: true, Harnesses: []string{}},
+		{Id: "grok", State: sidecar.PlanStateNone, Harnesses: []string{}},
+	}
 	if code := cli.main(t.Context(), []string{"ur", "plan", "ls"}); code != urExitOk {
-		t.Errorf("ls: exit %d", code)
+		t.Fatalf("exit %d", code)
+	}
+	for _, words := range []string{"no reset time given, tried again at 1970-01-01T00:00:05Z", "used for runs nobody started", "grok  not connected"} {
+		if !strings.Contains(output(), words) {
+			t.Errorf("%q does not say %q", output(), words)
+		}
+	}
+	stand.plans = []*sidecar.PlanView{}
+	if code := cli.main(t.Context(), []string{"ur", "plan", "ls"}); code != urExitOk || !strings.Contains(output(), "No plans can be connected here.") {
+		t.Errorf("no plans: %d %q", code, output())
 	}
 }
 
@@ -89,7 +130,7 @@ func TestPlanLsJson(t *testing.T) {
 // No standard-input answer, pipe or agent may acknowledge a plan.
 func TestPlanConnectNeedsTty(t *testing.T) {
 	cli, _, stand, output := testUrPlanCli(t)
-	for _, args := range [][]string{{"connect", "chatgpt"}, {"connect", "grok"}, {"replace", "grok"}, {"disconnect", "chatgpt"}, {"gateway", "chatgpt", "--harness", "codex", "on"}} {
+	for _, args := range [][]string{{"connect", "chatgpt"}, {"connect", "grok"}, {"background", "chatgpt", "on"}, {"wait", "grok", "on"}, {"retry", "grok"}, {"disconnect", "chatgpt"}, {"gateway", "chatgpt", "--harness", "codex", "on"}} {
 		if cli.main(t.Context(), append([]string{"ur", "plan"}, args...)) == urExitOk {
 			t.Fatalf("accepted %v: %s", args, output())
 		}
@@ -99,22 +140,42 @@ func TestPlanConnectNeedsTty(t *testing.T) {
 	}
 }
 
+// A plan that the signed list doesn't offer, or offers no more, asks the person nothing: no notice, no terms and no yes to
+// something that then can't be done. One whose company refused it before may be tried again.
+func TestPlanConnectAsksNothingForAPlanNotOffered(t *testing.T) {
+	for name, test := range map[string]struct {
+		plans []*sidecar.PlanView
+		asked bool
+	}{
+		"none is offered":            {plans: []*sidecar.PlanView{}},
+		"another one is":             {plans: []*sidecar.PlanView{{Id: "chatgpt", State: sidecar.PlanStateNone}}},
+		"a login of it still stands": {plans: []*sidecar.PlanView{{Id: "grok", Account: "Person", State: sidecar.ConnectionStateOff}}},
+		"the company refused it":     {plans: []*sidecar.PlanView{{Id: "grok", Account: "Person", State: sidecar.ConnectionStateOff, Reason: sidecar.PlanReasonNotEligible}}, asked: true},
+	} {
+		cli, tty, stand, output := testUrPlanCli(t, "no")
+		stand.plans = test.plans
+		code := cli.main(t.Context(), []string{"ur", "plan", "connect", "grok"})
+		calls, _, _ := stand.recorded()
+		if code == urExitOk || !slices.Equal(calls, []string{sidecar.DaemonMethodPlanList}) || (tty.written.String() != "") != test.asked ||
+			strings.Contains(output(), "a grok plan can't be connected now") == test.asked {
+			t.Errorf("%s: exit %d, asked %q, called %v, %s", name, code, tty.written.String(), calls, output())
+		}
+	}
+}
+
 // A forged confirmation cannot bypass the daemon's process check.
 func TestPlanConnectRefusedUnderHarness(t *testing.T) {
 	old := urConnectionsUnderHarness
 	defer func() { urConnectionsUnderHarness = old }()
 	urConnectionsUnderHarness = func(context.Context, *sidecar.DaemonCall) bool { return true }
 	pending := map[string]bool{
-		sidecar.DaemonMethodPlanMachines:   true,
-		sidecar.DaemonMethodPlanSetup:      true,
-		sidecar.DaemonMethodPlanSandbox:    true,
 		sidecar.DaemonMethodPlanConnect:    true,
-		sidecar.DaemonMethodPlanReplace:    true,
 		sidecar.DaemonMethodPlanDisconnect: true,
 		sidecar.DaemonMethodPlanWait:       true,
 		sidecar.DaemonMethodPlanConfirm:    true,
 		sidecar.DaemonMethodPlanGateway:    true,
-		sidecar.DaemonMethodPlanEnclave:    true,
+		sidecar.DaemonMethodPlanBackground: true,
+		sidecar.DaemonMethodPlanRetry:      true,
 	}
 	for _, method := range urPlanGatewayMethods(&urDaemonNetwork{}) {
 		if !method.Confirm {
@@ -161,14 +222,14 @@ func TestPlanNoticeThenDisclosureThenSignin(t *testing.T) {
 	}
 	calls, params, confirmed := stand.recorded()
 	var request sidecar.DaemonPlanParams
-	if !slices.Equal(calls, []string{sidecar.DaemonMethodComputeDisclosureList, sidecar.DaemonMethodComputeDisclosureOpen, sidecar.DaemonMethodComputeDisclosureAck, sidecar.DaemonMethodPlanConnect}) ||
-		!confirmed[3] || json.Unmarshal(params[3], &request) != nil || !request.NoticeAccepted || request.Id != "grok" || request.Network != "lab" {
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodPlanList, sidecar.DaemonMethodComputeDisclosureList, sidecar.DaemonMethodComputeDisclosureOpen, sidecar.DaemonMethodComputeDisclosureAck, sidecar.DaemonMethodPlanConnect}) ||
+		!confirmed[4] || json.Unmarshal(params[4], &request) != nil || !request.NoticeAccepted || request.Id != "grok" || request.Network != "lab" {
 		t.Fatalf("calls %v %v %+v", calls, confirmed, request)
 	}
 	shown := tty.written.String()
 	disclosure := strings.Index(shown, "plan:grok")
 	if !strings.HasPrefix(shown, sidecar.PlanGrokNotice) || disclosure < len(sidecar.PlanGrokNotice) || strings.Index(shown, "Private") < disclosure ||
-		strings.Index(shown, "Connect your grok plan?") < strings.Index(shown, "Private") {
+		strings.Index(shown, "Connect your grok plan on this device?") < strings.Index(shown, "Private") {
 		t.Fatalf("shown %q", shown)
 	}
 }

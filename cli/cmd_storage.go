@@ -15,6 +15,8 @@
 //	                           (cmd_storage_conflicts.go)
 //	ur storage export|import|migrate
 //	                           the store's export, an export's check and the migration wizard (cmd_storage_migrate.go)
+//	ur storage home|move|cancel
+//	                           the storage brought to this computer or another device, and taken back (cmd_storage_home.go)
 //	ur storage restore         an export brought back with the 12 words where no other device is left
 //	                           (cmd_storage_restore.go)
 //	ur storage left            what stays here for a store that left this device, and its export (cmd_storage_left.go)
@@ -60,10 +62,13 @@ func init() {
 			"  ur storage restore [<dir>] [--device] [--network=<name>]",
 			"  ur storage restore (--cancel | --give-up | --start-new) [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
+			"  ur storage home [--network=<name>]",
+			"  ur storage move [<device>] [--network=<name>]",
+			"  ur storage cancel [--network=<name>]",
 			"  ur storage kept [delete <id>]",
 			"  ur storage left [<dir>] [--network=<name>]",
 		}, "\n"),
-		summary: "show where the network's content lives, join its store, cap, export or restore the store this device holds, set this device's cache, or move the store",
+		summary: "show where the network's content lives, join its store, cap, export or restore the store this device holds, set this device's cache, or move the store to URnetwork or to a device of yours",
 		run:     runUrStorage,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStorageMethods)
@@ -125,6 +130,10 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
 	case urOptionBool(options, "copies"):
 		return runUrStorageCopies(ctx, cli, network, options)
+	case urOptionBool(options, "home"), urOptionBool(options, "move"):
+		return runUrStorageHome(ctx, cli, network, urOptionBool(options, "home"), urOptionString(options, "<device>"))
+	case urOptionBool(options, "cancel"):
+		return runUrStorageCancel(ctx, cli, network)
 	case urOptionBool(options, "kept"):
 		return runUrStorageKept(ctx, cli, urOptionString(options, "<id>"))
 	case urOptionBool(options, "left"):

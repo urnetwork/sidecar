@@ -55,8 +55,8 @@ var (
 	ErrStorageMigrationState = errors.New("storage: the migration is not in a state that takes this")
 	// The migration's run is under way in this process.
 	ErrStorageMigrationRunning = errors.New("storage: the migration is running")
-	// A part this track does not build, failing closed.
-	ErrStorageMigrationIncomplete = errors.New("storage: this migration step is not built")
+	// The step can't be made from this device or not to that store, failing closed.
+	ErrStorageMigrationIncomplete = errors.New("storage: the move can't go on from here")
 	// A clash waits for the person's answer: §18's STORAGE_CLASH_OPEN, which Start answers until every clash is
 	// answered.
 	ErrStorageClashOpen = errors.New("storage: a clash waits for an answer")
@@ -187,8 +187,6 @@ type SidecarMigrationRepo struct {
 	CopyBegan bool `json:"copy_began,omitempty"`
 	// A whole move's repo that its log names and of which its source holds nothing (emptyAtSource).
 	Unplaced bool `json:"unplaced,omitempty"`
-	// The destination of a whole move keeps a place for the repo, which this move opened there and has to fill or give back.
-	Reserved bool `json:"reserved,omitempty"`
 	// A merge's signed ref boundaries are durable at the destination, so a resume can repeat activation.
 	BoundaryFiled bool `json:"boundary_filed,omitempty"`
 	// The person's answer that this device joins the repo's admins in the source's log, recorded before it is filed and
@@ -1171,8 +1169,17 @@ func (self *StorageMigrationEngine) Start(ctx context.Context, migrationId Id, d
 		}
 		return self.runClaimed(ctx, migration)
 	}
+	if err := self.begin(migration, destinationId, nil); err != nil {
+		return nil, err
+	}
+	return self.runClaimed(ctx, migration)
+}
+
+// Records destinationId as the choice among a pending migration's destinations and the migration as running, under its
+// claimed run. home changes what a whole move's record says of itself, nil for nothing.
+func (self *StorageMigrationEngine) begin(migration *SidecarMigration, destinationId Id, home func(home *SidecarMigrationHome)) error {
 	if migration.State != SidecarMigrationPending || migration.Destination != nil {
-		return nil, fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
+		return fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
 	}
 	var destination *StorageStoreRef
 	for _, candidate := range migration.Destinations {
@@ -1181,13 +1188,13 @@ func (self *StorageMigrationEngine) Start(ctx context.Context, migrationId Id, d
 		}
 		if destination != nil && (storageMigrationEndpointMode(destination.Mode) != storageMigrationEndpointMode(candidate.Mode) ||
 			!bytes.Equal(destination.GenesisSha256, candidate.GenesisSha256)) {
-			return nil, fmt.Errorf("%w: more than one store matches the destination holder", errInvalidSettings)
+			return fmt.Errorf("%w: more than one store matches the destination holder", errInvalidSettings)
 		}
 		chosen := candidate.clone()
 		destination = &chosen
 	}
 	if destination == nil {
-		return nil, fmt.Errorf("%w: not one of the migration's destinations", errInvalidSettings)
+		return fmt.Errorf("%w: not one of the migration's destinations", errInvalidSettings)
 	}
 	if migration.removesStore() {
 		// the network's store stands whole at this device before it becomes this device's island
@@ -1195,17 +1202,17 @@ func (self *StorageMigrationEngine) Start(ctx context.Context, migrationId Id, d
 	}
 	if !migration.removesStoreHere() {
 		if err := storageMigrateCheckHolders(migration.Source, *destination); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	migration.Destination = destination
 	migration.beginHome()
+	if home != nil && migration.Home != nil {
+		home(migration.Home)
+	}
 	migration.State = SidecarMigrationRunning
 	migration.Error = ""
-	if err := self.save(migration); err != nil {
-		return nil, err
-	}
-	return self.runClaimed(ctx, migration)
+	return self.save(migration)
 }
 
 // A store's holder as Start names it: the zero id for the hosted store.
@@ -1851,13 +1858,6 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		}
 		// the destination holds no log of the network's, and so no repo to meet
 		if err := self.handOverLog(ctx); err != nil {
-			return err
-		}
-		// a repo left behind since tells other devices so now, whatever the rest of the move still waits for
-		if err := self.giveBackLeft(ctx); err != nil {
-			return err
-		}
-		if err := self.reserveRepos(ctx); err != nil {
 			return err
 		}
 	}

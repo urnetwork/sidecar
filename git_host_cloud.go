@@ -325,7 +325,7 @@ func (self *gitHostCloud) read(ctx context.Context, address *GitHostAddress) (*g
 	if len(devices) == 0 {
 		return nil, ErrGitHostAway
 	}
-	request := &protocol.GitHostRequest{Ask: &protocol.GitHostRequest_Read{Read: &protocol.GitHostRead{}}}
+	request := &protocol.GitHostRequest{Read: &protocol.GitHostRead{}}
 	if address != nil {
 		request.Address = address.Url()
 	}
@@ -433,7 +433,7 @@ func (self *gitHostCloud) WantPerson() {
 		return
 	}
 	for _, id := range devices {
-		go self.ask(self.args.Ctx, id, &protocol.GitHostRequest{Ask: &protocol.GitHostRequest_Read{Read: &protocol.GitHostRead{PersonWanted: true}}})
+		go self.ask(self.args.Ctx, id, &protocol.GitHostRequest{Read: &protocol.GitHostRead{PersonWanted: true}})
 	}
 }
 
@@ -471,7 +471,7 @@ func (self *gitHostCloud) Allow(ctx context.Context, address *GitHostAddress, re
 	if err != nil {
 		return err
 	}
-	request := &protocol.GitHostRequest{Address: address.Url(), Ask: &protocol.GitHostRequest_Allow{Allow: &protocol.GitHostAllow{Approval: approval}}}
+	request := &protocol.GitHostRequest{Address: address.Url(), Allow: &protocol.GitHostAllow{Approval: approval}}
 	err = ErrGitHostAway
 	// one after another: the same change made by two at once would be decided twice
 	for _, id := range devices {
@@ -634,7 +634,7 @@ func (self *gitHostCloudSigner) SignWithAlgorithm(random io.Reader, data []byte,
 	signature, err := func() (*ssh.Signature, error) {
 		self.sign.Data, self.sign.Algorithm = data, algorithm
 		self.sign.HostKey, self.sign.HostSignature = self.proof.read()
-		result, err := self.cloud.ask(self.ctx, self.deviceId, &protocol.GitHostRequest{Address: self.address, Ask: &protocol.GitHostRequest_Sign{Sign: self.sign}})
+		result, err := self.cloud.ask(self.ctx, self.deviceId, &protocol.GitHostRequest{Address: self.address, Sign: self.sign})
 		if err != nil {
 			return nil, err
 		}

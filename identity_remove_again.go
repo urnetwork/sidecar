@@ -10,10 +10,11 @@
 //	        verified log, and that the log dates from then on, sidecarRemoveAgainMargin earlier for the clocks' sake. api
 //	        takes a signed removal from its signer alone, so no other device could send it
 //	how     each is kept and posted as a new one is (identity_remove_api.go): the same bytes, with the devices that the log
-//	        admits now. api judges it as any other, and carries out nothing twice: what the backup still knew of stays as
-//	        it is, and nobody is signed out anew
-//	until   api answered each, once in a run of this Sidecar. One that api knows no device for goes again after
-//	        sidecarRemoveAgainRetryTimeout, since the removed device may put its binding back only then
+//	        admits now. api judges it as any other. One that it carried out before the backup does nothing, and one since
+//	        whose record came back ends its sign-in again, in case that end didn't come back
+//	until   api took each, once in a run of this Sidecar. One that api refuses goes again after
+//	        sidecarRemoveAgainRetryTimeout, whatever the refusal: api may know the removed device, or this one, only once
+//	        its binding is back
 //
 // A revocation that is still pending has its removal kept beside it or answered already, and one whose signer is gone is
 // for the network's owner to sign again: nobody else's word for it is taken.
@@ -33,9 +34,10 @@ import (
 )
 
 const (
-	// How long before the backup's time a removal is still sent again: the log's clock and the backup's aren't one.
-	sidecarRemoveAgainMargin = 5 * time.Minute
-	// When a removal goes again whose device api didn't know.
+	// How long before the backup's time a removal is still sent again: a person's own device dates the log, by its clock.
+	// One sent for nothing does nothing.
+	sidecarRemoveAgainMargin = 24 * time.Hour
+	// When a removal goes again that api refused.
 	sidecarRemoveAgainRetryTimeout = time.Hour
 )
 
@@ -46,7 +48,7 @@ type sidecarRemovesAgain struct {
 	sinceMs int64
 	// a round runs
 	running bool
-	// by statement id, of the restore at sinceMs: when an answered one goes again, zero for never
+	// by statement id, of the restore at sinceMs: when an answered one goes again, zero for one that api took
 	answered map[string]time.Time
 }
 
@@ -114,7 +116,7 @@ func (self *Sidecar) noteRestoredSince(sinceMs int64) {
 	}()
 }
 
-// One round: every removal since sinceMs that api hasn't answered in this run, or whose device it didn't know a while ago.
+// One round: every removal since sinceMs that api hasn't answered in this run, or that it refused a while ago.
 func (self *Sidecar) removeAgainSince(ctx context.Context, sinceMs int64) error {
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -157,7 +159,7 @@ func (self *Sidecar) removeAgainSince(ctx context.Context, sinceMs int64) error 
 			continue
 		}
 		at := time.Time{}
-		if remove.refusal != nil && remove.refusal.Code == sidecarRemoveNoSubject {
+		if remove.refusal != nil {
 			at = self.clock.Now().Add(sidecarRemoveAgainRetryTimeout)
 		}
 		again.answered[remove.id] = at

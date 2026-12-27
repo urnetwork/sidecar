@@ -49,9 +49,12 @@ func BenchmarkPeerRoute(b *testing.B) {
 			}
 			arrived := make(chan int64, 1)
 			if _, err := desktop.Subprotocol().Listen("benchmark", func(ctx context.Context, incoming *sidecar.StreamIncoming) error {
-				defer incoming.Stream.Close()
-				count, _ := io.Copy(io.Discard, io.LimitReader(incoming.Stream, benchmarkStreamMibCount*1024*1024))
-				arrived <- count
+				// a stream carries nothing before the answer
+				go func() {
+					defer incoming.Stream.Close()
+					count, _ := io.Copy(io.Discard, io.LimitReader(incoming.Stream, benchmarkStreamMibCount*1024*1024))
+					arrived <- count
+				}()
 				return nil
 			}); err != nil {
 				b.Fatal(err)

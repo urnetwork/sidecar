@@ -298,15 +298,6 @@ func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 	if response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "local:scripted", "task": "t", "effort": "high"}); response.Error.Code != McpCodeInvalidArguments {
 		t.Errorf("an effort for sidecar's Harness: %+v", response.Error)
 	}
-	answerOf := func(arguments map[string]any) *McpCatalogAnswerData {
-		t.Helper()
-		response := env.refusal("harness_run", arguments)
-		data := &McpCatalogAnswerData{}
-		if response.Error.Code != McpCodeUnavailable || json.Unmarshal(response.Error.Data, data) != nil {
-			t.Fatalf("%v: %+v", arguments, response.Error)
-		}
-		return data
-	}
 	if response := env.refusal("harness_run", map[string]any{"harness": "codex", "model": "harness/codex/gpt", "task": "t"}); response.Error.Code != McpCodeRefused ||
 		!strings.HasPrefix(response.Error.Message, "no_such_offer") {
 		t.Errorf("a connected harness's session's run with none open: %+v", response.Error)
