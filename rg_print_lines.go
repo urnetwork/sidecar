@@ -39,6 +39,8 @@ type rgPrintLineRecord struct {
 	prefix   []byte
 	contents []byte
 	appendLf bool
+	// Text of the same fill of the line buffer stands before the line, which the pattern sees there (rgLineMatches).
+	follows bool
 }
 
 // Gives the visitor the exact size before it commits any of the record.
@@ -115,7 +117,9 @@ type rgPrintLineOutput struct {
 	lastLine            rgPatternLine
 	multilineSelection  rgPatternLine
 	afterContextLeft    uint64
-	printMachine        *rgPatternMachine
+	// Told of each selected line in the context after the last one -m allows, before it is printed; false stops.
+	limitedMatch func(rgPatternLine) bool
+	printMachine *rgPatternMachine
 }
 
 // Stops immediately on a visitor decision or cancellation and finishes only
@@ -296,6 +300,15 @@ func (self *rgPrintLineOutput) afterContextLine(line rgPatternLine, limited bool
 	return true
 }
 
+// What the pattern sees of a line after the last one -m allows. Like the reference it is without its end, which under --crlf
+// is CR LF alone.
+func rgLimitedText(line []byte, crlf bool) []byte {
+	if crlf {
+		return bytes.TrimSuffix(line, []byte("\r\n"))
+	}
+	return bytes.TrimSuffix(line, []byte{'\n'})
+}
+
 // Ordinary context prints its literal line. The separate matcher reclassifies
 // the final limited window or finds the inverted -o context spans.
 func (self *rgPrintLineOutput) contextLine(line rgPatternLine, limited bool) bool {
@@ -306,7 +319,9 @@ func (self *rgPrintLineOutput) contextLine(line rgPatternLine, limited bool) boo
 
 	content := self.text[line.text.Start:line.text.End]
 	matchText := content
-	if (!self.compiled.multiline || limited) && content[len(content)-1] == '\n' {
+	if limited {
+		matchText = rgLimitedText(content, self.compiled.crlf)
+	} else if !self.compiled.multiline && content[len(content)-1] == '\n' {
 		matchText = content[:len(content)-1]
 	}
 	matches := rgPatternMatches{machine: self.machine(), text: matchText, prevEnd: -1}
@@ -319,6 +334,9 @@ func (self *rgPrintLineOutput) contextLine(line rgPatternLine, limited bool) boo
 	kind := rgPrintLineContext
 	if limited && found != self.compiled.invertMatch {
 		kind = rgPrintLineMatch
+		if self.limitedMatch != nil && !self.limitedMatch(line) {
+			return false
+		}
 	}
 	if !self.args.OnlyMatching {
 		return self.line(kind, line.number, line.text)

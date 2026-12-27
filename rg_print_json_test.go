@@ -8,10 +8,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"os"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -32,58 +30,9 @@ var rgPrintJsonFiles = map[string]string{
 	"wide.txt":  "\xff\xfef\x00o\x00o\x00 \x00\xe9\x00\n\x00x\x00\n\x00",
 }
 
-// The timings, which no two runs share.
-var rgPrintJsonTiming = regexp.MustCompile(`"(nanos|secs)":[0-9]+|"(human)":"[0-9.]+s"`)
-
-// Replaces each timing the way the recording did.
-func rgPrintJsonUntimed(text string) string {
-	return rgPrintJsonTiming.ReplaceAllStringFunc(text, func(timing string) string {
-		name, _, _ := strings.Cut(timing, ":")
-		if name == `"human"` {
-			return `"human":"0s"`
-		}
-		return name + ":0"
-	})
-}
-
-// --json prints ripgrep's own bytes: testdata/rg/json.txt holds what ripgrep 14.1.1 printed over the same files under
-// a folder whose name is as long as the repo's, each search under a line with its status and arguments.
+// --json prints ripgrep's own bytes: testdata/rg/json.txt holds what it printed over the same files.
 func TestRgEvsPrintsRipgrepsJson(t *testing.T) {
-	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
-	for name, text := range rgPrintJsonFiles {
-		world.write(t, name, text, false)
-	}
-	recorded, err := os.ReadFile("testdata/rg/json.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	searches := strings.Split("\n"+string(recorded), "\n$ ")[1:]
-	if len(searches) != 19 {
-		t.Fatalf("the recording holds %d searches", len(searches))
-	}
-	for index, search := range searches {
-		heading, want, _ := strings.Cut(search, "\n")
-		if index+1 < len(searches) && want != "" {
-			want += "\n"
-		}
-		statusText, argumentText, _ := strings.Cut(heading, " ")
-		status, err := strconv.Atoi(statusText)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var argv []string
-		if err := json.Unmarshal([]byte(argumentText), &argv); err != nil {
-			t.Fatal(err)
-		}
-		out, err := world.access(false).Search(t.Context(), &RgArgs{Args: argv})
-		if err != nil {
-			t.Errorf("rg %q: %v", argv, err)
-			continue
-		}
-		if text := rgPrintJsonUntimed(out.Text); out.ExitCode != status || text != want {
-			t.Errorf("rg %q ended with status %d and printed\n%s\nwanted status %d and\n%s", argv, out.ExitCode, text, status, want)
-		}
-	}
+	testRgRecording(t, "json.txt", 31, rgPrintJsonFiles)
 }
 
 // A line that is not UTF-8 is printed in base64, which hides its words from a check of the output. The line passes the

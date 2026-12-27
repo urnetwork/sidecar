@@ -191,6 +191,9 @@ func TestRgSparseSearchesAsAWholeCheckout(t *testing.T) {
 		{"-C1", "needle", "src/deep/z"},
 		{"-q", "vendored"},
 		{"absent everywhere"},
+		{"--json", "needle"},
+		{"--json", "needle", "src", "vendor"},
+		{"--stats", "needle"},
 	} {
 		want := testRgSparseSearch(t, whole, nil, args...)
 		dir := t.TempDir()
@@ -200,7 +203,7 @@ func TestRgSparseSearchesAsAWholeCheckout(t *testing.T) {
 			host.ruledOut = []string{"src/b.go", "vendor/lib/readme.md"}
 		}
 		got := testRgSparseSearch(t, dir, host, args...)
-		if got.Text != want.Text || got.ExitCode != want.ExitCode {
+		if testRgUntimed(got.Text) != testRgUntimed(want.Text) || got.ExitCode != want.ExitCode {
 			t.Errorf("rg %q over the sparse worktree:\n%s(exit %d), want\n%s(exit %d)", args, got.Text, got.ExitCode, want.Text, want.ExitCode)
 		}
 		if 0 < len(host.ruledOut) && slices.Contains(host.brought(), "src/b.go") && !slices.Contains(args, "-v") {

@@ -476,6 +476,7 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 				if err != nil {
 					return read, err
 				}
+				read.unmatched, read.unmatchedByteCount = !matched, len(data)
 			}
 			if matched != ref.negative {
 				ref.withheld++
