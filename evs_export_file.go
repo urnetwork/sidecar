@@ -415,26 +415,6 @@ func (self *evsGitObjectWriter) CopyBlob(ctx context.Context, oid EvsGitOid, out
 	return copied, nil
 }
 
-// An object's content as a stream, for a pack, which holds it to its size. Its oid was held when it was written.
-func (self *evsGitObjectWriter) openPacked(ctx context.Context, oid EvsGitOid) (*gitPackStream, error) {
-	file, err := self.files.open(oid)
-	if err != nil {
-		return nil, err
-	}
-	decompressor, err := zlib.NewReader(file)
-	if err != nil {
-		file.Close()
-		return nil, fmt.Errorf("%w: a loose object that does not inflate", ErrEvsExport)
-	}
-	inflated := bufio.NewReader(decompressor)
-	if _, err := inflated.ReadSlice(0); err != nil {
-		decompressor.Close()
-		file.Close()
-		return nil, fmt.Errorf("%w: a loose object that does not inflate", ErrEvsExport)
-	}
-	return &gitPackStream{Reader: inflated, Closer: file}, nil
-}
-
 // Whether an object is in the repository.
 func (self *evsGitObjectWriter) has(oid EvsGitOid) bool {
 	return self.files.has(oid)
