@@ -171,6 +171,10 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 	if self.planning.required {
 		return nil
 	}
+	// A guest's work starts no helper. The person's own steps wait for their next prompt, neither started nor failed.
+	if self.worksForGuest() {
+		return nil
+	}
 
 	goal, ready := self.run.work.readyChildren()
 	if self.harness.hosts != nil && !self.weakHarness() && len(ready) > 1 {

@@ -6,13 +6,17 @@
 //
 //	tools     only those of harnessGuestTools marked true, which keep the work and its cost in this agent. A shell, whose
 //	          commands call ur and the gateway without saying for which agent, another agent, computer or enclave, mail,
-//	          calendars, connected services and a raise of the budget are refused. So is a tool that isn't in the table: a
-//	          test fails until somebody has decided it
+//	          calendars, connected services, web pages and a raise of the budget are refused. So is a tool that isn't in
+//	          the table: a test fails until somebody has decided it
+//	helpers   a guest's work launches none, by whatever way: not by a plan whose step names one, and a step of the
+//	          person's own that waits isn't started meanwhile
+//	checks    no test of the repository runs for a guest in an enclave, since the guest can have had it written
+//	out       nothing is written for a guest where others read it: not in a repository, a thread or a push. What they get
+//	          is the agent's answer, once its person has read and sent it (harness_guest_answer.go). A web search reaches
+//	          only the search company, and not where the run holds something private
 //	models    one paid by use, held against the limit, or one on the person's own computers. One of a plan serves its
 //	          person alone (R-PLAN-2)
-//	private   what the person's mail, vault or marked sessions hold is not read for a guest. Where the run read some of it
-//	          before, for the person, nothing that others can read is written for the guest either: the person sends that
-//	          themselves, with a prompt of their own (DESIGN-COMPUTE 7.10)
+//	private   what the person's mail, vault or marked sessions hold is not read for a guest (DESIGN-COMPUTE 7.10)
 //	the end   once the grant has ended or was taken back, no tool and no model call starts; one under way may finish
 //	outside   a command in the agents' container, and another harness there, can't be told apart by the agent that
 //	          started it, so none opens or prompts an agent or calls a model there while one works for a guest
@@ -22,6 +26,7 @@ package sidecar
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,7 +38,9 @@ import (
 // Why something isn't done for a guest. The person and their agent read these, and each says which limit it was.
 var (
 	ErrHarnessGuestTool = errors.New("this work is for a teammate who may only prompt this agent, and that tool isn't part of it: " +
-		"no shell, no mail, no calendar, no connected service and no other agent. Say so in your answer, so that the person here can do it themselves")
+		"no shell, no web page, no mail, no calendar, no connected service and no other agent. Say so in your answer, so that the person here can do it themselves")
+	ErrHarnessGuestOut = errors.New("this work is for a teammate, and nothing is written for them where others can read it: " +
+		"put the result into your answer, which the person here reads first")
 	ErrHarnessGuestPrivate = errors.New("this work is for a teammate, and what the person here keeps private isn't read or passed on for them: " +
 		"the person can send it themselves")
 	ErrHarnessGuestEnded = errors.New("the teammate this work is for has no access to this agent any more, so nothing new starts for them")
@@ -47,15 +54,14 @@ var (
 var harnessGuestTools = map[string]bool{
 	// the agent's own files and repositories, and the web
 	"read": true, "write": true, "edit": true, "ls": true, "find": true, "grep": true,
-	HarnessToolRg: true, HarnessToolGit: true, HarnessToolJj: true, WebFetchToolName: true, WebSearchToolName: true,
+	"rg": true, HarnessToolGit: true, HarnessToolJj: true, WebSearchToolName: true,
 	HarnessToolEvsRepos: true, HarnessToolEvsList: true, HarnessToolEvsHistory: true, HarnessToolEvsRead: true,
-	HarnessToolEvsWrite: true, HarnessToolEvsDelete: true, HarnessToolSearch: true, HarnessToolRecordQuery: true,
-	HarnessToolRecordAppend: true, HarnessToolSkillRead: true, ListenersToolName: true,
+	HarnessToolSearch: true, HarnessToolRecordQuery: true, HarnessToolSkillRead: true, ListenersToolName: true,
 
 	// its own run, and what it says of its work
 	HarnessToolJobRead: true, HarnessToolJobWait: true, HarnessToolJobStop: true, HarnessToolResultRead: true,
 	HarnessToolAskPerson: true, harnessToolContextEdit: true, harnessToolToolsLoad: true, "mentor_ask": true,
-	HarnessToolThreadFile: true, HarnessToolThreadsList: true, HarnessToolMemoryNote: true, HarnessToolReportProblem: true,
+	HarnessToolThreadsList: true, HarnessToolMemoryNote: true,
 	HarnessToolList: true, harnessToolRuns: true, inferModelsListToolName: true,
 	HarnessToolComputeBalance: true, HarnessToolComputeSpend: true, "enclave_list": true,
 	AgentToolRegister: true, AgentToolSummary: true, AgentToolList: true, AgentToolFind: true, AgentToolInbox: true,
@@ -64,20 +70,20 @@ var harnessGuestTools = map[string]bool{
 	// ur is its own help here; a command it runs is judged as that command's tool
 	harnessToolUr: true,
 
-	harnessToolBash: false, "ssh_exec": false,
+	WebFetchToolName: false, harnessToolBash: false, "ssh_exec": false,
 	"enclave_create": false, "enclave_start": false, "enclave_stop": false, "enclave_delete": false,
 	HarnessToolAgentLaunch: false, HarnessToolAgentPrompt: false, HarnessToolAgentWait: false, HarnessToolAgentStop: false,
-	HarnessToolContinue: false, AgentToolSend: false, AgentToolBroadcast: false,
-	HarnessToolMailList: false, HarnessToolMailRead: false, harnessMailSendName: false, HarnessToolSupportSend: false,
+	"harness_continue": false, AgentToolSend: false, AgentToolBroadcast: false,
+	HarnessToolMailList: false, HarnessToolMailRead: false, "mail_send": false, HarnessToolSupportSend: false,
 	CalendarToolList: false, CalendarToolAdd: false, CalendarToolUpdate: false, CalendarToolDelete: false,
 	ServiceToolConnectionsList: false, ServiceToolConnectionRequest: false, ServiceToolCall: false,
 	HarnessToolComputeBudgetRaise: false,
 }
 
-// The tools of harnessGuestTools by which text can reach somebody else. git and jj do by a push alone.
-var harnessGuestCarriers = map[string]bool{
+// The tools that write where others can read it, refused for a guest with ErrHarnessGuestOut. git and jj do by a push.
+var harnessGuestOutTools = map[string]bool{
 	HarnessToolEvsWrite: true, HarnessToolEvsDelete: true, HarnessToolRecordAppend: true, HarnessToolThreadFile: true,
-	HarnessToolReportProblem: true, WebFetchToolName: true, WebSearchToolName: true,
+	HarnessToolReportProblem: true,
 }
 
 // Whom the call is for: whom its agent worked for as the call began, which a parked call keeps.
@@ -96,9 +102,13 @@ func (self *HarnessCall) guestRefusal(tool string, args []byte) error {
 		return nil
 	case !self.agent.guestsStand(guests):
 		return ErrHarnessGuestEnded
+	case harnessGuestOut(tool, args):
+		return fmt.Errorf("%w (%s)", ErrHarnessGuestOut, tool)
 	case !harnessGuestTools[tool]:
 		return fmt.Errorf("%w (%s)", ErrHarnessGuestTool, tool)
-	case !harnessGuestCarries(tool, args):
+	case tool == AgentToolWorkPlan && harnessGuestPlanLaunches(args):
+		return fmt.Errorf("%w (a step with an agent)", ErrHarnessGuestTool)
+	case tool != WebSearchToolName:
 		return nil
 	}
 	if marks, err := self.run.Marks(); err != nil || marks&HarnessMarkPrivate != 0 {
@@ -107,10 +117,28 @@ func (self *HarnessCall) guestRefusal(tool string, args []byte) error {
 	return nil
 }
 
-// Whether the call can carry text to somebody else. Arguments that don't read may.
-func harnessGuestCarries(tool string, args []byte) bool {
+// Whether a plan has a step that starts an agent. Arguments that don't read may.
+func harnessGuestPlanLaunches(args []byte) bool {
+	plan := struct {
+		Steps []struct {
+			Agent json.RawMessage `json:"agent"`
+		} `json:"steps"`
+	}{}
+	if json.Unmarshal(args, &plan) != nil {
+		return true
+	}
+	for _, step := range plan.Steps {
+		if len(step.Agent) != 0 && string(step.Agent) != "null" {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether the call writes where others can read it. A git command that doesn't read may.
+func harnessGuestOut(tool string, args []byte) bool {
 	if tool != HarnessToolGit && tool != HarnessToolJj {
-		return harnessGuestCarriers[tool]
+		return harnessGuestOutTools[tool]
 	}
 	argv, err := gitToolArgv(args)
 	if err != nil {
