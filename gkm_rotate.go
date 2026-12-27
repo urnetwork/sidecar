@@ -310,7 +310,7 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 				if err != nil {
 					return nil, nil, err
 				}
-				targets, err := self.deliverySet(ctx, draftState, holders, draftAt)
+				targets, _, err := self.rotationDeliverySet(ctx, draftState, pins, top, holders, draftAt)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -367,7 +367,7 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 	if gkmRepoTakesDeposits(state.Repo(self.repoId)) {
 		args.DropNotAfter = at.Add(client.settings.DropKeyLifetime)
 	}
-	targets, err := self.deliverySet(ctx, state, holders, at)
+	targets, leftOut, err := self.rotationDeliverySet(ctx, state, pins, top, holders, at)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -391,6 +391,11 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 		return nil, nil, err
 	}
 	defer clear(encoded)
+	if 0 < len(leftOut) {
+		if err := client.recordRecipients(gkmForkLeftOutRecordName(self.repoId), rotate.GetGeneration(), leftOut); err != nil {
+			return nil, nil, err
+		}
+	}
 	// persisted before anything is staged, so a kill resumes with the same RK' and the same bytes
 	if err := client.args.Secrets.Put(draftName, encoded); err != nil {
 		return nil, nil, err
