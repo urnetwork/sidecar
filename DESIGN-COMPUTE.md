@@ -11430,7 +11430,11 @@ checked     each file is read whole and held to the action's signed name, size, 
             that differs takes no approval, or once approved is not sent and the message shows as not sent
 shown       an approval names every file its surface showed whole, by SHA-256 in the message's order. The device
             refuses one that names fewer or others, so a surface that shows no file approves none
-an app      shows a text file in the card's text and draws an image, reading it whole (ReadFile)
+an app      shows a text file in the card's text and draws an image, reading it whole (ReadFile). An app over ur
+            daemon reads each file so, since the daemon's list only names them, and the computer's own unlock then
+            approves the message. A file counts as shown once the app says that it drew it (SayFileShown), and Approve
+            stays off until then: only a file's first bytes say that it is a picture, and one that can't be drawn is
+            approved nowhere
 a terminal  ur approve prints each text file whole and escaped before it asks. It shows no image, so it refuses to
             approve a message that has one and offers to deny it
 a page      shows no file, so it offers deny alone

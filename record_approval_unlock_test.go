@@ -131,7 +131,7 @@ func TestUnlockApprovesThisComputersOwnRequest(t *testing.T) {
 		}
 	}
 	item := world.listed(world.remote, own.ApprovalId())
-	asked, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId())
+	asked, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestUnlockApprovesThisComputersOwnRequest(t *testing.T) {
 	if err := decision.Verify(bridge.SignedKeyAlgSigning, world.sidecar.currentIdentity().IdentityPublicKey); err != nil {
 		t.Errorf("the decision is not this computer's: %v", err)
 	}
-	if _, err := world.remote.UnlockAsk(t.Context(), other.ApprovalId()); !errors.Is(err, ErrApprovalUnlockNotOwn) {
+	if _, err := world.remote.UnlockAsk(t.Context(), other.ApprovalId(), nil); !errors.Is(err, ErrApprovalUnlockNotOwn) {
 		t.Errorf("another computer's request by an unlock: %v", err)
 	}
 	if err := world.remote.ApproveUnlocked(t.Context(), nil, nil); !errors.Is(err, ErrSidecarApprovalDecision) {
@@ -227,7 +227,7 @@ func TestUnlockSignsNothingThatChanged(t *testing.T) {
 	} {
 		world := newTestUnlockWorld(t)
 		own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
-		asked, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId())
+		asked, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId(), nil)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -387,7 +387,7 @@ func (self *testUnlockWorld) checkUnlock(action *StoredCanonicalAction, edit fun
 		edit = func(request *protocol.ApprovalRequest) {}
 	}
 	own := self.putEdited(self.hostId, action, edit)
-	asked, err := self.remote.UnlockAsk(self.t.Context(), own.ApprovalId())
+	asked, err := self.remote.UnlockAsk(self.t.Context(), own.ApprovalId(), nil)
 	item := self.listed(self.remote, own.ApprovalId())
 	if !refused {
 		if err != nil || item.Channel != ApprovalChannelUnlock || item.Review != asked.Review {
@@ -424,7 +424,7 @@ func TestUnlockLetsThisComputerReceiveMail(t *testing.T) {
 		t.Errorf("signed for addresses the prompt did not name: %v", err)
 	}
 	world.mailDomain = ""
-	if _, err := world.remote.UnlockAsk(t.Context(), asked.ApprovalId); !errors.Is(err, ErrApprovalUnshown) {
+	if _, err := world.remote.UnlockAsk(t.Context(), asked.ApprovalId, nil); !errors.Is(err, ErrApprovalUnshown) {
 		t.Errorf("addresses this computer can't name: %v", err)
 	}
 	for name, action := range map[string]*StoredCanonicalAction{
@@ -532,7 +532,7 @@ func TestUnlockFollowsTheNetworksPolicy(t *testing.T) {
 		world := newTestUnlockWorld(t)
 		own := world.put(world.hostId, testApproverDnsSet(t, "198.51.100.7"), "")
 		policy.edit(world)
-		if _, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId()); !errors.Is(err, policy.err) {
+		if _, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId(), nil); !errors.Is(err, policy.err) {
 			t.Errorf("%s: answered %v, want %v", name, err, policy.err)
 		}
 		want := protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED
@@ -546,7 +546,7 @@ func TestUnlockFollowsTheNetworksPolicy(t *testing.T) {
 	// a request that asks somebody else
 	world := newTestUnlockWorld(t)
 	own := world.putEdited(world.hostId, testApproverDnsSet(t, "198.51.100.7"), func(request *protocol.ApprovalRequest) { request.Approvers = [][]byte{NewId().Bytes()} })
-	if _, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId()); !errors.Is(err, ErrApprovalUnlockNotOwn) {
+	if _, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId(), nil); !errors.Is(err, ErrApprovalUnlockNotOwn) {
 		t.Errorf("a request that asks another member: %v", err)
 	}
 }

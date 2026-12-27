@@ -344,7 +344,7 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 	}
 	if item.Channel == "unlock" && decision == sidecar.SidecarDecisionApprove {
 		defer tty.Close()
-		if err := urApproveWithUnlock(ctx, cli, item, events); err != nil {
+		if err := urApproveWithUnlock(ctx, cli, item, events, filesShown); err != nil {
 			return err
 		}
 		cli.printf("%s: %s\n", approvalId, decision)
@@ -366,10 +366,11 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 	return nil
 }
 
-// Approves item, which the terminal shows, once the person unlocked this computer for it.
-func urApproveWithUnlock(ctx context.Context, cli *urCli, item *urRequestItem, events *[]uint32) error {
+// Approves item, which the terminal shows, once the person unlocked this computer for it. filesShown are its files that the
+// terminal printed whole.
+func urApproveWithUnlock(ctx context.Context, cli *urCli, item *urRequestItem, events *[]uint32, filesShown []string) error {
 	reply := &sidecar.DaemonApprovalsUnlockReply{}
-	params := &sidecar.DaemonApprovalsUnlockParams{Network: item.Network, ApprovalId: *item.ApprovalId, Review: item.Review, Selected: events}
+	params := &sidecar.DaemonApprovalsUnlockParams{Network: item.Network, ApprovalId: *item.ApprovalId, Review: item.Review, Selected: events, FilesShown: filesShown}
 	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodApprovalsUnlock, params, reply); err != nil {
 		return err
 	}

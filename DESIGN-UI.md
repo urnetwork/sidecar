@@ -1259,7 +1259,7 @@ A person's agents can work with repositories at GitHub and other git hosts, with
 
 **What goes to support by itself** (COMPUTE §28.6). The conversation's menu opens Your agents: whether they may write to support, whether they may attach the support bundle, and Send failure reports automatically, off until the person turns it on. Under that switch, before it is turned on: when the app or an agent fails, support gets the failure's code, how often it happened and the app's version, with no text, names or files, and it stops after 30 days; while it is on, the day it ends. A device that keeps no such grant shows no switch. SDK `SidecarSupport.AutomaticReports`, `SetAutomaticReports`.
 
-**An agent's message with a file** (COMPUTE §28.8). The device that holds the files shows each one whole on the request's card, a text as untrusted text and an image as an image, and offers Approve once every file was shown. Another device names the files, says which device holds them and offers Deny alone. SDK `SidecarApprovalItem.Files`, `SidecarApprovals.ReadFile`.
+**An agent's message with a file** (COMPUTE §28.8). The device that holds the files shows each one whole on the request's card, a text as untrusted text and an image as an image, and offers Approve once every file was shown. A file counts as shown only once the app has drawn it and said so: a picture that can't be drawn keeps the message from being approved here. Another device names the files, says which device holds them and offers Deny alone. SDK `SidecarApprovalItem.Files`, `SidecarApprovals.ReadFile`, `SayFileShown`.
 
 ### Account
 

@@ -31,7 +31,7 @@ type testUnlockApprover struct {
 	selected   [][]uint32
 }
 
-func (self *testUnlockApprover) UnlockAsk(ctx context.Context, approvalId Id) (*ApprovalUnlockAsk, error) {
+func (self *testUnlockApprover) UnlockAsk(ctx context.Context, approvalId Id, filesShown []string) (*ApprovalUnlockAsk, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.reads += 1
