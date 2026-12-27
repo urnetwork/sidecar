@@ -315,20 +315,20 @@ func (self *rgEvsDirectory) heldPath(name string) string {
 	return path.Join(self.dir, name)
 }
 
-// A file's text under -E's label. A byte-order mark still names the encoding itself, unless the label is none, which
-// leaves the mark in the text.
+// A file's text under -E's label. A byte-order mark of UTF-16 still names the encoding itself, and one of UTF-8 is only
+// dropped, unless the label is none, which leaves the mark in the text.
 func rgDecodeAs(content []byte, label string) ([]byte, error) {
 	switch {
 	case label == "none":
 		return content, nil
-	case label == "" || label == "auto" || bytes.HasPrefix(content, []byte{0xef, 0xbb, 0xbf}) || harnessRgUTF16Order(content) != nil:
+	case label == "" || label == "auto" || harnessRgUTF16Order(content) != nil:
 		return harnessRgDecodeText(content)
 	}
 	named, err := rgEncodingOf(label)
 	if err != nil || named == nil {
 		return content, err
 	}
-	return named.NewDecoder().Bytes(content)
+	return named.NewDecoder().Bytes(bytes.TrimPrefix(content, []byte{0xef, 0xbb, 0xbf}))
 }
 
 // A file's text as the search holds it: decoded, and with --null-data NUL and LF in each other's place.
