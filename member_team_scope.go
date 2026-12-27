@@ -33,8 +33,9 @@ import (
 // The device cannot establish a current verified member scope.
 var ErrMemberTeamScopeRefused = errors.New("the current member configuration is unavailable")
 
-// What a check answers beside ErrMemberTeamScopeRefused when it met a lock other work holds: it says nothing of the
-// scope then, and a caller outside this package that can wait may ask again.
+// What a check answers beside ErrMemberTeamScopeRefused when it met a lock other work holds, and a capture whose config
+// moved on before it was done: it says nothing of the scope then, and a caller outside this package that can wait may
+// ask again.
 var ErrMemberTeamScopeBusy = errors.New("other work holds what the member configuration check reads")
 
 // A check that met a lock other work holds, so it says nothing of the scope. A caller that does not wait reads it as
@@ -59,7 +60,7 @@ func (self *memberTeamScopeBusy) Is(target error) bool {
 	return target == ErrMemberTeamScopeBusy
 }
 
-// The busy check that met one of locks.
+// The busy check that met one of locks. With none there is nothing to wait for, and it may be made again at once.
 func memberTeamScopeHeld(locks ...sync.Locker) error {
 	return &memberTeamScopeBusy{wait: func(ctx context.Context) error {
 		for _, lock := range locks {
@@ -212,6 +213,11 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 		}
 	}
 	if err := scope.withCurrent(nil); err != nil {
+		if !errors.Is(err, ErrMemberTeamScopeBusy) && client.State() != state {
+			// the config moved on since it was pinned here, for as long as a keychain write took: that says nothing of the
+			// member, and a capture under the config that stands now does
+			return nil, memberTeamScopeHeld()
+		}
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
