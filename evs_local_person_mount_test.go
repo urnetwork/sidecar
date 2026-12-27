@@ -165,6 +165,15 @@ func TestDaemonGitListenMovesWhatStands(t *testing.T) {
 	if addresses, fixed := daemon.GitListen(); fixed || !slices.Equal(addresses, []string{"::1"}) {
 		t.Errorf("listens on %v, fixed %t", addresses, fixed)
 	}
+	// no interface has this address: asking for it again says so again, where a closed port is no success
+	for range 2 {
+		if err := daemon.SetGitListen([]string{"192.0.2.1"}); err == nil {
+			t.Error("git's listeners stand at an address that this computer doesn't have")
+		}
+	}
+	if err := daemon.SetGitListen([]string{"127.0.0.1"}); err != nil || len(daemon.LocalListeners()) != 2 {
+		t.Errorf("back on this computer: %d listeners, %v", len(daemon.LocalListeners()), err)
+	}
 	for _, address := range []string{"", "localhost", "0.0.0.0", "::", "127.0.0.1:80", "224.0.0.1"} {
 		if err := daemon.SetGitListen([]string{address}); !errors.Is(err, ErrDaemonLocalArgs) {
 			t.Errorf("%q: %v", address, err)

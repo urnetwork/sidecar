@@ -627,7 +627,11 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if label == "" {
 		label = identity.SidecarId.String()
 	}
-	record := &evsMountRecord{Dir: args.Dir, AgentLabel: label, Person: args.Person}
+	dir, others, err := self.dirWithLock(repoId, args)
+	if err != nil {
+		return nil, err
+	}
+	record := &evsMountRecord{Dir: dir, AgentLabel: label, Person: args.Person}
 	held, ok := self.Get(repoId)
 	if ok && held.person {
 		record.Person = true
@@ -692,19 +696,12 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 			}
 		}
 	}
-	data, err := json.Marshal(record)
-	if err != nil {
-		return nil, err
+	for _, other := range others {
+		if err := self.releaseDirWithLock(other); err != nil {
+			return nil, err
+		}
 	}
-	writer, err := self.client.args.Store.Create(evsMountDirectory + repoId.String())
-	if err != nil {
-		return nil, err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(data); err != nil {
-		return nil, err
-	}
-	if err := writer.Commit(); err != nil {
+	if err := self.keepRecord(repoId, record); err != nil {
 		return nil, err
 	}
 	if held, ok := self.Get(repoId); ok {

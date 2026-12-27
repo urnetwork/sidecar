@@ -157,9 +157,9 @@ func TestUrMountShareAsksThenShares(t *testing.T) {
 		shared    []urMountShareParams
 		exit      int
 	}{
-		{name: "to read", arguments: []string{member}, answer: "yes", asked: "Let " + member + " read the repo mounted for " + dir, shared: []urMountShareParams{{Dir: dir, MemberId: member}}},
-		{name: "to write", arguments: []string{member, "--write"}, answer: "yes", asked: "Let " + member + " read and write the repo", shared: []urMountShareParams{{Dir: dir, MemberId: member, Write: true}}},
-		{name: "in a network named", arguments: []string{member, "--network=work"}, answer: "yes", asked: "Let " + member + " read the repo", shared: []urMountShareParams{{Network: "work", Dir: dir, MemberId: member}}},
+		{name: "to read", arguments: []string{member}, answer: "yes", asked: "Let " + member + " read repo the-repo, mounted for " + dir, shared: []urMountShareParams{{Dir: dir, MemberId: member, RepoId: "the-repo"}}},
+		{name: "to write", arguments: []string{member, "--write"}, answer: "yes", asked: "Let " + member + " read and write repo the-repo", shared: []urMountShareParams{{Dir: dir, MemberId: member, Write: true, RepoId: "the-repo"}}},
+		{name: "in a network named", arguments: []string{member, "--network=work"}, answer: "yes", asked: "Let " + member + " read repo the-repo", shared: []urMountShareParams{{Network: "work", Dir: dir, MemberId: member, RepoId: "the-repo"}}},
 		{name: "the person says no", arguments: []string{member}, answer: "n", asked: "Let " + member},
 		{name: "no id", arguments: []string{"erin"}, exit: urExitFailed},
 	} {

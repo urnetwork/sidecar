@@ -67,9 +67,9 @@ func urMountServed(
 }
 
 // Prints where git's two listeners serve the mount for dir, and who reaches them.
-func printUrMountServed(cli *urCli, dir string, http *urMountHttpReply, ssh *urMountSshReply, unserved bool) {
+func printUrMountServed(cli *urCli, dir string, repoId string, http *urMountHttpReply, ssh *urMountSshReply, unserved bool) {
 	if unserved {
-		cli.printf("  over http and ssh it isn't served, since an agent mounted it. To serve it there, run this yourself: ur mount add %s\n", dir)
+		cli.printf("  over http and ssh it isn't served, since an agent mounted it. To serve it there, run this yourself: ur mount add --repo=%s %s\n", repoId, dir)
 		return
 	}
 	http.print(cli)

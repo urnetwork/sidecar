@@ -39,7 +39,8 @@ func CheckGitListen(addresses []string) ([]string, error) {
 }
 
 // Sets where git's http and ssh listen from now on, each interface for no address. What stands is closed, with the
-// transfers on it, and opened there at once. Where it can't open there it stays closed, and the error says why.
+// transfers on it, and opened there at once. One that should stand and doesn't is
+// tried again. Where it can't open it stays closed, and the error says why.
 func (self *Daemon) SetGitListen(addresses []string) error {
 	checked, err := CheckGitListen(addresses)
 	if err != nil {
@@ -71,17 +72,17 @@ func (self *DaemonGitHttp) setListen(addresses []string) error {
 	end := func() func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		end := self.end
-		if slices.Equal(self.listen, addresses) {
+		if self.end != nil && slices.Equal(self.listen, addresses) {
 			return nil
 		}
+		end := self.end
 		self.listen, self.listener, self.end = addresses, nil, nil
 		return end
 	}()
-	if end == nil {
-		return nil
+	if end != nil {
+		end()
 	}
-	end()
+	// opens what is closed too, such as a port that was taken before
 	if _, err := self.serveWithLock(); err != nil && !errors.Is(err, ErrDaemonGitHttpNoMount) {
 		return err
 	}
@@ -100,10 +101,10 @@ func (self *DaemonGitSsh) setListen(addresses []string) error {
 	end := func() func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		end := self.end
-		if slices.Equal(self.listen, addresses) {
+		if self.end != nil && slices.Equal(self.listen, addresses) {
 			return nil
 		}
+		end := self.end
 		self.listen, self.end = addresses, nil
 		if end != nil {
 			self.listener, self.front = nil, nil
@@ -111,10 +112,9 @@ func (self *DaemonGitSsh) setListen(addresses []string) error {
 		}
 		return end
 	}()
-	if end == nil {
-		return nil
+	if end != nil {
+		end()
 	}
-	end()
 	if _, err := self.serveWithLock(); err != nil && !errors.Is(err, ErrDaemonGitSshNoMount) && !errors.Is(err, ErrDaemonGitSshNoKey) {
 		return err
 	}
