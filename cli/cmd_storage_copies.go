@@ -164,6 +164,8 @@ func urStorageCopyStateText(row *sidecar.StorageCopy) string {
 		text = "no room left on it"
 	case sidecar.StorageCopyDamaged:
 		text = "part of it is damaged and is copied again"
+	case sidecar.StorageCopyAhead:
+		text = "holds changes that the storage in use doesn't have, so it stays as it is"
 	case sidecar.StorageCopyLeaving:
 		text = "being deleted"
 	}
@@ -256,7 +258,13 @@ func (self *urStorageCopies) remove(ctx context.Context, device string) error {
 		}
 		return errors.New("that copy can't be removed from here now: ur storage copies says how it stands")
 	}
-	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf("Remove the copy on %s? Your files stay in your network's storage.", urStorageCopyName(row)))
+	question, done := "Remove the copy on %s? Your files stay in your network's storage.", "the copy on %s is deleted there\n"
+	if row.State == sidecar.StorageCopyAhead {
+		// nothing deletes a copy that has more than the storage in use (storage_copy_ahead.go)
+		question = "End the full copy on %s? It has changes that your network's storage doesn't have, so it isn't deleted."
+		done = "%s copies no more, and what it has stays there\n"
+	}
+	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf(question, urStorageCopyName(row)))
 	if err != nil {
 		return err
 	}
@@ -267,7 +275,7 @@ func (self *urStorageCopies) remove(ctx context.Context, device string) error {
 	if err := self.act(ctx, sidecar.StorageCopiesAct{Act: sidecar.StorageCopiesActRemove, SidecarId: &row.SidecarId}); err != nil {
 		return err
 	}
-	self.cli.printf("the copy on %s is deleted there\n", urStorageCopyName(row))
+	self.cli.printf(done, urStorageCopyName(row))
 	return nil
 }
 

@@ -305,7 +305,7 @@ func TestFakePlanIssuerReuseEndsLogin(t *testing.T) {
 // A stop holds a plan's renewal once it is applied: released, the answer arrives; dropped, it is lost and the token spent.
 func TestFakePlanIssuerStopHoldsRenewal(t *testing.T) {
 	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
-	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
+	clientId := testFakePlanRegister(t, issuer, fakePlanTestPerson, fakePlanTestHostA)
 	token := testFakePlanBrowserTokens(t, issuer, client, clientId).Refresh
 	for _, dropped := range []bool{false, true} {
 		stop := issuer.Oauth().StopAfterApplying(&FakeOauthStopMatch{GrantType: FakeOauthGrantRefreshToken})

@@ -30,6 +30,8 @@ const (
 	StorageCopyFull = "full"
 	// a check found something that doesn't read; it is fetched again
 	StorageCopyDamaged = "damaged"
+	// it holds what the network's storage doesn't have, and stays as it is
+	StorageCopyAhead = "ahead"
 	// it is deleted there
 	StorageCopyLeaving = "leaving"
 )

@@ -49,7 +49,7 @@ func newTestPlanDevice(t testing.TB, world *testDeviceSealWorld, args *testDevic
 	t.Helper()
 	device := newTestConnectionDevice(t, world, args, newTestConnectionDefinitions(t), settings)
 	state, notes := newTestPlanState(), newSearchMemoryStore()
-	plans, err := newPlanStore(&planStoreArgs{Connections: newTestPlanConnections(t, device.testDeviceSealDevice, state, settings, nil, true),
+	plans, err := newPlanStore(&planStoreArgs{Connections: newTestPlanConnections(t, device.repos, state, settings, nil, true),
 		Definitions: definitions, Enclave: func() bool { return enclave }, Notes: func() (SidecarStore, error) { return notes, nil }})
 	if err != nil {
 		t.Fatal(err)

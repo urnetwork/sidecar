@@ -370,3 +370,27 @@ func TestServiceToolsWaitForTheHeadsPolicyAtEachRead(t *testing.T) {
 		}
 	}
 }
+
+// The person's sign-in answers the request it was asked for: the call answers connected with the label and the card closes.
+// A sign-in without what the card asks, or for another service, leaves it waiting.
+func TestConnectionRequestEndsWithTheSignIn(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	ctx := testConnectContext(t)
+	world := newTestConnectionRequestAttached(t, calls.desktop)
+	defer world.AnswerSignIns(ctx)()
+	replies := startTestConnectionRequest(ctx, world, testConnectionRequestGoogle)
+	_, card := nextTestConnectionRequestCard(t, ctx, world)
+	calls.connectMicrosoft("work", "mail")
+	if world.UiEventWaiting() {
+		t.Fatal("a sign-in to another service answered the request")
+	}
+	calls.connectGoogle(calls.desktop, "personal")
+	reply := awaitTestConnectionRequest(t, ctx, replies)
+	answer := testConnectionRequestResult(t, reply.result, reply.err)
+	if answer.Status != sidecar.ConnectionRequestConnected || answer.Connection != "personal" {
+		t.Fatalf("the request answered %+v", answer)
+	}
+	if id, value := nextTestConnectionRequestClose(t, ctx, world); id != card.RequestId || value != string(sidecar.ConnectionRequestConnected) {
+		t.Fatalf("the card closed as %s %s", id, value)
+	}
+}

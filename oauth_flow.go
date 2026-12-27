@@ -1404,6 +1404,7 @@ func newSidecarConnect(sidecar *Sidecar) (*connectComponent, error) {
 	if err != nil {
 		return nil, err
 	}
+	connector.AddConnectionListener(sidecar.answerConnectionRequests)
 	return &connectComponent{connector: connector, client: client, authorizer: authorizer, unregisterCustody: unregister}, nil
 }
 

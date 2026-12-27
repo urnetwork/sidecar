@@ -71,9 +71,11 @@ type storageCopyAnswer struct {
 	TipVersion    uint64 `json:"tip_version,omitempty"`
 	GenesisSha256 []byte `json:"genesis_sha256,omitempty"`
 	ContentSha256 []byte `json:"content_sha256,omitempty"`
-	// a taking over on that device: its id, whether the log names that device, whether the storage is in use there, and whether
-	// every device brought its part, with the repos that some device read further than they go there
+	// a taking over on that device, of the log GenesisSha256: its id, whether it found no other one beside it
+	// (storage_take_alone.go), whether the log names that device, whether the storage is in use there, and whether every device
+	// brought its part, with the repos that some device read further than they go there
 	TakeOverId       *Id    `json:"take_over_id,omitempty"`
+	TakeOverAlone    bool   `json:"take_over_alone,omitempty"`
 	TakeOverSwitched bool   `json:"take_over_switched,omitempty"`
 	TakeOverOpen     bool   `json:"take_over_open,omitempty"`
 	AllBrought       bool   `json:"all_brought,omitempty"`

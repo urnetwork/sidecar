@@ -7361,7 +7361,8 @@ paths:
         The addresses made from a network's name that came to another network
         by a claim, each with since when. A program that fills logins offers
         none there that was saved before: it was for another site. The list is
-        whole and the same for everybody, so asking says nothing of a person.
+        whole and the same for everybody, so asking says nothing of a person. An
+        answer may be kept for the 5 minutes its `Cache-Control` says.
       operationId: namesAddressesMoved
       security: []
       parameters:
@@ -7389,8 +7390,10 @@ paths:
         A registered mark, a mark in use, or a person's own name. No account is
         needed; the case's link goes to `contact_email`. The claim is checked at its
         source before the network that has the name hears of it, and a person at
-        URnetwork decides. `act_id` makes a repeat count once. Rate limited by
-        address.
+        URnetwork decides. `act_id` makes a repeat count once. A claimant has one
+        open claim on a name: signed in, another is `claim_open`; else the link of
+        the open one is mailed again. Rate limited by network where signed in, and
+        otherwise by address. A device's token or an API key counts as nobody's.
       operationId: namesClaim
       security:
         - BearerAuth: []
@@ -7418,7 +7421,7 @@ paths:
         Impersonation, phishing, hate or something else about a network's name. A
         person at URnetwork looks at it. `contact_email`, if given, gets the
         decision and is deleted then. `act_id` makes a repeat count once. Rate
-        limited by address.
+        limited by network where signed in, and otherwise by address.
       operationId: namesReport
       security:
         - BearerAuth: []
@@ -7445,7 +7448,8 @@ paths:
       description: |
         For the sides of a case: the network, by its credential, or somebody
         without an account, by the key from their mail, which goes in the body and
-        never in a url. Each side reads only what concerns it.
+        never in a url. Each side reads only what concerns it. A device's token
+        or an API key is no side, and no case is the same answer as one that isn't there.
       operationId: namesCase
       security:
         - BearerAuth: []
@@ -7472,7 +7476,11 @@ paths:
       description: |
         `act` is `answer`, `extend` for 7 more days once, `withdraw`, `appeal`
         within 6 months of the decision, or `take` for a claimant who now has a
-        network. `act_id` makes a repeat count once.
+        network. `take` is for the claimant's own network, or for the one that is
+        signed in with `take_key`, which is only in the mail that says the name
+        waits. While the claimant has a network, `case_key` only reads. What was
+        done with it alone is mailed to the claimant. `act_id` makes a repeat
+        count once.
       operationId: namesCaseAct
       security:
         - BearerAuth: []
@@ -16121,6 +16129,9 @@ components:
         case_key:
           description: "For somebody with no account here, from the link in their mail."
           type: string
+        take_key:
+          description: "From the mail that says the name waits. With it the network that is signed in can have the name."
+          type: string
     NetworkNameCaseEntry:
       type: object
       required: [entry_id, time_ms, by, kind]
@@ -16266,6 +16277,8 @@ components:
         case_id:
           type: string
         case_key:
+          type: string
+        take_key:
           type: string
         act:
           description: "Answer, extend, appeal, withdraw or take."

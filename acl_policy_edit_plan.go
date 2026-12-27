@@ -53,6 +53,9 @@ var (
 // The most edits one plan takes.
 const aclPolicyEditMaxCount = 500
 
+// The most repos a plan names.
+const aclPolicyEditMaxRepoCount = 200
+
 // A person's edits, and whom they mean.
 type AclPolicyEditing struct {
 	Edits []*AclPolicyEdit `json:"edits"`
@@ -110,6 +113,10 @@ type AclPolicyEditPlan struct {
 	Warnings    []*AclPolicyWarning `json:"warnings,omitempty"`
 	// repos that other devices may read after it than before
 	RepoCount int `json:"repo_count,omitempty"`
+	// those repos and then the ones that can't seat a device, aclPolicyEditMaxRepoCount of them at the most
+	Repos []*AclPolicyEditRepo `json:"repos,omitempty"`
+	// ssh rules that let nobody into the enclaves they name yet
+	EnclaveChecks []*AclEnclaveCheckAnswer `json:"enclave_checks,omitempty"`
 	// ProgramsShareChange's word
 	ProgramsShare string `json:"programs_share,omitempty"`
 	// the config head that the change goes onto, and who saved its policy
@@ -121,6 +128,36 @@ type AclPolicyEditPlan struct {
 	// and pushed, which the save publishes with its own (AclSavePlan)
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 	Pending []*ConfigLeftOutRecord `json:"pending,omitempty"`
+}
+
+// A repo whose readers a change moves, or that has more of them than seats.
+type AclPolicyEditRepo struct {
+	RepoId Id `json:"repo_id"`
+	// devices that may read it from then on, and that may no longer
+	AddedCount   int `json:"added_count,omitempty"`
+	RemovedCount int `json:"removed_count,omitempty"`
+	// devices that may read it and wait without a key, for all its seats are taken
+	UnseatedCount int `json:"unseated_count,omitempty"`
+}
+
+// The repos that preview moves readers of, in its order, and then those it can't seat every reader of.
+func aclPolicyEditRepos(preview *AclSavePreview) []*AclPolicyEditRepo {
+	repos, held := []*AclPolicyEditRepo{}, map[Id]*AclPolicyEditRepo{}
+	repo := func(repoId Id) *AclPolicyEditRepo {
+		if held[repoId] == nil {
+			held[repoId] = &AclPolicyEditRepo{RepoId: repoId}
+			repos = append(repos, held[repoId])
+		}
+		return held[repoId]
+	}
+	for _, change := range preview.Readers {
+		moved := repo(change.RepoId)
+		moved.AddedCount, moved.RemovedCount = len(change.Added), len(change.Removed)
+	}
+	for _, unseated := range preview.Unseated {
+		repo(unseated.RepoId).UnseatedCount = len(unseated.SidecarIds)
+	}
+	return repos[:min(len(repos), aclPolicyEditMaxRepoCount)]
 }
 
 // The ids of what the validator refuses, by the first words of its reason. A reason not here is other, with its words.
@@ -313,6 +350,7 @@ func (self *Sidecar) aclPolicyEditPlan(ctx context.Context, editing *AclPolicyEd
 	}
 	plan.PreviewOnly, plan.LeftOut, plan.Pending, plan.ConfigVersion = save.PreviewOnly, save.LeftOut, save.Pending, save.ref.Version
 	plan.RepoCount, plan.ProgramsShare, plan.AddressMoves = len(save.Preview.Readers), save.Preview.ProgramsShare, save.AddressMoves.Answer()
+	plan.Repos, plan.EnclaveChecks = aclPolicyEditRepos(save.Preview), save.Preview.Answer().EnclaveChecks
 	for _, resolution := range save.Preview.Resolutions {
 		if resolution.Kind == "user" {
 			plan.People = append(plan.People, &AclPolicyEditPerson{Email: resolution.Text, MemberId: resolution.Id,
