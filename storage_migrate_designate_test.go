@@ -339,7 +339,8 @@ func TestStorageMoveHomeIsRecordedWithARepoAnotherDeviceMade(t *testing.T) {
 	}
 }
 
-// api's log takes no entry of a network whose plan has ended, and every other log takes what its rules do.
+// api's log takes no entry of a network whose plan has ended, unless it can go home, and every other log takes what its
+// rules do.
 func TestHostedLogIsClosedOnceThePlanEnded(t *testing.T) {
 	holderId := NewId()
 	hosted, held := StorageStoreRef{Mode: StorageModeHosted}, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId}
@@ -349,6 +350,7 @@ func TestHostedLogIsClosedOnceThePlanEnded(t *testing.T) {
 		closed bool
 	}{
 		{inUse: hosted, limits: &QuotaLimits{Tier: storageTierCommunity}, closed: true},
+		{inUse: hosted, limits: &QuotaLimits{Tier: storageTierCommunity, StorageHomeOpen: true}},
 		{inUse: hosted, limits: &QuotaLimits{Tier: storageTierPro}},
 		{inUse: hosted},
 		{inUse: held, limits: &QuotaLimits{Tier: storageTierCommunity}},

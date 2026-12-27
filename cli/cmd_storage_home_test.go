@@ -36,7 +36,7 @@ func (self *testUrMigrationScene) lookHome(places ...*sidecar.DaemonStoragePlace
 
 func TestUrStorageHomeSaysWhatOneCopyMeansThenBringsItHere(t *testing.T) {
 	scene := newTestUrMigrationScene()
-	look := map[string]*sidecar.DaemonStorageLookHomeReply{"home": scene.lookHome(&sidecar.DaemonStoragePlace{ClientId: scene.readmitId, This: true})}
+	look := map[string]*sidecar.DaemonStorageLookHomeReply{"home": scene.lookHome(&sidecar.DaemonStoragePlace{ClientId: scene.readmitId, This: true, JoinsAdmins: true})}
 	for _, answer := range []string{"n", ""} {
 		migrations := &testUrMigrations{home: look}
 		out, asked, _ := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"home"}, answer)
@@ -60,6 +60,7 @@ func TestUrStorageHomeSaysWhatOneCopyMeansThenBringsItHere(t *testing.T) {
 	for _, want := range []string{
 		"Your settings, mail, sessions and files move to this computer (3 MiB).\n", "It takes about 1m30s", urStorageMoveRunsWords,
 		"From then on this computer alone holds it. If it breaks or gets lost, everything that's only there is lost too.\n", urStorageHomeSecondCopy,
+		"The move makes this computer an admin of what your other devices made, too, for good.\n",
 		"deleted only once the new one was read back whole and both are the same.\n",
 		"Copying everything: 0 B of 3 MiB.\n", "Changing over.", "Checking that nothing is missing", "Deleting the old copy.\n",
 		"done: your storage is on this computer now (3 MiB)\n" + urStorageHomeSecondCopy,

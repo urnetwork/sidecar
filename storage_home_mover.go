@@ -117,6 +117,15 @@ func (self *storageHomeMover) Look(ctx context.Context, direction StorageHomeDir
 	if look.Repos, err = standing.engine.countRepos(ctx, look.Source, repos, true, false); err != nil {
 		return nil, errors.Join(ErrStorageMoveAway, err)
 	}
+	for _, place := range look.Places {
+		held := repos
+		if !place.This {
+			if held, err = self.sidecar.storageWholeReposOf(standing.state, place.sidecarId); err != nil {
+				return nil, errors.Join(ErrStorageMoveAway, err)
+			}
+		}
+		place.JoinsAdmins = slices.ContainsFunc(held, (*SidecarMigrationRepo).JoinsAdmins)
+	}
 	largest := int64(0)
 	for _, repo := range look.Repos {
 		look.ByteCount += repo.ByteCount
