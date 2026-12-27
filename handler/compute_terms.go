@@ -105,7 +105,7 @@ func computeTermsAnswerOf(view *controller.ComputeTermsView, caller *ComputeApiC
 }
 
 // The two routes' handlers over the ledger's settings, nil taking the defaults, and the web search clause as published
-// asks it at each call: model.ComputeTermsWebSearchClause in production, which publishes none yet.
+// asks it at each call: model.ComputeTermsWebSearchClause in production.
 func NewComputeTermsHandlers(settings *model.ComputeLedgerSettings, published func() *model.ComputeTermsClauseText) (ComputeApiHandler, ComputeApiHandler) {
 	return newComputeTermsHandlers(settings, published, controller.ComputeSearchOpen)
 }
