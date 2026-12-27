@@ -1,7 +1,9 @@
 // ur search --verify fetch (§16.10's match and cli rows; D-MCP-22): the possible hits of each page are opened, as reads
 // of those files, and checked against the query by the daemon's search.verify, on the search's own control session.
 //
-//	says     stderr first says how many files it opens and that the storage service sees which, never the query
+//	says     stderr first says how many files it opens, that the storage service sees which, never the query, and that
+//	         one in a vault or mailbox of somebody else's leaves its owner a read receipt (§16.8). It is said for every
+//	         search, since a hit doesn't say whose repo it is in
 //	page     a hit whose text holds the query is confirmed, with a line of its text; one whose text does not is left out
 //	         of the page and its counts; one that nobody opened stays possible, and stderr says why
 //	never    near hits, which a corrected word found, and stubs, whose text the page withholds
@@ -55,7 +57,8 @@ func urSearchVerify(ctx context.Context, cli *urCli, untrusted string, result *s
 	if count == 0 {
 		return nil
 	}
-	fmt.Fprintf(cli.stderr, "opening %d possible matches to check them: the storage service can see which files are read, never the search\n", count)
+	fmt.Fprintf(cli.stderr, "opening %d possible matches to check them: the storage service can see which files are read, never the search. "+
+		"In a vault or mailbox that somebody else owns, each file opened leaves its owner a read receipt\n", count)
 	hitMaxCount := sidecar.DefaultSearchVerifySettings().HitMaxCount
 	answers := map[string]*sidecar.SearchVerifyHit{}
 	for _, network := range networks {
