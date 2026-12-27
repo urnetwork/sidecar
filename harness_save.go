@@ -33,7 +33,7 @@
 //
 // What a person does in their own cloud from a browser is asked for here too: with the key where it costs money or loses
 // data, and by a press in the key origin's sheet where it does neither (press; cloud_confirm.go). So is a readable copy of
-// all that they have, with the key where the browser holds one (takeout_page.go).
+// all that they have, always with the key (takeout_page.go).
 //
 // An app and ur ask for none here: their own confirmation stands before the save. They are asked once a host sets who
 // asks the person (SetHarnessSavePresence).
