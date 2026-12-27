@@ -12,6 +12,8 @@
 //	         window clients' strict_exp, then closing (§7.4)
 //	room     past LinkCountMax open links, a build closes the least recently used link idle for LinkRoomIdleTimeout;
 //	         a busy link is never closed for room, and no build is refused for count (R-BRIDGE-11)
+//	memory   only a process that the system ends past a fixed size bounds its links (LinkMemoryMax): with that many
+//	         open and none idle long enough to close, a build waits LinkDownTimeout, its packets answered with rejects
 //	health   a refused contract, a failed destination check, an identity failure, no sealed session 3 s after the
 //	         first packet, or a failed build marks the link down (plan-BRIDGE-small-readings #15); the bridge takes it
 //	         out of new pairs while another advertiser is up, and a failed build is tried again only after
@@ -700,6 +702,57 @@ func (self *BridgeLinkManager) maintain() time.Time {
 				openCount += 1
 			}
 		}
+		// closes the least recently used link idle for LinkRoomIdleTimeout, never a busy one: false with none idle
+		closeIdle := func() bool {
+			var victim *bridgeLink
+			var victimSecond uint32
+			for _, link := range self.sortedLinksWithLock() {
+				if link.built.Load() == nil {
+					continue
+				}
+				second := link.lastRouteSecond.Load()
+				lastRoute := link.built.Load().builtAt
+				if second != 0 && self.routeSecondTime(second).After(lastRoute) {
+					lastRoute = self.routeSecondTime(second)
+				}
+				if now.Sub(lastRoute) < self.settings.LinkRoomIdleTimeout {
+					continue
+				}
+				if victim == nil || second < victimSecond {
+					victim = link
+					victimSecond = second
+				}
+			}
+			if victim == nil {
+				return false
+			}
+			unbuild(victim)
+			if !victim.replacedAt.IsZero() {
+				victim.retired.Store(true)
+				changed = true
+			}
+			openCount -= 1
+			return true
+		}
+		// whether the process has the memory for one more link; a replaced link and its successor count as one, so a
+		// rebuild never waits
+		memoryForOne := func() bool {
+			for 0 < self.settings.LinkMemoryMax {
+				heldCount := 0
+				for _, link := range links {
+					if (link.built.Load() != nil || link.building.Load()) && link.replacedAt.IsZero() {
+						heldCount += 1
+					}
+				}
+				if heldCount < self.settings.LinkMemoryMax {
+					break
+				}
+				if !closeIdle() {
+					return false
+				}
+			}
+			return true
+		}
 		for _, link := range self.sortedLinksWithLock() {
 			if link.retired.Load() || link.built.Load() != nil || link.building.Load() || !link.buildWanted.Load() {
 				continue
@@ -712,41 +765,18 @@ func (self *BridgeLinkManager) maintain() time.Time {
 			if !self.canBuildWithLock() {
 				continue
 			}
+			if !memoryForOne() {
+				retryUntil := now.Add(self.settings.LinkDownTimeout)
+				link.retryUntilNano.Store(retryUntil.UnixNano())
+				continue
+			}
 			link.building.Store(true)
 			starts = append(starts, link)
 			openCount += 1
 		}
 		// room: the least recently used links idle for LinkRoomIdleTimeout close, and never a busy one
 		if 0 < self.settings.LinkCountMax {
-			for self.settings.LinkCountMax < openCount {
-				var victim *bridgeLink
-				var victimSecond uint32
-				for _, link := range self.sortedLinksWithLock() {
-					if link.built.Load() == nil {
-						continue
-					}
-					second := link.lastRouteSecond.Load()
-					lastRoute := link.built.Load().builtAt
-					if second != 0 && self.routeSecondTime(second).After(lastRoute) {
-						lastRoute = self.routeSecondTime(second)
-					}
-					if now.Sub(lastRoute) < self.settings.LinkRoomIdleTimeout {
-						continue
-					}
-					if victim == nil || second < victimSecond {
-						victim = link
-						victimSecond = second
-					}
-				}
-				if victim == nil {
-					break
-				}
-				unbuild(victim)
-				if !victim.replacedAt.IsZero() {
-					victim.retired.Store(true)
-					changed = true
-				}
-				openCount -= 1
+			for self.settings.LinkCountMax < openCount && closeIdle() {
 			}
 		}
 		if removed || changed {

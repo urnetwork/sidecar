@@ -117,6 +117,15 @@ func (self *storageHomeMover) Look(ctx context.Context, direction StorageHomeDir
 	if look.Repos, err = standing.engine.countRepos(ctx, look.Source, repos, true, false); err != nil {
 		return nil, errors.Join(ErrStorageMoveAway, err)
 	}
+	for _, place := range look.Places {
+		held := repos
+		if !place.This {
+			if held, err = self.sidecar.storageWholeReposOf(standing.state, place.sidecarId); err != nil {
+				return nil, errors.Join(ErrStorageMoveAway, err)
+			}
+		}
+		place.JoinsAdmins = slices.ContainsFunc(held, (*SidecarMigrationRepo).JoinsAdmins)
+	}
 	largest := int64(0)
 	for _, repo := range look.Repos {
 		look.ByteCount += repo.ByteCount
@@ -287,6 +296,13 @@ func (self *storageHomeMover) Agree(ctx context.Context, look *StorageHomeLook, 
 		if limits, ok := self.sidecar.StorageLimits(); ok && limits.GraceKind == StorageGraceKindLapse {
 			reason = SidecarMigrationLapse
 		}
+		if proposed, err := storageHomeProposed(standing.engine, source); err != nil {
+			return nil, err
+		} else if proposed != nil {
+			// the yes is to what this device wrote down as the plan ended, whatever the grace is called by now: a record beside
+			// it would wait for ever
+			reason = proposed.Reason
+		}
 	} else {
 		// an island that is given away is the network's store from the naming on, at the device that had it
 		source.Mode = StorageModeNetwork
@@ -306,6 +322,21 @@ func (self *storageHomeMover) Agree(ctx context.Context, look *StorageHomeLook, 
 	return standing.engine.beginWhole(migration.MigrationId, place.sidecarId, func(home *SidecarMigrationHome) {
 		home.Direction, home.Elsewhere = storageHomeDirectionTo(source, place.Enclave), !place.This
 	})
+}
+
+// The move down of source that this device recorded by itself, which nobody said yes to; nil for none.
+func storageHomeProposed(engine *StorageMigrationEngine, source StorageStoreRef) (*SidecarMigration, error) {
+	migrations, err := engine.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, migration := range migrations {
+		if migration.Whole && migration.State == SidecarMigrationPending && migration.Home == nil && storageMoveSameRef(migration.Source, source) &&
+			(migration.Reason == SidecarMigrationDowngrade || migration.Reason == SidecarMigrationLapse) {
+			return migration, nil
+		}
+	}
+	return nil, nil
 }
 
 func storageHomeDirectionTo(source StorageStoreRef, enclave bool) StorageHomeDirection {

@@ -36,7 +36,7 @@ func runUrStorageHome(ctx context.Context, cli *urCli, network string, home bool
 		return err
 	}
 	for _, migration := range migrations {
-		if !urStorageMigrationOpen(migration) {
+		if !urStorageMigrationOpen(migration) || urStorageHomeProposed(migration) {
 			continue
 		}
 		if !urStorageHomeMove(migration) {
@@ -47,35 +47,41 @@ func runUrStorageHome(ctx context.Context, cli *urCli, network string, home bool
 		_, err = wizard.walk(ctx, migration)
 		return err
 	}
-	direction := sidecar.StorageHomeToDevice
-	if home {
-		direction = sidecar.StorageHomeFromServers
-	}
-	look := &sidecar.DaemonStorageLookHomeReply{}
-	params := &sidecar.DaemonStorageLookHomeParams{Network: network, Direction: string(direction)}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageLookHome, params, false, look); err != nil {
-		return err
-	}
-	switch {
-	case look.Refusal != nil:
-		return urStorageRefusalError(look.Refusal)
-	case look.Migration == nil && home:
-		cli.printf("Your storage is on a device of your own already. To move it to another one: ur storage move\n")
-		return nil
-	case look.Migration == nil:
-		cli.printf("Your storage is with URnetwork. To move it to this computer: ur storage home\n")
-		return nil
-	}
-	place, err := wizard.homePlace(look, home, device)
-	if err != nil || place == nil {
-		return err
-	}
-	migration, err := wizard.offerHome(ctx, look, place)
+	migration, err := wizard.startHome(ctx, home, device)
 	if err != nil || migration == nil {
 		return err
 	}
 	_, err = wizard.walk(ctx, migration)
 	return err
+}
+
+// Looks at what would move home, or to device, says it and starts the move on the person's yes; nil for a no, and where
+// there is nothing to move.
+func (self *urStorageWizard) startHome(ctx context.Context, home bool, device string) (*sidecar.DaemonStorageMigration, error) {
+	direction := sidecar.StorageHomeToDevice
+	if home {
+		direction = sidecar.StorageHomeFromServers
+	}
+	look := &sidecar.DaemonStorageLookHomeReply{}
+	params := &sidecar.DaemonStorageLookHomeParams{Network: self.network, Direction: string(direction)}
+	if err := self.cli.callDaemon(ctx, sidecar.DaemonMethodStorageLookHome, params, false, look); err != nil {
+		return nil, err
+	}
+	switch {
+	case look.Refusal != nil:
+		return nil, urStorageRefusalError(look.Refusal)
+	case look.Migration == nil && home:
+		self.cli.printf("Your storage is on a device of your own already. To move it to another one: ur storage move\n")
+		return nil, nil
+	case look.Migration == nil:
+		self.cli.printf("Your storage is with URnetwork. To move it to this computer: ur storage home\n")
+		return nil, nil
+	}
+	place, err := self.homePlace(look, home, device)
+	if err != nil || place == nil {
+		return nil, err
+	}
+	return self.offerHome(ctx, look, place)
 }
 
 // The device that takes the storage: this one for home, else the one named or picked; nil where the person picked none.
@@ -156,6 +162,9 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 	if place.Browser {
 		lines = append(lines, "  If that browser's data is cleared, all of it is gone. A phone or a computer keeps it safer.")
 	}
+	if place.JoinsAdmins {
+		lines = append(lines, fmt.Sprintf("  The move makes %s an admin of what your other devices made, too, for good.", to))
+	}
 	lines = append(lines, "  The copy where it is now is deleted only once the new one was read back whole and both are the same.")
 	if look.NeedsSecond {
 		lines = append(lines, "  Another admin has to approve it too.")
@@ -216,6 +225,13 @@ func runUrStorageCancel(ctx context.Context, cli *urCli, network string) error {
 // Whether the person chose this move: home from our servers or to another device.
 func urStorageHomeMove(migration *sidecar.DaemonStorageMigration) bool {
 	return migration.Direction != ""
+}
+
+// Whether this computer only wrote down that the storage may come here, as a plan ended: nobody said yes to it, and
+// ur storage home and ur storage migrate ask with the same words.
+func urStorageHomeProposed(migration *sidecar.DaemonStorageMigration) bool {
+	return migration.Direction == "" && migration.State == string(sidecar.SidecarMigrationPending) &&
+		(migration.Reason == string(sidecar.SidecarMigrationDowngrade) || migration.Reason == string(sidecar.SidecarMigrationLapse))
 }
 
 // Whether the storage arrives on this computer, which then does the moving.

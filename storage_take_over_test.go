@@ -32,9 +32,20 @@ type storageTakeTestCopy struct {
 
 func newStorageTakeTestCopy(t *testing.T, readsPastCopy bool) *storageTakeTestCopy {
 	t.Helper()
+	return newStorageTakeTestCopyAt(t, readsPastCopy, bridge.MemberRole_MEMBER_ROLE_OWNER)
+}
+
+// The same on a device whose person has role by now.
+func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.MemberRole) *storageTakeTestCopy {
+	t.Helper()
 	world := newStorageJoinTestWorld(t)
 	log := world.net
-	take := &storageTakeTestCopy{t: t, world: world, keeper: log.device("keeper of a copy", log.ownerMemberId)}
+	memberId := log.ownerMemberId
+	if role != bridge.MemberRole_MEMBER_ROLE_OWNER {
+		memberId = testConfigId("a person who keeps a copy")
+		log.admitMember(log.owner, memberId, role)
+	}
+	take := &storageTakeTestCopy{t: t, world: world, keeper: log.device("keeper of a copy", memberId)}
 	log.admitDevice(log.owner, take.keeper, 0)
 	take.copiedThrough = uint64(len(log.entries))
 	if readsPastCopy {

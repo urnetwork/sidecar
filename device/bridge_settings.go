@@ -89,10 +89,16 @@ type BridgeSettings struct {
 	// How many links a bridge holds open before building another closes its least recently used idle one: §18.4's
 	// memory budget counted in links, since a window client carries a whole client graph (§17.5's memory row). It is
 	// no cap: a busy link is never closed for room and no build is refused for count (R-BRIDGE-11), so past it with no
-	// idle link the build goes ahead. 64 on desktop and 8 on mobile until §22.9 measures a link. 0 builds no link at
-	// all, the iOS tunnel's setting until that measurement (owner decision 100), and every link entry answers with a
-	// reject. Negative holds any number open.
+	// idle link the build goes ahead. 64 on desktop, 8 on mobile and 2 in the iOS tunnel, where a link holds 0.9 to
+	// 1.1 MiB (§22.9). 0 builds no link at all, and every link entry answers with a reject. Negative holds any number
+	// open.
 	LinkCountMax int
+	// How many links a process has the memory for, busy or not. 0, everywhere but in the iOS tunnel, is no bound. The
+	// system ends that process whole past about 50 MB, and every device's connection with it, so there one link too
+	// many is refused instead: with this many open a build closes a link idle for LinkRoomIdleTimeout, and with none
+	// idle its packets are answered with rejects for LinkDownTimeout, after which a packet asks again. A link and the
+	// one that replaces it count as one.
+	LinkMemoryMax int
 	// How long a link must have carried nothing before a bridge past LinkCountMax may close it for room: 60 s, so a
 	// link carrying a live exchange is never the one closed. Positive.
 	LinkRoomIdleTimeout time.Duration
@@ -245,9 +251,8 @@ func DefaultBridgeSettings() *BridgeSettings {
 
 // The defaults adjusted for a phone (§17.5): 1,024 pin slots, which §22.9's mobile churn case runs past, 8 links
 // before one idle for LinkRoomIdleTimeout closes for room, and 256 reach slots and waiting reach events. The iOS tunnel
-// sets LinkCountMax to 0 on top of these until §22.9 measures a link there (owner decision 100). Its waits take no
-// cap, so it wakes only for what is due, and its platform calls Bridge.CheckClock at each wake and clock change
-// (§17.8; owner decision 789).
+// sets its own LinkCountMax and LinkMemoryMax on top of these. Its waits take no cap, so it wakes only for what is due,
+// and its platform calls Bridge.CheckClock at each wake and clock change (§17.8; owner decision 789).
 func MobileBridgeSettings() *BridgeSettings {
 	settings := DefaultBridgeSettings()
 	settings.ClockCheckInterval = 0
@@ -312,6 +317,9 @@ func (self *BridgeSettings) validate() error {
 		if count.value <= 0 {
 			return errors.Join(ErrBridgeSettingsInvalid, errors.New(count.name+" is not positive"))
 		}
+	}
+	if self.LinkMemoryMax < 0 || 0 < self.LinkMemoryMax && self.LinkMemoryMax < self.LinkCountMax {
+		return errors.Join(ErrBridgeSettingsInvalid, errors.New("LinkMemoryMax is negative or under LinkCountMax"))
 	}
 	if self.PinTouchInterval < 0 {
 		return errors.Join(ErrBridgeSettingsInvalid, errors.New("PinTouchInterval is negative"))

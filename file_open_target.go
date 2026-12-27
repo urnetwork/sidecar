@@ -174,7 +174,7 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 		link := &protocol.FileLink{Kind: 7, Who: 1, Where: 1, Path: relative, Written: relative, FileId: file.FileId.Bytes(), RepoId: self.repoId.Bytes(), RefId: names.RefId.Bytes(), Version: file.Version}
 		held := &fileEditorVersion{path: name, link: link, location: self.remote, size: file.Size, changedSeconds: file.ChangedSeconds, signerId: file.WriterId, writer: self.sidecar.fileWriter(ctx, file.WriterId, nil)}
 		if file.Size > uint64(self.settings.ReadByteCount) {
-			held.viewOnly = "Can't be edited here yet"
+			held.viewOnly = fileTooLargeReason
 			return held, nil
 		}
 		out := &fileBoundedContent{limit: self.settings.ReadByteCount}
@@ -230,7 +230,7 @@ func (self *fileEvsTarget) save(ctx context.Context, base *fileEditorVersion, co
 	if err != nil {
 		return nil, err
 	}
-	if len(content) > self.settings.EditByteCount || fileEditorDecode(content, self.settings).reason != "" {
+	if self.settings.refusal(base.path, content) != "" {
 		return nil, ErrFileEditorReadOnly
 	}
 	write, err := self.write(base, relative, content)

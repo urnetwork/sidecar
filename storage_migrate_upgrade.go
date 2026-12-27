@@ -51,6 +51,10 @@ func (self *Sidecar) proposeTierMove(ctx context.Context, engine *StorageMigrati
 	if err := engine.withdrawUpgrades(inUse); err != nil {
 		return nil, err
 	}
+	if initialized && !storageRefHosted(inUse) {
+		// the storage came home, here or to another device, so a move down that nobody said yes to here has nothing left to move
+		return nil, engine.withdrawPending(SidecarMigrationDowngrade, SidecarMigrationLapse)
+	}
 	return self.proposeStoreDowngrade(ctx, engine, identity, current, inUse, initialized, state)
 }
 
@@ -102,10 +106,11 @@ func (self *Sidecar) storageWholeReposOf(state *ConfigState, sidecarId Id) ([]*S
 	return repos, nil
 }
 
-// Whether inUse is the hosted store of a network whose plan has ended, whose log takes no entry until the network's own
-// store holds it (§7.9's downgrade row). A local Pro's log takes entries up to its stop (QD-1933).
+// Whether inUse is the hosted store of a network whose plan has ended and whose log takes no entry: our servers don't
+// hold that log any more, or don't let it go home. One that can go home takes entries up to its stop (owner decision
+// 1188), as a local Pro's does (QD-1933), so this device can still join the admins of what the person's others made.
 func storageHostedLogClosed(inUse StorageStoreRef, limits *QuotaLimits) bool {
-	return storageRefHosted(inUse) && limits != nil && limits.Tier == storageTierCommunity
+	return storageRefHosted(inUse) && limits != nil && limits.Tier == storageTierCommunity && !limits.StorageHomeOpen
 }
 
 // A whole move's repos: the config repo, then every other repo state names, each this device's to move where it may

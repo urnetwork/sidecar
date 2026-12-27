@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 func newTestAssistantUse() *AssistantUse {
@@ -57,6 +59,38 @@ func TestAssistantUseIsWhatIsAsked(t *testing.T) {
 			t.Errorf("%s: it can be asked: %v", name, err)
 		}
 	}
+}
+
+// Whoever has the address can ask at the same time, under the same name and site. So every card says to compare the code,
+// also one whose rights can't be read.
+func TestAssistantCardSaysToCompareTheCode(t *testing.T) {
+	for name, change := range map[string]bool{"reads only": false, "changes too": true} {
+		use := newTestAssistantUse()
+		use.Change = change
+		stored, err := NewAssistantUseAction(use)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantCode}
+		if change {
+			want = []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantChange, ApprovalNoteDoesAssistantCode}
+		}
+		if got := assistantTestNotes(stored); !slices.Equal(got, want) {
+			t.Errorf("%s: %v, not %v", name, got, want)
+		}
+	}
+	unread := &StoredCanonicalAction{Action: &protocol.CanonicalAction{Kind: uint32(SidecarActionAssistantUse)}}
+	if got := assistantTestNotes(unread); !slices.Contains(got, ApprovalNoteDoesAssistantCode) {
+		t.Errorf("a card that can't be read whole doesn't say it: %v", got)
+	}
+}
+
+func assistantTestNotes(stored *StoredCanonicalAction) []string {
+	ids := []string{}
+	for _, note := range approvalMeaningNotes(&StoredApprovalRequest{Request: &protocol.ApprovalRequest{}, Action: stored}, nil) {
+		ids = append(ids, note.Id)
+	}
+	return ids
 }
 
 // An answer goes to a public site by https, to the computer that the browser runs on, or to an installed app.

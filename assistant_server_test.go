@@ -49,6 +49,14 @@ type testAssistantComputer struct {
 	announced []bool
 	published int
 	closed    int
+	// how often the book took its store: once to read it, and at each write
+	storeUses int
+}
+
+func (self *testAssistantComputer) bookUses() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.storeUses
 }
 
 func newTestAssistantComputer(t *testing.T) *testAssistantComputer {
@@ -57,7 +65,12 @@ func newTestAssistantComputer(t *testing.T) *testAssistantComputer {
 	store := newTestMemoryStore()
 	self.args = &assistantServerArgs{
 		NetworkId: NewId(), SidecarId: NewId(),
-		Store:  func() (SidecarStore, error) { return store, nil },
+		Store: func() (SidecarStore, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.storeUses += 1
+			return store, nil
+		},
 		Random: cryptorand.Reader,
 		Tools:  self,
 		Refusal: func() AssistantServeRefusal {
@@ -460,6 +473,11 @@ func TestAssistantRefreshTokenIsUsedOnce(t *testing.T) {
 	}
 	if status := computer.call(second.AccessToken); status != http.StatusOK {
 		t.Fatalf("the next access token answers %d", status)
+	}
+	// its first use is kept, and no other one writes the file again
+	writes := computer.bookUses()
+	if status := computer.call(second.AccessToken); status != http.StatusOK || computer.bookUses() != writes {
+		t.Errorf("a second call answers %d and writes the book %d times", status, computer.bookUses()-writes)
 	}
 	computer.clock.Advance(time.Second)
 	if _, status := computer.token(refresh); status != http.StatusBadRequest {

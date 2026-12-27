@@ -192,6 +192,9 @@ type SidecarStorageState struct {
 	// The network keeps its own storage, so a person may have further devices keep full copies of it, and how many do.
 	CopiesOffered bool
 	Copies        int
+	// this device has a full copy with something that the storage doesn't have. Its page is then this person's too, though they
+	// are no Owner any more: only they can delete it
+	CopyStays bool
 }
 
 // The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and
