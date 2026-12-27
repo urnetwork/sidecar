@@ -14,6 +14,8 @@
 //	                                                        after the person's yes, files a RepoGrant for reading, or
 //	                                                        with --write for writing too, or an EvsShare for an
 //	                                                        owner-bound kind
+//	ur mount listen [--all | <ip>...]                       shows where git's http and ssh listen, and narrows it to
+//	                                                        addresses at once, after the person's yes (cmd_mount_listen.go)
 //	ur git-credential <operation>                           git's credential helper: Basic's user and the mount's
 //	                                                        secret for a host the daemon serves, over its peer-checked
 //	                                                        socket, never a url or an environment variable
@@ -21,8 +23,8 @@
 // A mount's work is the daemon's, through its control methods over the network's evs client, which ur daemon's
 // composition builds once a host makes one per network (CORE's): until then the methods refuse, saying so. A new repo is
 // a confirmed call of its own, before the mount: a mount that then fails is run again with the --repo it prints. The
-// add and the share open git's http listener (Daemon.GitHttp) and print where it serves the repo, plaintext on this
-// computer alone, with the pin of the certificate another one meets. A listener that cannot open is said and the mount
+// add and the share open git's http listener (Daemon.GitHttp) for a mount of the person's own, never for an agent's
+// (cmd_mount_listen.go), and print where it serves the repo, plaintext on this computer alone, with the pin of the certificate another one meets. A listener that cannot open is said and the mount
 // stands: git reaches it as ur:// either way. They open git's ssh listener too (Daemon.GitSsh), for the network's
 // devices whose registered SSH key may use the repo, and print its address and host key once it serves; until a device
 // has such a key the port stays closed, and they say so.
@@ -67,6 +69,7 @@ func init() {
 		usage: strings.Join([]string{
 			"  ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private] [--jj] [--network=<network>]",
 			"  ur mount share <dir> <member_id> [--write] [--network=<network>]",
+			"  ur mount listen [--all | <ip>...]",
 		}, "\n"),
 		summary: "serve a repo to stock git from a local bare repository, which the daemon keeps in sync with evs",
 		run:     runUrMount,
@@ -389,7 +392,7 @@ func (self *urMountSshReply) print(cli *urCli) {
 	default:
 		host, whom := "127.0.0.1", "on this computer alone"
 		if self.LanExposed {
-			host, whom = "<this computer's address>", "for the network's devices whose registered SSH key may use the repo"
+			host, whom = "<this computer's address>", "for your network's devices whose registered SSH key may use the repo"
 		}
 		cli.printf("  over ssh it is ssh://ur@%s:%s%s, %s\n", host, self.Port, self.Path, whom)
 		cli.printf("  its ssh host key is %s\n", self.HostKey)
@@ -409,6 +412,8 @@ type urMountShareReply struct {
 	RepoId string            `json:"repo_id"`
 	Http   *urMountHttpReply `json:"http,omitempty"`
 	Ssh    *urMountSshReply  `json:"ssh,omitempty"`
+	// Only an agent mounted it, so neither listener serves it.
+	Unserved bool `json:"unserved,omitempty"`
 }
 
 // evs.mount.add's params and reply.
@@ -433,6 +438,8 @@ type urMountAddReply struct {
 	KeepsOwn string            `json:"keeps_own,omitempty"`
 	Http     *urMountHttpReply `json:"http,omitempty"`
 	Ssh      *urMountSshReply  `json:"ssh,omitempty"`
+	// Only an agent mounted it, so neither listener serves it.
+	Unserved bool `json:"unserved,omitempty"`
 }
 
 // evs.mount.find's and evs.mount.create's params and reply: the directory's repo, none for a directory no mount names.
@@ -505,7 +512,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				mount, err := mounts.Add(ctx, repoId, &sidecar.EvsMountArgs{Dir: params.Dir, AgentLabel: params.Agent})
+				mount, err := mounts.Add(ctx, repoId, &sidecar.EvsMountArgs{Dir: params.Dir, AgentLabel: params.Agent, Person: urMountIsPersons(ctx, call)})
 				if err != nil {
 					return nil, err
 				}
@@ -531,7 +538,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					// the mount works without it
 					reply.KeepsOwn = err.Error()
 				}
-				reply.Http, reply.Ssh = urMountHttp(ctx, target, params.Network, mounts, mount), urMountSsh(target, params.Network, mounts, mount)
+				reply.Http, reply.Ssh, reply.Unserved = urMountServed(ctx, call, target, params.Network, mounts, mount)
 				return reply, nil
 			},
 		},
@@ -596,10 +603,9 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := client.Repo(mount.RepoId).FiledBy(statements).Share(ctx, subject, role); err != nil {
 					return nil, err
 				}
-				return &urMountShareReply{
-					RepoId: mount.RepoId.String(),
-					Http:   urMountHttp(ctx, target, params.Network, mounts, mount), Ssh: urMountSsh(target, params.Network, mounts, mount),
-				}, nil
+				reply := &urMountShareReply{RepoId: mount.RepoId.String()}
+				reply.Http, reply.Ssh, reply.Unserved = urMountServed(ctx, call, target, params.Network, mounts, mount)
+				return reply, nil
 			},
 		},
 		{
@@ -685,7 +691,8 @@ func urGitCredentialOf(ctx context.Context, client *sidecar.EvsClient, mounts *s
 	if err := mount.AdmitCaller(ctx); err != nil {
 		return nil, err
 	}
-	if served {
+	// one that the listener doesn't serve, an agent's, gets no secret of it: git is told the ur:// address
+	if served && mount.Served() {
 		if mount.HttpPassword() == "" {
 			return &urGitCredentialReply{}, nil
 		}
@@ -702,6 +709,8 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	switch {
+	case urOptionBool(options, "listen"):
+		return runUrMountListen(ctx, cli, options)
 	case urOptionBool(options, "share"):
 		return runUrMountShare(ctx, cli, absolute, options)
 	case urOptionBool(options, "add"):
@@ -743,14 +752,13 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("repo %s is mounted for %s\n", reply.RepoId, absolute)
 		cli.printf("  the daemon keeps it in %s\n", reply.BareDir)
 		cli.printMountHistory(reply)
-		reply.Http.print(cli)
-		reply.Ssh.print(cli)
+		printUrMountServed(cli, absolute, reply.Http, reply.Ssh, reply.Unserved)
 		if reply.Address != "" {
 			cli.printf("  %s\n", urMountWays(reply.Address, reply.BareDir))
 		}
 		return nil
 	}
-	return errors.New("ur mount takes add or share")
+	return errors.New("ur mount takes add, share or listen")
 }
 
 // How git on this computer reaches a mounted repo, whatever serves it.
@@ -791,6 +799,7 @@ func (self *urCli) mountAddJj(ctx context.Context, jj *sidecar.EvsJj, params *ur
 	}
 	self.printf("repo %s is mounted for %s\n", reply.RepoId, params.Dir)
 	self.printMountHistory(reply)
+	printUrMountServed(self, params.Dir, reply.Http, reply.Ssh, reply.Unserved)
 	self.printJjSetup(result, identity)
 	return nil
 }
@@ -831,8 +840,7 @@ func runUrMountShare(ctx context.Context, cli *urCli, dir string, options docopt
 		return err
 	}
 	cli.printf("%s may %s repo %s\n", memberId, right, reply.RepoId)
-	reply.Http.print(cli)
-	reply.Ssh.print(cli)
+	printUrMountServed(cli, dir, reply.Http, reply.Ssh, reply.Unserved)
 	return nil
 }
 

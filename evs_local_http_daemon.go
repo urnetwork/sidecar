@@ -3,11 +3,11 @@
 // The daemon's git http listener (§11.11's Binding; owner decisions 84, 130; EVS1-M2-37): one front, on
 // DaemonLocalGitHttp's port, for the mounts of every network the daemon hosts (evs_local_http.go).
 //
-//	opens     at the first mount that names a directory, by ur mount add or as a daemon loads its records; a daemon
-//	          with implicit mounts alone opens no port, and serves none of them here
-//	where     every interface unless --listen narrows it: plaintext on loopback, TLS elsewhere on the device's
-//	          certificate for the address the client reached, never a name the client chose, so a LAN host cannot make
-//	          the daemon mint a leaf per hello
+//	opens     at the first directory that the person mounts themselves, by ur mount add or as a daemon loads its records;
+//	          a daemon with implicit mounts or an agent's alone opens no port, and serves none of them here
+//	where     every interface unless --listen or ur mount listen narrows it (evs_local_daemon_listen.go): plaintext on
+//	          loopback, TLS elsewhere on the device's certificate for the address the client reached, never a name the
+//	          client chose, so a LAN host cannot make the daemon mint a leaf per hello
 //	tls       TLS 1.3 on X25519MLKEM768 alone, as git's ssh front takes no older exchange (owner decision 821): git
 //	          runs on whatever TLS library its system has, and one without ML-KEM, macOS's for one, ends at the
 //	          handshake. ur mount says so and names ssh
@@ -30,8 +30,8 @@ import (
 	"sync"
 )
 
-// No hosted network has a mount that names a directory, so git's http listener stays closed.
-var ErrDaemonGitHttpNoMount = errors.New("git http: no repo is mounted for a directory")
+// No hosted network has a directory that its person mounted, so git's http listener stays closed.
+var ErrDaemonGitHttpNoMount = errors.New("git http: nobody mounted a repo for a directory themselves")
 
 // The daemon's git http front and its listener: see the file header.
 type DaemonGitHttp struct {
@@ -44,6 +44,10 @@ type DaemonGitHttp struct {
 
 	stateLock sync.Mutex
 	listener  *DaemonLocalListener
+	// ends the listener and what it serves
+	end func()
+	// SetGitListen's addresses, empty for the daemon's own
+	listen []string
 }
 
 // The daemon's git http front, made on first use, listening once Serve is given a mount.
@@ -58,37 +62,49 @@ func (self *Daemon) GitHttp() *DaemonGitHttp {
 	return held
 }
 
-// Serves running's mounts beside the other networks', opening the listener at the first mount that names a directory;
-// a later call answers the listener already open. ErrDaemonGitHttpNoMount while no mount names one, which leaves the
-// port closed.
+// Serves running's mounts beside the other networks', opening the listener at the first directory that a person mounted;
+// a later call answers the listener already open. ErrDaemonGitHttpNoMount while there is none, which leaves the port
+// closed.
 func (self *DaemonGitHttp) Serve(running *Sidecar, mounts *EvsMounts) (*DaemonLocalListenerStatus, error) {
 	self.startLock.Lock()
 	defer self.startLock.Unlock()
 	self.keep(running, mounts)
+	return self.serveWithLock()
+}
+
+// Serve, under startLock, for the networks kept.
+func (self *DaemonGitHttp) serveWithLock() (*DaemonLocalListenerStatus, error) {
 	if listener := self.openListener(); listener != nil {
 		status := listener.status()
 		return &status, nil
 	}
-	if !self.anyMount() {
+	networks := self.standing()
+	if len(networks) == 0 || !self.anyMount() {
 		return nil, ErrDaemonGitHttpNoMount
 	}
 	listener, err := self.daemon.LocalListen(&DaemonLocalListenArgs{
 		Service: DaemonLocalGitHttp,
 		Tls:     self.tlsConfig(),
+		Listen:  self.listenAddresses(),
 	})
 	if err != nil {
 		return nil, err
 	}
-	front := newEvsGitHttpFront(self.find, listener, nil, mounts.client.settings.RequestTimeout)
-	context.AfterFunc(self.ctx, func() {
+	front := newEvsGitHttpFront(self.find, listener, nil, networks[0].mounts.client.settings.RequestTimeout)
+	end := func() {
 		front.Close()
 		listener.Close()
-	})
+	}
+	stop := context.AfterFunc(self.ctx, end)
 	go front.Serve(listener)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.listener = listener
+		self.end = func() {
+			stop()
+			end()
+		}
 	}()
 	status := listener.status()
 	return &status, nil
@@ -157,7 +173,7 @@ func daemonGitHttpOwnAddress(address netip.Addr) bool {
 	return false
 }
 
-// The mount of repoId that names a directory: an implicit one has no listener (§11.11).
+// The mount of repoId that is served here: an implicit one and an agent's have no listener (§11.11).
 func (self *DaemonGitHttp) find(repoId Id) (*EvsMounts, *EvsLocalRepo, bool) {
 	network, mount, ok := self.mountOf(repoId)
 	return network.mounts, mount, ok

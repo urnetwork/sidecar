@@ -317,7 +317,7 @@ func TestUrMountSaysWhereGitsSshServes(t *testing.T) {
 		words []string
 	}{
 		{name: "beyond this computer", ssh: &urMountSshReply{Port: "17001", Path: "/repo.git", LanExposed: true, HostKey: hostKey},
-			words: []string{"ssh://ur@<this computer's address>:17001/repo.git", "devices whose registered SSH key may use the repo", "host key is " + hostKey}},
+			words: []string{"ssh://ur@<this computer's address>:17001/repo.git", "devices whose registered SSH key may use the repo", "Other devices on this computer's networks can reach", "ur mount listen 127.0.0.1", "host key is " + hostKey}},
 		{name: "on loopback", ssh: &urMountSshReply{Port: "17001", Path: "/repo.git", HostKey: hostKey},
 			words: []string{"ssh://ur@127.0.0.1:17001/repo.git", "on this computer alone"}},
 		{name: "no device has a key", ssh: &urMountSshReply{NoKey: true},

@@ -507,6 +507,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"evs.mount.add":                     methodContent | methodGuarded,
 	"evs.mount.create":                  methodConfirm,
 	"evs.mount.find":                    methodPlain,
+	"evs.mount.listen":                  methodPlain,                      // the addresses of git's own listeners, no repo
+	"evs.mount.listen.set":              methodPersonOnly | methodConfirm, // which computers reach the person's repos
 	"evs.mount.share":                   methodConfirm,
 	"evs.name":                          methodConfirm,
 	"evs.names":                         methodPlain,
