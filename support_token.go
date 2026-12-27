@@ -57,6 +57,8 @@ type sidecarSupportTokenSource struct {
 	tokens supportServiceTokens
 	// where the service's host comes from: the newest verified policy's support line
 	policy SupportPolicySource
+	// what of the scopes this device may ask for by its own log, or why it may ask for none; nil asks for them all
+	permitted func(scopes []string) ([]string, error)
 
 	stateLock sync.Mutex
 	// the resource and scopes of the last grant, asked again while its resource stands; nil asks supportTokenScopes
@@ -93,6 +95,11 @@ func (self *sidecarSupportTokenSource) SupportToken(ctx context.Context) (string
 		}
 		return slices.Clone(self.scopes)
 	}()
+	if self.permitted != nil {
+		if scopes, err = self.permitted(scopes); err != nil {
+			return "", err
+		}
+	}
 	token, granted, err := self.tokens.GrantedServiceToken(ctx, resource, scopes)
 	if err != nil {
 		return "", err

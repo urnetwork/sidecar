@@ -32,6 +32,8 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 		supportLog = page.ring
 	}
 	policy := &computePolicySupportSource{sidecar: sidecar}
+	tokens := newSidecarSupportTokenSource(sidecar, policy)
+	tokens.permitted = sidecar.supportScopesOfOwnLog
 	agreement := newSidecarSupportAgreement(sidecar)
 	client, err := NewSupportClient(&SupportClientArgs{
 		Host:     sidecar,
@@ -48,7 +50,7 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 			Disclosures: &computeDisclosureSupportSource{sidecar: sidecar},
 			Network:     &computeNetworkSupportSource{sidecar: sidecar},
 			// the feedback audience's token from this Sidecar's exchange, for the line's host (SUP-M13-08)
-			Tokens: newSidecarSupportTokenSource(sidecar, policy),
+			Tokens: tokens,
 			// a device that uses no remote compute learns the line from the first turn to support on
 			WantPolicy: func() {
 				if gate, err := sidecar.ComputePolicyGate(); err == nil {
