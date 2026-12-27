@@ -8,7 +8,7 @@
 // from the release commits testdata/evs/format1_build.txt pins. FS-72 is on §22.8's unknown list, so every write each
 // case issues also runs with its response lost.
 //
-//	migration  Fs72Migration: a format-1 repo on format-2 evs, its network in the format2 gate, written by a format-2
+//	migration  Fs72Migration: a format-1 repo on format-2 evs, written by a format-2
 //	           writer and a format-1 client. The format-1 client commits a.txt; the format-2 writer's versionless
 //	           write of v.bin, the repo's first format-2 value, raises repo/ by §11.6's If-Match between its step 6
 //	           and step 7 (repo_format.go). While the raise is held before its write the format-1 client commits

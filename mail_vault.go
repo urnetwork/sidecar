@@ -75,9 +75,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/net/publicsuffix"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/fill"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -1288,25 +1288,7 @@ func mailVaultNoteUse(entry *protocol.VaultEntry, registrableDomain string, atMi
 // The registrable domain of a sender's domain, the public suffix list's eTLD+1, in lowercase: false for a name that is
 // not an LDH host name, ends in a numeric label, or is a public suffix itself.
 func mailRegistrableDomain(domain string) (string, bool) {
-	domain = strings.TrimSuffix(dnsAsciiLower(domain), ".")
-	if domain == "" || dnsDomainMaxByteCount < len(domain) {
-		return "", false
-	}
-	labels := strings.Split(domain, ".")
-	for _, label := range labels {
-		if !isDnsLowerLdhLabel(label) {
-			return "", false
-		}
-	}
-	if strings.Trim(labels[len(labels)-1], "0123456789") == "" {
-		// an address, not a name
-		return "", false
-	}
-	registrableDomain, err := publicsuffix.EffectiveTLDPlusOne(domain)
-	if err != nil {
-		return "", false
-	}
-	return registrableDomain, true
+	return fill.Domain(domain)
 }
 
 // Each vault path note names, one per line, as this file's ERASEs write it: none for a note of another shape.

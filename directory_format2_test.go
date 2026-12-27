@@ -27,7 +27,7 @@ func testFormat2ItemsOf(t *testing.T, reader *testDirectoryReader, writerId side
 	return slices.DeleteFunc(reader.items(t), func(item *sidecar.DirectoryItem) bool { return item.SignerSidecarId != writerId })
 }
 
-// A daemon in the format2 gate announces its run on its card and its repo's item on the r/ file, appending no announce
+// A daemon announces its run on its card and its repo's item on the r/ file, appending no announce
 // entry; a reader folds both from the files.
 func TestDirectoryFormat2CarriesItemsOnFiles(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)

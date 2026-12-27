@@ -46,7 +46,7 @@ const (
 	HarnessSaveFactAddress = "address"
 	HarnessSaveFactRole    = "role"
 	// An own role of the Team, by its id, the rights that it gets and loses, and how many signatures the change takes.
-	HarnessSaveFactOwnRole    = "own_role"
+	HarnessSaveFactOwnRole = "own_role"
 	// The group at the sign-in provider that a role follows, as the policy writes it.
 	HarnessSaveFactGroup      = "group"
 	HarnessSaveFactGains      = "gains"
@@ -468,12 +468,24 @@ func (self *sidecarAct) facts() []*ApprovalLine {
 	return append(lines, lost.lines...)
 }
 
-// Adds what one row that holds an act says; nil for rows that this device couldn't read.
-func (self *harnessSaveFacts) inboxKeys(loss *InboxKeys) {
-	if loss == nil {
-		self.unread(HarnessSaveFactInboxKeys)
-		return
+// Whether a browser's sheet names all that the act loses for good. Nobody is asked to confirm a loss that it doesn't, since
+// a page's word is no proof that they were shown it. Their key confirms the sheet, also where the log asks for none
+// (confirmTeam).
+func (self *sidecarAct) saysLosses() bool {
+	if len(self.losses) == 0 || !self.sidecar.asksInBrowser() {
+		return true
 	}
+	said := 0
+	for _, line := range self.facts() {
+		if line.Id == HarnessSaveFactInboxKeys {
+			said += 1
+		}
+	}
+	return said == len(self.losses)
+}
+
+// Adds what one row that holds an act says.
+func (self *harnessSaveFacts) inboxKeys(loss *InboxKeys) {
 	word := func(id string, text string) *ApprovalNoteValue {
 		return &ApprovalNoteValue{Id: id, Kind: ApprovalValueWord, Text: text}
 	}

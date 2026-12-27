@@ -365,6 +365,12 @@ func (self *Sidecar) confirmedMemberRevoke(ctx context.Context, args *MemberRemo
 	if !shown(newest) {
 		return nil, ErrMemberPlanChanged
 	}
+	if args.LoseInboxes && self.asksInBrowser() {
+		// the key origin's sheet names what they take, and nothing is signed where it can't
+		if newest.Inboxes, err = self.inboxKeysAfter(ctx, state, newest.DeviceIds, &args.MemberId, self.inboxKeyWait()); err != nil {
+			return nil, err
+		}
+	}
 	return newest, nil
 }
 
@@ -403,7 +409,7 @@ func (self *Sidecar) holdMemberRevoke(ctx context.Context, plan *MemberRevokePla
 	// k > 1 goes as an AuthorityProposal this device signs as the first counted signer, the plan's reading of the log,
 	// as RevokeDevicePlan decides its own
 	revoke := &bridge.MemberRevoke{MemberId: memberId.Bytes()}
-	act.losses = inboxKeysSaid(plan.Inboxes, nil)
+	act.losses = inboxKeysHeld(plan.Inboxes)
 	proposal := 1 < plan.Signatures
 	if proposal {
 		proposedBytes, err := act.proposedStatementBytes(revoke)
@@ -424,11 +430,12 @@ func (self *Sidecar) holdMemberRevoke(ctx context.Context, plan *MemberRevokePla
 			return nil, err
 		}
 	}
+	if !act.saysLosses() {
+		return nil, fmt.Errorf("%w: the sheet can't say which", plan.Held())
+	}
 	// the act's own reading of the log decides the check, whatever the caller expected
-	if _, covered, err := act.CountersignedBytes(); err != nil {
+	if err := act.confirmTeam(ctx, check); err != nil {
 		return nil, err
-	} else if covered && check == nil {
-		return nil, ErrSidecarActPresence
 	}
 	notAfterMs := act.notAfterMs()
 
