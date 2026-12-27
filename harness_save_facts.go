@@ -65,6 +65,9 @@ const (
 	HarnessSaveFactNetwork = "network"
 	// How many days an invite holds.
 	HarnessSaveFactDays = "days_valid"
+	// How many devices an auth key lets in, and what the Team calls it.
+	HarnessSaveFactKeyDevices = "key_devices"
+	HarnessSaveFactKeyName    = "key_name"
 	// The changed lines of the network's policy, and whom a name in it stands for from now on.
 	HarnessSaveFactPolicyLines = "policy_lines"
 	HarnessSaveFactStandsFor   = "stands_for"
@@ -119,6 +122,7 @@ const (
 	HarnessSaveWordMemberAdmitted    = "member_admitted"
 	HarnessSaveWordMemberRemoved     = "member_removed"
 	HarnessSaveWordMemberInvited     = "member_invited"
+	HarnessSaveWordKeyLetsIn         = "auth_key_lets_in"
 	HarnessSaveWordMemberSuspended   = "member_suspended"
 	HarnessSaveWordMemberRestored    = "member_restored"
 	HarnessSaveWordRoleChanged       = "role_changed"

@@ -128,6 +128,8 @@ type DelegationState struct {
 	// For a forwarding Delegation (§7.9's forwarding row), the sidecar it forwards for, else nil: it has no tags, no
 	// agents and no admission authority, and its NotAfter is zero.
 	ForwardSidecarId []byte
+	// It lets in what a Go app runs on, and is no auth key's.
+	GoApp bool
 	// The position of that sidecar's newer forwarding Delegation, which superseded this one; 0 for none.
 	SupersededAt uint64
 }
@@ -268,6 +270,7 @@ func (self *ConfigState) DelegationStates() []*DelegationState {
 			KeyDroppedAt: delegation.GetKeyDroppedAt(),
 			EndedAt:      delegation.GetEndedAt(),
 			SupersededAt: delegation.GetSupersededAt(),
+			GoApp:        configDelegationRowGoApp(delegation),
 		}
 		if ConfigDelegationRowForwards(delegation) {
 			state.ForwardSidecarId = bytes.Clone(delegation.GetForwardSidecarId())
