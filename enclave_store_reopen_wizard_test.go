@@ -84,6 +84,12 @@ func newTestReopenCloud(t *testing.T) *testReopenCloud {
 
 	world.first = world.finished(t, CloudKindIndexerEnclave)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(testConfigDevice{sidecarId: *world.first.SidecarId}))
+	// the store that this device used before its start, without which it signs no opening
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: world.first.SidecarId}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	world.disk = newTestReopenDisk(t, net.testConfigNet, clock, len(net.entries), nil)
 	world.store = world.guest
 	t.Cleanup(world.stops)
