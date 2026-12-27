@@ -142,6 +142,9 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if device.AdmittedAtMs != 0 {
 			notes = append(notes, "admitted "+time.UnixMilli(device.AdmittedAtMs).UTC().Format(time.RFC3339))
 		}
+		if letIn := urDeviceLetIn(device.LetIn); letIn != "" {
+			notes = append(notes, letIn)
+		}
 		if device.LastChangeMs != 0 {
 			notes = append(notes, "last change "+time.UnixMilli(device.LastChangeMs).UTC().Format(time.RFC3339))
 		}
