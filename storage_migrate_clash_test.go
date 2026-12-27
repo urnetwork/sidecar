@@ -1075,7 +1075,9 @@ func TestStorageMigrateWholeAsksTheOldStoreAgainAfterEveryStop(t *testing.T) {
 		access.HandOver = func(ctx context.Context, migrationId Id, check func([]*SidecarMigrationRepo) error) error {
 			return errors.New("the log left already")
 		}
-		access.Arrive = func(ctx context.Context, migrationId Id, repoId Id) error { return errors.New("no repo arrives here") }
+		access.Arrive = func(ctx context.Context, migrationId Id, arrivalId Id, repoId Id) error {
+			return errors.New("no repo arrives here")
+		}
 		return access, nil
 	}
 	drive := func() error {
