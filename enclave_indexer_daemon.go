@@ -141,16 +141,23 @@ func (self *Sidecar) StartEnclaveIndexer(ctx context.Context, joined *EnclaveGue
 		sockets.Close()
 		return nil, err
 	}
+	// before the host can listen; a gate that stands already is kept
+	removeGate := self.installGate(&enclaveIndexerListenGate{host: host}, true)
+	if removeGate == nil {
+		removeGate = func() {}
+	}
 	remove, err := self.AddComponent(host)
 	if err != nil {
 		host.Close()
 		removeSockets()
+		removeGate()
 		return nil, err
 	}
 	service := &EnclaveDaemonService{Done: host.ctx.Done(), Close: func() {
 		host.cancel()
 		remove()
 		removeSockets()
+		removeGate()
 	}}
 	return &EnclaveDaemonIndexer{Service: service, Health: host.health}, nil
 }
