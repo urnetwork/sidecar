@@ -45,6 +45,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -242,6 +243,8 @@ type sidecarAct struct {
 	ran      bool
 	// each statement's Signed bytes once Run signed them, in act order
 	signed [][]byte
+	// api refused one of the act's removals, so its device's app stays signed in (identity_remove_api.go)
+	stillSignedIn bool
 }
 
 // A new act of origin's, at the installed authority's pin. ErrSidecarActNoAuthority with none installed and
@@ -870,6 +873,7 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 		}
 	}
 	self.sidecar.postRemovesAtApi(ctx, others)
+	self.stillSignedIn = slices.ContainsFunc(others, (*sidecarPendingRemove).leavesSignedIn)
 	pins := make([]*bridge.AuthPin, 0, len(signedStatements))
 	for _, pending := range signedStatements {
 		pin, err := self.sidecar.postPendingInOrder(ctx, pending)

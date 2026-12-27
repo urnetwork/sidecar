@@ -281,9 +281,9 @@ func TestSidecarApiLimitsReadsTheGraceReason(t *testing.T) {
 		{grace: `,"grace_reason":"payment_failed"`, want: ""},
 	} {
 		api := newTestSidecarApi(t, answerWith(http.StatusOK, `{"tier":"free","limits":{"storage":0}`+c.grace+`}`))
-		limits, reason, err := api.limitsWithGraceReason(context.Background())
-		if err != nil || limits.Tier != "free" || reason != c.want {
-			t.Errorf("%s: %+v, reason %q, %v, want %q", c.grace, limits, reason, err, c.want)
+		answer, err := api.limitsAnswer(context.Background())
+		if err != nil || answer.Tier != "free" || answer.GraceReason != c.want {
+			t.Errorf("%s: %+v, %v, want the reason %q", c.grace, answer, err, c.want)
 		}
 	}
 }

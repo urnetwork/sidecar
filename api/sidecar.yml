@@ -774,7 +774,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/QuotaLimits"
+                $ref: "#/components/schemas/SidecarLimitsAnswer"
         "403":
           $ref: "#/components/responses/AgentKeyRefused"
 
@@ -1086,6 +1086,52 @@ paths:
 
             An agent key is refused with 403 too, with the plain text
             message of `AgentKeyRefused`.
+        "503":
+          description: The network's state is not available.
+
+  /sidecar/removal-preview:
+    post:
+      tags:
+        - Devices
+      summary: Whether removing a device signs its app out too
+      description: |
+        Says whether the removal of a device of the caller's network would
+        also end the sign-in to URnetwork that the device's app lives on, for
+        the question a person answers before the removal. Nothing is changed,
+        and nothing is told of the sign-in itself.
+
+        A removal leaves the sign-in where another device lives on it that the
+        network's log admits without the removed one. This server may hold no
+        log of the network, so the caller names in `admitted` the devices that
+        its own verified log admits. A removal for `compromise` spares none of
+        them.
+
+        Both answers are false where the removal would be refused here, where
+        the app is signed out already, and for a device that isn't known.
+
+        The caller must be an untagged sidecar's client that is not ephemeral.
+      operationId: sidecarRemovalPreview
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SidecarRemovalPreviewArgs"
+      responses:
+        "200":
+          description: What each kind of removal would do.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SidecarRemovalPreviewResult"
+        "400":
+          description: The body names no device.
+        "401":
+          description: The caller is not a client, or its client is removed.
+        "403":
+          description: The caller is no device that could remove one.
         "503":
           description: The network's state is not available.
 
@@ -16180,6 +16226,43 @@ components:
                 format: date-time
         more:
           type: boolean
+    SidecarLimitsAnswer:
+      allOf:
+        - $ref: "#/components/schemas/QuotaLimits"
+        - type: object
+          properties:
+            restored_since_ms:
+              description: |
+                The server's database was restored from a backup of this time, in
+                unix milliseconds, and may miss what was written since. In a
+                network that keeps its own log a device then posts the removals
+                that it signed since that time to `POST /network/remove-client`
+                again. Absent otherwise.
+              type: integer
+              format: int64
+    SidecarRemovalPreviewArgs:
+      type: object
+      required: [sidecar_id]
+      properties:
+        sidecar_id:
+          type: string
+          description: udid
+        admitted:
+          type: array
+          description: The devices that the caller's verified log admits without it.
+          items:
+            type: string
+            description: udid
+    SidecarRemovalPreviewResult:
+      type: object
+      required: [signs_out, signs_out_compromise]
+      properties:
+        signs_out:
+          type: boolean
+          description: Its removal as a lost device ends the sign-in.
+        signs_out_compromise:
+          type: boolean
+          description: Its removal as one that somebody else used ends it.
     SidecarDirectoryGroupsResult:
       type: object
       properties:
