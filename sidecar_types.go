@@ -954,6 +954,9 @@ type SidecarStatus struct {
 	// The search index's share of the network's storage, shown apart from content (D-QUOTA-10), as this device last
 	// read it from its repos' index status (Sidecar.ReadIndexShare). nil: none read yet.
 	IndexShare *SidecarIndexShare
+	// Not connected because the network had as many devices connected as its plan allows (concurrent_clients): when this
+	// one tries again by itself. Zero: not held off so.
+	DeviceLimitRetryAt time.Time
 }
 
 // The search index's files across the repos one read covered (D-QUOTA-10; §11.14's status row). They count toward the

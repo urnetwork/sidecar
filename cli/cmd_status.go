@@ -32,6 +32,10 @@ func init() {
 	urStatusSections = append(urStatusSections, printUrStatusPrefix)
 }
 
+// Why a device is not connected at its network's number of devices, and what helps, as status and login say it.
+const urDeviceLimitHeld = "this device isn't connected: your network has as many devices connected as its plan allows. " +
+	"Disconnect URnetwork on another device or change to a bigger plan. It stays signed in"
+
 func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	cli.statusNeedsDoctor = false
 	stats, _ := options.Bool("--stats")
@@ -109,6 +113,10 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			fmt.Fprintln(out, "  keys:     this computer lost its keys: ur keychain recover with your recovery code, or ur keychain start-over without it")
 		case 0 < len(network.KeptDevices):
 			fmt.Fprintln(out, "  keys:     this computer started over here: ur keychain start-over --undo takes it back until another device lets it in")
+		}
+		if network.DeviceLimitRetryMs != 0 {
+			fmt.Fprintf(out, "  devices:  %s, and tries again by itself at %s\n",
+				urDeviceLimitHeld, time.UnixMilli(network.DeviceLimitRetryMs).Format("15:04"))
 		}
 		if network.UpdateRequired {
 			fmt.Fprintf(out, "  version:  %s: %s\n", urNewerVersionNeeds, cli.newerVersionWay(reply))
