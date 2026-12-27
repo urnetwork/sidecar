@@ -14,24 +14,24 @@ import (
 func TestARemovalShowsTheAddressThatThePolicyHolds(t *testing.T) {
 	world := newTestTeamAccessWorld(t)
 	world.standing(world.running, world.network)
-	if _, err := world.running.PlanMemberRemoval(world.sam, "dana@team.example"); !errors.Is(err, sidecar.ErrSidecarAddressDiffers) {
+	if _, err := world.running.PlanMemberRemoval(t.Context(), world.sam, "dana@team.example"); !errors.Is(err, sidecar.ErrSidecarAddressDiffers) {
 		t.Fatalf("somebody else's address: %v", err)
 	}
-	held, err := world.running.PlanMemberRemoval(world.sam, "sam@team.example")
+	held, err := world.running.PlanMemberRemoval(t.Context(), world.sam, "sam@team.example")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if held.Address != "sam@team.example" || !held.AddressHeld {
 		t.Fatalf("the policy's own address: %q, held %v", held.Address, held.AddressHeld)
 	}
-	unsaid, err := world.running.PlanMemberRemoval(world.sam, "")
+	unsaid, err := world.running.PlanMemberRemoval(t.Context(), world.sam, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if unsaid.Address != "sam@team.example" || !unsaid.AddressHeld || unsaid.Digest() != held.Digest() {
 		t.Fatalf("an address that the page doesn't have: %q, held %v", unsaid.Address, unsaid.AddressHeld)
 	}
-	said, err := world.running.PlanMemberRemoval(world.ivy, "ivy@team.example")
+	said, err := world.running.PlanMemberRemoval(t.Context(), world.ivy, "ivy@team.example")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -206,7 +206,7 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 	if restricted, ok := any(sidecar).(storageRestrictedSessionsSwitch); ok {
 		component.restrictedSessions = restricted.SetRestrictedSessions
 	}
-	if elsewhere := component.storesElsewhere(); elsewhere != nil && sidecar.instance != nil {
+	if elsewhere := component.removeStoresElsewhere(); elsewhere != nil && sidecar.instance != nil {
 		// stores of a network that ended here, which the instance's own start can't reach (identity_left_storage.go)
 		sidecar.instance.resumeLeftStores(elsewhere)
 		sidecar.instance.resumeKeptRemovals(component.storeAtElsewhere())

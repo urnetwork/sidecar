@@ -183,6 +183,34 @@ var iosExtensionLegSeams = []*closureSeam{
 		name:   "storage_holder_asked.go",
 		reason: "init sets storage_status.go's storageStatusHolderAsked (owner decision 816): the legs dial no store, so there the status never says that a holder was not asked yet",
 	},
+	{
+		name:   "act_outcome_compute.go",
+		reason: "init adds to act_outcome.go's actOutcomeUnknownErrs the errors of files, mail, git, the calendar and connected services: the legs do none of these acts, so none of these errors arises there",
+	},
+	{
+		name:   "act_outcome_native.go",
+		reason: "init adds to act_outcome.go's actOutcomeUnknownErrs the errors of an unsubscribe and of a network's disclosure: the legs do neither, so neither error arises there",
+	},
+	{
+		name:   "approval_refusal.go",
+		reason: "init sets sidecar_gate.go's sidecarRefusalIdOf: the legs have no gate, so there a refusal's line in the log says refused and no reason, and the forwarding role links none of the areas' errors",
+	},
+	{
+		name:   "git_repository_unshown.go",
+		reason: "init sets directory_repo.go's directoryUnshownRepos: the legs read no vault, so there the member's unshown repos are unread (ErrDirectoryUnshownUnread), never taken for none",
+	},
+	{
+		name:   "storage_elsewhere.go",
+		reason: "init sets config_indexer.go's storesElsewhere: the legs name no store's holder, so there no other device's store is looked for before one is named",
+	},
+	{
+		name:   "storage_move_run.go",
+		reason: "init sets storage_limits.go's storageMovesToHosted: the legs hold no storage, so there no move of it to our servers is offered",
+	},
+	{
+		name:   "storage_upgrade_without.go",
+		reason: "init sets identity_revoke_device.go's endRemovedStorageTurn: the legs remove no device and move no storage, so there no removed device's turn in a move is ended",
+	},
 }
 
 // The list's header, which a rewrite writes above its sorted names.
