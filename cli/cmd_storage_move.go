@@ -155,6 +155,9 @@ func urStorageMoveNamed(name string) string {
 
 // How a move to URnetwork stands, nil for one that has ended and for every other migration.
 func urStorageMoveLines(migration *sidecar.DaemonStorageMigration) []string {
+	if urStorageHomeMove(migration) {
+		return urStorageHomeLines(migration)
+	}
 	elsewhere, device := urStorageMoveElsewhere(migration), urStorageMoveDevice(migration)
 	if !urStorageMigrationOpen(migration) || !elsewhere && migration.Stage == "" {
 		return nil
@@ -460,7 +463,7 @@ func (self *urStorageWizard) printMove(migration *sidecar.DaemonStorageMigration
 	for _, line := range urStorageMoveLines(migration) {
 		self.cli.printf("%s\n", line)
 	}
-	if migration.WaitsFor == "" && !urStorageMoveElsewhere(migration) {
+	if migration.WaitsFor == "" && !urStorageMoveElsewhere(migration) && !urStorageHomeElsewhere(migration) {
 		// the daemon may end meanwhile
 		self.cli.printf("%s\n", strings.Join(urStorageMoveRunsLines(self.cli, migration), "\n"))
 	}
