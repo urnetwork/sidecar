@@ -4655,7 +4655,8 @@ type ContextBody struct {
 	Prompts          []string               `protobuf:"bytes,17,rep,name=prompts,proto3" json:"prompts,omitempty"` // V: the run's user prompts as they arrive (§16.7), each redacted and
 	// none empty, in order, <= 2,048 B together; stage 2 entries carry
 	// them, which a vault's run card reads (section 7.4; owner decision 467)
-	Run           *AttachedRun `protobuf:"bytes,18,opt,name=run,proto3" json:"run,omitempty"` // V: one attached task at its start, stage 2 only (QD-1604)
+	Run           *AttachedRun `protobuf:"bytes,18,opt,name=run,proto3" json:"run,omitempty"`                                              // V: one attached task at its start, stage 2 only (QD-1604)
+	HelperOfRunId []byte       `protobuf:"bytes,22,opt,name=helper_of_run_id,json=helperOfRunId,proto3" json:"helper_of_run_id,omitempty"` // V: 16 bytes in a helper's run, one that an agent started within its own
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4812,6 +4813,13 @@ func (x *ContextBody) GetPrompts() []string {
 func (x *ContextBody) GetRun() *AttachedRun {
 	if x != nil {
 		return x.Run
+	}
+	return nil
+}
+
+func (x *ContextBody) GetHelperOfRunId() []byte {
+	if x != nil {
+		return x.HelperOfRunId
 	}
 	return nil
 }
@@ -10690,7 +10698,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\bclaim_id\x18\x04 \x01(\fR\aclaimId\x12\x1f\n" +
 	"\vclaim_state\x18\x05 \x01(\rR\n" +
 	"claimState\x12\x16\n" +
-	"\x06result\x18\x06 \x01(\rR\x06result\"\xca\x05\n" +
+	"\x06result\x18\x06 \x01(\rR\x06result\"\xf3\x05\n" +
 	"\vContextBody\x12\x14\n" +
 	"\x05stage\x18\x01 \x01(\rR\x05stage\x12\x18\n" +
 	"\aharness\x18\x02 \x01(\tR\aharness\x12'\n" +
@@ -10712,7 +10720,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x10continues_run_id\x18\x0f \x01(\fR\x0econtinuesRunId\x12,\n" +
 	"\x12continues_entry_id\x18\x10 \x01(\fR\x10continuesEntryId\x12\x18\n" +
 	"\aprompts\x18\x11 \x03(\tR\aprompts\x120\n" +
-	"\x03run\x18\x12 \x01(\v2\x1e.urnetwork.sidecar.AttachedRunR\x03runJ\x04\b\x13\x10\x16R\n" +
+	"\x03run\x18\x12 \x01(\v2\x1e.urnetwork.sidecar.AttachedRunR\x03run\x12'\n" +
+	"\x10helper_of_run_id\x18\x16 \x01(\fR\rhelperOfRunIdJ\x04\b\x13\x10\x16R\n" +
 	"run_threadR\x10asked_sidecar_idR\x11asked_agent_labelR\rasked_tainted\"\x96\x01\n" +
 	"\vAttachedRun\x12\x1b\n" +
 	"\tthread_id\x18\x01 \x01(\fR\bthreadId\x12\x1d\n" +

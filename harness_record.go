@@ -741,6 +741,8 @@ type harnessRecordRun struct {
 	toolStarted map[string]time.Time
 
 	agentId Id
+	// see harnessAgent.helperOf
+	helperOf Id
 	// a stage-1 context written
 	started bool
 	model   string
@@ -759,6 +761,14 @@ type harnessRecordRun struct {
 func newHarnessRecordRun(agentId Id, entryCount int) *harnessRecordRun {
 	return &harnessRecordRun{queue: newHarnessRecordQueue(entryCount), agentId: agentId, toolStarted: map[string]time.Time{},
 		cost: &RecordRunCost{}}
+}
+
+// ContextBody.helper_of_run_id: empty for an agent that leads its session.
+func (self *harnessRecordRun) helperOfRunId() []byte {
+	if self.helperOf == (Id{}) {
+		return nil
+	}
+	return self.helperOf.Bytes()
 }
 
 // The Harness's recorder of its runs' own entries (the file header's recorder row).
@@ -871,17 +881,18 @@ func harnessStampDraft(draft *RecordDraft, runId Id, agentId Id) {
 	}
 }
 
-// The agent's registered name and the model its next call runs on, "" where the Harness does not hold it.
-func (self *harnessRecorder) agentOf(agentId Id) (string, string) {
+// The agent's registered name, the model its next call runs on and whose helper it is (harnessAgent.helperOf), each
+// empty where the Harness does not hold it.
+func (self *harnessRecorder) agentOf(agentId Id) (string, string, Id) {
 	harness := self.harness.Load()
 	if harness == nil {
-		return "", ""
+		return "", "", Id{}
 	}
-	agent, ok := harness.Agent(agentId)
+	agent, ok := harness.agentOf(agentId)
 	if !ok {
-		return "", ""
+		return "", "", Id{}
 	}
-	return agent.Name(), HarnessAgentModel(agent)
+	return agent.Name(), HarnessAgentModel(agent), agent.helperOf
 }
 
 // A context entry of the run at stage: its harness, version, the agent's label, the model, and the title or the prompts.
@@ -891,7 +902,7 @@ func (self *harnessRecorder) writeContext(ctx context.Context, runId Id, run *ha
 		run.model = agentModel
 	}
 	body := &protocol.ContextBody{Stage: stage, Harness: harnessRecordHarness, HarnessVersion: self.args.Version,
-		AgentLabel: label, Model: run.model}
+		AgentLabel: label, Model: run.model, HelperOfRunId: run.helperOfRunId()}
 	if stage == 1 && 0 < len(run.prompts) {
 		body.Title = harnessRecordCut(run.prompts[0], 120)
 	}
@@ -958,10 +969,10 @@ func (self *harnessRecorder) journaled(node *HarnessJournalNode, journaled *Sess
 	}
 	if committedModelChange != nil {
 		model := committedModelChange.object.str("modelId")
-		label, agentModel := self.agentOf(node.AgentId)
+		label, agentModel, helperOf := self.agentOf(node.AgentId)
 		self.enqueue(runId, node.AgentId, func(run *harnessRecordRun) {
 			previous := run.model
-			run.model = model
+			run.model, run.helperOf = model, helperOf
 			if previous != "" && previous != model {
 				self.writeContext(ctx, runId, run, 2, label, agentModel)
 			}
@@ -969,11 +980,11 @@ func (self *harnessRecorder) journaled(node *HarnessJournalNode, journaled *Sess
 	}
 	switch role {
 	case HarnessPiRoleUser:
-		label, agentModel := self.agentOf(node.AgentId)
+		label, agentModel, helperOf := self.agentOf(node.AgentId)
 		self.enqueue(runId, node.AgentId, func(run *harnessRecordRun) {
 			run.prompts = append(run.prompts, self.redact(runId, harnessRecordRedactPlacePrompt, message.Text()))
 			if !run.started {
-				run.started = true
+				run.started, run.helperOf = true, helperOf
 				self.writeContext(ctx, runId, run, 1, label, agentModel)
 				return
 			}

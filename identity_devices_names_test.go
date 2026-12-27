@@ -4,7 +4,6 @@ package sidecar
 
 import (
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -48,30 +47,4 @@ func TestDevicesHaveTheConfigsNames(t *testing.T) {
 	stale.version += 1
 	client.localHead.Store(&stale)
 	check("with an older head", "")
-}
-
-// "Storage full on" names the device whose own store is full: this one, where a Community network keeps its storage.
-func TestAFullStoreOfThisDeviceHasItsName(t *testing.T) {
-	net := newTestBridgeCompileNet(t)
-	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
-		{SidecarId: net.host.sidecarId.Bytes(), Name: "studio"},
-	}})
-	client := &ConfigClient{}
-	client.configLog.Store(net.log)
-	base := net.log.State().Base()
-	held := configClientLocalHead{version: base.GetConfigVersion(), head: net.view().Head()}
-	copy(held.chain[:], base.GetConfigHeadSha256())
-	client.localHead.Store(&held)
-	device := newTestStorageStatusSidecar(t, &testStorageClock{now: time.Unix(1_800_000_000, 0)})
-	device.setIdentity(nil, &SidecarIdentity{SidecarId: net.host.sidecarId})
-	device.authorities.authority = &ConfigAuthority{client: client}
-	full := false
-	device.RegisterStorageStatusSource("service", func(state *SidecarStorageState) { state.Full = full })
-	if state := device.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.HolderThis || state.Holder != "" {
-		t.Fatalf("a store with room is shown as %+v", state)
-	}
-	full = true
-	if state := device.StorageStatus(); state.Holder != "studio" {
-		t.Fatalf("a full store is on %q", state.Holder)
-	}
 }

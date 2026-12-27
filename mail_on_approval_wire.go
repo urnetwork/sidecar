@@ -94,6 +94,8 @@ type DaemonMailOnApprovalSendMade struct {
 type DaemonMailOnApprovalRecipient struct {
 	Address string `json:"address"`
 	Outcome string `json:"outcome"`
+	// See MailSendRecipient.Limit; absent where nothing says it.
+	Limit *QuotaRefusal `json:"limit,omitempty"`
 }
 
 // mail.on_approval.withdraw's reply. False means its use was already claimed, or it ended: its wait answers what

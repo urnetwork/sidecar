@@ -28,7 +28,15 @@ func smtpOutcomeSame(a *SmtpDomainOutcome, b *SmtpDomainOutcome) bool {
 		return a == b
 	}
 	return a.Domain == b.Domain && a.Outcome == b.Outcome && a.Mode == b.Mode && a.ByteCount == b.ByteCount &&
-		a.CapByteCount == b.CapByteCount && a.ReplyCode == b.ReplyCode && a.RetryAfter == b.RetryAfter && a.TlsLevel == b.TlsLevel
+		a.CapByteCount == b.CapByteCount && a.ReplyCode == b.ReplyCode && a.RetryAfter == b.RetryAfter && a.TlsLevel == b.TlsLevel && smtpLimitSame(a.Limit, b.Limit)
+}
+
+// Whether two outcomes name the same limit, used as much.
+func smtpLimitSame(a *QuotaRefusal, b *QuotaRefusal) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // A copy of an outcome, which the caller may change.

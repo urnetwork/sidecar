@@ -136,8 +136,12 @@ func (self *SidecarApiError) localStoreMoved() bool {
 	return self.Status == http.StatusConflict && self.Code == "local_store_moved"
 }
 
-// The route, status and code: nothing the server wrote but its code.
+// The route, status and code: nothing the server wrote but its code. A limit's refusal is the
+// sentence a person reads of it (quota_refusal_text.go), since ur prints it as it is.
 func (self *SidecarApiError) Error() string {
+	if self.QuotaRefusal != nil {
+		return self.quotaWords()
+	}
 	if self.Code == "" {
 		return fmt.Sprintf("sidecar api %s refused: %d", self.Route, self.Status)
 	}
@@ -739,6 +743,10 @@ type sidecarApiResultError struct {
 	// auth-client's limits (connect/api/bringyour.yml's AuthNetworkClientResult)
 	ClientLimitExceeded bool `json:"client_limit_exceeded"`
 	UpgradeRequired     bool `json:"upgrade_required"`
+	// which of them, and how much of it is used; none from an older api
+	LimitKey string `json:"limit_key"`
+	Limit    int64  `json:"limit"`
+	Used     int64  `json:"used"`
 }
 
 // The refusal a 200's error object makes, with its code, or auth-client's limit as one.
@@ -752,9 +760,13 @@ func (self *sidecarApiResultError) apiError(route string) *SidecarApiError {
 	case self.ClientLimitExceeded:
 		code = "client_limit_exceeded"
 	}
-	return &SidecarApiError{
+	apiErr := &SidecarApiError{
 		Route:  route,
 		Status: http.StatusOK,
 		Code:   code,
 	}
+	if isSidecarApiCode(self.LimitKey) {
+		apiErr.QuotaRefusal = &QuotaRefusal{LimitKey: self.LimitKey, Limit: self.Limit, Used: self.Used, Upgrade: self.UpgradeRequired}
+	}
+	return apiErr
 }

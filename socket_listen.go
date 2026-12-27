@@ -50,11 +50,10 @@
 // SocketRegistration.GrantExpireMillis: when this device's own config ends the publish, the end of its publish grant
 // for the name in the mode it registers, by §8's agreement rule, as the service reads a grant's from a projection it
 // holds, or the end of the listen grant the listen asked where that is sooner (socketListenStatedExpireMillis). None
-// where the config holds no such grant, which the service refuses there, and SocketPublishNoEndMillis for one that
-// never ends, which it takes only where the network's plan caps no publish. The
-// listener states it at the listen and again at each PolicyChanged, so a publish renewed, revoked or ended reaches the
-// service with the next call, which the registrar sends at once; Pro's and Team's service reads its own projection and
-// ignores it. The service keeps what the newest call stated with the lease and signs it into a Community ticket as its
+// where the config holds no such grant, which the service refuses there, and SocketPublishNoEndMillis where neither
+// ends, which it takes only where the network's plan caps no publish. The listener states it at the listen and again at
+// each PolicyChanged, so a publish renewed, revoked or ended reaches the service with the next call, which the
+// registrar sends at once; Pro's and Team's service reads its own projection and ignores it. The service keeps what the newest call stated with the lease and signs it into a Community ticket as its
 // grant_expire_time_millis (QD-1576), so a stream this listener admits there ends at it, as a Pro stream ends at its
 // grant's, and the first call past it is answered revoked, which resets every stream of the entry. The system publish,
 // which holds no tls/ grant of its own, and every other namespace state none.
@@ -643,10 +642,10 @@ const SocketPublishNoEndMillis = 7258118400000
 // milliseconds: when policy, this device's own evaluation of its config, ends sidecarId's publish of name in appMode
 // at now, the end of its publish grant by §8's agreement rule (AclState.PublishGrant), which is what §13.9's time box
 // reads on a service that holds the network's projection; or listenExpireTime, the end of the listen grant the listen
-// asked, where that is sooner. SocketPublishNoEndMillis for a publish that never ends, whatever the listen's: no plan
-// that caps a publish takes it. 0, none, where the config gives no such grant, which the service refuses for every
-// network that keeps its own log; one that holds the network's projection ignores what is stated. A policy that is no
-// engine's answers by the rule its MayPublish allowed on.
+// asked, where that is sooner or the publish never ends, since nothing else on this device ends the listener with it.
+// SocketPublishNoEndMillis where neither ends, which no plan that caps a publish takes. 0, none, where the config gives
+// no such grant, which the service refuses for every network that keeps its own log; one that holds the network's
+// projection ignores what is stated. A policy that is no engine's answers by the rule its MayPublish allowed on.
 func socketListenStatedExpireMillis(policy SocketPolicy, sidecarId Id, name string, appMode string, listenExpireTime time.Time, now time.Time) int64 {
 	subject := AclSidecarSubject(sidecarId)
 	publishExpireMillis := int64(0)
@@ -674,7 +673,7 @@ func socketListenStatedExpireMillis(policy SocketPolicy, sidecarId Id, name stri
 		publishExpireMillis = decision.Rule.GetExpires()
 	}
 	if publishExpireMillis <= 0 {
-		return SocketPublishNoEndMillis
+		publishExpireMillis = SocketPublishNoEndMillis
 	}
 	if !listenExpireTime.IsZero() && listenExpireTime.UnixMilli() < publishExpireMillis {
 		return listenExpireTime.UnixMilli()

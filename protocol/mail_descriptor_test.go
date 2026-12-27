@@ -140,7 +140,7 @@ var testMailMessageFields = map[string][]string{
 	"MailOutcome": {
 		"1 string domain", "2 MailSendMode mode", "3 uint64 byte_count", "4 uint64 cap_byte_count",
 		"5 MailOutcomeKind outcome", "6 uint32 reply_code", "7 uint32 retry_after_ms", "8 uint64 update_time_ms",
-		"9 uint32 tls_level",
+		"9 uint32 tls_level", "10 string limit_key", "11 uint64 limit", "12 uint64 used", "13 bool upgrade",
 	},
 	"MailOutcomeRecord":     {"1 repeated MailOutcome outcomes", "2 bytes send_id", "3 repeated MailRecipientProgress recipient_progress"},
 	"MailRecipientProgress": {"1 string domain", "2 bytes envelope_sha256", "3 repeated uint32 delivered", "4 repeated uint32 refused", "5 bytes offer_send_id", "6 bool offer_answered", "7 bytes sidecar_id"},
