@@ -20,6 +20,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -39,10 +40,12 @@ type takeoutSettings struct {
 	tryCount int
 	// how often the progress is told
 	tellInterval time.Duration
+	// the longest a lock waits for a write that a hung disk doesn't answer
+	stillLimit time.Duration
 }
 
 func defaultTakeoutSettings() *takeoutSettings {
-	return &takeoutSettings{firstWait: time.Second, mostWait: 30 * time.Second, waitLimit: 30 * time.Minute, tryCount: 3, tellInterval: 200 * time.Millisecond}
+	return &takeoutSettings{firstWait: time.Second, mostWait: 30 * time.Second, waitLimit: 30 * time.Minute, tryCount: 3, tellInterval: 200 * time.Millisecond, stillLimit: 10 * time.Second}
 }
 
 // What this device keeps of the copy, sealed.
@@ -61,6 +64,10 @@ type takeoutState struct {
 	FreeArchives []int `json:"free_archives,omitempty"`
 	// the parts that are whole
 	Parts []TakeoutPartKind `json:"parts,omitempty"`
+	// what each part had when it was last read whole, for one that can't be read any more
+	Known []*TakeoutPart `json:"known,omitempty"`
+	// how many things of files that were handed out, which nothing takes back, are gone or changed since
+	Handed int64 `json:"handed,omitempty"`
 	// the copy is noted in the network's record (takeout_note.go)
 	Noted bool `json:"noted,omitempty"`
 
@@ -77,18 +84,73 @@ type takeoutCount struct {
 	// the files of the copy, where parts count what a person has
 	fileCount int64
 	whole     bool
+	// what couldn't be read, and the keys of which nothing can be told: these, and all that begin with one of below
+	unreads []*takeoutUnread
+	keys    map[string]bool
+	below   []string
 }
 
 func newTakeoutCount() *takeoutCount {
-	return &takeoutCount{parts: map[TakeoutPartKind]*TakeoutPart{}, left: map[TakeoutLeftKind]int64{}}
+	return &takeoutCount{parts: map[TakeoutPartKind]*TakeoutPart{}, left: map[TakeoutLeftKind]int64{}, keys: map[string]bool{}}
+}
+
+// Whether nothing can be told of the thing with key, though the walk is past it: it isn't gone then.
+func (self *takeoutCount) unknown(key string) bool {
+	return self.keys[key] || slices.ContainsFunc(self.below, func(below string) bool { return strings.HasPrefix(key, below) })
+}
+
+// The part's count, made where there is none.
+func (self *takeoutCount) part(kind TakeoutPartKind) *TakeoutPart {
+	if self.parts[kind] == nil {
+		self.parts[kind] = &TakeoutPart{Kind: kind}
+	}
+	return self.parts[kind]
+}
+
+// The parts as they were when each was last read whole, these where they are.
+func (self *takeoutCount) known(before []*TakeoutPart) []*TakeoutPart {
+	known := []*TakeoutPart{}
+	for _, order := range takeoutParts {
+		part := self.parts[order.kind]
+		if part == nil {
+			continue
+		}
+		if part.Unread {
+			at := slices.IndexFunc(before, func(part *TakeoutPart) bool { return part.Kind == order.kind })
+			if at < 0 {
+				continue
+			}
+			part = before[at]
+		}
+		known = append(known, &TakeoutPart{Kind: part.Kind, Count: part.Count, ByteCount: part.ByteCount})
+	}
+	return known
+}
+
+// What of unreads is more than one thing, whole parts first, those with how much isn't in have by known.
+func takeoutMissing(unreads []*takeoutUnread, known []*TakeoutPart, have map[TakeoutPartKind]*TakeoutPart) []*TakeoutMissing {
+	missing := []*TakeoutMissing{}
+	for _, unread := range unreads {
+		if !unread.many {
+			continue
+		}
+		one := &TakeoutMissing{PartKind: unread.kind, Name: unread.name, Count: unread.count}
+		if at := slices.IndexFunc(known, func(part *TakeoutPart) bool { return part.Kind == unread.kind }); unread.name == "" && 0 <= at {
+			one.Count, one.ByteCount = known[at].Count, known[at].ByteCount
+			if held := have[unread.kind]; held != nil {
+				one.Count, one.ByteCount = max(0, one.Count-held.Count), max(0, one.ByteCount-held.ByteCount)
+			}
+		}
+		missing = append(missing, one)
+	}
+	slices.SortStableFunc(missing, func(a *TakeoutMissing, b *TakeoutMissing) int {
+		return cmp.Compare(min(1, len(a.Name)), min(1, len(b.Name)))
+	})
+	return missing
 }
 
 func (self *takeoutCount) add(kind TakeoutPartKind, item *takeoutItem) {
-	part := self.parts[kind]
-	if part == nil {
-		part = &TakeoutPart{Kind: kind}
-		self.parts[kind] = part
-	}
+	part := self.part(kind)
 	self.fileCount += 1
 	if !item.aside {
 		part.Count += max(1, item.holds)
@@ -128,6 +190,8 @@ type takeoutRunning struct {
 	// a copy, and not a count
 	copies  bool
 	waiting bool
+	// a lock went by before it ended: what it still says is of a network that isn't open here any more
+	lost bool
 }
 
 // See takeout.go. Safe for concurrent use.
@@ -153,7 +217,11 @@ type Takeout struct {
 	stateLock  sync.Mutex
 	closed     bool
 	stillCount int
-	running    *takeoutRunning
+	// acts that change the state while nothing may begin
+	aloneCount int
+	// how often the store was locked: what was read before the last time isn't of this network
+	lockCount int
+	running   *takeoutRunning
 	// how the last act that ended did, for a Wait that comes after it
 	endedErr error
 	counted  *takeoutCount
@@ -172,7 +240,7 @@ func newTakeout(sidecar *Sidecar) *Takeout {
 	takeout := &Takeout{sidecar: sidecar, callbacks: NewCallbackList[func()](), settings: defaultTakeoutSettings()}
 	takeout.sections = func(ctx context.Context, logins bool) ([]takeoutSection, error) {
 		takeout.stateLock.Lock()
-		here := !takeout.asksWord
+		here := !takeout.asksWord && !sidecar.asksInBrowser()
 		takeout.stateLock.Unlock()
 		return sidecar.takeoutSections(ctx, logins, here)
 	}
@@ -231,8 +299,11 @@ func (self *Takeout) kept() (*takeoutState, error) {
 // kept with saveLock held.
 func (self *Takeout) keptLocked() (*takeoutState, error) {
 	self.stateLock.Lock()
-	state := self.state
+	state, lockCount, lost := self.state, self.lockCount, self.running != nil && self.running.lost
 	self.stateLock.Unlock()
+	if lost {
+		return nil, &TakeoutError{Problem: TakeoutProblemLocked, Err: ErrSidecarStoreLocked}
+	}
 	if state != nil {
 		return state, nil
 	}
@@ -258,6 +329,9 @@ func (self *Takeout) keptLocked() (*takeoutState, error) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.lockCount != lockCount {
+		return nil, &TakeoutError{Problem: TakeoutProblemLocked, Err: ErrSidecarStoreLocked}
+	}
 	self.state = state
 	return state, nil
 }
@@ -266,6 +340,9 @@ func (self *Takeout) keptLocked() (*takeoutState, error) {
 func (self *Takeout) change(change func(state *takeoutState)) error {
 	self.saveLock.Lock()
 	defer self.saveLock.Unlock()
+	self.stateLock.Lock()
+	lockCount := self.lockCount
+	self.stateLock.Unlock()
 	state, err := self.keptLocked()
 	if err != nil {
 		return err
@@ -298,6 +375,9 @@ func (self *Takeout) change(change func(state *takeoutState)) error {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.lockCount != lockCount {
+		return &TakeoutError{Problem: TakeoutProblemLocked, Err: ErrSidecarStoreLocked}
+	}
 	self.state = &changed
 	return nil
 }
@@ -325,12 +405,13 @@ func (self *Takeout) Standing(ctx context.Context) (*TakeoutStanding, error) {
 	readOnly := self.readOnly()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	standing := &TakeoutStanding{State: TakeoutIdle, ReadOnly: readOnly, CanLogins: !self.asksWord, Problem: state.Problem}
+	standing := &TakeoutStanding{State: TakeoutIdle, ReadOnly: readOnly, CanLogins: !self.asksWord && !self.sidecar.asksInBrowser(), Problem: state.Problem}
 	if self.asksWord {
 		standing.AsksWord = TakeoutWord
 	}
 	if self.counted != nil {
 		standing.Parts, standing.Left = self.counted.list(), self.counted.leftList()
+		standing.Missing = takeoutMissing(self.counted.unreads, state.Known, self.counted.parts)
 		standing.LoginCount = self.counted.left[TakeoutLeftLogins] + self.counted.left[TakeoutLeftLoginsHere]
 		if logins := self.counted.parts[TakeoutPartLogins]; logins != nil {
 			standing.LoginCount = logins.Count
@@ -391,7 +472,7 @@ func (self *Takeout) begin(copies bool, work func(ctx context.Context, running *
 	switch {
 	case self.closed, 0 < self.stillCount:
 		refusal = &TakeoutError{Problem: TakeoutProblemLocked, Err: ErrSidecarClosed}
-	case previous != nil && (previous.copies || !copies):
+	case copies && 0 < self.aloneCount, previous != nil && (previous.copies || !copies):
 		refusal = &TakeoutError{Problem: TakeoutProblemBusy}
 	}
 	if refusal != nil {
@@ -419,8 +500,11 @@ func (self *Takeout) begin(copies bool, work func(ctx context.Context, running *
 		self.stateLock.Lock()
 		running.err = err
 		if self.running == running {
-			self.running, self.endedErr = nil, err
+			self.running = nil
 			self.itemByteCount, self.itemWritten = 0, 0
+			if !running.lost {
+				self.endedErr = err
+			}
 		}
 		close(running.done)
 		self.stateLock.Unlock()
@@ -443,7 +527,7 @@ func (self *Takeout) Measure() {
 		self.stateLock.Unlock()
 		sections, err := self.sections(ctx, true)
 		if err == nil {
-			_, err = self.walkAll(ctx, running, sections, counted, func(section takeoutSection, item *takeoutItem) error {
+			err = self.walkAll(ctx, running, sections, counted, func(section takeoutSection, item *takeoutItem) error {
 				self.stateLock.Lock()
 				counted.add(section.partKind(), item)
 				self.stateLock.Unlock()
@@ -531,6 +615,13 @@ type takeoutUnread struct {
 	name   string
 	reason string
 	left   TakeoutLeftKind
+	// its key, or with many what the keys of all of it begin with, "" for none
+	key string
+	// more than one thing, and how many, 0 where nobody can say
+	many  bool
+	count int64
+	// another section says it
+	quiet bool
 }
 
 // Two things in the wrong order would make one of them pass for copied.
@@ -555,77 +646,121 @@ func (self *takeoutWalking) leaveNamed(kind TakeoutLeftKind, name string) {
 	self.names = append(self.names, &takeoutUnread{name: name, left: kind})
 }
 
-func (self *takeoutWalking) unread(name string, err error) {
-	self.unreads = append(self.unreads, &takeoutUnread{name: name, reason: err.Error()})
+func (self *takeoutWalking) unread(key string, name string, err error) {
+	self.unreads = append(self.unreads, &takeoutUnread{key: key, name: name, reason: err.Error()})
+}
+
+func (self *takeoutWalking) missing(below string, name string, count int64, err error) {
+	self.unreads = append(self.unreads, &takeoutUnread{key: below, name: name, reason: err.Error(), many: true, count: count})
+}
+
+func (self *takeoutWalking) unknown(below string) {
+	self.unreads = append(self.unreads, &takeoutUnread{key: below, many: true, quiet: true})
+}
+
+// What of a try's unreads still holds for the next one, which passes over everything up to last. What is behind it is
+// looked at again.
+func (self *takeoutWalking) passed(last string, started bool) []*takeoutUnread {
+	return slices.DeleteFunc(slices.Clone(self.unreads), func(unread *takeoutUnread) bool {
+		return !started || unread.key == "" || last < unread.key
+	})
 }
 
 // Walks every section in order, each once more from its beginning where the network was away, visiting nothing twice. What
-// the sections leave out goes into counted, and what they couldn't look into is answered, a whole part that goes on failing
-// among it.
-func (self *Takeout) walkAll(ctx context.Context, running *takeoutRunning, sections []takeoutSection, counted *takeoutCount, visit func(section takeoutSection, item *takeoutItem) error) ([]*takeoutUnread, error) {
-	unreads := []*takeoutUnread{}
+// the sections leave out and couldn't look into goes into counted as they say it, a whole part that goes on failing among
+// it.
+func (self *Takeout) walkAll(ctx context.Context, running *takeoutRunning, sections []takeoutSection, counted *takeoutCount, visit func(section takeoutSection, item *takeoutItem) error) error {
 	last, started := "", false
 	for _, section := range sections {
 		sectionLast, sectionStarted := "", false
-		tryCount, stopped := 0, false
-		err := self.attempt(ctx, running, func() error {
-			walking := &takeoutWalking{left: map[TakeoutLeftKind]int64{}}
-			walking.onVisit = func(item *takeoutItem) error {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if sectionStarted && item.key <= sectionLast {
-					// an earlier try had it
-					return nil
-				}
-				if !sectionStarted && started && item.key <= last {
-					return errTakeoutOrder
-				}
-				if err := visit(section, item); err != nil {
-					stopped = true
-					return err
-				}
-				sectionLast, sectionStarted = item.key, true
-				last, started = item.key, true
+		tryCount, toldCount, stopped := 0, 0, false
+		walking := &takeoutWalking{}
+		onVisit := func(item *takeoutItem) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if sectionStarted && item.key <= sectionLast {
+				// an earlier try had it
 				return nil
 			}
+			if !sectionStarted && started && item.key <= last {
+				return errTakeoutOrder
+			}
+			self.countUnknown(counted, walking.unreads[toldCount:])
+			toldCount = len(walking.unreads)
+			if err := visit(section, item); err != nil {
+				stopped = true
+				return err
+			}
+			sectionLast, sectionStarted = item.key, true
+			last, started = item.key, true
+			return nil
+		}
+		if err := self.attempt(ctx, running, func() error {
 			for {
+				*walking = takeoutWalking{left: map[TakeoutLeftKind]int64{}, onVisit: onVisit, unreads: walking.passed(sectionLast, sectionStarted)}
+				toldCount = 0
 				err := section.walk(ctx, walking)
 				if err == nil {
-					break
+					return nil
 				}
 				refused := (*TakeoutError)(nil)
 				if stopped || ctx.Err() != nil || takeoutAway(err) || errors.As(err, &refused) || errors.Is(err, errTakeoutOrder) {
 					return err
 				}
 				if tryCount += 1; self.settings.tryCount <= tryCount {
-					// the other parts go on, and the index says that this one didn't
-					walking.unread(takeoutPartFolder(section.partKind()), err)
-					break
+					// the other parts go on, and the copy says that this one didn't
+					walking.missing(takeoutKey(section.partKind(), ""), "", 0, err)
+					return nil
 				}
 				if !self.pause(ctx, self.settings.firstWait) {
 					return ctx.Err()
 				}
-				*walking = takeoutWalking{left: map[TakeoutLeftKind]int64{}, onVisit: walking.onVisit}
 			}
-			for _, unread := range slices.Concat(walking.unreads, walking.names) {
-				unread.kind = section.partKind()
-			}
-			unreads = append(unreads, walking.unreads...)
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			for kind, count := range walking.left {
-				counted.left[kind] += count
-			}
-			counted.names = append(counted.names, walking.names...)
-			if count := int64(len(walking.unreads)); 0 < count {
-				counted.left[TakeoutLeftUnread] += count
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
+		}); err != nil {
+			return err
+		}
+		self.countUnknown(counted, walking.unreads)
+		self.countWalked(counted, section.partKind(), walking)
+	}
+	return nil
+}
+
+// Has counted know what can't be told, before what follows it in the walk is compared.
+func (self *Takeout) countUnknown(counted *takeoutCount, unreads []*takeoutUnread) {
+	for _, unread := range unreads {
+		switch {
+		case unread.key == "":
+		case !unread.many:
+			counted.keys[unread.key] = true
+		case !slices.Contains(counted.below, unread.key):
+			counted.below = append(counted.below, unread.key)
 		}
 	}
-	return unreads, nil
+}
+
+// Adds what a section's walk said.
+func (self *Takeout) countWalked(counted *takeoutCount, kind TakeoutPartKind, walking *takeoutWalking) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for left, count := range walking.left {
+		counted.left[left] += count
+	}
+	for _, named := range walking.names {
+		named.kind = kind
+		counted.names = append(counted.names, named)
+	}
+	for _, unread := range walking.unreads {
+		if unread.quiet {
+			continue
+		}
+		unread.kind = kind
+		counted.unreads = append(counted.unreads, unread)
+		switch {
+		case !unread.many:
+			counted.left[TakeoutLeftUnread] += 1
+		case unread.name == "":
+			counted.part(kind).Unread = true
+		}
+	}
 }

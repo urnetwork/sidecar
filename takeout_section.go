@@ -15,6 +15,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -45,6 +46,8 @@ type takeoutItem struct {
 	holds int64
 	// Writes the whole of it. It may be called again after a failure.
 	write func(ctx context.Context, out io.Writer) error
+	// what the last write left out of it, for the index, "" for nothing. Nil is that too
+	note func() string
 }
 
 // What a walk finds.
@@ -55,8 +58,14 @@ type takeoutWalk interface {
 	leave(kind TakeoutLeftKind, count int64)
 	// One more of it, by the name the person knows, which the index has.
 	leaveNamed(kind TakeoutLeftKind, name string)
-	// Something that can't be read, by the name the person knows, and why. It doesn't end the walk.
-	unread(name string, err error)
+	// One thing that can't be read, by its key, the name the person knows, and why. It doesn't end the walk, and what was
+	// copied of it before stays, unless key is "".
+	unread(key string, name string, err error)
+	// As unread, for everything with a key that begins with below: a folder or a repository, or the whole part, whose name
+	// is "". count is how many things that is, 0 where nobody can say.
+	missing(below string, name string, count int64, err error)
+	// As missing, where another section says it.
+	unknown(below string)
 }
 
 // Things of one part, in order.
@@ -87,6 +96,17 @@ func takeoutPartFolder(kind TakeoutPartKind) string {
 		}
 	}
 	return ""
+}
+
+// What a section does with err, for which the component that holds its part didn't answer: one that closes isn't one that has
+// nothing, so it is waited for, which the end of the process ends. Any other is said as the whole part missing, a build
+// that has no such component among them.
+func takeoutNoComponent(walk takeoutWalk, kind TakeoutPartKind, err error) error {
+	if errors.Is(err, ErrSidecarClosed) || errors.Is(err, ErrSidecarStoreLocked) || takeoutAway(err) {
+		return fmt.Errorf("%w: %w", errTakeoutAway, err)
+	}
+	walk.missing(takeoutKey(kind, ""), "", 0, err)
+	return nil
 }
 
 // What a section answers while this device isn't connected, or hasn't read the network's state.
