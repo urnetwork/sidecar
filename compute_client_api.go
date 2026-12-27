@@ -405,20 +405,8 @@ type ComputeMonthly struct {
 	PayerMemberId *Id `json:"payer_member_id"`
 }
 
-// The legacy change shape, retained for older callers. All changes are refused locally.
-type ComputeAutoRenewChange struct {
-	Mode ComputeAutoRenewMode `json:"mode"`
-	On   bool                 `json:"on"`
-	// threshold's T, P and L
-	BelowNanoUsd      int64 `json:"below_nano_usd,omitempty"`
-	PackCredits       int64 `json:"pack_credits,omitempty"`
-	MonthLimitNanoUsd int64 `json:"month_limit_nano_usd,omitempty"`
-	// monthly's M
-	Credits int64 `json:"credits,omitempty"`
-}
-
 // Checkout takes credits in §48.7's steps or a compute tier alone.
-// Legacy renewal fields are retained for callers and refused before dispatch.
+// A renewal field is refused before dispatch: pay as you go is managed on the signed-in web page.
 type ComputeCheckoutArgs struct {
 	// The credits bought, a credit a dollar, in the settings' $5 steps from $5 to $500; zero for a tier.
 	Credits int64 `json:"credits,omitempty"`
@@ -1105,19 +1093,13 @@ func ReadComputeCheckout(body []byte, tier ComputeTier) (*ComputeCheckout, error
 	return answer.checkout(DefaultComputeClientSettings(), tier)
 }
 
-// Read the legacy renewal status through the balance route.
+// The renewals as the balance states them.
 func (self *SidecarApi) ComputeAutoRenew(ctx context.Context) (*ComputeAutoRenew, error) {
 	balance, err := self.ComputeBalance(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return balance.AutoRenew, nil
-}
-
-// Older callers cannot change a renewal. Even an off request
-// requires current plan data before it can be acknowledged.
-func (self *SidecarApi) ComputeSetAutoRenew(ctx context.Context, change *ComputeAutoRenewChange) (*ComputeAutoRenew, error) {
-	return nil, computeRenewalUnavailable()
 }
 
 // Whether cursor is one a page may carry: the url-safe alphabet, within the settings' bound.
