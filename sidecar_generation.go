@@ -45,8 +45,8 @@ type sidecarLeg interface {
 	restorers() []SidecarRestorer
 	// The running generation's dispatcher's counters, zero with none.
 	subprotocolStats() SidecarSubprotocolStats
-	// SidecarStatus.DeviceLimitRetryAt of the running generation, zero with none.
-	deviceLimitRetryAt() time.Time
+	// SidecarStatus.DeviceLimitRetryAt and DeviceLimit of the running generation, zero with none.
+	deviceLimitHold() (retryTime time.Time, refusal *QuotaRefusal)
 	// Closes each component, once the last generation has ended.
 	close()
 }
@@ -62,8 +62,9 @@ type sidecarLegGeneration interface {
 	reconcileComponents()
 	// The generation's dispatcher's counters.
 	subprotocolStats() SidecarSubprotocolStats
-	// When its client next tries, held off because the network was at its plan's number of devices; zero for not so.
-	deviceLimitRetryAt() time.Time
+	// When its client next tries, held off because the network was at its plan's number of devices, and the limit with
+	// its numbers once they are known; zero for not so.
+	deviceLimitHold() (retryTime time.Time, refusal *QuotaRefusal)
 	// Ends the client and everything on it and joins them. The generation's ctx has already ended.
 	closeAndWait()
 }
