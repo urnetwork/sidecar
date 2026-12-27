@@ -25,6 +25,7 @@ const (
 	SidecarRefusalRefused = "refused"
 )
 
+// The gate names a refusal by the reasons above on every build that has them.
 func init() {
 	sidecarRefusalIdOf = SidecarRefusalIdOf
 }

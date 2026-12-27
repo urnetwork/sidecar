@@ -166,7 +166,9 @@ func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
 	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
 	document, base := []byte(`{"grants":[]}`), &ConfigHeadTip{Version: 7, Chain: [sha256.Size]byte{1}}
 	confirm := func(document []byte, base *ConfigHeadTip, digest byte) error {
-		asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{digest})
+		asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{digest}, func() []*ApprovalLine {
+			return aclPolicyFacts(nil, document, nil)
+		})
 		if !asked {
 			t.Error("nobody was asked")
 		}
@@ -195,7 +197,10 @@ func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
 		t.Errorf("a browser without the key: %v", err)
 	}
 	world.core.SetHarnessSavePresence(nil)
-	if asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{2}); asked || err != nil {
+	if asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{2}, func() []*ApprovalLine {
+		t.Error("an app made the lines of a sheet")
+		return nil
+	}); asked || err != nil {
 		t.Errorf("in an app: asked %t, %v", asked, err)
 	}
 }
@@ -241,12 +246,12 @@ func TestTlsBlockSaveIsThePlanThatWasAsked(t *testing.T) {
 		shown, now *TlsBlockSavePlan
 		same       bool
 	}{
-		"the same document":                  {document("a", 1), document("a", 1), true},
-		"another document":                   {document("a", 1), document("b", 1), false},
-		"a name stands for somebody else":    {document("a", 1), document("a", 2), false},
-		"the same record":                    {record("a"), record("a"), true},
-		"another record":                     {record("a"), record("b"), false},
-		"a first document came with its own": {record("a"), document("a", 1), false},
+		"the same document":                  {shown: document("a", 1), now: document("a", 1), same: true},
+		"another document":                   {shown: document("a", 1), now: document("b", 1), same: false},
+		"a name stands for somebody else":    {shown: document("a", 1), now: document("a", 2), same: false},
+		"the same record":                    {shown: record("a"), now: record("a"), same: true},
+		"another record":                     {shown: record("a"), now: record("b"), same: false},
+		"a first document came with its own": {shown: record("a"), now: document("a", 1), same: false},
 	} {
 		saver.asked = nil
 		next := []*TlsBlockSavePlan{plans.shown, plans.now}

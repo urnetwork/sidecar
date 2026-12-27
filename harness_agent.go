@@ -257,7 +257,8 @@ type harnessAgent struct {
 	settled bool
 	// the running run was stopped: a person's text is refused until it has ended, and endRun starts nothing
 	stopping bool
-	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt
+	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt, after
+	// a restart of the process too (harness_cut_off.go)
 	stopped bool
 	// the process ended under its last prompt, and no other ran since (harness_cut_off.go)
 	cutOff bool
@@ -1334,6 +1335,10 @@ func (self *harnessAgent) endRun() {
 			self.harness.log.Warningf("[harness]an agent did not resume in the foreground: %v", err)
 		}
 	}
+	if input == nil && stoppedPause == nil && self.hearsInbox() {
+		// what its person wrote to it as the run ended
+		self.harness.inbox.startTurn(self)
+	}
 }
 
 // Queues text for after the current turn, as trusted as the person's. A turn hook writes this way too, so the text
@@ -1515,10 +1520,30 @@ func (self *harnessAgent) stop(person bool) {
 func (self *harnessAgent) stopLaunched() {
 	person := self.wasStoppedByPerson()
 	self.stopWork(person)
+	self.noteStopped()
 	for _, agent := range self.harness.launchedBy(self) {
 		agent.stop(person)
 		agent.stopWork(person)
+		agent.noteStopped()
 	}
+}
+
+// Keeps that the agent was stopped, since nothing starts it now but a prompt, a restart of the process neither.
+func (self *harnessAgent) noteStopped() {
+	self.harness.openRunStopped(self)
+	self.noteIdle()
+}
+
+// Has the status say how an idle agent stands, one that was stopped as stopped. A running one says so as it settles.
+func (self *harnessAgent) noteIdle() {
+	if self.Running() {
+		return
+	}
+	self.hooks(func(hook HarnessTurnHook) {
+		if settledHook, ok := hook.(harnessRunSettledHook); ok {
+			settledHook.runSettled(self)
+		}
+	})
 }
 
 // Stops the agent's jobs and its parked calls, and takes back what it still asks approval for: what a parked call, a
@@ -1884,6 +1909,9 @@ type harnessInput struct {
 	origin    *HarnessOrigin
 	// the program that this prompt is of, nil for none that isn't recorded yet
 	program *ProgramPromptStart
+	// Told once the journal has the text, which came to the agent's inbox from its person (harness_inbox.go). Nil for
+	// every other.
+	delivered func()
 }
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.

@@ -70,6 +70,12 @@ var (
 	testFetchEnclaveExitAddr = netip.MustParseAddr("198.51.100.7")
 )
 
+// What a provider's network answers inside, its metadata service first: no internet, whatever the enclave's mode.
+var testFetchEnclaveInside = []string{
+	"169.254.169.254", "168.63.129.16", "0.0.0.1", "10.1.2.3", "100.100.100.200", "127.0.0.1", "172.16.0.1", "192.0.0.192", "192.0.0.9",
+	"192.168.0.1", "198.18.0.1", "224.0.0.1", "240.0.0.1", "::ffff:169.254.169.254", "fd00:ec2::254", "fe80::1", "64:ff9b::a9fe:a9fe",
+}
+
 // The world an enclave's fetch leaves into: one site on the loopback, the exits and the direct stack that reach it,
 // and every dial each made.
 type testFetchEnclaveWorld struct {
@@ -94,6 +100,10 @@ func newTestFetchEnclaveWorld(t *testing.T) *testFetchEnclaveWorld {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	site := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if inside, ok := strings.CutPrefix(request.URL.Path, "/to/"); ok {
+			http.Redirect(writer, request, "http://"+inside+"/latest/meta-data/", http.StatusFound)
+			return
+		}
 		if request.URL.Path != "/" {
 			http.NotFound(writer, request)
 			return
@@ -324,9 +334,13 @@ func testFetchEnclavePolicyRoute() *ComputeRoutePolicy {
 func testFetchEnclaveSessionChecks(t *testing.T, mode WebFetchEnclaveMode, session FetchSession) {
 	t.Helper()
 	ctx := context.Background()
-	for _, host := range []string{"10.1.2.3", "100.88.0.9", "192.168.50.20", "198.51.100.130", "169.254.169.254", "::ffff:10.1.2.3"} {
+	for _, host := range append([]string{"100.88.0.9", "192.168.50.20", "198.51.100.130", "::ffff:10.1.2.3"}, testFetchEnclaveInside...) {
 		if _, err := session.Resolve(ctx, host); SidecarEgressCodeOf(err) != SidecarEgressCodeAddressRefused {
 			t.Errorf("%s: %s answered: %v", mode, host, err)
+		}
+		// and where a name's answer was held on to
+		if _, err := session.DialPinned(ctx, "page.example", 80, []netip.Addr{netip.MustParseAddr(host)}); SidecarEgressCodeOf(err) != SidecarEgressCodeAddressRefused {
+			t.Errorf("%s: %s dialed: %v", mode, host, err)
 		}
 	}
 	if _, err := session.Resolve(ctx, "files.home-net.root.example"); SidecarEgressCodeOf(err) != SidecarEgressCodeNameRefused {
@@ -409,16 +423,26 @@ func TestWebFetchEnclaveEgressMode(t *testing.T) {
 		!slices.Contains(world.dialed(), "direct "+netip.AddrPortFrom(testFetchEnclaveSiteAddr, 80).String()) {
 		t.Errorf("direct's page %v, dials %v", err, world.dialed())
 	}
-	// a private address is refused before a dial, in every mode
-	dialCount := len(world.dialed())
+	// what is inside a provider's network is refused before a dial, in every mode, asked for or redirected to
 	for _, mode := range []WebFetchEnclaveMode{WebFetchEnclaveModeAuto, WebFetchEnclaveModeExits, WebFetchEnclaveModeDirect} {
 		enclave.set(&WebFetchEnclaveRoute{Mode: mode, Exit: "sidecar:enclave-exit"}, nil)
-		if _, err := world.fetch("http://10.1.2.3/", testFetchEnclavePolicyRoute()); FetchCodeOf(err) != string(SidecarEgressCodeAddressRefused) {
-			t.Errorf("%s: a private address: %v", mode, err)
+		dialCount := len(world.dialed())
+		if _, err := world.fetch("http://169.254.169.254/latest/meta-data/", testFetchEnclavePolicyRoute()); FetchCodeOf(err) != string(SidecarEgressCodeAddressRefused) {
+			t.Errorf("%s: the metadata service: %v", mode, err)
 		}
-	}
-	if dials := world.dialed(); len(dials) != dialCount {
-		t.Errorf("a refused fetch dialed: %v", dials[dialCount:])
+		if dials := world.dialed(); len(dials) != dialCount {
+			t.Errorf("%s: a refused fetch dialed: %v", mode, dials[dialCount:])
+		}
+		for _, inside := range []string{"169.254.169.254", "168.63.129.16", "10.1.2.3"} {
+			if _, err := world.fetch(pageUrl+"to/"+inside, testFetchEnclavePolicyRoute()); FetchCodeOf(err) != string(SidecarEgressCodeAddressRefused) {
+				t.Errorf("%s: a redirect to %s: %v", mode, inside, err)
+			}
+		}
+		for _, dial := range world.dialed()[dialCount:] {
+			if !strings.HasSuffix(dial, " "+netip.AddrPortFrom(testFetchEnclaveSiteAddr, 80).String()) {
+				t.Errorf("%s: a redirect dialed %s", mode, dial)
+			}
+		}
 	}
 }
 

@@ -63,7 +63,7 @@ func (self *Sidecar) rememberAlternate(ctx context.Context, model, name string) 
 	if err != nil {
 		return err
 	}
-	saving := &harnessSaving{save: HarnessSaveModels, content: content}
+	saving := &harnessSaving{save: HarnessSaveModels, content: content, facts: inferModelsFacts(change)}
 	_, err = self.SetModelsKey(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), func(key *HarnessModelsKey) error {
 		previous := key.Alternates[model]
 		if err := checked(key); err != nil {

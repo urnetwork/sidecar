@@ -672,6 +672,13 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, choice *De
 		self.retryCloudRevoke(ctx, cloud, plan.Presence)
 		return revocation, nil
 	}
+	if plan.Loses != nil && self.asksInBrowser() {
+		// a page's word is no proof that the person was shown what is lost: they confirm the sheet that says it, or nothing
+		act.keyed = true
+		if !self.saysFilesLost(act.statements) {
+			return nil, &DeviceRevokeError{Code: DeviceRevokeCodeCancelled}
+		}
+	}
 	// the act's own reading of the log decides the check, whatever the plan said
 	if _, covered, err := act.CountersignedBytes(); err != nil {
 		return nil, err

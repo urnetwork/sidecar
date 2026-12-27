@@ -4,9 +4,9 @@ package cli
 
 import (
 	"encoding/json"
+	"runtime"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -90,10 +90,9 @@ func TestDaemonSearchDropsTheIndexFilesAnEraseNames(t *testing.T) {
 	for slices.ContainsFunc(slotKeyed(), func(file sidecar.SearchCacheFile) bool {
 		return file.SlotId == target.SlotId && file.KeyIndex == target.KeyIndex
 	}) {
-		select {
-		case <-world.ctx.Done():
+		if world.ctx.Err() != nil {
 			t.Fatal("the index file under the destroyed key stays in the daemon's cache")
-		case <-time.After(10 * time.Millisecond):
 		}
+		runtime.Gosched()
 	}
 }

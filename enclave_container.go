@@ -1065,9 +1065,11 @@ func (self *EnclaveContainer) kill(supervisor EnclaveContainerProcess, superviso
 	<-supervisorDone
 }
 
-// Removes the veth's rules, logging a failure: the veth is gone with the container, so its rules match nothing.
+// Removes the veth's rules, logging a failure: the veth is gone with the container, so its rules match nothing. A stop
+// may have used its caller's time up by then, and a rewrite that ends there fails the firewall for every later start, so
+// this one is bounded by the firewall alone.
 func (self *EnclaveContainer) withdraw(ctx context.Context) {
-	if err := self.firewall.WithdrawContainer(ctx, self.plan.Network); err != nil {
+	if err := self.firewall.WithdrawContainer(context.WithoutCancel(ctx), self.plan.Network); err != nil {
 		self.log.Warningf("[enclave]the %s container's veth rules stay: %s", self.plan.MachineName, err)
 	}
 }

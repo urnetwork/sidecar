@@ -451,7 +451,7 @@ func urPersonSaidNo(err error) bool {
 var urApproveReasonWords = map[sidecar.PersonUnlockReason]string{
 	sidecar.ApprovalsUnlockGone:      "the request waits no more",
 	sidecar.ApprovalsUnlockNotOwn:    "it is not a request of this computer's own",
-	sidecar.ApprovalsUnlockNotSingle: "it allows more than one act, or lasts: approve it on another device or with a presence key",
+	sidecar.ApprovalsUnlockNotSingle: "it lasts or allows more than one act, and this computer's unlock approves that only where you started it yourself: do it yourself, or approve it on another device or with a presence key",
 	sidecar.ApprovalsUnlockPolicy:    "your network's policy takes no approval by this computer's unlock: approve it on another device",
 	sidecar.ApprovalsUnlockUnshown:   "this computer can't show the whole request",
 	sidecar.PersonUnlockChanged:      "the request changed after it was shown: read it again",

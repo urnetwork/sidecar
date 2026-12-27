@@ -11,6 +11,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -62,6 +63,42 @@ func (self *testSales) stored(networkId sidecar.Id) *computeSalesAnswer {
 	return answer
 }
 
+// Waits until done, which nothing says by itself: the broker writes its answers on goroutines of its own.
+func (self *testSales) await(what string, done func() bool) {
+	self.t.Helper()
+	deadline := time.After(30 * time.Second)
+	for !done() {
+		select {
+		case <-deadline:
+			self.t.Fatalf("never came: %s", what)
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
+// Waits until done, moving the clock on by step each time somebody waits for just that.
+func (self *testSales) pass(step time.Duration, what string, done func() bool) {
+	self.t.Helper()
+	self.await(what, func() bool {
+		if done() {
+			return true
+		}
+		next := self.clock.Now().Add(step)
+		if slices.ContainsFunc(self.clock.PendingTimers(), next.Equal) {
+			self.clock.Advance(step)
+		}
+		return false
+	})
+}
+
+// Whether the broker answered for networkId at asked or later.
+func (self *testSales) answeredSince(networkId sidecar.Id, asked time.Time) bool {
+	self.t.Helper()
+	answer := self.stored(networkId)
+	return answer != nil && asked.UnixMilli() <= answer.AtMs
+}
+
 // Moves the clock past the last answer and question, asks for networkId and waits for the broker's answer: the
 // services that say yes, in name order.
 func (self *testSales) ask(networkId sidecar.Id) []string {
@@ -71,20 +108,8 @@ func (self *testSales) ask(networkId sidecar.Id) []string {
 	if err := computeSalesAnswers.ask(self.t.Context(), self.redis, networkId); err != nil {
 		self.t.Fatal(err)
 	}
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if answer := self.stored(networkId); answer != nil && asked.UnixMilli() <= answer.AtMs {
-			names := []string{}
-			for name := range answer.UntilMs {
-				names = append(names, name)
-			}
-			slices.Sort(names)
-			return names
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	self.t.Fatal("the broker answered no question")
-	return nil
+	self.await("the broker's answer", func() bool { return self.answeredSince(networkId, asked) })
+	return slices.Sorted(maps.Keys(self.stored(networkId).UntilMs))
 }
 
 // Fails unless the services named say yes for the fixture's network, and a payment and a page agree.
@@ -200,43 +225,81 @@ func TestComputeSalesOpenWithNoCredit(t *testing.T) {
 // network by the same calls, closed while the gate names its networks and open by itself once it stands open for all.
 // Where a new network's rules would be on our servers, nobody can say, so it is closed.
 func TestComputeSalesNetworkNotMadeYet(t *testing.T) {
-	world, sales := newTestDirectSales(t)
 	newNetworkId := sidecar.Id(controller.ComputeSalesNewNetworkId)
-	aclGate := newTestCommunityGate()
-	sales.engine.deps.AuthState = NewComputeAuthStateWithOwners(aclGate, &testComputeRevocations{}, newTestCommunityOwners(),
-		func(ctx context.Context, networkId sidecar.Id, communityOwner *sidecar.Id) ComputeAuthAnswer {
-			t.Errorf("the tier of a network nobody has was read")
-			return ComputeAuthUnknown
-		}, sales.clock)
-	requireNew := func(label string, want bool) {
-		t.Helper()
-		opens := make(chan bool, 1)
-		sales.clock.Advance(computeSalesAnswers.settings.ShowMaxAge)
-		go func() { opens <- controller.ComputeSalesOpenForNew(sales.env, t.Context()) }()
-		for {
-			select {
-			case open := <-opens:
-				if open != want {
-					t.Fatalf("%s: open %t, want %t; the broker's reasons: %v", label, open, want, sales.reasons())
-				}
-				return
-			case <-time.After(5 * time.Millisecond):
-				sales.clock.Advance(computeSalesAnswers.settings.PollInterval)
+	type state struct {
+		label string
+		// takes a world of the state before into this one
+		begin func(world *testDirectWorld, sales *testSales, aclGate *testCommunityGate)
+		// whether the broker can say
+		answers bool
+		open    bool
+	}
+	onServers := &state{label: "rules that would be on our servers", begin: func(*testDirectWorld, *testSales, *testCommunityGate) {}}
+	named := &state{label: "a gate that names its networks", answers: true, begin: func(world *testDirectWorld, sales *testSales, aclGate *testCommunityGate) {
+		aclGate.markLocal(newNetworkId)
+	}}
+	openToAll := &state{label: "a gate open for all", answers: true, open: true, begin: func(world *testDirectWorld, sales *testSales, aclGate *testCommunityGate) {
+		aclGate.markLocal(newNetworkId)
+		sales.gates.OpenService(sidecar.ServiceGateCompute)
+	}}
+	noPolicy := &state{label: "no policy", answers: true, begin: func(world *testDirectWorld, sales *testSales, aclGate *testCommunityGate) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.policyOn = false
+	}}
+	// a world for each change: what the broker still reads of the state before the last one would answer for this one
+	for _, change := range [][]*state{{onServers, named}, {named, openToAll}, {openToAll, noPolicy}} {
+		world, sales := newTestDirectSales(t)
+		aclGate := newTestCommunityGate()
+		sales.engine.deps.AuthState = NewComputeAuthStateWithOwners(aclGate, &testComputeRevocations{}, newTestCommunityOwners(),
+			func(ctx context.Context, networkId sidecar.Id, communityOwner *sidecar.Id) ComputeAuthAnswer {
+				t.Errorf("the tier of a network nobody has was read")
+				return ComputeAuthUnknown
+			}, sales.clock)
+		for _, state := range change {
+			state.begin(world, sales, aclGate)
+			sales.requireNew(state.label, state.answers, state.open)
+			if !state.answers {
+				sales.pass(computeSalesAnswers.settings.StatePollInterval, "the broker gives the question up", func() bool {
+					return slices.Contains(sales.reasons(), "a seller's question got no answer: state")
+				})
 			}
 		}
+		if holds, _, _ := world.ledger.state(); len(holds) != 0 {
+			t.Fatal("the question held credit")
+		}
 	}
-	requireNew("rules that would be on our servers", false)
-	aclGate.markLocal(newNetworkId)
-	requireNew("a gate that names its networks", false)
-	sales.gates.OpenService(sidecar.ServiceGateCompute)
-	requireNew("a gate open for all", true)
-	world.stateLock.Lock()
-	world.policyOn = false
-	world.stateLock.Unlock()
-	requireNew("no policy", false)
-	if holds, _, _ := world.ledger.state(); len(holds) != 0 {
-		t.Fatal("the question held credit")
+}
+
+// Moves the clock past every answer and question and fails unless a payment that makes its network finds sales open or
+// not, on the broker's own answer where it can give one.
+func (self *testSales) requireNew(label string, answers bool, open bool) {
+	self.t.Helper()
+	self.clock.Advance(computeSalesAnswers.settings.ShowMaxAge)
+	since := self.clock.Now()
+	// it says so again after each interval, and the time that passed may have begun before the first one did
+	self.pass(self.engine.sales.settings.AnsweringInterval, "a broker says that it answers", func() bool {
+		_, answering, err := self.redis.Get(self.t.Context(), ComputeSalesAnsweringRedisKey())
+		return err == nil && answering
+	})
+	opens := make(chan bool, 1)
+	go func() { opens <- controller.ComputeSalesOpenForNew(self.env, self.t.Context()) }()
+	if answers {
+		self.await(label+": the broker's answer", func() bool {
+			return self.answeredSince(sidecar.Id(controller.ComputeSalesNewNetworkId), since)
+		})
 	}
+	self.pass(computeSalesAnswers.settings.PollInterval, label+": the seller's word", func() bool {
+		select {
+		case found := <-opens:
+			if found != open {
+				self.t.Fatalf("%s: open %t, want %t; the broker's reasons: %v", label, found, open, self.reasons())
+			}
+			return true
+		default:
+			return false
+		}
+	})
 }
 
 // The search of a network that accepted its clause opens sales alone; its rules, its clause, the policy's line, the
@@ -348,16 +411,8 @@ func TestComputeSalesWaitsForTheBroker(t *testing.T) {
 	}
 	asked := sales.clock.Now()
 	opened := ask(sales.networkId)
-	if err := sales.clock.AwaitDeadline(t.Context(), asked.Add(settings.PollInterval)); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(30 * time.Second)
-	for sales.stored(sales.networkId) == nil {
-		if deadline.Before(time.Now()) {
-			t.Fatal("the broker did not answer")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+	awaitComputeTimerAt(t, t.Context(), sales.clock, asked.Add(settings.PollInterval))
+	sales.await("the broker's answer", func() bool { return sales.stored(sales.networkId) != nil })
 	sales.clock.Advance(settings.PollInterval)
 	if !<-opened {
 		t.Fatal("the seller did not take the broker's answer")
@@ -365,20 +420,19 @@ func TestComputeSalesWaitsForTheBroker(t *testing.T) {
 
 	// a network whose state never loads: no answer comes, and the seller stops waiting
 	unknown := ask(testComputeId("network-unloaded"))
-	for {
+	sales.pass(settings.PollInterval, "the seller stops waiting", func() bool {
 		select {
 		case open := <-unknown:
 			if open {
 				t.Fatal("a network nobody knows was sold credit")
 			}
-			if sales.stored(testComputeId("network-unloaded")) != nil {
-				t.Fatal("the broker answered for a network whose rules it had not read")
-			}
-			return
+			return true
 		default:
-			sales.clock.Advance(settings.PollInterval)
-			time.Sleep(time.Millisecond)
+			return false
 		}
+	})
+	if sales.stored(testComputeId("network-unloaded")) != nil {
+		t.Fatal("the broker answered for a network whose rules it had not read")
 	}
 }
 
@@ -460,8 +514,9 @@ func TestComputeSalesCost(t *testing.T) {
 func TestComputeSalesOneReadForANetwork(t *testing.T) {
 	world, sales := newTestDirectSales(t)
 	second := newComputeFixture(t, &computeFixtureOptions{sharedWith: world.fixture, catalogStore: world.catalog})
-	second.engine.startSales()
 	sales.require("a priced model", ComputeSalesInference)
+	// it has no model of its own to sell, so it hears of no question before the answer stands
+	second.engine.startSales()
 	answered := sales.stored(sales.networkId).AtMs
 	for _, engine := range []*ComputeEngine{world.fixture.engine, second.engine} {
 		engine.sales.answer(sales.networkId)
@@ -476,15 +531,14 @@ func TestComputeSalesOneReadForANetwork(t *testing.T) {
 		defer close(done)
 		world.fixture.engine.sales.answer(sales.networkId)
 	}()
-	for waiting := true; waiting; {
+	sales.pass(computeSalesAnswers.settings.StatePollInterval, "the read gives up", func() bool {
 		select {
 		case <-done:
-			waiting = false
+			return true
 		default:
-			sales.clock.Advance(100 * time.Millisecond)
-			time.Sleep(time.Millisecond)
+			return false
 		}
-	}
+	})
 	if stood := sales.stored(sales.networkId); stood == nil || stood.AtMs != answered {
 		t.Fatal("a read that could not tell replaced the answer that stood")
 	}

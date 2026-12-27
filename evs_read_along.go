@@ -20,6 +20,7 @@ const (
 	evsAlongMaxRangeCount = 32
 )
 
+// Whose records are remembered: one path of one ref.
 type evsAlongKey struct {
 	repoId Id
 	refId  Id

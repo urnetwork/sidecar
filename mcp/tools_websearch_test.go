@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -240,6 +241,21 @@ func TestMcpWebSearchTermsRequired(t *testing.T) {
 		t.Fatalf("the refusal %v", refused)
 	}
 	for _, want := range []string{"terms_required:", "an Owner or an Admin", "ur compute terms accept", "Nothing was sent"} {
+		if !strings.Contains(refused.Error(), want) {
+			t.Errorf("the refusal lacks %q: %v", want, refused)
+		}
+	}
+}
+
+// A device that our service shows no terms answers that searches don't work from it, and not to try again: no word of a
+// service that can't be reached.
+func TestMcpWebSearchDeviceRefused(t *testing.T) {
+	refused := mcpWebSearchError(&sidecar.WebSearchError{Code: sidecar.WebSearchCodeDeviceRefused})
+	var answer *McpError
+	if refused != errMcpWebSearchDevice || !errors.As(refused, &answer) || answer.Code != McpCodeRefused || answer.Retryable {
+		t.Fatalf("the refusal %+v", refused)
+	}
+	for _, want := range []string{"device_refused:", "doesn't work from this device", "Nothing was sent", "Don't try again here"} {
 		if !strings.Contains(refused.Error(), want) {
 			t.Errorf("the refusal lacks %q: %v", want, refused)
 		}

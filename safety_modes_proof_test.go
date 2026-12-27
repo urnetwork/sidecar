@@ -265,15 +265,15 @@ func TestABrowsersOtherSavesKeepWhatThePersonSet(t *testing.T) {
 		gone     uint64
 		isOn     bool
 	}{
-		{name: "on in an app", versions: []version{{false, testApprovalsOn}, {true, testApprovalsOn}, {true, testApprovalsOn}}, isOn: true},
-		{name: "on by the passkey", versions: []version{{false, testApprovalsAsk}, {true, proven}, {true, testApprovalsOn}, {true, testApprovalsOn}}, isOn: true},
-		{name: "on by the passkey, then an app's save", versions: []version{{true, proven}, {false, testApprovalsOn}, {true, testApprovalsOn}}, isOn: true},
-		{name: "taken back in between", versions: []version{{false, testApprovalsOn}, {false, testApprovalsAskAgain}, {true, testApprovalsOn}}},
-		{name: "taken back in the browser", versions: []version{{false, testApprovalsOn}, {true, testApprovalsAskAgain}, {true, testApprovalsOn}}},
-		{name: "the explanation taken back", versions: []version{{false, testApprovalsOn}, {true, testApprovalsAsk}, {true, testApprovalsOn}}},
-		{name: "removed in between", versions: []version{{false, testApprovalsOn}, {true, removed}, {true, testApprovalsOn}}},
-		{name: "never on", versions: []version{{true, testApprovalsOn}, {true, testApprovalsOn}}},
-		{name: "the app's version gone", versions: []version{{false, testApprovalsOn}, {true, testApprovalsOn}}, gone: 1},
+		{name: "on in an app", versions: []version{{inBrowser: false, data: testApprovalsOn}, {inBrowser: true, data: testApprovalsOn}, {inBrowser: true, data: testApprovalsOn}}, isOn: true},
+		{name: "on by the passkey", versions: []version{{inBrowser: false, data: testApprovalsAsk}, {inBrowser: true, data: proven}, {inBrowser: true, data: testApprovalsOn}, {inBrowser: true, data: testApprovalsOn}}, isOn: true},
+		{name: "on by the passkey, then an app's save", versions: []version{{inBrowser: true, data: proven}, {inBrowser: false, data: testApprovalsOn}, {inBrowser: true, data: testApprovalsOn}}, isOn: true},
+		{name: "taken back in between", versions: []version{{inBrowser: false, data: testApprovalsOn}, {inBrowser: false, data: testApprovalsAskAgain}, {inBrowser: true, data: testApprovalsOn}}},
+		{name: "taken back in the browser", versions: []version{{inBrowser: false, data: testApprovalsOn}, {inBrowser: true, data: testApprovalsAskAgain}, {inBrowser: true, data: testApprovalsOn}}},
+		{name: "the explanation taken back", versions: []version{{inBrowser: false, data: testApprovalsOn}, {inBrowser: true, data: testApprovalsAsk}, {inBrowser: true, data: testApprovalsOn}}},
+		{name: "removed in between", versions: []version{{inBrowser: false, data: testApprovalsOn}, {inBrowser: true, data: removed}, {inBrowser: true, data: testApprovalsOn}}},
+		{name: "never on", versions: []version{{inBrowser: true, data: testApprovalsOn}, {inBrowser: true, data: testApprovalsOn}}},
+		{name: "the app's version gone", versions: []version{{inBrowser: false, data: testApprovalsOn}, {inBrowser: true, data: testApprovalsOn}}, gone: 1},
 	} {
 		world := newTestApprovalProofWorld(t, person)
 		if test.gone != 0 {

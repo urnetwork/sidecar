@@ -75,6 +75,7 @@ var (
 const (
 	WebSearchCodeSearchOff          = "search_off"
 	WebSearchCodeTermsRequired      = "terms_required"
+	WebSearchCodeDeviceRefused      = "device_refused"
 	WebSearchCodeInsufficientQuota  = "insufficient_quota"
 	WebSearchCodeRateLimited        = "rate_limited"
 	WebSearchCodePayeeRefused       = "payee_refused"

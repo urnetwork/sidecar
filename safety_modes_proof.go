@@ -83,7 +83,7 @@ func (self *Sidecar) proveSafetyApprovals(ctx context.Context, vaultId Id, base 
 	proof := &safetyApprovalProof{
 		Version: safetyApprovalProofVersion, Base: base, Disclosure: disclosure, TimeMillis: self.clock.Now().UnixMilli(),
 	}
-	evidence, err := self.askHarnessSavePresence(ctx, &HarnessSaveStep{Save: HarnessSaveApprovals}, safetyApprovalProofPurpose,
+	evidence, err := self.askHarnessSavePresence(ctx, &HarnessSaveStep{Save: HarnessSaveApprovals, Facts: approvalsOnFacts()}, safetyApprovalProofPurpose,
 		func(nonce harnessSaveNonce, networkId, memberId, sidecarId Id) []byte {
 			proof.Nonce = nonce[:]
 			return proof.body(networkId, memberId, vaultId, sidecarId)

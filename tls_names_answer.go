@@ -28,12 +28,14 @@ import (
 // Params that do not decode. The text names nothing they held.
 var errTlsNamesParams = errors.New("the params do not decode")
 
+// One of the methods above, with what answers it.
 type tlsNamesMethod struct {
 	name string
 	// params are the call's own, none for an empty object
 	answer func(ctx context.Context, sidecar *Sidecar, params json.RawMessage) (any, error)
 }
 
+// The names this computer gives, ErrTlsComponentAbsent where it can give none.
 func (self *Sidecar) givenNames() (*tlsNames, error) {
 	component := self.tlsComponent()
 	if component == nil || component.given == nil {
@@ -55,6 +57,7 @@ func decodeTlsNamesParams(content json.RawMessage, params any) error {
 	return nil
 }
 
+// A method that reads its params as P and hands them to answer with the names of this computer.
 func newTlsNamesMethod[P any](name string, answer func(ctx context.Context, names *tlsNames, params *P) (any, error)) *tlsNamesMethod {
 	return &tlsNamesMethod{name: name, answer: func(ctx context.Context, sidecar *Sidecar, content json.RawMessage) (any, error) {
 		params := new(P)
@@ -69,6 +72,7 @@ func newTlsNamesMethod[P any](name string, answer func(ctx context.Context, name
 	}}
 }
 
+// The six methods of the file's comment, alike for whoever asks.
 func tlsNamesMethods() []*tlsNamesMethod {
 	return []*tlsNamesMethod{
 		newTlsNamesMethod(TlsMethodNames, func(ctx context.Context, names *tlsNames, params *TlsNamesParams) (any, error) {
@@ -171,6 +175,7 @@ func (self *Sidecar) answerNames(ctx context.Context, call *HarnessNamesCall) (*
 	return &HarnessNamesReply{Answer: answer}, nil
 }
 
+// The word a person's other device gets for err, which never tells it more than that.
 func harnessNamesRefusal(err error) string {
 	switch {
 	case errors.Is(err, ErrTlsComponentAbsent):

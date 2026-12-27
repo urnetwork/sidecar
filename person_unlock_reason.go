@@ -86,7 +86,8 @@ const (
 	ApprovalsUnlockGone PersonUnlockReason = "gone"
 	// Not a request of this computer's own, or one that asks another person.
 	ApprovalsUnlockNotOwn PersonUnlockReason = "not_own"
-	// Its action lasts, or covers more than one act: another device approves it, or a presence key.
+	// Its action lasts or covers more than one act, and the person didn't start it at this computer, or nobody can tell
+	// (owner decision 1472): another device approves it, or a presence key, or the person does it themselves.
 	ApprovalsUnlockNotSingle PersonUnlockReason = "not_single"
 	// The network's policy takes no approval by the computer's unlock for it.
 	ApprovalsUnlockPolicy PersonUnlockReason = "policy"

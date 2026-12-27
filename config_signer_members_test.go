@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Whose signatures a statement and an activation rest on, which api asks of nobody it suspended (config_signer_members.go;
 // DESIGN §7.10); and what a team of three at two signatures can still sign as its admins go (owner decision 1446).
 

@@ -244,6 +244,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
 			if err == nil {
+				call.noteUse(action.Outcome)
 				self.emitGateDecisions(action.Outcome, announcedIds)
 			} else if self.emitApprovalGateRefusals(err, announcedIds) {
 				err = fmt.Errorf("%w: %w", ErrHarnessApprovalRefused, err)

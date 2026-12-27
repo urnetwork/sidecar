@@ -115,6 +115,11 @@ type ProgramShareSettings struct {
 	// How long the effect waits for the share's entries to land: 30 seconds. Past it the entries stay in the writer's
 	// journal, signed, for its pump to push, and Lookup finds the version either way. Non-positive waits not at all.
 	LandTimeout time.Duration
+	// How often a review is made again after its network's rules, or this Sidecar's own state, moved under it, and how long
+	// it waits before each: 10 times, 100 milliseconds. A device reads the rules anew at its start, so a person who opens the
+	// sheet right then would read that nothing can be shared. Zero makes none again.
+	ReviewAgainCount    int
+	ReviewAgainInterval time.Duration
 }
 
 // The defaults, the only place one is set.
@@ -123,6 +128,9 @@ func DefaultProgramShareSettings() *ProgramShareSettings {
 		IdByteCount:    16,
 		ReviewMaxCount: 8,
 		LandTimeout:    30 * time.Second,
+
+		ReviewAgainCount:    10,
+		ReviewAgainInterval: 100 * time.Millisecond,
 	}
 }
 
@@ -602,6 +610,22 @@ func (self *ProgramShares) allowed() (protocol.ProgramsShareMode, error) {
 // Reviews args' program for a share: the person's act, confirmed in the app's UI or on /dev/tty (see the file header).
 // The sheet is held for its Share until it expires; nothing is written.
 func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, confirmed bool) (*ProgramShareReview, error) {
+	for again := 0; ; again += 1 {
+		review, err := self.review(ctx, args, confirmed)
+		if again >= self.settings.ReviewAgainCount || !errors.Is(err, errProgramExportUnavailable) {
+			return review, err
+		}
+		// it held nothing and showed nothing, and each reads and checks everything anew
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(self.settings.ReviewAgainInterval):
+		}
+	}
+}
+
+// One Review.
+func (self *ProgramShares) review(ctx context.Context, args *ProgramShareArgs, confirmed bool) (*ProgramShareReview, error) {
 	if !confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}

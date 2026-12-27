@@ -73,6 +73,15 @@ func (self *testPhoneIsland) settings() *sidecar.SidecarSettings {
 	return settings
 }
 
+// Moves clock on by step and lets what runs beside work a moment, which says nothing when it next waits on that clock.
+func testPassStep(ctx context.Context, clock *sidecartest.FakeClock, step time.Duration) {
+	clock.Advance(step)
+	select {
+	case <-ctx.Done():
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
 // Lets time pass five times as fast as a person's clock, for the waits between a component's tries, until the function it
 // answers is called. The store's limits run on it too: any faster, and a loaded disk's requests end before their answer.
 func (self *testPhoneIsland) passTime() (stop func()) {
@@ -86,11 +95,7 @@ func passTestTime(ctx context.Context, net *sidecartest.Net) (stop func()) {
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
-			net.Clock().Advance(100 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-			case <-time.After(20 * time.Millisecond):
-			}
+			testPassStep(ctx, net.Clock(), 100*time.Millisecond)
 		}
 	}()
 	return func() {

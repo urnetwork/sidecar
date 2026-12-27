@@ -59,7 +59,7 @@ func gitHostDialError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	for _, known := range []error{ErrGitHostPort, ErrGitHostOwnOff} {
+	for _, known := range []error{ErrGitHostPort, ErrGitHostOwnOff, ErrGitHostOwnNever} {
 		if errors.Is(err, known) {
 			return known
 		}

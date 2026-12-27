@@ -318,6 +318,33 @@ func (self *EnclaveClient) Create(ctx context.Context, request *protocol.Enclave
 // Starts must invoke the distinct route for this id. Kind 19 and the
 // independent personal/keeper forms cannot be mixed.
 func (self *EnclaveClient) launchRoom(ctx context.Context, request *protocol.EnclaveCreateRequest, idempotencyKey string, start bool) (*protocol.EnclaveView, error) {
+	launch, err := self.roomLaunch(ctx, request, idempotencyKey, start)
+	if err != nil {
+		return nil, err
+	}
+	return self.askRoom(ctx, launch)
+}
+
+// A create or start whose request is checked and written, and which nobody was asked for yet.
+type enclaveRoomLaunch struct {
+	enclaveId      Id
+	path           string
+	idempotencyKey string
+	body           []byte
+}
+
+// Asks the broker for launch's room. A *ComputeServiceError is the broker's own no; after any other error it may still
+// take the request.
+func (self *EnclaveClient) askRoom(ctx context.Context, launch *enclaveRoomLaunch) (*protocol.EnclaveView, error) {
+	answer, err := self.send(ctx, enclaveCreateRoute, http.MethodPost, launch.path, nil, launch.idempotencyKey, launch.body, 0)
+	if err != nil {
+		return nil, err
+	}
+	return parseEnclaveView(launch.enclaveId, answer)
+}
+
+// The request of launchRoom, refused where this device can tell that it would be, with nothing sent.
+func (self *EnclaveClient) roomLaunch(ctx context.Context, request *protocol.EnclaveCreateRequest, idempotencyKey string, start bool) (*enclaveRoomLaunch, error) {
 	if request == nil || idempotencyKey == "" || !enclaveNoUnknownFields(request) {
 		return nil, ErrComputeServiceRequest
 	}
@@ -363,11 +390,7 @@ func (self *EnclaveClient) launchRoom(ctx context.Context, request *protocol.Enc
 			return nil, ErrComputeServiceRequest
 		}
 	}
-	answer, err := self.send(ctx, enclaveCreateRoute, http.MethodPost, path, nil, idempotencyKey, body, 0)
-	if err != nil {
-		return nil, err
-	}
-	return parseEnclaveView(enclaveId, answer)
+	return &enclaveRoomLaunch{enclaveId: enclaveId, path: path, idempotencyKey: idempotencyKey, body: body}, nil
 }
 
 // The compute service client, or why there is none.

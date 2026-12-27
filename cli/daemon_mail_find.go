@@ -22,6 +22,8 @@ type urMailFindParams struct {
 type urMailFindReply struct {
 	Hits    []*sidecar.MailFindHit `json:"hits"`
 	Limited bool                   `json:"limited,omitempty"`
+	// What of the mail wasn't searched, absent where all of it was, or where nothing more is known than Limited.
+	LeftOut *sidecar.SearchLeftOut `json:"left_out,omitempty"`
 	// The receiver is away: only what this device kept was searched.
 	Kept bool `json:"kept,omitempty"`
 }
@@ -42,7 +44,7 @@ func urMailFindMethods(screen func(ctx context.Context, call *sidecar.DaemonCall
 			if err != nil {
 				return nil, err
 			}
-			return &urMailFindReply{Hits: append([]*sidecar.MailFindHit{}, result.Hits...), Limited: result.Limited, Kept: result.Kept}, nil
+			return &urMailFindReply{Hits: append([]*sidecar.MailFindHit{}, result.Hits...), Limited: result.Limited, LeftOut: result.LeftOut, Kept: result.Kept}, nil
 		},
 	}}
 }

@@ -267,6 +267,8 @@ type goAppsParts struct {
 	// a run of its own in the run store
 	newRun     func(ctx context.Context, agentId Id) (*HarnessRun, error)
 	thisDevice func() (Id, string, error)
+	// the devices' names, which their owners chose; nil where none is known
+	deviceNames func() map[Id]string
 	// the person's other devices that could run one
 	places func(ctx context.Context) ([]*GoAppPlace, error)
 	// decides another device's request to publish as this person, where it is exactly the one expected. False where none
@@ -859,9 +861,11 @@ func (self *GoApps) SetDayBudget(ctx context.Context, key string, nanoUsd int64)
 	if nanoUsd < 0 {
 		return goAppRefusal(GoAppRefusedFailed, "a budget is not less than nothing", nil)
 	}
-	confirm := self.parts.confirmSave(goAppBudgetSaving(key, nanoUsd))
+	saving := goAppBudgetSaving(key, nanoUsd)
+	confirm := self.parts.confirmSave(saving)
 	if _, err := self.changeRecord(ctx, key, func(record *goAppRecord) error {
 		if record.DayBudgetNanoUsd < nanoUsd {
+			saving.facts = goAppBudgetFacts(record.Name, nanoUsd)
 			if err := confirm(ctx); err != nil {
 				return err
 			}
@@ -911,6 +915,7 @@ func newGoAppsSidecarParts(sidecar *Sidecar, settings *GoAppSettings) *goAppsPar
 			}
 			return identity.SidecarId, sidecar.deviceNames()[identity.SidecarId], nil
 		},
+		deviceNames:    sidecar.deviceNames,
 		places:         sidecar.goAppPlaces,
 		approvePublish: sidecar.approveGoAppPublish,
 		confirmSave:    sidecar.confirmGoAppSave,

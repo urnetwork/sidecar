@@ -184,6 +184,8 @@ func TestDaemonConnectionRefusalCodes(t *testing.T) {
 		{err: ErrConnectionLabelTaken, code: DaemonConnectionCodeLabelTaken},
 		{err: ErrConnectionService, code: DaemonConnectionCodeNoService},
 		{err: ErrConnectDeclined, code: DaemonConnectionCodeDeclined},
+		{err: ConnectRefusalText("access_denied", 0, nil, "", false), code: DaemonConnectionCodeDeclined},
+		{err: connectionReplaceEnded(ErrConnectDeclined), code: DaemonConnectionCodeDeclined},
 		{err: ErrConnectFlowExpired, code: DaemonConnectionCodeExpired},
 		{err: ErrConnectRedirect, code: DaemonConnectionCodeRedirect},
 		{err: ErrConnectionRefused, code: DaemonConnectionCodeRefused},
@@ -209,6 +211,15 @@ func TestDaemonConnectionRefusalCodes(t *testing.T) {
 	}
 	if reply := NewDaemonConnectionRefusalReply(errors.New("a fault that is no refusal")); reply != nil {
 		t.Fatalf("a fault answered a refusal: %+v", reply)
+	}
+	// whatever stopped a sign-in after the old ones ended, their end is told
+	for cause, code := range map[error]string{ErrConnectDeclined: DaemonConnectionCodeDeclined, errors.New("a fault"): DaemonConnectionCodeUnavailable} {
+		if reply := NewDaemonConnectionRefusalReply(connectionReplaceEnded(cause)); reply == nil || !reply.OldEnded || reply.Refusal.Code != code {
+			t.Fatalf("%v after the old sign-ins ended: %+v", cause, reply)
+		}
+	}
+	if reply := NewDaemonConnectionRefusalReply(ErrConnectionNotRevoked); reply == nil || reply.OldEnded {
+		t.Fatalf("an old sign-in that was not ended: %+v", reply)
 	}
 }
 

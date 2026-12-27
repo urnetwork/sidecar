@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A Google Cloud making that was cut off after any of its acts (cloud_cut_off_test.go has the wizard's part): what it had
 // made goes by name alone, on the device that began it and on any other that signs in to the stack's own project.

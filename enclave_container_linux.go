@@ -457,6 +457,7 @@ var enclaveContainerStarter = sync.OnceValue(func() chan<- func() {
 	return starts
 })
 
+// Runs start on that thread and answers its error.
 func enclaveContainerOnStarter(start func() error) error {
 	ends := make(chan error, 1)
 	enclaveContainerStarter() <- func() { ends <- start() }

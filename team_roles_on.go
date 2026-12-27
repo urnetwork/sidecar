@@ -89,8 +89,9 @@ func (self *Sidecar) TurnTeamRolesOn(ctx context.Context, digest string, origin 
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
+	var plan *SidecarRolesOnPlan
 	shown := func() (on bool, err error) {
-		plan, err := self.PlanTeamRolesOn(ctx)
+		plan, err = self.PlanTeamRolesOn(ctx)
 		if err == nil && !plan.On && plan.Digest != digest {
 			err = ErrSidecarApprovalChanged
 		}
@@ -99,7 +100,13 @@ func (self *Sidecar) TurnTeamRolesOn(ctx context.Context, digest string, origin 
 	if on, err := shown(); on || err != nil {
 		return err
 	}
-	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveTeamRoles, content: []byte(teamRolesOnDomain + "/" + digest)})
+	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveTeamRoles, content: []byte(teamRolesOnDomain + "/" + digest),
+		facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+			self.networkFact(facts.part(HarnessSaveWordOwnRolesOn, "the Team's own roles count, for good"))
+			if len(plan.DeviceIds) != 0 {
+				facts.devices(HarnessSaveFactPauses, self.deviceNames(), plan.DeviceIds...)
+			}
+		})})
 	if err != nil {
 		return err
 	}

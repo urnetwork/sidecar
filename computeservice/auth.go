@@ -66,17 +66,30 @@ const (
 	ComputeAuthFeatureListeners ComputeAuthFeatures = 4
 	// Capability bit 3 and the enclave predicates (§11.4).
 	ComputeAuthFeatureEnclaves ComputeAuthFeatures = 8
+	// The tag ids an Owner or Admin may admit under where a network has no policy document.
+	ComputeAuthFeatureImplicitTagOwners ComputeAuthFeatures = 16
+	// The default policies' mail rules.
+	ComputeAuthFeatureMailRules ComputeAuthFeatures = 32
+	// A network's own roles and the rights they give.
+	ComputeAuthFeatureTeamRoles ComputeAuthFeatures = 64
 )
 
-// The features this release of the broker implements, an identifier set and no tunable: compute_policy, which the
-// broker enforces, and agent_repos, listeners and enclaves, whose entries its verified state takes through the root's
-// log reader, which registers each. enclaves is here since the root registers it (QD-1890) and a network's first head
-// turns on every feature its creating release implements (QD-1672), so leaving it out would hold every new network's
-// compute: an agents' enclave's own calls stay refused by name (the guard's bit-3 step) until ENC's routes and BAL's
-// reading of an incarnation's spend land, and the enclave routes answer not_built (computeRouteUnbuilt). server's
-// compute gate states the same set (CACL-M11-03's per-gate bits).
+// The features this release of the broker implements, an identifier set and no tunable. It is every one the root
+// registers: a network's first head turns on every feature its creating release implements (QD-1672), so one left out
+// holds every new network's compute, 503 upgrade_required. compute_policy the broker enforces. The entries of the others
+// its verified state takes through the root's log reader. What the broker reads of them:
+//
+//	enclaves             an agents' enclave's own calls stay refused by name (the guard's bit-3 step) until ENC's routes
+//	                     and BAL's reading of an incarnation's spend land, and the enclave routes answer not_built
+//	                     (computeRouteUnbuilt)
+//	implicit_tag_owners  nothing: it decides who may admit a tagged device, which the log reader judges
+//	mail_rules           nothing: no route here is a mailbox's
+//	team_roles           nothing: a caller's Role is the built-in one, so a right that an own role gives allows no more
+//	                     here (enclaveManager)
+//
+// server's compute gate states the same set (CACL-M11-03's per-gate bits).
 const ComputeFeaturesImplemented = ComputeAuthFeatureAgentRepos | ComputeAuthFeatureComputePolicy | ComputeAuthFeatureListeners |
-	ComputeAuthFeatureEnclaves
+	ComputeAuthFeatureEnclaves | ComputeAuthFeatureImplicitTagOwners | ComputeAuthFeatureMailRules | ComputeAuthFeatureTeamRoles
 
 // Who a request is, from the token and the newest verified state. Immutable once the guard has it.
 type ComputeCaller struct {

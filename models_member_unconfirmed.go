@@ -713,7 +713,7 @@ func (self *Sidecar) ConfirmMemberSettings(ctx context.Context, args *MemberHarn
 		return nil, err
 	}
 	// models run again on the answer, so a browser always asks for the person's key
-	read, err := store.Update(ctx, args.of(&harnessSaving{save: HarnessSaveSettings, content: content}), change)
+	read, err := store.Update(ctx, args.of(&harnessSaving{save: HarnessSaveSettings, content: content, facts: memberSettingsFacts(answers)}), change)
 	if err != nil {
 		return nil, err
 	}

@@ -38,11 +38,11 @@ func TestGroupRevokeEffectsTryAFailedRunAgain(t *testing.T) {
 		err      error
 		ran      []uint64
 	}{
-		{"the first removal", 7, unreachable, []uint64{7}},
-		{"another device of the same removal", 7, unreachable, []uint64{7, 7}},
-		{"an older removal", 5, nil, []uint64{7, 7, 7}},
-		{"the same removal, once it went well", 7, nil, []uint64{7, 7, 7}},
-		{"a later removal", 9, nil, []uint64{7, 7, 7, 9}},
+		{name: "the first removal", position: 7, err: unreachable, ran: []uint64{7}},
+		{name: "another device of the same removal", position: 7, err: unreachable, ran: []uint64{7, 7}},
+		{name: "an older removal", position: 5, err: nil, ran: []uint64{7, 7, 7}},
+		{name: "the same removal, once it went well", position: 7, err: nil, ran: []uint64{7, 7, 7}},
+		{name: "a later removal", position: 9, err: nil, ran: []uint64{7, 7, 7, 9}},
 	} {
 		if err := effects.CommitRevocation(ctx, NewId(), &bridge.AuthPin{Version: step.position}); !errors.Is(err, step.err) {
 			t.Fatalf("%s: %v, want %v", step.name, err, step.err)

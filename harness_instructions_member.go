@@ -76,7 +76,8 @@ func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHar
 	if err != nil {
 		return err
 	}
-	saving := &harnessSaving{save: HarnessSaveInstructions, content: []byte(text)}
+	saving := &harnessSaving{save: HarnessSaveInstructions, content: []byte(text),
+		facts: harnessSaveFact(func(facts *harnessSaveFacts) { facts.agent("").whole(HarnessSaveFactInstructions, text) })}
 	return self.saveHarnessPreferences(ctx, vaultId, saving, harnessInstructionsAt(change, self.settings.ClockOrReal().Now()))
 }
 
@@ -96,7 +97,9 @@ func (self *Sidecar) SetHarnessParallelDefaults(ctx context.Context, args *Membe
 	saving := &harnessSaving{save: HarnessSaveParallel, content: content, needed: func(read *MemberHarnessConfigRead) bool {
 		current, err := harnessParallelDefaultsFromConfig(read)
 		return err != nil || next.raises(*current)
-	}}
+	}, facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+		facts.agent("").name(HarnessSaveFactHedge, string(next.Hedge)).name(ApprovalLineWhenBusy, string(next.WhenBusy))
+	})}
 	return self.saveHarnessPreferences(ctx, vaultId, saving, change)
 }
 
@@ -116,7 +119,9 @@ func (self *Sidecar) SetHarnessDeadlineDefaults(ctx context.Context, args *Membe
 	saving := &harnessSaving{save: HarnessSaveDeadline, content: content, needed: func(read *MemberHarnessConfigRead) bool {
 		current, err := harnessDeadlineDefaultsFromConfig(read)
 		return err != nil || next.raises(*current)
-	}}
+	}, facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+		facts.agent("").minutes(HarnessSaveFactMinutes, next.DefaultMinutes).minutes(HarnessSaveFactMinutesAsked, next.ProposalCapMinutes)
+	})}
 	return self.saveHarnessPreferences(ctx, vaultId, saving, change)
 }
 

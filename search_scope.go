@@ -215,5 +215,15 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedUnbuilt})
 		}
 	}
+	for index := range excluded {
+		excluded[index].Mail = slices.ContainsFunc(ordered, func(repo *SearchScopeRepo) bool {
+			return repo.RepoId == excluded[index].RepoId && repo.mail()
+		})
+	}
 	return scoped, excluded
+}
+
+// Whether the repo is a mailbox or a group inbox.
+func (self *SearchScopeRepo) mail() bool {
+	return self.GroupInbox || self.Kind == protocol.RepoKind_REPO_KIND_MAILBOX
 }

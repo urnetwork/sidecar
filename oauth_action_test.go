@@ -123,10 +123,12 @@ func TestServiceWriteEffectDoneOnce(t *testing.T) {
 	// the same call again finds its use's outcome recorded, its effect not run
 	env := calls.world.Env()
 	env.Authorize = func(ctx context.Context, request *sidecar.HarnessAuthorizeRequest) (*sidecar.SidecarOutcome, error) {
-		return calls.world.Gate.Outcomes()[0], nil
+		recorded := *calls.world.Gate.Outcomes()[0]
+		recorded.RecordedTime = time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+		return &recorded, nil
 	}
 	kept, err := calls.world.Component.Call(testConnectContext(t), env, []byte(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"x"}}`))
-	if err != nil || kept.Text != `{"status":201,"id":"note-1","sent_before":true}` {
+	if err != nil || kept.Text != `{"status":201,"id":"note-1","sent_before":true,"sent_time":"2026-12-26T15:04:05Z"}` {
 		t.Fatalf("a spent use's call: %+v %v", kept, err)
 	}
 	if taken := calls.api.taken(); len(taken) != 1 {

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
 // What the device's daemon lists, in its order.
@@ -121,5 +122,79 @@ func TestDaemonReplacesWhatALostDeviceHeld(t *testing.T) {
 	lifecycle.Step(ctx)
 	if offers, err := lifecycle.Replace().LinkOffers(ctx); err != nil || len(offers) != 0 {
 		t.Fatalf("offered again after the person's word: %+v %v", offers, err)
+	}
+}
+
+// Where the person declines on the page, the answer says that the old sign-ins ended, as the page's own message said
+// before; the offer stays. A service of the person's own that names no way to end a
+// sign-in is listed as one that keeps it, and nothing says that the old one ended.
+func TestDaemonReplaceTellsThatTheOldSignInsEnded(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	ctx := testConnectContext(t)
+	google := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	definition, err := connect.discoverOwn(connect.strict, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition.Revocation, definition.Issuer.Endpoints.Revocation = &sidecar.ServiceRevocation{Kind: sidecar.ServiceRevocationNone}, ""
+	made, err := connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, OwnDefinition: definition, Features: []string{"access"}, Label: "own"},
+		connect.strict, &computetest.FakeOauthConsent{User: testConnectUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := made.Entry.RepoId
+	lost := connect.world.Device(nil)
+	connect.share(google, desktop, lost)
+	connect.share(own, desktop, lost)
+	lifecycle := desktop.Lifecycle()
+	daemon := desktop.Daemon(t)
+	client := daemon.Dial(sidecar.DaemonModeControl, "")
+	lifecycle.Step(ctx)
+	connect.world.Revoke(lost, &sidecar.ConnectRevokeArgsForTest{KeepEntries: true})
+	lifecycle.Step(ctx)
+	keepsOld := map[sidecar.Id]bool{}
+	for _, view := range testDaemonReplaces(t, client) {
+		if view.Page != "" || !view.Here {
+			t.Fatalf("listed as %+v", view)
+		}
+		keepsOld[view.RepoId] = view.KeepsOld
+	}
+	if len(keepsOld) != 2 || keepsOld[google] || !keepsOld[own] {
+		t.Fatalf("which services keep the old sign-in: %v", keepsOld)
+	}
+
+	// the person leaves the page without signing in
+	left := func(issuer *computetest.FakeOauthIssuer, params *sidecar.DaemonConnectionConnectParams, wantEnded bool) {
+		t.Helper()
+		asked := startTestDaemonConnect(t, daemon.Dial(sidecar.DaemonModeControl, ""), params, true)
+		page := asked.page()
+		redirect, err := issuer.SignIn(ctx, page.Url, &computetest.FakeOauthConsent{Refusal: &computetest.FakeOauthRefusal{Error: "access_denied"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := issuer.Deliver(ctx, redirect); err != nil {
+			t.Fatal(err)
+		}
+		end := asked.end()
+		reply := &sidecar.DaemonConnectionRefusalReply{}
+		if end.err != nil || json.Unmarshal(end.raw, reply) != nil || reply.Refusal == nil || reply.Refusal.Code != sidecar.DaemonConnectionCodeDeclined ||
+			page.OldEnded != wantEnded || reply.OldEnded != wantEnded {
+			t.Fatalf("the page says that the old ones ended %t, and the end %s %v", page.OldEnded, end.raw, end.err)
+		}
+	}
+	member := connect.world.Member
+	googleToken, ownToken := testConnectCurrentToken(t, connect.google, 0), testConnectCurrentToken(t, connect.strict, 0)
+	left(connect.google, testGoogleConnectParams(member), false)
+	if testGrant(t, connect.google, googleToken).Ended {
+		t.Fatal("another sign-in ended the old one")
+	}
+	left(connect.google, &sidecar.DaemonConnectionConnectParams{Purpose: sidecar.ConnectPurposeReplace, ExpectedMemberId: &member, RepoId: &google}, true)
+	left(connect.strict, &sidecar.DaemonConnectionConnectParams{Purpose: sidecar.ConnectPurposeReplace, ExpectedMemberId: &member, RepoId: &own}, false)
+	if !testGrant(t, connect.google, googleToken).Ended || testGrant(t, connect.strict, ownToken).Ended {
+		t.Fatal("what ended is not what was told")
+	}
+	if views := testDaemonReplaces(t, client); len(views) != 2 {
+		t.Fatalf("%d are listed after nobody signed in again", len(views))
 	}
 }

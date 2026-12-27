@@ -47,6 +47,7 @@ func mcpAttachedAuthorize(ctx context.Context, call *McpCall, request *sidecar.H
 	if err := authorizer.Authorize(ctx, action, nil); err != nil {
 		return nil, err
 	}
+	call.noteUse(action.Outcome)
 	return action.Outcome, nil
 }
 

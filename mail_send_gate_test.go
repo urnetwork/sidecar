@@ -152,6 +152,35 @@ func TestMailSubmitSendOutsideWaitsOnTheGate(t *testing.T) {
 	}
 }
 
+// The same draft once more, answered from the gate's record: the answer says when it was sent, and so does the daemon's
+// reply; the send itself says nothing of the kind.
+func TestMailSubmitSendSaysWhenItWasSentBefore(t *testing.T) {
+	ctx := t.Context()
+	world, parts, _ := newMailSendTestWorld(t)
+	draft := testMailSubmitDraft()
+	first, err := world.client.SubmitSend(ctx, draft)
+	if err != nil || first.SendId == (Id{}) || !first.SentBefore.IsZero() || newDaemonMailSendReply(first).SentBeforeMillis != 0 {
+		t.Fatalf("the send %+v: %v", first, err)
+	}
+	at := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	func() {
+		world.gate.stateLock.Lock()
+		defer world.gate.stateLock.Unlock()
+		canonical := string(world.gate.actions[len(world.gate.actions)-1].Canonical)
+		recorded := *world.gate.outcomes[canonical]
+		recorded.RecordedTime = at
+		world.gate.outcomes[canonical] = &recorded
+	}()
+	deposits := len(parts.snapshot())
+	again, err := world.client.SubmitSend(ctx, draft)
+	if err != nil || again.SendId != first.SendId || !again.SentBefore.Equal(at) || len(parts.snapshot()) != deposits {
+		t.Fatalf("the same draft again %+v, %d deposits: %v", again, len(parts.snapshot())-deposits, err)
+	}
+	if reply := newDaemonMailSendReply(again); reply.SentBeforeMillis != at.UnixMilli() {
+		t.Errorf("the daemon's reply %+v", reply)
+	}
+}
+
 // What may already have been done reaches the gate with the action, so that only a person who is told of it lets the send go.
 func TestMailSubmitSendHandsTheGateAnEarlierSend(t *testing.T) {
 	world, _, _ := newMailSendTestWorld(t)
@@ -281,6 +310,25 @@ func TestMailSubmitSendKeepsNoSuccessRefForAFailedDelivery(t *testing.T) {
 	}
 	if _, err := world.client.SubmitSend(ctx, draft); !errors.Is(err, ErrMailSendUncertain) {
 		t.Fatalf("replayed unsuccessful send: %v", err)
+	}
+
+	// a mail program's own message that reached nobody is not told as sent either, or the program drops it
+	raw := []byte("From: " + testMailSendFrom + "\r\nTo: someone@outside.example\r\nMessage-ID: <client-2@laptop.example>\r\nSubject: Plans\r\n\r\nDinner at eight.\r\n")
+	submission := &MailSubmitArgs{Message: raw, Recipients: []string{"someone@outside.example"}}
+	if first, err := world.client.SubmitMessage(ctx, submission); err != nil || len(first.Recipients) != 1 || first.Recipients[0].Outcome != MailSendInternetRefused {
+		t.Fatalf("a submission with its recipient refused %+v: %v", first, err)
+	}
+	if again, err := world.client.SubmitMessage(ctx, submission); !errors.Is(err, ErrMailSendUncertain) {
+		t.Fatalf("the submission again %+v: %v", again, err)
+	}
+}
+
+// Gives every outcome gate recorded the time at, as the approval's ledger does.
+func testMailSendRecordTime(gate *mailConfigTestGate, at time.Time) {
+	gate.stateLock.Lock()
+	defer gate.stateLock.Unlock()
+	for _, outcome := range gate.outcomes {
+		outcome.RecordedTime = at
 	}
 }
 

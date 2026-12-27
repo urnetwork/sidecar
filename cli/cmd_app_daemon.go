@@ -69,6 +69,8 @@ type urAppDaemonAnswer struct {
 type urAppDaemon struct {
 	cli        *urCli
 	appVersion string
+	// started at sign-in, by the switch and not by the app
+	atSignIn bool
 }
 
 func runUrAppDaemon(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -83,6 +85,7 @@ func runUrAppDaemon(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	}
 	if background, _ := options.Bool("background"); background {
 		daemon.appVersion = sidecar.Version
+		daemon.atSignIn = true
 		command = daemon.background
 	}
 	answer, err := command(ctx)
@@ -200,6 +203,10 @@ func (self *urAppDaemon) start(ctx context.Context) (*urAppDaemonAnswer, error) 
 // program of a running one.
 func (self *urAppDaemon) spawn() error {
 	args := []string{"--instance", self.cli.instance, "--auto-spawned"}
+	if !self.atSignIn {
+		// such a one the app may end to erase what is left here (app_daemon_left.go)
+		args = append(args, "--app-started")
+	}
 	program, copied, err := self.copyProgram()
 	if err != nil {
 		return err
