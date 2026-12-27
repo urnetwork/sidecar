@@ -1223,6 +1223,18 @@ func (self *ApprovalInbox) Status(approvalId Id) (*ApprovalStatus, error) {
 	return approvalStatusOf(state, request, self.logCancelled(approvalId), self.args.Clock.Now()), nil
 }
 
+// Whether a use of the approval did what it was for.
+func (self *ApprovalInbox) usedDone(approvalId Id) (bool, error) {
+	state, err := self.args.Ledger.State(approvalId)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(state.Reserves, func(reserve *ApprovalReserve) bool {
+		outcome := state.Outcome(reserve.ActionId)
+		return outcome != nil && outcome.State == ApprovalOutcomeDone
+	}), nil
+}
+
 // The requester's router: §16.6's find-or-file, and each use's approval_use entry. One per approval state. Safe for
 // concurrent use.
 type ApprovalRouter struct {

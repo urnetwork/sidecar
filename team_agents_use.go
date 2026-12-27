@@ -107,7 +107,8 @@ func (self *teamAgents) askState(ctx context.Context, ref TeamAgentRef) (*Harnes
 	return row, err
 }
 
-// Gives a teammate's session a task. An error that isn't one of this file's may mean that it was taken.
+// Gives a teammate's session a task, once for each TaskId. ErrTeamAgentTaskUnsure where it may have been taken, also for a
+// second call with the same name.
 func (self *Sidecar) SendTeamAgentTask(ctx context.Context, args *TeamAgentTaskArgs) error {
 	if args == nil {
 		return ErrTeamAgentGone
@@ -129,8 +130,8 @@ func (self *Sidecar) SendTeamAgentTask(ctx context.Context, args *TeamAgentTaskA
 	}
 	if used, err := keeper.used(args.Ref); err != nil {
 		return err
-	} else if _, given := used.Tasks[args.TaskId.String()]; given {
-		return nil
+	} else if task, given := used.Tasks[args.TaskId.String()]; given {
+		return teamAgentTaskAgain(task)
 	}
 	row, err := keeper.askState(ctx, args.Ref)
 	if err != nil {
@@ -140,31 +141,43 @@ func (self *Sidecar) SendTeamAgentTask(ctx context.Context, args *TeamAgentTaskA
 		return ErrTeamAgentBusy
 	}
 	// the task's name is kept before the text leaves, so that nothing sends it again whatever comes of it
-	taken, now := false, clockOrReal(self.clock).Now()
+	before, given, now := teamAgentTask{}, false, clockOrReal(self.clock).Now()
 	if err := keeper.keep(args.Ref, func(used *teamAgentUsed) bool {
-		if _, taken = used.Tasks[args.TaskId.String()]; taken {
+		if before, given = used.Tasks[args.TaskId.String()]; given {
 			return false
 		}
-		for name, millis := range used.Tasks {
-			if time.UnixMilli(millis).Add(teamAgentTaskKept).Before(now) {
+		for name, task := range used.Tasks {
+			if time.UnixMilli(task.AtMillis).Add(teamAgentTaskKept).Before(now) {
 				delete(used.Tasks, name)
 			}
 		}
-		used.Tasks[args.TaskId.String()] = now.UnixMilli()
+		used.Tasks[args.TaskId.String()] = teamAgentTask{AtMillis: now.UnixMilli()}
 		return true
-	}); err != nil || taken {
+	}); err != nil {
 		return err
+	}
+	if given {
+		return teamAgentTaskAgain(before)
 	}
 	address := AgentAddress{MemberId: state.config.memberIdOf(args.Ref.DeviceId), Name: AgentName(row.Guest.Name), RepoId: row.Guest.Inbox}
 	if err := keeper.withLink(ctx, args.Ref.DeviceId, func(ctx context.Context, session *HarnessRemoteSession) error {
 		return session.ManageAddressedAgent(ctx, args.Ref.AgentId, row.Guest.Run, address, HarnessRpcPrompt, text)
 	}); err != nil {
-		return fmt.Errorf("the task may not have reached the session: %w", err)
+		return fmt.Errorf("%w: %w", ErrTeamAgentTaskUnsure, err)
 	}
 	return keeper.keep(args.Ref, func(used *teamAgentUsed) bool {
+		used.Tasks[args.TaskId.String()] = teamAgentTask{AtMillis: now.UnixMilli(), Taken: true}
 		used.Answer = &TeamAgentAnswer{State: TeamAgentAnswerWorking}
 		return true
 	})
+}
+
+// What a second call with one task's name is told: it is never sent twice.
+func teamAgentTaskAgain(task teamAgentTask) error {
+	if task.Taken {
+		return nil
+	}
+	return ErrTeamAgentTaskUnsure
 }
 
 // Stops what a teammate's session does for this person. What its own person does there goes on.

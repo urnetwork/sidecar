@@ -324,7 +324,7 @@ func TestSshRequestedOneAgentAnswer(t *testing.T) {
 	}
 	address := AgentAddress{MemberId: cards.member, Name: "fix", RepoId: registration.InboxRepoId}
 	runId := world.agent.Run().Id()
-	if err := session.ManageAddressedAgent(ctx, agentId, runId, address, HarnessRpcSteer, "check this"); err != nil {
+	if err := session.ManageAddressedAgent(ctx, agentId, runId, address, HarnessRpcSteer, "check\u200b this"); err != nil {
 		t.Fatal(err)
 	}
 	if len(world.agent.steering) != 1 {
