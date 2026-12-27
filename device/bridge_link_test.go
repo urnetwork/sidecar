@@ -750,8 +750,8 @@ func TestBridgeLinkCountIsNoCap(t *testing.T) {
 }
 
 // LinkMemoryMax bounds the links of a process that the system ends past a fixed size, busy ones too: one more is
-// refused, no other loses its link for it, and it opens once one has been idle.
-func TestBridgeLinkMemoryMaxRefusesOneMoreAndClosesNoBusyLink(t *testing.T) {
+// refused while all are in use, and then takes the place of the one quiet longest (owner decision 1625).
+func TestBridgeLinkMemoryMaxGivesTheQuietestLinksPlaceAndNoBusyOnes(t *testing.T) {
 	test := newLinkTest(t, func(settings *device.BridgeSettings) {
 		settings.LinkCountMax = 2
 		settings.LinkMemoryMax = 3
@@ -778,13 +778,14 @@ func TestBridgeLinkMemoryMaxRefusesOneMoreAndClosesNoBusyLink(t *testing.T) {
 		}
 	}
 
-	// the first carries nothing for a minute, the others go on
-	test.clock.Advance(61 * time.Second)
+	// the first is quiet for 8 s, the second for 6 s, and the third is in use
+	test.clock.Advance(2 * time.Second)
 	test.manager.RouteForTest(links[1])
+	test.clock.Advance(6 * time.Second)
 	test.manager.RouteForTest(links[2])
 	fourth := test.open(links[3])
 	if !clients[0].Closed() || clients[1].Closed() || clients[2].Closed() || fourth.Closed() {
-		t.Fatalf("closed: idle %v, busy %v and %v, new %v", clients[0].Closed(), clients[1].Closed(), clients[2].Closed(), fourth.Closed())
+		t.Fatalf("closed: quietest %v, quiet %v, busy %v, new %v", clients[0].Closed(), clients[1].Closed(), clients[2].Closed(), fourth.Closed())
 	}
 	if openCount, _ := test.manager.CountsForTest(); openCount != 3 {
 		t.Fatalf("%d links open, want 3", openCount)
