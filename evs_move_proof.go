@@ -1,3 +1,5 @@
+//go:build !sidecar_http && !ios_extension
+
 package sidecar
 
 // What a mover proves before a store gives up its copy of a repo to one of the network's own devices (the storage's way

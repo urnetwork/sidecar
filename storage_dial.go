@@ -52,9 +52,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The holder could not be reached: no listener, or no ACCEPT in time. The link redials on its own.
-var ErrStorageHolderOffline = errors.New("storage holder offline")
-
 // The host StorageServiceUrl names, the one a storage transport takes.
 const storageServiceHost = "evs-store.invalid"
 
