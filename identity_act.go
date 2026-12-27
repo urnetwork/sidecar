@@ -612,7 +612,7 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 	}
 	if !self.presence {
 		if err := askActUnlock(ctx); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
+			return nil, err
 		}
 	}
 	if hold, ok := ctx.Value(sidecarActHoldKey{}).(sidecarActHold); ok && hold != nil && self.evidence == nil {

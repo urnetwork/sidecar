@@ -6,14 +6,18 @@
 //	         OwnerConfirm and a pairing's admission. A no, a revocation and a dismissal ask nothing
 //	when     once the act is built and before anything is signed or answered to a remote-mode app, and only where the log
 //	         asks for no presence key: where it does, the key's answer is the person's yes, and nobody is asked twice
-//	again    what the yes was for is judged once more after the prompt, which can stand for minutes
+//	again    what the yes was for is judged once more after the prompt, which can stand for minutes. A request that is no
+//	         longer open says so, and not that the person refused (ErrSidecarActPresence)
 //
 // A phone and a page carry none: there the key or the passkey is what the person answers with. How a computer asks, and
 // what it does where it can't, is person_unlock_device.go's.
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // The device that a yes lets in.
 type sidecarLetIn struct {
@@ -50,7 +54,7 @@ func (self *Sidecar) letsInDevice(ctx context.Context, device sidecarLetIn, judg
 				return nil
 			}
 			if err := ask(asking, self, device); err != nil {
-				return err
+				return fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 			}
 			asked = true
 			return nil
@@ -64,7 +68,8 @@ func (self *Sidecar) letsInDevice(ctx context.Context, device sidecarLetIn, judg
 	})
 }
 
-// Asks what ctx carries for an act that is built and that the log asks no presence key for.
+// Asks what ctx carries for an act that is built and that the log asks no presence key for. ErrSidecarActPresence where the
+// person didn't unlock, else why the yes no longer stands.
 func askActUnlock(ctx context.Context) error {
 	if ask, ok := ctx.Value(sidecarActUnlockKey{}).(func() error); ok {
 		return ask()
