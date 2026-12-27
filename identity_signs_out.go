@@ -123,8 +123,11 @@ func (self *Sidecar) signsOut(ctx context.Context, authority SidecarAuthority, m
 	if len(workerIds) == 0 {
 		return nil
 	}
-	ownMemberId, own := self.OwnMemberId()
-	out := &SidecarSignsOut{Mine: own && ownMemberId == memberId}
+	out := &SidecarSignsOut{}
+	if identity := self.currentIdentity(); identity != nil {
+		own := authority.Admission(identity.SidecarId)
+		out.Mine = own != nil && own.Row.GetRevokedAt() == 0 && own.MemberId == memberId
+	}
 	names := map[Id]string{}
 	if out.Mine {
 		names = self.deviceNames()
