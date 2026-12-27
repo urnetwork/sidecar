@@ -76,6 +76,8 @@ type tlsPublishTestBackend struct {
 	priorStands  bool
 	// where set, the outcome an approved gate gives in place of done
 	outcomeState ApprovalOutcomeState
+	// where set, what the approved gate's effect comes to
+	effectErr error
 	// where set, what the certificate's order comes to
 	onCertificate func() error
 }
@@ -177,6 +179,10 @@ func (self *tlsPublishTestBackend) authorize(ctx context.Context, action *Sideca
 	}
 	if !self.approved {
 		return &ApprovalPendingError{ApprovalId: self.approvalId}
+	}
+	if self.effectErr != nil {
+		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: self.effectErr}
+		return nil
 	}
 	if self.outcomeState != "" {
 		action.Outcome = &SidecarOutcome{State: self.outcomeState}
