@@ -104,6 +104,8 @@ type testSearchSignerWorldOptions struct {
 	clock   *sidecartest.FakeClock
 	// leave the finality cursor unset (else it stands at block 0)
 	noCursor bool
+	// record no facilitator (else one that sends nothing, so an engine that makes an address for each search is open)
+	noFacilitator bool
 	// none of the world's settable screen: the signer's own, SearchScreen, over listSources (SRCH-M13-05)
 	noScreen bool
 	// the screen's lists; nil: the settings' over no egress, which never fetch
@@ -202,17 +204,22 @@ func newTestSearchSignerWorld(t testing.TB, options *testSearchSignerWorldOption
 			network, chainId, asset = options.network, options.chainId, options.asset
 		}
 		self.line = &sidecar.WebSearchPolicyLine{
-			Host:          "gateway.example",
-			Network:       network,
-			ChainId:       chainId,
-			Asset:         asset,
-			AssetName:     "USD Coin",
-			AssetVersion:  "2",
-			CeilingAmount: 15_000,
-			Payer:         self.payer,
-			SignerKey:     self.signerKey.PublicKey(),
+			Network:      network,
+			ChainId:      chainId,
+			Asset:        asset,
+			AssetName:    "USD Coin",
+			AssetVersion: "2",
+			Payer:        self.payer,
+			SignerKey:    self.signerKey.PublicKey(),
+			Engines: []*sidecar.WebSearchPolicyEngine{
+				{Engine: sidecar.WebSearchEngineBrave, Host: "brave.example", CeilingAmount: 7_500, Payees: []sidecar.WebSearchAddress{testSearchSignerAddress("brave payee")}},
+				{Engine: sidecar.WebSearchEngineParallel, Host: "gateway.example", CeilingAmount: 15_000},
+			},
 		}
 		self.setLine(self.line)
+		if !options.noFacilitator {
+			self.store.facilitatorTimes[testSearchSignerAddress("a facilitator that sends nothing")] = self.clock.Now()
+		}
 		if !options.noCursor {
 			self.store.cursors[searchSignerCursorFinalized] = &searchSignerPosition{blockTime: self.clock.Now().Add(-time.Hour)}
 		}
@@ -289,10 +296,18 @@ func testSearchSignerNonce(label string) []byte {
 	return testSearchSignerBytes("nonce "+label, 32)
 }
 
-// The device's seal of payTo and nonce for amount under the world's line: the bytes and the key its answer opens under.
+// The device's seal of payTo and nonce for amount on Parallel under the world's line: the bytes and the key its answer
+// opens under.
 func (self *testSearchSignerWorld) seal(payTo sidecar.WebSearchAddress, nonce []byte, amount uint64) ([]byte, *sidecar.WebSearchAnswerKey) {
 	self.t.Helper()
+	return self.sealOn(sidecar.WebSearchEngineParallel, payTo, nonce, amount)
+}
+
+// As seal, on engine.
+func (self *testSearchSignerWorld) sealOn(engine string, payTo sidecar.WebSearchAddress, nonce []byte, amount uint64) ([]byte, *sidecar.WebSearchAnswerKey) {
+	self.t.Helper()
 	sealed, key, err := sidecar.WebSearchSealPayee(self.line.SignerKey, &protocol.SearchPayee{PayTo: payTo[:], Nonce: nonce}, &sidecar.WebSearchSealBinding{
+		Engine:  engine,
 		Amount:  amount,
 		Asset:   self.line.Asset,
 		Network: self.line.Network,
@@ -303,9 +318,14 @@ func (self *testSearchSignerWorld) seal(payTo sidecar.WebSearchAddress, nonce []
 	return sealed, key
 }
 
-// One sign request for ticket at the minute now.
+// One sign request for ticket on Parallel at the minute now.
 func (self *testSearchSignerWorld) sign(ticket []byte, amount uint64, sealed []byte) (*protocol.SearchSignResponse, error) {
-	return self.signer.Sign(self.ctx, &protocol.SearchSignRequest{Ticket: ticket, Amount: amount, MinuteS: self.minuteS(), SealedPayee: sealed})
+	return self.signOn(sidecar.WebSearchEngineParallel, ticket, amount, sealed)
+}
+
+// As sign, on engine.
+func (self *testSearchSignerWorld) signOn(engine string, ticket []byte, amount uint64, sealed []byte) (*protocol.SearchSignResponse, error) {
+	return self.signer.Sign(self.ctx, &protocol.SearchSignRequest{Ticket: ticket, Amount: amount, MinuteS: self.minuteS(), SealedPayee: sealed, Engine: engine})
 }
 
 // A sign that must sign: the authorization, opened under key.

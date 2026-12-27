@@ -108,8 +108,8 @@ func (self *ComputePriceListSettings) Validate() error {
 	return nil
 }
 
-// The one web search provider a catalog version prices.
-const computePriceListSearchProvider = "parallel"
+// The web search engines a catalog version may price, the default first.
+var computePriceListSearchEngines = []string{"brave", "parallel"}
 
 // The whole of a share in basis points: a unit, not a limit.
 const computePriceListBasisPoints int64 = 10_000
@@ -135,8 +135,10 @@ type ComputePriceList struct {
 	EnclaveSellers []*ComputePriceListEnclave `json:"-"`
 	// The private models, by blended input, cheapest first.
 	Models []*ComputePriceListModel `json:"models"`
-	// A web search's price, in nano-USD; 0 where the catalog version lists no search.
+	// The most a web search costs whichever engine answers it, in nano-USD; 0 where the catalog version lists no search.
 	SearchNanoUsd int64 `json:"search_nano_usd"`
+	// Each engine's price of a search, the default engine first; empty with SearchNanoUsd 0.
+	Searches []*ComputePriceListSearch `json:"searches,omitempty"`
 	// The pill of a web search (DESIGN-COMPUTE §59), and the page's words and companies for the public answer beside
 	// the list; empty and nil where the signed policy has no page.
 	SearchTier   sidecar.ModelTier                `json:"search_tier,omitempty"`
@@ -236,6 +238,14 @@ type ComputePriceListModel struct {
 	CachedBilledMonthMs int64 `json:"cached_billed_month_ms"`
 }
 
+// One engine's price of a web search.
+type ComputePriceListSearch struct {
+	// brave or parallel.
+	Engine string `json:"engine"`
+	// In nano-USD.
+	NanoUsd int64 `json:"nano_usd"`
+}
+
 // One seller's offer of a shape, as the hour's read gave it.
 type ComputePriceListShapeOffer struct {
 	Provider string
@@ -250,8 +260,8 @@ type ComputePriceListShapeOffer struct {
 type ComputePriceListArgs struct {
 	// The catalog version, as the catalog route serves it.
 	Catalog *protocol.InferCatalogAnswer
-	// A web search's price in the same version, in nano-USD; 0 for none.
-	SearchNanoUsd int64
+	// Each engine's price of a web search in the same version, in nano-USD; empty for none.
+	SearchNanoUsd map[string]int64
 	// The verified sellers' offers of each shape, from the hour's reads.
 	Shapes []*ComputePriceListShapeOffer
 	// The bench's measured cache use of a model, in basis points, from the signed policy, with true; false where it
@@ -320,12 +330,17 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 		Enclaves:          ComputePriceListEnclaves(args.Shapes, ledger, settings),
 		EnclaveSellers:    computePriceListSellers(args.Shapes, ledger, settings),
 		Models:            computePriceListModels(args, settings),
-		SearchNanoUsd:     max(0, args.SearchNanoUsd),
 
 		Plans:                 plans,
 		Credits:               credits,
 		Paygo:                 paygo,
 		StorageGbMonthNanoUsd: ledger.StorageGbMonthNanoUsd,
+	}
+	for _, engine := range computePriceListSearchEngines {
+		if price := args.SearchNanoUsd[engine]; 0 < price {
+			list.Searches = append(list.Searches, &ComputePriceListSearch{Engine: engine, NanoUsd: price})
+			list.SearchNanoUsd = max(list.SearchNanoUsd, price)
+		}
 	}
 	if 0 < args.Catalog.GetPublishedMs() {
 		// the labs' prices are taken as of the version's publishing, so a version without that time draws no card
@@ -342,7 +357,12 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 	}
 	if args.Policy != nil {
 		list.PrivacyTiers = args.Policy.PublicModelTiers()
-		list.SearchTier = args.Policy.PublicModelTier("search:" + computePriceListSearchProvider)
+		for _, engine := range computePriceListSearchEngines {
+			if tier := args.Policy.PublicModelTier("search:" + engine); tier != "" {
+				list.SearchTier = tier
+				break
+			}
+		}
 		for _, row := range list.Models {
 			if list.PrivacyTiers != nil {
 				row.Tier = args.Policy.TeeModelTier(row.Provider, row.Model)
