@@ -127,7 +127,11 @@ var testMailMessageFields = map[string][]string{
 		"1 bytes secret", "2 VaultTotpAlgorithm algorithm", "3 uint32 digits", "4 uint32 period",
 	},
 	"VaultUsedAt":      {"1 string registrable_domain", "2 uint64 first", "3 uint64 last"},
-	"MailForward":      {"1 string address", "2 repeated string burners", "3 uint64 verified_time_ms"},
+	"MailForward": {
+		"1 string address", "2 repeated string burners", "3 uint64 verified_time_ms", "4 repeated string addresses",
+		"5 uint32 day", "6 uint32 day_count", "7 uint32 day_left_count", "8 repeated bytes recent",
+		"9 MailForwardPause pause", "10 uint64 pause_time_ms",
+	},
 	"MailReverseAlias": {"1 string original_sender", "2 string burner_address"},
 	// QD-1095's and QD-1094's answers
 	"MailBlockKey":          {"1 bytes key"},
