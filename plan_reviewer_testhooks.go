@@ -8,26 +8,20 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"io"
 	"net"
 	"net/http"
-	"net/url"
-	"strings"
 )
 
 // The shared loopback listener and its private TLS roots.
 type ReviewPlanIssuerForTest interface {
 	DialContext(context.Context, string, string) (net.Conn, error)
 	RootCAs() *x509.CertPool
-	RegistrationEndpoint() string
 }
 
 // Refuse any destination outside the two issuers and their fixture APIs,
 // including a redirect or another address in an otherwise signed policy.
 type planReviewFixtureExit struct {
 	provider string
-	register string
-	person   string
 	local    http.RoundTripper
 }
 
@@ -38,35 +32,15 @@ func (self *planReviewFixtureExit) RoundTrip(request *http.Request) (*http.Respo
 		(host != "auth."+self.provider+".plan.example" && host != "api."+self.provider+".plan.example") {
 		return nil, ErrPlanSigninRefused
 	}
-	// The fake browser client binds a registration to its synthetic person.
-	if self.provider == PlanIdChatGpt && request.URL.String() == self.register {
-		if request.Body == nil || request.Method != http.MethodPost {
-			return nil, ErrPlanSigninRefused
-		}
-		body, err := io.ReadAll(request.Body)
-		request.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		form, err := url.ParseQuery(string(body))
-		if err != nil || form.Has("person") || form.Get("client_name") != "Test Client" || form.Get("client_id") != "synthetic-browser-registration" {
-			return nil, ErrPlanSigninRefused
-		}
-		form.Set("person", self.person)
-		encoded := form.Encode()
-		request = request.Clone(request.Context())
-		request.Body = io.NopCloser(strings.NewReader(encoded))
-		request.ContentLength = int64(len(encoded))
-	}
 	return self.local.RoundTrip(request)
 }
 
 // Add the two signed fixture plans to a newly installed, test-owned router
 // before the first catalog read. No shared configuration or global changes.
-func (self *EnrolledDirectInferTest) ReviewPlansForTest(local ReviewPlanIssuerForTest, person string) (*PlanSignin, error) {
+func (self *EnrolledDirectInferTest) ReviewPlansForTest(local ReviewPlanIssuerForTest) (*PlanSignin, error) {
 	router, ok := self.Router.(*inferRouter)
 	device := self.device
-	if !ok || device == nil || local == nil || local.RootCAs() == nil || person == "" || local.RegistrationEndpoint() == "" ||
+	if !ok || device == nil || local == nil || local.RootCAs() == nil ||
 		router.remotePaths == nil || router.remotePaths.paths[InferCatalogKindPlan] != nil {
 		return nil, ErrPlanSigninRefused
 	}
@@ -90,7 +64,7 @@ func (self *EnrolledDirectInferTest) ReviewPlansForTest(local ReviewPlanIssuerFo
 		if ctx.Err() != nil || !planLoginIdKnown(id) || egress != ModelEgressDevice {
 			return nil, ErrPlanSigninRefused
 		}
-		return &http.Client{Transport: &planReviewFixtureExit{provider: id, local: transport, register: local.RegistrationEndpoint(), person: person}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+		return &http.Client{Transport: &planReviewFixtureExit{provider: id, local: transport}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 	}
 	client, err := device.ConnectionClient()
 	if err != nil {

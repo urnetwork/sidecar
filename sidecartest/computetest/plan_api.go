@@ -222,7 +222,7 @@ func (self *FakePlanApi) serveModels(w http.ResponseWriter) {
 
 // What the browser plan does not take of a Responses request, and the one namespace its functions stand in; both empty
 // for a request with no function that it takes.
-func fakePlanResponseFault(raw []byte) (string, string) {
+func FakePlanResponseFault(raw []byte) (string, string) {
 	members := map[string]json.RawMessage{}
 	if json.Unmarshal(raw, &members) != nil {
 		return "", "a request is an object"
@@ -288,7 +288,7 @@ func (self *FakePlanApi) serveResponses(w http.ResponseWriter, raw []byte, now t
 	namespace := ""
 	if self.issuer.kind == FakePlanChatGpt {
 		fault := ""
-		if namespace, fault = fakePlanResponseFault(raw); fault != "" {
+		if namespace, fault = FakePlanResponseFault(raw); fault != "" {
 			fakePlanApiError(w, http.StatusBadRequest, FakeOauthInvalidRequest, "computetest: "+fault)
 			return
 		}
