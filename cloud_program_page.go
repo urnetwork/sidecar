@@ -444,6 +444,20 @@ func (self *cloudProgramAdapter) Delete(ctx context.Context, stack *CloudStackRe
 	return self.do(ctx, cloudProgramDelete, &cloudProgramAsk{Stack: stack})
 }
 
+// See CloudStackEraser.
+func (self *cloudProgramAdapter) ErasePaid(ctx context.Context, stack *CloudStackResources) error {
+	return self.do(ctx, cloudProgramErasePaid, &cloudProgramAsk{Stack: stack})
+}
+
+// See CloudStackEraser.
+func (self *cloudProgramAdapter) EraseRest(ctx context.Context, stack *CloudStackResources, devices []CloudStackDevice) ([]CloudStackPart, error) {
+	answer, err := self.act(ctx, cloudProgramEraseRest, &cloudProgramAsk{Stack: stack, Devices: devices})
+	if err != nil {
+		return nil, err
+	}
+	return answer.Parts, nil
+}
+
 // Lets another device of the person act on the stack.
 func (self *cloudProgramAdapter) AddIdentity(ctx context.Context, stack *CloudStackResources, identity *CloudDeviceIdentity) error {
 	return self.do(ctx, cloudProgramAddIdentity, &cloudProgramAsk{Stack: stack, Identity: identity})

@@ -27,8 +27,8 @@ func newTestServiceListener(t *testing.T) *testServiceListener {
 	return &testServiceListener{Listener: listener, dial: dial}
 }
 
-// Begin is closed throughout the page build, even for a synthetic
-// desktop. Only the issuer's preexisting grant is input to the test.
+// The page's build signs in as the page alone, and only to a service that has a client for it. Only the issuer's preexisting
+// grant is input to the test.
 func TestServicePageSignInRefusal(t *testing.T) {
 	connect := newTestConnect(t, nil)
 	for _, platform := range []sidecar.DeviceSealPlatform{sidecar.DeviceSealPlatformPage, sidecar.DeviceSealPlatformDesktop} {
@@ -36,7 +36,8 @@ func TestServicePageSignInRefusal(t *testing.T) {
 		flow, err := device.Connector.Begin(testConnectContext(t), &sidecar.ConnectArgs{
 			Origin: sidecar.SidecarActConfirmed, ServiceId: "microsoft", Features: []string{"calendar"}, Label: "work",
 		})
-		if flow != nil || !errors.Is(err, sidecar.ErrConnectRefused) ||
+		if flow != nil || !errors.Is(err, map[sidecar.DeviceSealPlatform]error{
+			sidecar.DeviceSealPlatformPage: sidecar.ErrConnectionService, sidecar.DeviceSealPlatformDesktop: sidecar.ErrConnectRefused}[platform]) ||
 			len(connect.microsoft.Authorizations()) != 0 || len(connect.microsoft.Requests()) != 0 {
 			t.Fatal("the page attempted a new sign-in", platform, err)
 		}

@@ -57,6 +57,9 @@ func storageMigrationInventoried(migration *SidecarMigration) bool {
 
 // See the file header.
 func (self *storageMigrationRun) inventory(ctx context.Context) error {
+	if err := self.relistSource(ctx); err != nil {
+		return err
+	}
 	migration := self.migration
 	migration.ByteCount = 0
 	kept := make([]*SidecarMigrationRepo, 0, len(migration.Repos))
@@ -67,8 +70,15 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 			continue
 		}
 		objectCount, byteCount, err := storageMigrateCountObjects(ctx, self.source, repo.RepoId)
-		if !migration.Whole && storageMigrateUnkeyed(err) {
-			continue
+		if !migration.Whole && err != nil {
+			var out bool
+			if out, objectCount, byteCount, err = self.judgeUnlisted(ctx, repo, err); out {
+				continue
+			}
+			if err == nil && repo.Step == SidecarMigrationStepSkipped {
+				kept = append(kept, repo)
+				continue
+			}
 		}
 		if migration.Whole && err != nil {
 			empty := false
@@ -106,9 +116,9 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 	return nil
 }
 
-// Whether err is the source's word that a repo of a merge holds nothing there: it was created and never got its first
-// key, and never will, since its device joined the destination meanwhile and makes it again there; or it is still
-// arriving from the store that has all of it. Nothing of it can move, and the other repos do not wait for it.
+// Whether err is the source's word that a repo has no key there: it was created and never got its first one, its device
+// stopped before its last call, or it is still arriving from the store that has all of it. The other repos do not wait for
+// it, and a merge says which it was (judgeUnlisted).
 func storageMigrateUnkeyed(err error) bool {
 	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
 }

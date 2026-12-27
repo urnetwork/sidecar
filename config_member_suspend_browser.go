@@ -2,10 +2,10 @@
 
 // A person's access to the Team ended at once while they stay in it, or given back, from a browser (owner decision 1446,
 // DESIGN §7.10). A removal that has to wait for the Team's admins offers it. The server does it alone and the log says
-// nothing of it, so this device signs nothing. As a browser's removal (config_member_remove_browser.go) it goes out with
-// the person's own sign-in, by a page this device doesn't trust: whom it is about, their role and whether this device's
-// person may are read in the verified log, and the browser's key says yes each time, before anything is sent. Who may is
-// who may remove them.
+// nothing of it, so this device signs what the server asks for and nothing else (identity_member_act.go). As a browser's
+// removal (config_member_remove_browser.go) it goes out with the person's own sign-in, by a page this device doesn't trust:
+// whom it is about, their role and whether this device's person may are read in the verified log, and the browser's key says
+// yes each time, before anything is sent. Who may is who may remove them.
 
 package sidecar
 
@@ -15,6 +15,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -67,26 +68,10 @@ func (self *Sidecar) PlanMemberSuspension(memberId Id, address string, suspends 
 	return suspension, nil
 }
 
-// Whose access ends or comes back, by the address that the signed policy has for them and not by the page's, the role they
-// hold in the Team, and what they lose.
-func (self *Sidecar) memberSuspensionFacts(shown *MemberSuspension) []*ApprovalLine {
-	return harnessSaveFact(func(facts *harnessSaveFacts) {
-		if shown.Suspends {
-			facts.part(HarnessSaveWordMemberSuspended, "a person's access to the Team ends for now")
-		} else {
-			facts.part(HarnessSaveWordMemberRestored, "a person gets their access to the Team back")
-		}
-		facts.person(self.factsView(), shown.MemberId).role(HarnessSaveFactRole, teamAccessRoleName(shown.Role))
-		if shown.Suspends {
-			facts.word(ApprovalLineDetails, ApprovalLineDetails, HarnessSaveWordAccessEnds, "it ends now, on all their devices, and can be given back")
-		}
-	})
-}
-
-// Ends the access of the person of shown, or gives it back, as its digest names it: the browser's key confirms it, and then
-// ask has the server do it, whose error is the answer. ErrMemberPlanChanged where it is about something else by now, before
-// anything is sent.
-func (self *Sidecar) SuspendMember(ctx context.Context, shown *MemberSuspension, ask func(ctx context.Context) error) error {
+// Ends the access of the person of shown, or gives it back, as its digest names it: the browser's key confirms it, this
+// device signs what the server asks for, and ask has the server do it with that statement, whose error is the answer.
+// ErrMemberPlanChanged where it is about something else by now, before anything is signed.
+func (self *Sidecar) SuspendMember(ctx context.Context, shown *MemberSuspension, check SidecarPresenceCheck, ask func(ctx context.Context, statement []byte) error) error {
 	digest := shown.Digest()
 	still := func() error {
 		now, err := self.PlanMemberSuspension(shown.MemberId, shown.Address, shown.Suspends)
@@ -98,12 +83,14 @@ func (self *Sidecar) SuspendMember(ctx context.Context, shown *MemberSuspension,
 	if err := still(); err != nil {
 		return err
 	}
-	if err := self.confirmTeamAct(ctx, []byte("ur member suspension 1 "+digest), func() []*ApprovalLine { return self.memberSuspensionFacts(shown) }); err != nil {
-		return err
+	kind := protocol.MemberActKind_MEMBER_ACT_KIND_RESTORE
+	if shown.Suspends {
+		kind = protocol.MemberActKind_MEMBER_ACT_KIND_SUSPEND
 	}
 	// their role or this person's can move while the key is asked
-	if err := still(); err != nil {
+	statement, _, err := self.signMemberAct(ctx, &MemberActSubject{Kind: kind, MemberId: shown.MemberId}, check, still)
+	if err != nil {
 		return err
 	}
-	return ask(ctx)
+	return ask(ctx, statement)
 }

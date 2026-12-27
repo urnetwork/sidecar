@@ -467,7 +467,11 @@ func calendarLinkCheckIcs(ctx context.Context, transport *CalendarTransport, arg
 	case plainHttp && !private:
 		return nil, calendarRefusal(CalendarCodeAddressRefused, errCalendarDiscoveryAddress)
 	case plainHttp:
-		if _, sidecar, err := egressHolder.overlay.Resolve(ctx, name); err != nil || !sidecar {
+		_, sidecar, err := egressHolder.overlay.Resolve(ctx, name)
+		if err != nil {
+			return nil, calendarRefusal(CalendarCodeUnreachable, err)
+		}
+		if !sidecar {
 			return nil, calendarRefusal(CalendarCodeAddressRefused, errCalendarDiscoveryAddress)
 		}
 	case private:

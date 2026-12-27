@@ -19,7 +19,10 @@ type testCloudDevices struct {
 	devices       *enclaveCloudDevices
 	scratchRunner *testEnclaveScratchRunner
 	dataRunner    *testEnclaveDataDiskRunner
+	settings      *EnclaveScratchSettings
 	absent        bool
+	// The scratch disk holds something that is no scratch.
+	used bool
 }
 
 // The probe never consults the system device tree.
@@ -27,16 +30,20 @@ func newTestCloudDevices(t *testing.T, cloud string) *testCloudDevices {
 	t.Helper()
 	settings := enclaveCloudDiskSettings()
 	mapping, err := settings.devicePath(cloud)
-	if err != nil {
-		t.Fatal(err)
+	scratch, scratchErr := enclaveCloudScratchSettings(cloud)
+	if err != nil || scratchErr != nil {
+		t.Fatal(err, scratchErr)
 	}
 	world := &testCloudDevices{
 		scratch:       enclaveCloudDiskIdentity{path: "/dev/synthetic-a", number: 1, sequence: 12},
 		data:          enclaveCloudDiskIdentity{path: "/dev/synthetic-b", number: 2, sequence: 23},
+		settings:      scratch,
 		scratchRunner: &testEnclaveScratchRunner{},
 		dataRunner:    &testEnclaveDataDiskRunner{probeExit: enclaveDataDiskProbeNothing},
 	}
-	world.devices = &enclaveCloudDevices{scratchRunner: world.scratchRunner, dataRunner: world.dataRunner, mapping: mapping, inspect: func(name string, unused bool) (enclaveCloudDiskIdentity, error) {
+	world.devices = &enclaveCloudDevices{scratchRunner: world.scratchRunner, dataRunner: world.dataRunner, mapping: mapping, scratchMapping: scratch.DevicePath, fresh: func(path string) bool {
+		return path == world.scratch.path && !world.used
+	}, inspect: func(name string, unused bool) (enclaveCloudDiskIdentity, error) {
 		switch name {
 		case settings.GcpDevicePath, settings.AwsDevicePath:
 			if name != mapping {
@@ -46,9 +53,9 @@ func newTestCloudDevices(t *testing.T, cloud string) *testCloudDevices {
 				return enclaveCloudDiskIdentity{}, ErrEnclaveDataDiskFailed
 			}
 			return world.data, nil
-		case DefaultEnclaveScratchSettings().DevicePath:
+		case scratch.DevicePath:
 			if !unused {
-				t.Fatal("scratch label reused")
+				t.Fatal("scratch name reused")
 			}
 			return world.scratch, nil
 		case "/dev/synthetic-a":
@@ -66,7 +73,7 @@ func newTestCloudDevices(t *testing.T, cloud string) *testCloudDevices {
 // Missing, ambiguous or aliased device proofs refuse before the first
 // step of the encrypted scratch recipe, including for an agent.
 func TestEnclaveCloudScratchRefusal(t *testing.T) {
-	for _, name := range []string{"missing", "node", "alias", "series", "unverified", "unclean", "cancelled"} {
+	for _, name := range []string{"missing", "node", "alias", "series", "unverified", "unclean", "used", "cancelled"} {
 		world := newTestCloudDevices(t, EnclaveProviderGcp)
 		ctx, cancel := context.WithCancel(t.Context())
 		switch name {
@@ -82,10 +89,12 @@ func TestEnclaveCloudScratchRefusal(t *testing.T) {
 			world.scratch.sequence = 0
 		case "unclean":
 			world.scratch.path = "/dev/../dev/synthetic-a"
+		case "used":
+			world.used = true
 		case "cancelled":
 			cancel()
 		}
-		volume := NewEnclaveScratchVolume(&EnclaveScratchVolumeArgs{Runner: world.devices})
+		volume := NewEnclaveScratchVolume(&EnclaveScratchVolumeArgs{Settings: world.settings, Runner: world.devices})
 		_, err := volume.Format(ctx)
 		cancel()
 		if err == nil || len(world.scratchRunner.runs) != 0 || len(world.dataRunner.runs) != 0 {
@@ -95,7 +104,7 @@ func TestEnclaveCloudScratchRefusal(t *testing.T) {
 }
 
 // The signed role and exact attachments are checked after the blank
-// probe too. No operation ever relies on the vanished scratch label.
+// probe too. No operation ever takes the scratch disk's cloud name.
 func TestEnclaveCloudDiskBinding(t *testing.T) {
 	for _, cloud := range []string{EnclaveProviderGcp, EnclaveProviderAws} {
 		for _, name := range []string{"blank", "reattached", "revoked", "replaced", "foreign", "missing"} {
@@ -107,7 +116,7 @@ func TestEnclaveCloudDiskBinding(t *testing.T) {
 			if world.devices.mapping != want {
 				t.Fatal(cloud, world.devices.mapping)
 			}
-			scratch := NewEnclaveScratchVolume(&EnclaveScratchVolumeArgs{Runner: world.devices})
+			scratch := NewEnclaveScratchVolume(&EnclaveScratchVolumeArgs{Settings: world.settings, Runner: world.devices})
 			if _, err := scratch.Format(t.Context()); err != nil {
 				t.Fatal(cloud, name, err)
 			}
@@ -184,6 +193,46 @@ func TestEnclaveCloudDiskFree(t *testing.T) {
 	} {
 		if got := enclaveCloudDiskFree("8:2", strings.NewReader(test.mounts), strings.NewReader(test.swaps), other); got != test.free {
 			t.Fatalf("mounts %q swaps %q gave free %v", test.mounts, test.swaps, got)
+		}
+	}
+}
+
+// A machine that takes over from an earlier one starts without the data disk: it makes its scratch, and binds the disk
+// that comes later once, and never one that is its own scratch.
+func TestEnclaveCloudDataDiskComesLater(t *testing.T) {
+	for _, cloud := range []string{EnclaveProviderGcp, EnclaveProviderAws} {
+		world := newTestCloudDevices(t, cloud)
+		there, inspect := false, world.devices.inspect
+		world.devices.inspect = func(name string, unused bool) (enclaveCloudDiskIdentity, error) {
+			if name == world.devices.mapping && !there {
+				return enclaveCloudDiskIdentity{}, errEnclaveCloudDiskAbsent
+			}
+			return inspect(name, unused)
+		}
+		if err := world.devices.bindData(t.Context()); err == nil {
+			t.Fatal("a data disk was bound before scratch")
+		}
+		scratch := NewEnclaveScratchVolume(&EnclaveScratchVolumeArgs{Settings: world.settings, Runner: world.devices})
+		if _, err := scratch.Format(t.Context()); err != nil || len(world.scratchRunner.runs) != 5 {
+			t.Fatal(cloud, err)
+		}
+		if err := world.devices.bindData(t.Context()); err == nil || world.devices.current(t.Context(), false, true) {
+			t.Fatal("a disk that isn't there was bound")
+		}
+		there = true
+		came := world.data
+		world.data = world.scratch
+		if err := world.devices.bindData(t.Context()); err == nil {
+			t.Fatal("scratch was bound as the data disk")
+		}
+		world.data = came
+		if err := world.devices.bindData(t.Context()); err != nil || !world.devices.current(t.Context(), false, true) {
+			t.Fatal(cloud, err)
+		}
+		// another disk in its place is never taken
+		world.data.sequence++
+		if err := world.devices.bindData(t.Context()); err != nil || world.devices.current(t.Context(), false, true) {
+			t.Fatal("a replaced disk was taken")
 		}
 	}
 }

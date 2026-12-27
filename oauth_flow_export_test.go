@@ -259,6 +259,9 @@ type ConnectDeviceArgsForTest struct {
 	Log Logger
 	// Nil writes no support events.
 	SupportLog SupportLogWriter
+	// The person's answer in the key origin's sheet on a page: what is saved, its lines and what the passkey is over. Nil
+	// has nobody answer.
+	ConfirmSave func(save HarnessSave, facts []*ApprovalLine, content []byte) error
 }
 
 // One device of the world: see the file header.
@@ -382,9 +385,15 @@ func (self *ConnectDeviceForTest) Restart() {
 			return !args.Tagged && !args.ReadOnly && !args.NotApprovalCapable, nil
 		},
 		Authorizer: func() ConnectAuthorizer { return args.Authorizer },
-		Settings:   args.Settings,
-		Clock:      world.world.clock,
-		Log:        args.Log,
+		ConfirmSave: func(ctx context.Context, saving *harnessSaving) error {
+			if args.ConfirmSave == nil {
+				return ErrSidecarActPresence
+			}
+			return args.ConfirmSave(saving.save, saving.facts, saving.content)
+		},
+		Settings: args.Settings,
+		Clock:    world.world.clock,
+		Log:      args.Log,
 	})
 	if err != nil {
 		world.t.Fatal(err)

@@ -120,8 +120,6 @@ func urCalendarRefusalFix(code string) string {
 		return "the provider refused the user name or app password"
 	case string(sidecar.CalendarCodeAddressRefused):
 		return "the address is not an https calendar URL or host URnetwork's network reaches"
-	case string(sidecar.CalendarCodePrivateName):
-		return "the address is a private name of your network, and this device's way into the network does not stand now"
 	}
 	if text := sidecar.CalendarErrorText(sidecar.CalendarErrorCode(code)); text != "" {
 		return text

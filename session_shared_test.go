@@ -175,7 +175,7 @@ func testSharedEntries(tracked []string) []*GitIndexEntry {
 }
 
 // A copy gets the files that git tracks and no other: not one that git ignores, not one behind a link, not one that a link
-// took the place of, and none with a secret. What is too large is counted.
+// took the place of, and none with a secret. What is too large or has one is counted.
 func TestSharedFilesAreTheTrackedOnes(t *testing.T) {
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "private"), []byte("private"), 0o600); err != nil {
@@ -204,7 +204,7 @@ func TestSharedFilesAreTheTrackedOnes(t *testing.T) {
 		return agent, copied, left
 	}
 	agent, copied, left := copyInto(folder)
-	if copied != 2 || left != 1 {
+	if copied != 2 || left != 2 {
 		t.Errorf("copied %d, left out %d", copied, left)
 	}
 	for name, want := range map[string]string{"main.go": "package main", "sub/deep/a.txt": "a", "large": "", "secret": "", "swapped": "", "linked/private": "", ".env": ""} {

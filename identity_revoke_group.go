@@ -62,8 +62,9 @@ func (self *groupRevokeRun) failed() bool {
 	}
 }
 
-// Installs a landed revocation's effects over the network's group client, until the answer is called. The answer waits for
-// the work under way, which ends with it.
+// Installs what removals need of the network's group client, until the answer is called: a landed revocation's effects, and
+// when the member's browsers last ran, by which an admission removes the closed ones (identity_act_stale.go). The answer
+// waits for the work under way, which ends with it.
 func (self *Sidecar) InstallGroupRevokeEffects(group *GkmGroupClient) func() {
 	host := self.ctx
 	if host == nil {
@@ -74,7 +75,9 @@ func (self *Sidecar) InstallGroupRevokeEffects(group *GkmGroupClient) func() {
 	effects := &groupRevokeEffects{sidecar: self, group: group, ctx: ctx, cancel: cancel}
 	effects.rotate = effects.rotateKeys
 	remove := self.InstallRevokeEffects(effects)
+	removeUses := self.InstallWorkerUseView(group)
 	return func() {
+		removeUses()
 		remove()
 		effects.close()
 	}

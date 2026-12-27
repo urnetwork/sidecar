@@ -183,7 +183,7 @@ type TeamAgentPage struct {
 type TeamAgentCopyMade struct {
 	AgentId  Id    `json:"agent_id"`
 	AtMillis int64 `json:"at_millis"`
-	// The files it got, and those that were too large or too many.
+	// The files it got, and those left out: too large, too many or with a secret that this device knows.
 	FileCount    int `json:"file_count"`
 	LeftOutCount int `json:"left_out_count,omitempty"`
 }

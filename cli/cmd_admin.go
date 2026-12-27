@@ -14,9 +14,13 @@
 //	                                            /dev/tty; then POST /network/member-remove, the server's denial at
 //	                                            once, the member's auth keys and API keys among what it ends and
 //	                                            counts, with the server's note when a pre-approved key's bundle
-//	                                            still admits (QD-1211, QD-1214); then the MemberRevoke the daemon
-//	                                            signs, which is the removal (§7.10): an AdminSet member's as a
-//	                                            proposal its cosigns complete. An Owner's or Admin's waits while the
+//	                                            still admits (QD-1211, QD-1214); then the MemberRevoke, which is the
+//	                                            removal (§7.10): an AdminSet member's as a proposal its cosigns
+//	                                            complete. The daemon signs both between the consent and the denial, by
+//	                                            one presence check, since the server takes a denial only with a
+//	                                            statement of an admin's device (sidecar's identity_member_act.go), and
+//	                                            keeps the MemberRevoke until the denial stands. An Owner's or Admin's
+//	                                            waits while the
 //	                                            Team needs their signature, and names suspend
 //	                                            (cmd_admin_suspend.go). Held before the server is asked for
 //	                                            anything where a shared inbox or the Team's record would lose its keys
@@ -148,8 +152,8 @@ var (
 			"  ur admin members invites [--after=<after>] [--device]",
 			"  ur admin members uninvite <invite_id> [--network=<name>] [--device]",
 			"  ur admin members remove <member_id> [--lose-inboxes] [--network=<name>] [--device]",
-			"  ur admin members suspend <member_id> [--device]",
-			"  ur admin members restore <member_id> [--device]",
+			"  ur admin members suspend <member_id> [--network=<name>] [--device]",
+			"  ur admin members restore <member_id> [--network=<name>] [--device]",
 			"  ur admin members role <member> <role> [--lose-inboxes] [--network=<name>] [--device]",
 		},
 		run: runUrAdminMembers,
@@ -215,7 +219,11 @@ var (
 // The control methods ur admin members calls.
 const (
 	urMethodAdminMemberPlan = "admin.members.plan"
+	// signs a removal, for the server and for the log, and keeps the log's until admin.members.act files it
+	urMethodAdminMemberHold = "admin.members.hold"
 	urMethodAdminMemberAct  = "admin.members.act"
+	// signs what the server asks for before it does another member act (cmd_admin_member_statement.go)
+	urMethodAdminMemberStatement = "admin.members.statement"
 	// an app's alone: whose removal nobody signed yet, of the server's list that it read
 	urMethodAdminMemberOwed = "admin.members.owed"
 )
@@ -229,7 +237,17 @@ func init() {
 // sign-in for another runs nothing (cmd_admin_same_network.go). The token and its DPoP key are dropped before this
 // returns. Tests replace it.
 var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) ([]byte, error) {
-	return urAdminRunCommandOn(ctx, cli, command, nil, network, device)
+	return urAdminRunCommandOn(ctx, cli, command, nil, network, device, nil)
+}
+
+// What a device signs for a command that the person consented to, right before it goes out: it holds for minutes, and a
+// consent may take longer.
+type urAdminSign func(ctx context.Context) ([]byte, error)
+
+// urAdminRunCommand for a member act, which the server takes only with the statement that sign answers: where it answers
+// none, nothing is sent. Tests replace it.
+var urAdminRunSignedCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool, sign urAdminSign) ([]byte, error) {
+	return urAdminRunCommandOn(ctx, cli, command, nil, network, device, sign)
 }
 
 // urAdminRunCommand for a command that commits to a secret, which goes beside the consented body in a header api logs
@@ -244,11 +262,11 @@ var urAdminRunSecretCommand = func(ctx context.Context, cli *urCli, command *sid
 // one. The person's consent and the token bind the command alone and show none of beside, so api must check it against
 // the command.
 func urAdminRunCommandBeside(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, device bool) ([]byte, error) {
-	return urAdminRunCommandOn(ctx, cli, command, beside, nil, device)
+	return urAdminRunCommandOn(ctx, cli, command, beside, nil, device, nil)
 }
 
-// Gets the command's token and runs it, with beside as headers.
-func urAdminRunCommandOn(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, network *urAdminNetwork, device bool) ([]byte, error) {
+// Gets the command's token and runs it, with beside as headers and with what sign answers, nil for nothing.
+func urAdminRunCommandOn(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, network *urAdminNetwork, device bool, sign urAdminSign) ([]byte, error) {
 	if device {
 		env, err := newUrcliDeviceEnv(cli)
 		if err != nil {
@@ -261,6 +279,9 @@ func urAdminRunCommandOn(ctx context.Context, cli *urCli, command *sidecar.Admin
 		}
 		defer grant.erase()
 		grant.header = beside
+		if err := grant.sign(ctx, sign); err != nil {
+			return nil, err
+		}
 		return urcliRunCommand(ctx, env.urcliEnv, grant)
 	}
 	env, err := newUrcliEnv(cli)
@@ -274,6 +295,9 @@ func urAdminRunCommandOn(ctx context.Context, cli *urCli, command *sidecar.Admin
 	}
 	defer grant.erase()
 	grant.header = beside
+	if err := grant.sign(ctx, sign); err != nil {
+		return nil, err
+	}
 	return urcliRunCommand(ctx, env, grant)
 }
 
@@ -334,6 +358,15 @@ func urAdminRun(ctx context.Context, cli *urCli, options docopt.Opts, command *s
 // urAdminRun for a command whose other half the daemon does on network (urAdminRunCommand).
 func urAdminRunOn(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand, network *urAdminNetwork, result any) error {
 	body, err := urAdminRunCommand(ctx, cli, command, network, urOptionBool(options, "--device"))
+	if err != nil {
+		return err
+	}
+	return urAdminAnswer(command, body, result)
+}
+
+// urAdminRunOn for a member act (urAdminRunSignedCommand).
+func urAdminRunSigned(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand, network *urAdminNetwork, sign urAdminSign, result any) error {
+	body, err := urAdminRunSignedCommand(ctx, cli, command, network, urOptionBool(options, "--device"), sign)
 	if err != nil {
 		return err
 	}
@@ -454,6 +487,8 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 // What ur admin members asks of a target hosting a Sidecar, of the network a call names (namedSidecar).
 type urAdminMembersTarget interface {
 	planMemberRevoke(ctx context.Context, network string, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
+	holdMemberRemoval(ctx context.Context, network string, params *urMemberRevokeParams) (*urMemberHold, error)
+	signMemberAct(ctx context.Context, network string, subject *sidecar.MemberActSubject) ([]byte, error)
 	signMemberRevoke(ctx context.Context, network string, params *urMemberRevokeParams) (*sidecar.MemberRevocation, error)
 	unsignedMemberRemovals(network string, serverMemberIds []sidecar.Id) ([]sidecar.Id, error)
 }
@@ -474,16 +509,38 @@ func (self *urDaemonNetwork) planMemberRevoke(ctx context.Context, network strin
 	return running.PlanMemberRevokeWithKeys(ctx, memberId)
 }
 
-// A confirmed control call, the person having answered on /dev/tty. The log covers a MemberRevoke, so the act runs the
-// daemon's presence prompt (presenceCheck): never signed without the check.
+// The removal of params as the person confirmed it on /dev/tty or in an app.
+func (self *urDaemonNetwork) memberRemoval(ctx context.Context, running *sidecar.Sidecar, params *urMemberRevokeParams) *sidecar.MemberRemoveArgs {
+	return &sidecar.MemberRemoveArgs{
+		MemberId: params.MemberId, PlanId: params.PlanId, Origin: sidecar.SidecarActConfirmed, Check: self.presenceCheck(ctx, running), LoseInboxes: params.LoseInboxes,
+	}
+}
+
+// A confirmed control call. The log covers a MemberRevoke, so the act runs the daemon's presence prompt (presenceCheck):
+// never signed without the check.
 func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, network string, params *urMemberRevokeParams) (*sidecar.MemberRevocation, error) {
 	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
-	return running.SignMemberRevokeWith(ctx, &sidecar.MemberRemoveArgs{
-		MemberId: params.MemberId, PlanId: params.PlanId, Origin: sidecar.SidecarActConfirmed, Check: self.presenceCheck(ctx, running), LoseInboxes: params.LoseInboxes,
-	})
+	return running.SignMemberRevokeWith(ctx, self.memberRemoval(ctx, running, params))
+}
+
+// signMemberRevoke's act, signed with the server's statement by the same check and filed later.
+func (self *urDaemonNetwork) holdMemberRemoval(ctx context.Context, network string, params *urMemberRevokeParams) (*urMemberHold, error) {
+	running, err := self.namedSidecar(network)
+	if err != nil {
+		return nil, err
+	}
+	held, err := running.HoldMemberRemoval(ctx, self.memberRemoval(ctx, running, params))
+	if err != nil {
+		return nil, err
+	}
+	hold := &urMemberHold{statement: held.Statement, notAfter: held.NotAfter}
+	if held.Files() {
+		hold.file = held.File
+	}
+	return hold, nil
 }
 
 // admin.members.plan's and admin.members.act's params.
@@ -497,6 +554,9 @@ type urMemberRevokeParams struct {
 	// The act's alone: the person read which shared inboxes lose their keys, and which repos what was moved into them, and
 	// removes the member all the same.
 	LoseInboxes bool `json:"lose_inboxes,omitempty"`
+	// The act's alone: what admin.members.hold answered for this removal. The act files that, and signs anew with another
+	// check where the daemon holds it no longer.
+	HoldId string `json:"hold_id,omitempty"`
 }
 
 // admin.members.owed's params, the Team's whole list as the server answers it, and its reply, those of the signed config whom
@@ -547,7 +607,24 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
+	holds := newUrMemberHolds()
 	return []*sidecar.DaemonMethod{
+		urAdminMemberStatementMethod(members),
+		{
+			Name:    urMethodAdminMemberHold,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMemberRevokeParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				hold, err := members.holdMemberRemoval(ctx, params.Network, params)
+				if err != nil {
+					return nil, err
+				}
+				return &urMemberHoldReply{HoldId: holds.keep(params, hold), Statement: hold.statement}, nil
+			},
+		},
 		{
 			Name: urMethodAdminMemberPlan,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -595,7 +672,13 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				revocation, err := members.signMemberRevoke(ctx, params.Network, params)
+				sign := func(ctx context.Context) (*sidecar.MemberRevocation, error) {
+					return members.signMemberRevoke(ctx, params.Network, params)
+				}
+				if file := holds.take(params); file != nil {
+					sign = file
+				}
+				revocation, err := sign(ctx)
 				// signed and kept, its post going again, is no failure: the decision is made
 				if revocation == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
 					return nil, err
@@ -663,7 +746,8 @@ func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 // ur admin members remove: the plan on the terminal; on a yes, the server's denial, then the MemberRevoke. A member the
 // verified log does not hold, as an invited one no admin device admitted yet, has no plan and no MemberRevoke: the denial
 // is the whole removal. A plan that can't be read, as while the team's store is away, holds the removal as an inbox's keys
-// do, and --lose-inboxes goes on past both: the server's denial needs no store.
+// do, and --lose-inboxes goes on past both: the server's denial needs no store, only what this device signs from the log as
+// it last read it.
 func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	text, _ := options.String("<member_id>")
 	memberId, err := sidecar.ParseId(text)
@@ -751,6 +835,14 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	if err != nil {
 		return err
 	}
+	held := &urMemberHoldReply{}
+	sign := func(ctx context.Context) ([]byte, error) {
+		params.PlanId = plan.PlanId
+		if err := cli.callDaemonPresence(ctx, urMethodAdminMemberHold, params, held); err != nil {
+			return nil, fmt.Errorf("nothing changed: %w", err)
+		}
+		return held.Statement, nil
+	}
 	denied := &struct {
 		DeactivatedClientCount int64 `json:"deactivated_client_count"`
 		RevokedAuthKeyCount    int64 `json:"revoked_auth_key_count"`
@@ -760,7 +852,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		// which ur says in its own words rather than printing the server's note
 		BundleStillAdmits bool `json:"bundle_still_admits"`
 	}{}
-	err = urAdminRunOn(ctx, cli, options, command, acting, denied)
+	err = urAdminRunSigned(ctx, cli, options, command, acting, sign, denied)
 	refusal := &urAdminRefusal{}
 	// neither the log, which wasn't read, nor the server knows the member: one removed already, or an id that is wrong
 	var unknown error
@@ -788,7 +880,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		}
 	}
 	act := &urMemberRevokeActReply{}
-	params.PlanId = plan.PlanId
+	params.PlanId, params.HoldId = plan.PlanId, held.HoldId
 	err = cli.callDaemonPresence(ctx, urMethodAdminMemberAct, params, act)
 	if urMemberUnlogged(err) {
 		// asked all the same, since an admission can land beside the denial: the log holds nothing of them, so none is owed

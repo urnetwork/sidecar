@@ -256,7 +256,7 @@ func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *
 	if err != nil {
 		return nil, err
 	}
-	preview.Teach, err = self.previewTeach(repo, library, preview.RunNanoUsd)
+	preview.Teach, err = self.previewTeach(repo, library, request.DraftModel, preview.RunNanoUsd)
 	if err != nil {
 		return nil, err
 	}
