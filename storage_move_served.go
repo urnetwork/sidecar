@@ -139,14 +139,15 @@ type StorageServedDevice struct {
 	ClientId   Id     `json:"client_id"`
 	DeviceName string `json:"device_name,omitempty"`
 	Phone      bool   `json:"phone,omitempty"`
+	Browser    bool   `json:"browser,omitempty"`
 	HeardAtMs  int64  `json:"heard_at"`
 }
 
 // GET /network/storage/move's body.
 type StorageServedMoves struct {
 	Moves []*StorageServedMove `json:"moves"`
-	// Our servers' clock and when they last heard from each device, for an Owner's device alone and only while a device's
-	// storage has still to come. 0 and none where they don't say it.
+	// Our servers' clock and when they last heard from each device, for an Owner's device alone, and only while a device's
+	// storage has still to come or where they were asked (StorageMovesWithDevices). 0 and none where they don't say it.
 	NowMs int64                  `json:"now,omitempty"`
 	Heard []*StorageServedDevice `json:"devices,omitempty"`
 	// A StorageServedLog.
@@ -214,12 +215,21 @@ const storageServedMovePath = "/network/storage/move"
 
 // The network's moves as our servers have them.
 func (self *SidecarApi) StorageMoves(ctx context.Context) (*StorageServedMoves, error) {
+	return self.storageMoves(ctx, "")
+}
+
+// StorageMoves with when each device was last heard, for a device of the account holder's.
+func (self *SidecarApi) StorageMovesWithDevices(ctx context.Context) (*StorageServedMoves, error) {
+	return self.storageMoves(ctx, "?devices=all")
+}
+
+func (self *SidecarApi) storageMoves(ctx context.Context, query string) (*StorageServedMoves, error) {
 	reply := &StorageServedMoves{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     "GET " + storageServedMovePath,
 		operation: "storage_moves",
 		method:    "GET",
-		url:       self.settings.ApiUrl + storageServedMovePath,
+		url:       self.settings.ApiUrl + storageServedMovePath + query,
 		bearer:    true,
 	}, nil, reply)
 	if err != nil {

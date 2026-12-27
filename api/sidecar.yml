@@ -2052,6 +2052,16 @@ paths:
       operationId: networkStorageMoveGet
       security:
         - BearerAuth: []
+      parameters:
+        - name: devices
+          in: query
+          description: |
+            `all` answers with when each device of the account holder was last
+            heard, to a device of theirs alone.
+          required: false
+          schema:
+            type: string
+            enum: [all]
       responses:
         "200":
           description: OK.
