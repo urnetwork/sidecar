@@ -270,6 +270,9 @@ func urStorageKeptOfflineLines(repoIds []sidecar.Id) []string {
 
 // A refusal as ur's error.
 func urStorageRefusalError(refusal *sidecar.DaemonStorageRefusal) error {
+	if text := urStorageEnclaveStoppedText(refusal.Code); text != "" {
+		return errors.New(strings.TrimSuffix(text, "."))
+	}
 	if refusal.Message == "" {
 		return errors.New(refusal.Code)
 	}

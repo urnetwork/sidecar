@@ -132,6 +132,8 @@ func urStorageMoveWaitsText(migration *sidecar.DaemonStorageMigration) string {
 		return "URnetwork doesn't answer right now. The move tries again by itself."
 	case sidecar.StorageMoveWaitDevice:
 		return fmt.Sprintf("The move waits for %s. Turn it on and start URnetwork there.", device)
+	case sidecar.StorageMoveWaitEnclaveRestart:
+		return "The enclave restarts once, to show that your storage opens there again. After a few minutes, unlock it: ur storage unlock."
 	case sidecar.StorageMoveWaitUnmetered:
 		return fmt.Sprintf("The move waits until %s has Wi-Fi, so that its mobile data isn't used.", device)
 	case sidecar.StorageMoveWaitSession:

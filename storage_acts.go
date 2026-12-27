@@ -423,7 +423,9 @@ func StorageActRefusal(err error) *StorageRefusalError {
 		errors.Is(err, ErrStorageJoinUnknown), errors.Is(err, ErrStorageJoinMismatch), errors.Is(err, ErrStorageMoveOpen):
 		code = StorageRefusalRefused
 	default:
-		return nil
+		if code = storageEnclaveRefusal(err); code == "" {
+			return nil
+		}
 	}
 	return &StorageRefusalError{Code: code, Message: message}
 }

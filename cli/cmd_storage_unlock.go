@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -31,7 +32,7 @@ func readUrStorageEnclave(ctx context.Context, cli *urCli, network string) (*sid
 
 // What ur storage status and ur status say of the storage's enclave, nothing while it serves as it should and where no
 // enclave holds the storage.
-func urStorageEnclaveLines(status *sidecar.EnclaveStoreStatus, now time.Time) []string {
+func urStorageEnclaveLines(status *sidecar.EnclaveStoreStatus) []string {
 	if status == nil || !status.Held {
 		return nil
 	}
@@ -39,6 +40,19 @@ func urStorageEnclaveLines(status *sidecar.EnclaveStoreStatus, now time.Time) []
 	if status.Cloud != "" {
 		where += " in " + urCloudName(status.Cloud)
 	}
+	day := time.UnixMilli(status.EndsMs).Local().Format("2 January 2006")
+	if status.Ended {
+		return []string{where + " can't open it any more: it had to be moved out by " + day + "."}
+	}
+	lines := urStorageEnclaveStateLines(status, where, day)
+	if status.EndsSoon && !status.Renews {
+		lines = append(lines, "Move your storage off that computer by "+day+": ur storage move. After that it can't be opened again, and everything on it is lost for good.")
+	}
+	return lines
+}
+
+// What state the storage's enclave at where is in, nothing for one that serves, and until which day it needs a newer version.
+func urStorageEnclaveStateLines(status *sidecar.EnclaveStoreStatus, where string, day string) []string {
 	switch {
 	case status.Running && status.Locked:
 		return []string{where + " is starting. Your storage opens once it has proved what runs on it."}
@@ -51,15 +65,10 @@ func urStorageEnclaveLines(status *sidecar.EnclaveStoreStatus, now time.Time) []
 	case status.Silent:
 		return []string{where + " doesn't answer. If that goes on, start it with: ur storage unlock"}
 	}
-	ends := time.UnixMilli(status.EndsMs)
-	if status.EndsMs == 0 || now.Add(7*24*time.Hour).Before(ends) {
-		return nil
-	}
-	day := ends.Local().Format("2 January 2006")
-	if status.Renews {
+	if status.EndsSoon && status.Renews {
 		return []string{where + " needs a newer version by " + day + ". Bring it to one with: ur storage unlock"}
 	}
-	return []string{where + " can't be opened again after " + day + ". Move the storage to another device by then: ur storage move"}
+	return nil
 }
 
 // The storage's enclave, for a status that goes on without it.
@@ -68,7 +77,7 @@ func urStorageEnclaveStatusLines(ctx context.Context, cli *urCli, network string
 	if err != nil {
 		return nil
 	}
-	return urStorageEnclaveLines(status, time.Now())
+	return urStorageEnclaveLines(status)
 }
 
 func runUrStorageUnlock(ctx context.Context, cli *urCli, network string) error {
@@ -80,15 +89,21 @@ func runUrStorageUnlock(ctx context.Context, cli *urCli, network string) error {
 		cli.printf("No enclave holds this network's storage, so there is nothing to unlock.\n")
 		return nil
 	}
-	lines := urStorageEnclaveLines(status, time.Now())
+	lines := urStorageEnclaveLines(status)
 	if len(lines) == 0 {
 		cli.printf("Your storage is open.\n")
 		return nil
 	}
-	if status.StackId == nil || !status.Opens {
+	if status.StackId == nil || !status.Opens || status.Ended {
 		return errors.New(lines[0])
 	}
-	confirmed, err := confirmOnTty(cli, lines[0]+"\nStart the computer if it is stopped, and open your storage? The computer costs money while it runs.")
+	said := strings.Join(lines, "\n")
+	if !status.Locked && !status.Silent && !status.Renews {
+		// it's open, and nothing brings it to a newer version
+		cli.printf("Your storage is open.\n%s\n", said)
+		return nil
+	}
+	confirmed, err := confirmOnTty(cli, said+"\nStart the computer if it is stopped, and open your storage? The computer costs money while it runs.")
 	if err != nil {
 		return err
 	}

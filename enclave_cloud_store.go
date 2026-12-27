@@ -148,8 +148,9 @@ func (self *enclaveCloudVolume) currentDisk() bool {
 // Reconcile on the indexer's existing readiness cadence and at teardown.
 // The access check itself never waits for the next poll.
 func (self *enclaveCloudVolume) follow(component *storageComponent) {
-	running := self.host.running
+	running, looked := self.host.running, false
 	for {
+		looked = looked || self.keepsGiving()
 		component.reconcile()
 		if self.host.ctx.Err() != nil || running.isClosed() {
 			return
@@ -171,12 +172,13 @@ func (self *EnclaveCloudStore) indexerHolds(networkId Id) bool {
 		return false
 	}
 	state := volume.admitted()
-	if state == nil || state.teamNetwork() {
+	// a Team's storage comes into no enclave. One that has it already goes on: closed, it would take the network's log along
+	if state == nil || state.teamNetwork() && !volume.host.running.givesHeldStore() {
 		return false
 	}
 	signed, ok := state.StoreIndexer()
 	id := volume.host.identity.SidecarId
-	if !ok || signed.SidecarId != id || signed.Scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK || signed.NetworkId != networkId {
+	if !ok || signed.Scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK || signed.NetworkId != networkId {
 		return false
 	}
 	running := volume.host.running
@@ -190,7 +192,14 @@ func (self *EnclaveCloudStore) indexerHolds(networkId Id) bool {
 		return false
 	}
 	mode, holder, _ := running.knownStorageModeAndHolder()
-	return mode == StorageModeNetwork && holder != nil && *holder == id && volume.currentDisk() && volume.admitted() == state
+	if mode != StorageModeNetwork || holder == nil || !volume.currentDisk() || volume.admitted() != state {
+		return false
+	}
+	if signed.SidecarId == id {
+		return *holder == id
+	}
+	// another device was named: this one has the storage until that one has taken the log, and then gives it the rest
+	return running.givesHeldStore()
 }
 
 // Open only the current store by its canonical name. Recheck the mount

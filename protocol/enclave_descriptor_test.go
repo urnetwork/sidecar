@@ -20,7 +20,7 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 	"EnclaveBootstrap": {
 		"1 enclave_id bytes", "2 incarnation uint64", "3 network_id bytes", "4 role EnclaveRole",
 		"5 image_version string", "6 payload_root_sha256 bytes", "7 broker_url string", "8 sidecar_id bytes",
-		"9 cloud string",
+		"9 cloud string", "10 reopens_store bool",
 	},
 	"EnclaveCreateRequest": {
 		"1 shape string", "2 provider_preference repeated string", "3 role EnclaveRole", "4 bootstrap bytes",
@@ -61,8 +61,22 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 		"5 harness_serving bool", "6 cards_taken_over bool", "7 offline_input EnclaveOfflineInput",
 		"9 mail_receiving bool", "10 egress EnclaveEgressNow",
 	},
-	"EnclaveSettingsRequest":  {"1 sealed_bundle bytes"},
-	"EnclaveSettingsResult":   {"1 sealed_bundle_sha256 bytes"},
+	"EnclaveSettingsRequest": {"1 sealed_bundle bytes"},
+	"EnclaveSettingsResult":  {"1 sealed_bundle_sha256 bytes"},
+	"EnclaveStoreHead":       {"1 repo_id bytes", "2 ref_id bytes", "3 version uint64", "4 chain bytes"},
+	"EnclaveStoreLook":       {"1 after uint64", "2 read bool", "3 rows_sha256 bytes", "4 rows_from uint64"},
+	"EnclaveStoreLookResult": {
+		"1 signed_genesis bytes", "2 entries repeated bytes", "3 rows bytes", "4 pin AuthPin", "5 more bool",
+		"6 heads repeated EnclaveStoreHead",
+	},
+	"EnclaveStoreReopen": {
+		"1 network_id bytes", "2 genesis_sha256 bytes", "3 enclave_id bytes", "4 incarnation uint64", "5 sidecar_id bytes",
+		"6 identity_key_sha256 bytes", "7 bootstrap_sha256 bytes", "8 evidence_sha256 bytes", "9 holder_sidecar_id bytes",
+		"10 read AuthPin", "11 tip AuthPin", "12 heads repeated EnclaveStoreHead", "13 statements_sha256 bytes",
+		"14 settings_sha256 bytes", "15 not_after_ms int64",
+	},
+	"EnclaveStoreOpen":        {"1 signed_reopen bytes", "2 statements repeated bytes", "3 sealed_settings bytes"},
+	"EnclaveStoreOpenResult":  {"1 tip AuthPin", "2 refusal string"},
 	"EnclaveModelOpen":        {"1 host string"},
 	"EnclaveVmEvidencePost":   {"1 nonce bytes", "2 answer bytes"},
 	"EnclaveVmEvidencePoll":   {"1 nonce bytes", "2 sealed_bundle bytes", "3 bootstrap bytes"},

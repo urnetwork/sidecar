@@ -1291,7 +1291,8 @@ func (self *SidecarConfigFollower) trustFirstUseGenesis(source *storageFirstUse,
 // The settings of the client on anchor, nil for the settings of any, a copy: the default ones where none are given, and
 // the Sidecar's log where they name none. A joined store's log is kept with its full tail on a phone too: once that
 // store is merged into another, this device judges by what it kept here whose form may take its keys along
-// (gkm_source_log.go).
+// (gkm_source_log.go). So is that of a device which has the network's storage: should the place that it gives it to be lost,
+// its own log goes on with what it read since (storage_take_left.go).
 func (self *SidecarConfigFollower) clientSettings(anchor *SidecarAnchor) *ConfigClientSettings {
 	settings := DefaultConfigClientSettings()
 	if self.settings.ConfigClient != nil {
@@ -1301,10 +1302,21 @@ func (self *SidecarConfigFollower) clientSettings(anchor *SidecarAnchor) *Config
 	if settings.Log == nil {
 		settings.Log = self.log
 	}
-	if anchor != nil && anchor.Source == SidecarAnchorStoreJoin {
+	if anchor != nil && anchor.Source == SidecarAnchorStoreJoin || self.sidecar != nil && self.sidecar.keepsNetworkStore() {
 		settings.RetainFullTail = true
 	}
 	return settings
+}
+
+// Whether this device has the network's storage, or what it gave of it.
+func (self *Sidecar) keepsNetworkStore() bool {
+	identity := self.currentIdentity()
+	record, err := self.storageStateRecord()
+	if err != nil || identity == nil {
+		return false
+	}
+	inUse := record.StoreInUse
+	return record.StoreLeft || inUse != nil && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && *inUse.HolderId == identity.SidecarId
 }
 
 // The client on the anchored genesis, its store authlog/, its reads checked for the anchored genesis.

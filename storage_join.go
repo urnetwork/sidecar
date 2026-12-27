@@ -993,8 +993,15 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 		self.RefreshCurrentStore()
 	}
 	self.storageJoinRestore()
+	if wait, arrives := self.arriveEnclaveStore(ctx, device); arrives {
+		// the network's storage comes into this enclave, which others find once it has restarted (enclave_store_arrive.go)
+		join.listIdentities.close()
+		join.closeNetworkListener()
+		return wait
+	}
 	self.leaveHeldStore(ctx)
 	self.offerStoreTake(ctx)
+	self.offerStorePush(ctx)
 	self.offerTierMove(ctx, interval)
 	self.bringOwnPart(ctx)
 	self.storageJoinObserve()
@@ -1119,6 +1126,10 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 		return nil
 	}
 
+	if self.storeLogArrives(ctx, component) {
+		join.closeNetworkListener()
+		return nil
+	}
 	listenCtx, cancel := context.WithTimeout(ctx, timeout)
 	stop := context.AfterFunc(service.Context(), cancel)
 	defer stop()

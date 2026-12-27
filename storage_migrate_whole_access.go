@@ -39,12 +39,19 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 		return nil, errStorageMigrateWholeIncomplete
 	}
 	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(ctx, destination) }}
+	pushes := sidecar.pushesFrom(source)
+	if pushes {
+		access.Switch = func(ctx context.Context) error { return sidecar.followPushedStore(ctx, destination) }
+	}
 	if !sourceNeeded {
 		access.SourceOver = sidecar.wholeStoreSwitched(destination)
 		return access, nil
 	}
 	if storageRefHosted(source) {
 		return openStorageWholeDown(ctx, sidecar, source, destination, access)
+	}
+	if pushes {
+		return openStorageWholePush(ctx, sidecar, source, destination, access)
 	}
 	return openStorageWholeAcross(ctx, sidecar, source, destination, access)
 }

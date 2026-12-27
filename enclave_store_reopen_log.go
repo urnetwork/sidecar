@@ -21,6 +21,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+var errEnclaveDiskEmpty = enclaveStoreRefused(EnclaveStoreRefusedOther, "the disk holds no store")
+
 // A store's disk that nothing serves: its backend, whose lock it holds until close, and the log on it.
 type enclaveStoreDisk struct {
 	networkId Id
@@ -30,10 +32,29 @@ type enclaveStoreDisk struct {
 	sequencer *ConfigSequencer
 }
 
-// Opens the store in directory of storageFs. A directory without a store's format file is refused before anything is
-// written there: a disk that holds nothing is no disk of a network's storage, and none is begun on it. So is a store
-// whose log went to another holder, or is still arriving here.
-func openEnclaveStoreDisk(ctx context.Context, storageFs StorageFs, directory string, networkId Id, clock Clock, signingKeys func(networkId Id) SigningKeyFetcher) (_ *enclaveStoreDisk, err error) {
+// Opens the store in directory of storageFs, as lookAtEnclaveDisk does. A store whose log went to another holder, or is
+// still arriving here, is refused.
+func openEnclaveStoreDisk(ctx context.Context, storageFs StorageFs, directory string, networkId Id, clock Clock, signingKeys func(networkId Id) SigningKeyFetcher) (*enclaveStoreDisk, error) {
+	disk, err := lookAtEnclaveDisk(storageFs, directory, networkId, clock, signingKeys)
+	if err != nil {
+		return nil, err
+	}
+	handoff, err := disk.sequencer.HandedOff(ctx, networkId)
+	if err == nil && handoff != nil {
+		err = enclaveStoreRefused(EnclaveStoreRefusedMoved, "the storage went to another holder")
+	}
+	if err == nil {
+		err = disk.checkStanding(ctx)
+	}
+	if err != nil {
+		return nil, errors.Join(err, disk.close())
+	}
+	return disk, nil
+}
+
+// Opens the store in directory of storageFs, wherever its log stands. A directory without a store's format file is refused
+// before anything is written there: a disk that holds nothing is no disk of a network's storage, and none is begun on it.
+func lookAtEnclaveDisk(storageFs StorageFs, directory string, networkId Id, clock Clock, signingKeys func(networkId Id) SigningKeyFetcher) (_ *enclaveStoreDisk, err error) {
 	root, err := storageFs.OpenStorageRoot(directory)
 	if err != nil {
 		return nil, err
@@ -41,7 +62,7 @@ func openEnclaveStoreDisk(ctx context.Context, storageFs StorageFs, directory st
 	_, err = root.Lstat(storageFormatName)
 	root.Close()
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, enclaveStoreRefused(EnclaveStoreRefusedOther, "the disk holds no store")
+		return nil, errEnclaveDiskEmpty
 	}
 	if err != nil {
 		return nil, err
@@ -63,14 +84,6 @@ func openEnclaveStoreDisk(ctx context.Context, storageFs StorageFs, directory st
 	settings.Clock, settings.Control, settings.Verifier = clock, backend, ConfigLogSettingsWithSpendCheck(settings.Verifier)
 	settings.SigningKeyFetcher, settings.ReadPageByteCount = signingKeys, enclaveStoreLookByteCount
 	disk := &enclaveStoreDisk{networkId: networkId, clock: clock, backend: backend, cluster: cluster, sequencer: NewConfigSequencer(cluster, settings, nil)}
-	if handoff, err := disk.sequencer.HandedOff(ctx, networkId); err != nil {
-		return nil, err
-	} else if handoff != nil {
-		return nil, enclaveStoreRefused(EnclaveStoreRefusedMoved, "the storage went to another holder")
-	}
-	if err := disk.checkStanding(ctx); err != nil {
-		return nil, err
-	}
 	return disk, nil
 }
 
