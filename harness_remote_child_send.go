@@ -167,6 +167,13 @@ func (self *harnessChildGrant) prepare(ctx context.Context) error {
 	self.reach = view
 	self.offer.Egress = view.mode
 	self.offer.Dials = view.dials
+	if carried := harnessCarriedBy(self.parent); carried != nil {
+		// the asking session's own approval named this very reach, and its one use is this launch
+		if !carried.approvedReach(view) {
+			return ErrHarnessRpcRefused
+		}
+		return ctx.Err()
+	}
 	if !self.parent.run.Tainted() || !view.reaches() {
 		return nil
 	}

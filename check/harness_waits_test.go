@@ -54,6 +54,14 @@ var harnessWaitExceptions = map[string]string{
 	"harness_session_old_run.go:followAway:<-ClockAfterAt(self.harness.clock, self.harness.clock.Now().Add(self.harness.settings.SessionClaimRenewAfter))": "Read on in the run of a device that was away. A request that it changes waits in its own row.",
 	"harness.go:Close:self.followers.Wait()": "Join the canceled followers of lost sessions before the shared resources close.",
 
+	"harness_subagent_remote.go:Wait:self.watch.Wait(ctx, timeout)":                                                     "The MCP call's wait for a subagent on another device, as for one here.",
+	"harness_subagent_remote.go:awaitCarriedStatus:<-ctx.Done()":                                                        "The connected harness gave up its MCP call that starts a subagent on another device.",
+	"harness_subagent_remote.go:awaitCarriedStatus:<-self.lifeCtx.Done()":                                               "The agent that stands for the subagent was closed before its device was asked.",
+	"harness_subagent_remote.go:awaitCarriedStatus:<-self.harness.clock.After(self.harness.settings.WorkEventInterval)": "Pace the looks at the agent's own status, which the other device reads. No run waits for it.",
+	"harness_subagent_remote.go:Steer:<-say.done":                                                                       "The steer's approval is used up once the other device has the text or the link to it ends. No run waits for it.",
+	"harness_subagent_remote.go:Stop:<-self.finished":                                                                   "The connected harness's stop joins the canceled link to the other device.",
+	"harness_subagent_remote.go:Stop:<-ctx.Done()":                                                                      "The connected harness gave up its MCP call for the stop.",
+
 	"harness_agent.go:closeAgent:self.jobs.workers.Wait()":       "Join tool workers after lifetime cancellation before reclaiming the workspace.",
 	"harness_agent.go:closeAgent:self.summaries.Wait()":          "Join the canceled provisional summary after the owning turn has stopped.",
 	"harness_job.go:runJobCall:<-job.foreground":                 "Receive the single tool result or K-21 and K-23 job receipt after admission.",

@@ -3,7 +3,7 @@
 // The run tools over MCP (DESIGN-MCP.md §51.11; D-AG-16, D-AG-17, D-AG-24), on a fake Harness, fake targets and fake
 // shares: AGENT-28's steps (a connected harness hands a task to sidecar's Harness on this device, waits, steers and
 // stops), AGENT-30's step 1 (never a model the asking session offers), AGENT-17's and AGENT-29's legs on interfaces
-// (on: "enclave" and another device, O, kind 24, through the target; not_available_yet until one is installed), and
+// (on: "enclave" and another device, O, kind 24, through the target; a plain refusal where none is), and
 // AGENT-18's and AGENT-19's (harness_models lists a Team member's grant naming the login's kind; another Team's, an
 // ended or an ungranted share is neither listed nor run on).
 
@@ -111,7 +111,7 @@ func (self *testLocalSubagent) Stop() {
 	self.stopped = true
 }
 
-// A target off this device: the enclave's Harness or another device's, as the M14 work installs it.
+// A target off this device: an enclave's Harness or another device's.
 type testSubagentTarget struct {
 	stateLock sync.Mutex
 	pending   *sidecar.Id
@@ -255,7 +255,7 @@ func TestHarnessRunHandsATaskToSidecarsHarness(t *testing.T) {
 
 // AGENT-30's step 1 and AGENT-29's step 3 on the admission: a model the asking session offers itself is refused naming
 // why; a model the network can't use is refused before anything starts; another harness's run, entry 29's, and the
-// legs off this device with no target installed answer not_available_yet with their milestones; the effort and busy
+// enclave, which no network serves, say so in words; every daemon's server reaches the person's devices; the effort and busy
 // options are a connected harness's session's.
 func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 	env := newTestHarnessRunEnv(t)
@@ -282,10 +282,12 @@ func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 	if data := answerOf(map[string]any{"harness": "codex", "model": "harness/codex/gpt", "task": "t"}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M11" {
 		t.Errorf("a connected harness's session's run: %+v", data)
 	}
-	for _, on := range []string{"enclave", "desktop"} {
-		if data := answerOf(map[string]any{"harness": "ur", "model": "server:granted", "task": "t", "on": on}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M14" {
-			t.Errorf("on %s with no target: %+v", on, data)
-		}
+	if response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "server:granted", "task": "t", "on": "enclave"}); response.Error.Code != McpCodeRefused ||
+		!strings.Contains(response.Error.Message, "has no MCP enclave") || strings.Contains(response.Error.Message, "yet") {
+		t.Errorf("on the enclave where none is: %+v", response.Error)
+	}
+	if targets := env.server.subagentTargetsOf(); targets.Device == nil || targets.Enclave != nil {
+		t.Errorf("a daemon's server's targets: %+v", targets)
 	}
 	if len(env.subagents.started) != 0 {
 		t.Fatalf("a refused run started: %d", len(env.subagents.started))

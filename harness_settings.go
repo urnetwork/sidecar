@@ -356,6 +356,10 @@ type HarnessSettings struct {
 	// How deep sidecar's Harness nests as a connected harness's subagent (DESIGN-MCP.md §51.11; D-AG-24): a subagent's
 	// own subagents are allowed to this depth, 2 by default, and refused past it. Non-positive takes the default.
 	SubagentDepthMax int
+	// The most a connected harness's subagent on another device may spend in its run, as a percentage of the smallest
+	// budget of the agent that asks: 40, so $2 of the usual $5 a day. The other device holds the run to it, and no more is
+	// ever given than that budget has left. Non-positive takes the default.
+	SubagentRemoteBudgetPercent int
 
 	// §7.10's attach link (HARN-M14). The longest JSON line either end reads: 16 MiB, room for a prompt's images in
 	// base64. A line past it ends the session. A protocol limit both ends read from these settings. Non-positive ends
@@ -598,6 +602,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		AgentWaitTimeout:            10 * time.Minute,
 		AgentWaitMaxTimeout:         30 * time.Minute,
 		SubagentDepthMax:            2,
+		SubagentRemoteBudgetPercent: DefaultHarnessSubagentRemoteBudgetPercent,
 		AbortTimeout:                10 * time.Second,
 
 		RpcLineByteCount:        16 * 1024 * 1024,

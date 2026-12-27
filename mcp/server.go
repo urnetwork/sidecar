@@ -221,7 +221,8 @@ type McpServer struct {
 	restorePoints *RestorePoints
 	// the bridge tools' filings and listing (tools_bridge.go); nil answers unavailable
 	bridges McpBridges
-	// where the run tools reach past this device's Harness (tools_harness_run.go); nil answers not_available_yet
+	// where the run tools reach past this device's Harness (tools_harness_run.go): the person's other devices from the
+	// start (tools_harness_run_remote.go)
 	subagentTargets *McpSubagentTargets
 	// the models the run tools list and refuse (tools_harness_run.go); nil lists none
 	harnessModelSources *McpHarnessModelSources
@@ -254,6 +255,7 @@ func NewMcpServer(daemon McpDaemon, settings *McpServerSettings) *McpServer {
 		processes:           processes,
 		instructionsServers: map[string]*gomcp.Server{},
 		serverSessions:      map[*gomcp.ServerSession]*McpSession{},
+		subagentTargets:     newMcpDeviceTargets(),
 	}
 	self.binder = newRunBinder(self)
 	self.attached.commands = newAttachedSessionCommands(processes)

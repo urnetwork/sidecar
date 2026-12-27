@@ -14,9 +14,10 @@
 //	harness_run        W, may act: harness "ur" (or on "enclave", which implies it) hands the task to sidecar's own
 //	                   Harness as the session's subagent (AdmitMcpSubagent): on this device W, the run starting
 //	                   tainted, its record naming the asking session, its calls charged to the session's agent; on
-//	                   another of the person's devices or the network's MCP enclave O, kind 24, through the target
-//	                   that reaches it (McpSubagentTargets), which files kind 24 and answers approval_pending until a
-//	                   decision. Any other harness, or none, names a connected harness's session, entry 29's run: the
+//	                   another of the person's devices, or on their agents' enclave, O, kind 24, through the target that
+//	                   reaches it (McpSubagentTargets; tools_harness_run_remote.go), which files kind 24 and answers
+//	                   approval_pending until a decision. No network serves an MCP enclave, so on "enclave" answers that
+//	                   there is none. Any other harness, or none, names a connected harness's session, entry 29's run: the
 //	                   attached session that model and on choose gets the task by a kind 24 (tools_attached.go)
 //	harness_run_wait   R, its result untrusted and tainting: progress (tool names, never output), the outward step that
 //	                   waits and where, and once done the result and its stop reason, waiting up to timeout_ms
@@ -68,13 +69,9 @@ const (
 // The open runs the daemon keeps for their askers, at most; a finished run's place is taken first.
 const mcpHarnessRunMaxCount = 256
 
-// The milestones the run tools' not_available_yet answers name: a connected harness's session's run (entry 29) where
-// the catalog serves no attached sessions, or on a Team member's granted model; and a subagent on another device or the
-// MCP enclave (§51.11's M14 legs).
-const (
-	mcpHarnessRunAttachedMilestone = "M11"
-	mcpHarnessRunRemoteMilestone   = "M14"
-)
+// The milestone the run tools' not_available_yet answers name: a connected harness's session's run (entry 29) where
+// the catalog serves no attached sessions, or on a Team member's granted model.
+const mcpHarnessRunAttachedMilestone = "M11"
 
 // A subagent's run off this device: on another of the person's devices (§7.10's remote Harness, on: <device>) or in
 // the network's MCP enclave (on: "enclave"). Start files the run's kind 24 through start.Authorize before anything
@@ -87,9 +84,9 @@ type McpSubagentTarget interface {
 	Stop(ctx context.Context, runId string) error
 }
 
-// Where the run tools reach past this device's Harness, each installed by the work that builds it, nil until then:
-// another device's Harness over the attach link (HARN-M14-02, with CACL-M14-02's own-device ssh rule), and the MCP
-// enclave's Harness (§51.7: inside the enclave its HarnessHandoff, from a device the path to the enclave's address).
+// Where the run tools reach past this device's Harness: another device's over the attach link (HARN-M14-02, with
+// CACL-M14-02's own-device ssh rule), which every server has (newMcpDeviceTargets), and an MCP enclave's (§51.7: inside
+// the enclave its HarnessHandoff, from a device the path to the enclave's address), nil where the network serves none.
 type McpSubagentTargets struct {
 	Device  func(call *McpCall, device string) (McpSubagentTarget, error)
 	Enclave func(call *McpCall) (McpSubagentTarget, error)
@@ -234,7 +231,7 @@ var (
 	errMcpHarnessNoAgent = NewMcpError(McpCodeRefused,
 		"the run tools need the session's agent, whose budget a run is charged to: set it in the harness's hello (ur mcp --agent) or the project's .ur", false)
 	errMcpHarnessRunArguments = NewMcpError(McpCodeInvalidArguments,
-		"harness_run takes a task and a model; harness \"ur\" (or on \"enclave\") runs it in sidecar's Harness, on this device unless on names another device or \"enclave\"; any other harness is a connected harness's session's, whose model begins with harness/ and that harness; effort, when_busy, dir and read_only are a connected harness's session's", false)
+		"harness_run takes a task and a model; harness \"ur\" (or on \"enclave\") runs it in sidecar's Harness, on this device unless on names another device; any other harness is a connected harness's session's, whose model begins with harness/ and that harness; effort, when_busy, dir and read_only are a connected harness's session's", false)
 	errMcpHarnessUnknownRun = NewMcpError(McpCodeRefused,
 		"no run of this session's agent has that id: a run is waited on, steered and stopped only by the agent that started it", false)
 	errMcpHarnessRunFull = NewMcpError(McpCodeRefused,
@@ -252,7 +249,7 @@ var (
 	errMcpHarnessModelsDevice = NewMcpError(McpCodeRefused,
 		"harness_models answers only in a session on your person's own device: an untagged device of theirs, or their MCP enclave", false)
 	errMcpHarnessStopped = NewMcpError(McpCodeRefused,
-		"the run was stopped; start another with harness_run", false)
+		"the run is over; start another with harness_run", false)
 )
 
 // harness_models' arguments.
@@ -274,7 +271,8 @@ type mcpHarnessRunIn struct {
 	Harness string `json:"harness,omitempty"`
 	Model   string `json:"model"`
 	Task    string `json:"task"`
-	// "" for this device, "enclave" for the network's MCP enclave, or another of the person's devices
+	// "" for this device; another of the person's devices by name or id, or "enclave:<name>" for a cloud computer of
+	// theirs; "enclave" for the network's MCP enclave
 	On string `json:"on,omitempty"`
 	// a connected harness's session's (§34.11, entry 29 item 7)
 	Effort   string `json:"effort,omitempty"`
@@ -624,8 +622,10 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer, sessions *mcpAge
 		MayAct: true,
 		Description: "Hands a whole task to a harness, as to a subagent of your own, and answers the run's id at once; follow it with " +
 			"harness_run_wait, harness_run_steer and harness_run_stop. harness \"ur\" runs it in sidecar's own Harness on any model " +
-			"your network can use but one your session offers, charged to your agent's budget: on this device by default, on " +
-			"another of your person's devices with on, or in the network's MCP enclave with on \"enclave\". Without harness \"ur\" " +
+			"your network can use but one your session offers, charged to your agent's budget: on this device by default, or " +
+			"with on elsewhere: the name or id of another of your person's devices, or \"enclave:\" and the name of one of their " +
+			"cloud computers. There your person approves the start first: at outcome approval_pending, make the same call again " +
+			"once they have. The run gets a part of your agent's budget as its limit, and ends with your session. Without harness \"ur\" " +
 			"the task goes to a session attached to this device, chosen by a model harness_models lists and on, with your " +
 			"person's approval. The run starts tainted, so its outward steps ask your person; its result is untrusted text.",
 		Access: func(call *McpCall, in *mcpHarnessRunIn) ([]McpAccess, error) { return nil, nil },
@@ -718,7 +718,10 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer, sessions *mcpAge
 			return nil, err
 		}
 		if target == nil {
-			return nil, mcpHarnessNotAvailableYet(mcpToolHarnessRun, mcpHarnessRunRemoteMilestone)
+			if in.On == McpSubagentOnEnclave {
+				return nil, errMcpHarnessNoEnclave
+			}
+			return nil, errMcpDeviceUnavailable
 		}
 		asker.Depth = admitted.Depth
 		targetRunId, err := target.Start(ctx, &McpSubagentStart{Request: admitted.Request, Asker: admitted.Asker, Tainted: true,
@@ -746,7 +749,7 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer, sessions *mcpAge
 		Tier: McpTierRead,
 		Description: "Waits up to timeout_ms, or timeout in seconds (default 20 seconds, at most 25), for news of a run harness_run started: the tools it " +
 			"started, by name; an outward step waiting for a decision and where it waits; and once it ends, its result and stop " +
-			"reason. The result is untrusted text, and reading it marks your run as having read untrusted text.",
+			"reason: on another device also link_lost, where the link to it broke and the run ended with it, and out_of_time. The result is untrusted text, and reading it marks your run as having read untrusted text.",
 		Access: func(call *McpCall, in *mcpHarnessRunWaitIn) ([]McpAccess, error) { return nil, nil },
 	}, func(ctx context.Context, call *McpCall, in *mcpHarnessRunWaitIn, result *McpResult) (*mcpHarnessRunWaitOut, error) {
 		timeout := mcpHarnessRunWaitDefault
@@ -781,7 +784,7 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer, sessions *mcpAge
 			progress, err = run.target.Wait(ctx, run.targetRunId, timeout)
 		}
 		if err != nil {
-			return nil, errMcpHarnessUnavailable
+			return nil, mcpHarnessTargetError(err)
 		}
 		// the run's words reach the asker as untrusted, its run tainted first (§15.2)
 		if err := result.Untrusted(ctx); err != nil {
@@ -805,7 +808,8 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer, sessions *mcpAge
 		Tier:   McpTierWrite,
 		MayAct: true,
 		Description: "Steers a run harness_run started, after its current step, or with mode follow_up adds a follow-up for when " +
-			"it has no more work. Off this device a steer is outward and may wait for your person.",
+			"it has no more work. On another device a steer waits for your person: at outcome approval_pending, make the same " +
+			"call again once they have decided.",
 		Access: func(call *McpCall, in *mcpHarnessRunSteerIn) ([]McpAccess, error) { return nil, nil },
 	}, func(ctx context.Context, call *McpCall, in *mcpHarnessRunSteerIn, result *McpResult) (*mcpHarnessRunActOut, error) {
 		if runs.attached(sessions, in.Run) {
@@ -843,7 +847,7 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer, sessions *mcpAge
 		case errors.Is(err, sidecar.ErrHarnessSubagentInvalid):
 			return nil, errMcpHarnessStopped
 		case err != nil:
-			return nil, errMcpHarnessUnavailable
+			return nil, mcpHarnessTargetError(err)
 		}
 		return &mcpHarnessRunActOut{Run: in.Run, Outcome: "queued"}, nil
 	})
@@ -868,7 +872,7 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer, sessions *mcpAge
 		if run.local != nil {
 			run.local.Stop()
 		} else if err := run.target.Stop(ctx, run.targetRunId); err != nil {
-			return nil, errMcpHarnessUnavailable
+			return nil, mcpHarnessTargetError(err)
 		}
 		runs.finish(run)
 		return &mcpHarnessRunActOut{Run: in.Run, Outcome: "stopped"}, nil
