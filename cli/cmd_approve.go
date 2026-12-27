@@ -560,7 +560,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 	}
 	reply := &sidecar.DaemonDevicesCosignReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesCosign, params, true, reply); err != nil {
-		return err
+		return cli.unansweredError(ctx, err, "ur devices shows whether the device is revoked")
 	}
 	switch {
 	case reply.Refusal != nil:
