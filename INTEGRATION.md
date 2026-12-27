@@ -10815,7 +10815,8 @@ session text, and `ur harness --json` output printed to the main screen before t
 *Uses* sdk: `NewHarness` (AddListener), `Redactions` (Redact); CLI: `ur harness`; services: evs, api, push; outside: a
 pseudo-terminal, ScriptedModel.
 
-*In* `user_scrub_share_test.go`, `TestE2eUserScrub12`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-13, Q-SCRUB-10),
+*In* `user_scrub_share_test.go`, `TestE2eUserScrub12`, and `user_scrub_tmux_test.go`, `TestE2eUserScrub12Tmux`, inside
+a real tmux. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-13, Q-SCRUB-10),
 §37.11, §7.11; DESIGN-UI.md CN1, T39.
 
 <a id="scrub-13"></a>
