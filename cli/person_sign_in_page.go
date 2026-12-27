@@ -84,7 +84,9 @@ func (self *urPersonSignIn) ask(ctx context.Context, cli *urCli, tty urTty, page
 			"Or type code, for a sign-in code or a seed phrase.\n"+
 			"Sign in: ")
 	} else {
-		fmt.Fprint(tty, "Email address or phone number, or Enter for a sign-in code or a seed phrase: ")
+		fmt.Fprint(tty, "Type your email address or phone number to sign in with your password here.\n"+
+			"Or press Enter for a sign-in code or a seed phrase.\n"+
+			"Sign in: ")
 	}
 	userAuth, err := urReadTtyWord(tty)
 	switch {
