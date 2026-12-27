@@ -38,6 +38,8 @@ type testUrHarnessDaemon struct {
 	promptAfter uint64
 	// the agent runs, so a prompt is refused and only a steer is taken
 	running atomic.Bool
+	// what /compact's answer waits for, nil for nothing
+	compact func(ctx context.Context) error
 	replies chan *sidecar.HarnessEventsReply
 	called  chan testUrHarnessCall
 
@@ -118,9 +120,19 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 		}),
 		{Name: sidecar.HarnessDaemonMethodEvents, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.record(sidecar.HarnessDaemonMethodEvents, call)
+			params := &sidecar.HarnessEventsParams{}
+			if err := json.Unmarshal(call.Params, params); err != nil {
+				return nil, err
+			}
+			var quiet <-chan time.Time
+			if 0 < params.WaitMs {
+				quiet = time.After(time.Duration(params.WaitMs) * time.Millisecond)
+			}
 			select {
 			case reply := <-self.replies:
 				return reply, nil
+			case <-quiet:
+				return &sidecar.HarnessEventsReply{Events: []json.RawMessage{}, Next: params.After}, nil
 			case <-call.SessionDone:
 				return &sidecar.HarnessEventsReply{Events: []json.RawMessage{}}, nil
 			case <-ctx.Done():
@@ -142,9 +154,13 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 				WriteNanoUsd: 720_000, ReadNanoUsd: 1_200_000}
 			return &sidecar.HarnessModelSwitchReply{Cost: cost, Switched: params.Confirm}, nil
 		}),
-		answered(sidecar.HarnessDaemonMethodCompact, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			return nil, nil
-		}),
+		{Name: sidecar.HarnessDaemonMethodCompact, Finishes: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			self.record(sidecar.HarnessDaemonMethodCompact, call)
+			if self.compact == nil {
+				return nil, nil
+			}
+			return nil, self.compact(ctx)
+		}},
 		answered(sidecar.HarnessDaemonMethodClose, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			if !self.holdCloseEvents {
 				self.replies <- &sidecar.HarnessEventsReply{Events: []json.RawMessage{}, Closed: true}

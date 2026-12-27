@@ -860,6 +860,112 @@ func TestMailBlockMembersMakeNoCard(t *testing.T) {
 	}
 }
 
+// One sender's mail as its receiver sealed it, and the card the wizard makes of it, if any.
+type testMailBlockWords struct {
+	from    string
+	list    string
+	subject string
+	text    string
+	count   int
+	// DMARC's result, and its policy where it fails. A receiver that made no checks seals no evidence.
+	dmarc     protocol.DmarcVerdict
+	policy    string
+	unchecked bool
+}
+
+// Deposits the sender's messages as their receiver took them.
+func (self *testMailBlockWords) deposit(t *testing.T, world *mailIngestTestWorld) {
+	t.Helper()
+	_, domain, _ := strings.Cut(self.from, "@")
+	for number := range self.count {
+		list := ""
+		if self.list != "" {
+			list = "List-Id: <" + self.list + ">\r\n"
+		}
+		message := fmt.Appendf(nil, "From: \"Harbor Bank\" <%s>\r\nTo: %s\r\nSubject: %s\r\n%sMessage-ID: <%s@%s>\r\n\r\n%s\r\n",
+			self.from, testMailIngestRecipient, self.subject, list, NewId(), domain, self.text)
+		trailer := testMailIngestTrailer(world.receiverId, message)
+		trailer.Evidence.Dkim[0].Domain, trailer.Evidence.Spf.Domain = domain, domain
+		trailer.Evidence.Dmarc = &protocol.DmarcResult{Result: self.dmarc, P: self.policy}
+		if self.dmarc != protocol.DmarcVerdict_DMARC_PASS {
+			trailer.Evidence.Dkim[0].Result, trailer.Evidence.Spf.Result = protocol.DkimVerdict_DKIM_FAIL, protocol.SpfVerdict_SPF_FAIL
+		}
+		if self.unchecked {
+			trailer.Evidence = nil
+		}
+		if world.repo.deposit(world.receiverId, world.receiverId, testMailIngestPlaintext(t, message, trailer)) == nil {
+			t.Fatalf("message %d of %s was not taken", number, self.from)
+		}
+	}
+}
+
+// The words of a bill, an alert or a code keep a sender off the cards only where the mail passed the sender checks
+// (D-BW-12): a forger writes the same words, and checks nobody made vouch for none. A forger never turns a checked
+// sender's own address or list into a card, whose block would refuse that sender, nor hides a list of his own behind it.
+func TestMailBlockWordsSpareOnlyCheckedSenders(t *testing.T) {
+	const pass, fail = protocol.DmarcVerdict_DMARC_PASS, protocol.DmarcVerdict_DMARC_FAIL
+	const bank, bankList = "billing@bank.example", "letters.bank.example"
+	const invoice, alert, code = "Your invoice", "Security alert", "Your verification code is 482913"
+	checked := &testMailBlockWords{from: bank, list: bankList, subject: invoice, text: "Please keep it.", count: 3, dmarc: pass}
+	imitator := &testMailBlockWords{from: "billing@collect.example", list: "letters.collect.example", subject: invoice, text: "Pay today.", count: 3, dmarc: fail, policy: "none"}
+	forged := &testMailBlockWords{from: bank, subject: alert, text: "Open the page.", count: 3, dmarc: fail, policy: "reject"}
+	borrowed := &testMailBlockWords{from: bank, list: "prizes.collect.example", subject: invoice, text: "Pay today.", count: 3, dmarc: fail, policy: "none"}
+	unchecked := &testMailBlockWords{from: "billing@archive.example", list: "letters.archive.example", subject: invoice, text: "From long ago.", count: 3, unchecked: true}
+	for _, test := range []struct {
+		what    string
+		senders []*testMailBlockWords
+		want    []string
+	}{
+		{what: "a checked invoice", senders: []*testMailBlockWords{checked}},
+		{what: "a forged invoice", senders: []*testMailBlockWords{imitator}, want: []string{"list:letters.collect.example"}},
+		{what: "an alert in the name of a bank that never wrote", senders: []*testMailBlockWords{forged}, want: []string{"address:" + bank}},
+		{what: "invoices nobody could check", senders: []*testMailBlockWords{
+			unchecked,
+			{from: "billing@plain.example", list: "letters.plain.example", subject: invoice, count: 3, dmarc: protocol.DmarcVerdict_DMARC_NONE},
+			{from: "billing@slow.example", list: "letters.slow.example", subject: invoice, count: 3, dmarc: protocol.DmarcVerdict_DMARC_TEMPERROR},
+		}, want: []string{"list:letters.archive.example", "list:letters.plain.example", "list:letters.slow.example"}},
+		{what: "a checked code and a forged one", senders: []*testMailBlockWords{
+			{from: "codes@lantern.example", list: "codes.lantern.example", subject: "Lantern", text: code, count: 3, dmarc: pass},
+			{from: "codes@lamp.example", list: "codes.lamp.example", subject: "Lamp", text: code, count: 3, dmarc: fail, policy: "none"},
+		}, want: []string{"list:codes.lamp.example"}},
+		{what: "a newsletter and one forged invoice in its name", senders: []*testMailBlockWords{
+			{from: "news@sky.example", list: "news.sky.example", subject: "Night sky weekly", text: "Clear until Friday.", count: 3, dmarc: pass},
+			{from: "news@sky.example", list: "news.sky.example", subject: invoice, text: "Pay today.", count: 1, dmarc: fail, policy: "none"},
+		}, want: []string{"list:news.sky.example"}},
+		{what: "all in one batch", senders: []*testMailBlockWords{checked, imitator, forged, borrowed, unchecked},
+			want: []string{"list:letters.archive.example", "list:letters.collect.example", "list:prizes.collect.example"}},
+	} {
+		world, _, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+		ctx := t.Context()
+		// the world's own list, which no words protect
+		offered := func() []string {
+			batch, err := world.client.beginBlockBatch(ctx, Id{}, false, true)
+			if err != nil {
+				t.Fatalf("%s: %v", test.what, err)
+			}
+			keys := []string{}
+			for _, card := range batch.Cards {
+				keys = append(keys, card.Key)
+			}
+			return keys
+		}
+		before := offered()
+		for _, sender := range test.senders {
+			sender.deposit(t, world.ingest)
+		}
+		mailboxId, err := world.client.mailboxId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.ingestAll(mailboxId)
+		shown := slices.DeleteFunc(offered(), func(key string) bool { return slices.Contains(before, key) })
+		slices.Sort(shown)
+		if len(before) != 1 || !slices.Equal(shown, test.want) {
+			t.Errorf("%s: beside %q the wizard offers %q, not %q", test.what, before, shown, test.want)
+		}
+	}
+}
+
 // B19 receives only a display hint. An authorized read must never subscribe or expose the list target.
 func TestMailBlockReadShowsListControlWithoutItsTarget(t *testing.T) {
 	world, list, ref := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())

@@ -179,12 +179,15 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 // where the revocation left its signer no longer standing, so a reader holding none, a new device's, takes it from that
 // head on. Nothing where no ConfigClient is installed, no writer runs, this device writes no config head, or the block
 // needs no head; a failure is logged, and the next Owner's or Admin's head re-signs it, whichever head that lands on.
-// Each wait is bounded by the writer's PublishTimeout.
+// Each wait is bounded by the writer's PublishTimeout or by the looks' own ends (sidecar_moved_again.go), and none counts
+// against the request that signed: the entry stands whatever becomes of this, so a request whose bound ended here would
+// tell the person of a removal that took effect as one that failed, and leave the block unsigned.
 func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.AuthPin) {
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok || entry == nil {
 		return
 	}
+	defer pauseRequest(ctx)()
 	client := authority.client
 	// first, since the save's base would pass what the devices that are gone signed (sidecar_moved_again.go)
 	self.signMovedAgainAfter(ctx, client, entry)

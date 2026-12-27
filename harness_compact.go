@@ -71,8 +71,45 @@ func harnessIsCompactionBranch(entry *HarnessPiEntry, parent func() *HarnessPiEn
 		(entry.Type() == HarnessPiEntryUsage && (entry.object.str("kind") == harnessCompactionUsageKind || entry.object.str("kind") == "mentor"))
 }
 
-// No message can be compacted: the context is all kept.
-var errHarnessNothingToCompact = errors.New("nothing to compact")
+var (
+	// No message can be compacted: the context is all kept.
+	errHarnessNothingToCompact = errors.New("nothing to compact")
+	// A stop came before the summary was in place, so it is not taken.
+	errHarnessCompactionStopped = errors.New("the summary was stopped, and the conversation stays as it was")
+)
+
+// One compaction that a person asked for (harnessAgent.Compact), which every further press joins while it works.
+type harnessPressedCompaction struct {
+	done chan struct{}
+	// Published by closing done.
+	err error
+}
+
+// Whether nodes are a summary and what led it, with nothing said since: a person's next press would pay for a summary
+// of the summary.
+func harnessNothingSinceSummary(nodes []*harnessContextNode) bool {
+	summarized := false
+	for _, node := range nodes {
+		switch {
+		case node.entry.Type() == HarnessPiEntryCompaction, harnessIsCustomMessageOf(node.entry, harnessCompactionSummaryCustomType):
+			summarized = true
+		case !harnessIsCustomMessageOf(node.entry, harnessOpeningCustomType):
+			return false
+		}
+	}
+	return summarized
+}
+
+// The whole answer that the record keeps of a summary call that asked instruction of the conversation at leaf, "" for
+// none. A stop or a failed write kept it out of the conversation, and asked for again it would be paid for again. Only a
+// receipted call's answer is recorded (advisoryFrom).
+func (self *harnessAgent) summaryMade(leaf string, instruction string) string {
+	journal := self.receiptJournal()
+	if journal == nil {
+		return ""
+	}
+	return journal.answerAside(self.run.Id(), leaf, instruction)
+}
 
 // The lesser of count and fraction of window, a non-positive side counting as none.
 func harnessWindowShare(window int64, count int64, fraction float64) int64 {
@@ -228,20 +265,30 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 	// the working budget is §7.4's threshold until the bench sets one (§31.6, §31.8)
 	lead := harnessCompactionLeadOf(self.harness.settings, nodes, threshold)
 	cut := harnessCompactionCut(nodes, keep)
-	if cut <= lead.pinned {
+	if cut <= lead.pinned || reason == HarnessCompactionManual && harnessNothingSinceSummary(nodes) {
 		return errHarnessNothingToCompact
 	}
 	tokensBefore := self.contextTokens()
 	self.emit(NewHarnessCompactionStartEvent(reason))
 	// a compaction that cannot branch replaces the summaries too, so its summary folds them in
 	branchable := self.planCompactionBranch(nodes, lead, cut, leaf, system, "") == nil
-	summary, err := self.summarize(ctx, harnessCompactionInstructionFor(lead.summaryCount, lead.merge || !branchable, instructions), resolution)
+	instruction := harnessCompactionInstructionFor(lead.summaryCount, lead.merge || !branchable, instructions)
+	summary := self.summaryMade(leaf, instruction)
+	var err error
+	if summary == "" {
+		summary, err = self.summarize(ctx, instruction, resolution)
+	}
+	if ctx.Err() != nil {
+		// also where the answer came whole beside the stop
+		err = errHarnessCompactionStopped
+	}
 	if err != nil {
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
 	}
 	summary += self.recordedWorkSection(nodes[lead.pinned:cut]) + self.boundedIntentSections(threshold)
-	return self.installSummary(ctx, reason, nodes, lead, cut, summary, leaf, system, branchable, tokensBefore)
+	// a stop from here on comes too late: half put in, the summary would stand without the instructions that lead it
+	return self.installSummary(context.WithoutCancel(ctx), reason, nodes, lead, cut, summary, leaf, system, branchable, tokensBefore)
 }
 
 // Commit on the owning turn after appending the current bounded intent.
@@ -534,7 +581,8 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
 			usageKind, "", model, harnessPiUsageOf(usage))
 		ent.object.set(harnessResponseUsageMember, usage)
-		if journalErr := journal(ctx, ent); journalErr != nil {
+		// a stopped call's context has ended, and what it cost is kept all the same, as its answer is below
+		if journalErr := journal(context.WithoutCancel(ctx), ent); journalErr != nil {
 			if trial != nil {
 				return "", journalErr
 			}
@@ -549,7 +597,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		if answered {
 			answer := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
 				harnessCompactionCustomType, text.String(), false)
-			if journalErr := journal(context.WithValue(ctx, harnessTurnAppendKey{}, receipt), answer); journalErr != nil {
+			if journalErr := journal(context.WithValue(context.WithoutCancel(ctx), harnessTurnAppendKey{}, receipt), answer); journalErr != nil {
 				answered = false
 				self.harness.log.Warningf("[harness]a consult's answer did not journal: %v", journalErr)
 			}

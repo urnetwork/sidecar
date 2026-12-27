@@ -295,6 +295,12 @@ func TestHarnessStrongReceiptRecordsCallsWithAMarker(t *testing.T) {
 	testHarnessStrongParts(t, "a kept back value")
 }
 
+// A summary whose model answered whole and that did not reach the conversation, as where a stop came beside the answer or
+// the write of its branch failed, is in the record: the person's next press takes it and pays for no other.
+func TestHarnessCompactTakesTheSummaryTheRecordHolds(t *testing.T) {
+	testHarnessStrongParts(t, "a summary not put in")
+}
+
 // Runs the scenario's prompts through a native Harness on the signed record and checks its model_call entries.
 func testHarnessStrongParts(t *testing.T, scenario string) {
 	t.Helper()
@@ -394,6 +400,9 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	if scenario == "cut turn" {
 		prompts, answers = []string{"List the deliveries."}, []string{""}
 	}
+	if scenario == "a summary not put in" {
+		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", "The run listed two deliveries."}
+	}
 	secret := testScrubToken("ghp_", testScrubAlnum, 36, 131)
 	if scenario == "a kept back value" {
 		prompts, answers = []string{"Deploy with " + secret + ".", "Did it work?"}, []string{"It deploys with " + secret + ".", "It did."}
@@ -438,6 +447,23 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		if answer, err := agent.advisoryCall(ctx, "Review the list.", model, harnessAdvisoryMentor); err == nil || answer != "" {
 			t.Fatalf("a cut consult answered %q: %v", answer, err)
 		}
+	}
+	if scenario == "a summary not put in" {
+		model := testInferHarnessStrengthResolution(t, infer, testHarnessResponseModel)
+		if answer, err := agent.summarize(ctx, harnessCompactionInstructionFor(0, false, ""), model); err != nil || answer != answers[1] {
+			t.Fatalf("the summary answered %q: %v", answer, err)
+		}
+		// an answer more than the two calls would be a call paid twice, which the count below refuses
+		answers = append(answers, "Another summary.")
+		requestIds = append(requestIds, NewId())
+		if err := agent.Compact(ctx, ""); err != nil {
+			t.Fatal(err)
+		}
+		if made := len(infer.direct.called()); made != 2 || !harnessNothingSinceSummary(agent.contextNodes) ||
+			!strings.Contains(testHarnessContextText(agent), answers[1]) {
+			t.Fatalf("%d model calls for a prompt and one summary, and the context %q", made, testHarnessContextText(agent))
+		}
+		return
 	}
 	calls := infer.direct.called()
 	if len(calls) != len(answers) || len(receipts) != len(prompts) {
@@ -642,6 +668,16 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		bytes.Equal(modelCalls[0].GetContext().GetInputNodeId(), modelCalls[1].GetContext().GetInputNodeId()) {
 		t.Fatal("the second call did not continue from its own prompt")
 	}
+}
+
+// What the nodes of agent's context hold, for an idle agent.
+func testHarnessContextText(agent *harnessAgent) string {
+	text := strings.Builder{}
+	for _, node := range agent.contextNodes {
+		line, _ := node.entry.Json()
+		text.Write(line)
+	}
+	return text.String()
 }
 
 // Asks for a consult, a grade and a summary of the settled run, each on the turn's own model.

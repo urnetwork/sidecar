@@ -96,6 +96,8 @@ var Exceptions = map[string]string{
 	"harness_turn.go:call:stream.waitingCalls.Wait()":                          "Join K-20 event publications after receiving the response.",
 	"harness_agent.go:startPromptRun:<-leaving":                                "Hand a prompt over from the settled run, which only stops, to the one it starts.",
 	"harness_agent.go:startPromptRun:<-ctx.Done()":                             "Give up that handover with the prompt that asked for it.",
+	"harness_agent.go:Compact:<-pressed.done":                                  "A person's second press joins the summary that works, whose own call waits under K-25. No agent waits.",
+	"harness_agent.go:Compact:<-ctx.Done()":                                    "The end of that press's app or terminal, which leaves the summary to the first.",
 	"harness_agent.go:closeAgentWhere:self.parkedWorkers.Wait()":               "Join approved actions before deleting the workspace.",
 	"harness_wait_outside.go:waitForWork:<-done":                               "Join work once its registered wait has ended and its context with it.",
 	"harness_wait.go:renderHarnessWait:event.Wait()":                           "Decode the event record without waiting.",
