@@ -517,6 +517,8 @@ type InferModelsSettings struct {
 	McpMail bool `json:"mcp_mail"`
 	// The one engine web searches may ask, brave or parallel, or auto (decision 1498).
 	SearchEngine string `json:"search_engine"`
+	// The engines the network leaves on, nil where it names none.
+	NetworkSearchEngines []string `json:"network_search_engines,omitempty"`
 	// The explicit model egress choices, keyed by provider or default (§30.8).
 	Egress map[string]ModelEgress `json:"egress,omitempty"`
 	// Each harness's tiers, harness to tier to canonical name.
@@ -788,6 +790,7 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 	if view, err := self.ComputePolicy(); err == nil {
 		network := view.NetworkModels()
 		settings.NetworkResidency, settings.NetworkTiers = json.RawMessage(network.Residency), network.Tiers
+		settings.NetworkSearchEngines = view.Search().Engines
 	}
 	settings.McpReadRule, _ = self.currentMcpReadRule(identity, read)
 	return settings, nil
