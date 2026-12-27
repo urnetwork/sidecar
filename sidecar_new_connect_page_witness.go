@@ -64,9 +64,7 @@ type pageWitnessSources struct {
 	// The authorization log's side, nil for none standing.
 	auth func() HeadCheckAuthSource
 	gens func() HeadCheckGenSource
-	// The epoch pins, whose client holds them with the generations'.
-	groups func() HeadCheckGroupSource
-	refs   func() HeadCheckRefSource
+	refs func() HeadCheckRefSource
 	// The newest verified state, nil for none.
 	state func() *ConfigState
 	// How that state holds a sidecar.
@@ -124,9 +122,9 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 		if group == nil {
 			return Id{}, false
 		}
-		_, repoIds, heads := group.heads()
-		for index, head := range heads {
-			if head.pins.groupId == groupId {
+		_, repoIds, pins := group.heads()
+		for index, held := range pins {
+			if held.groupId == groupId {
 				return repoIds[index], true
 			}
 		}
@@ -145,12 +143,6 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 			return config
 		},
 		gens: func() HeadCheckGenSource {
-			if group, _ := clients(); group != nil {
-				return group
-			}
-			return nil
-		},
-		groups: func() HeadCheckGroupSource {
 			if group, _ := clients(); group != nil {
 				return group
 			}
@@ -311,7 +303,6 @@ var (
 	_ HeadCheckAuthSource  = (*pageWitnessSources)(nil)
 	_ HeadCheckVetoOrigins = (*pageWitnessSources)(nil)
 	_ HeadCheckGenSource   = (*pageWitnessSources)(nil)
-	_ HeadCheckGroupSource = (*pageWitnessSources)(nil)
 	_ HeadCheckRefSource   = (*pageWitnessSources)(nil)
 	_ HeadCheckPeerState   = (*pageWitnessSources)(nil)
 )
@@ -420,22 +411,6 @@ func (self *pageWitnessSources) CatchUpGen(ctx context.Context, through *protoco
 		return gens.CatchUpGen(ctx, through)
 	}
 	return HeadCheckCatchUpUnserved, errPageWitnessNoReplica
-}
-
-// See HeadCheckGroupSource.
-func (self *pageWitnessSources) GroupHeads(peerSidecarId Id) []*protocol.GroupHead {
-	if groups := self.groups(); groups != nil {
-		return groups.GroupHeads(peerSidecarId)
-	}
-	return nil
-}
-
-// See HeadCheckGroupSource.
-func (self *pageWitnessSources) GroupHead(groupId Id) (*protocol.GroupHead, bool) {
-	if groups := self.groups(); groups != nil {
-		return groups.GroupHead(groupId)
-	}
-	return nil, false
 }
 
 // See HeadCheckRefSource.
@@ -865,11 +840,10 @@ func (self *pageWitness) openStop(identity *SidecarIdentity, storeRef StorageSto
 		SidecarId: selfId,
 		NetworkId: networkId,
 		Sources: &HeadCheckSources{
-			Auth:   sources,
-			Gens:   sources,
-			Groups: sources,
-			Refs:   sources,
-			Peers:  sources,
+			Auth:  sources,
+			Gens:  sources,
+			Refs:  sources,
+			Peers: sources,
 			SharesGen: func(peerSidecarId Id, groupId Id) bool {
 				repoId, known := sources.groupRepo(groupId)
 				return known && pageWitnessBothRead(sources.state(), selfId, peerSidecarId, repoId, self.sidecar.clock.Now(), true)

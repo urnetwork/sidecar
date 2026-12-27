@@ -1,10 +1,7 @@
 // A generation's deliveries (KEYS-M2-20; §10.5's Rotate, DESIGN-DETAILS 6.2.4): the set a rotation stages before
 // its claim, how it is staged, and the LATE deliveries a holder writes after it.
 //
-//	leaves       a leaf_wrap under KEK_e in the GenRotate only if the rotator is a leaf of its epoch e and tree(e)
-//	             lies within the holders (R5); else a ReaderWrap to each leaf of e among the holders; a rotator that
-//	             is no leaf wraps to every member device among the holders, since it sees no tree
-//	wrapped      config and directory groups: a ReaderWrap to each member device among the holders that tree(e) lacks
+//	devices      a ReaderWrap to each member device among the holders
 //	agents       a ReaderWrap to each agent among the holders, which no live Delegation there covers
 //	delegations  a DelegationWrap to each live Delegation among the holders, at its reader key
 //	forwarding   in the config, a DelegationWrap to each sidecar's live forwarding Delegation among the holders, at
@@ -31,16 +28,12 @@
 // among the holders at its own state and time (R6), to the key gkm serves for it, signed at that state; gkm's 409,
 // a newer generation or a key it no longer serves, refetches both and tries once more. KF2 and KF3's granting
 // device waits none: the holder that signed the recipient's admission, a grant or share in the repo's access log
-// naming it, or the Delegation it names (gkmGrantingSigner). Hints are lossy, so in KeyDelivery mode each sync
+// naming it, or the Delegation it names (gkmGrantingSigner). Hints are lossy, so each sync
 // answers too (answerLateInFlow): a writer, or the signer of a holder's admission in the config and directory
 // groups, writes a LATE delivery to each holder the newest generation's own state did not hold, once a generation,
 // so a holder offline at a hint delivers at its next resync. At a pending hint, gkm's wake after a holder change,
 // the granting device answers at once and every other holder after PendingCommitWait (KeyDeliveryPending), whose
 // PUT then meets the granting device's delivery.
-//
-// A reading: in a data repo a rotator that is no leaf wraps to every member device among the holders, a device
-// waiting for a seat included, since only a leaf sees which devices are seated; each is a key holder, so nothing
-// reaches a non-reader.
 
 package sidecar
 
@@ -89,18 +82,12 @@ type gkmDeliveryTarget struct {
 	bindingAt        uint64
 }
 
-// §10.5's delivery set of a rotation at a state and time: holders is KeyHolders there, roster the rotator's epoch's
-// leaves when it is a leaf and nil otherwise, and leafWrapped whether the GenRotate carries a leaf_wrap for that
-// epoch. ErrGkmKeyMissing when a member's recovery key cannot be read, which refuses the rotation.
-func (self *gkmGroupManager) deliverySet(ctx context.Context, state GkmAuthView, holders GkmHolders, at time.Time, roster []MlsMember, leafWrapped bool) ([]*gkmDeliveryTarget, error) {
+// §10.5's delivery set of a rotation at a state and time: holders is KeyHolders there. ErrGkmKeyMissing when a member's
+// recovery key cannot be read, which refuses the rotation.
+func (self *gkmGroupManager) deliverySet(ctx context.Context, state GkmAuthView, holders GkmHolders, at time.Time) ([]*gkmDeliveryTarget, error) {
 	client := self.client
-	repo := state.Repo(self.repoId)
-	if repo == nil {
+	if state.Repo(self.repoId) == nil {
 		return nil, fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId)
-	}
-	inTree := map[Id]bool{}
-	for _, member := range roster {
-		inTree[member.SidecarId] = true
 	}
 	readerIds := []Id{}
 	targets := []*gkmDeliveryTarget{}
@@ -118,16 +105,6 @@ func (self *gkmGroupManager) deliverySet(ctx context.Context, state GkmAuthView,
 			}
 			if sidecarId == client.args.SidecarId {
 				continue
-			}
-			if holder.Kind == GkmHolderLeaf && roster != nil {
-				switch {
-				case inTree[sidecarId] && leafWrapped:
-					// the leaf_wrap serves it
-					continue
-				case !inTree[sidecarId] && !gkmGroupLeafRanked(repo):
-					// a data repo's reader with no seat waits keyless (§8.12)
-					continue
-				}
 			}
 			if err := self.auditWrapAllowed(state, sidecarId, at); err != nil {
 				// never ahead of the reader list (gkm_audit.go): it gets this generation by a late delivery

@@ -3,16 +3,16 @@
 // A re-form's finishing phase resumed at its re-former's own syncs (QD-1143; §10.8's paragraph on a repo re-seeded as
 // deleted, §19.10's groups row; KEYS-M2-25): after a site loss the vault, deleted inside its restore window, is placed
 // as deleted by its owner's device a (sidecar.EvsRepo.ReseedPlace, a's GkmGroupClient re-forming), which leaves the
-// new group's form, epoch 0 and ladder at gkm and the keychain's re-form record at its finishing phase. While every
+// new group's form and ladder at gkm and the keychain's re-form record at its finishing phase. While every
 // device's state shows the vault deleted, a's syncs send nothing more. Once it is restored, by `ur evs restore` on a
 // (EvsRepo.Restore) or by a RepoRestore another admin's device filed and taskworker's reconciler applied with no device
 // involved, a's next sync rotates to generation 3 with every delivery, the RecoveryWrap of the member who reads by its
-// code among them, and adds every reader, who return by their Welcomes. While gkm refuses the rotation's writes, repo/
-// still deleted, a's syncs try at most once a ReformResumeInterval, a restart included, and a rotation draft a refused
-// try left is drawn afresh once it is older than RotateDraftMaxAge, as is one a rotation of the old group left. A sync
-// drafts no re-form: none where no record stands, none of a record cut short before its ladder stood. And a live repo's
-// groups step whose second call comes after a sync finished its re-form drafts no second one, nor does the step run
-// again after the group is finished.
+// code among them, and every reader returns by its own. While gkm refuses the rotation's writes, repo/ still deleted,
+// a's syncs try at most once a ReformResumeInterval, a restart included, and a rotation draft a refused try left is
+// drawn afresh once it is older than RotateDraftMaxAge, as is one a rotation of the old group left. A sync drafts no
+// re-form: none where no record stands, none of a record cut short before its ladder stood. And a live repo's groups
+// step whose second call comes after a sync finished its re-form drafts no second one, nor does the step run again
+// after the group is finished.
 
 package sidecar_test
 
@@ -110,8 +110,8 @@ func newGkmReformResumeTest(t *testing.T) *gkmReformResumeTest {
 	return test
 }
 
-// gkm's checks row over device a's writes (§10.6; gkmservice's route table): the generation claim, the KeyPackage
-// claims, the commits, the Welcomes, GroupInfo and a member's own RecoveryWrap are taken for an active repo/ alone,
+// gkm's checks row over device a's writes (§10.6; gkmservice's route table): the generation claim and a member's own
+// RecoveryWrap are taken for an active repo/ alone,
 // the staged wraps and RecoveryWraps for an active or keying one, and the form and the ladder, which pass here, for a
 // deleted one too while reseed is on. Each other write is answered 403. Each route's calls come one at a time in a
 // flow, so a hook planted again as it runs sees every one.
@@ -119,7 +119,7 @@ func (self *gkmReformResumeTest) gateWrites() {
 	store := self.world.store
 	label := self.world.a.label
 	keyingRoutes := []string{"UploadWraps", "UploadRecoveryWraps"}
-	activeRoutes := []string{"ClaimGeneration", "ClaimKeyPackage", "CommitEpoch", "UploadWelcome", "UploadGroupInfo", "UploadRecoveryWrap"}
+	activeRoutes := []string{"ClaimGeneration", "UploadRecoveryWrap"}
 	for _, route := range append(slices.Clone(keyingRoutes), activeRoutes...) {
 		takesKeying := slices.Contains(keyingRoutes, route)
 		var gate func()
@@ -242,7 +242,7 @@ func (self *gkmReformResumeTest) serve(writer http.ResponseWriter, request *http
 	writer.WriteHeader(http.StatusOK)
 }
 
-// The groups step on device a, its re-form a's own: the vault placed as deleted, its form, epoch 0 and ladder at gkm,
+// The groups step on device a, its re-form a's own: the vault placed as deleted, its form and ladder at gkm,
 // a's record at the finishing phase, untried, and none of a's writes refused, since the step sends none that repo/
 // deleted refuses. The new group's id.
 func (self *gkmReformResumeTest) place() sidecar.Id {
@@ -260,8 +260,8 @@ func (self *gkmReformResumeTest) place() sidecar.Id {
 	if state := self.repoObjectState(); state != protocol.EvsRepoState_EVS_REPO_DELETED {
 		t.Fatalf("repo/ after the groups step %s", state)
 	}
-	if generations, epochs := world.store.newestGeneration(newGroupId), len(world.store.groupEpochs[newGroupId]); generations != 2 || epochs != 1 {
-		t.Fatalf("the new group holds %d generations and %d epochs", generations, epochs)
+	if generations := world.store.newestGeneration(newGroupId); generations != 2 {
+		t.Fatalf("the new group holds %d generations", generations)
 	}
 	self.requireRecord(newGroupId, time.Time{})
 	if refused := self.refused(); len(refused) != 0 {
@@ -312,19 +312,19 @@ func (self *gkmReformResumeTest) mark() int {
 	return len(store.calls)
 }
 
-// Device a has sent none of the re-form's writes since mark: no form, ladder, staged delivery, claim, commit or
-// Welcome.
+// Device a has sent none of the re-form's writes since mark: no form, ladder, staged delivery or claim.
 func (self *gkmReformResumeTest) requireNoTry(mark int) {
 	self.t.Helper()
-	for _, route := range []string{"Reform", "UploadLadder", "UploadWraps", "UploadRecoveryWraps", "ClaimGeneration", "ClaimKeyPackage", "CommitEpoch", "UploadWelcome"} {
+	for _, route := range []string{"Reform", "UploadLadder", "UploadWraps", "UploadRecoveryWraps", "ClaimGeneration"} {
 		if calls := self.callsSince(mark, route); calls != 0 {
 			self.t.Errorf("a called %s %d times", route, calls)
 		}
 	}
 }
 
-// The group finished from a's record: generation 3 names the new group, with a RecoveryWrap for the member who reads
-// by its code, epoch 1 adds every reader, a's pins stand at both, and a's record is gone. The generation's statement.
+// The group finished from a's record: generation 3 names the new group, with a wrap for every other reader and a
+// RecoveryWrap for the member who reads by its code, a's pins stand at it, and a's record is gone. The generation's
+// statement.
 func (self *gkmReformResumeTest) requireFinished(newGroupId sidecar.Id) *protocol.GenRotate {
 	t := self.t
 	t.Helper()
@@ -338,18 +338,15 @@ func (self *gkmReformResumeTest) requireFinished(newGroupId sidecar.Id) *protoco
 	if err := proto.Unmarshal(statements[2].GetBody(), gen3); err != nil || !bytes.Equal(gen3.GetGroupId(), newGroupId.Bytes()) {
 		t.Fatalf("generation 3 does not name the new group: %v", err)
 	}
-	if epochs := world.store.groupEpochs[newGroupId]; len(epochs) != 2 || epochs[1].GetHeader().GetGeneration() != 3 {
-		t.Fatalf("the new group's epochs: %d", len(epochs))
-	}
-	if labels := world.rosterLabels(world.engineGroup2(world.a, newGroupId)); strings.Join(labels, "") != "abcpx" {
-		t.Errorf("the new tree: %v", labels)
+	if recipients := world.deliveryRecipientsIn(newGroupId, 3); len(recipients) != 4 {
+		t.Errorf("generation 3's deliveries: %v", recipients)
 	}
 	reply, err := a.api.RecoveryWraps(world.ctx, world.sharedId, false)
 	if err != nil || len(reply.GetWraps()) != 1 || reply.GetWraps()[0].GetGeneration() != 3 {
 		t.Errorf("the recovery wraps of the member who reads by its code: %v %v", reply.GetWraps(), err)
 	}
-	if groupId, epoch, generation, err := a.client.TestPins(world.repoId); err != nil || groupId != newGroupId || epoch != 1 || generation != 3 {
-		t.Errorf("a's pins: epoch %d, generation %d, %v", epoch, generation, err)
+	if groupId, generation, err := a.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 3 {
+		t.Errorf("a's pins: generation %d, %v", generation, err)
 	}
 	if _, _, _, found, err := a.client.TestReformRecord(world.repoId); found || err != nil {
 		t.Errorf("a's re-form record outlived its finish: %v", err)
@@ -357,7 +354,7 @@ func (self *gkmReformResumeTest) requireFinished(newGroupId sidecar.Id) *protoco
 	return gen3
 }
 
-// Each member device syncs, joins the re-formed group by its Welcome at epoch 1 and generation 3, and reads every
+// Each member device's sync follows the form to the re-formed group and takes generation 3 there, and it reads every
 // generation, raising no alarm.
 func (self *gkmReformResumeTest) requireMembersBack(newGroupId sidecar.Id, devices ...*gkmWorldDevice) {
 	t := self.t
@@ -368,13 +365,8 @@ func (self *gkmReformResumeTest) requireMembersBack(newGroupId sidecar.Id, devic
 		if err := flow.client.SyncRepo(world.ctx, world.repoId); err != nil {
 			t.Fatalf("%s syncs after the re-form: %v", device.label, err)
 		}
-		joined, err := flow.client.JoinWelcomes(world.ctx)
-		if err != nil || !slices.Contains(joined, world.repoId) {
-			t.Fatalf("%s joins the re-formed group: %v %v", device.label, joined, err)
-		}
-		groupId, epoch, generation, err := flow.client.TestPins(world.repoId)
-		if err != nil || groupId != newGroupId || epoch != 1 || generation != 3 {
-			t.Errorf("%s in the re-formed group: epoch %d, generation %d, %v", device.label, epoch, generation, err)
+		if groupId, generation, err := flow.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 3 {
+			t.Errorf("%s in the re-formed group: generation %d, %v", device.label, generation, err)
 		}
 		for number := uint64(1); number <= 3; number += 1 {
 			if key, err := flow.client.RepoKey(world.ctx, world.repoId, number); err != nil || key.Generation() != number {
@@ -388,7 +380,7 @@ func (self *gkmReformResumeTest) requireMembersBack(newGroupId sidecar.Id, devic
 }
 
 // QD-1143 with `ur evs restore` on the re-former's device: while every device's state shows the vault deleted, a's
-// syncs, however far apart, send none of the re-form's writes, and b follows the form and waits at its epoch 0; the
+// syncs, however far apart, send none of the re-form's writes, and b follows the form and waits at generation 2; the
 // restore files the RepoRestore and takes repo/ to active, and a's next sync finishes the group, gkm refusing nothing,
 // after which every member returns. The groups step run again then re-forms nothing: it restores, the restore taking
 // a repo/ already active, and answers the group, with no second form or ladder.
@@ -409,8 +401,8 @@ func TestARepoReseededAsDeletedFinishesItsGroupAtTheSyncAfterItsRestore(t *testi
 	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatalf("b's sync while the vault is deleted: %v", err)
 	}
-	if groupId, epoch, generation, err := b.client.TestPins(world.repoId); err != nil || groupId != newGroupId || epoch != 0 || generation != 2 {
-		t.Fatalf("b while the vault is deleted: epoch %d, generation %d, %v", epoch, generation, err)
+	if groupId, generation, err := b.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 2 {
+		t.Fatalf("b while the vault is deleted: generation %d, %v", generation, err)
 	}
 
 	if err := test.client.Repo(world.repoId).Restore(world.ctx); err != nil {
@@ -444,9 +436,9 @@ func TestARepoReseededAsDeletedFinishesItsGroupAtTheSyncAfterItsRestore(t *testi
 
 // QD-1143 with taskworker's reconciler: another admin's device files the RepoRestore, and its restore call never
 // reaches evs, so repo/ stays deleted until the reconciler's walk applies it with no device involved. a's state shows
-// the vault restored, so its next sync tries the rotation, and gkm refuses its first write, the staged RecoveryWrap of
-// the member who reads by its code, while repo/ reads deleted (every other reader is a member device, which returns by
-// the Adds rather than a wrap); a's syncs try again only a ReformResumeInterval after the last try, a restart over the
+// the vault restored, so its next sync tries the rotation, and gkm refuses its first writes, the staged wraps and the
+// RecoveryWrap of the member who reads by its code, while repo/ reads deleted; a's syncs try again only a
+// ReformResumeInterval after the last try, a restart over the
 // same keychain included, each refused try's draft drawn afresh at the next, past RotateDraftMaxAge. Once the
 // reconciler has taken repo/ to active, a's first sync past the interval finishes the group with a generation drawn at
 // that try, and every member returns, a having sent evs nothing since its groups step.
@@ -463,10 +455,16 @@ func TestARepoTheReconcilerRestoresFinishesItsGroupAtTheReformersSyncsWithinThei
 	tries := func() int {
 		return test.callsSince(mark, "UploadRecoveryWraps")
 	}
+	// the two kinds of staged writes go out at once, in either order
+	refusedTries := func(count int) bool {
+		refused := test.refused()
+		slices.Sort(refused)
+		return slices.Equal(refused, slices.Concat(slices.Repeat([]string{"UploadRecoveryWraps"}, count), slices.Repeat([]string{"UploadWraps"}, count)))
+	}
 	test.sync()
 	firstTriedAt := world.clock.Now()
-	if refused := test.refused(); tries() != 1 || !slices.Equal(refused, []string{"UploadRecoveryWraps"}) {
-		t.Fatalf("the first sync after the RepoRestore: %d tries, gkm refused %v", tries(), refused)
+	if tries() != 1 || !refusedTries(1) {
+		t.Fatalf("the first sync after the RepoRestore: %d tries, gkm refused %v", tries(), test.refused())
 	}
 	test.requireRecord(newGroupId, firstTriedAt)
 	if !a.client.TestHasRotateDraft(world.repoId) {
@@ -485,7 +483,7 @@ func TestARepoTheReconcilerRestoresFinishesItsGroupAtTheReformersSyncsWithinThei
 	// at the interval: a second try, refused again
 	world.advance(time.Millisecond)
 	test.sync()
-	if tries() != 2 || len(test.refused()) != 2 {
+	if tries() != 2 || !refusedTries(2) {
 		t.Fatalf("the sync at the interval: %d tries, gkm refused %v", tries(), test.refused())
 	}
 	test.requireRecord(newGroupId, world.clock.Now())
@@ -506,7 +504,7 @@ func TestARepoTheReconcilerRestoresFinishesItsGroupAtTheReformersSyncsWithinThei
 	if gen3.GetTimeMs() != finishedAt.UnixMilli() {
 		t.Errorf("generation 3 was drawn at %d, the finishing try at %d", gen3.GetTimeMs(), finishedAt.UnixMilli())
 	}
-	if len(test.refused()) != 2 {
+	if !refusedTries(2) {
 		t.Errorf("gkm refused %v", test.refused())
 	}
 	if test.requestCount() != requestCount {
@@ -540,12 +538,10 @@ func TestAReformIsNotFinishedAtAnUnverifiedState(t *testing.T) {
 	test.requireRecord(newGroupId, world.clock.Now())
 }
 
-// A rotation of the old group a kill cut short before the site loss, on a tree that still seats revoked c's leaf, so
-// its draft carries no leaf wrap (R5), leaves a draft that names the old group and chains on generation 2; the
-// re-form's rotation, at a's sync, claims no such draft in the new group but draws afresh, so generation 3 names the
-// new group, and every member still reading takes it. Here the draft's delivery count, made on the old tree, already
-// differs from the new tree's; rotateDraft drops one naming another group whatever its count (QD-1147), which
-// gkm_rotate_draft_test.go shows where the counts match.
+// A rotation of the old group a kill cut short before the site loss leaves a draft that names the old group and chains
+// on generation 2, for the same readers as the re-form's own rotation; that rotation, at a's sync, claims no such draft
+// in the new group but draws afresh (QD-1147), so generation 3 names the new group, and every member still reading
+// takes it.
 func TestAReformDrawsItsRotationAfreshOverADraftOfTheOldGroup(t *testing.T) {
 	world := newGkmReformWorld(t)
 	a := world.flows[world.a]
@@ -579,9 +575,6 @@ func TestAReformDrawsItsRotationAfreshOverADraftOfTheOldGroup(t *testing.T) {
 		if err := flow.client.SyncRepo(world.ctx, world.repoId); err != nil {
 			t.Fatalf("%s syncs after the re-form: %v", device.label, err)
 		}
-		if joined, err := flow.client.JoinWelcomes(world.ctx); err != nil || !slices.Contains(joined, world.repoId) {
-			t.Fatalf("%s joins the re-formed group: %v %v", device.label, joined, err)
-		}
 		if key, err := flow.client.RepoKey(world.ctx, world.repoId, 3); err != nil || key.Generation() != 3 {
 			t.Errorf("%s reads generation 3: %v", device.label, err)
 		}
@@ -601,9 +594,6 @@ func TestASyncDraftsNoReform(t *testing.T) {
 	world.members[0].Role = bridge.MemberRole_MEMBER_ROLE_MEMBER
 	world.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: world.a.id.Bytes(), Signer: world.a.id.Bytes(), At: 1}}
 	world.stateFor()
-	for _, device := range []*gkmWorldDevice{world.b, world.c, world.p, world.x} {
-		world.store.publishKeyPackages(device, 1, false)
-	}
 	a := world.flows[world.a]
 	interval := sidecar.DefaultGkmSettings().ReformResumeInterval
 	syncs := func() {
@@ -672,9 +662,9 @@ func (self *gkmReformSyncAtActivate) RoundTrip(request *http.Request) (*http.Res
 }
 
 // A live repo's groups step whose re-form a's sync finishes between the step's activate and its second call: the
-// sync, as activate has taken repo/ to active, rotates and adds every reader; the second call, asked with Resume,
+// sync, as activate has taken repo/ to active, rotates with every delivery; the second call, asked with Resume,
 // finds no record and answers the group the repo's newest form names, so gkm holds one form, one ladder and one
-// generation 3, and every member returns by its Welcome.
+// generation 3, and every member returns.
 func TestAReseedPlaceSecondCallAfterASyncFinishedItsReformDraftsNoOther(t *testing.T) {
 	test := newEvsReseedReformTest(t)
 	world := test.world
@@ -700,8 +690,8 @@ func TestAReseedPlaceSecondCallAfterASyncFinishedItsReformDraftsNoOther(t *testi
 	if forms, ladders := world.store.callCount("Reform"), world.store.callCount("UploadLadder"); forms != 1 || ladders != 1 {
 		t.Errorf("the re-form posted %d forms and %d ladders, want one each", forms, ladders)
 	}
-	if generations, epochs := world.store.newestGeneration(newGroupId), len(world.store.groupEpochs[newGroupId]); generations != 3 || epochs != 2 {
-		t.Errorf("the new group holds %d generations and %d epochs", generations, epochs)
+	if generations := world.store.newestGeneration(newGroupId); generations != 3 {
+		t.Errorf("the new group holds %d generations", generations)
 	}
 	if refused := test.refused(); len(refused) != 0 {
 		t.Errorf("gkm refused %v", refused)

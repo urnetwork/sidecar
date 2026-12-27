@@ -123,13 +123,6 @@ type AclSaveReaderChangeAnswer struct {
 	Removed []string `json:"removed,omitempty"`
 }
 
-// One repo that cannot seat a reader.
-type AclUnseatedRepoAnswer struct {
-	RepoId      string   `json:"repo_id"`
-	ReaderCount int      `json:"reader_count"`
-	SidecarIds  []string `json:"sidecar_ids,omitempty"`
-}
-
 // One new or changed resolve row.
 type AclSaveResolutionAnswer struct {
 	Kind          string   `json:"kind"`
@@ -151,7 +144,6 @@ type AclEnclaveCheckAnswer struct {
 // A save's preview.
 type AclSavePreviewAnswer struct {
 	Readers       []*AclSaveReaderChangeAnswer `json:"readers,omitempty"`
-	Unseated      []*AclUnseatedRepoAnswer     `json:"unseated,omitempty"`
 	EnclaveChecks []*AclEnclaveCheckAnswer     `json:"enclave_checks,omitempty"`
 	Resolutions   []*AclSaveResolutionAnswer   `json:"resolutions,omitempty"`
 	RulesAdded    []string                     `json:"rules_added,omitempty"`
@@ -174,9 +166,6 @@ func (self *AclSavePreview) Answer() *AclSavePreviewAnswer {
 	answer := &AclSavePreviewAnswer{RulesAdded: aclSaveIdTexts(self.RulesAdded), RulesRemoved: aclSaveIdTexts(self.RulesRemoved), ProgramsShare: self.ProgramsShare}
 	for _, change := range self.Readers {
 		answer.Readers = append(answer.Readers, &AclSaveReaderChangeAnswer{RepoId: change.RepoId.String(), Added: aclSaveIdTexts(change.Added), Removed: aclSaveIdTexts(change.Removed)})
-	}
-	for _, unseated := range self.Unseated {
-		answer.Unseated = append(answer.Unseated, &AclUnseatedRepoAnswer{RepoId: unseated.RepoId.String(), ReaderCount: unseated.ReaderCount, SidecarIds: aclSaveIdTexts(unseated.SidecarIds)})
 	}
 	for _, check := range self.EnclaveChecks {
 		answer.EnclaveChecks = append(answer.EnclaveChecks, &AclEnclaveCheckAnswer{Dst: check.Dst, Users: check.Users, Check: check.Check.String()})

@@ -1,7 +1,7 @@
 // §6.4's HeadCheck rows on fakes of their sources, each row beside its positive twin: auth, proven,
-// gens, groups, refs and vetoes, the fetch, proof and catch-up outcomes, refusals, and §6.4's witness
-// row as a truth table with FI-10's three clauses as properties. The relay row's own tests are in
-// rpc_headcheck_relay_test.go. Time is a value each step is handed, so nothing waits.
+// gens, refs and vetoes, the fetch, proof and catch-up outcomes, refusals, and §6.4's witness row as a truth table with
+// FI-10's three clauses as properties. The relay row's own tests are in rpc_headcheck_relay_test.go. Time is a value
+// each step is handed, so nothing waits.
 
 package sidecar
 
@@ -73,7 +73,6 @@ type testHeadCheckDevice struct {
 	// the digests kept, from keptFrom to the pin
 	chains map[uint64][]byte
 	gens   map[Id]*protocol.GenHead
-	groups map[Id]*protocol.GroupHead
 	refs   map[[2]Id]HeadCheckRef
 	peers  map[Id]HeadCheckPeer
 	vetoes [][]byte
@@ -85,7 +84,6 @@ func newTestHeadCheckDevice(sidecarId Id) *testHeadCheckDevice {
 		sidecarId: sidecarId,
 		networkId: Id{0x4e, 0x45, 0x54},
 		gens:      map[Id]*protocol.GenHead{},
-		groups:    map[Id]*protocol.GroupHead{},
 		refs:      map[[2]Id]HeadCheckRef{},
 		peers:     map[Id]HeadCheckPeer{},
 	}
@@ -117,7 +115,7 @@ func (self *testHeadCheckDevice) mine(now time.Time) *headCheckMine {
 		sidecarId: self.sidecarId,
 		networkId: self.networkId,
 		sources: &HeadCheckSources{
-			Auth: self, Gens: self, Groups: self, Refs: self, Peers: self,
+			Auth: self, Gens: self, Refs: self, Peers: self,
 			SharesGen: testHeadShared, SharesRepo: testHeadShared,
 		},
 		settings: DefaultSidecarProtocolSettings(),
@@ -219,21 +217,6 @@ func (self *testHeadCheckDevice) GenHead(groupId Id) (*protocol.GenHead, bool) {
 // Refuses.
 func (self *testHeadCheckDevice) CatchUpGen(ctx context.Context, through *protocol.GenHead) (HeadCheckCatchUp, error) {
 	return HeadCheckCatchUpUnserved, errTestHeadCheckNoIo
-}
-
-// Every epoch pin, for any peer.
-func (self *testHeadCheckDevice) GroupHeads(peerSidecarId Id) []*protocol.GroupHead {
-	groups := []*protocol.GroupHead{}
-	for _, group := range self.groups {
-		groups = append(groups, group)
-	}
-	return groups
-}
-
-// One epoch pin.
-func (self *testHeadCheckDevice) GroupHead(groupId Id) (*protocol.GroupHead, bool) {
-	group, held := self.groups[groupId]
-	return group, held
 }
 
 // Every ref pin, for any peer.
@@ -720,29 +703,6 @@ func TestHeadCheckGenCatchUp(t *testing.T) {
 	}
 }
 
-func TestHeadCheckGroups(t *testing.T) {
-	device := newTestHeadCheckWorld()
-	authenticator := testHeadDigest("epoch", 3)
-	device.groups[testHeadGroup] = &protocol.GroupHead{GroupId: testHeadGroup.Bytes(), Epoch: 3, EpochAuthenticator: authenticator}
-	cases := []struct {
-		name  string
-		group *protocol.GroupHead
-		fork  bool
-	}{
-		{name: "same", group: &protocol.GroupHead{GroupId: testHeadGroup.Bytes(), Epoch: 3, EpochAuthenticator: authenticator}},
-		{name: "same epoch, other authenticator", group: &protocol.GroupHead{GroupId: testHeadGroup.Bytes(), Epoch: 3, EpochAuthenticator: testHeadDigest("other", 3)}, fork: true},
-		{name: "another epoch", group: &protocol.GroupHead{GroupId: testHeadGroup.Bytes(), Epoch: 4, EpochAuthenticator: testHeadDigest("epoch", 4)}},
-	}
-	for _, c := range cases {
-		message := device.message(testMainChain.pin(10))
-		message.Groups = []*protocol.GroupHead{c.group}
-		_, step := testReconcile(t, device, headCheckState{}, testHeadPeer, message, testHeadStart)
-		if forked := len(step.forks) == 1 && step.forks[0].Kind == HeadForkGroup; forked != c.fork {
-			t.Errorf("%s: forks %+v", c.name, step.forks)
-		}
-	}
-}
-
 func TestHeadCheckRefs(t *testing.T) {
 	device := newTestHeadCheckWorld()
 	chain := testHeadDigest("ref", 20)
@@ -802,8 +762,8 @@ func TestHeadCheckRefusesMalformedMessages(t *testing.T) {
 	good := func() *protocol.HeadCheck {
 		return device.message(testMainChain.pin(10))
 	}
-	groupHead := func(groupId Id) *protocol.GroupHead {
-		return &protocol.GroupHead{GroupId: groupId.Bytes(), Epoch: 1, EpochAuthenticator: testHeadDigest("e", 1)}
+	genHead := func(groupId Id) *protocol.GenHead {
+		return &protocol.GenHead{GroupId: groupId.Bytes(), Generation: 1, Commitment: testHeadDigest("c", 1)}
 	}
 	cases := []struct {
 		name   string
@@ -813,13 +773,13 @@ func TestHeadCheckRefusesMalformedMessages(t *testing.T) {
 		{name: "no auth pin", adjust: func(message *protocol.HeadCheck) { message.Auth = nil }},
 		{name: "short digest", adjust: func(message *protocol.HeadCheck) { message.Auth.Chain = message.Auth.Chain[:31] }},
 		{name: "short proven", adjust: func(message *protocol.HeadCheck) { message.Proven = &bridge.AuthPin{Version: 11} }},
-		{name: "17 groups", adjust: func(message *protocol.HeadCheck) {
+		{name: "17 gens", adjust: func(message *protocol.HeadCheck) {
 			for i := range 17 {
-				message.Groups = append(message.Groups, groupHead(Id{byte(i + 1)}))
+				message.Gens = append(message.Gens, genHead(Id{byte(i + 1)}))
 			}
 		}},
-		{name: "a repeated group", adjust: func(message *protocol.HeadCheck) {
-			message.Groups = []*protocol.GroupHead{groupHead(testHeadGroup), groupHead(testHeadGroup)}
+		{name: "a repeated gen", adjust: func(message *protocol.HeadCheck) {
+			message.Gens = []*protocol.GenHead{genHead(testHeadGroup), genHead(testHeadGroup)}
 		}},
 		{name: "five vetoes", adjust: func(message *protocol.HeadCheck) {
 			message.Vetoes = [][]byte{{1}, {2}, {3}, {4}, {5}}
@@ -967,12 +927,12 @@ func TestStalePeerCannotMakeFreshness(t *testing.T) {
 	}
 }
 
-// FI-10, third clause: a ref forked under one unchanged epoch alarms, and the exchange reads
+// FI-10, third clause: a ref forked under one unchanged generation alarms, and the exchange reads
 // unwitnessed, however the rest of the message agrees.
-func TestForkUnderOneEpochAlarmsOrReadsUnwitnessed(t *testing.T) {
+func TestForkUnderOneGenerationAlarmsOrReadsUnwitnessed(t *testing.T) {
 	device := newTestHeadCheckWorld()
-	authenticator := testHeadDigest("epoch", 3)
-	device.groups[testHeadGroup] = &protocol.GroupHead{GroupId: testHeadGroup.Bytes(), Epoch: 3, EpochAuthenticator: authenticator}
+	commitment := testHeadDigest("c", 3)
+	device.gens[testHeadGroup] = &protocol.GenHead{GroupId: testHeadGroup.Bytes(), Generation: 3, Commitment: commitment}
 	for version := uint64(1); version <= 16; version += 1 {
 		device.refs[[2]Id{testHeadRepo, Id{byte(version)}}] = HeadCheckRef{
 			Head:    &protocol.RefHead{RepoId: testHeadRepo.Bytes(), RefId: Id{byte(version)}.Bytes(), Version: version, Chain: testHeadDigest("ref", version)},
@@ -981,7 +941,7 @@ func TestForkUnderOneEpochAlarmsOrReadsUnwitnessed(t *testing.T) {
 	}
 	for forked := uint64(1); forked <= 16; forked += 1 {
 		message := device.message(testMainChain.pin(10))
-		message.Groups = []*protocol.GroupHead{{GroupId: testHeadGroup.Bytes(), Epoch: 3, EpochAuthenticator: authenticator}}
+		message.Gens = []*protocol.GenHead{{GroupId: testHeadGroup.Bytes(), Generation: 3, Commitment: commitment}}
 		for version := uint64(1); version <= 16; version += 1 {
 			chain := testHeadDigest("ref", version)
 			if version == forked {

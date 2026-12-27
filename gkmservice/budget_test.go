@@ -16,60 +16,12 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// KF7 under a closed budget: a commit while gkm's state shows no holder dropped since epoch n-1 is P1, and the budget
-// sheds it, 429 with Retry-After and nothing written; the same commit once the state shows a holder dropped is a
-// Remove, P0, which no closed budget refuses. The state is asked at epoch n-1's pin and time, never the commit's.
-func TestGkmCommitIsARemoveOnlyWhileTheStateShowsAHolderDropped(t *testing.T) {
-	world := newGkmCommitWorld(t)
-	fixture := world.fixture
-	budget := fixture.host.Budget
-	// the group's creation was P1
-	p1Before, _ := budget.P1ByteCount("meta-2")
-	budget.RefuseP1("meta-2", fixture.networkId, true)
-	epochZero := world.storedEpoch(0)
-	staged := world.stageSelfUpdate(1, fakeGkmPin(10))
-	request := gkmTestEpochRequest(staged.Message(), 1, false)
-
-	recorder := world.postEpoch(world.adminToken, 1, request)
-	if recorder.Code != http.StatusTooManyRequests || recorder.Header().Get("Retry-After") == "" {
-		t.Fatalf("a commit no drop makes a Remove, under a closed budget: %d, Retry-After %q", recorder.Code, recorder.Header().Get("Retry-After"))
-	}
-	if world.storedEpoch(1) != nil {
-		t.Fatal("a shed commit was written")
-	}
-	asks := fixture.auth.holdersDroppedAsked()
-	if len(asks) != 1 || asks[0].repoId != world.repoId || asks[0].pinVersion != epochZero.GetHeader().GetAuth().GetVersion() ||
-		!asks[0].since.Equal(time.UnixMilli(epochZero.GetTimeMs())) {
-		t.Fatalf("the state was not asked at epoch 0's pin and time: %+v", asks)
-	}
-	if shed := fixture.host.Metrics.Value("urnetwork_gkm_budget_shed_total", "POST /gkm/groups/{group_id}/epochs/{n}"); shed != 1 {
-		t.Errorf("shed metric %v", shed)
-	}
-
-	fixture.auth.setHoldersDropped(world.repoId, GkmAuthAllowed)
-	if recorder := world.postEpoch(world.adminToken, 1, request); recorder.Code != http.StatusOK {
-		t.Fatalf("a Remove under a closed budget: %d", recorder.Code)
-	}
-	if world.storedEpoch(1) == nil {
-		t.Fatal("the Remove was not written")
-	}
-	if p0 := budget.P0ByteCount("meta-2", sidecar.WriteP0KindRemove); p0 < fixture.settings.Prices.CreateByteCount {
-		t.Errorf("the Remove's P0 bytes: %d", p0)
-	}
-	if p1, _ := budget.P1ByteCount("meta-2"); p1 != p1Before {
-		t.Errorf("P1 admitted %d bytes under a closed budget", p1-p1Before)
-	}
-	if violations := budget.Violations(); len(violations) != 0 {
-		t.Errorf("budget violations: %v", violations)
-	}
-}
-
 // FS-117's mislabeled rotations: a claim that states cause REMOVE while gkm's state shows no drop since gen/<g-1>'s
-// pin and time is P1, so it and its staged deliveries are shed under a closed budget, nothing written; a claim that
-// states SCHEDULE while the state shows a drop is a REMOVE rotation's, P0, issued at once. The stated cause never
-// decides either way.
+// pin and time is P1, so it and its staged deliveries are shed under a closed budget, 429 with Retry-After and nothing
+// written; a claim that states SCHEDULE while the state shows a drop is a REMOVE rotation's, P0, issued at once (KF7).
+// The stated cause never decides either way.
 func TestGkmRotationClassFollowsTheStateNotTheStatedCause(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	budget := fixture.host.Budget
 	p1Before, _ := budget.P1ByteCount("meta-2")
@@ -85,15 +37,22 @@ func TestGkmRotationClassFollowsTheStateNotTheStatedCause(t *testing.T) {
 	if code != http.StatusOK || results[0].GetStatus() != http.StatusTooManyRequests {
 		t.Fatalf("a mislabeled rotation's staged delivery: %d %v", code, results)
 	}
-	if recorder := world.postClaim(world.adminToken, 2, mislabeled); recorder.Code != http.StatusTooManyRequests {
-		t.Fatalf("a mislabeled rotation's claim: %d", recorder.Code)
+	if recorder := world.postClaim(world.adminToken, 2, mislabeled); recorder.Code != http.StatusTooManyRequests || recorder.Header().Get("Retry-After") == "" {
+		t.Fatalf("a mislabeled rotation's claim: %d, Retry-After %q", recorder.Code, recorder.Header().Get("Retry-After"))
+	}
+	if shed := fixture.host.Metrics.Value("urnetwork_gkm_budget_shed_total", "POST /gkm/groups/{group_id}/gen/{g}"); shed != 1 {
+		t.Errorf("shed metric %v", shed)
 	}
 	if fixture.object("meta-2", GkmGenerationKey(world.groupId, 2)) != nil {
 		t.Fatal("a shed claim was written")
 	}
-	for _, ask := range fixture.auth.holdersDroppedAsked() {
-		if ask.pinVersion != 10 || !ask.since.Equal(time.UnixMilli(world.key1.Time().UnixMilli())) {
-			t.Errorf("the state was asked at %d and %v, not gen/1's pin and time", ask.pinVersion, ask.since)
+	asks := fixture.auth.holdersDroppedAsked()
+	if len(asks) == 0 {
+		t.Error("the state was not asked whether a holder was dropped")
+	}
+	for _, ask := range asks {
+		if ask.repoId != world.repoId || ask.pinVersion != 10 || !ask.since.Equal(time.UnixMilli(world.key1.Time().UnixMilli())) {
+			t.Errorf("the state was asked of %s at %d and %v, not of the repo at gen/1's pin and time", ask.repoId, ask.pinVersion, ask.since)
 		}
 	}
 
@@ -114,12 +73,15 @@ func TestGkmRotationClassFollowsTheStateNotTheStatedCause(t *testing.T) {
 	if p1, _ := budget.P1ByteCount("meta-2"); p1 != p1Before {
 		t.Errorf("P1 admitted %d bytes under a closed budget", p1-p1Before)
 	}
+	if violations := budget.Violations(); len(violations) != 0 {
+		t.Errorf("budget violations: %v", violations)
+	}
 }
 
 // LATE deliveries are §11.13's P1 whatever the state shows, so a closed budget sheds them, item by item, while a
 // REMOVE rotation's own writes went through; once the budget admits again they land, charged as P1.
 func TestGkmLateDeliveriesQueueAsP1(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	budget := fixture.host.Budget
 	fixture.auth.setHoldersDropped(world.repoId, GkmAuthAllowed)
@@ -216,15 +178,18 @@ func TestGkmShredIsP0AndSweepsAreUnfundedP2(t *testing.T) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
 	budget := fixture.host.Budget
-	leaf := testId("sc-leaf")
-	world.state.sidecarNetworks[leaf] = world.networkId
+	reader := testId("sc-reader")
+	world.state.sidecarNetworks[reader] = world.networkId
 	world.key1 = world.putGeneration(nil, fakeGkmPin(1))
-	world.putEpoch(0)
-	world.putEpoch(1)
-	staleWrapKey := world.wrapKey(1, "00000000000000ff", leaf, 1)
+	standingWrapKey := world.wrapKey(1, gkmTestC8(world.key1), reader, 1)
+	fixture.put("meta-2", standingWrapKey, []byte("gen/1's delivery"))
+	staleWrapKey := world.wrapKey(1, "00000000000000ff", reader, 1)
 	fixture.put("meta-2", staleWrapKey, []byte("a lost claim's delivery"))
 	fixture.clock.Advance(25 * time.Hour)
 	world.sweep()
+	if fixture.object("meta-2", standingWrapKey) == nil {
+		t.Fatal("the sweep deleted the newest generation's delivery")
+	}
 	if fixture.object("meta-2", staleWrapKey) != nil {
 		t.Fatal("the sweep kept a lost claim's delivery past 24 h")
 	}
@@ -242,8 +207,8 @@ func TestGkmShredIsP0AndSweepsAreUnfundedP2(t *testing.T) {
 	if err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings); err != nil {
 		t.Fatal(err)
 	}
-	if len(world.standingEpochs(1)) != 0 {
-		t.Fatal("the shred left epochs")
+	if keys := fixture.groupKeys(world.groupId); len(keys) != 0 {
+		t.Fatalf("the shred left %v", keys)
 	}
 	if p0 := budget.P0ByteCount("meta-2", sidecar.WriteP0KindShred); p0 < 3*fixture.settings.Prices.DeleteByteCount {
 		t.Errorf("the shred's P0 bytes: %d", p0)
@@ -267,9 +232,9 @@ func (self *gkmHoldingBudget) AcquireP2(ctx context.Context, clusterId string, w
 func TestGkmSweepDeleteRechecksTheHoldWhenItsTurnComes(t *testing.T) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
-	leaf := testId("sc-leaf")
+	reader := testId("sc-reader")
 	world.key1 = world.putGeneration(nil, fakeGkmPin(1))
-	staleWrapKey := world.wrapKey(1, "00000000000000ff", leaf, 1)
+	staleWrapKey := world.wrapKey(1, "00000000000000ff", reader, 1)
 	fixture.put("meta-2", staleWrapKey, []byte("a lost claim's delivery"))
 	fixture.clock.Advance(25 * time.Hour)
 	caseId := testId("case-1")
@@ -331,7 +296,7 @@ func TestGkmWritePricesFollowTheCostRows(t *testing.T) {
 	}{
 		{name: "a small create", price: prices.create(1400), want: 9 * 1024},
 		{name: "a create at 14 KiB", price: prices.create(14 * 1024), want: 9 * 1024},
-		{name: "a 50 KB sealed GroupInfo's epoch", price: prices.create(50 * 1000), want: 9*1024 + 12*1024},
+		{name: "a create of 50 KB", price: prices.create(50 * 1000), want: 9*1024 + 12*1024},
 		{name: "an overwrite", price: prices.overwrite(1340), want: 14 * 1024},
 		{name: "a replace with no etag", price: prices.replace("", 1340), want: 9 * 1024},
 		{name: "a replace with an etag", price: prices.replace("etag", 1340), want: 14 * 1024},

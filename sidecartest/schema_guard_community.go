@@ -253,7 +253,7 @@ type SchemaGuardCommunityNetwork struct {
 	// A downgrade's or a lapse's grace runs, so api and the hosted store keep the network's hosted copies until it ends
 	// (§20.7), and nothing of the network is refused.
 	InGrace bool
-	// The network's ids that the stores do not tie to it: its sidecars' (gkm/kp/, gkm/rk/, gkm/welcome/) and members'
+	// The network's ids that the stores do not tie to it: its sidecars' (gkm/rk/) and members'
 	// (gkm/recovery/), and any repo or group the test made. Each repo whose repo/ object names the network, and each
 	// group a GroupForm of such a repo names, is found from the stores and added.
 	RepoIds    []sidecar.Id
@@ -297,7 +297,7 @@ func schemaGuardCommunityObjectFamilies() []*schemaGuardCommunityFamily {
 }
 
 // The Redis families, by the first word of their hash tag: api-7's {acl_} and {scf_}; evs's verified heads, leases,
-// push sequences and drop hints; gkm's {gka_}. Not here: {evsc_}, keyed by client, {evsn_} and {nvb_}, a night's and a
+// push sequences and drop hints. gkm keeps nothing there. Not here: {evsc_}, keyed by client, {evsn_} and {nvb_}, a night's and a
 // cluster's, and {scp_} and {wakeq_}, the push sender's, which Community keeps.
 func schemaGuardCommunityRedisFamilies() []*schemaGuardCommunityFamily {
 	return []*schemaGuardCommunityFamily{
@@ -307,7 +307,6 @@ func schemaGuardCommunityRedisFamilies() []*schemaGuardCommunityFamily {
 		{prefix: "evsl_", what: schemaGuardCommunityRepos},
 		{prefix: "evsq_", what: schemaGuardCommunityRepos},
 		{prefix: "evsd_", what: schemaGuardCommunityRepos},
-		{prefix: "gka_", what: schemaGuardCommunityKeys},
 	}
 }
 

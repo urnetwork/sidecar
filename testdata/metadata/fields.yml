@@ -86,8 +86,6 @@ roots:
   # protocol/support.proto
   SupportHint: "the feedback service builds it, in PushHint.hint on topic support (DESIGN-COMPUTE §28.9; support-push-topic-hint-bytes)"
   # protocol/gkm.proto
-  GkmCommitHeader: "gkm reads the clear header of every commit (§10.4, §10.6)"
-  UrMlsCredential: "in a KeyPackage's clear credential, which gkm holds (§10.6, gkm-4)"
   GenRotate: "gkm checks a rotation at its claim (§10.5, §10.6)"
   ReaderWrap: "gkm's wrap/ object, which it checks and stores (§10.6)"
   DelegationWrap: "gkm's wrap/ object, which it checks and stores (§10.6)"
@@ -990,11 +988,8 @@ rows:
   evs-27: {planned: M6}
   evs-28: {planned: M10}
   evs-30: {planned: M2}
-  gkm-5: {planned: M2}
-  gkm-6: {planned: M2}
   gkm-8: {planned: M2}
   gkm-9: {planned: M2}
-  gkm-10: {planned: M2}
   tls-3: {server: [tls_connection_record, tls_connection_day]}
   tls-4: {server: [network_tls_suspension]}
   cert-1: {server: [network_tls_cert]}

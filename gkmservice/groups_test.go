@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,9 +32,6 @@ type gkmGroupWorld struct {
 	// generation 1 of the group, once createRequest drew it
 	key1    *sidecar.EvsRepoKey
 	rotate1 *bridge.Signed
-	// the admin's MLS group, once mlsGroup made it
-	mls      sidecar.MlsEngine
-	mlsGroup sidecar.MlsGroup
 }
 
 func newGkmGroupWorld(t *testing.T) *gkmGroupWorld {
@@ -49,6 +48,13 @@ func newGkmGroupWorld(t *testing.T) *gkmGroupWorld {
 	world.admin = fixture.newSidecar("sc-admin", memberDeviceFacts(world.memberId))
 	fixture.auth.grant(world.admin.sidecarId, world.repoId, sidecar.AclEvsAdmin)
 	world.adminToken = fixture.token(world.admin.sidecarId, repoScope(world.repoId, "admin"))
+	return world
+}
+
+// A group world whose group is created and whose repo is active.
+func newGkmActiveWorld(t *testing.T) *gkmGroupWorld {
+	world := newGkmGroupWorld(t)
+	world.createAndActivate()
 	return world
 }
 
@@ -172,10 +178,7 @@ func TestGkmLatestFormChecksTheCompleteKeyBound(t *testing.T) {
 		t.Fatalf("latest form across two pages: %d %v", response.Code, form)
 	}
 	last, unused := testId("paged group 7"), testId("form beyond the count")
-	next := &protocol.GkmGroupReformRequest{
-		Form: world.form(world.admin, unused, &last, 1), GenWrap: bytes.Repeat([]byte{5}, gkmSealedKeyByteCount),
-		SealedGroupInfo: []byte("sealed"), CipherSuite: gkmCipherSuiteXWing,
-	}
+	next := &protocol.GkmGroupReformRequest{Form: world.form(world.admin, unused, &last, 1)}
 	if response := fixture.serve(http.MethodPost, "/gkm/repos/"+sidecar.EvsKeyId(world.repoId)+"/forms", world.adminToken, fixture.marshal(next)); response.Code != http.StatusConflict {
 		t.Fatalf("a new form at the complete inventory bound: %d", response.Code)
 	}
@@ -238,11 +241,8 @@ func (self *gkmGroupWorld) createRequest(groupId sidecar.Id) *protocol.GkmGroupC
 	self.t.Helper()
 	self.key1, self.rotate1 = self.firstGeneration(self.admin, groupId, self.fixture.clock.Now(), fakeGkmPin(10))
 	return &protocol.GkmGroupCreateRequest{
-		Form:            self.form(self.admin, groupId, nil, 1),
-		GenRotate:       self.rotate1,
-		GenWrap:         bytes.Repeat([]byte{7}, gkmSealedKeyByteCount),
-		SealedGroupInfo: []byte("sealed group info of epoch 0"),
-		CipherSuite:     gkmCipherSuiteXWing,
+		Form:      self.form(self.admin, groupId, nil, 1),
+		GenRotate: self.rotate1,
 	}
 }
 
@@ -279,109 +279,16 @@ func (self *gkmFixture) setRepoState(repoId sidecar.Id, clusterId string, state 
 	self.clock.Advance(self.settings.RepoCacheTtl)
 }
 
-// The member device's real MLS engine, taking every credential another leaf brings: gkm's state is what the test
-// says, and members' own checks are not under test here.
-func (self *gkmTestSidecar) acceptingMlsEngine(t *testing.T, clock sidecar.Clock) sidecar.MlsEngine {
-	t.Helper()
-	admission := sha256.Sum256(append([]byte("admission of "), self.sidecarId.Bytes()...))
-	engine, err := sidecar.NewMlsEngine(&sidecar.MlsEngineArgs{
-		SidecarId:         self.sidecarId,
-		IdentityPublicKey: self.publicKey,
-		AdmissionSha256:   admission[:],
-		Sign:              self.sign,
-		Store:             sidecartest.NewFakeStore().Root(),
-		CheckCredential:   func(credential *protocol.UrMlsCredential) error { return nil },
-		Clock:             clock,
-	})
-	if err != nil {
-		t.Fatal(err)
+// The keys that stand under groupId's prefix, on every metadata cluster, each as <cluster>/<key>, sorted.
+func (self *gkmFixture) groupKeys(groupId sidecar.Id) []string {
+	keys := []string{}
+	for clusterKey := range self.host.Blobs.Dump() {
+		if _, key, _ := strings.Cut(clusterKey, "/"); strings.HasPrefix(key, GkmGroupPrefix(groupId)) {
+			keys = append(keys, clusterKey)
+		}
 	}
-	return engine
-}
-
-// The admin's MLS group of the world's group, at epoch 0.
-func (self *gkmGroupWorld) startMlsGroup() {
-	self.t.Helper()
-	self.mls = self.admin.acceptingMlsEngine(self.t, self.fixture.clock)
-	group, err := self.mls.CreateGroup(self.groupId, &sidecar.MlsUrGroup{
-		NetworkId: sidecar.Id(self.fixture.networkId),
-		RepoId:    self.repoId,
-		Kind:      protocol.RepoKind_REPO_KIND_GENERAL,
-	})
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	self.mlsGroup = group
-}
-
-// A GkmCommitHeader's encoding.
-func gkmTestCommitHeader(t *testing.T, generation uint64, pin *bridge.AuthPin) []byte {
-	t.Helper()
-	header, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GkmCommitHeader{Generation: generation, Auth: pin})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return header
-}
-
-// A self-update staged on the admin's group, carrying the header.
-func (self *gkmGroupWorld) stageSelfUpdate(generation uint64, pin *bridge.AuthPin) sidecar.MlsStagedCommit {
-	self.t.Helper()
-	staged, err := self.mlsGroup.Commit(&sidecar.MlsCommitArgs{Path: true, AuthenticatedData: gkmTestCommitHeader(self.t, generation, pin)})
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return staged
-}
-
-// The epoch request of a commit: a 72-byte GenWrap unless generation is 0, and with sealed a GroupInfo sealed under
-// generation's key.
-func gkmTestEpochRequest(commit []byte, generation uint64, sealed bool) *protocol.GkmEpochRequest {
-	request := &protocol.GkmEpochRequest{Commit: commit}
-	if generation != 0 {
-		request.GenWrap = bytes.Repeat([]byte{9}, gkmSealedKeyByteCount)
-	}
-	if sealed {
-		request.SealedGroupInfo = []byte("a sealed GroupInfo")
-		request.GroupInfoGeneration = max(1, generation)
-	}
-	return request
-}
-
-// POST epochs/<epoch> with token.
-func (self *gkmGroupWorld) postEpoch(token string, epoch uint64, request *protocol.GkmEpochRequest) *httptest.ResponseRecorder {
-	path := "/gkm/groups/" + sidecar.EvsKeyId(self.groupId) + "/epochs/" + strconv.FormatUint(epoch, 10)
-	return self.fixture.serve(http.MethodPost, path, token, self.fixture.marshal(request))
-}
-
-// Commits a self-update at generation and the log's position 10, with or without a sealed GroupInfo, expecting 200,
-// and adopts it.
-func (self *gkmGroupWorld) commitAndAdopt(generation uint64, sealed bool) {
-	self.t.Helper()
-	staged := self.stageSelfUpdate(generation, fakeGkmPin(10))
-	recorder := self.postEpoch(self.adminToken, staged.Epoch(), gkmTestEpochRequest(staged.Message(), generation, sealed))
-	if recorder.Code != http.StatusOK {
-		self.t.Fatalf("a commit to epoch %d: %d", staged.Epoch(), recorder.Code)
-	}
-	group, err := staged.Adopt()
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	self.mlsGroup = group
-}
-
-// The stored epoch object, or nil.
-func (self *gkmGroupWorld) storedEpoch(epoch uint64) *protocol.GkmEpochObject {
-	self.t.Helper()
-	objectBytes := self.fixture.object("meta-2", GkmEpochKey(self.groupId, epoch))
-	if objectBytes == nil {
-		return nil
-	}
-	object, err := parseGkmEpochObject(objectBytes)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return object
+	slices.Sort(keys)
+	return keys
 }
 
 // Writes gen/<g> of the world's group in the store as a claim would have, signed by signer, its parent key parent.
@@ -404,14 +311,16 @@ func (self *gkmGroupWorld) putGeneration(signer *gkmTestSidecar, parent *sidecar
 	return key, signed
 }
 
-// KF1: a creation writes the GroupForm, epoch/0 and gen/1 on the repo's cluster, and the group reads back by both
-// routes.
-func TestGkmGroupCreateWritesItsFormEpochZeroAndFirstGeneration(t *testing.T) {
+// KF1: a creation writes the group's owner marker, the GroupForm and gen/1 on the repo's cluster and nothing else, on
+// a retry too, and the group reads back by both routes.
+func TestGkmGroupCreateWritesItsFormAndFirstGeneration(t *testing.T) {
 	world := newGkmGroupWorld(t)
 	fixture := world.fixture
 	request := world.createRequest(world.groupId)
-	if recorder := world.postCreate(request); recorder.Code != http.StatusOK {
-		t.Fatalf("a creation: %d", recorder.Code)
+	for range 2 {
+		if recorder := world.postCreate(request); recorder.Code != http.StatusOK {
+			t.Fatalf("a creation: %d", recorder.Code)
+		}
 	}
 	if held := fixture.object("meta-2", GkmFormKey(world.repoId, 1)); !bytes.Equal(held, fixture.marshal(request.GetForm())) {
 		t.Errorf("the form at seq 1 holds other bytes")
@@ -419,18 +328,13 @@ func TestGkmGroupCreateWritesItsFormEpochZeroAndFirstGeneration(t *testing.T) {
 	if held := fixture.object("meta-2", GkmGenerationKey(world.groupId, 1)); !bytes.Equal(held, fixture.marshal(world.rotate1)) {
 		t.Errorf("gen/1 holds other bytes")
 	}
-	epochZero := world.storedEpoch(0)
-	if epochZero == nil {
-		t.Fatal("no epoch/0")
+	// on the repo's cluster, none of them on the first one
+	want := []string{"meta-2/" + GkmGenerationKey(world.groupId, 1), "meta-2/" + GkmGroupOwnerKey(world.groupId)}
+	if keys := fixture.groupKeys(world.groupId); !slices.Equal(keys, want) {
+		t.Errorf("the group's objects are %v", keys)
 	}
-	if epochZero.GetHeader().GetGeneration() != 1 || !proto.Equal(epochZero.GetHeader().GetAuth(), fakeGkmPin(10)) ||
-		!bytes.Equal(epochZero.GetUploader(), world.admin.sidecarId.Bytes()) ||
-		!bytes.Equal(epochZero.GetNetworkId(), fixture.networkId.Bytes()) || epochZero.GetCipherSuite() != gkmCipherSuiteXWing ||
-		len(epochZero.GetCommit()) != 0 || epochZero.GetGroupInfoGeneration() != 1 {
-		t.Errorf("epoch/0 as stored: %v", epochZero)
-	}
-	if fixture.object("meta-1", GkmEpochKey(world.groupId, 0)) != nil {
-		t.Errorf("a group object on the first cluster, not the repo's")
+	if fixture.object("meta-1", GkmFormKey(world.repoId, 1)) != nil {
+		t.Errorf("the form on the first cluster, not the repo's")
 	}
 	readerToken := fixture.token(world.admin.sidecarId, repoScope(world.repoId, "r"))
 	recorder := fixture.serve(http.MethodGet, "/gkm/groups/"+sidecar.EvsKeyId(world.groupId), readerToken, nil)
@@ -442,31 +346,6 @@ func TestGkmGroupCreateWritesItsFormEpochZeroAndFirstGeneration(t *testing.T) {
 	forms := &protocol.GkmFormsReply{}
 	if recorder.Code != http.StatusOK || proto.Unmarshal(recorder.Body.Bytes(), forms) != nil || len(forms.GetForms()) != 1 {
 		t.Errorf("GET the forms: %d", recorder.Code)
-	}
-}
-
-// The production configuration creates a group from its signed form and generation alone, even on retry.
-func TestGkmV0CreateUsesOnlyTheFormAndGeneration(t *testing.T) {
-	world := newGkmGroupWorld(t)
-	fixture := world.fixture
-	fixture.settings = DefaultGkmServiceSettings()
-	fixture.start()
-	request := world.createRequest(world.groupId)
-	request.CipherSuite, request.GenWrap, request.SealedGroupInfo = 0, nil, nil
-	for range 2 {
-		if response := world.postCreate(request); response.Code != http.StatusOK {
-			t.Fatalf("create: %d", response.Code)
-		}
-	}
-	if got := fixture.object("meta-2", GkmGenerationKey(world.groupId, 1)); !bytes.Equal(got, fixture.marshal(world.rotate1)) {
-		t.Fatal("the winning generation did not survive retry")
-	}
-	if world.storedEpoch(0) != nil {
-		t.Fatal("a KeyDelivery group created an epoch")
-	}
-	reader := fixture.token(world.admin.sidecarId, repoScope(world.repoId, "r"))
-	if reply := fixture.serve(http.MethodGet, "/gkm/groups/"+sidecar.EvsKeyId(world.groupId)+"/epochs", reader, nil); reply.Code != http.StatusNotFound {
-		t.Fatalf("draft epoch route: %d", reply.Code)
 	}
 }
 
@@ -495,7 +374,7 @@ func TestGkmGroupCreateResumesAfterACrash(t *testing.T) {
 	if recorder := world.postCreate(request); recorder.Code != http.StatusOK {
 		t.Fatalf("the creation sent again: %d", recorder.Code)
 	}
-	if fixture.object("meta-2", GkmGenerationKey(world.groupId, 1)) == nil || world.storedEpoch(0) == nil {
+	if fixture.object("meta-2", GkmGenerationKey(world.groupId, 1)) == nil {
 		t.Errorf("the retry did not finish the creation")
 	}
 	if fixture.object("meta-2", GkmFormKey(world.repoId, 2)) != nil {
@@ -513,10 +392,7 @@ func TestGkmGroupCreateResumesAfterACrash(t *testing.T) {
 func TestGkmGroupCreateResumesLongAfterACrash(t *testing.T) {
 	world := newGkmGroupWorld(t)
 	fixture := world.fixture
-	fixture.settings = DefaultGkmServiceSettings()
-	fixture.start()
 	request := world.createRequest(world.groupId)
-	request.CipherSuite, request.GenWrap, request.SealedGroupInfo = 0, nil, nil
 	if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
 		Op:        sidecartest.FaultOpPut,
 		KeyPrefix: GkmGenerationKey(world.groupId, 1),
@@ -587,9 +463,8 @@ func TestAGroupBelongsToOneRepo(t *testing.T) {
 	if recorder := other.postCreate(other.createRequest(world.groupId)); recorder.Code != http.StatusConflict {
 		t.Errorf("a form for another repo naming the group, before the group's first form: %d", recorder.Code)
 	}
-	if fixture.object("meta-2", GkmFormKey(otherRepoId, 1)) != nil || fixture.object("meta-2", GkmEpochKey(world.groupId, 0)) != nil ||
-		fixture.object("meta-2", GkmGenerationKey(world.groupId, 1)) != nil {
-		t.Errorf("the refused creation wrote something")
+	if keys := fixture.groupKeys(world.groupId); fixture.object("meta-2", GkmFormKey(otherRepoId, 1)) != nil || len(keys) != 1 {
+		t.Errorf("the refused creation wrote something: %v", keys)
 	}
 	if held := fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)); !bytes.Equal(held, ownerBytes) {
 		t.Errorf("the marker changed")
@@ -604,13 +479,14 @@ func TestAGroupBelongsToOneRepo(t *testing.T) {
 		Body: formBody, SignerId: world.admin.sidecarId.Bytes(), Signature: make([]byte, 64), Type: uint32(bridge.SignedType_SIGNED_GROUP_FORM),
 	}))
 	groupPath := "/gkm/groups/" + sidecar.EvsKeyId(world.groupId)
-	for _, path := range []string{groupPath, groupPath + "/epochs?after=0", groupPath + "/gen?since=0"} {
+	for _, path := range []string{groupPath, groupPath + "/gen?since=0", groupPath + "/wraps/1"} {
 		if recorder := fixture.serve(http.MethodGet, path, otherToken, nil); recorder.Code != http.StatusForbidden {
 			t.Errorf("GET %s with the other repo's token: %d", path, recorder.Code)
 		}
 	}
-	if recorder := other.postEpoch(otherToken, 1, gkmTestEpochRequest([]byte("a commit"), 1, false)); recorder.Code != http.StatusForbidden {
-		t.Errorf("a commit to the group with the other repo's token: %d", recorder.Code)
+	_, claim2 := world.nextGeneration(world.admin, world.key1, nil)
+	if recorder := other.postClaim(otherToken, 2, claim2); recorder.Code != http.StatusForbidden {
+		t.Errorf("a claim of the group with the other repo's token: %d", recorder.Code)
 	}
 	ownerToken := fixture.token(world.admin.sidecarId, repoScope(world.repoId, "r"))
 	if recorder := fixture.serve(http.MethodGet, groupPath, ownerToken, nil); recorder.Code != http.StatusOK {
@@ -620,8 +496,8 @@ func TestAGroupBelongsToOneRepo(t *testing.T) {
 	if err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings); err != nil {
 		t.Fatal(err)
 	}
-	if fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) != nil {
-		t.Errorf("the shred left the owner marker")
+	if keys := fixture.groupKeys(world.groupId); len(keys) != 0 {
+		t.Errorf("the shred left %v", keys)
 	}
 }
 
@@ -680,56 +556,40 @@ func TestGkmGroupCreateRefusesWhatItsChecksDoNotPass(t *testing.T) {
 	if recorder := world.postCreate(request); recorder.Code != http.StatusServiceUnavailable {
 		t.Errorf("gen/1 at a pin past gkm's state: %d", recorder.Code)
 	}
-	request = world.createRequest(world.groupId)
-	request.CipherSuite = 0x0001
-	if recorder := world.postCreate(request); recorder.Code != http.StatusBadRequest {
-		t.Errorf("a creation under another cipher suite: %d", recorder.Code)
-	}
-	if fixture.object("meta-2", GkmFormKey(world.repoId, 1)) != nil || world.storedEpoch(0) != nil {
-		t.Errorf("a refused creation wrote")
+	if keys := fixture.groupKeys(world.groupId); fixture.object("meta-2", GkmFormKey(world.repoId, 1)) != nil || len(keys) != 0 {
+		t.Errorf("a refused creation wrote: %v", keys)
 	}
 }
 
-// §10.8: a re-form files the repo's next form, naming its newest group, and the new group's epoch/0 with the form's
-// generation and no auth pin; a re-form naming another group as its previous one is refused, and a commit onto the
-// pinless epoch 0 is refused while the ladder has not given the group its form's generation (reform_test.go).
-func TestGkmReformFilesTheNextFormAndAPinlessEpochZero(t *testing.T) {
-	world := newGkmGroupWorld(t)
+// §10.8: a re-form files the repo's next form, naming its newest group, once however often it is sent, and writes
+// nothing else of the new group but its owner marker; a re-form naming another group as its previous one is refused,
+// and a claim is refused while the ladder has not given the new group its form's generation (reform_test.go).
+func TestGkmReformFilesTheNextForm(t *testing.T) {
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
-	world.createAndActivate()
-	newGroupId := testId("group-reformed")
-	reform := func(previousGroupId sidecar.Id) *httptest.ResponseRecorder {
-		request := &protocol.GkmGroupReformRequest{
-			Form:            world.form(world.admin, newGroupId, &previousGroupId, 1),
-			GenWrap:         bytes.Repeat([]byte{5}, gkmSealedKeyByteCount),
-			SealedGroupInfo: []byte("sealed group info of the re-formed epoch 0"),
-			CipherSuite:     gkmCipherSuiteXWing,
-		}
-		path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/forms"
-		return fixture.serve(http.MethodPost, path, world.adminToken, fixture.marshal(request))
-	}
-	if recorder := reform(testId("group-elsewhere")); recorder.Code != http.StatusConflict {
+	oldGroupId, newGroupId := world.groupId, testId("group-reformed")
+	if recorder := world.postReform(newGroupId, testId("group-elsewhere"), 1); recorder.Code != http.StatusConflict {
 		t.Errorf("a re-form naming another previous group: %d", recorder.Code)
 	}
-	if recorder := reform(world.groupId); recorder.Code != http.StatusOK {
+	if recorder := world.postReform(newGroupId, oldGroupId, 1); recorder.Code != http.StatusOK {
 		t.Fatalf("a re-form: %d", recorder.Code)
 	}
-	if recorder := reform(world.groupId); recorder.Code != http.StatusOK {
+	if recorder := world.postReform(newGroupId, oldGroupId, 1); recorder.Code != http.StatusOK {
 		t.Errorf("the re-form sent again: %d", recorder.Code)
 	}
 	if fixture.object("meta-2", GkmFormKey(world.repoId, 2)) == nil || fixture.object("meta-2", GkmFormKey(world.repoId, 3)) != nil {
 		t.Errorf("the re-form's form is not the repo's second, once")
 	}
-	held := fixture.object("meta-2", GkmEpochKey(newGroupId, 0))
-	epochZero, err := parseGkmEpochObject(held)
-	if err != nil || epochZero.GetHeader().GetGeneration() != 1 || epochZero.GetHeader().GetAuth() != nil {
-		t.Fatalf("the re-formed epoch 0: %v", err)
+	if keys := fixture.groupKeys(newGroupId); !slices.Equal(keys, []string{"meta-2/" + GkmGroupOwnerKey(newGroupId)}) {
+		t.Errorf("the re-formed group's objects are %v", keys)
 	}
 	world.groupId = newGroupId
-	world.startMlsGroup()
-	staged := world.stageSelfUpdate(1, fakeGkmPin(10))
-	if recorder := world.postEpoch(world.adminToken, 1, gkmTestEpochRequest(staged.Message(), 1, false)); recorder.Code != http.StatusForbidden {
-		t.Errorf("a commit onto the pinless epoch 0: %d", recorder.Code)
+	_, claim2 := world.nextGenerationIn(newGroupId, world.key1)
+	if recorder := world.postClaim(world.adminToken, 2, claim2); recorder.Code != http.StatusForbidden {
+		t.Errorf("a claim before the ladder: %d", recorder.Code)
+	}
+	if fixture.object("meta-2", GkmGenerationKey(newGroupId, 2)) != nil {
+		t.Errorf("a claim refused before the ladder wrote gen/2")
 	}
 }
 
@@ -772,12 +632,7 @@ func TestGkmFormPinIsHeldToGkmsChainAsAClaimsIs(t *testing.T) {
 	reform := newGkmReformWorld(t, 10)
 	reform.fixture.auth.advanceLog(12, 4)
 	post := func(groupId sidecar.Id, auth *bridge.AuthPin) int {
-		request := &protocol.GkmGroupReformRequest{
-			Form:            reform.formAt(reform.admin, groupId, &reform.groupId, 2, auth),
-			GenWrap:         bytes.Repeat([]byte{5}, gkmSealedKeyByteCount),
-			SealedGroupInfo: []byte("sealed group info of a second re-form's epoch 0"),
-			CipherSuite:     gkmCipherSuiteXWing,
-		}
+		request := &protocol.GkmGroupReformRequest{Form: reform.formAt(reform.admin, groupId, &reform.groupId, 2, auth)}
 		path := "/gkm/repos/" + sidecar.EvsKeyId(reform.repoId) + "/forms"
 		return reform.fixture.serve(http.MethodPost, path, reform.adminToken, reform.fixture.marshal(request)).Code
 	}

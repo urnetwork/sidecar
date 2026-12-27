@@ -1,26 +1,24 @@
 //go:build !ios_extension
 
 // QD-1191 on the test network: an owner-bound repo's consented_sidecar_ids hold exactly its owner's consented devices
-// now (acl_access_log.go's consented row, config_coverage.go's configAdvanceConsents). A device whose consent rested on
-// what a compromise cascade's P signed leaves the list at the revocation that voids it and stays out once an admin's
-// AdmissionConfirm lifts its park, so every rows-only check refuses it as AclState does: gkm's GroupForm signer rule,
-// the members' Add check (mayJoin), a commit's joiner row and evs's drop signer check. A confirmation by its owner's
-// consented device lists it again, and so does the lift of a park that alone kept it out. A revoked device and a
-// removed member's devices leave the list at the entry that ends their consent. A past act, a GroupForm, a DROP or a
-// commit's Add, judged at its own pin still verifies where the list named its device then. Every reader folds the
-// same lists, a rows-only gate and a reader started at a later base, whose tail re-applies the drops, included.
+// now (acl_access_log.go's consented row, config_coverage.go's configAdvanceConsents). A device whose consent rested
+// on what a compromise cascade's P signed leaves the list at the revocation that voids it and stays out once an
+// admin's AdmissionConfirm lifts its park, so every rows-only check refuses it as AclState does: gkm's GroupForm
+// signer rule and evs's drop signer check, and the checks that judge consent by AclState itself, KeyHolders and a
+// delivery's recipient, refuse it with them. A confirmation by its owner's consented device lists it again, and so
+// does the lift of a park that alone kept it out. A revoked device and a removed member's devices leave the list at
+// the entry that ends their consent. A past act, a GroupForm, a DROP or a delivery, judged at its own pin still
+// verifies where the list named its device then. Every reader folds the same lists, a rows-only gate and a reader
+// started at a later base, whose tail re-applies the drops, included.
 
 package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"slices"
 	"testing"
 	"time"
-
-	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -36,7 +34,7 @@ type testConsentDropWorld struct {
 	tablet   testConfigDevice
 	vaultId  Id
 	sinceN   uint64
-	// the state right after the vault's making, a floor for the test commits' previous epoch and generation
+	// the state right after the vault's making, gen/1's pin and so a delivery's floor
 	vaultPin *bridge.AuthPin
 	// the state at which the tablet is listed and one of the vault's admins
 	listedPin *bridge.AuthPin
@@ -92,10 +90,9 @@ func (self *testConsentDropWorld) confirmTablet(signer testConfigDevice) {
 	})
 }
 
-// A state whose readers of one repo name more sidecars than AclState's: gkm's members checks stand behind KeyHolders,
-// whose readers AclState judges by consented(d, M), which already leaves an unconsented device out, so a test reaches
-// the rows' own consent check behind them only through readers that name the device anyway. At answers the same view
-// over the state at a pin.
+// A state whose readers of one repo name more sidecars than AclState's, which judges a reader by consented(d, M) and so
+// leaves an unconsented device out: a test reaches the rows' own consent check only through readers that name the
+// device anyway. At answers the same view over the state at a pin.
 type testConsentDropReadersView struct {
 	*ConfigState
 	repoId   Id
@@ -134,169 +131,36 @@ func (self testConsentDropReadersView) At(pin *bridge.AuthPin) (GkmAuthView, err
 	return testConsentDropReadersView{ConfigState: state, repoId: self.repoId, extraIds: self.extraIds}, nil
 }
 
-// An epoch's tree as an engine hands it to CheckCommit: its leaves and this device's, and nothing of MLS's secrets,
-// which the rows' checks never reach.
-type testConsentDropGroup struct {
-	groupId Id
-	epoch   uint64
-	self    MlsMember
-	roster  []MlsMember
-}
-
-func (self *testConsentDropGroup) Exporter(label string, context []byte, length int) ([]byte, error) {
-	return nil, errors.New("a test tree exports nothing")
-}
-
-func (self *testConsentDropGroup) GroupId() Id {
-	return self.groupId
-}
-
-func (self *testConsentDropGroup) Epoch() uint64 {
-	return self.epoch
-}
-
-func (self *testConsentDropGroup) EpochAuthenticator() []byte {
-	return nil
-}
-
-func (self *testConsentDropGroup) Self() MlsMember {
-	return self.self
-}
-
-func (self *testConsentDropGroup) Roster() []MlsMember {
-	return self.roster
-}
-
-func (self *testConsentDropGroup) GroupInfo() ([]byte, error) {
-	return nil, errors.New("a test tree has no GroupInfo")
-}
-
-func (self *testConsentDropGroup) Commit(args *MlsCommitArgs) (MlsStagedCommit, error) {
-	return nil, errors.New("a test tree stages nothing")
-}
-
-func (self *testConsentDropGroup) Process(message []byte) (MlsStagedCommit, error) {
-	return nil, errors.New("a test tree processes nothing")
-}
-
-// A commit staged on a testConsentDropGroup: who committed, what it adds and removes, and its header.
-type testConsentDropCommit struct {
-	epoch     uint64
-	committer MlsMember
-	added     []MlsMember
-	removed   []MlsMember
-	header    []byte
-}
-
-func (self *testConsentDropCommit) Exporter(label string, context []byte, length int) ([]byte, error) {
-	return nil, errors.New("a test commit exports nothing")
-}
-
-func (self *testConsentDropCommit) Message() []byte {
-	return nil
-}
-
-func (self *testConsentDropCommit) Epoch() uint64 {
-	return self.epoch
-}
-
-func (self *testConsentDropCommit) EpochAuthenticator() []byte {
-	return nil
-}
-
-func (self *testConsentDropCommit) Committer() MlsMember {
-	return self.committer
-}
-
-func (self *testConsentDropCommit) Added() []MlsMember {
-	return self.added
-}
-
-func (self *testConsentDropCommit) Removed() []MlsMember {
-	return self.removed
-}
-
-func (self *testConsentDropCommit) AuthenticatedData() []byte {
-	return self.header
-}
-
-func (self *testConsentDropCommit) Welcome() []byte {
-	return nil
-}
-
-func (self *testConsentDropCommit) GroupInfo() ([]byte, error) {
-	return nil, errors.New("a test commit has no GroupInfo")
-}
-
-func (self *testConsentDropCommit) Adopt() (MlsGroup, error) {
-	return nil, errors.New("a test commit is never adopted")
-}
-
-func (self *testConsentDropCommit) Discard() {
-}
-
-// CheckCommit at view of the laptop's commit pinned at pin that adds the tablet's leaf and removes the network owner's
-// device's, as the owner's device receives it. That device reads nothing of m's vault, so its Remove has its input at
-// any pin, and a receiver its commit removes judges it by its rows alone (gkm_verify_commit.go's R4), so the verdict
-// is the committer, Add, Remove and roster rows'.
-func (self *testConsentDropWorld) checkTabletAdd(t *testing.T, view GkmAuthView, pin *bridge.AuthPin) *GkmCommitCheck {
+// CheckDelivery at view of the laptop's LATE delivery of the vault's gen/1 to the tablet, pinned at pin.
+func (self *testConsentDropWorld) checkTabletDelivery(t *testing.T, view GkmAuthView, pin *bridge.AuthPin) GkmVerdict {
 	t.Helper()
-	state := self.net.log.State()
-	now := time.UnixMilli(state.timeMs)
-	signer := &gkmTestSigner{sidecarId: self.tablet.sidecarId, privateKey: self.tablet.key}
-	credential, err := SignUrMlsCredential(&UrMlsCredentialArgs{
-		SidecarId: self.tablet.sidecarId, IdentityPublicKey: self.tablet.publicKey(),
-		// an Ed25519 key apart from the double identity key, as an engine's is
-		MlsSignaturePublicKey: self.tablet.key.Public().(ed25519.PublicKey),
-		NotAfter:              now.Add(90 * 24 * time.Hour), AdmissionSha256: state.SidecarRow(self.tablet.sidecarId).GetAdmissionSha256(),
-	}, signer.sign)
-	if err != nil {
-		t.Fatal(err)
-	}
-	header, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GkmCommitHeader{Generation: 1, Auth: pin})
-	if err != nil {
-		t.Fatal(err)
-	}
-	laptopLeaf := MlsMember{LeafIndex: 0, SidecarId: self.laptop.sidecarId}
-	ownerLeaf := MlsMember{LeafIndex: 1, SidecarId: self.net.owner.sidecarId}
-	group := &testConsentDropGroup{groupId: testConfigId("consent drops group"), epoch: 1, self: ownerLeaf, roster: []MlsMember{laptopLeaf, ownerLeaf}}
-	staged := &testConsentDropCommit{
-		epoch:     2,
-		committer: laptopLeaf,
-		added:     []MlsMember{{LeafIndex: 1, SidecarId: self.tablet.sidecarId, Credential: credential}},
-		removed:   []MlsMember{ownerLeaf},
-		header:    header,
-	}
-	check, err := CheckCommit(view, group, staged, &GkmCommitCheckArgs{
-		RepoId:         self.vaultId,
-		PreviousHeader: &protocol.GkmCommitHeader{Generation: 1, Auth: self.vaultPin},
-		Generation: &GkmGeneration{Rotate: &protocol.GenRotate{
-			RepoId: self.vaultId.Bytes(), GroupId: group.groupId.Bytes(), Generation: 1, Auth: self.vaultPin,
+	now := time.UnixMilli(self.net.log.State().timeMs)
+	groupId, commitment := testConfigId("consent drops group"), bytes.Repeat([]byte{0xc1}, 32)
+	verdict, err := CheckDelivery(view, &GkmDeliveryCheckArgs{
+		RepoId: self.vaultId,
+		Delivery: &GkmDelivery{SignerId: self.laptop.sidecarId, Type: GkmWrapTypeReader, Body: &protocol.KeyDelivery{
+			GroupId: groupId.Bytes(), Generation: 1, Commitment: commitment, Recipient: self.tablet.sidecarId.Bytes(),
+			DeliveryKind: uint32(GkmDeliveryLate), Auth: pin, TimeMs: now.UnixMilli(),
 		}},
-		Time: now,
-		Now:  now,
+		Generation: &GkmGeneration{SignerId: self.laptop.sidecarId, Rotate: &protocol.GenRotate{
+			RepoId: self.vaultId.Bytes(), GroupId: groupId.Bytes(), Generation: 1, Commitment: commitment, Auth: self.vaultPin,
+		}},
+		Now: now,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return check
+	return verdict
 }
 
-// GkmPendingChanges at view for the laptop's one-leaf tree of the vault.
-func (self *testConsentDropWorld) pending(t *testing.T, view GkmAuthView) *GkmPending {
+// Whether the tablet is one of the vault's key holders at state, whom a rotation seals to.
+func (self *testConsentDropWorld) tabletHolds(t *testing.T, state *ConfigState) bool {
 	t.Helper()
-	pending, err := GkmPendingChanges(view, &GkmPendingArgs{
-		RepoId:            self.vaultId,
-		Roster:            []MlsMember{{LeafIndex: 0, SidecarId: self.laptop.sidecarId}},
-		SeatCount:         GkmSeatCount,
-		ScheduleInterval:  30 * 24 * time.Hour,
-		StaleRemoveMargin: 24 * time.Hour,
-		Now:               time.UnixMilli(self.net.log.State().timeMs),
-	})
+	holders, err := KeyHolders(state, self.vaultId, time.UnixMilli(state.timeMs))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pending
+	return holders.Contains(GkmHolderLeaf, self.tablet.sidecarId.Bytes())
 }
 
 // A reader whose config is the net's log as it stands, and the DROP statement signer signs in the vault pinned at pin:
@@ -385,26 +249,24 @@ func TestAclADeviceAnAdminUnparksAfterACascadeIsNotListed(t *testing.T) {
 }
 
 // The tablet an admin unparked fails every check that reads the vault's list beside its row, where the list kept it
-// before QD-1191: gkm's GroupForm signer rule, the members' Add check, which reports it as waiting for consent, a
-// commit's joiner row, and evs's drop signer check, locally and at a DROP's own pin. The members' checks stand behind
-// KeyHolders, which already leave the tablet out (a plain state refuses its Add for that), so a view whose readers
-// name it shows the list itself refusing it. At the state where the list named it, each check takes it.
+// before QD-1191: gkm's GroupForm signer rule, also at a view whose readers name the tablet, so that the list itself
+// refuses it, and evs's drop signer check, locally and at a DROP's own pin. It is no key holder and a delivery to it is
+// refused with them. At the state where the list named it, each check takes it.
 func TestAclEveryRowsOnlyCheckRefusesADeviceAnAdminUnparked(t *testing.T) {
 	world := newTestConsentDropWorld(t)
 	net := world.net
 	listedState := net.log.State()
-	listedView := testConsentDropReadersView{ConfigState: listedState, repoId: world.vaultId, extraIds: []Id{world.tablet.sidecarId}}
 	verifier := world.dropReader(t)
 
 	// where the list names it
 	if err := GkmFormSignerAllowed(listedState, world.vaultId, world.tablet.sidecarId); err != nil {
 		t.Errorf("a GroupForm by the listed tablet: %v", err)
 	}
-	if pending := world.pending(t, listedState); !slices.Contains(pending.Adds, world.tablet.sidecarId) || len(pending.Unconsented) != 0 {
-		t.Errorf("the listed tablet: adds %v, unconsented %v", pending.Adds, pending.Unconsented)
+	if !world.tabletHolds(t, listedState) {
+		t.Error("the listed tablet is no key holder of the vault")
 	}
-	if check := world.checkTabletAdd(t, listedView, listedState.Pin()); !check.Verdict.Passed() {
-		t.Errorf("an Add of the listed tablet: %s (%s)", check.Verdict.Reason, check.Verdict.Detail)
+	if verdict := world.checkTabletDelivery(t, listedState, listedState.Pin()); !verdict.Passed() {
+		t.Errorf("a delivery to the listed tablet: %s (%s)", verdict.Reason, verdict.Detail)
 	}
 	if !evsDropOwnerDevice(listedState, listedState.Repo(world.vaultId), world.tablet.sidecarId) {
 		t.Error("the listed tablet is no owner's device to evs's drop check")
@@ -423,18 +285,11 @@ func TestAclEveryRowsOnlyCheckRefusesADeviceAnAdminUnparked(t *testing.T) {
 	if err := GkmFormSignerAllowed(view, world.vaultId, world.tablet.sidecarId); !errors.Is(err, ErrGkmNotWriter) {
 		t.Errorf("a GroupForm by the unparked tablet, its reads named: %v", err)
 	}
-	if pending := world.pending(t, view); slices.Contains(pending.Adds, world.tablet.sidecarId) || !slices.Equal(pending.Unconsented, []Id{world.tablet.sidecarId}) {
-		t.Errorf("the unparked tablet, its reads named: adds %v, unconsented %v", pending.Adds, pending.Unconsented)
+	if world.tabletHolds(t, state) {
+		t.Error("the unparked tablet is a key holder of the vault")
 	}
-	if pending := world.pending(t, state); slices.Contains(pending.Adds, world.tablet.sidecarId) {
-		t.Errorf("the unparked tablet: adds %v", pending.Adds)
-	}
-	check := world.checkTabletAdd(t, view, state.Pin())
-	if !check.Verdict.Refused || check.Verdict.Reason != GkmRefusalAdd || check.Verdict.Detail != "an unconsented device in an owner-bound repo" {
-		t.Errorf("an Add of the unparked tablet, its reads named: %+v", check.Verdict)
-	}
-	if check := world.checkTabletAdd(t, state, state.Pin()); !check.Verdict.Refused || check.Verdict.Reason != GkmRefusalAdd {
-		t.Errorf("an Add of the unparked tablet: %+v", check.Verdict)
+	if verdict := world.checkTabletDelivery(t, state, state.Pin()); !verdict.Refused || verdict.Reason != GkmRefusalDelivery {
+		t.Errorf("a delivery to the unparked tablet: %+v", verdict)
 	}
 	if evsDropOwnerDevice(state, state.Repo(world.vaultId), world.tablet.sidecarId) {
 		t.Error("the unparked tablet is an owner's device to evs's drop check")
@@ -473,11 +328,11 @@ func TestAclADeviceConsentedAgainIsListedAgain(t *testing.T) {
 	if err := GkmFormSignerAllowed(state, world.vaultId, world.tablet.sidecarId); err != nil {
 		t.Errorf("a GroupForm by the confirmed tablet: %v", err)
 	}
-	if pending := world.pending(t, state); !slices.Contains(pending.Adds, world.tablet.sidecarId) || len(pending.Unconsented) != 0 {
-		t.Errorf("the confirmed tablet: adds %v, unconsented %v", pending.Adds, pending.Unconsented)
+	if !world.tabletHolds(t, state) {
+		t.Error("the confirmed tablet is no key holder of the vault")
 	}
-	if check := world.checkTabletAdd(t, state, state.Pin()); !check.Verdict.Passed() {
-		t.Errorf("an Add of the confirmed tablet: %s (%s)", check.Verdict.Reason, check.Verdict.Detail)
+	if verdict := world.checkTabletDelivery(t, state, state.Pin()); !verdict.Passed() {
+		t.Errorf("a delivery to the confirmed tablet: %s (%s)", verdict.Reason, verdict.Detail)
 	}
 	if !evsDropOwnerDevice(state, state.Repo(world.vaultId), world.tablet.sidecarId) {
 		t.Error("the confirmed tablet is no owner's device to evs's drop check")
@@ -525,8 +380,8 @@ func TestAclALiftOfAParkThatAloneKeptADeviceOutListsItAgain(t *testing.T) {
 	if err := GkmFormSignerAllowed(state, world.vaultId, world.tablet.sidecarId); err != nil {
 		t.Errorf("a GroupForm by the tablet consented again: %v", err)
 	}
-	if check := world.checkTabletAdd(t, state, state.Pin()); !check.Verdict.Passed() {
-		t.Errorf("an Add of the tablet consented again: %s (%s)", check.Verdict.Reason, check.Verdict.Detail)
+	if verdict := world.checkTabletDelivery(t, state, state.Pin()); !verdict.Passed() {
+		t.Errorf("a delivery to the tablet consented again: %s (%s)", verdict.Reason, verdict.Detail)
 	}
 	net.everyReaderAgrees()
 }
@@ -596,9 +451,10 @@ func TestAclARevokedDeviceAndARemovedMembersDevicesLeaveTheList(t *testing.T) {
 	net.everyReaderAgrees()
 }
 
-// A past act is judged at its own pin, so the list's drops undo none that stood: a GroupForm, a DROP and a commit's
-// Add pinned where the list named the tablet verify after its drop, judged by a reader at the newest state, and the
-// phone's GroupForm pinned before its revocation does too; the same acts pinned at the newest state are refused.
+// A past act is judged at its own pin, so the list's drops undo none that stood: a GroupForm, a DROP and a
+// delivery to it pinned where the list named the tablet verify after its drop, judged by a reader at the newest state,
+// and the phone's GroupForm pinned before its revocation does too; the same acts pinned at the newest state are
+// refused.
 func TestAclAPastActJudgedAtItsPinVerifiesWhereTheListNamedItsDevice(t *testing.T) {
 	world := newTestConsentDropWorld(t)
 	net := world.net
@@ -629,11 +485,10 @@ func TestAclAPastActJudgedAtItsPinVerifiesWhereTheListNamedItsDevice(t *testing.
 	if err := evsDropSignedBy(verifier, world.drop(t, world.tablet, state.Pin()), world.vaultId, false); !errors.Is(err, ErrEvsStatementRefused) {
 		t.Errorf("a DROP by the tablet pinned at the newest state: %v", err)
 	}
-	if check := world.checkTabletAdd(t, state, world.listedPin); !check.Verdict.Passed() {
-		t.Errorf("an Add of the tablet pinned where the list named it: %s (%s)", check.Verdict.Reason, check.Verdict.Detail)
+	if verdict := world.checkTabletDelivery(t, state, world.listedPin); !verdict.Passed() {
+		t.Errorf("a delivery to the tablet pinned where the list named it: %s (%s)", verdict.Reason, verdict.Detail)
 	}
-	view := testConsentDropReadersView{ConfigState: state, repoId: world.vaultId, extraIds: []Id{world.tablet.sidecarId}}
-	if check := world.checkTabletAdd(t, view, state.Pin()); !check.Verdict.Refused || check.Verdict.Reason != GkmRefusalAdd {
-		t.Errorf("an Add of the tablet pinned at the newest state: %+v", check.Verdict)
+	if verdict := world.checkTabletDelivery(t, state, state.Pin()); !verdict.Refused || verdict.Reason != GkmRefusalDelivery {
+		t.Errorf("a delivery to the tablet pinned at the newest state: %+v", verdict)
 	}
 }

@@ -51,6 +51,10 @@ func (self *Sidecar) proposeTierMove(ctx context.Context, engine *StorageMigrati
 	if err := engine.withdrawUpgrades(inUse); err != nil {
 		return nil, err
 	}
+	if initialized && !storageRefHosted(inUse) {
+		// the storage came home, here or to another device, so a move down that nobody said yes to here has nothing left to move
+		return nil, engine.withdrawPending(SidecarMigrationDowngrade, SidecarMigrationLapse)
+	}
 	return self.proposeStoreDowngrade(ctx, engine, identity, current, inUse, initialized, state)
 }
 

@@ -4,9 +4,9 @@
 // named.
 //
 //   - keys/member-opens-nothing-claimed-after (KEYS, the gate off): member X holds two devices that read and write the
-//     directory's group at generation g; X is removed; the signer's pending run commits the Removes and rotates, its
+//     directory's group at generation g; X is removed; the signer's pending run rotates past them, its
 //     next write key generation g+1 or later, wrapped to neither device, and with everything gkm stores delivered to
-//     each (a malicious server's), neither device's ReaderKeys, MLS state nor any key it ever held opens it, while one
+//     each (a malicious server's), neither device's ReaderKeys nor any key it ever held opens it, while one
 //     each held opens g, so the check is no vacuous pass. It runs with evs's gate off (D-TEST-6): what refuses X is
 //     the members' own rotation. Without the hooks the gate cannot be switched and the held keys reach no record, so
 //     the suite reads it open.
@@ -138,7 +138,6 @@ func revocationMemberKeysRun(run *sidecartest.RevocationRun, writesOn bool) (str
 		}),
 		failer.step("signer", func(ctx context.Context) error {
 			world.Create(signer)
-			world.AddPending(signer)
 			var err error
 			before, err = signer.Client.CurrentRepoKey(ctx, world.RepoId)
 			return err
@@ -183,7 +182,7 @@ func revocationMemberKeysRun(run *sidecartest.RevocationRun, writesOn bool) (str
 					errs = append(errs, fmt.Errorf("%s's ReaderKeys open generation %d's wraps", actor, after.Generation()))
 				}
 				if reach := world.RemovedReach(device); !writesOn && after.Generation() <= reach {
-					errs = append(errs, fmt.Errorf("%s's MLS state reaches generation %d of %d", actor, reach, after.Generation()))
+					errs = append(errs, fmt.Errorf("%s's ReaderKeys reach generation %d of %d", actor, reach, after.Generation()))
 				}
 				revoked := run.RevokedActor(actor)
 				switch {

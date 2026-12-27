@@ -1,17 +1,17 @@
-// A re-formed group's ladder and its first commit's floor (KEYS-M2-25; D-KEYS-12, D-KEYS-13; §10.8's site loss,
+// A re-formed group's ladder (KEYS-M2-25; D-KEYS-12, D-KEYS-13; §10.8's site loss,
 // plan-KEYS-reform-ladder's rules 3 to 5 as QD-074 decided them, DESIGN-DETAILS 6.2.2): POST /gkm/groups/<id>/ladder,
 // over gkm/<group_id>/gen/<k> on the repo's cluster.
 //
-// A re-form files its GroupForm and its new group's epoch/0 through the forms route (groups.go), which carries no
-// GenRotate. The group's generations at or below the form's follow here, the old group's Signed GenRotates byte for
+// A re-form files its GroupForm through the forms route (groups.go), which carries no GenRotate. The group's generations at or below the form's follow here, the old group's Signed GenRotates byte for
 // byte, each naming its old group_id, since GenLink's AAD and C_g hold no group_id and so the ladder carries over.
 // The route's checks, in order:
 //
 //   - admin on the group's repo (the guard), with repo/ active or keying, or deleted while §19.10's re-seed mode is
 //     on: a repo re-seeded as deleted takes its GroupForm and this ladder and nothing else (owner decision 82);
-//   - the repo's newest GroupForm names the group and is a re-form, and the group's epoch/1 does not exist yet; that
-//     form was filed only once its closing of the group it re-forms was sealed (reform_fence.go), so the old group
-//     holds nothing past the form's generation that a member took;
+//   - the repo's newest GroupForm names the group and is a re-form, and no generation past the form's exists: the
+//     first claim in the new group closes its ladder. That form was filed only once its closing of the group it
+//     re-forms was sealed (reform_fence.go), so the old group holds nothing past the form's generation that a member
+//     took;
 //   - at most LadderMaxCount (64) statements a call, consecutive and ascending, none past the form's generation, each
 //     a Signed GenRotate of the repo held to its shape, whose parent_commitment is gen/<k-1>'s commitment, the call's
 //     own previous statement or the one stored, so the ladder goes up in order from generation 1;
@@ -22,10 +22,8 @@
 // long revoked, and gkm reads no signature here. Members hold each to its signer's key where their log reaches and
 // to their cached C_k, a mismatch being an alarm and no adoption (rule 6).
 //
-// Until gen/<the form's generation> exists the group takes no commit, wrap or claim (rule 5): the claim route needs
-// gen/<g-1> and refuses g at or below the form's (generations.go), the wrap routes ask reformLadderPending, and the
-// epoch PUT check takes epoch 1's pin floor from that generation's auth (reformPinFloor), since a re-form's epoch 0
-// carries none.
+// Until gen/<the form's generation> exists the group takes no wrap or claim (rule 5): the claim route needs gen/<g-1>
+// and refuses g at or below the form's (generations.go), and the wrap routes ask reformLadderPending.
 
 package gkmservice
 
@@ -40,8 +38,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A GenLink's bytes, which every generation past the first carries.
-const gkmGenLinkByteCount = gkmSealedKeyByteCount
+// A GenLink's bytes, which every generation past the first carries: nonce, a 32-byte key and the tag (§10.6's sizes,
+// 72 B).
+const gkmGenLinkByteCount = 24 + 32 + 16
 
 // One statement of a ladder call, held to its shape.
 type gkmLadderItem struct {
@@ -108,51 +107,6 @@ func (self *GkmEngine) reformLadderPending(request *GkmRequest, groupId sidecar.
 	return !exists, true
 }
 
-// The pin floor of a commit onto an epoch that carries no pin (DESIGN-DETAILS 6.2.2): only epoch 1 of a re-formed
-// group has one, gen/<the form's generation>'s auth, which the ladder writes before the group takes any commit.
-// previous is epoch 0's header, which holds the form's generation. false once it has answered: 403 for any other
-// pinless epoch and while the ladder has not reached that generation.
-func (self *GkmEngine) reformPinFloor(request *GkmRequest, groupId sidecar.Id, epoch uint64, previous *protocol.GkmCommitHeader) (*bridge.AuthPin, bool) {
-	if epoch != 1 || previous.GetGeneration() == 0 {
-		request.Forbidden()
-		return nil, false
-	}
-	form, ok := self.reformOf(request, groupId)
-	if !ok {
-		return nil, false
-	}
-	if form == nil || form.GetGeneration() != previous.GetGeneration() {
-		// no re-form's epoch 0: a pinless epoch gives no floor, so nothing is built on it
-		request.Forbidden()
-		return nil, false
-	}
-	facts, err := self.generationFacts(request.Ctx, request.Cluster, groupId, form.GetGeneration())
-	if errors.Is(err, sidecar.ErrBlobNotFound) {
-		request.Forbidden()
-		return nil, false
-	}
-	if err != nil {
-		self.answerStoreError(request, err)
-		return nil, false
-	}
-	if facts.auth == nil || facts.auth.GetVersion() == 0 || len(facts.auth.GetChain()) != 32 {
-		request.Forbidden()
-		return nil, false
-	}
-	move, err := sidecar.ParseGkmMovedLadder(form)
-	if err != nil {
-		request.Unavailable()
-		return nil, false
-	}
-	if move != nil {
-		if !self.checkActiveMovedGroup(request, form.GetGeneration()) {
-			return nil, false
-		}
-		return form.GetAuth(), true
-	}
-	return facts.auth, true
-}
-
 // POST /gkm/groups/<id>/ladder: a GkmLadderRequest, a re-formed group's generations at or below its form's. See the
 // file header.
 func (self *GkmEngine) serveLadder(request *GkmRequest) {
@@ -199,11 +153,7 @@ func (self *GkmEngine) serveLadder(request *GkmRequest) {
 		return
 	}
 	// Once a generation belonging to the new group is claimed its historical ladder is closed.
-	closedKey := GkmGenerationKey(groupId, form.GetGeneration()+1)
-	if self.settings.DraftMls {
-		closedKey = GkmEpochKey(groupId, 1)
-	}
-	_, err := request.Cluster.Head(request.Ctx, closedKey)
+	_, err := request.Cluster.Head(request.Ctx, GkmGenerationKey(groupId, form.GetGeneration()+1))
 	switch {
 	case errors.Is(err, sidecar.ErrBlobNotFound):
 	case err != nil:

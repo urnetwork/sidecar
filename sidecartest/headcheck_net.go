@@ -68,7 +68,7 @@ type HeadCheckSidecar struct {
 	*SubprotocolSidecar
 	Name      string
 	SidecarId sidecar.Id
-	// Its fakes: the generation, epoch and ref pins, the peer state, and the auth source, which is nil
+	// Its fakes: the generation and ref pins, the peer state, and the auth source, which is nil
 	// when AddHeadCheckSidecarsOver or AddHeadCheckDispatchers gave it another (AuthSource).
 	Device    *FakeHeadCheckDevice
 	Stop      *sidecar.HeadStopState
@@ -187,7 +187,7 @@ type HeadCheckDispatcher struct {
 }
 
 // HeadCheck attached to each of dispatchers until the Net closes, on networkId's stops: each compares its own
-// Auth and reads its own Peers, its generation, epoch and ref pins fakes holding none. sharedGroup answers whether a
+// Auth and reads its own Peers, its generation and ref pins fakes holding none. sharedGroup answers whether a
 // group holds another member's devices, as HeadStopStateEnv.SharedGroup does: false for every group of a personal
 // network, whose devices then only alarm. The net holds no FakeAuthority, since each dispatcher's Hello reads its own
 // state, so RevokePeer refuses: a revocation there is a statement on the network's log.

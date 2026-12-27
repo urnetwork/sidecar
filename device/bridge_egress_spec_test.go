@@ -2,7 +2,7 @@
 // BridgeSettings.EgressSpecOff a destination no entry holds takes today's route under exits and under none alike, no
 // link to an exit is built and the status reads auto, while entries route as ever; the same rules with the spec on send
 // it to the exit and reject it under none, so the switch is what moves an app's default route; and LinkCountMax 0, the
-// iOS tunnel's, builds no link at all and answers each link entry and each exit with a reject.
+// setting that turns links off, builds no link at all and answers each link entry and each exit with a reject.
 
 package device_test
 
@@ -72,7 +72,7 @@ func TestEgressSpecOnSendsOnlyToAnExitOrNowhere(t *testing.T) {
 	}
 }
 
-// LinkCountMax 0, the iOS tunnel's until §22.9 measures a link (owner decision 100): no link is ever built, and a link
+// LinkCountMax 0: no link is ever built, and a link
 // entry and the exits each answer with a reject, never today's route.
 func TestLinkCountMaxZeroBuildsNothingAndRejects(t *testing.T) {
 	test := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS), func(settings *device.BridgeSettings) {

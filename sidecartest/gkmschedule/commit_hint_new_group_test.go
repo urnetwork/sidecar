@@ -1,7 +1,7 @@
 // Check that a verified commit hint follows a re-formed group and publishes its pin.
 package gkmschedule
 
-// A commit hint naming a group a member does not hold yet (v0, owner decision 610), on T2's KeyDelivery world: a re-form
+// A commit hint naming a group a member does not hold yet, on T2's world: a re-form
 // names a new group, and the claim of its first generation hints the repo's readers on gkm:<new group> alone, which
 // every member passed over, so each followed the re-form only at its next sync or resync (gkm-reader-key-upload-retry's
 // finding: 43 s in e2e-gkm-concurrency's re-form case, up to the hourly resync by default). Now each member that takes
@@ -32,7 +32,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A KeyDelivery world of a general repo at generation 2: a, its creator and admin, and b, writers, c a read_only reader
+// A world of a general repo at generation 2: a, its creator and admin, and b, writers, c a read_only reader
 // and the agent d, each of b, c and d holding generation 2 by its delivery and its hint intake attached, whose resync
 // falls a day on, so none runs within a case. With config, the network's config repo too, which a writes and every
 // device holds beside the repo. gkm probes its stores once, so a case that moves the clock never finds a probe in
@@ -52,9 +52,8 @@ func newHintedReformWorld(t *testing.T, config bool) *hintedReformWorld {
 	ctx, cancel := context.WithTimeout(world.Ctx, 30*time.Second)
 	t.Cleanup(cancel)
 	world.Ctx = ctx
-	// one gkm instance in the first's place, KeyDelivery and probing its stores once
+	// one gkm instance in the first's place, probing its stores once
 	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) {
-		settings.DraftMls = false
 		settings.StoreProbeInterval = 0
 	})
 	awaitStoreProbe(t, world)
@@ -182,9 +181,9 @@ func awaitHoldsGeneration(t *testing.T, world *FsKeysWorld, device *FsKeysDevice
 		key, err := device.Client.CurrentRepoKey(world.Ctx, world.RepoId)
 		if err == nil && key.Generation() == generation.Rotate.GetGeneration() && bytes.Equal(key.Commitment(), generation.Rotate.GetCommitment()) {
 			// The key wakes readers before the same sync publishes its pin.
-			// This read takes the repo's flow lock without starting another sync.
-			if _, _, err := device.Client.Pending(world.Ctx, world.RepoId); err != nil {
-				t.Fatalf("%s could not read pending changes after key delivery: %v", device.Label, err)
+			// With no removal due, this takes each held repo's flow lock and asks gkm nothing.
+			if err := device.Client.RunRemovals(world.Ctx); err != nil {
+				t.Fatalf("%s could not look for due removals after key delivery: %v", device.Label, err)
 			}
 			return
 		}

@@ -18,7 +18,7 @@ import (
 )
 
 // CheckRotation of generation after parent, as a member judges it at view.
-func (self *gkmCommitWorld) checkRotation(view sidecar.GkmAuthView, generation *gkmWorldGeneration, parent *gkmWorldGeneration, edit func(args *sidecar.GkmRotationCheckArgs)) (sidecar.GkmVerdict, error) {
+func (self *gkmRepoWorld) checkRotation(view sidecar.GkmAuthView, generation *gkmWorldGeneration, parent *gkmWorldGeneration, edit func(args *sidecar.GkmRotationCheckArgs)) (sidecar.GkmVerdict, error) {
 	args := &sidecar.GkmRotationCheckArgs{
 		RepoId:          self.repoId,
 		Generation:      generation.generation,
@@ -35,7 +35,7 @@ func (self *gkmCommitWorld) checkRotation(view sidecar.GkmAuthView, generation *
 }
 
 // Fails unless the rotation passes.
-func (self *gkmCommitWorld) expectRotation(label string, view sidecar.GkmAuthView, generation *gkmWorldGeneration, parent *gkmWorldGeneration) {
+func (self *gkmRepoWorld) expectRotation(label string, view sidecar.GkmAuthView, generation *gkmWorldGeneration, parent *gkmWorldGeneration) {
 	self.t.Helper()
 	verdict, err := self.checkRotation(view, generation, parent, nil)
 	if err != nil || !verdict.Passed() {
@@ -44,7 +44,7 @@ func (self *gkmCommitWorld) expectRotation(label string, view sidecar.GkmAuthVie
 }
 
 // Fails unless the rotation is refused for reason, poisoning its own generation.
-func (self *gkmCommitWorld) expectPoisoned(label string, view sidecar.GkmAuthView, generation *gkmWorldGeneration, parent *gkmWorldGeneration, reason sidecar.GkmRefusalReason) {
+func (self *gkmRepoWorld) expectPoisoned(label string, view sidecar.GkmAuthView, generation *gkmWorldGeneration, parent *gkmWorldGeneration, reason sidecar.GkmRefusalReason) {
 	self.t.Helper()
 	verdict, err := self.checkRotation(view, generation, parent, nil)
 	if err != nil || !verdict.Refused || verdict.Reason != reason || verdict.Poisoned != generation.rotate.GetGeneration() {
@@ -55,7 +55,7 @@ func (self *gkmCommitWorld) expectPoisoned(label string, view sidecar.GkmAuthVie
 // The signer row: a writer that holds the key rotates; a reader that does not write, a read_only device, a revoked
 // one and an agent that no longer reads do not; an agent a live Delegation covers does.
 func TestCheckRotationSignerRow(t *testing.T) {
-	world := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world := newGkmRepoWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	world.expectRotation("gen/1 by the creator", world.first, world.gen1, nil)
 
 	tag := sidecar.NewId()
@@ -89,7 +89,7 @@ func TestCheckRotationSignerRow(t *testing.T) {
 // REQUEST over a shrink and a REMOVE at gen/1 are refused; a REMOVE over the shrink, and one the state does not
 // require, pass.
 func TestCheckRotationChainHoldersAndCauseRows(t *testing.T) {
-	world := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world := newGkmRepoWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	otherFirst := world.generation(world.first, world.a, nil, sidecar.GkmCauseRequest, nil)
 	second := world.state()
 	gen2 := world.generation(second, world.a, world.gen1, sidecar.GkmCauseRequest, nil)
@@ -124,7 +124,7 @@ func TestCheckRotationChainHoldersAndCauseRows(t *testing.T) {
 // is below its parent's is refused; a time past this clock and its 60 s waits and poisons nothing; a pin above the
 // tip waits, one off the chain is a fork, one before what is retained is not judged.
 func TestCheckRotationFloorsTimeAndPins(t *testing.T) {
-	world := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world := newGkmRepoWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	second := world.state()
 	third := world.state()
 	gen2 := world.generation(third, world.a, world.gen1, sidecar.GkmCauseRequest, nil)
@@ -164,7 +164,7 @@ func TestCheckRotationFloorsTimeAndPins(t *testing.T) {
 // and its poisoning are held to as any parent's are, and a SCHEDULE, which a mover's own first rotation never is, is
 // refused.
 func TestCheckRotationOverAParentAMergeBrought(t *testing.T) {
-	world := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world := newGkmRepoWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	second := world.state()
 	third := world.state()
 	carried := world.generation(third, world.a, world.gen1, sidecar.GkmCauseRequest, nil)
@@ -198,11 +198,10 @@ func TestCheckRotationOverAParentAMergeBrought(t *testing.T) {
 	}
 }
 
-// The drop key's life (plan-KEYS-drop-key-lifetime), R5's leaf_wrap condition, and the poisoned row: a drop key past
-// DropKeyLifetime plus 10 minutes, a leaf_wrap under an epoch whose tree holds a non-holder, and a staged delivery
-// to a non-holder each poison the generation.
-func TestCheckRotationDropKeyLeafWrapAndStagedDeliveries(t *testing.T) {
-	world := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_MAILBOX)
+// The drop key's life (plan-KEYS-drop-key-lifetime) and the poisoned row: a drop key past DropKeyLifetime plus 10
+// minutes, and a staged delivery to a non-holder, each poison the generation.
+func TestCheckRotationDropKeyAndStagedDeliveries(t *testing.T) {
+	world := newGkmRepoWorld(t, protocol.RepoKind_REPO_KIND_MAILBOX)
 	lifetime := sidecar.DefaultGkmSettings().DropKeyLifetime
 	world.revoke(world.x)
 	second := world.state()
@@ -214,28 +213,6 @@ func TestCheckRotationDropKeyLeafWrapAndStagedDeliveries(t *testing.T) {
 	world.expectRotation("a drop key of the settled life", second, withDrop(world.now.Add(lifetime)), world.gen1)
 	world.expectRotation("a drop key at the bound", second, withDrop(world.now.Add(lifetime+sidecar.GkmClockSkew)), world.gen1)
 	world.expectPoisoned("a drop key past the bound", second, withDrop(world.now.Add(lifetime+sidecar.GkmClockSkew+time.Millisecond)), world.gen1, sidecar.GkmRefusalTime)
-
-	kek, err := sidecar.MlsKek(world.a.group, world.repoId)
-	if err != nil {
-		t.Fatal(err)
-	}
-	leafWrapped := world.generation(second, world.a, world.gen1, sidecar.GkmCauseRemove, func(args *sidecar.GkmGenerationArgs) {
-		args.LeafWrapKek = kek
-		args.LeafWrapEpoch = world.a.group.Epoch()
-	})
-	dirty, err := world.checkRotation(second, leafWrapped, world.gen1, func(args *sidecar.GkmRotationCheckArgs) {
-		args.LeafWrapRoster = world.a.group.Roster()
-	})
-	if err != nil || dirty.Reason != sidecar.GkmRefusalHolders || dirty.Poisoned != 2 {
-		t.Errorf("a leaf_wrap under a tree that holds a dropped leaf: %+v %v", dirty, err)
-	}
-	world.adopt(world.a, world.stage(world.a, 1, second.Pin(), nil, []*gkmWorldDevice{world.x}))
-	clean, err := world.checkRotation(second, leafWrapped, world.gen1, func(args *sidecar.GkmRotationCheckArgs) {
-		args.LeafWrapRoster = world.a.group.Roster()
-	})
-	if err != nil || !clean.Passed() {
-		t.Errorf("a leaf_wrap under a clean tree: %+v %v", clean, err)
-	}
 
 	gen2 := world.generation(second, world.a, world.gen1, sidecar.GkmCauseRemove, nil)
 	toHolder := world.delivery(second, world.a, gen2, world.c, sidecar.GkmDeliveryStaged, nil, time.Time{})

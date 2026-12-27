@@ -65,7 +65,7 @@ message HelloResult {
   uint32 max_body_byte_count = 5; uint32 initial_window = 6; bytes binding = 7; bytes session_proof = 8;
 }
 message HeadCheckResult {
-  bytes network_id = 1; AuthPin auth = 2; repeated GroupHead groups = 3; repeated GenHead gens = 4;
+  bytes network_id = 1; AuthPin auth = 2; reserved 3; repeated GenHead gens = 4;
   repeated RefHead refs = 5; repeated bytes vetoes = 6; AuthPin proven = 7;
   repeated UnverifiedPin unverified = 8;
 }
@@ -255,29 +255,16 @@ enum BridgeRuleEntryKind {
 // §10.5's list; not_after holds ms, so it stays 64 bits.
 message ReaderKey { bytes sidecar_id = 1; bytes xwing_public_key = 2; int64 not_after = 3; }
 // §10.14's list and kinds.
-message GkmHint { bytes group_id = 1; uint64 epoch = 2; GkmHintKind kind = 3; bytes recipient = 4; }
+message GkmHint { bytes group_id = 1; reserved 2; GkmHintKind kind = 3; bytes recipient = 4; }
 enum GkmHintKind {
-  GKM_HINT_KIND_UNSPECIFIED = 0; GKM_HINT_COMMIT = 1; GKM_HINT_PENDING = 2; GKM_HINT_WELCOME = 3;
-  GKM_HINT_KEY_PACKAGES_LOW = 4; GKM_HINT_WRAP_PENDING = 5;
+  GKM_HINT_KIND_UNSPECIFIED = 0; GKM_HINT_COMMIT = 1; GKM_HINT_PENDING = 2;
+  reserved 3, 4;
+  GKM_HINT_WRAP_PENDING = 5;
 }
-// §10.14's routes: POST /gkm/key-packages and .../claim; POST /gkm/groups, as KF1 writes it; POST
-// /gkm/repos/<id>/forms, with 10.8's epoch 0; GET /gkm/groups/<id>; POST .../epochs/<n>; GET .../epochs, with sizes.
-message GkmKeyPackagesRequest { repeated bytes key_packages = 1; }
-message GkmKeyPackageClaimRequest { bytes group_id = 1; bytes target = 2; }
-message GkmKeyPackageClaimReply { bytes key_package_ref = 1; bytes key_package = 2; }
-message GkmGroupCreateRequest {
-  Signed form = 1; Signed gen_rotate = 2; bytes gen_wrap = 3; bytes sealed_group_info = 4;
-  uint32 cipher_suite = 5;
-}
-message GkmGroupReformRequest {
-  Signed form = 1; bytes gen_wrap = 2; bytes sealed_group_info = 3; uint32 cipher_suite = 4;
-}
+// §10.14's routes: POST /gkm/groups, as KF1 writes it; POST /gkm/repos/<id>/forms; GET /gkm/groups/<id>.
+message GkmGroupCreateRequest { Signed form = 1; Signed gen_rotate = 2; reserved 3, 4, 5; }
+message GkmGroupReformRequest { Signed form = 1; reserved 2, 3, 4; }
 message GkmGroupReply { Signed form = 1; }
-message GkmEpochRequest {
-  bytes commit = 1; bytes gen_wrap = 2; bytes sealed_group_info = 3; uint64 group_info_generation = 4;
-}
-message GkmEpochEntry { uint64 epoch = 1; uint64 size = 2; GkmEpochObject object = 3; }
-message GkmEpochsReply { repeated GkmEpochEntry epochs = 1; }
 // §10.14's GET .../gen and .../drop-key; GET /gkm/repos/<id>/forms, which §10.14 lacks and members need; POST
 // .../ladder, which a re-form's ladder needs; and POST /gkm/reader-keys, for a rotator's batches.
 message GkmGenerationsReply { repeated Signed generations = 1; }
@@ -291,18 +278,12 @@ message GkmReaderKeysReply { repeated Signed reader_keys = 1; }
 // POST /gkm/delegation-keys (QD-637), a config rotator's batches of forwarding Delegations' reader keys.
 message GkmDelegationKeysRequest { repeated bytes delegation_ids = 1; }
 message GkmDelegationKeysReply { repeated bytes reader_keys = 1; }
-// §10.14's POST .../wraps/<g>/<c8>, batched, and GET .../wraps/<g>; POST .../welcome/<n>, for gkm-5's recipients, and
-// GET /gkm/welcomes; POST .../ack, for gkm-10; GET and POST /gkm/recovery/<member_id>/wraps, for gkm-8; and POST
-// .../recovery-wraps/<g>/<c8>, a rotator's batches.
+// §10.14's POST .../wraps/<g>/<c8>, batched, and GET .../wraps/<g>; GET and POST /gkm/recovery/<member_id>/wraps, for
+// gkm-8; and POST .../recovery-wraps/<g>/<c8>, a rotator's batches.
 message GkmWrapBatch { repeated bytes deliveries = 1; }
 message GkmWrapResult { uint32 status = 1; bytes winner = 2; }
 message GkmWrapBatchReply { repeated GkmWrapResult results = 1; }
 message GkmWrapsReply { repeated Signed wraps = 1; }
-message GkmWelcomeRecipient { bytes sidecar_id = 1; bytes key_package_ref = 2; }
-message GkmWelcomeRequest { bytes welcome = 1; repeated GkmWelcomeRecipient recipients = 2; }
-message GkmWelcomeEntry { bytes key_package_ref = 1; GkmWelcomePointer pointer = 2; bytes welcome = 3; }
-message GkmWelcomesReply { repeated GkmWelcomeEntry welcomes = 1; }
-message GkmAckRequest { uint64 epoch = 1; }
 message GkmRecoveryWrap {
   bytes group_id = 1; uint64 generation = 2; bytes commitment_prefix = 3; bytes binding_prefix = 4;
   bytes ciphertext = 5;
@@ -1216,23 +1197,6 @@ message ProgramShareBody {
   int64 created_millis = 11;
   int64 revoked_millis = 12;
   uint32 audience = 13;  // 1 any URnetwork account, 2 the network's members
-}
-
-// sidecar/protocol/git_host.proto
-// DESIGN-COMPUTE.md §57: the ask of an agents' enclave to a device of its sponsor, for git on an outside host by SSH
-// (owner decisions 1146, 1147, 1593). The section does not tell of the ask yet: numbered as git_host.proto writes it.
-message GitHostRequest { string address = 1; GitHostRead read = 2; GitHostSign sign = 3; GitHostAllow allow = 4; }
-message GitHostRead { bool person_wanted = 1; }
-message GitHostSign {
-  bytes key_id = 1; bytes data = 2; string algorithm = 3; bytes host_key = 4; bytes host_signature = 5;
-  string program = 6; GitHostApproval approval = 7;
-}
-message GitHostAllow { GitHostApproval approval = 1; }
-message GitHostApproval { bytes request = 1; repeated bytes decisions = 2; }
-message GitHostResult { string refusal = 1; GitHostSetUp set_up = 2; bytes signature = 3; }
-message GitHostSetUp {
-  bytes repository = 1; bytes host = 2; bytes public_key = 3; string not_ready = 4; string person_name = 5;
-  string person_email = 6;
 }
 
 // sidecar/protocol/acl.proto

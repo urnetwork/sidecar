@@ -577,6 +577,7 @@ func (self *Sidecar) checkStorageBackExport(ctx context.Context, picked StorageF
 	if err := self.updateStorageBackRecord(func(record *storageBackRecord) error {
 		record.forget()
 		record.Step, record.SourceKind, record.Own = storageBackStepCopying, StorageBringBackExport, own
+		record.Copy = storageBackIsCopy(picked)
 		record.SourceId, record.SignerId, record.RecoveryId = exportId, signerId, recoveryId
 		record.GenesisSha256 = slices.Clone(manifest.GetGenesisSha256())
 		record.MadeAtMs, record.DeviceName = manifest.GetTimeMs(), self.storageHolderConfigName(signerId)

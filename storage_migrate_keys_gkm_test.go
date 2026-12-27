@@ -239,7 +239,7 @@ func TestStorageMigrateKeysFollowASourceThatTurnsItsKey(t *testing.T) {
 		t.Fatalf("a device that pins the source's group: adopted %t, %v, %d alarms", adopted, err, len(alarms))
 	}
 	forms := carry.destinationForms(t)
-	if groupId, _, generation, err := member.TestPins(source.repoId); err != nil || !bytes.Equal(groupId.Bytes(), forms[3].GetGroupId()) || generation != 4 {
+	if groupId, generation, err := member.TestPins(source.repoId); err != nil || !bytes.Equal(groupId.Bytes(), forms[3].GetGroupId()) || generation != 4 {
 		t.Fatalf("that device pins %s at gen/%d, %v", groupId, generation, err)
 	}
 }
@@ -286,7 +286,7 @@ func TestTheFirstWriteAfterAMergeFollowsTheFormPastAFailedAsk(t *testing.T) {
 		t.Fatal(err)
 	}
 	member.AuthAdvanced(&migrateKeysLaterLog{GkmAuthView: carry.destinationView(), from: from})
-	if groupId, _, _, err := member.TestPins(source.repoId); err != nil || groupId != source.groupId {
+	if groupId, _, err := member.TestPins(source.repoId); err != nil || groupId != source.groupId {
 		t.Fatalf("before the write the device pins %s, %v", groupId, err)
 	}
 	carry.destStore.refuseOnce("Generations", http.StatusServiceUnavailable)
@@ -294,7 +294,7 @@ func TestTheFirstWriteAfterAMergeFollowsTheFormPastAFailedAsk(t *testing.T) {
 		t.Fatalf("the write ended at the source's generation: %v", err)
 	}
 	forms := carry.destinationForms(t)
-	if groupId, _, _, err := member.TestPins(source.repoId); err != nil || !bytes.Equal(groupId.Bytes(), forms[len(forms)-1].GetGroupId()) {
+	if groupId, _, err := member.TestPins(source.repoId); err != nil || !bytes.Equal(groupId.Bytes(), forms[len(forms)-1].GetGroupId()) {
 		t.Fatalf("after the write the device pins %s, %v", groupId, err)
 	}
 }
@@ -402,7 +402,7 @@ func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if groupId, _, generation, err := mover.client.TestPins(source.repoId); err != nil || groupId != source.groupId ||
+			if groupId, generation, err := mover.client.TestPins(source.repoId); err != nil || groupId != source.groupId ||
 				generation != source.store.newestGeneration(source.groupId) || source.store.newestGeneration(newGroup) <= generation {
 				t.Fatalf("fixture needs the retained old ladder and a more recent source group: %s gen/%d, %v", groupId, generation, err)
 			}
@@ -762,7 +762,7 @@ func TestStorageMigrateKeysDeliverMigrationJudgesEachAtItsState(t *testing.T) {
 	if key, _, found, err := d.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || key == nil {
 		t.Fatalf("d holds no key of generation 2: %v", err)
 	}
-	if groupId, _, generation, err := d.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 2 {
+	if groupId, generation, err := d.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 2 {
 		t.Errorf("d's pin: generation %d, %v", generation, err)
 	}
 	if err := e.client.SyncRepo(world.ctx, world.repoId); err == nil {
@@ -1220,7 +1220,7 @@ func TestStorageMigrateKeysFirstRotationTakesThePlannedCause(t *testing.T) {
 	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatalf("b's sync: %v", err)
 	}
-	if _, _, generation, err := b.client.TestPins(world.repoId); err != nil || generation != 4 {
+	if _, generation, err := b.client.TestPins(world.repoId); err != nil || generation != 4 {
 		t.Errorf("b's pin: generation %d, %v", generation, err)
 	}
 	if len(b.alarms) != 0 {

@@ -1094,7 +1094,7 @@ func TestCheckStoresReadsTheRealList(t *testing.T) {
 		t.Fatal(err)
 	}
 	blobs := NewFakeBlobs(nil, nil, nil, nil)
-	putTestObject(t, blobs, "meta-1", "gkm/kp/ab/cd.claim")
+	putTestObject(t, blobs, "meta-1", "gkm/rk/ab/cd")
 	putTestObject(t, blobs, "seg-1", "seg/ab/cd")
 	findings, err := guard.CheckStores(context.Background(), &SchemaGuardStores{
 		Blobs:     blobs,

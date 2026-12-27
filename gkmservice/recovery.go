@@ -74,13 +74,9 @@ func (self *GkmEngine) serveRecoveryWrapBatch(request *GkmRequest) {
 		stagedStatus = 0
 	}
 	// A stale creator or rotator may resume after retirement. Never recreate a retired binding's path.
-	var current map[sidecar.Id][]byte
-	if moved || !self.settings.DraftMls {
-		bindings, ok := self.repoRecoveryBindings(request)
-		if !ok {
-			return
-		}
-		current = bindings
+	current, ok := self.repoRecoveryBindings(request)
+	if !ok {
+		return
 	}
 	afterBudget := sync.OnceValue(func() map[sidecar.Id][]byte {
 		bindings, answer := self.currentRepoRecoveryBindings(request)
@@ -97,12 +93,10 @@ func (self *GkmEngine) serveRecoveryWrapBatch(request *GkmRequest) {
 			reply.Results[i].Status = 403
 			continue
 		}
-		if current != nil {
-			digest := current[memberId]
-			if len(digest) != 32 || !bytes.Equal(digest[:gkmPrefixByteCount], item.GetBindingPrefix()) {
-				reply.Results[i].Status = 409
-				continue
-			}
+		digest := current[memberId]
+		if len(digest) != 32 || !bytes.Equal(digest[:gkmPrefixByteCount], item.GetBindingPrefix()) {
+			reply.Results[i].Status = 409
+			continue
 		}
 		if stagedStatus != 0 {
 			reply.Results[i].Status = uint32(stagedStatus)
@@ -115,20 +109,18 @@ func (self *GkmEngine) serveRecoveryWrapBatch(request *GkmRequest) {
 		}
 		key := GkmRecoveryWrapKey(memberId, groupId, generation, c8, hex.EncodeToString(item.GetBindingPrefix()))
 		write := &gkmWrapWrite{key: key, body: item.GetCiphertext(), result: reply.Results[i], late: moved}
-		if current != nil {
-			write.beforePut = func() bool {
-				bindings := afterBudget()
-				if bindings == nil {
-					write.result.Status = gkmWrapStatusNotTried
-					return false
-				}
-				digest := bindings[memberId]
-				if len(digest) != 32 || !bytes.Equal(digest[:gkmPrefixByteCount], item.GetBindingPrefix()) {
-					write.result.Status = http.StatusConflict
-					return false
-				}
-				return true
+		write.beforePut = func() bool {
+			bindings := afterBudget()
+			if bindings == nil {
+				write.result.Status = gkmWrapStatusNotTried
+				return false
 			}
+			digest := bindings[memberId]
+			if len(digest) != 32 || !bytes.Equal(digest[:gkmPrefixByteCount], item.GetBindingPrefix()) {
+				write.result.Status = http.StatusConflict
+				return false
+			}
+			return true
 		}
 		writes = append(writes, write)
 	}
@@ -323,9 +315,6 @@ func (self *GkmEngine) repoRecoveryBindings(request *GkmRequest) (map[sidecar.Id
 // A new winning claim and retirement both require coverage under the current bindings. A concurrent rotator
 // that staged to the old binding cannot supersede the generation the rebind just verified.
 func (self *GkmEngine) checkClaimRecoveryWraps(request *GkmRequest, groupId sidecar.Id, generation uint64, commitment []byte, raw []byte) bool {
-	if self.settings.DraftMls {
-		return true
-	}
 	bindings, ok := self.repoRecoveryBindings(request)
 	if !ok {
 		return false

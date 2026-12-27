@@ -435,7 +435,7 @@ Flags: `--port` (443, or a listed port), `--expires` (a duration, or `none` for 
 6. A stop and an end end both addresses at once, and after a start both come back with the name. The host stays in the zone, where it opens nothing, so that the same name can be published again without new records. Taking the ended name off the list takes the host out too, unless it leads to a name of another device by then.
 7. The certificate authority's client is in `ur` and in a Mac's app, which does all of this for its Mac without `ur` (decision 1423). No phone and no page has it. A computer without it, or of a Team scope, offers no own domain.
 
-An enclave gives no port a public name: a public way in would change what an enclave promises and its measured image. A phone and a browser publish none either.
+An agents' enclave gives a port of its container a public name, asked by its agent with `tls_publish` or by its person from any device, on an approval that names it. The computer's daemon serves it, and what the outside can reach is in the network's signed log, not in the computer's evidence. It has no own domain. A phone and a browser publish none (owner decision 1593).
 
 ### 13.11 Alternatives considered
 

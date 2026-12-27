@@ -269,7 +269,7 @@ func (self *testHeadStop) env() *HeadStopStateEnv {
 		SidecarId: device.sidecarId,
 		NetworkId: device.networkId,
 		Sources: &HeadCheckSources{
-			Auth: device, Gens: device, Groups: device, Refs: device, Peers: device,
+			Auth: device, Gens: device, Refs: device, Peers: device,
 			SharesGen: testHeadShared, SharesRepo: testHeadShared,
 		},
 		Store:    self.store,
