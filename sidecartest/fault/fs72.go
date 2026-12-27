@@ -37,8 +37,9 @@
 //	           written to seg/, every newest version reads through evsr and evs1, and both writers commit again. The
 //	           twin, Fs72RollbackForwardOnly, runs the same data on format 2 throughout and evacuates it alike
 //
-// FI-1 excuses a replaced versionless version's purged content, whose going FI-16 judges (TEST-M10-01), but the evs
-// world builds no purger, as no evs host does yet, so the forward run keeps purge in observe, which deletes nothing.
+// FI-1 excuses a replaced versionless version's purged content, whose going FI-16 judges (TEST-M10-01). These worlds run
+// no purger (EvsWorldSettings.Purge), and the forward run keeps purge in observe, which deletes nothing: real deletion is
+// FS-64's to FS-67's (purge_cases.go).
 // FI-17 is TEST-M10-01's oracle (fault.FI(17)), bound, and fs72Checks names it beside FormatHolds and NoAlarms.
 
 package fault

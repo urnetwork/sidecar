@@ -453,6 +453,10 @@ func (self *Sweep) sweepCandidates(ctx context.Context, cluster sidecar.BlobClus
 			if !self.clockSure() {
 				return errSweepClockUnsure
 			}
+			if self.format2.PurgeMode() != sidecar.Format2On {
+				// turned back to observe under a long list (owner decision 1586): the list runs again, and is kept then
+				return errSweepPurgeOff
+			}
 			cover, err := self.holds.Covering(ctx, networkId, target.RepoId)
 			if err != nil {
 				cover = &sidecar.HoldCover{Unknown: true}

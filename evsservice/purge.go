@@ -54,9 +54,14 @@ import (
 const (
 	versionlessPurgedBytesMetricName = "urnetwork_evs_versionless_purged_bytes_total"
 	versionlessPurgeQueueMetricName  = "urnetwork_evs_versionless_purge_queue"
-	versionlessObservedMetricName    = "urnetwork_evs_versionless_observed_total"
-	versionlessPurgedByCommit        = "commit"
-	versionlessPurgedBySweep         = "sweep"
+	// the ids the purge's DELETEs took, and those the replaced versions named as the pushes that replaced them were
+	// recorded, read apart from any candidate list: the monitor pages when more goes than people replaced (owner
+	// decision 1586)
+	versionlessPurgeDeletesMetricName = "urnetwork_evs_versionless_purge_deletes_total"
+	versionlessReplacedMetricName     = "urnetwork_evs_versionless_replaced_total"
+	versionlessObservedMetricName     = "urnetwork_evs_versionless_observed_total"
+	versionlessPurgedByCommit         = "commit"
+	versionlessPurgedBySweep          = "sweep"
 )
 
 // urnetwork_evs_versionless_observed_total, which the purge and the sweep each declare alike (QD-855): the candidate
@@ -233,6 +238,7 @@ type Purger struct {
 	priceTable *PriceTable
 
 	purgedCounter   sidecar.MetricsCounter
+	deletesCounter  sidecar.MetricsCounter
 	queueGauge      sidecar.MetricsGauge
 	observedCounter sidecar.MetricsCounter
 
@@ -308,6 +314,7 @@ func newPurger(ctx context.Context, host *sidecar.ServiceHost, deps *PurgerDeps)
 	}
 	if host.Metrics != nil {
 		self.purgedCounter = host.Metrics.Counter(versionlessPurgedBytesMetricName, "Replaced versionless content deleted, stored bytes, by who deleted it.", "by")
+		self.deletesCounter = host.Metrics.Counter(versionlessPurgeDeletesMetricName, "Segments and slots of replaced versionless content the committing processes deleted.")
 		self.queueGauge = host.Metrics.Gauge(versionlessPurgeQueueMetricName, "Purge candidate ids this process holds in memory.")
 		self.observedCounter = newVersionlessObservedCounter(host.Metrics)
 	}
@@ -555,7 +562,8 @@ func (self *Purger) purgeItem(item *purgeItem) int {
 	left := 0
 	for i, candidate := range commit.List.GetCandidates() {
 		ids := len(candidate.GetSegmentIds()) + len(candidate.GetStagedSegmentIds()) + len(candidate.GetSlotIds())
-		if item.stopped || self.ctx.Err() != nil || !self.clockSure(item) || self.settings.GiveUpAge <= self.clock.Now().Sub(item.certainTime) {
+		if item.stopped || self.ctx.Err() != nil || !self.clockSure(item) || self.settings.GiveUpAge <= self.clock.Now().Sub(item.certainTime) ||
+			self.format2.PurgeMode() != sidecar.Format2On {
 			left += ids
 			continue
 		}
@@ -623,6 +631,12 @@ func (self *Purger) purgeCandidate(item *purgeItem, index int, cluster sidecar.B
 			left += len(ids) - j
 			break
 		}
+		if self.format2.PurgeMode() != sidecar.Format2On {
+			// turned back to observe under a long list (owner decision 1586): no further DELETE, and the sweep, which
+			// observes too, counts what it keeps
+			left += len(ids) - j
+			break
+		}
 		// hold/ again as each DELETE issues, cached at most 5 s: none issues after a hold's placement is read
 		barrierKey := fmt.Sprintf("%s:%d:%d", barrierRefKey(commit.RepoId, commit.RefId), index, j)
 		testHookBarrier(BarrierPurgeHoldsBefore, barrierKey)
@@ -647,6 +661,9 @@ func (self *Purger) purgeCandidate(item *purgeItem, index int, cluster sidecar.B
 		}
 		if outcome == purgeOutcomeLeft {
 			left += 1
+		}
+		if outcome == purgeOutcomeDeleted && self.deletesCounter != nil {
+			self.deletesCounter.Add(1)
 		}
 		if item.stopped {
 			// what the kill left: the sweep's

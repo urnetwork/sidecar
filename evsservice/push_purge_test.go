@@ -119,6 +119,14 @@ func TestPushPurgeHandsACertainCommitsListOnce(t *testing.T) {
 	if fixture.windowEntryAt(1).ReplacesVersionless() {
 		t.Error("a creation set window bit 4")
 	}
+	// what people replaced, which the monitor holds against what is deleted (owner decision 1586)
+	requireReplacedCount := func(want float64) {
+		t.Helper()
+		if got := fixture.host.Metrics.Value(versionlessReplacedMetricName); got != want {
+			t.Errorf("%v replaced ids counted, want %v", got, want)
+		}
+	}
+	requireReplacedCount(0)
 
 	second := fixture.plan()
 	_, secondReceipt := fixture.versionlessWrite(second, x, 1, 2, "v2")
@@ -140,6 +148,7 @@ func TestPushPurgeHandsACertainCommitsListOnce(t *testing.T) {
 		len(commits[0].List.GetCandidates()) != 1 {
 		t.Fatalf("handed %v", commits)
 	}
+	requireReplacedCount(1)
 
 	// a refused push hands nothing: a write on a stale base
 	stale := fixture.plan()

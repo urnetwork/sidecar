@@ -65,7 +65,8 @@ const (
 	evsSweepRunRest  = "rest"
 )
 
-// The retry owed by a repo's run of the turn-on on a host whose purge is not on.
+// The retry owed by a repo's run of the turn-on on a host whose purge is not on, and by any pass whose list was under way
+// as the purge went back to observe.
 var errSweepPurgeOff = fmt.Errorf("%w: the purge is not on", ErrSweepRetry)
 
 // Args that name no run of evs.sweep.

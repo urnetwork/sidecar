@@ -334,6 +334,9 @@ func TestGateM10NamesEachRowsTestsWhereTheyRun(t *testing.T) {
 	}
 	suite := &GateTest{Repo: "server", Package: ".", Tags: "sidecar_filecluster_t3", Names: []string{"TestFileClusterSuitePassesOnT3"}}
 	want := map[string][]*GateTest{
+		"FS-64":             {t2("TestFs64"), t3("./evshost", "TestFs64OnT3")},
+		"FS-65":             {t2("TestFs65"), t3("./evshost", "TestFs65OnT3")},
+		"FS-66":             {t2("TestFs66"), t3("./evshost", "TestFs66OnT3")},
 		"FS-68":             {t2("TestFs68"), t3("./evshost", "TestFs68OnT3")},
 		"FS-72's migration": {t2("TestFs72Migration"), t3("./evshost", "TestFs72MigrationOnT3")},
 		"FS-72's rollback":  {t2("TestFs72Rollback"), t3("./evshost", "TestFs72RollbackOnT3")},
@@ -385,10 +388,10 @@ func TestGateM10NamesEachRowsTestsWhereTheyRun(t *testing.T) {
 			t.Errorf("%s at M10: external %q, store clock %t, not the catalog's", caseName, row.External, row.StoreClock)
 		}
 	}
-	// the cases left to the convention: no builder (FS-64), world tests under the convention's names with no builder
+	// the cases left to the convention: no builder (FS-71), world tests under the convention's names with no builder
 	// (FS-76, FS-112), a T2-only builder on a T2+T3 row (FS-80, FS-100's format-2), and the later-of cases no owner wrote
 	// a test of (FS-76's hold, FS-125's app-host)
-	for _, caseName := range []string{"FS-64", "FS-76", "FS-76's hold", "FS-80", "FS-100's format-2", "FS-112", "FS-125", "FS-125's app-host"} {
+	for _, caseName := range []string{"FS-71", "FS-76", "FS-76's hold", "FS-80", "FS-100's format-2", "FS-112", "FS-125", "FS-125's app-host"} {
 		rowId, name, _ := strings.Cut(caseName, "'s ")
 		testCase := catalog.Case(rowId, name)
 		if row := gateFileRow(file, "M10", rowId, name); testCase == nil || row == nil || !reflect.DeepEqual(row.Tests, gateConventionalTests(testCase)) {

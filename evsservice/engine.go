@@ -1120,6 +1120,8 @@ type evsMetrics struct {
 	slotForeign sidecar.MetricsCounter
 	// a drop job's list file a read met failing its trailer or layout, which pages (§19.8's drop_index_corrupt)
 	dropIndexCorrupt sidecar.MetricsCounter
+	// content ids of the versionless versions that recorded pushes replace or remove (countReplaced)
+	versionlessReplaced sidecar.MetricsCounter
 }
 
 // Declares the series.
@@ -1133,6 +1135,8 @@ func newEvsMetrics(metrics sidecar.Metrics) *evsMetrics {
 		slotForeign: metrics.Counter("urnetwork_evs_slot_foreign_total", "new slots step 6 found another statement's or no statement's"),
 
 		dropIndexCorrupt: newDropIndexCorrupt(metrics),
+		versionlessReplaced: metrics.Counter(versionlessReplacedMetricName,
+			"Segments and slots that the versionless versions replaced or removed by recorded pushes name."),
 	}
 }
 

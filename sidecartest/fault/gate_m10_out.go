@@ -9,8 +9,8 @@
 // Each keeps the convention (gate.go) but where its tests run elsewhere, by the rules M6's sweep set out:
 //
 //   - A case with a registered schedule whose T3 run is in another server package is named there, under the
-//     convention's tags (QD-1081): evshost's FS-68, FS-72's migration and rollback cases, FS-89, FS-91, FS-94 and
-//     FS-95; and the root package's FS-74, FS-75, FS-83, FS-107, FS-108 and FS-111. A T2+T3 case keeps its T2 test,
+//     convention's tags (QD-1081): evshost's FS-64 to FS-66, FS-68, FS-72's migration and rollback cases, FS-89, FS-91,
+//     FS-94 and FS-95; and the root package's FS-74, FS-75, FS-83, FS-107, FS-108 and FS-111. A T2+T3 case keeps its T2 test,
 //     and no test moves.
 //   - A case whose thin T2 test carries another name than the convention's is named by it: FS-74's and FS-75's
 //     TestFs74OnEvs and TestFs75OnEvs.
@@ -24,11 +24,11 @@
 //     r-file case's TestFs101File; and beside the convention's entries, the tests MAIL-M10-04 and SEARCH-M10-37 wrote
 //     of the mailbox cases and FS-78's hold case, which no builder answers.
 //
-// Every case's registered clauses run with it by the convention (QD-1084): FS-68's, FS-89's, FS-94's and FS-95's,
+// Every case's registered clauses run with it by the convention (QD-1084): FS-64's to FS-67's, FS-68's, FS-89's, FS-94's and FS-95's,
 // FS-72's migration killed at each step, and the hold cases', each on T3 in the package its clause names. Every other
 // case keeps the convention, so a case nobody registered a builder for reads missing, whatever clause or world tests
-// of it exist, since a clause counts only beside a registered case: FS-64, FS-65, FS-66, FS-67, FS-70, FS-71,
-// FS-79, FS-81, FS-90, FS-93 and FS-96, and the later-of cases no owner wrote a test of. Three rows carry tests under
+// of it exist, since a clause counts only beside a registered case: FS-70, FS-71, FS-79,
+// FS-81, FS-90, FS-93 and FS-96, and the later-of cases no owner wrote a test of. Three rows carry tests under
 // the convention's T2 names that run no registered builder, FS-76's, FS-78's and FS-112's, and read missing on their
 // unwritten T3 runs; the written item names them, so none passes on a test §22.8's rules never ran. FS-125 is held
 // with C19's windows (owner decision 609; QD-1038), and an item says why its cases read missing.
@@ -113,6 +113,9 @@ func gateM10Cases(catalog *Catalog) map[string][]*GateTest {
 		packagePath string
 		names       []string
 	}{
+		{rowId: "FS-64", packagePath: "./evshost"},
+		{rowId: "FS-65", packagePath: "./evshost"},
+		{rowId: "FS-66", packagePath: "./evshost"},
 		{rowId: "FS-68", packagePath: "./evshost"},
 		{rowId: "FS-72", caseName: "migration", packagePath: "./evshost"},
 		{rowId: "FS-72", caseName: "rollback", packagePath: "./evshost"},
