@@ -42,11 +42,15 @@ type GoAppBuild struct {
 	TotalCount int64  `json:"total_count,omitempty"`
 	// what the first build here brings before it starts, below zero while that isn't known
 	ToolsByteCount int64 `json:"tools_byte_count,omitempty"`
+	// that comes from URnetwork past the store of this app, which hasn't checked it
+	ToolsOutsideStore bool `json:"tools_outside_store,omitempty"`
 	// why nothing can be built on this device, GoAppCannotBuildEngine or GoAppCannotBuildTools
 	CannotBuild    string        `json:"cannot_build,omitempty"`
 	Faults         []*GoAppFault `json:"faults,omitempty"`
 	MissingModules []string      `json:"missing_modules,omitempty"`
 	ErrorText      string        `json:"error_text,omitempty"`
+	// why the compiler didn't come, a GoAppToolsError* value: ErrorText says it in the core's words
+	ToolsError string `json:"tools_error,omitempty"`
 	// the source isn't what the last file was built from
 	SourceMoved bool `json:"source_moved,omitempty"`
 }
@@ -290,7 +294,7 @@ func (self *GoApps) build(ctx context.Context, builder GoAppBuilder, record *goA
 	case errors.As(err, &modules):
 		return &GoAppBuild{MissingModules: modules.Modules}
 	case err != nil:
-		return &GoAppBuild{ErrorText: err.Error()}
+		return &GoAppBuild{ErrorText: err.Error(), ToolsError: goAppToolsErrorOf(err)}
 	}
 	if err := self.keepBuilt(ctx, record, source, built, agent); err != nil {
 		return &GoAppBuild{ErrorText: "the file was built and couldn't be kept: " + err.Error()}
@@ -475,8 +479,13 @@ func (self *GoApps) buildOf(key string) *GoAppBuild {
 	shown := &GoAppBuild{}
 	if building := self.keyBuilds[key]; building != nil {
 		*shown = building.shown
-	} else if self.host.Builder != nil {
-		_, shown.ToolsByteCount = self.host.Builder.GoAppToolchain()
+	}
+	if builder := self.host.Builder; builder != nil && shown.Phase == "" {
+		// also after a build that ended: the person may have removed the compiler since, and is asked again
+		_, shown.ToolsByteCount = builder.GoAppToolchain()
+	}
+	if outside, ok := self.host.Builder.(GoAppBuilderOutsideStore); ok {
+		shown.ToolsOutsideStore = outside.GoAppToolsOutsideStore()
 	}
 	if preparing := self.preparing; preparing != nil && preparing.keys[key] && shown.Phase == "" {
 		shown.Phase, shown.DoneCount, shown.TotalCount = preparing.shown.Phase, preparing.shown.DoneCount, preparing.shown.TotalCount
@@ -648,26 +657,12 @@ func (self *GoApps) Run(ctx context.Context, key string, digest string, permissi
 	if review.Digest != digest {
 		return goAppRefusal(GoAppRefusedChanged, "the file or its source changed since it was shown", nil)
 	}
-	kept := []*GoAppPermission{}
-	for _, permissionKey := range permissionKeys {
-		held := (&GoAppGrants{Permissions: review.Permissions}).permission(permissionKey)
-		if held == nil {
-			return goAppRefusal(GoAppRefusedChanged, "a permission to keep isn't there any more", nil)
-		}
-		kept = append(kept, held)
+	kept, err := review.keptPermissions(permissionKeys)
+	if err != nil {
+		return err
 	}
 	if !review.Seen || 0 < len(kept) {
-		confirm := self.confirmPublish(key, record.Name, record.File.Sha256, kept)
-		if _, err := self.changeGrants(ctx, key, record.File.Sha256, func(grants *GoAppGrants) error {
-			if err := confirm(ctx); err != nil {
-				return err
-			}
-			grants.Seen = true
-			for _, permission := range kept {
-				grants.put(permission)
-			}
-			return nil
-		}); err != nil {
+		if err := self.acceptFile(ctx, key, record.File, kept, self.confirmPublish(key, record.Name, record.File.Sha256, kept)); err != nil {
 			return err
 		}
 	}
@@ -685,6 +680,34 @@ func (self *GoApps) Run(ctx context.Context, key string, digest string, permissi
 		}
 	}
 	_, err = self.start(ctx, record, record.File, nil, nil)
+	return err
+}
+
+// Of the permissions that the file before had, those the person keeps.
+func (self *GoAppReview) keptPermissions(permissionKeys []string) ([]*GoAppPermission, error) {
+	kept := []*GoAppPermission{}
+	for _, permissionKey := range permissionKeys {
+		held := (&GoAppGrants{Permissions: self.Permissions}).permission(permissionKey)
+		if held == nil {
+			return nil, goAppRefusal(GoAppRefusedChanged, "a permission to keep isn't there any more", nil)
+		}
+		kept = append(kept, held)
+	}
+	return kept, nil
+}
+
+// Notes that the person has seen a file and lets it run, with what they keep of what the file before was allowed.
+func (self *GoApps) acceptFile(ctx context.Context, key string, file *GoAppFile, kept []*GoAppPermission, confirm func(ctx context.Context) error) error {
+	_, err := self.changeGrants(ctx, key, file.Sha256, func(grants *GoAppGrants) error {
+		if err := confirm(ctx); err != nil {
+			return err
+		}
+		grants.Seen = true
+		for _, permission := range kept {
+			grants.put(permission)
+		}
+		return nil
+	})
 	return err
 }
 

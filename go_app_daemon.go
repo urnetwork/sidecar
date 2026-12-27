@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -67,17 +68,17 @@ const (
 
 // A refusal's ids beside GoAppRefusal's own.
 const (
-	daemonGoAppUnknown      = "unknown"
-	daemonGoAppNoEngine     = "no_engine"
-	daemonGoAppUnavailable  = "unavailable"
-	daemonGoAppLogElsewhere = "log_elsewhere"
+	daemonGoAppUnknown     = "unknown"
+	daemonGoAppNoEngine    = "no_engine"
+	daemonGoAppUnavailable = "unavailable"
+	daemonGoAppLogAway     = "log_away"
 )
 
 var daemonGoAppErrors = map[string]error{
-	daemonGoAppUnknown:      ErrGoAppUnknown,
-	daemonGoAppNoEngine:     ErrGoAppNoEngine,
-	daemonGoAppUnavailable:  ErrGoAppUnavailable,
-	daemonGoAppLogElsewhere: ErrGoAppLogElsewhere,
+	daemonGoAppUnknown:     ErrGoAppUnknown,
+	daemonGoAppNoEngine:    ErrGoAppNoEngine,
+	daemonGoAppUnavailable: ErrGoAppUnavailable,
+	daemonGoAppLogAway:     ErrGoAppLogAway,
 }
 
 var (
@@ -179,6 +180,8 @@ type DaemonGoAppsRunOnParams struct {
 	DeviceId Id     `json:"device_id"`
 	// the places'
 	Digest string `json:"digest"`
+	// with a review among the places: the permissions of the file before that the person keeps
+	PermissionKeys []string `json:"permission_keys,omitempty"`
 }
 
 // Every method's answer: the field its call gives, or why nothing was done.
@@ -189,8 +192,10 @@ type DaemonGoAppsReply struct {
 	Page  *GoAppPage      `json:"page,omitempty"`
 	Lines []*GoAppLogLine `json:"lines,omitempty"`
 	More  bool            `json:"more,omitempty"`
-	Key   string          `json:"key,omitempty"`
-	Build *GoAppBuild     `json:"build,omitempty"`
+	// a log's, of a device that can't be reached
+	AsOfMillis int64       `json:"as_of_millis,omitempty"`
+	Key        string      `json:"key,omitempty"`
+	Build      *GoAppBuild `json:"build,omitempty"`
 	// goapps.kept's, the same for every network of this daemon
 	KeptByteCount int64        `json:"kept_byte_count,omitempty"`
 	Review        *GoAppReview `json:"review,omitempty"`
@@ -258,8 +263,11 @@ func DaemonGoAppsMethods(backends *DaemonGoAppsBackends) []*DaemonMethod {
 			return &DaemonGoAppsReply{Page: page}, err
 		}),
 		daemonGoAppsMethod(backends, DaemonMethodGoAppsLog, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsLogParams) (*DaemonGoAppsReply, error) {
-			lines, more, err := apps.Log(ctx, params.Key, params.DeviceId, params.Search, params.BeforeSeq, params.Limit)
-			return &DaemonGoAppsReply{Lines: lines, More: more}, err
+			page, err := apps.LogPage(ctx, &GoAppLogArgs{Key: params.Key, DeviceId: params.DeviceId, Search: params.Search, BeforeSeq: params.BeforeSeq, Limit: params.Limit})
+			if err != nil {
+				return nil, err
+			}
+			return &DaemonGoAppsReply{Lines: page.Lines, More: page.More, AsOfMillis: page.AsOfMillis}, nil
 		}),
 		daemonGoAppsMethod(backends, DaemonMethodGoAppsResolve, false, func(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsResolveParams) (*DaemonGoAppsReply, error) {
 			key, err := apps.Resolve(ctx, params.Address)
@@ -481,7 +489,7 @@ type daemonGoAppPlacings struct {
 
 // goapps.run_on: starts it or joins the one that was started, and waits a while for its end.
 func (self *daemonGoAppPlacings) runOn(ctx context.Context, call *DaemonCall, apps *GoApps, params *DaemonGoAppsRunOnParams) (*DaemonGoAppsReply, error) {
-	key := call.NetworkId.String() + "\x00" + params.Key + "\x00" + params.DeviceId.String() + "\x00" + params.Digest
+	key := strings.Join(append([]string{call.NetworkId.String(), params.Key, params.DeviceId.String(), params.Digest}, params.PermissionKeys...), "\x00")
 	placing := func() *daemonGoAppPlacing {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -492,7 +500,7 @@ func (self *daemonGoAppPlacings) runOn(ctx context.Context, call *DaemonCall, ap
 		self.keyPlacings[key] = placing
 		go func() {
 			// the person said yes in this call, and it goes on when the call is over
-			placing.err = apps.RunOn(apps.ctx, params.Key, params.DeviceId, params.Digest, nil)
+			placing.err = apps.RunOn(apps.ctx, params.Key, params.DeviceId, params.Digest, params.PermissionKeys, nil)
 			close(placing.done)
 			apps.parts.clock.AfterFunc(daemonGoAppPlaceKeep, func() { self.drop(key, placing) })
 		}()

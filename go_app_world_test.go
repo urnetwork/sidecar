@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ type goAppTestStore struct {
 	stateLock    sync.Mutex
 	pathFiles    map[string]string
 	pathVersions map[string]int
-	watchers     []func()
+	watchers     []func(logOnly bool)
 	// called once a file was read and before its reader has it, nil for none
 	loaded func(path string)
 }
@@ -54,7 +55,7 @@ func (self *goAppTestStore) setLoaded(loaded func(path string)) {
 }
 
 func (self *goAppTestStore) replace(ctx context.Context, path string, version string, data []byte) (string, error) {
-	written, watchers, err := func() (string, []func(), error) {
+	written, watchers, err := func() (string, []func(logOnly bool), error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		held := ""
@@ -65,11 +66,15 @@ func (self *goAppTestStore) replace(ctx context.Context, path string, version st
 			return "", nil, errGoAppStoreMoved
 		}
 		self.pathVersions[path] += 1
-		self.pathFiles[path] = string(data)
+		if data == nil {
+			delete(self.pathFiles, path)
+		} else {
+			self.pathFiles[path] = string(data)
+		}
 		return fmt.Sprint(self.pathVersions[path]), slices.Clone(self.watchers), ctx.Err()
 	}()
 	for _, watcher := range watchers {
-		watcher()
+		watcher(goAppPassing(path))
 	}
 	self.changes.Update(func(count int) int { return count + 1 })
 	return written, err
@@ -89,7 +94,7 @@ func (self *goAppTestStore) list(ctx context.Context, directory string) ([]strin
 	return slices.Compact(names), ctx.Err()
 }
 
-func (self *goAppTestStore) watch(ctx context.Context, changed func()) func() {
+func (self *goAppTestStore) watch(ctx context.Context, changed func(logOnly bool)) func() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.watchers = append(self.watchers, changed)
@@ -1012,6 +1017,8 @@ type goAppTestDevice struct {
 	// the person at the passkey window of a browser, nil for an app
 	confirm func(saving *harnessSaving) error
 	close   func()
+	// the others can't reach it
+	off atomic.Bool
 }
 
 // The person's devices, their vault and one repo of theirs with a Go app's source in notes-api.
@@ -1078,7 +1085,7 @@ func (self *goAppTestWorld) addDeviceOn(name string, id Id, local SidecarStore, 
 			places := []*GoAppPlace{}
 			for _, other := range self.devices {
 				if other.id != device.id {
-					places = append(places, &GoAppPlace{DeviceId: other.id, DeviceName: other.name, Online: true})
+					places = append(places, &GoAppPlace{DeviceId: other.id, DeviceName: other.name, Online: !other.off.Load()})
 				}
 			}
 			return places, nil
