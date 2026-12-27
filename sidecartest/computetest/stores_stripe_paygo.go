@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 )
 
 // One synthetic billing account and its current invoice.
@@ -17,6 +19,7 @@ type fakeStripePaygo struct {
 	price         string
 	method        string
 	setup         string
+	setups        []string
 	session       string
 	setupMetadata map[string]string
 	metadata      map[string]string
@@ -26,6 +29,13 @@ type fakeStripePaygo struct {
 	usage         map[string]bool
 	ended         bool
 	invoice       map[string]any
+	created       int64
+	// those made before the current one, as they were then
+	others []*fakeStripePaygo
+	// called once, when the next subscription is made and before Stripe answers
+	subscribed func()
+	// how many cancels fail before one works
+	cancelFailures int
 }
 
 // Enable a new personal subscription, or an existing Team with seats.
@@ -64,6 +74,60 @@ func (self *FakeStripe) EndPaygo() error {
 	m.ended = true
 	self.emitWithLock("customer.subscription.deleted", m.subscription())
 	return nil
+}
+
+// Calls subscribed once, when Stripe has made the next subscription and before it answers.
+func (self *FakeStripe) OnPaygoSubscribed(subscribed func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.paygo.subscribed = subscribed
+}
+
+func (self *FakeStripe) paygoSubscribed() {
+	self.stateLock.Lock()
+	var subscribed func()
+	if self.paygo != nil {
+		subscribed, self.paygo.subscribed = self.paygo.subscribed, nil
+	}
+	self.stateLock.Unlock()
+	if subscribed != nil {
+		subscribed()
+	}
+}
+
+// Stripe refuses the next count cancels of a metered subscription.
+func (self *FakeStripe) FailPaygoCancels(count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.paygo.cancelFailures = count
+}
+
+// Stripe forgets every idempotency key, as it does after a day.
+func (self *FakeStripe) ForgetIdempotencyKeys() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.keyIdempotents = map[string]*fakeStripeIdempotent{}
+}
+
+// The metered subscriptions that Stripe bills: each counts every unit reported for the customer.
+func (self *FakeStripe) PaygoBilled() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ids := []string{}
+	for _, one := range self.paygo.subscriptions() {
+		if !one.ended {
+			ids = append(ids, one.sub)
+		}
+	}
+	return ids
+}
+
+// The current subscription and those made before it.
+func (self *fakeStripePaygo) subscriptions() []*fakeStripePaygo {
+	if self.sub == "" {
+		return self.others
+	}
+	return append([]*fakeStripePaygo{self}, self.others...)
 }
 
 // Whether Stripe names no fingerprint of the current payer's card.
@@ -132,7 +196,7 @@ func (self *fakeStripePaygo) subscription() map[string]any {
 	if self.ended {
 		status = "canceled"
 	}
-	return map[string]any{"id": self.sub, "customer": self.customer, "status": status, "metadata": self.metadata,
+	return map[string]any{"id": self.sub, "object": "subscription", "created": self.created, "customer": self.customer, "status": status, "metadata": self.metadata,
 		"billing_cycle_anchor": self.anchor, "default_payment_method": self.method, "items": fakeStripeList(items, "/v1/subscription_items")}
 }
 
@@ -154,25 +218,38 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 			return fakeStripeInvalid("not setup-only")
 		}
 		m.setup = self.newIdWithLock("seti")
+		m.setups = append(m.setups, m.setup)
 		m.session = self.newIdWithLock("cs")
 		m.setupMetadata = fakeStripeMetadata(form, "metadata")
 		return http.StatusOK, map[string]any{"id": m.session, "url": "https://checkout.example/" + m.session}
-	case "GET /v1/setup_intents/" + m.setup:
-		return http.StatusOK, map[string]any{"id": m.setup, "customer": m.customer, "status": "succeeded", "payment_method": m.method}
 	case "GET /v1/prices/price_test_compute_block", "GET /v1/prices/price_test_team_compute_block":
 		return http.StatusOK, map[string]any{"id": request.PathValue("id"), "active": true, "billing_scheme": "per_unit", "unit_amount": 500, "currency": "usd",
 			"recurring": map[string]any{"interval": "month", "interval_count": 1, "usage_type": "metered", "meter": "mtr_test_compute_blocks"}}
-	case "GET /v1/subscriptions/" + m.sub:
-		return http.StatusOK, m.subscription()
+	case "GET /v1/subscriptions":
+		if form.Get("customer") != m.customer {
+			return fakeStripeInvalid("wrong customer")
+		}
+		standing := []any{}
+		for _, one := range m.subscriptions() {
+			if !one.ended {
+				standing = append(standing, one.subscription())
+			}
+		}
+		return http.StatusOK, fakeStripeList(standing, "/v1/subscriptions")
 	case "POST /v1/subscriptions", "POST /v1/subscriptions/" + m.sub:
 		if request.Header.Get("Idempotency-Key") == "" || form.Has("items[1][id]") {
 			return fakeStripeInvalid("meter must be a single idempotent item")
 		}
-		if m.sub == "" || m.ended && request.PathValue("id") == "" {
+		if request.PathValue("id") == "" {
 			if form.Get("customer") != m.customer || form.Get("default_payment_method") != m.method {
 				return fakeStripeInvalid("wrong customer")
 			}
-			m.sub, m.item, m.ended = self.newIdWithLock("sub"), "", false
+			if m.sub != "" {
+				before := *m
+				before.others = nil
+				m.others = append([]*fakeStripePaygo{&before}, m.others...)
+			}
+			m.sub, m.item, m.ended, m.created = self.newIdWithLock("sub"), "", false, self.clock.Now().Unix()
 			m.metadata = fakeStripeMetadata(form, "metadata")
 		} else if request.PathValue("id") != m.sub || form.Get("items[0][id]") != m.item || m.seats > 0 && form.Has("default_payment_method") {
 			return fakeStripeInvalid("existing subscription changed")
@@ -194,6 +271,26 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 		}
 		m.usage[ref] = true
 		return http.StatusOK, map[string]any{"identifier": ref, "event_name": "compute_blocks"}
+	}
+	if setup, ok := strings.CutPrefix(request.URL.Path, "/v1/setup_intents/"); ok && slices.Contains(m.setups, setup) {
+		return http.StatusOK, map[string]any{"id": setup, "customer": m.customer, "status": "succeeded", "payment_method": m.method}
+	}
+	for _, one := range m.subscriptions() {
+		if request.URL.Path != "/v1/subscriptions/"+one.sub {
+			continue
+		}
+		switch request.Method {
+		case http.MethodGet:
+			return http.StatusOK, one.subscription()
+		case http.MethodDelete:
+			if 0 < m.cancelFailures {
+				m.cancelFailures -= 1
+				return http.StatusBadRequest, &fakeStripeErrorAnswer{body: fakeStripeErrorBody("api_error", "", "", "Try again.", nil)}
+			}
+			one.ended = true
+			self.emitWithLock("customer.subscription.deleted", one.subscription())
+			return http.StatusOK, one.subscription()
+		}
 	}
 	return 0, nil
 }

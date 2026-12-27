@@ -87,6 +87,8 @@ type ComputeNotice struct {
 	AmountNanoUsd int64
 	FailureCount  int
 	RetryTime     *time.Time
+	// A failed monthly plan's: Stripe's page of the unpaid invoice, where the payer confirms or pays it; "" for none.
+	PayUrl string
 	// A state's: the balance it read, holds left out; from low on, the enclaves a suspension would stop and the days
 	// the network's indexer enclave's reserve and grace leave, nil where it has none (§9.9).
 	BalanceNanoUsd   int64

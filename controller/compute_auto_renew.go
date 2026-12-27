@@ -931,7 +931,7 @@ func ComputeMonthlyEnded(env operator.Env, ctx context.Context, settings *model.
 // Tells the billing contacts a plan's invoice was not paid (the webhook's invoice.payment_failed), once an invoice, and
 // puts its tier, where compute_tier holds it, in its retry; Stripe's billing retry follows, and the credits of a period
 // are granted only once it is paid.
-func ComputeMonthlyPaymentFailed(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, subscriptionId string, invoiceId string) error {
+func ComputeMonthlyPaymentFailed(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, subscriptionId string, invoiceId string, payUrl string) error {
 	if subscriptionId == "" || invoiceId == "" {
 		return fmt.Errorf("%w: no subscription or invoice", ErrComputeAutoRenewArgs)
 	}
@@ -956,7 +956,7 @@ func ComputeMonthlyPaymentFailed(env operator.Env, ctx context.Context, settings
 			}
 		}
 		err = computeNoticeInTx(env, ctx, tx, &ComputeNotice{
-			NetworkId: row.NetworkId, Kind: ComputeNoticeMonthlyFailed, Key: "monthly/" + row.NetworkId.String() + "/" + invoiceId, AmountNanoUsd: amount,
+			NetworkId: row.NetworkId, Kind: ComputeNoticeMonthlyFailed, Key: "monthly/" + row.NetworkId.String() + "/" + invoiceId, AmountNanoUsd: amount, PayUrl: payUrl,
 		})
 		if err != nil {
 			return err
