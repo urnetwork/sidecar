@@ -208,7 +208,7 @@ func (self *AclState) MayPublishInScope(subject AclSubject, host string, scope A
 	if !decision.Allowed {
 		return decision
 	}
-	return self.inScope(subject, scope, decision)
+	return self.inScope(subject, scope, decision, now)
 }
 
 // MayListen on a scope host's tls/ or smtp/ name, held to its member scope as MayPublishInScope is.
@@ -217,15 +217,16 @@ func (self *AclState) MayListenInScope(subject AclSubject, socket AclSocketName,
 	if !decision.Allowed {
 		return decision
 	}
-	return self.inScope(subject, scope, decision)
+	return self.inScope(subject, scope, decision, now)
 }
 
-// decision, or unconsented for a subject that is no consented device of a member scope's member.
-func (self *AclState) inScope(subject AclSubject, scope AclScope, decision AclDecision) AclDecision {
+// decision, or unconsented for a subject that is no consented device of a member scope's member and no agents' enclave
+// of theirs that a publish grant names.
+func (self *AclState) inScope(subject AclSubject, scope AclScope, decision AclDecision, now time.Time) AclDecision {
 	if scope.MemberId == (Id{}) {
 		return decision
 	}
-	if subject.Kind != AclSubjectSidecar || !self.ConsentedFor(subject.Id, scope.MemberId) {
+	if subject.Kind != AclSubjectSidecar || !self.ConsentedFor(subject.Id, scope.MemberId) && !self.EnclavePublishesFor(subject.Id, scope.MemberId, now) {
 		return aclDeny(AclReasonUnconsented)
 	}
 	return decision

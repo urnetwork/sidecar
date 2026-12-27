@@ -140,11 +140,11 @@ func (self *AclState) grantApprover(rule *aclRule, signer *aclSidecarState, time
 // GrantRevoke{grant_id}: the subject, an approver, or an admin, for a grant an active rule carries; an admin alone for
 // an id no active rule carries, spent or never activated (§8.8). A revocation repeats harmlessly.
 func (self *AclState) checkGrantRevoke(statement *AclStatement, revoke *bridge.GrantRevoke) (*AclStatementVerdict, error) {
-	signer, err := self.statementSigner(statement)
+	grantId := revoke.GetGrantId()
+	signer, err := self.grantSigner(statement, func(sidecarId Id) bool { return self.ownPublishGrant(grantId, sidecarId) })
 	if err != nil {
 		return nil, err
 	}
-	grantId := revoke.GetGrantId()
 	if len(grantId) != sha256.Size {
 		return nil, fmt.Errorf("%w: a grant_id of %d bytes", ErrConfigRule, len(grantId))
 	}

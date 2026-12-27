@@ -283,6 +283,8 @@ type aclSidecarState struct {
 	memberId      Id
 	// the one standing vault the agents' incarnation may use inside its signed interval (QD-1987)
 	agentsVaultId Id
+	// an agents' enclave that a publish grant of its own names (acl_enclave_publish.go); srcRules holds those alone
+	publishes bool
 	// the member that autogroup:self and approvers read: its member, or a tagged one's live sponsor
 	owner      Id
 	hasOwner   bool
@@ -462,6 +464,7 @@ func NewAclState(rows *protocol.AclRows, view AclAuthView) (*AclState, error) {
 	self.judgeShareMakers()
 	self.replayConsent()
 	self.indexAgentsVaults()
+	self.indexEnclavePublishers()
 	self.judgeShares()
 	return self, nil
 }

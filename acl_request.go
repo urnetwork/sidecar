@@ -348,8 +348,8 @@ func MatchAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*AclRequ
 		return nil, fmt.Errorf("%w: an empty ask", ErrAclRequestNoMatch)
 	}
 	nowMs := now.UnixMilli()
-	requester := state.sidecarState(ask.Subject)
-	if requester == nil || state.logDeny(requester, nowMs) != 0 {
+	requester := state.requesterFor(ask, nowMs)
+	if requester == nil {
 		return nil, fmt.Errorf("%w: a subject that does not stand", ErrAclRequestNoMatch)
 	}
 	if ask.share() {

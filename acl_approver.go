@@ -82,7 +82,7 @@ func (self *AclState) ResolveApprovers(approverAtoms [][]byte, requester AclSubj
 		if autogroup, isAutogroup := aclAtomAutogroup(atom); isAutogroup {
 			switch autogroup {
 			case protocol.AclAutogroup_ACL_AUTOGROUP_SELF:
-				addOwner(self.subjectOwner(requester))
+				addOwner(self.requesterOwner(requester, now))
 			case protocol.AclAutogroup_ACL_AUTOGROUP_SPONSOR:
 				owner, hasOwner := Id{}, false
 				if requester.Kind == AclSubjectSidecar {

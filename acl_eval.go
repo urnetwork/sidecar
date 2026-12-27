@@ -611,7 +611,7 @@ func (self *AclState) MayDialSocket(subject AclSubject, nameToken []byte, now ti
 // smtp/25/mx and on nothing else, whatever a rule or a grant says (owner decisions 1150 and 1440).
 func (self *AclState) MayListen(subject AclSubject, socket AclSocketName, now time.Time) AclDecision {
 	nowMs := now.UnixMilli()
-	resolved := self.resolve(&subject, nowMs)
+	resolved := self.resolvePublisher(&subject, nowMs)
 	if resolved.deny == 0 && resolved.sidecar != nil &&
 		resolved.sidecar.facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_BROWSER) &&
 		(len(socket.NameToken) != 0 || socket.PublicName != aclMailReceiverName) {
@@ -696,7 +696,9 @@ func aclCidrCovers(cidr netip.Prefix, address netip.Addr) bool {
 // with its glob kept (plan-ACL-small-readings #10), takes it label by label. The decision's rule carries
 // the grant's audience, app_mode and pin, which the listener's front enforces (§8.10).
 func (self *AclState) MayPublish(subject AclSubject, host string, now time.Time) AclDecision {
-	return self.resourceDecision(subject, now.UnixMilli(), protocol.AclAction_ACL_ACTION_PUBLISH, func(rule *aclRule) bool {
+	nowMs := now.UnixMilli()
+	resolved := self.resolvePublisher(&subject, nowMs)
+	return self.resolvedResourceDecision(&resolved, nowMs, protocol.AclAction_ACL_ACTION_PUBLISH, func(rule *aclRule) bool {
 		for _, pattern := range rule.publicNames {
 			if !strings.Contains(pattern, "/") && aclDnsHostCovers(pattern, host) {
 				return true
