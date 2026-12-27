@@ -121,8 +121,8 @@ func urEvsRulePath(path string) ([][]byte, error) {
 	}
 	names := [][]byte{}
 	for _, name := range strings.Split(path, "/") {
-		if name == "" || strings.ContainsRune(name, 0) {
-			return nil, fmt.Errorf("a path's names are not empty and hold no NUL: %q", path)
+		if name == "" || name == "." || name == ".." || strings.ContainsRune(name, 0) {
+			return nil, fmt.Errorf("a path's names are not empty, not . or .., and hold no NUL: %q", path)
 		}
 		names = append(names, []byte(name))
 	}

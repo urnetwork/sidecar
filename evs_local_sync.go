@@ -866,7 +866,7 @@ func (self *evsGitReplayRun) refuse(statement *EvsVerifiedStatement, payload *Ev
 	var prefixRefusal *EvsGitPrefixRefusal
 	if errors.As(reason, &prefixRefusal) {
 		alarm = SidecarEvsAlarmPrefixRule
-		engine.prefixAlarm(ref.RefId, statement, signerId, prefixRefusal.Path)
+		engine.prefixAlarm(ref, statement, signerId, prefixRefusal.Path)
 	} else {
 		engine.client.alarm(engine.mount.RepoId, ref.RefId, SidecarEvsAlarmVersionRule, "", signerId)
 	}
@@ -1015,16 +1015,13 @@ func (self *EvsGitSyncEngine) SharedBranch(ctx context.Context, refId Id) (bool,
 // Raises evs_alarm prefix_rule with detail refused for a version the prefix line refused (16.2.6, 16.2.10): through
 // the client's judge, which counts one event for each (repo, ref, signer) in its interval, else at once. The path goes
 // into the event and no log (I-13).
-func (self *EvsGitSyncEngine) prefixAlarm(refId Id, statement *EvsVerifiedStatement, signerId *Id, path string) {
-	repoId := self.mount.RepoId
+func (self *EvsGitSyncEngine) prefixAlarm(ref *EvsGitRef, statement *EvsVerifiedStatement, signerId *Id, path string) {
+	repoId, refId := self.mount.RepoId, ref.RefId
 	pushId, _ := IdFromBytes(statement.Statement.Push.GetPushId())
 	if judge := self.client.prefixJudge(); judge != nil && signerId != nil {
 		judge.alarm(repoId, refId, *signerId, path, statement.Version, &pushId, SidecarEvsAlarmDetailRefused, 1)
-		stop := &EvsPrefixStop{RefId: refId, Version: statement.Version, SignerSidecarId: *signerId, Path: path}
-		if ref, err := self.state.gitRef(refId); err == nil {
-			stop.Name = ref.Name
-		}
-		judge.noteStop(repoId, stop)
+		// the replay's own record: the stored one has no name before the first replay of the ref ends
+		judge.noteStop(repoId, &EvsPrefixStop{RefId: refId, Name: ref.Name, Version: statement.Version, SignerSidecarId: *signerId, Path: path})
 		return
 	}
 	self.client.log.Warningf("[evs]alarm %s (%s) on repo %s ref %s", SidecarEvsAlarmPrefixRule, SidecarEvsAlarmDetailRefused, repoId, refId)

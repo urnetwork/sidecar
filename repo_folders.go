@@ -714,6 +714,11 @@ func (self *repoFoldersView) branches(ctx context.Context, client *EvsClient, fo
 	}
 	for _, stop := range stops {
 		if stopped[stop.RefId] != nil {
+			if len(stop.Name) == 0 {
+				// a branch whose name this device doesn't know so far: the refs' list has it
+				folders.BranchesUnknown = true
+				continue
+			}
 			add(stop.RefId, stop.Name, RepoFolderBranchStopped)
 		}
 	}
@@ -846,7 +851,8 @@ func (self *Sidecar) ChangeRepoFolders(ctx context.Context, args *RepoFoldersCha
 func repoFolderPath(folder string) ([][]byte, error) {
 	names := [][]byte{}
 	for _, name := range strings.Split(strings.Trim(folder, "/"), "/") {
-		if err := checkEvsPathName([]byte(name)); err != nil {
+		if err := checkEvsPathName([]byte(name)); err != nil || name == "." || name == ".." {
+			// a rule names the folder itself: nothing resolves "..", so such a rule would give a folder that can't be
 			return nil, fmt.Errorf("%w: no name of a folder", ErrAclPrefixSetInvalid)
 		}
 		names = append(names, []byte(name))

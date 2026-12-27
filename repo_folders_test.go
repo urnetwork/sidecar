@@ -35,7 +35,7 @@ func newTestRepoFolders(t *testing.T) *testRepoFolders {
 		rows.Atoms = append(rows.Atoms, &protocol.AclAtom{Atom: test.group.Bytes(), MemberIds: [][]byte{test.designer.Bytes()}})
 	})
 	server := testConfigDevice{sidecarId: test.server, key: testConfigDeviceKey("folders server")}
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(server, []Id{test.ci}, false, 0, 0))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(server, []Id{test.ci}, false, net.log.State().TimeMs()+int64(24*time.Hour/time.Millisecond), 0))
 	for _, subject := range []Id{test.designer, test.ci} {
 		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
 			Header: net.header(), RepoId: test.repoId.Bytes(), Subject: subject.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER,
@@ -176,7 +176,7 @@ func TestRepoFolderPaths(t *testing.T) {
 			t.Errorf("%q: %q, %v", folder, path, err)
 		}
 	}
-	for _, folder := range []string{"", "/", "a//b", "a/../b", ".git", "a/\x00"} {
+	for _, folder := range []string{"", "/", "a//b", "a/../b", ".", "a/\x00"} {
 		if path, err := repoFolderPath(folder); !errors.Is(err, ErrAclPrefixSetInvalid) {
 			t.Errorf("%q: %q, %v", folder, path, err)
 		}
