@@ -205,10 +205,8 @@ type SocketFailedTicket struct {
 
 // POST /socket/find (§9.6). Exactly one of Name and NameToken names the group, as in a registration.
 //
-// Protocol, MinVersion and Alpn are §9.7's filter, and §2.8's sock-2 does not list them, so they stay off
-// the wire until it does (I-18, question plan-SOCK-metadata-rows). A dialer still fills them from its
-// settings, and Find answers for every protocol, version and ALPN meanwhile, so a mismatch is the
-// dialer's to catch: a claim carries the listener's protocol.
+// Protocol, MinVersion and Alpn are §9.7's filter, which §2.8's sock-2 lists (§9.6). A dialer fills them from its
+// settings and still checks the listener's claim, which carries its protocol.
 type SocketFindArgs struct {
 	// tls/, smtp/ and ur/ names, and evs/store (§9.4).
 	Name string `json:"name,omitempty"`
