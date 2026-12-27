@@ -93,6 +93,7 @@ const (
 	ApprovalNoteDoesGitCloud   = "does_git_cloud"
 	ApprovalNoteDoesGitSession = "does_git_session"
 	ApprovalNoteDoesGitRun     = "does_git_run"
+	ApprovalNoteDoesGitAway    = "does_git_away"
 	// A push to one: that it only adds, or what it takes away there; that it changes what the host runs; and that the
 	// session asked for it before.
 	ApprovalNoteDoesPush           = "does_push"
@@ -157,6 +158,7 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesGitCloud:        "Agents on your cloud computers can read this repository from now on. What they read there can reach the internet.",
 	ApprovalNoteDoesGitSession:      "This repository is on your list, but the session has read text from outside, which can mislead an agent. Approving allows it for this session.",
 	ApprovalNoteDoesGitRun:          "This repository is on your list, but you didn't choose it for this scheduled program. Approving allows it for this run. To allow it for every run, change the program's schedule.",
+	ApprovalNoteDoesGitAway:         "A cloud computer needs this repository now. Your SSH key stays on your devices, and none of them answered. Keep the app open after you approve.",
 	ApprovalNoteDoesPush:            "Approving sends this push to the git host, once.",
 	ApprovalNoteDoesReplaceCommits:  "This push replaces commits that the git host has now.",
 	ApprovalNoteDoesDeleteRef:       "This push deletes a branch or a tag on the git host.",
@@ -328,7 +330,7 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 			break
 		}
 		add(map[GitHostAskReason]string{GitHostAskFirst: ApprovalNoteDoesGitList, GitHostAskCloud: ApprovalNoteDoesGitCloud,
-			GitHostAskAgain: ApprovalNoteDoesGitSession, GitHostAskScheduled: ApprovalNoteDoesGitRun}[use.Reason], true)
+			GitHostAskAgain: ApprovalNoteDoesGitSession, GitHostAskScheduled: ApprovalNoteDoesGitRun, GitHostAskAway: ApprovalNoteDoesGitAway}[use.Reason], true)
 	case SidecarActionGitPush:
 		push, err := parseGitPush(action.GetDeviceAction())
 		if err != nil {
