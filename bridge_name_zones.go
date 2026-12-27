@@ -121,6 +121,20 @@ func (self *Sidecar) bridgeNameZones(zone *DnsZone) *BridgeNameZones {
 	return names
 }
 
+// Whether host, in lowercase, lies under one of the zones and under no label that they publish, so only the overlay
+// answers it. Nil holds no zone.
+func (self *BridgeNameZones) private(host string) bool {
+	if self == nil {
+		return false
+	}
+	for _, zone := range self.Zones {
+		if under, ok := strings.CutSuffix(host, "."+zone); ok {
+			return !slices.Contains(self.PublishedNames, under[strings.LastIndexByte(under, '.')+1:])
+		}
+	}
+	return false
+}
+
 // The labels right under a zone that an owner of zone's records takes, each once in byte order. An underscore owner and
 // a wildcard are no client's name.
 func bridgePublishedNames(zone *DnsZone, zones []string) []string {
