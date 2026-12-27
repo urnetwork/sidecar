@@ -31,6 +31,9 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	if err := storageWholeBuilt(source, destination); err != nil {
 		return nil, err
 	}
+	if storagePartOf(ctx) {
+		return openStorageWholePart(ctx, sidecar, source, destination, sourceNeeded)
+	}
 	if storageRefHosted(destination) {
 		// storage_upgrade_run.go's
 		return nil, errStorageMigrateWholeIncomplete

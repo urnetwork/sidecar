@@ -139,6 +139,8 @@ var (
 	errHarnessEvsConflict    = errors.New("the path moved past base_version: read it again and write on its version")
 	errHarnessEvsGitRef      = errors.New("EVS_GIT_REF: the repo's ref is git-mode, and this device has no local tier to commit through")
 	errHarnessEvsVersioning  = errors.New("versioning off is refused here: in a locked repo or on a git-mode ref every version is kept")
+	errHarnessEvsLost        = errors.New("this version's content was lost with the server that held it: read another version of the path, or write the file again")
+	errHarnessEvsProvisional = errors.New("this version's content has not come back yet: the project's history is still returning to the server")
 	errHarnessEvsCollected   = errors.New("this version was replaced and is versionless, so evs keeps none of its content: read the path's newest version")
 	errHarnessEvsDropped     = errors.New("EVS_DROPPED: this version's history was dropped, so nothing of it is read")
 	errHarnessEvsSecret      = errors.New("the content holds what reads as a secret, which a shared repo never takes: write it to your vault, or leave it out")
@@ -343,6 +345,10 @@ func harnessEvsError(err error) error {
 		return errHarnessEvsDropped
 	case errors.Is(err, ErrEvsCollected):
 		return errHarnessEvsCollected
+	case errors.Is(err, ErrEvsContentLost):
+		return errHarnessEvsLost
+	case errors.Is(err, ErrEvsContentProvisional):
+		return errHarnessEvsProvisional
 	case errors.Is(err, ErrEvsPathAbsent):
 		return errHarnessEvsAbsent
 	case errors.Is(err, ErrEvsFormatUnsupported):

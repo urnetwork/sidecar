@@ -5,6 +5,8 @@
 // batch's header format is 2 exactly when it holds a format-2 record. So a record read alone at its place shows its own
 // format, and a place's offsets never move when a later record turns its batch to format 2.
 //
+// What a re-seeded version came back without rides past the tail, in a record of either form (evs_reseed_absent.go).
+//
 // A seal or reseed record stages nothing. A record's bounds count its tail (plan-EVS2-small-readings#13). A list with
 // replaced set, each replaced version's ids whole, rides only in a part's record; one in any other record is INVALID
 // (DESIGN-DETAILS 10.2.2's replaced row). Format-1
@@ -137,7 +139,7 @@ func checkEvsPurgeList(list *protocol.EvsPurgeList) error {
 func (self *EvsBatchRecord) encodeFormat2(tail *EvsBatchRecordTail) []byte {
 	withTail := &EvsBatchRecord{
 		Type: self.Type, RepoId: self.RepoId, RefId: self.RefId, PushId: self.PushId,
-		SignerSidecarId: self.SignerSidecarId, TimeMs: self.TimeMs,
+		SignerSidecarId: self.SignerSidecarId, TimeMs: self.TimeMs, Absent: self.Absent,
 		Body: append(bytes.Clone(self.Body), evsJoinItems([][]byte{tail.Staged, tail.PurgeList})...),
 	}
 	encoded := withTail.encode()
@@ -166,7 +168,7 @@ func EvsBatchRecordBytesWithoutStaged(record *EvsBatchRecord, tail *EvsBatchReco
 // Whether a batch holds record with tail at all, alone if need be: the record within 1 MiB, its tail counted. Nothing
 // makes one that does not fit fit later, so a caller settles it before it writes anything for the record.
 func EvsBatchRecordFits(record *EvsBatchRecord, tail *EvsBatchRecordTail) bool {
-	recordByteCount := EvsBatchRecordHeaderByteCount + len(record.Body)
+	recordByteCount := record.ByteCount()
 	if !tail.Empty() {
 		recordByteCount += evsBatchRecordTailItemCount*evsBatchItemLengthByteCount + len(tail.Staged) + len(tail.PurgeList)
 	}
@@ -190,6 +192,9 @@ func (self *EvsBatchWriter) AddFormat2(record *EvsBatchRecord, tail *EvsBatchRec
 		return nil, err
 	}
 	if err := checkEvsRecordPurgeList(record.Type, tail); err != nil {
+		return nil, err
+	}
+	if err := checkEvsRecordAbsent(record.Type, record.Absent); err != nil {
 		return nil, err
 	}
 	encoded := record.encodeFormat2(tail)

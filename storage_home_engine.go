@@ -19,6 +19,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // How often a repo that isn't the same here is copied again before the move fails.
@@ -195,6 +197,10 @@ func (self *SidecarMigration) homeEnded(err error, save func() error) (bool, err
 	switch {
 	case self.removesStoreHere():
 		return false, nil
+	case home.part() && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED):
+		// a copy is hidden there under an id that nobody here knows
+		home.GivesBack, self.State, self.Error = true, SidecarMigrationFailed, err.Error()
+		return true, errors.Join(err, save())
 	case errors.Is(err, ErrStorageMigrationHandoverRefused):
 		// the source goes on as before, and what was fetched stays for the person's next try
 		home.Stage, home.Committed = StorageHomeStageFetch, false

@@ -167,6 +167,10 @@ enum SignedType {
   // QD-2000, RECORD §5.1. One ephemeral local statement, purpose human-input.
   // The withdrawn 0x180B remains unused.
   SIGNED_HUMAN_INPUT = 0x180C;
+  // Owner decision 1620. What an Owner's device signs so that a restarted enclave opens the disk that holds the
+  // network's storage, purpose enclave-store-reopen, its body EnclaveStoreReopen: no statement of the log, which lies on
+  // that disk.
+  SIGNED_ENCLAVE_STORE_REOPEN = 0x180D;
 
   // 0x19xx §17: 17.8's statements in row order (purpose bridge), then WindowDelegation and ShareCert
   // (purpose window-delegation), and what a network says of a share it gives or takes (purpose bridge), which is no

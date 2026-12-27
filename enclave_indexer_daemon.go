@@ -81,19 +81,24 @@ func (self *enclaveIndexerHost) admission() (*ConfigState, error) {
 	if err != nil || authority.client.State() != state || state.NetworkId() != current.NetworkId || !state.AuthFeatureOn(AuthFeatureEnclaves) {
 		return nil, ErrEnclaveDaemonUnavailable
 	}
-	acl, err := state.Acl()
-	if err != nil || acl == nil {
-		return nil, ErrEnclaveDaemonUnavailable
-	}
-	now := max(state.timeMs, running.clock.Now().UnixMilli())
-	row, standing := state.standingSidecar(current.SidecarId, now)
-	admission, ok := ConfigRowEnclaveAdmission(row)
-	if !standing || !ok || admission.Agents || row.GetNotAfter() <= now || row.GetEphemeral() || configRowReadOnly(row) ||
-		admission.EnclaveTagId != EnclaveIdTagAtom(self.enclaveId) || acl.Suspended(current.SidecarId) ||
-		!state.IdentityKeyMatches(current.SidecarId, current.IdentityPublicKey) {
+	if !self.admits(state) {
 		return nil, ErrEnclaveDaemonUnavailable
 	}
 	return state, nil
+}
+
+// Whether state admits this host's identity as an indexer of its enclave, live and unexpired.
+func (self *enclaveIndexerHost) admits(state *ConfigState) bool {
+	acl, err := state.Acl()
+	if err != nil || acl == nil {
+		return false
+	}
+	now := max(state.timeMs, self.running.clock.Now().UnixMilli())
+	row, standing := state.standingSidecar(self.identity.SidecarId, now)
+	admission, ok := ConfigRowEnclaveAdmission(row)
+	return standing && ok && !admission.Agents && now < row.GetNotAfter() && !row.GetEphemeral() && !configRowReadOnly(row) &&
+		admission.EnclaveTagId == EnclaveIdTagAtom(self.enclaveId) && !acl.Suspended(self.identity.SidecarId) &&
+		state.IdentityKeyMatches(self.identity.SidecarId, self.identity.IdentityPublicKey)
 }
 
 // The same limits determine which store actually serves: the hosted one on a

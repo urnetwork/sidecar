@@ -1093,13 +1093,16 @@ repos      devices        first the ERASE pushes (§11.12) each device signed in
                           §11.14's site loss row says (owner decision 177)
 drops      taskworker     runs each re-seeded repo's drops (v1) again from their signed state (not_before_ms,
                           cancels; §11.13), so listed content a stale mirror re-seeded is stored again only until
-                          the re-run job deletes it
+                          the re-run job deletes it. One that had a window waits until reseed is off, since the
+                          cancel its owner made may still come back with a later version (§11.13's start row)
 close      ops            turn reseed off at least 30 days after both hardware qualification and the held api
                           replay have ended. Admins learn which projected repos nothing
                           re-seeded, and which came back only below a surviving reader's pin, under an
                           EvsReseed, where a lost ERASE may let a stale mirror's slot keys return (§11.12's
-                          residual), and which drops' listed content a stale mirror returned until the re-run
-                          job deleted it; an ERASE no surviving device saw leaves nothing to name
+                          residual), and which came back without the content of some versions that nothing in
+                          their history explains (repo/'s lost refs, §11.13's re-seed row; owner decision 1612),
+                          each in the network's admin events; an ERASE no surviving device saw leaves nothing to
+                          name, and a drop's content that a stale mirror returned is its re-run job's to delete
 ```
 
 ### 19.11 Environments, gates, rollout

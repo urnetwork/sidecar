@@ -11,7 +11,6 @@ package evsservice
 import (
 	"bytes"
 	"crypto/sha256"
-	"errors"
 	"io"
 	"net/http"
 	"testing"
@@ -411,21 +410,6 @@ func TestReseedFormat2MirrorEndingBeforeTheReplacement(t *testing.T) {
 	}
 	if commits := sink.all(); len(commits) != 0 {
 		t.Fatalf("a creation handed the purge %d lists", len(commits))
-	}
-}
-
-// A versionless version no held version replaces whose kind-5 content the mirror lacks stops the ref, as any missing
-// segment does, and nothing of it is sent.
-func TestReseedFormat2StopsOnANewestVersionsMissingContent(t *testing.T) {
-	history, _, _ := reseedFormat2Overwrite(t)
-	fixture := newReseedFixture(t)
-	fixture.takeArrivals()
-	result, ref := fixture.format2Device(history, 2).reseedFormat2()
-	if !errors.Is(ref.Stopped, sidecar.ErrEvsReseedMirrorPartial) || ref.Version != 1 {
-		t.Fatalf("the walk ended at %d, stopped by %v", ref.Version, ref.Stopped)
-	}
-	if result.CollectedCount != 1 || result.SegmentCount != 0 {
-		t.Fatalf("%d segments sent, %d collected", result.SegmentCount, result.CollectedCount)
 	}
 }
 

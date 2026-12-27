@@ -55,6 +55,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -66,6 +67,9 @@ const EvsRepoObjectKeyPrefix = "repo/"
 
 // §11.8's bound on repo/'s bytes.
 const EvsRepoObjectMaxByteCount = 4 * 1024
+
+// The most refs repo/ names that came back without some of their content (evsservice/repo_lost.go).
+const EvsRepoLostRefMaxCount = 64
 
 // How many bytes of a previous witness ETag a cross-log arrival holds.
 const EvsMergeWitnessEtagMaxByteCount = 256
@@ -122,6 +126,10 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 	}
 	if object.GetFormat() != EvsRepoFormat1 && object.GetFormat() != EvsRepoFormat2 {
 		return nil, fmt.Errorf("%w: format %d", ErrEvsRepoInvalid, object.GetFormat())
+	}
+	if EvsRepoLostRefMaxCount < len(object.GetLostRefIds()) ||
+		slices.ContainsFunc(object.GetLostRefIds(), func(refId []byte) bool { return len(refId) != len(Id{}) }) {
+		return nil, fmt.Errorf("%w: the refs that came back without content", ErrEvsRepoInvalid)
 	}
 	for _, field := range []struct {
 		name  string

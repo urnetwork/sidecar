@@ -61,7 +61,7 @@ func (self *enclaveCloudDevices) mount(ctx context.Context, plan *EnclaveDataDis
 		var mounted unix.Stat_t
 		return unix.Lstat(plan.StoreDirectory, &mounted) == nil && mounted.Mode&unix.S_IFMT == unix.S_IFDIR && mounted.Dev == self.data.number
 	}}
-	volume := NewEnclaveDataDisk(&EnclaveDataDiskArgs{Settings: enclaveCloudDiskSettings(), Cloud: cloud, StoreDirectory: plan.StoreDirectory, Runner: runner})
+	volume := NewEnclaveDataDisk(&EnclaveDataDiskArgs{Settings: enclaveCloudDiskSettings(), Cloud: cloud, StoreDirectory: plan.StoreDirectory, Runner: runner, Kept: len(plan.Format) == 0})
 	if _, err := volume.Mount(ctx); err != nil {
 		return nil, err
 	}

@@ -5,7 +5,7 @@
 //
 //	header, 32 B   "URpb" | format u8 | 3 zero bytes | instance u32 | minute u32 | seq u32 | created_ms i64 |
 //	               record_count u32
-//	record         type u8 | 3 zero bytes | repo_id 16 | ref_id 16 | push_id 16 | signer_sidecar_id 16 | time_ms i64 |
+//	record         type u8 | format u8 | absent u8 | zero byte | repo_id 16 | ref_id 16 | push_id 16 | signer_sidecar_id 16 | time_ms i64 |
 //	               length u32 | body
 //	index          offset u32 | length u32 per record, in record order
 //	trailer, 36 B  index_offset u32 | SHA-256 of every byte before the trailer
@@ -13,8 +13,10 @@
 // A record's body is its items in §11.8's record row's order, each u32 length | bytes (EVS-FORMAT.md): a push's
 // Signed EvsPush and payload; a part's Signed EvsPush, EvsPushPart, one item per receipt and the head version it was
 // checked at as a u64 item; a seal's Signed EvsPush and one item per part of its 20 B place, 32 B changes_root and
-// first token path; a reseed's re-seeded Signed EvsPush and payload. A record is committed only at the place its
-// window entry names, so a second copy of it is dead weight.
+// first token path; a reseed's re-seeded Signed EvsPush and payload. A seal or reseed record whose header's byte 2 is 1
+// ends with one item more, past any tail: its EvsReseedAbsent, the content its version came back without
+// (evs_reseed_absent.go). A record is committed only at the place its window entry names, so a second copy of it is dead
+// weight.
 //
 // Format 1 writes format 1. A batch of format 2, which holds staged segments or purge candidates, is refused as
 // ErrEvsFormatUnsupported, so an evacuator that does not know it leaves it with an alarm, and so is a format-2 record,
@@ -51,10 +53,11 @@ const (
 	evsBatchIndexEntryByteCount      = 8
 
 	// what the record of a push or a part holds beside its statement, its payload or part, its receipts and its staged
-	// bytes: the record's header, the lengths of its first two items, a part's checked version as an item, and a format-2
-	// tail's two lengths with the least purge list evs may add, a marked and replaced one of 4 bytes. A builder leaves
-	// it with the statement's bytes out of a record's 1 MiB (evs_statement.go)
-	evsBatchPushFramingByteCount = EvsBatchRecordHeaderByteCount + 2*4 + (4 + 8) + (2*4 + 4)
+	// bytes: the record's header, the lengths of its first two items, a part's checked version as an item, a format-2
+	// tail's two lengths with the least purge list evs may add, a marked and replaced one of 4 bytes, and the least a
+	// re-seed says of what the push comes back without, an unlisted EvsReseedAbsent. A builder leaves it with the
+	// statement's bytes out of a record's 1 MiB (evs_statement.go)
+	evsBatchPushFramingByteCount = EvsBatchRecordHeaderByteCount + 2*4 + (4 + 8) + (2*4 + 4) + (4 + evsReseedAbsentUnlistedByteCount)
 	// an upload receipt's item length in a part's record
 	evsBatchItemLengthByteCount = 4
 )
@@ -79,19 +82,36 @@ type EvsBatchRecord struct {
 	SignerSidecarId Id
 	TimeMs          int64
 	Body            []byte
+	// What a re-seeded version came back without, its EvsReseedAbsent's bytes; nil in every other record
+	// (evs_reseed_absent.go).
+	Absent []byte
+}
+
+// The bytes the record takes with no tail: its header, its body and what names its absent content.
+func (self *EvsBatchRecord) ByteCount() int {
+	byteCount := EvsBatchRecordHeaderByteCount + len(self.Body)
+	if len(self.Absent) != 0 {
+		byteCount += evsBatchItemLengthByteCount + len(self.Absent)
+	}
+	return byteCount
 }
 
 // The record's bytes: its 80 B header, then its body.
 func (self *EvsBatchRecord) encode() []byte {
-	encoded := make([]byte, 0, EvsBatchRecordHeaderByteCount+len(self.Body))
+	body := self.Body
+	encoded := make([]byte, 0, self.ByteCount())
 	encoded = append(encoded, byte(self.Type), 0, 0, 0)
+	if len(self.Absent) != 0 {
+		encoded[evsBatchRecordAbsentByte] = 1
+		body = append(bytes.Clone(body), evsJoinItems([][]byte{self.Absent})...)
+	}
 	encoded = append(encoded, self.RepoId[:]...)
 	encoded = append(encoded, self.RefId[:]...)
 	encoded = append(encoded, self.PushId[:]...)
 	encoded = append(encoded, self.SignerSidecarId[:]...)
 	encoded = binary.BigEndian.AppendUint64(encoded, uint64(self.TimeMs))
-	encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(self.Body)))
-	return append(encoded, self.Body...)
+	encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(body)))
+	return append(encoded, body...)
 }
 
 // A record from exactly its bytes, as a read at its place gets them: a type format 1 has, its zero bytes zero, and a
@@ -115,7 +135,7 @@ func parseEvsBatchRecord(recordBytes []byte, format2 bool) (*EvsBatchRecord, *Ev
 	if recordFormat == evsBatchRecordFormat2 && !format2 {
 		return nil, nil, fmt.Errorf("%w: a record of format 2", ErrEvsFormatUnsupported)
 	}
-	if (recordFormat != 0 && recordFormat != evsBatchRecordFormat2) || recordBytes[2] != 0 || recordBytes[3] != 0 {
+	if (recordFormat != 0 && recordFormat != evsBatchRecordFormat2) || 1 < recordBytes[evsBatchRecordAbsentByte] || recordBytes[3] != 0 {
 		return nil, nil, fmt.Errorf("%w: a record's reserved bytes set", ErrEvsPushInvalid)
 	}
 	length := binary.BigEndian.Uint32(recordBytes[76:80])
@@ -130,6 +150,13 @@ func parseEvsBatchRecord(recordBytes []byte, format2 bool) (*EvsBatchRecord, *Ev
 		SignerSidecarId: Id(recordBytes[52:68]),
 		TimeMs:          int64(binary.BigEndian.Uint64(recordBytes[68:76])),
 		Body:            recordBytes[EvsBatchRecordHeaderByteCount:],
+	}
+	if recordBytes[evsBatchRecordAbsentByte] == 1 {
+		body, absent, err := splitEvsBatchRecordAbsent(recordType, record.Body)
+		if err != nil {
+			return nil, nil, err
+		}
+		record.Body, record.Absent = body, absent
 	}
 	if recordFormat != evsBatchRecordFormat2 {
 		return record, nil, nil
@@ -178,11 +205,14 @@ func (self *EvsBatchWriter) Fits(bodyByteCount int) bool {
 
 // Adds a record and gives its place in the batch, refusing one that does not fit.
 func (self *EvsBatchWriter) Add(record *EvsBatchRecord) (*protocol.EvsPlace, error) {
-	if !self.Fits(len(record.Body)) {
-		return nil, fmt.Errorf("%w: a record of %d body bytes past the batch's bound", ErrEvsPushInvalid, len(record.Body))
+	if bodyByteCount := record.ByteCount() - EvsBatchRecordHeaderByteCount; !self.Fits(bodyByteCount) {
+		return nil, fmt.Errorf("%w: a record of %d body bytes past the batch's bound", ErrEvsPushInvalid, bodyByteCount)
 	}
 	if record.Type < protocol.EvsBatchRecordType_EVS_BATCH_PUSH || protocol.EvsBatchRecordType_EVS_BATCH_RESEED < record.Type {
 		return nil, fmt.Errorf("%w: record type %d", ErrEvsPushInvalid, record.Type)
+	}
+	if err := checkEvsRecordAbsent(record.Type, record.Absent); err != nil {
+		return nil, err
 	}
 	encoded := record.encode()
 	offset := uint32(EvsBatchHeaderByteCount + len(self.records))

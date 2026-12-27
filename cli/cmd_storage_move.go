@@ -195,6 +195,9 @@ func urStorageMoveLines(migration *sidecar.DaemonStorageMigration) []string {
 		lines = append(lines, readers)
 	}
 	lines = append(lines, urStorageMoveReconnectLines(migration)...)
+	if !elsewhere {
+		lines = append(lines, urStorageStaysLines(migration, migration.Stays, "this computer")...)
+	}
 	return append(lines, urStorageMoveDeviceLines(migration)...)
 }
 
@@ -299,8 +302,6 @@ func urStorageMoveBlockedText(reply *sidecar.DaemonStorageLookForTeamReply, paid
 		return fmt.Sprintf("Update URnetwork on %s first.", device)
 	case sidecar.StorageMoveBlockedLetIn:
 		return fmt.Sprintf("Let %s into your network first, or remove it.", device)
-	case sidecar.StorageMoveBlockedRepoAdmin:
-		return fmt.Sprintf("First %s has to allow this computer to move some of your files.", device)
 	case sidecar.StorageMoveBlockedRoom:
 		room := "some space"
 		if 0 < reply.NeedByteCount {
@@ -423,6 +424,12 @@ func (self *urStorageWizard) offerMove(ctx context.Context, reply *sidecar.Daemo
 		if name := urStorageMoveNamed(device.Name); !device.This && device.State == sidecar.StorageMoveDeviceWaiting {
 			lines = append(lines, fmt.Sprintf("  What's on %s follows once you open URnetwork there and agree. Until then, everything on it goes on working as before. What was deleted on %s in the last 7 days can't be restored after that.", name, name))
 		}
+	}
+	if migration.JoinsAdmins {
+		lines = append(lines, "  The move makes this computer an admin of what your other devices made, too, for good. So it does for the Team's mail settings, if nobody else is one any more.")
+	}
+	for _, line := range urStorageStaysLines(migration, migration.Stays, "this computer") {
+		lines = append(lines, "  "+line)
 	}
 	// the yes gives exactly these devices full access
 	for _, device := range migration.Devices {

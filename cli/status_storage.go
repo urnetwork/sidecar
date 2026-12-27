@@ -22,7 +22,7 @@ func printUrStatusStorage(ctx context.Context, cli *urCli) {
 		return
 	}
 	cli.printf("%s\n", urStatusStorageLine(reply.Storage))
-	for _, line := range urStorageNotOpenReplyLines(reply) {
+	for _, line := range append(urStorageNotOpenReplyLines(reply), urStorageEnclaveStatusLines(ctx, cli, "")...) {
 		cli.printf("%s\n", line)
 	}
 }

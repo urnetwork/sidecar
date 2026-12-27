@@ -282,7 +282,7 @@ func (self *LocalEvs) localDropTask(host *sidecar.ServiceHost, scanInterval time
 	jobDeps := &DropJobDeps{
 		Resolver: resolver, Marker: marker, Verifier: deps.DropVerifier, Deleter: deleter,
 		Locks: NewAclDropLocks(self.gate), Format2: self.format2, Holds: self.holds,
-		SegmentClusterBusy: segmentBusy, Settings: dropSettings, EvsSettings: self.settings, Log: deps.Log,
+		SegmentClusterBusy: segmentBusy, OwnStore: true, Settings: dropSettings, EvsSettings: self.settings, Log: deps.Log,
 	}
 	previews, err := NewDropPreviews(host, &DropPreviewDeps{Resolver: resolver, Marker: marker, EvsSettings: self.settings, Log: deps.Log})
 	if err != nil {

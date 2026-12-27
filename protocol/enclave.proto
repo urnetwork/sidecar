@@ -69,6 +69,9 @@ message EnclaveBootstrap {
   string broker_url = 7;                // https, the broker the incarnation's init reaches
   bytes sidecar_id = 8;                 // the device that made B and runs steps 2-9
   string cloud = 9;                     // the person's own cloud, its provider slug "gcp" or "aws"; empty for a broker's
+  bool reopens_store = 10;              // the start of an indexer enclave whose disk holds the network's storage already
+                                        // (owner decision 1620): it follows no log and takes no settings, and its disk
+                                        // opens by ENCLAVE_STORE_OPEN alone; only in the person's own cloud
 }
 
 // POST compute/v1/enclaves' body (§11.7 step 2, §14.3), under Idempotency-Key: <effect_key>: the shape, the provider
@@ -230,6 +233,71 @@ message EnclaveSettingsRequest {
 // retry of the same bytes answers the same and any other bundle is refused.
 message EnclaveSettingsResult {
   bytes sealed_bundle_sha256 = 1;       // SHA-256 of the sealed bytes it took
+}
+
+// How far one ref of a repository goes, as a device has read it.
+message EnclaveStoreHead {
+  bytes repo_id = 1;
+  bytes ref_id = 2;
+  uint64 version = 3;
+  bytes chain = 4;                      // 32 bytes, the ref's chain at version
+}
+
+// ENCLAVE_STORE_LOOK's request (0x140F, owner decision 1620). To an enclave whose B reopens a store, from the device that
+// made B: the entries of the log on its disk after a position. To another device of the network, from an Owner's device:
+// how far that one has read, which an older disk would end before.
+message EnclaveStoreLook {
+  uint64 after = 1;                     // an enclave's: entries past this position, 0 from the first it keeps
+  bool read = 2;                        // another device's: what it has read
+  bytes rows_sha256 = 3;                // an enclave's: instead of entries, the rows of the base that names this digest
+  uint64 rows_from = 4;                 // from this byte on, since the rows of one base may be longer than an answer
+}
+
+// ENCLAVE_STORE_LOOK_RESULT (0x1410). An enclave answers a page of its log or a piece of a base's rows, a device pin and
+// heads alone.
+message EnclaveStoreLookResult {
+  bytes signed_genesis = 1;             // the Signed Genesis, verbatim, on the page from 0
+  repeated bytes entries = 2;           // verbatim, in the order of their positions
+  bytes rows = 3;                       // the piece of the rows asked for
+  AuthPin pin = 4;                      // where the log on the disk ends, or how far the device has read it
+  bool more = 5;                        // entries follow the last one here, or bytes the piece
+  repeated EnclaveStoreHead heads = 6;  // another device's: how far it has read each repository
+}
+
+// What an Owner's device signs so that one restarted enclave opens the disk that holds the network's storage (owner
+// decision 1620), SIGNED_ENCLAVE_STORE_REOPEN under purpose enclave-store-reopen. It names one incarnation by its keys
+// and its evidence, so it opens nothing for another machine or image, and how far the log and the repositories must
+// reach, so it opens no older disk.
+message EnclaveStoreReopen {
+  bytes network_id = 1;
+  bytes genesis_sha256 = 2;             // the log on the disk
+  bytes enclave_id = 3;
+  uint64 incarnation = 4;               // the number in B
+  bytes sidecar_id = 5;                 // the incarnation's sidecar, and
+  bytes identity_key_sha256 = 6;        // its identity key's hash
+  bytes bootstrap_sha256 = 7;           // SHA-256 of B
+  bytes evidence_sha256 = 8;            // SHA-256 of the EnclaveEvidenceAnswer that the device checked
+  bytes holder_sidecar_id = 9;          // the incarnation that held the storage before
+  AuthPin read = 10;                    // the furthest that the person's devices have read the log: it lies on the disk's
+  AuthPin tip = 11;                     // where the disk's log ended as the statements were signed: they go right after it
+  repeated EnclaveStoreHead heads = 12; // the furthest that the person's devices have read each repository
+  bytes statements_sha256 = 13;         // SHA-256 over EnclaveStoreOpen.statements, each before its length in 4 bytes
+  bytes settings_sha256 = 14;           // SHA-256 of EnclaveStoreOpen.sealed_settings
+  int64 not_after_ms = 15;
+}
+
+// ENCLAVE_STORE_OPEN's request (0x1411, owner decision 1620): everything the reopening takes, in one call.
+message EnclaveStoreOpen {
+  bytes signed_reopen = 1;              // the Signed EnclaveStoreReopen
+  repeated bytes statements = 2;        // each Signed, in order: the earlier incarnations removed, this one admitted and
+                                        // named as the holder
+  bytes sealed_settings = 3;            // EnclaveSettingsRequest.sealed_bundle
+}
+
+// ENCLAVE_STORE_OPEN_RESULT (0x1412): every statement is on the disk's log, which ends at tip.
+message EnclaveStoreOpenResult {
+  AuthPin tip = 1;
+  string refusal = 2;                   // why the disk stays closed, an enclave_store_* word; empty where it opened
 }
 
 // ENCLAVE_MODEL_OPEN (0x140A, QD-2023): one data-class stream from a person's device to that person's agents'

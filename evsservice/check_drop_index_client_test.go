@@ -58,6 +58,8 @@ type dropIndexClientWorld struct {
 	view   sidecar.GkmAuthView
 	// the dry run's answer for each path
 	resolver *fakeDropResolver
+	// the site is a person's own store, whose drop job is told so
+	ownStore bool
 
 	stateLock  sync.Mutex
 	clientArgs *sidecar.EvsClientArgs

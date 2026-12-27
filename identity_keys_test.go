@@ -226,6 +226,8 @@ func TestEverySignedTypeHasAnIdentityPurposeOrIsRefused(t *testing.T) {
 		bridge.SignedType_SIGNED_SESSION_PROOF: true,
 		// QD-2000 signs only inside a verified presence act.
 		bridge.SignedType_SIGNED_HUMAN_INPUT: true,
+		// signed only inside the person's confirmed opening of an enclave's disk (enclave_store_reopen.go)
+		bridge.SignedType_SIGNED_ENCLAVE_STORE_REOPEN: true,
 	}
 	for number := range bridge.SignedType_name {
 		signedType := bridge.SignedType(number)

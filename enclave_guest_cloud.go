@@ -629,6 +629,9 @@ type EnclaveGuestCloudArgs struct {
 	// Mounts the VM's persistent data disk on the store directory of B's network (EnclaveDataDisk; D-ENC-19) before the
 	// join opens anything there.
 	MountDataDisk func(ctx context.Context, bootstrap *protocol.EnclaveBootstrap) error
+	// In place of Serve, Take and MountDataDisk where B reopens a store: serves the maker's look and yes, and answers the
+	// settings once the store is open and its log admits this computer (EnclaveStoreOpener). Nil refuses such a B.
+	Reopen func(ctx context.Context, reopening *EnclaveStoreReopening) (*protocol.EnclaveProvisionBundle, error)
 	// The join (enclave_guest.go's): nil ends the boot at the settings, failed.
 	Join func(ctx context.Context, joined *EnclaveGuestJoined) error
 	// Nil is real time.
@@ -808,45 +811,20 @@ func (self *EnclaveGuestCloud) Boot(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrEnclaveBootFailed, err)
 	}
-	taken := make(chan *protocol.EnclaveProvisionBundle, 1)
-	server, err := NewEnclaveSettingsServer(&EnclaveSettingsServerArgs{
-		Bootstrap: launch.Bootstrap,
-		SidecarId: sidecarId,
-		Formats:   settings.Formats,
-		Open:      open,
-		Take: func(ctx context.Context, bundle *protocol.EnclaveProvisionBundle) error {
-			// the settings of another network, or from a position before the invite's, are not this enrollment's
-			if !bytes.Equal(bundle.GetGenesisSha256(), anchorGenesis) || bundle.GetHead().GetVersion() < anchorHeadVersion {
-				return &SubprotocolError{Code: protocol.ErrorCode_ERR_FAILED_PRECONDITION, Message: "the settings name another anchor than the invite's"}
-			}
-			select {
-			case taken <- proto.Clone(bundle).(*protocol.EnclaveProvisionBundle):
-			default:
-			}
-			return nil
-		},
-	})
+	var bundle *protocol.EnclaveProvisionBundle
+	if bootstrap.GetReopensStore() {
+		if self.args.Reopen == nil {
+			return fmt.Errorf("%w: B reopens a store, which this image does not", ErrEnclaveBootRefused)
+		}
+		bundle, err = self.args.Reopen(ctx, &EnclaveStoreReopening{
+			Bootstrap: bytes.Clone(launch.Bootstrap), SidecarId: sidecarId, EvidenceSha256: sha256.Sum256(answerBytes),
+			GenesisSha256: anchorGenesis, HeadVersion: anchorHeadVersion, Open: open,
+		})
+	} else {
+		bundle, err = self.takeSettings(ctx, launch.Bootstrap, bootstrap, sidecarId, anchorGenesis, anchorHeadVersion, open)
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrEnclaveBootFailed, err)
-	}
-	server.current = self.args.Current
-	if err := self.args.Serve(ctx, server); err != nil {
-		server.Close()
-		return fmt.Errorf("%w: the settings server: %w", ErrEnclaveBootFailed, err)
-	}
-	var bundle *protocol.EnclaveProvisionBundle
-	select {
-	case bundle = <-taken:
-	case <-ctx.Done():
-		server.Close()
-		return fmt.Errorf("%w: %w", ErrEnclaveBootFailed, ctx.Err())
-	case <-self.guest.clock.After(self.cloudSettings.SettingsWaitTimeout):
-		server.Close()
-		return fmt.Errorf("%w: no settings within %s", ErrEnclaveBootFailed, self.cloudSettings.SettingsWaitTimeout)
-	}
-
-	if err := self.args.MountDataDisk(ctx, proto.Clone(bootstrap).(*protocol.EnclaveBootstrap)); err != nil {
-		return fmt.Errorf("%w: the data disk: %w", ErrEnclaveBootFailed, err)
 	}
 	if self.args.Join == nil {
 		return fmt.Errorf("%w: nothing joins the network after the settings (ENC-M14-15's enclave mode)", ErrEnclaveBootFailed)
@@ -865,6 +843,59 @@ func (self *EnclaveGuestCloud) Boot(ctx context.Context) error {
 		return fmt.Errorf("%w: join: %w", ErrEnclaveBootFailed, err)
 	}
 	return nil
+}
+
+// Serves the maker's one settings bundle and mounts the data disk after it: every boot's but one that reopens a store.
+func (self *EnclaveGuestCloud) takeSettings(
+	ctx context.Context,
+	bootstrapBytes []byte,
+	bootstrap *protocol.EnclaveBootstrap,
+	sidecarId Id,
+	anchorGenesis []byte,
+	anchorHeadVersion uint64,
+	open func(sealed []byte) (*protocol.EnclaveProvisionBundle, error),
+) (*protocol.EnclaveProvisionBundle, error) {
+	taken := make(chan *protocol.EnclaveProvisionBundle, 1)
+	server, err := NewEnclaveSettingsServer(&EnclaveSettingsServerArgs{
+		Bootstrap: bootstrapBytes,
+		SidecarId: sidecarId,
+		Formats:   self.guest.settings.Formats,
+		Open:      open,
+		Take: func(ctx context.Context, bundle *protocol.EnclaveProvisionBundle) error {
+			// the settings of another network, or from a position before the invite's, are not this enrollment's
+			if !bytes.Equal(bundle.GetGenesisSha256(), anchorGenesis) || bundle.GetHead().GetVersion() < anchorHeadVersion {
+				return &SubprotocolError{Code: protocol.ErrorCode_ERR_FAILED_PRECONDITION, Message: "the settings name another anchor than the invite's"}
+			}
+			select {
+			case taken <- proto.Clone(bundle).(*protocol.EnclaveProvisionBundle):
+			default:
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	server.current = self.args.Current
+	if err := self.args.Serve(ctx, server); err != nil {
+		server.Close()
+		return nil, fmt.Errorf("the settings server: %w", err)
+	}
+	var bundle *protocol.EnclaveProvisionBundle
+	select {
+	case bundle = <-taken:
+	case <-ctx.Done():
+		server.Close()
+		return nil, ctx.Err()
+	case <-self.guest.clock.After(self.cloudSettings.SettingsWaitTimeout):
+		server.Close()
+		return nil, fmt.Errorf("no settings within %s", self.cloudSettings.SettingsWaitTimeout)
+	}
+
+	if err := self.args.MountDataDisk(ctx, proto.Clone(bootstrap).(*protocol.EnclaveBootstrap)); err != nil {
+		return nil, fmt.Errorf("the data disk: %w", err)
+	}
+	return bundle, nil
 }
 
 // EVIDENCE after the join, as the broker guest answers it: each nonce once, on the keys and B the boot took. The vTPM's

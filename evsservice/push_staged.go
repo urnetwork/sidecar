@@ -22,7 +22,7 @@ func (self *pushAttempt) recordTail() (*sidecar.EvsBatchRecordTail, error) {
 	}
 	if self.purge == nil {
 		// a record that lists candidates carries its staged item too, empty when it stages nothing
-		base := sidecar.EvsBatchRecordHeaderByteCount + len(self.batchRecord().Body) + 4 + len(self.staged)
+		base := self.batchRecord().ByteCount() + 4 + len(self.staged)
 		room := evsPurgeListRoom(base)
 		if self.seal != nil && self.reseed == nil {
 			self.purge = evsSealPurge(self.reads.view, self.seal.partLists, room)

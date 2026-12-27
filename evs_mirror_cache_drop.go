@@ -880,12 +880,7 @@ func (self *evsMirrorCache) checkMirrorDrops(
 		return err
 	}
 	epoch := max(1, contentStatement.Push.GetPathEpoch())
-	tokenPathIn := func(at uint64) (EvsTokenPath, error) {
-		if at == epoch && len(cached.changePath) != 0 {
-			return ParseEvsChangedTokenPath(cached.changePath)
-		}
-		return keys.tokenPathIn(ctx, names, at)
-	}
+	tokenPathIn := cached.tokenPathIn(ctx, keys, names, epoch)
 	for entry, err := range index.entries {
 		if err != nil {
 			return err
@@ -935,6 +930,16 @@ func (self *evsMirrorCache) checkMirrorDrops(
 		return evsDroppedError(drop)
 	}
 	return nil
+}
+
+// The version's token path in each epoch: its own statement's as the change named it, else derived.
+func (self *evsCachedVersion) tokenPathIn(ctx context.Context, keys *evsReadKeys, names [][]byte, epoch uint64) func(at uint64) (EvsTokenPath, error) {
+	return func(at uint64) (EvsTokenPath, error) {
+		if at == epoch && len(self.changePath) != 0 {
+			return ParseEvsChangedTokenPath(self.changePath)
+		}
+		return keys.tokenPathIn(ctx, names, at)
+	}
 }
 
 // Checks both coverage of the statement's own token path and the lineage's name across its epochs.
